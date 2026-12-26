@@ -13,14 +13,16 @@
 //! - `<hash>.bc`: magic `TBCN`, u32 width, u32 height, u32 format
 //!   (`BcFormat::code`: 1, 3, 7), the blocks — written when the sprite's PC
 //!   format is BCn (`compressed` in the index). The PC's native profile
-//!   uploads it where the GPU samples BC; the `.sprite` master stays for
-//!   tools, the console profiles and GPUs without BC. A mipmapped sprite's
-//!   file holds every level, level after level (`trino_core::mip::levels`
+//!   uploads it where the GPU samples BC and decodes it where it doesn't;
+//!   the `.sprite` master stays for the tools and the 3DS profile. A package
+//!   has one of the two ([`Blocks`]): the blocks alone are a sprite's `file`
+//!   (`crate::texture::bc::BLOCKS`). A mipmapped sprite's file holds every level, level after level (`trino_core::mip::levels`
 //!   of them, the blocks of the chain the master makes).
 //! - `<hash>.ktx2`: a KTX2 file of Basis Universal data (`crate::texture::ktx2`),
 //!   written by a Web bake when the sprite's Web format is `KTX2-ETC1S` or
 //!   `KTX2-UASTC` (`ktx2` in the index). The browser transcodes it to what
-//!   its GPU samples.
+//!   its GPU samples, or to RGBA8. The pack and the bundles hold it in the
+//!   master's place.
 //! - `<hash>.sound`: a `TSN2` sound or track (`trino_core::SoundBlob`):
 //!   codec (PCM16 or Ogg Vorbis, `crate::audio`), default bus, loop and
 //!   stream flags, rate, frames, payload. (v1 `TSND` — f32 mono — still
@@ -47,6 +49,7 @@ use trino_core::mip::MipAlpha;
 use crate::manifest::{Manifest, Platform};
 use crate::record::{BakeMode, Session, UnitBake, chain, grading_lut, model_inputs};
 use crate::resolve::resolve_source;
+use crate::texture::bc::{BESIDE_MASTER, BlockSprite, Traits};
 
 #[derive(Debug)]
 pub struct BakeError(pub Vec<String>);
@@ -143,6 +146,76 @@ pub fn bake_all(
     )
 }
 
+/// Extra outputs of a PC bake besides the platform's own assets (issue #283).
+///
+/// Development bakes (`bake_all`, `bake_for_run`, the editor) turn every
+/// preview on so console simulation profiles and strict mode work from the
+/// same baked folder. Packaging ([`BakeOptions::for_pc_package`]) turns on
+/// only what the packaged profile actually reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BakeOptions {
+    pub threads: u32,
+    /// Write `<id>.3ds.sprite` previews (and pack `SpritePreview3ds` in
+    /// bundles) for the PC's 3DS simulation profile.
+    pub preview_3ds: bool,
+    /// Write `<id>.graded.model` console-graded twins (and pack
+    /// `ModelGraded` in bundles) for the PC's N64/3DS simulation profiles.
+    pub console_grading: bool,
+    /// Record each sprite's `n64_format` in `index.toml` (reading N64
+    /// sprite overrides) for strict-mode TMEM checks on the N64 profile.
+    pub n64_format: bool,
+    /// Remove loose copies of non-boot assets after packing them into
+    /// `groups/<name>.tbnd`: a packaged PC host reads boot from loose
+    /// files and non-boot groups only from their bundles.
+    pub only_boot_loose: bool,
+    /// What a sprite whose PC format is BCn is baked to (issue #309).
+    pub blocks: Blocks,
+}
+
+/// The files of a sprite whose PC format is BCn. The 3DS profile draws the
+/// master (or the 3DS preview), every other one the blocks
+/// (`trino_runner_pc::upload_sprite`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocks {
+    /// The blocks beside the RGBA8 master: development, where one folder
+    /// serves every profile and tool.
+    Beside,
+    /// The blocks, no master.
+    Alone,
+    /// The master, no blocks.
+    Out,
+}
+
+impl BakeOptions {
+    /// Development bake: every console preview kept for local simulation.
+    pub fn dev(threads: u32) -> BakeOptions {
+        BakeOptions {
+            threads,
+            preview_3ds: true,
+            console_grading: true,
+            n64_format: true,
+            only_boot_loose: false,
+            blocks: Blocks::Beside,
+        }
+    }
+
+    /// Packaged PC bake for `[pc] profile` (`"native"` by default): only the
+    /// files that profile reads at runtime.
+    pub fn for_pc_package(profile: &str, threads: u32) -> BakeOptions {
+        let sim = profile.trim();
+        let is_3ds = sim.eq_ignore_ascii_case("3ds") || sim.eq_ignore_ascii_case("n3ds");
+        let is_n64 = sim.eq_ignore_ascii_case("n64");
+        BakeOptions {
+            threads,
+            preview_3ds: is_3ds,
+            console_grading: is_3ds || is_n64,
+            n64_format: is_n64,
+            only_boot_loose: true,
+            blocks: if is_3ds { Blocks::Out } else { Blocks::Alone },
+        }
+    }
+}
+
 /// [`bake_all`] on `threads` workers (issue #101): sprites, sounds and
 /// models bake in parallel; the files, the report and the errors are the
 /// same, in the same order, for any count.
@@ -152,8 +225,19 @@ pub fn bake_all_with(
     out_dir: &Path,
     threads: u32,
 ) -> Result<BakeReport, BakeError> {
+    bake_with_options(assets_root, platform, out_dir, BakeOptions::dev(threads))
+}
+
+/// [`bake_all_with`] with explicit [`BakeOptions`] (used by `package pc` to
+/// omit console-only previews and duplicate loose copies of grouped assets).
+pub fn bake_with_options(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    opts: BakeOptions,
+) -> Result<BakeReport, BakeError> {
     let session = Session::off(assets_root, platform, out_dir);
-    bake_in(&session, assets_root, platform, out_dir, threads)
+    bake_in(&session, assets_root, platform, out_dir, opts)
 }
 
 /// [`bake_all_with`] over the bake record (issue #224, [`crate::record`]):
@@ -168,7 +252,13 @@ pub fn bake_recorded(
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
     let session = Session::open(assets_root, platform, out_dir, mode);
-    let result = bake_in(&session, assets_root, platform, out_dir, threads);
+    let result = bake_in(
+        &session,
+        assets_root,
+        platform,
+        out_dir,
+        BakeOptions::dev(threads),
+    );
     if result.is_ok() {
         session.sweep();
     }
@@ -181,8 +271,9 @@ fn bake_in(
     assets_root: &Path,
     platform: Platform,
     out_dir: &Path,
-    threads: u32,
+    opts: BakeOptions,
 ) -> Result<BakeReport, BakeError> {
+    let threads = opts.threads;
     let manifest =
         Manifest::load(&assets_root.join("manifest.toml")).map_err(|e| BakeError(vec![e]))?;
 
@@ -214,7 +305,7 @@ fn bake_in(
         let inputs = || {
             let mut files = chain(assets_root, platform, &decl.file)?;
             // The PC's bake decides the N64's format from the N64's master.
-            if platform == Platform::Pc {
+            if platform == Platform::Pc && opts.n64_format {
                 files.extend(chain(assets_root, Platform::N64, &decl.file)?);
             }
             Some(files)
@@ -229,17 +320,15 @@ fn bake_in(
                     trino_core::mip::MIN_SIDE
                 ));
             }
-            // The PC keeps the master (tools and the console profiles draw
-            // it) plus its own BCn and the 3DS preview; a console bake here
-            // only decides the format (their bakers convert:
-            // `xtask/src/{n64,n3ds}.rs`).
-            let file = format!("{id:08x}.sprite");
-            let master = tspr_chain(w, h, &rgba, decl.chain());
-            let changed = session.write(&file, &master)?;
+            // The PC keeps the master plus its own BCn and, when requested,
+            // the 3DS preview; a package leaves out what its profile never
+            // draws ([`Blocks`]).
+            // A console bake here only decides the format (their bakers
+            // convert: `xtask/src/{n64,n3ds}.rs`).
             // The N64's own master when it overrides this one (its format is
             // chosen from what the N64 build stages).
-            let n64 = match platform {
-                Platform::Pc => {
+            let n64 = match (platform, opts.n64_format) {
+                (Platform::Pc, true) => {
                     let n64 = resolve_source(assets_root, Platform::N64, &decl.file)?;
                     if n64 == source {
                         None
@@ -253,7 +342,7 @@ fn bake_in(
                 session,
                 id,
                 &logical,
-                platform,
+                (platform, opts),
                 (crate::texture::Source::Sprite, decl.chain()),
                 &|p| decl.settings(p),
                 (
@@ -263,6 +352,15 @@ fn bake_in(
                     n64.as_ref().map(|(w, h, px)| (*w, *h, &px[..])),
                 ),
             )?;
+            let (file, changed) = match t.blocks {
+                Some(blocks) => (blocks, false),
+                None => {
+                    let file = format!("{id:08x}.sprite");
+                    let master = tspr_chain(w, h, &rgba, decl.chain());
+                    let changed = session.write(&file, &master)?;
+                    (file, changed)
+                }
+            };
             Ok(BakedEntry {
                 logical: logical.clone(),
                 id,
@@ -323,9 +421,10 @@ fn bake_in(
                 }
                 _ => {
                     // N64 Opus has no host decode: the master at its rate.
-                    let played = enc.decoded.clone().unwrap_or_else(|| {
-                        crate::audio::resample(&master.samples, master.rate, enc.rate)
-                    });
+                    let played = enc
+                        .decoded
+                        .clone()
+                        .unwrap_or_else(|| enc.reference(&master));
                     let pcm: Vec<u8> = crate::audio::to_pcm16(&played)
                         .iter()
                         .flat_map(|s| s.to_le_bytes())
@@ -334,6 +433,7 @@ fn bake_in(
                         trino_core::SoundCodec::Pcm16,
                         &settings,
                         enc.rate,
+                        1,
                         played.len(),
                         &pcm,
                     );
@@ -580,20 +680,20 @@ fn bake_in(
             // A console's bake here (tools) grades like the console's own,
             // and holds the console's skeleton budget (issue #178).
             let short = logical.strip_prefix("models/").unwrap_or(&logical);
-            let mut opts = decl.options_for(platform, short);
-            opts.grading =
+            let mut model_opts = decl.options_for(platform, short);
+            model_opts.grading =
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
-            let blob = crate::model::bake_model(&source, &opts)?;
+            let blob = crate::model::bake_model(&source, &model_opts)?;
             let bounds = crate::model::tmdl_bounds(&blob);
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
             // (issue #64); the PC itself grades the frame.
-            let graded = match (&decl.grading, platform) {
-                (Some(g), Platform::Pc) => {
-                    let mut opts = decl.options_for(platform, short);
-                    opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
-                    let twin = crate::model::bake_model(&source, &opts)?;
+            let graded = match (&decl.grading, platform, opts.console_grading) {
+                (Some(g), Platform::Pc, true) => {
+                    let mut graded_opts = decl.options_for(platform, short);
+                    graded_opts.grading = Some(manifest.lut_blob(assets_root, Platform::N64, g)?);
+                    let twin = crate::model::bake_model(&source, &graded_opts)?;
                     let file = format!("{id:08x}.graded.model");
                     changed |= session.write(&file, &twin)?;
                     Some(file)
@@ -652,22 +752,28 @@ fn bake_in(
             let source = resolve_source(assets_root, platform, &decl.file)?;
             let font = crate::font::bake_font(&source, decl)
                 .map_err(|e| format!("font `{logical}`: {e}"))?;
-            let atlas = tspr(font.width, font.height, &font.rgba);
             // The atlas is a sprite under the font's own handle
             // (`text::atlas_of`); the table is the `font` entry.
-            let sprite_file = format!("{id:08x}.sprite");
             let table_file = format!("{id:08x}.font");
-            let sprite_changed = session.write(&sprite_file, &atlas)?;
             let table_changed = session.write(&table_file, &font.table)?;
             let t = bake_texture(
                 session,
                 id,
                 &logical,
-                platform,
+                (platform, opts),
                 (crate::texture::Source::FontAtlas, None),
                 &|p| decl.settings(p),
                 (font.width, font.height, &font.rgba, None),
             )?;
+            let (sprite_file, sprite_changed) = match t.blocks {
+                Some(blocks) => (blocks, false),
+                None => {
+                    let file = format!("{id:08x}.sprite");
+                    let atlas = tspr(font.width, font.height, &font.rgba);
+                    let changed = session.write(&file, &atlas)?;
+                    (file, changed)
+                }
+            };
             let entries = vec![
                 BakedEntry {
                     logical: logical.clone(),
@@ -742,6 +848,43 @@ fn bake_in(
         match result {
             Ok(entry) => report.entries.push(entry),
             Err(e) => errors.push(e),
+        }
+    }
+
+    // Tuning tables (issue #184): the PC alone follows a blob; everything
+    // else runs on the constants in the game's code.
+    if platform == Platform::Pc {
+        for (name, decl) in manifest.tuning.iter().filter(|(_, d)| d.live) {
+            let logical = format!("tuning/{name}");
+            let id = asset_id(&logical);
+            if let Some(other) = by_id.insert(id, logical.clone()) {
+                errors.push(format!("hash collision between `{other}` and `{logical}`"));
+                continue;
+            }
+            let inputs = || Some(decl.inputs());
+            let result = one_entry(session, &logical, decl, inputs, || {
+                let blob = decl.load(assets_root)?.def.to_blob();
+                let file = format!("{id:08x}.blob");
+                let changed = session.write(&file, &blob)?;
+                Ok(BakedEntry {
+                    logical: logical.clone(),
+                    id,
+                    kind: "blob",
+                    file,
+                    format: "TTUN".into(),
+                    preview_3ds: None,
+                    n64_format: None,
+                    compressed: None,
+                    ktx2: None,
+                    graded: None,
+                    changed,
+                    groups: Vec::new(),
+                })
+            });
+            match result {
+                Ok(entry) => report.entries.push(entry),
+                Err(e) => errors.push(e),
+            }
         }
     }
 
@@ -873,6 +1016,34 @@ fn bake_in(
     write_bundles(&manifest, platform, out_dir, &report, session)
         .map_err(|e| BakeError(vec![e]))?;
 
+    if opts.only_boot_loose {
+        // Non-boot assets are loaded exclusively from `groups/<name>.tbnd`;
+        // drop the loose copies this bake wrote so the package does not ship
+        // every grouped asset twice.
+        for e in report.entries.iter().filter(|e| !e.groups.is_empty()) {
+            for f in [
+                Some(&e.file),
+                e.preview_3ds.as_ref(),
+                e.compressed.as_ref(),
+                e.ktx2.as_ref(),
+                e.graded.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                let p = out_dir.join(f);
+                if let Err(err) = std::fs::remove_file(&p)
+                    && err.kind() != std::io::ErrorKind::NotFound
+                {
+                    return Err(BakeError(vec![format!(
+                        "cannot remove duplicate loose copy {}: {err}",
+                        p.display()
+                    )]));
+                }
+            }
+        }
+    }
+
     // A sprite whose N64 format changed with no new byte (a manifest edit)
     // still counts as changed: a running PC host re-uploads it and learns
     // the format its strict mode checks (GitHub #125).
@@ -970,8 +1141,11 @@ fn write_bundles(
         for e in report.entries.iter().filter(|e| e.groups.contains(&group)) {
             let kind =
                 K::parse(e.kind).ok_or_else(|| format!("`{}`: kind {}", e.logical, e.kind))?;
+            // A browser reads a texture's KTX2 file and nothing else of it
+            // (issue #309): the master stays out.
+            let alone = platform == Platform::Web && e.ktx2.is_some();
             let variants = [
-                (kind, Some(&e.file)),
+                (kind, (!alone).then_some(&e.file)),
                 (K::SpritePreview3ds, e.preview_3ds.as_ref()),
                 (K::SpriteBc, e.compressed.as_ref()),
                 (K::SpriteKtx2, e.ktx2.as_ref()),
@@ -1042,6 +1216,9 @@ struct BakedTexture {
     preview_3ds: Option<String>,
     n64_format: Option<String>,
     compressed: Option<String>,
+    /// The file that is the whole sprite, in the master's place
+    /// ([`Blocks::Alone`]).
+    blocks: Option<String>,
     ktx2: Option<String>,
     changed: bool,
 }
@@ -1053,7 +1230,7 @@ fn bake_texture(
     session: &Session,
     id: u32,
     logical: &str,
-    platform: Platform,
+    (platform, opts): (Platform, BakeOptions),
     // What the texture is, and its mipmap chain (Bongo-Kart #178): the
     // BCn file and the KTX2 then carry the chain (the consoles ignore it).
     (source, chain): (crate::texture::Source, Option<MipAlpha>),
@@ -1068,6 +1245,7 @@ fn bake_texture(
         preview_3ds: None,
         n64_format: None,
         compressed: None,
+        blocks: None,
         ktx2: None,
         changed: false,
     };
@@ -1091,39 +1269,61 @@ fn bake_texture(
     // The N64's format too (GitHub #125): strict mode on the N64 profile
     // checks TMEM by it. A texture the N64 can't take has none (strict
     // mode then assumes 16-bit texels, as before).
-    let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
-    t.n64_format = crate::texture::choose(
-        Platform::N64,
-        logical,
-        source,
-        &settings(Platform::N64),
-        nw,
-        nh,
-        npx,
-    )
-    .ok()
-    .map(|c| c.format);
-    if let Some(bc) = crate::texture::BcFormat::parse(&t.format) {
+    if opts.n64_format {
+        let (nw, nh, npx) = n64.unwrap_or((w, h, rgba));
+        t.n64_format = crate::texture::choose(
+            Platform::N64,
+            logical,
+            source,
+            &settings(Platform::N64),
+            nw,
+            nh,
+            npx,
+        )
+        .ok()
+        .map(|c| c.format);
+    }
+    if let Some(bc) = crate::texture::BcFormat::parse(&t.format)
+        && opts.blocks != Blocks::Out
+    {
         let file = format!("{id:08x}.bc");
-        let mut blob = b"TBCN".to_vec();
-        for v in [w, h, bc.code()] {
-            blob.extend_from_slice(&v.to_le_bytes());
-        }
-        blob.extend_from_slice(&match chain {
+        let blocks = match chain {
             Some(a) => bc.encode_chain(w, h, rgba, a),
             None => bc.encode(w, h, rgba),
-        });
-        t.changed |= session.write(&file, &blob)?;
-        t.compressed = Some(file);
+        };
+        if opts.blocks == Blocks::Beside {
+            let mut blob = BESIDE_MASTER.to_vec();
+            for v in [w, h, bc.code()] {
+                blob.extend_from_slice(&v.to_le_bytes());
+            }
+            blob.extend_from_slice(&blocks);
+            t.changed |= session.write(&file, &blob)?;
+            t.compressed = Some(file);
+        } else {
+            let sprite = BlockSprite {
+                width: w,
+                height: h,
+                format: bc,
+                traits: Traits {
+                    chain,
+                    alpha: trino_core::SpriteAlpha::of_rgba(rgba),
+                },
+                blocks: &blocks,
+            };
+            t.changed |= session.write(&file, &sprite.write())?;
+            t.blocks = Some(file);
+        }
     }
     // The 3DS format is decided on the PC too, so a bad one fails here
     // before a console build, and the 3DS profile draws its result.
-    let n3ds =
-        crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format).expect("a 3DS format");
-    if n3ds != crate::texture::N3dsFormat::Rgba8 {
-        let file = format!("{id:08x}.3ds.sprite");
-        t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
-        t.preview_3ds = Some(file);
+    if opts.preview_3ds {
+        let n3ds = crate::texture::N3dsFormat::parse(&choose(Platform::N3ds)?.format)
+            .expect("a 3DS format");
+        if n3ds != crate::texture::N3dsFormat::Rgba8 {
+            let file = format!("{id:08x}.3ds.sprite");
+            t.changed |= session.write(&file, &tspr(w, h, &n3ds.preview(w, h, rgba)))?;
+            t.preview_3ds = Some(file);
+        }
     }
     Ok(t)
 }
@@ -1170,8 +1370,8 @@ pub fn decode_png(path: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     Ok((info.width, info.height, rgba))
 }
 
-/// A sound master as the audio bake takes it: a WAV (mono or stereo —
-/// stereo is averaged) or an Ogg Vorbis file (`.ogg`, whose bytes the PC and
+/// A sound master as the audio bake takes it: a WAV (mono or stereo, both
+/// its channels and their average kept) or an Ogg Vorbis file (`.ogg`, whose bytes the PC and
 /// the Web ship as they are: [`crate::audio::encode`]).
 pub fn decode_master(path: &Path) -> Result<crate::audio::Master, String> {
     if path
@@ -1182,26 +1382,18 @@ pub fn decode_master(path: &Path) -> Result<crate::audio::Master, String> {
         return crate::audio::Master::from_ogg(bytes)
             .map_err(|e| format!("{}: {e}", path.display()));
     }
-    let (rate, samples) = decode_wav(path)?;
-    Ok(crate::audio::Master::new(rate, samples))
+    let (rate, channels, samples) = decode_wav(path)?;
+    Ok(match channels {
+        2 => crate::audio::Master::from_stereo(rate, samples),
+        _ => crate::audio::Master::new(rate, samples),
+    })
 }
 
-fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
+/// `(rate, channels, interleaved samples)` of a WAV.
+fn decode_wav(path: &Path) -> Result<(u32, u16, Vec<f32>), String> {
     let mut reader =
         hound::WavReader::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let spec = reader.spec();
-    let to_mono = |samples: Vec<f32>| -> Vec<f32> {
-        if spec.channels == 2 {
-            samples
-                .as_chunks::<2>()
-                .0
-                .iter()
-                .map(|&[l, r]| (l + r) * 0.5)
-                .collect()
-        } else {
-            samples
-        }
-    };
     if spec.channels > 2 {
         return Err(format!(
             "{}: {} channels not supported (mono/stereo only)",
@@ -1223,7 +1415,7 @@ fn decode_wav(path: &Path) -> Result<(u32, Vec<f32>), String> {
                 .map_err(|e| format!("{}: {e}", path.display()))?
         }
     };
-    Ok((spec.sample_rate, to_mono(samples)))
+    Ok((spec.sample_rate, spec.channels, samples))
 }
 
 /// Returns Ok(true) if the file was (re)written, Ok(false) if identical.

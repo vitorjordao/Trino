@@ -84,6 +84,20 @@ fn inspect_and_corrupt_a_pc_slot_pair() {
         "{}",
         text(&o.stdout)
     );
+    // A T3 slot (> 64 KB), an unknown version, and a `.corrupted` backup.
+    let big = vec![b'Z'; 70_000];
+    let mut t3 = vec![0u8; save::slot_file_len(big.len())];
+    let n = save::encode_host_slot(10, &big, &mut t3).unwrap();
+    std::fs::write(d.join("game.sav.a"), &t3[..n]).unwrap();
+    let mut future = t3[..n].to_vec();
+    future[13] = 9; // unknown T3 version
+    std::fs::write(d.join("game.sav.b"), &future).unwrap();
+    std::fs::write(d.join("game.sav.corrupted"), b"bad-bytes").unwrap();
+    let r = json(&xtask(&["save", "inspect", base_s, "--json"]));
+    assert_eq!(r["len"], 70_000);
+    assert_eq!(r["slots"][0]["state"], "valid");
+    assert_eq!(r["slots"][1]["state"], "unsupported");
+    assert_eq!(r["slots"][2]["state"], "corrupted-backup");
     let _ = std::fs::remove_dir_all(&d);
 }
 

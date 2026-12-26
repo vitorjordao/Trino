@@ -8,8 +8,9 @@
 //!   `Rgba16Float` holds linear light from its clear to the composite, so
 //!   *every* draw into it goes through a twin, the opaque ones too, and
 //!   nothing is copied. The full-screen effects over it (shadow map,
-//!   occlusion, atmosphere) compute their encoded sums in the shader,
-//!   reading one scene color and writing the other ([`over_wgsl`]).
+//!   atmosphere) compute their encoded sums in the shader, reading one
+//!   scene color and writing the other ([`over_wgsl`]); the occlusion
+//!   multiplies it where it lies (`ao::linear_wgsl`).
 //! - **[`Route::View`]**: the picture's own 8-bit texture seen as sRGB. The
 //!   blender decodes, mixes and encodes; nothing is copied. Every backend
 //!   that can view a texture in another format (Vulkan, Metal, D3D12,
@@ -22,6 +23,8 @@
 //!
 //! Nothing here exists until a frame draws under it.
 
+use std::sync::{Arc, OnceLock};
+
 use super::{
     MSAA_SAMPLES, OFFSCREEN_FORMAT, SceneSources, gpu_tnl, linear, post, scene_pipelines, shadow,
     water_bgl, water_pipelines,
@@ -32,7 +35,7 @@ pub(super) const SRGB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Un
 
 /// The sRGB curve on a fragment's color, extended past 1 (`decode3` of
 /// post.wgsl).
-const DECODE: &str = "
+pub(super) const DECODE: &str = "
 fn blend_decode(v: vec3<f32>) -> vec3<f32> {
     let c = max(v, vec3<f32>(0.0));
     return select(pow((c + 0.055) / 1.055, vec3<f32>(2.4)), c / 12.92, c <= vec3<f32>(0.04045));
@@ -53,7 +56,7 @@ fn blend_encode(l: vec3<f32>) -> vec3<f32> {
 /// blender can take from a linear one: `shadow_share` gives the light the
 /// shadow adds and the share of the receiver's it keeps, so that a receiver
 /// shown at `SHADOW_AT` gets the encoded sum exactly.
-const SHADOWS: &str = "
+pub(super) const SHADOW_SHARE: &str = "
 const SHADOW_AT: f32 = 0.7;
 
 fn shadow_share(rgb: vec3<f32>, a: f32) -> vec4<f32> {
@@ -61,7 +64,10 @@ fn shadow_share(rgb: vec3<f32>, a: f32) -> vec4<f32> {
     let kept = blend_decode(vec3<f32>(SHADOW_AT * (1.0 - a)) + rgb * a) - add;
     return vec4<f32>(add, dot(kept, vec3<f32>(1.0 / 3.0)) / blend_decode(vec3<f32>(SHADOW_AT)).r);
 }
+";
 
+/// The shadows' entry points over it.
+const SHADOWS: &str = "
 @fragment
 fn fs_shadow_linear(in: TriOut) -> @location(0) vec4<f32> {
     let c = fs_shadow_encoded(in);
@@ -86,14 +92,10 @@ fn fs_shadow_apply_linear(in: TriOut) -> @location(0) vec4<f32> {
 /// The sum an effect's pipeline would ask of the blender.
 #[derive(Clone, Copy)]
 pub(super) enum Sum {
-    /// `src · dst` (the occlusion).
-    Multiply,
     /// `src · a + dst · (1 - a)` (the shadow map).
     Alpha,
     /// `src + dst · (1 - a)` (the atmosphere).
     Premultiplied,
-    /// `src` (the occlusion's mask).
-    Replace,
 }
 
 /// The effect `source` with, for each of `entries` (its fragment entry
@@ -111,11 +113,9 @@ pub(super) fn over_wgsl(source: &str, entries: &[(&str, &str, Sum)]) -> String {
         let at = source.find(&head).expect("an effect's entry point");
         let body = &source[at + head.len()..];
         let body = &body[..body.find("\n}\n").expect("its end") + 3];
-        let (skip, rgb) = match sum {
-            Sum::Multiply => ("vec4<f32>(1.0)", "e * c.rgb"),
-            Sum::Alpha => ("vec4<f32>(0.0)", "c.rgb * c.a + e * (1.0 - c.a)"),
-            Sum::Premultiplied => ("vec4<f32>(0.0)", "c.rgb + e * (1.0 - c.a)"),
-            Sum::Replace => ("vec4<f32>(1.0)", "c.rgb"),
+        let rgb = match sum {
+            Sum::Alpha => "c.rgb * c.a + e * (1.0 - c.a)",
+            Sum::Premultiplied => "c.rgb + e * (1.0 - c.a)",
         };
         out.push_str(&format!(
             "\nfn {name}_src(in: FullOut) -> vec4<f32> {{{}\n\
@@ -124,7 +124,7 @@ pub(super) fn over_wgsl(source: &str, entries: &[(&str, &str, Sum)]) -> String {
              let c = {name}_src(in);\n    \
              let e = blend_encode(under.rgb);\n    \
              return vec4<f32>(blend_decode({rgb}), under.a);\n}}\n",
-            body.replace("discard;", &format!("return {skip};")),
+            body.replace("discard;", "return vec4<f32>(0.0);"),
         ));
     }
     out
@@ -144,6 +144,7 @@ impl Over {
         shader: &wgpu::ShaderModule,
         entry: &str,
         group0: &wgpu::BindGroupLayout,
+        format: wgpu::TextureFormat,
     ) -> Over {
         let bgl = copy_layout(device, false);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -167,7 +168,7 @@ impl Over {
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
-                        format: post::HDR_FORMAT,
+                        format,
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })],
@@ -239,13 +240,17 @@ pub(super) fn copies_forced() -> bool {
 /// `source` with every fragment entry point returning linear color: each
 /// one becomes a plain function, called by an entry point of its old name
 /// that decodes what it returns. The shading is the same code, so a twin
-/// can't drift from what it mirrors.
+/// can't drift from what it mirrors. A multiply draw's (`mul_mix`) are the
+/// factors of the frame already: its color is decoded before white is mixed
+/// into it.
 pub(crate) fn twin(source: &str) -> String {
     const HEAD: &str = "@fragment\nfn ";
     const TAIL: &str = ") -> @location(0) vec4<f32> {";
+    const FACTOR: &str = "let by = min(c.rgb, vec3<f32>(1.0));";
+    let source = source.replace(FACTOR, "let by = blend_decode(min(c.rgb, vec3<f32>(1.0)));");
     let mut out = String::with_capacity(source.len() + 2048);
     let mut entries = String::new();
-    let mut rest = source;
+    let mut rest = source.as_str();
     while let Some(at) = rest.find(HEAD) {
         out.push_str(&rest[..at]);
         rest = &rest[at + HEAD.len()..];
@@ -255,9 +260,14 @@ pub(crate) fn twin(source: &str) -> String {
         let arg = args.split(':').next().unwrap_or_default().trim();
         debug_assert!(!args.contains([',', '@']), "{name}: one plain argument");
         out.push_str(&format!("fn {name}_encoded({args}) -> vec4<f32> {{"));
+        let ret = if name.ends_with("_mul") {
+            "c"
+        } else {
+            "vec4<f32>(blend_decode(c.rgb), c.a)"
+        };
         entries.push_str(&format!(
             "\n{HEAD}{name}({args}{TAIL}\n    let c = {name}_encoded({arg});\n    \
-             return vec4<f32>(blend_decode(c.rgb), c.a);\n}}\n"
+             return {ret};\n}}\n"
         ));
         rest = &rest[close + TAIL.len()..];
     }
@@ -269,9 +279,12 @@ pub(crate) fn twin(source: &str) -> String {
 /// itself).
 pub(crate) fn copy_wgsl(ms: bool) -> String {
     let source = include_str!("blend.wgsl").to_string() + DECODE + ENCODE;
-    if !ms {
-        return source;
-    }
+    if ms { per_sample(&source) } else { source }
+}
+
+/// A full-screen `source` that reads `t_from` at the fragment's place, for
+/// a multisampled one: each sample by itself.
+pub(super) fn per_sample(source: &str) -> String {
     source
         .replace("texture_2d<f32>", "texture_multisampled_2d<f32>")
         .replace(
@@ -285,6 +298,8 @@ pub(crate) fn copy_wgsl(ms: bool) -> String {
 struct Between {
     size: (u32, u32),
     hdr: bool,
+    /// Bytes of a pixel.
+    texel: u64,
     ms: bool,
     view: wgpu::TextureView,
     /// Frames since a run went through it.
@@ -293,7 +308,7 @@ struct Between {
 
 impl Between {
     fn bytes(&self) -> u64 {
-        let texel = if self.hdr { 8 } else { 4 };
+        let texel = self.texel;
         let samples = if self.ms { u64::from(MSAA_SAMPLES) } else { 1 };
         u64::from(self.size.0) * u64::from(self.size.1) * texel * samples
     }
@@ -303,17 +318,25 @@ impl Between {
 /// outlives its last use.
 pub(super) const TARGET_IDLE: u32 = 30;
 
-/// The pipelines of one target's linear draws (its format and samples).
-pub(super) struct BlendSet {
+/// The twins every linear draw may need.
+pub(crate) struct Base {
     /// [`scene_pipelines`]' twins, in its order.
     pub scene: [wgpu::RenderPipeline; super::SCENE_PIPES],
     /// The CPU path's water (per pixel, per vertex).
     pub water: [wgpu::RenderPipeline; 2],
+}
+
+/// The pipelines of one target's linear draws (its format and samples),
+/// each part built by the first frame that needs it or by a precompile job.
+#[derive(Default)]
+pub(super) struct BlendSet {
+    base: Option<Box<Base>>,
     /// The GPU path's translucent, additive and water ones.
     pub mesh: Option<gpu_tnl::BlendPipes>,
-    /// The linear-light tier's, without its reflection's code and with it
-    /// (`LinearSets::mirrors`).
-    pub linear: [Option<linear::LinearPipes>; 2],
+    /// The linear-light tier's, by [`linear::Terms`].
+    pub linear: [Option<linear::LinearPipes>; linear::Terms::COUNT],
+    /// The same with the lamps' shadows (`LinearGpu::shadowed`).
+    pub lamps: [Option<linear::LinearPipes>; linear::Terms::COUNT],
     /// Blob and planar shadows over a scene of linear light.
     pub shadow: Option<shadow::ShadowPipes>,
     /// The copies, in and out (the copy route's).
@@ -328,25 +351,201 @@ pub(super) struct Needs<'a> {
     pub route: Route,
     /// The GPU T&L path has draws among them.
     pub mesh: Option<&'a gpu_tnl::MeshSource>,
-    /// The linear-light tier has.
-    pub linear: Option<&'a linear::LinearGpu>,
-    /// Its frame reflects.
-    pub mirrors: bool,
+    /// The linear-light tier has: what its frame compiles.
+    pub linear: Option<(&'a linear::LinearSource, linear::Terms, bool)>,
     /// Blob or planar shadows are drawn over a scene of linear light.
     pub shadows: bool,
 }
 
-pub(super) struct LinearBlendGpu {
+/// A part of a [`BlendSet`] a precompile job builds, by HDR and samples.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub(crate) enum Part {
+    Base,
+    Mesh,
+    Linear(linear::Terms, bool),
+    Shadow,
+    Copies,
+}
+
+/// A built [`Part`].
+pub(crate) enum BuiltPart {
+    Base(Box<Base>),
+    Mesh(Box<gpu_tnl::BlendPipes>),
+    Linear(linear::Terms, bool, Box<linear::LinearPipes>),
+    Shadow(Box<shadow::ShadowPipes>),
+    Copies([wgpu::RenderPipeline; 2]),
+}
+
+/// The format of a linear target (`float`: the float scene's).
+pub(super) fn format(hdr: bool, float: wgpu::TextureFormat) -> wgpu::TextureFormat {
+    if hdr { float } else { SRGB_FORMAT }
+}
+
+/// What the twins are built from (a precompile job takes a copy).
+#[derive(Clone)]
+pub(crate) struct BlendSource {
     sources: SceneSources,
     /// Groups 0..2 of the water's layout and its single-sampled group 3.
     water: ([wgpu::BindGroupLayout; 3], wgpu::BindGroupLayout),
+    webgl2: bool,
+    /// The scene module's twin, parsed by the first that needs it.
+    shader: Arc<OnceLock<wgpu::ShaderModule>>,
+}
+
+impl BlendSource {
+    // (One thread on the Web, whose wgpu handles are not `Send`.)
+    #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
+    pub fn new(
+        sources: &SceneSources,
+        water: (&[wgpu::BindGroupLayout; 3], &wgpu::BindGroupLayout),
+        webgl2: bool,
+    ) -> BlendSource {
+        BlendSource {
+            sources: sources.clone(),
+            water: (water.0.clone(), water.1.clone()),
+            webgl2,
+            shader: Arc::default(),
+        }
+    }
+
+    fn twins(&self, device: &wgpu::Device) -> SceneSources {
+        let shader = self.shader.get_or_init(|| {
+            module(
+                device,
+                "shaders.wgsl (linear blend)",
+                scene_wgsl(self.webgl2),
+            )
+        });
+        SceneSources {
+            shader: shader.clone(),
+            ..self.sources.clone()
+        }
+    }
+
+    fn base(&self, device: &wgpu::Device, format: wgpu::TextureFormat, ms: bool) -> Base {
+        let samples = samples(ms);
+        let sources = self.twins(device);
+        let ([g0, g1, g2], single) = &self.water;
+        let water = if ms {
+            let source =
+                super::SCENE_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d");
+            let shader = module(device, "trino-shaders-ms-water-linear", twin(&source));
+            let bgl = water_bgl(device, true, false);
+            water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, format)
+        } else {
+            let groups = [g0, g1, g2, single];
+            water_pipelines(device, &sources.shader, groups, samples, format)
+        };
+        Base {
+            scene: scene_pipelines(device, &sources, samples, format),
+            water,
+        }
+    }
+
+    /// Build one part for a target (`hdr`, `ms`), whose float scenes are in
+    /// `float`. `mesh` and `linear`: for the parts that are built from them.
+    pub fn build(
+        &self,
+        device: &wgpu::Device,
+        part: Part,
+        (hdr, ms): (bool, bool),
+        float: wgpu::TextureFormat,
+        mesh: impl FnOnce() -> gpu_tnl::MeshSource,
+        linear: Option<&linear::LinearSource>,
+    ) -> BuiltPart {
+        let format = format(hdr, float);
+        match part {
+            Part::Base => BuiltPart::Base(Box::new(self.base(device, format, ms))),
+            Part::Mesh => BuiltPart::Mesh(Box::new(gpu_tnl::blend_pipelines(
+                device,
+                &mesh(),
+                samples(ms),
+                format,
+                hdr,
+            ))),
+            Part::Linear(terms, lamps) => {
+                let v = linear::Variant {
+                    terms,
+                    lamps,
+                    hdr,
+                    ms,
+                };
+                let src = linear.expect("asked for with the linear tier's");
+                BuiltPart::Linear(terms, lamps, Box::new(src.blend_pipes(device, v, float)))
+            }
+            Part::Shadow => BuiltPart::Shadow(Box::new(shadow::ShadowPipes::linear(
+                device,
+                &self.twins(device),
+                samples(ms),
+                format,
+            ))),
+            Part::Copies => {
+                let back = if hdr { float } else { OFFSCREEN_FORMAT };
+                let bgl = copy_layout(device, ms);
+                BuiltPart::Copies(copy_pipelines(device, &bgl, ms, [format, back]))
+            }
+        }
+    }
+}
+
+fn samples(ms: bool) -> u32 {
+    if ms { MSAA_SAMPLES } else { 1 }
+}
+
+impl BlendSet {
+    pub fn base(&self) -> &Base {
+        self.base.as_deref().expect("built before a linear pass")
+    }
+
+    pub fn has(&self, part: Part) -> bool {
+        match part {
+            Part::Base => self.base.is_some(),
+            Part::Mesh => self.mesh.is_some(),
+            Part::Linear(t, false) => self.linear[t as usize].is_some(),
+            Part::Linear(t, true) => self.lamps[t as usize].is_some(),
+            Part::Shadow => self.shadow.is_some(),
+            Part::Copies => self.copies.is_some(),
+        }
+    }
+
+    /// Take a built part (one that is there stays).
+    pub fn install(&mut self, built: BuiltPart) {
+        match built {
+            BuiltPart::Base(p) => {
+                self.base.get_or_insert(p);
+            }
+            BuiltPart::Mesh(p) => {
+                self.mesh.get_or_insert(*p);
+            }
+            BuiltPart::Linear(t, lamps, p) => {
+                let by = if lamps {
+                    &mut self.lamps
+                } else {
+                    &mut self.linear
+                };
+                by[t as usize].get_or_insert(*p);
+            }
+            BuiltPart::Shadow(p) => {
+                self.shadow.get_or_insert(*p);
+            }
+            BuiltPart::Copies(p) => {
+                self.copies.get_or_insert(p);
+            }
+        }
+    }
+}
+
+pub(super) struct LinearBlendGpu {
+    source: BlendSource,
+    /// The float scene's format (`PcRenderer::set_float`).
+    float: wgpu::TextureFormat,
     /// By HDR, then multisampled.
-    sets: [[Option<BlendSet>; 2]; 2],
+    sets: [[BlendSet; 2]; 2],
     between: Vec<Between>,
     /// Copy targets made so far (tests).
     pub made: u32,
     /// The copies' layouts, single and multisampled.
-    copy_bgl: [Option<wgpu::BindGroupLayout>; 2],
+    copy_bgl: [OnceLock<wgpu::BindGroupLayout>; 2],
 }
 
 pub(super) fn module(device: &wgpu::Device, label: &str, source: String) -> wgpu::ShaderModule {
@@ -363,22 +562,14 @@ pub(crate) fn scene_wgsl(webgl2: bool) -> String {
     } else {
         twin(super::SCENE_WGSL)
     };
-    twin + SHADOWS
+    twin + SHADOW_SHARE + SHADOWS
 }
 
 impl LinearBlendGpu {
-    pub fn new(
-        device: &wgpu::Device,
-        sources: &SceneSources,
-        water: (&[wgpu::BindGroupLayout; 3], &wgpu::BindGroupLayout),
-        webgl2: bool,
-    ) -> LinearBlendGpu {
+    pub fn new(source: BlendSource, float: wgpu::TextureFormat) -> LinearBlendGpu {
         LinearBlendGpu {
-            sources: SceneSources {
-                shader: module(device, "shaders.wgsl (linear blend)", scene_wgsl(webgl2)),
-                ..sources.clone()
-            },
-            water: (water.0.clone(), water.1.clone()),
+            source,
+            float,
             sets: Default::default(),
             between: Vec::new(),
             made: 0,
@@ -386,8 +577,34 @@ impl LinearBlendGpu {
         }
     }
 
-    pub fn set(&self, hdr: bool, ms: bool) -> Option<&BlendSet> {
-        self.sets[hdr as usize][ms as usize].as_ref()
+    pub fn set(&self, hdr: bool, ms: bool) -> &BlendSet {
+        &self.sets[hdr as usize][ms as usize]
+    }
+
+    pub fn source(&self) -> &BlendSource {
+        &self.source
+    }
+
+    pub fn has(&self, part: Part, (hdr, ms): (bool, bool)) -> bool {
+        self.set(hdr, ms).has(part)
+    }
+
+    /// [`BlendSet::install`] into a target's set.
+    pub fn install(&mut self, (hdr, ms): (bool, bool), built: BuiltPart) {
+        self.sets[hdr as usize][ms as usize].install(built);
+    }
+
+    pub fn release(&mut self) {
+        self.between.clear();
+    }
+
+    /// Draw the float scenes in `float` from here on, with the pipelines in
+    /// `parked` (built for it before, or none), which takes the ones of the
+    /// format before.
+    pub fn set_float(&mut self, float: wgpu::TextureFormat, parked: &mut [BlendSet; 2]) {
+        self.float = float;
+        std::mem::swap(&mut self.sets[1], parked);
+        self.between.retain(|b| !b.hdr);
     }
 
     /// Bytes of the copy targets.
@@ -404,60 +621,35 @@ impl LinearBlendGpu {
         });
     }
 
+    /// The parts a target's set still misses for `needs`.
+    pub fn missing(&self, needs: &Needs<'_>) -> Vec<Part> {
+        let set = self.set(needs.hdr, needs.ms);
+        let wanted = [
+            Some(Part::Base),
+            needs.mesh.map(|_| Part::Mesh),
+            needs
+                .linear
+                .map(|(_, terms, lamps)| Part::Linear(terms, lamps)),
+            needs.shadows.then_some(Part::Shadow),
+            (needs.route == Route::Copy).then_some(Part::Copies),
+        ];
+        wanted
+            .into_iter()
+            .flatten()
+            .filter(|p| !set.has(*p))
+            .collect()
+    }
+
     /// Build what is missing of a target's set.
     pub fn ensure(&mut self, device: &wgpu::Device, needs: Needs<'_>) {
-        let Needs { hdr, ms, .. } = needs;
-        let format = if hdr { post::HDR_FORMAT } else { SRGB_FORMAT };
-        let samples = if ms { MSAA_SAMPLES } else { 1 };
-        let set = self.sets[hdr as usize][ms as usize].get_or_insert_with(|| {
-            let ([g0, g1, g2], single) = &self.water;
-            let water = if ms {
-                let source =
-                    super::SCENE_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d");
-                let shader = module(device, "trino-shaders-ms-water-linear", twin(&source));
-                let bgl = water_bgl(device, true, false);
-                water_pipelines(device, &shader, [g0, g1, g2, &bgl], samples, format)
-            } else {
-                water_pipelines(
-                    device,
-                    &self.sources.shader,
-                    [g0, g1, g2, single],
-                    samples,
-                    format,
-                )
-            };
-            BlendSet {
-                scene: scene_pipelines(device, &self.sources, samples, format),
-                water,
-                mesh: None,
-                linear: [None, None],
-                shadow: None,
-                copies: None,
-            }
-        });
-        if let (None, Some(src)) = (&set.mesh, needs.mesh) {
-            set.mesh = Some(gpu_tnl::blend_pipelines(device, src, samples, format, hdr));
-        }
-        let lit = &mut set.linear[needs.mirrors as usize];
-        if let (None, Some(l)) = (&lit, needs.linear) {
-            *lit = Some(l.blend_pipes(device, format, samples, needs.mirrors));
-        }
-        if set.shadow.is_none() && needs.shadows {
-            set.shadow = Some(shadow::ShadowPipes::linear(
-                device,
-                &self.sources,
-                samples,
-                format,
-            ));
-        }
-        if set.copies.is_none() && needs.route == Route::Copy {
-            let bgl = self.copy_bgl[ms as usize].get_or_insert_with(|| copy_layout(device, ms));
-            let back = if hdr {
-                post::HDR_FORMAT
-            } else {
-                OFFSCREEN_FORMAT
-            };
-            set.copies = Some(copy_pipelines(device, bgl, ms, [format, back]));
+        let target = (needs.hdr, needs.ms);
+        for part in self.missing(&needs) {
+            let mesh = || needs.mesh.expect("wanted with it").clone();
+            let linear = needs.linear.map(|(src, ..)| src);
+            let built = self
+                .source
+                .build(device, part, target, self.float, mesh, linear);
+            self.install(target, built);
         }
     }
 
@@ -486,7 +678,7 @@ impl LinearBlendGpu {
             mip_level_count: 1,
             sample_count: if ms { MSAA_SAMPLES } else { 1 },
             dimension: wgpu::TextureDimension::D2,
-            format: if hdr { post::HDR_FORMAT } else { SRGB_FORMAT },
+            format: if hdr { self.float } else { SRGB_FORMAT },
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
@@ -495,6 +687,7 @@ impl LinearBlendGpu {
         self.between.push(Between {
             size,
             hdr,
+            texel: if hdr { post::texel(self.float) } else { 4 },
             ms,
             view: view.clone(),
             idle: 0,
@@ -511,14 +704,14 @@ impl LinearBlendGpu {
         (hdr, ms): (bool, bool),
         back: bool,
     ) -> Option<(wgpu::RenderPipeline, wgpu::BindGroup)> {
-        let pipe = self.set(hdr, ms)?.copies.as_ref()?[back as usize].clone();
-        let bgl = self.copy_bgl[ms as usize].as_ref()?;
+        let pipe = self.set(hdr, ms).copies.as_ref()?[back as usize].clone();
+        let bgl = self.copy_bgl[ms as usize].get_or_init(|| copy_layout(device, ms));
         Some((pipe, texture_group(device, bgl, from)))
     }
 }
 
 /// `from` bound alone, for a [`copy_layout`].
-fn texture_group(
+pub(super) fn texture_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     from: &wgpu::TextureView,
@@ -533,7 +726,7 @@ fn texture_group(
     })
 }
 
-fn copy_layout(device: &wgpu::Device, ms: bool) -> wgpu::BindGroupLayout {
+pub(super) fn copy_layout(device: &wgpu::Device, ms: bool) -> wgpu::BindGroupLayout {
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("trino-linear-blend-copy-bgl"),
         entries: &[wgpu::BindGroupLayoutEntry {
@@ -563,45 +756,61 @@ fn copy_pipelines(
         immediate_size: 0,
     });
     [("fs_to_linear", linear), ("fs_to_encoded", back)].map(|(fs, format)| {
-        super::pipes::render(
+        full_pipeline(
             device,
-            wgpu::RenderPipelineDescriptor {
-                label: Some("trino-linear-blend-copy"),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some("vs_copy"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                primitive: wgpu::PrimitiveState::default(),
-                // The scene pass's depth, left alone.
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(false),
-                    depth_compare: Some(wgpu::CompareFunction::Always),
-                    stencil: wgpu::StencilState::default(),
-                    bias: wgpu::DepthBiasState::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: if ms { MSAA_SAMPLES } else { 1 },
-                    ..Default::default()
-                },
-                multiview_mask: None,
-                cache: None,
-            },
+            &layout,
+            (&shader, "vs_copy", fs),
+            (format, None),
+            ms,
         )
     })
+}
+
+/// A full-screen draw first in a scene pass, the pass's depth left alone.
+pub(super) fn full_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    (shader, vs, fs): (&wgpu::ShaderModule, &str, &str),
+    (format, blend): (wgpu::TextureFormat, Option<wgpu::BlendState>),
+    ms: bool,
+) -> wgpu::RenderPipeline {
+    super::pipes::render(
+        device,
+        wgpu::RenderPipelineDescriptor {
+            label: Some(fs),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module: shader,
+                entry_point: Some(vs),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: shader,
+                entry_point: Some(fs),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: if ms { MSAA_SAMPLES } else { 1 },
+                ..Default::default()
+            },
+            multiview_mask: None,
+            cache: None,
+        },
+    )
 }
 
 #[cfg(test)]
@@ -628,7 +837,19 @@ mod tests {
             gpu_tnl::MESH_WATER_WGSL,
         ] {
             assert_eq!(count(&twin(s)), count(s));
-            assert_eq!(twin(s).matches("blend_decode(c.rgb)").count(), count(s));
+            // (A multiply draw's color is decoded inside `mul_mix`, once.)
+            let muls = s.matches("_mul(in: ").count();
+            assert_eq!(
+                twin(s).matches("blend_decode(c.rgb)").count(),
+                count(s) - muls
+            );
+            let mixes = s.matches("fn mul_mix(").count();
+            assert_eq!(
+                twin(s).matches("let by = blend_decode(").count(),
+                mixes,
+                "`mul_mix` moved"
+            );
+            assert_eq!(mixes, (muls > 0) as usize);
         }
     }
 }

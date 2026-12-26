@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use trino_platform_pc::SimProfile;
+use trino_runner_pc::golden::{Goldens, headless_or_skip};
 use trino_runner_pc::headless::{
-    AssetSource, Headless, HeadlessConfig, HeadlessError, Recorder, audio_frames_after, frame_hash,
-    rms,
+    AssetSource, Headless, HeadlessConfig, Recorder, audio_frames_after, frame_hash, rms,
 };
 
 const FIXTURE: &str = "assets/shared/replays/castle64_green.trec";
@@ -47,15 +47,7 @@ fn castle64() -> Option<Headless<castle64::Castle64Game>> {
     let cfg = HeadlessConfig::new("castle64", SimProfile::N64)
         .assets(AssetSource::Baked(baked().to_path_buf()))
         .strict(true);
-    match Headless::new(cfg, castle64::Castle64Game::new) {
-        Ok(h) => Some(h),
-        Err(HeadlessError::NoGpu(e)) => {
-            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
-            eprintln!("skipping: {e}");
-            None
-        }
-        Err(e) => panic!("{e}"),
-    }
+    headless_or_skip(cfg, castle64::Castle64Game::new)
 }
 
 fn read_png(path: &Path) -> (u32, u32, Vec<u8>) {
@@ -157,32 +149,11 @@ fn castle64_replays_headless_with_its_picture_and_sound_twice_alike() {
             .path()
             .join(format!("frames/frame_{:06}.png", GOLDEN_FRAME / EVERY)),
     );
-    let golden = repo().join(format!("tests/golden/pc/{name}.png"));
-    if std::env::var("TRINO_BLESS").is_ok() {
-        trino_runner_pc::write_png(&golden, w, h, &rgba).unwrap();
-        eprintln!("blessed golden: {}", golden.display());
-        return;
-    }
-    assert!(
-        golden.exists(),
-        "golden missing at {} — run with TRINO_BLESS=1 once and commit it",
-        golden.display()
-    );
-    let (gw, gh, want) = read_png(&golden);
-    assert_eq!((gw, gh), (w, h), "{name}: size");
-    let bad = rgba
-        .iter()
-        .zip(&want)
-        .filter(|(x, y)| x.abs_diff(**y) > 9)
-        .count();
-    if bad > (w * h / 100) as usize {
-        let actual = repo().join(format!("tests/golden/pc/actual/{name}.png"));
-        trino_runner_pc::write_png(&actual, w, h, &rgba).unwrap();
-        panic!(
-            "{name}: {bad} channel values differ by more than 9 (actual at {})",
-            actual.display()
-        );
-    }
+    // Steps of up to 9 a channel are those dither ties: they stay under the
+    // mean, and no pixel is another color but at an edge.
+    Goldens::new(repo(), "pc")
+        .check(&name, &(w, h, rgba))
+        .unwrap();
 }
 
 /// The fixture with player 1's A flipped on frame 100 (the self-test's

@@ -11,16 +11,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use trino_core::lit::{
-    self, Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, Reflection,
-    ShadowLookup,
+    self, Ambient, AmbientSh, ConeFade, LinearLight, LinearScene, LinearSurface, LocalFalloff,
+    Reflection, ShadowLookup, SkyId, SkyTable,
 };
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     Blend, Bloom, Color, DEFAULT_LIGHT, DetailTexture, DrawFlags, DynVertex, DynamicMesh,
-    EmissiveStrength, Fog, Instance, LayerBlend, LocalLight, Mat34, Material, ModelId, ModelParams,
-    PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId,
-    SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
+    EmissiveStrength, Fog, Instance, LayerBlend, LightShadow, LocalLight, Mat34, Material, ModelId,
+    ModelParams, PostSettings, RenderTarget, Renderer, Shading, ShadowCast, ShadowSettings,
+    SpriteId, SurfaceLayer, SurfaceLayers, TexFilter, Tonemap, Transform3, UvScroll, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::ShadowView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -641,6 +641,7 @@ fn setups() -> Vec<(&'static str, Setup)> {
                         horizon: v(0.9, 0.8, 0.7),
                         ground: v(0.12, 0.08, 0.05),
                         strength: 0.8,
+                        grazing: 0.0,
                     },
                     ..LinearLight::DEFAULT
                 },
@@ -649,6 +650,51 @@ fn setups() -> Vec<(&'static str, Setup)> {
                 wetness: 0.95,
                 gloss: 170,
                 metal: 128,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
+        // Issue #247's terms on top: the measured rim and the metal's own
+        // highlights, both partway.
+        (
+            "measured",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.4, 0.35, 0.3),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    diffuse: 0.96,
+                    reflection: Reflection {
+                        sky: v(0.3, 0.5, 1.1),
+                        horizon: v(0.9, 0.8, 0.7),
+                        ground: v(0.12, 0.08, 0.05),
+                        strength: 0.8,
+                        grazing: 0.9,
+                    },
+                    metal_shine: 0.3,
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.3),
+                wetness: 0.4,
+                gloss: 90,
+                metal: 110,
+                strength: EmissiveStrength::ONE,
+            },
+        ),
+        // A metal past the cap of its highlight.
+        (
+            "polished",
+            Setup {
+                light: sun(),
+                linear: LinearLight {
+                    sun: v(0.4, 0.35, 0.3),
+                    ambient: Ambient::Flat(v(0.1, 0.12, 0.15)),
+                    metal_shine: 1.0,
+                    ..LinearLight::DEFAULT
+                },
+                locals: lamps(0.3),
+                wetness: 0.0,
+                gloss: 250,
+                metal: 230,
                 strength: EmissiveStrength::ONE,
             },
         ),
@@ -828,6 +874,7 @@ fn a_white_metal_ball_in_the_shade_shows_the_sky() {
         horizon: Vec3::new(0.0, 1.0, 0.0),
         ground: Vec3::new(0.0, 0.0, 1.0),
         strength: 1.0,
+        grazing: 0.0,
     };
     let linear = LinearLight {
         sun: Vec3::ZERO,
@@ -922,6 +969,7 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
             horizon: one,
             ground: one,
             strength: 1.0,
+            grazing: 0.0,
         },
         ..LinearLight::DEFAULT
     };
@@ -959,6 +1007,50 @@ fn a_ball_that_is_no_metal_mirrors_at_its_edge() {
             matte.iter().all(|g| (0.005..0.05).contains(g)),
             "GPU {hw}: {matte:?}"
         );
+    }
+}
+
+/// Issue #247's rim on a ball of gloss 128, by hand: the share is
+/// (0.04 + 0.502·(1 − c)⁴) / (1 + 0.248²) = 0.0377 facing the camera, 0.0672
+/// at 60 degrees and 0.0990 at a cosine of 0.4.
+#[test]
+fn a_ball_shows_the_measured_rim() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let one = Vec3::ONE;
+    let linear = |strength, grazing| LinearLight {
+        sun: Vec3::ZERO,
+        ambient: Ambient::Flat(one * 0.1),
+        reflection: Reflection {
+            sky: one,
+            horizon: one,
+            ground: one,
+            strength,
+            grazing,
+        },
+        ..LinearLight::DEFAULT
+    };
+    let normals = [
+        Vec3::new(0.0, 0.0, -1.0),
+        Vec3::new(0.75f32.sqrt(), 0.0, -0.5),
+        Vec3::new(0.84f32.sqrt(), 0.0, -0.4),
+    ];
+    let p = ModelParams {
+        gloss: 128,
+        ..ModelParams::DEFAULT
+    };
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let bare = ball(&mut r, &linear(0.0, 1.0), p, &normals);
+        let rim = ball(&mut r, &linear(1.0, 1.0), p, &normals);
+        save_ball(&r, &format!("rim_ball_{}", if hw { "gpu" } else { "cpu" }));
+        for ((a, b), want) in rim.iter().zip(bare).zip([0.0377, 0.0672, 0.0990]) {
+            let got = a.x - b.x;
+            // (A pixel at the rim spans 0.01 of it.)
+            assert!((got - want).abs() < 0.015, "GPU {hw}: {got}, not {want}");
+        }
     }
 }
 
@@ -1014,20 +1106,31 @@ fn surroundings(k: f32, strength: f32) -> Reflection {
         horizon: Vec3::new(0.9, 0.7, 0.5) * k,
         ground: Vec3::new(0.1, 0.05, 0.02) * k,
         strength,
+        grazing: 0.0,
     }
 }
 
 /// The light the core gives a point seen from [`CAMERA`],
 /// before the tonemap.
 fn core_light(linear: &LinearLight, light: &Light, surface: LinearSurface) -> Vec3 {
+    seen_light(&CAMERA, linear, light, surface)
+}
+
+/// [`core_light`] from any camera.
+fn seen_light(
+    camera: &Camera3,
+    linear: &LinearLight,
+    light: &Light,
+    surface: LinearSurface,
+) -> Vec3 {
     let scene = LinearScene {
         linear,
         sun_dir: light.dir,
         locals: &[],
         wetness: 0.0,
-        eye: CAMERA.eye,
+        eye: camera.eye,
     };
-    let z = CAMERA.view().transform_point(surface.pos).z;
+    let z = camera.view().transform_point(surface.pos).z;
     lit::fog_linear(lit::shade_linear(&surface, &scene, 1.0), &light.fog, z)
 }
 
@@ -1063,39 +1166,95 @@ fn every_draw_mirrors_its_own_surroundings() {
         return;
     };
     setup(&mut r);
-    let states = [
+    let mirrors = [
         Reflection::OFF,
         surroundings(1.0, 1.0),
         surroundings(1.0, 0.5),
         surroundings(0.4, 1.0),
     ]
     .map(|reflection| LinearLight { reflection, ..LIN });
+    // And in nothing but the terms of issue #247, one, the other and none.
+    let rim = Reflection {
+        grazing: 1.0,
+        ..mirrors[1].reflection
+    };
+    let measured = [
+        mirrors[1],
+        LinearLight {
+            reflection: rim,
+            ..LIN
+        },
+        LinearLight {
+            metal_shine: 1.0,
+            ..mirrors[1]
+        },
+        LinearLight {
+            metal_shine: 1.0,
+            ..LIN
+        },
+    ];
     let p = ModelParams {
         gloss: 200,
         metal: 180,
         ..ModelParams::DEFAULT
     };
+    // Rougher and seen nearly edge-on, where the two shares part; the sun
+    // across from the camera, for the highlight.
+    let low = Camera3 {
+        eye: Vec3::new(0.0, 1.6, -5.0),
+        target: Vec3::ZERO,
+        ..CAMERA
+    };
+    let across = Light {
+        dir: Vec3::new(0.0, -0.3, -0.95),
+        ..slab_light()
+    };
+    let rough = ModelParams { gloss: 110, ..p };
+    every_state(&mut r, &CAMERA, &slab_light(), &mirrors, p);
+    every_state(&mut r, &low, &across, &measured, rough);
+}
+
+/// Four states in one frame, in both orders, each slab the core's color; no
+/// two of them the same.
+fn every_state(
+    r: &mut PcRenderer,
+    camera: &Camera3,
+    light: &Light,
+    states: &[LinearLight; 4],
+    p: ModelParams,
+) {
     let x = |i: usize| i as f32 - 1.5;
+    let want = |i: usize| {
+        let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
+        let light = seen_light(camera, &states[i], light, top);
+        (top.pos, lit::display(light))
+    };
+    for i in 0..4 {
+        for j in 0..i {
+            let (a, b) = (want(i).1, want(j).1);
+            let off = a.g.abs_diff(b.g).max(a.b.abs_diff(b.b));
+            assert!(off > 8, "{j} and {i}: {a:?}, {b:?}");
+        }
+    }
     for (hw, msaa) in [(true, false), (true, true), (false, false), (false, true)] {
         r.set_hw_tnl(hw);
         r.set_msaa(msaa);
         for order in [[0, 1, 2, 3], [3, 2, 1, 0]] {
             r.begin_frame(Color::BLACK);
-            r.set_camera(&CAMERA);
-            r.set_light(&slab_light());
+            r.set_camera(camera);
+            r.set_light(light);
             for i in order {
                 r.set_linear_light(Some(&states[i]));
                 let slab = obj(BOX, [x(i), 0.0, 0.0], 0.0, [0.8, 0.2, 0.8], p);
-                draw_objects(&mut r, &[slab]);
+                draw_objects(r, &[slab]);
             }
             r.end_frame();
             assert_eq!(r.frame_times().linear_states, 4);
             let img = r.read_offscreen();
-            for (i, linear) in states.iter().enumerate() {
-                let top = facing_up(Vec3::new(x(i), 0.2, 0.0), BOX_COLOR, &p);
-                let want = lit::display(core_light(linear, &slab_light(), top));
+            for i in 0..4 {
+                let (at, want) = want(i);
                 let what = format!("state {i} of {order:?}, gpu {hw}, msaa {msaa}");
-                close(px(&r, &img, top.pos), want, 2, &what);
+                close(px_from(camera, r.internal_size(), &img, at), want, 2, &what);
             }
         }
     }
@@ -1114,12 +1273,26 @@ fn a_reflection_past_white_reaches_the_tonemap() {
         tonemap: Tonemap::Reinhard,
         ..PostSettings::DEFAULT
     };
-    let linear = LinearLight {
+    let plain = LinearLight {
         reflection: surroundings(8.0, 1.0),
         ..LIN
     };
+    let measured = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..plain.reflection
+        },
+        metal_shine: 1.0,
+        ..plain
+    };
+    for (linear, gloss) in [(plain, 220), (measured, 60)] {
+        past_white(&mut r, &post, linear, gloss);
+    }
+}
+
+fn past_white(r: &mut PcRenderer, post: &PostSettings, linear: LinearLight, gloss: u8) {
     let p = ModelParams {
-        gloss: 220,
+        gloss,
         metal: 255,
         ..ModelParams::DEFAULT
     };
@@ -1134,13 +1307,13 @@ fn a_reflection_past_white_reaches_the_tonemap() {
         r.begin_frame(Color::BLACK);
         r.set_camera(&CAMERA);
         r.set_light(&sun());
-        r.set_post(Some(&post));
+        r.set_post(Some(post));
         r.set_linear_light(Some(&linear));
-        draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
+        draw_objects(r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], p)]);
         r.end_frame();
         let img = r.read_offscreen();
         close(
-            px(&r, &img, Vec3::ZERO),
+            px(r, &img, Vec3::ZERO),
             want,
             2,
             &format!("gpu {hw}, msaa {msaa}"),
@@ -1259,6 +1432,7 @@ fn absurd_surroundings_are_white() {
                     horizon: all,
                     ground: all,
                     strength,
+                    grazing: 0.0,
                 },
                 ..LIN
             };
@@ -2454,6 +2628,7 @@ fn reflection_cost_at_1080p() {
             horizon: Vec3::ONE,
             ground: Vec3::ONE * 0.1,
             strength: 1.0,
+            grazing: 0.0,
         },
         ..LIN
     };
@@ -2491,18 +2666,781 @@ fn reflection_cost_at_1080p() {
         ms.sort_by(f64::total_cmp);
         ms[ms.len() / 4]
     };
-    block(&LIN);
-    block(&on);
-    let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&on))).collect();
-    pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+    let grazing = LinearLight {
+        reflection: Reflection {
+            grazing: 1.0,
+            ..on.reflection
+        },
+        ..on
+    };
+    let measured = LinearLight {
+        metal_shine: 1.0,
+        ..grazing
+    };
     let per_1080p = |ms: f64| ms / (scale * scale) as f64;
-    let (off, with) = pairs[pairs.len() / 2];
-    let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
-    println!(
-        "a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame {:+.4} ms \
-         (quartiles {:+.4}..{:+.4})",
-        d(7),
-        d(3),
-        d(11)
+    for (name, linear) in [
+        ("the reflection", on),
+        ("with grazing", grazing),
+        ("with grazing and metal shine", measured),
+    ] {
+        block(&LIN);
+        block(&linear);
+        let mut pairs: Vec<(f64, f64)> = (0..15).map(|_| (block(&LIN), block(&linear))).collect();
+        pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let (off, with) = pairs[pairs.len() / 2];
+        let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+        println!(
+            "{name}: a frame of {scale}x{scale} 1080p: {off:.3} -> {with:.3} ms; per 1080p frame \
+             {:+.4} ms (quartiles {:+.4}..{:+.4})",
+            d(7),
+            d(3),
+            d(11)
+        );
+    }
+}
+
+/// A sky bright in a thin band at the horizon: a tenth of the height above
+/// it, a twenty-fifth below (issue #299).
+fn band(y: f32) -> Vec3 {
+    let (far, thin) = if y > 0.0 {
+        (Vec3::new(0.10, 0.18, 0.40), 0.10)
+    } else {
+        (Vec3::new(0.06, 0.05, 0.04), 0.04)
+    };
+    far + (Vec3::new(1.0, 0.85, 0.65) - far) * (-y.abs() / thin).exp()
+}
+
+/// `band` around height `y` as the GGX lobe of `gloss` gathers it, the
+/// normal and the eye along it: summed here, apart from the engine's bake.
+fn band_around(y: f32, gloss: f32) -> Vec3 {
+    let a2 = (1.0 - gloss).powi(4);
+    let across = (1.0 - y * y).max(0.0).sqrt();
+    let (mut sum, mut weight) = (Vec3::ZERO, 0.0);
+    for i in 0..96 {
+        let u = (i as f32 + 0.5) / 96.0;
+        let c = ((1.0 - u) / (1.0 + (a2 - 1.0) * u)).sqrt();
+        let nl = 2.0 * c * c - 1.0;
+        for j in 0..40 {
+            let p = std::f32::consts::PI * (j as f32 + 0.5) / 40.0;
+            let h = (1.0 - c * c).sqrt() * p.cos() * across + c * y;
+            sum += band((2.0 * c * h - y).clamp(-1.0, 1.0)) * nl.max(0.0);
+            weight += nl.max(0.0);
+        }
+    }
+    sum * (1.0 / weight)
+}
+
+/// A ball of radius 1 with exact normals.
+fn fine_ball() -> (Vec<DynVertex>, Vec<u16>) {
+    let (rings, turns) = (120u16, 160u16);
+    let mut verts = Vec::new();
+    let mut idx = Vec::new();
+    for i in 0..=rings {
+        let a = std::f32::consts::PI * i as f32 / rings as f32;
+        for j in 0..=turns {
+            let b = std::f32::consts::TAU * j as f32 / turns as f32;
+            let n = Vec3::new(a.sin() * b.cos(), a.cos(), a.sin() * b.sin());
+            verts.push(DynVertex::new(n, n, Color::WHITE));
+            if i < rings && j < turns {
+                let at = i * (turns + 1) + j;
+                let below = at + turns + 1;
+                idx.extend([at, at + 1, below, at + 1, below + 1, below]);
+            }
+        }
+    }
+    (verts, idx)
+}
+
+/// Issue #299's acceptance: a white metal sphere in the shade under a banded
+/// sky, at five glosses, pixel by pixel on both paths, against the GGX
+/// integral of the sky times the rim's law: 2/255 on average and 6 at the
+/// worst. The three colors nearest to the sky are printed beside it. Without
+/// the law the table is read where the core says, which is not there.
+#[test]
+fn metal_spheres_show_a_banded_sky() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let table = SkyTable::bake(&band);
+    let (verts, idx) = fine_ball();
+    let ball = DynamicMesh::new(&verts, &idx);
+    // (Least squares over even heights, as in `crates/core/tests/sky_table.rs`.)
+    let three = Reflection {
+        sky: Vec3::new(0.0251, 0.1456, 0.4533),
+        horizon: Vec3::new(0.3037, 0.2891, 0.3084),
+        ground: Vec3::new(-0.0573, -0.0657, -0.0913),
+        strength: 1.0,
+        grazing: 1.0,
+    };
+    for gloss in [51u8, 102, 153, 204, 242] {
+        let g = gloss as f32 / 255.0;
+        let blurred: Vec<Vec3> = (0..=400)
+            .map(|i| band_around(i as f32 / 200.0 - 1.0, g))
+            .collect();
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut shown = [(0.0f32, 0u32, 0u32); 3];
+            for (shot, shown) in shown.iter_mut().enumerate() {
+                let (tabled, law) = (shot > 0, shot < 2);
+                let plain = Reflection {
+                    grazing: 0.0,
+                    ..three
+                };
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&FAR);
+                r.set_light(&sun());
+                let id = r.push_sky(&table);
+                r.set_linear_light(Some(&LinearLight {
+                    sun: Vec3::ZERO,
+                    reflection: if law { three } else { plain },
+                    sky_table: if tabled { id } else { SkyId::NONE },
+                    ..LinearLight::DEFAULT
+                }));
+                r.draw_mesh(
+                    &ball,
+                    &Mat34::IDENTITY,
+                    &ModelParams {
+                        gloss,
+                        metal: 255,
+                        ..ModelParams::DEFAULT
+                    },
+                );
+                r.end_frame();
+                let img = r.read_offscreen();
+                if tabled && law {
+                    save_ball(
+                        &r,
+                        &format!("sky_table_{gloss}_{}", if hw { "gpu" } else { "cpu" }),
+                    );
+                }
+                let (w, h) = r.internal_size();
+                // The renderer's own focal length (`px_from`).
+                let half = FAR.fov_y * 0.5;
+                let focal = math3d::cos(half) / math3d::sin(half) * h as f32 * 0.5;
+                for (i, p) in img.as_chunks::<4>().0.iter().enumerate() {
+                    let i = i as u32;
+                    // The ray through the pixel's middle, against the ball.
+                    let d = Vec3::new(
+                        ((i % w) as f32 + 0.5 - w as f32 * 0.5) / focal,
+                        (h as f32 * 0.5 - (i / w) as f32 - 0.5) / focal,
+                        1.0,
+                    )
+                    .normalized();
+                    let along = -FAR.eye.dot(d);
+                    let nearest = FAR.eye + d * along;
+                    let q = nearest.dot(nearest);
+                    if q > 0.98 {
+                        continue;
+                    }
+                    let n = FAR.eye + d * (along - (1.0 - q).sqrt());
+                    let nv = -n.dot(d);
+                    let x = (2.0 * nv * n.y + d.y + 1.0).clamp(0.0, 2.0) * 200.0;
+                    let k = (x as usize).min(399);
+                    let light = blurred[k] + (blurred[k + 1] - blurred[k]) * (x - k as f32);
+                    let want = lit::display(if law {
+                        light * (1.0 / (1.0 + (1.0 - g).powi(4)))
+                    } else {
+                        plain.mirrored_by(Some(&table), n, d * -1.0, g, Vec3::ONE, 1.0)
+                    });
+                    for (a, b) in p.iter().zip([want.r, want.g, want.b]) {
+                        let off = a.abs_diff(b) as u32;
+                        shown.0 += off as f32;
+                        shown.1 += 1;
+                        shown.2 = shown.2.max(off);
+                    }
+                }
+            }
+            let [(was, n, before), (is, _, worst), (core, _, far)] = shown;
+            let core = core / n as f32;
+            assert!(
+                core < 0.6 && far <= 3,
+                "gloss {gloss}: {core}/{far} from the core"
+            );
+            let (was, is) = (was / n as f32, is / n as f32);
+            println!("gloss {gloss}, GPU {hw}: {was:.2}/{before} -> {is:.2}/{worst} over {n}");
+            assert!(n > 100_000, "the ball is small: {n}");
+            assert!(is <= 2.0 && worst <= 6, "gloss {gloss}, GPU {hw}");
+            assert!(was > 4.0, "gloss {gloss}: three colors do as well");
+        }
+    }
+}
+
+/// A frame's draws each mirror their own sky: eight tables, a ninth refused
+/// (the three colors then), an id kept from another frame refused too, one
+/// light without a table among them, and a table rewritten in the next
+/// frame. On both paths, straight, under the post stack and blended linear.
+#[test]
+fn every_draw_mirrors_its_own_table() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let green = Reflection {
+        sky: Vec3::new(0.0, 0.5, 0.0),
+        horizon: Vec3::new(0.0, 0.5, 0.0),
+        ground: Vec3::new(0.0, 0.5, 0.0),
+        strength: 1.0,
+        grazing: 0.0,
+    };
+    // Rows that differ, so a wrong one shows: the polished holds the color.
+    let sky = |k: f32| {
+        let mut t = SkyTable::bake(&|_| Vec3::ZERO);
+        t.cells[0] = [Vec3::new(k, 0.0, 1.0 - k); SkyTable::HEIGHTS];
+        t
+    };
+    let mirror = ModelParams {
+        gloss: 255,
+        metal: 255,
+        shadow: ShadowCast::None,
+        ..ModelParams::DEFAULT
+    };
+    let mut stale = SkyId::NONE;
+    for round in 0..2 {
+        for (hw, post, blend) in [
+            (true, false, false),
+            (false, false, false),
+            (true, true, false),
+            (false, true, false),
+            (true, false, true),
+            (false, true, true),
+        ] {
+            r.set_hw_tnl(hw);
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&CAMERA);
+            r.set_light(&sun());
+            if post {
+                r.set_post(Some(&PostSettings {
+                    tonemap: Tonemap::None,
+                    ..PostSettings::DEFAULT
+                }));
+            }
+            r.set_linear_blend(Some(&lit::LinearBlend {
+                scene: blend,
+                ..Default::default()
+            }));
+            let draw = |r: &mut PcRenderer, i: usize, id: SkyId| {
+                let light = LinearLight {
+                    sun: Vec3::ZERO,
+                    reflection: green,
+                    sky_table: id,
+                    ..LinearLight::DEFAULT
+                };
+                r.set_linear_light(Some(&light));
+                let at = [(i % 6) as f32 * 0.7 - 1.75, 0.0, (i / 6) as f32];
+                // (White where the color of the box counts.)
+                let p = ModelParams {
+                    tint: Color::WHITE,
+                    ..mirror
+                };
+                draw_objects(r, &[obj(BOX, at, 0.0, [0.5, 0.2, 0.5], p)]);
+                Vec3::new(at[0], 0.2, at[2])
+            };
+            let mut want = Vec::new();
+            for i in 0..8 {
+                let k = 0.1 + 0.1 * i as f32 + 0.05 * round as f32;
+                let id = r.push_sky(&sky(k));
+                assert_eq!(id.slot(), Some(i));
+                want.push((draw(&mut r, i, id), Vec3::new(k, 0.0, 1.0 - k)));
+            }
+            let ninth = r.push_sky(&sky(0.99));
+            assert_eq!(ninth, SkyId::NONE);
+            want.push((draw(&mut r, 8, ninth), green.sky));
+            want.push((draw(&mut r, 9, stale), green.sky));
+            want.push((draw(&mut r, 10, SkyId::NONE), green.sky));
+            // The first again: equal tables are one.
+            let first = r.push_sky(&sky(0.1 + 0.05 * round as f32));
+            assert_eq!(first.slot(), Some(0));
+            stale = first;
+            r.end_frame();
+            let img = r.read_offscreen();
+            let box_light = lit::linear(BOX_COLOR).x;
+            for (i, (at, c)) in want.into_iter().enumerate() {
+                let what = format!("{i}, round {round}, GPU {hw}, post {post}, linear {blend}");
+                close(px(&r, &img, at), lit::display(c * box_light), 3, &what);
+            }
+        }
+    }
+}
+
+/// Asked for, a translucent, additive or multiplying draw loses the sun the
+/// shadow takes, as the core works out; not asked, told not to receive, or in
+/// the next frame, it keeps it. It is never written to the map, and what is
+/// opaque looks the same either way.
+#[test]
+fn a_translucent_draw_receives_the_shadow_it_asks_for() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let floor = |params| obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], params);
+    let glass = ModelParams {
+        tint: Color::rgba(255, 255, 255, 128),
+        ..ModelParams::DEFAULT
+    };
+    let blend = |blend| ModelParams { blend, ..glass };
+    let at = Vec3::ZERO;
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        let mut shot = |on: bool, params: ModelParams, caster: bool, post: bool| {
+            r.begin_frame(Color::rgb(90, 90, 90));
+            r.set_camera(&CAMERA);
+            r.set_light(&sun());
+            r.set_shadows(Some(&SHADOWS));
+            r.set_linear_light(Some(&LIN));
+            if post {
+                r.set_post(Some(&PostSettings::DEFAULT));
+            }
+            // Off without a word: a frame before it had asked.
+            if on {
+                r.set_translucent_shadows(true);
+            }
+            draw_objects(&mut r, &[floor(params)]);
+            if caster {
+                draw_objects(&mut r, &[roof(CASTS)]);
+            }
+            r.end_frame();
+            let img = r.read_offscreen();
+            (px(&r, &img, at), img)
+        };
+        let light = lit::linear(FLOOR_COLOR);
+        let sunny = 0.2 - sun().dir.normalized().y;
+        for post in [false, true] {
+            for (mix, params) in [
+                (Blend::Alpha, glass),
+                (Blend::Add, blend(Blend::Add)),
+                (Blend::Multiply, blend(Blend::Multiply)),
+            ] {
+                let want = |k: f32| {
+                    let c = lit::display(light * k);
+                    let a = 128.0 / 255.0;
+                    let f = |c: u8| match mix {
+                        Blend::Alpha => c as f32 * a + 90.0 * (1.0 - a),
+                        Blend::Add => (90.0 + c as f32 * a).min(255.0),
+                        Blend::Multiply => 90.0 * (c as f32 / 255.0 * a + 1.0 - a),
+                    };
+                    Color::rgb(f(c.r) as u8, f(c.g) as u8, f(c.b) as u8)
+                };
+                let what = format!("{mix:?}, GPU {hw}, post {post}");
+                close(shot(true, params, true, post).0, want(0.2), 2, &what);
+                close(shot(false, params, true, post).0, want(sunny), 2, &what);
+                close(shot(true, params, false, post).0, want(sunny), 2, &what);
+                let never = ModelParams {
+                    flags: DrawFlags::NO_SHADOW_RECEIVE,
+                    ..params
+                };
+                close(shot(true, never, true, post).0, want(sunny), 2, &what);
+            }
+        }
+        let mut opaque = |on| shot(on, ModelParams::DEFAULT, true, false).1;
+        assert!(
+            opaque(true) == opaque(false),
+            "GPU {hw}: opaque draws moved"
+        );
+        // Its own shadow is not cast: a translucent roof leaves the floor lit.
+        let roofed = |on: bool, r: &mut PcRenderer| {
+            r.begin_frame(Color::BLACK);
+            r.set_camera(&CAMERA);
+            r.set_light(&sun());
+            r.set_shadows(Some(&SHADOWS));
+            r.set_linear_light(Some(&LIN));
+            r.set_translucent_shadows(on);
+            let see_through = ModelParams {
+                tint: glass.tint,
+                ..CASTS
+            };
+            draw_objects(r, &[floor(ModelParams::DEFAULT), roof(see_through)]);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        assert!(
+            roofed(true, &mut r) == roofed(false, &mut r),
+            "GPU {hw}: it casts"
+        );
+    }
+}
+
+/// The same under a marked lamp, no sun: asked for, a translucent draw loses
+/// the lamp a wall hides; not asked, told not to, or with no mark, it keeps
+/// it.
+#[test]
+fn a_translucent_draw_receives_a_marked_lamps_shadow() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let lamp = LocalLight::point(Vec3::new(1.5, 3.0, -0.6), Color::rgb(255, 230, 200), 8.0);
+    let linear = LinearLight {
+        sun: Vec3::ZERO,
+        ..LIN
+    };
+    // Between the lamp and the origin.
+    let blocker = obj(BOX, [0.9, 1.75, -0.36], 0.0, [0.4, 0.1, 0.4], CASTS);
+    let glass = ModelParams {
+        tint: Color::rgba(255, 255, 255, 128),
+        ..ModelParams::DEFAULT
+    };
+    let (hidden, open) = (Vec3::ZERO, Vec3::new(-1.2, 0.0, -0.8));
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for blend in [Blend::Alpha, Blend::Add, Blend::Multiply] {
+            let mut shot = |on: bool, marked: bool, flags: DrawFlags| {
+                r.begin_frame(Color::rgb(90, 90, 90));
+                r.set_camera(&CAMERA);
+                r.set_light(&sun());
+                r.set_local_lights(&[lamp]);
+                if marked {
+                    r.set_light_shadows(&[LightShadow::of(&lamp)]);
+                }
+                r.set_linear_light(Some(&linear));
+                r.set_translucent_shadows(on);
+                let params = ModelParams {
+                    blend,
+                    flags,
+                    ..glass
+                };
+                draw_objects(&mut r, &[obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], params)]);
+                draw_objects(&mut r, std::slice::from_ref(&blocker));
+                r.end_frame();
+                let img = r.read_offscreen();
+                [hidden, open].map(|at| px(&r, &img, at))
+            };
+            let want = |at: Vec3, seen: f32| {
+                let scene = LinearScene {
+                    linear: &linear,
+                    sun_dir: sun().dir,
+                    locals: &[lamp],
+                    wetness: 0.0,
+                    eye: CAMERA.eye,
+                };
+                let s = facing_up(at, FLOOR_COLOR, &ModelParams::DEFAULT);
+                let c = lit::display(lit::shade_linear_lamps(&s, &scene, 1.0, &|_| seen));
+                let a = 128.0 / 255.0;
+                let f = |c: u8| match blend {
+                    Blend::Alpha => c as f32 * a + 90.0 * (1.0 - a),
+                    Blend::Add => (90.0 + c as f32 * a).min(255.0),
+                    Blend::Multiply => 90.0 * (c as f32 / 255.0 * a + 1.0 - a),
+                };
+                Color::rgb(f(c.r) as u8, f(c.g) as u8, f(c.b) as u8)
+            };
+            for (on, marked, flags, seen) in [
+                (true, true, DrawFlags::NONE, 0.0),
+                (false, true, DrawFlags::NONE, 1.0),
+                (true, true, DrawFlags::NO_SHADOW_RECEIVE, 1.0),
+                (true, false, DrawFlags::NONE, 1.0),
+            ] {
+                let what = format!("{blend:?}, GPU {hw}, on {on}, marked {marked}, {flags:?}");
+                let [a, b] = shot(on, marked, flags);
+                close(a, want(hidden, seen), 3, &what);
+                close(b, want(open, 1.0), 3, &format!("{what}, in the open"));
+            }
+        }
+    }
+}
+
+/// Copies of one call that blend take the shadows separate draws take, the
+/// sun's and a marked lamp's, asked for or not.
+#[test]
+fn translucent_instances_receive_as_separate_draws() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let lamp = LocalLight::point(Vec3::new(1.5, 3.0, -0.6), Color::rgb(255, 230, 200), 8.0);
+    let lamps_only = LinearLight {
+        sun: Vec3::ZERO,
+        ..LIN
+    };
+    // Under the roof's shadow and out of it, under the lamp's and out of it.
+    let panes: Vec<Obj> = [-1.6, -0.5, 0.6, 1.7]
+        .map(|x| {
+            obj(
+                BOX,
+                [x, 0.0, 0.0],
+                0.0,
+                [0.8, 0.05, 0.8],
+                ModelParams::DEFAULT,
+            )
+        })
+        .to_vec();
+    let sun_case = (LIN, roof(CASTS), false);
+    let blocker = obj(BOX, [0.9, 1.75, -0.36], 0.0, [0.4, 0.1, 0.4], CASTS);
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        for (linear, caster, lamp_lit) in [sun_case.clone(), (lamps_only, blocker.clone(), true)] {
+            for blend in [Blend::Alpha, Blend::Add, Blend::Multiply] {
+                let params = ModelParams {
+                    tint: Color::rgba(255, 255, 255, 128),
+                    blend,
+                    ..ModelParams::DEFAULT
+                };
+                let mut shot = |on: bool, copies: bool| {
+                    r.begin_frame(Color::rgb(90, 90, 90));
+                    r.set_camera(&CAMERA);
+                    r.set_light(&sun());
+                    if lamp_lit {
+                        r.set_local_lights(&[lamp]);
+                        r.set_light_shadows(&[LightShadow::of(&lamp)]);
+                    } else {
+                        r.set_shadows(Some(&SHADOWS));
+                    }
+                    r.set_linear_light(Some(&linear));
+                    draw_objects(&mut r, std::slice::from_ref(&caster));
+                    r.set_translucent_shadows(on);
+                    if copies {
+                        let all: Vec<_> = panes.iter().map(|p| Instance::new(p.matrix)).collect();
+                        r.draw_model_instances(BOX, &all, &params);
+                    } else {
+                        for p in &panes {
+                            r.draw_model_matrix(BOX, &p.matrix, Material::VertexLit, &params);
+                        }
+                    }
+                    r.end_frame();
+                    r.read_offscreen()
+                };
+                let what = format!("{blend:?}, GPU {hw}, lamp {lamp_lit}");
+                let (on, off) = (shot(true, true), shot(false, true));
+                assert!(on == shot(true, false), "{what}: asked");
+                assert!(off == shot(false, false), "{what}: not asked");
+                let moved = on.iter().zip(&off).filter(|(a, b)| a.abs_diff(**b) > 5);
+                assert!(moved.count() > 500, "{what}: no shadow on the copies");
+            }
+        }
+    }
+}
+
+/// A spot faded by each curve over the floor, both falloffs, both paths,
+/// against the core along a line from its middle out.
+#[test]
+fn a_cone_draws_the_curve_it_is_told() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    setup(&mut r);
+    let lamp = LocalLight::spot(
+        Vec3::new(0.0, 2.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        0.1,
+        0.8,
+        Color::rgb(255, 230, 200),
+        6.0,
+    )
+    .with_intensity(3.0);
+    let floor = obj(FLOOR, [0.0; 3], 0.0, [1.0; 3], ModelParams::DEFAULT);
+    for falloff in [LocalFalloff::Smooth, LocalFalloff::InverseSquare] {
+        let lamp = match falloff {
+            LocalFalloff::Smooth => lamp.with_intensity(0.8),
+            _ => lamp,
+        };
+        for hw in [true, false] {
+            r.set_hw_tnl(hw);
+            let mut images = Vec::new();
+            for cone in [ConeFade::Falloff, ConeFade::Smooth, ConeFade::Squared] {
+                let linear = LinearLight {
+                    sun: Vec3::ZERO,
+                    falloff,
+                    cone,
+                    ..LinearLight::DEFAULT
+                };
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&CAMERA);
+                r.set_light(&sun());
+                r.set_local_lights(&[lamp]);
+                r.set_linear_light(Some(&linear));
+                draw_objects(&mut r, std::slice::from_ref(&floor));
+                r.end_frame();
+                let img = r.read_offscreen();
+                for i in 0..10 {
+                    let at = Vec3::new(i as f32 * 0.2, 0.0, 0.0);
+                    let want = lit::shade_linear(
+                        &facing_up(at, FLOOR_COLOR, &ModelParams::DEFAULT),
+                        &LinearScene {
+                            linear: &linear,
+                            sun_dir: sun().dir,
+                            locals: &[lamp],
+                            wetness: 0.0,
+                            eye: CAMERA.eye,
+                        },
+                        1.0,
+                    );
+                    let what = format!("{falloff:?}, {cone:?}, {i}, GPU {hw}");
+                    close(px(&r, &img, at), lit::display(want), 3, &what);
+                }
+                images.push(img);
+            }
+            let own = if falloff == LocalFalloff::Smooth {
+                1
+            } else {
+                2
+            };
+            assert!(images[0] == images[own], "{falloff:?}: the default moved");
+            assert!(images[1] != images[2], "{falloff:?}: one curve");
+        }
+    }
+}
+
+/// What each of issue #299's four costs per 1080p frame, against the same
+/// frame without it: a floor filling the picture, in alternating pairs. In
+/// release: `TRINO_BENCH_SCALE=4 cargo test --release -p trino-platform-pc
+/// --test linear_light sky_cost -- --ignored --nocapture`
+#[test]
+#[ignore = "a measurement"]
+fn sky_cost_at_1080p() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let scale: u32 = std::env::var("TRINO_BENCH_SCALE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    r.set_internal_size(1920 * scale, 1080 * scale);
+    setup(&mut r);
+    println!("adapter: {}, {:?}", r.adapter_info(), r.internal_size());
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 2.0, -0.01),
+        target: Vec3::ZERO,
+        ..Camera3::DEFAULT
+    };
+    let table = SkyTable::bake(&band);
+    let mirror = LinearLight {
+        reflection: Reflection {
+            sky: Vec3::new(0.3, 0.5, 1.0),
+            horizon: Vec3::ONE,
+            ground: Vec3::ONE * 0.1,
+            strength: 1.0,
+            grazing: 1.0,
+        },
+        ..LIN
+    };
+    let shiny = LinearLight {
+        metal_shine: 1.0,
+        ..mirror
+    };
+    let ambient = |ambient| LinearLight { ambient, ..LIN };
+    let (sky, ground) = (Vec3::new(0.3, 0.5, 1.0), Vec3::ONE * 0.1);
+    let cone = |cone| LinearLight { cone, ..LIN };
+    #[derive(Clone, Copy)]
+    struct Case {
+        linear: LinearLight,
+        table: bool,
+        lamp: bool,
+        /// A pane over the whole picture; does it take the shadow?
+        pane: Option<bool>,
+    }
+    let case = |linear| Case {
+        linear,
+        table: false,
+        lamp: false,
+        pane: None,
+    };
+    let lamp = LocalLight::spot(
+        Vec3::new(0.0, 3.0, 0.0),
+        Vec3::new(0.0, -1.0, 0.0),
+        0.2,
+        1.0,
+        Color::WHITE,
+        9.0,
     );
+    let floor = |alpha: u8, y: f32| {
+        obj(
+            FLOOR,
+            [0.0, y, 0.0],
+            0.0,
+            [1.0; 3],
+            ModelParams {
+                gloss: 128,
+                metal: 128,
+                ..ModelParams::tinted(Color::rgba(255, 255, 255, alpha))
+            },
+        )
+    };
+    let (ground_slab, pane) = (floor(255, 0.0), floor(128, 0.5));
+    let mut block = |c: &Case| {
+        let mut ms: Vec<f64> = (0..60)
+            .map(|_| {
+                let t = std::time::Instant::now();
+                r.begin_frame(Color::BLACK);
+                r.set_camera(&camera);
+                r.set_light(&sun());
+                if c.lamp {
+                    r.set_local_lights(&[lamp]);
+                }
+                if c.pane.is_some() {
+                    r.set_shadows(Some(&SHADOWS));
+                    r.set_translucent_shadows(c.pane == Some(true));
+                }
+                let mut linear = c.linear;
+                if c.table {
+                    linear.sky_table = r.push_sky(&table);
+                }
+                r.set_linear_light(Some(&linear));
+                draw_objects(&mut r, std::slice::from_ref(&ground_slab));
+                if c.pane.is_some() {
+                    draw_objects(&mut r, std::slice::from_ref(&pane));
+                }
+                r.end_frame();
+                r.wait_gpu();
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[ms.len() / 4]
+    };
+    let per_1080p = |ms: f64| ms / (scale * scale) as f64;
+    let tabled = |linear| Case {
+        table: true,
+        ..case(linear)
+    };
+    let lit = |linear| Case {
+        lamp: true,
+        ..case(linear)
+    };
+    let paned = |on| Case {
+        pane: Some(on),
+        ..case(LIN)
+    };
+    for (name, off, on) in [
+        ("the same frame twice", case(LIN), case(LIN)),
+        ("a table over three colors", case(shiny), tabled(shiny)),
+        ("the whole reflection by table", case(LIN), tabled(shiny)),
+        (
+            "an equator over sky and ground",
+            case(ambient(Ambient::Trilight {
+                sky,
+                equator: (sky + ground) * 0.5,
+                ground,
+            })),
+            case(ambient(Ambient::Trilight {
+                sky,
+                equator: Vec3::ONE,
+                ground,
+            })),
+        ),
+        (
+            "a cone's ramp squared over the S",
+            lit(cone(ConeFade::Smooth)),
+            lit(cone(ConeFade::Squared)),
+        ),
+        ("a pane that takes the shadow", paned(false), paned(true)),
+    ] {
+        block(&off);
+        block(&on);
+        let mut pairs: Vec<(f64, f64)> = (0..11).map(|_| (block(&off), block(&on))).collect();
+        pairs.sort_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)));
+        let d = |i: usize| per_1080p(pairs[i].1 - pairs[i].0);
+        println!(
+            "{name}: {:.3} -> {:.3} ms; per 1080p frame {:+.4} ms (quartiles {:+.4}..{:+.4})",
+            pairs[5].0,
+            pairs[5].1,
+            d(5),
+            d(2),
+            d(8)
+        );
+    }
 }

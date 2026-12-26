@@ -29,6 +29,7 @@ pub mod bundle;
 pub mod caps;
 pub mod clock;
 pub mod collide;
+pub mod cursor;
 pub mod curve;
 pub mod density;
 pub mod determinism;
@@ -43,6 +44,7 @@ pub mod i18n;
 pub mod image;
 pub mod impostor;
 pub mod input;
+pub mod lamp_shadow;
 pub mod layers;
 pub mod light;
 pub mod liquid;
@@ -73,12 +75,16 @@ pub mod replay;
 pub mod ribbon;
 pub mod rng;
 pub mod rumble;
+pub mod runtime_texture;
 pub mod save;
 pub mod scalar;
 pub mod scene;
+pub mod scene_light;
 pub mod services;
 pub mod shadow;
+pub mod sky_table;
 pub mod snapshot;
+pub mod sprite_alpha;
 pub mod stereo;
 pub mod surface;
 pub mod target;
@@ -88,6 +94,7 @@ pub mod tilemap;
 pub mod touch;
 pub mod trace;
 mod trig;
+pub mod tuning;
 pub mod ui;
 pub mod url;
 pub mod version;
@@ -115,6 +122,7 @@ pub use audio::{
 pub use caps::{Caps, CapsError, Family, HwTier, TexelFormat};
 pub use clock::{Civil, PinnedClock};
 pub use collide::{MoveResult, move_and_collide};
+pub use cursor::{CursorAction, CursorMode, HostedCursor, LockAction};
 pub use curve::{Curve, CurveError, CurveKey, Wrap};
 pub use dynamic_mesh::{DynVertex, DynamicMesh, DynamicMeshError, smooth_normals};
 pub use entity::{Entity, EntityId, EntityStore};
@@ -125,7 +133,8 @@ pub use group::{GroupId, GroupTable, LoadState, MemoryReport};
 pub use i18n::{Arg, LangId, LangTag, Localizer, StrKey};
 pub use image::RgbaImage;
 pub use impostor::Impostor;
-pub use input::{Button, Input, InputState, Key, KeySet, PointerButton};
+pub use input::{Button, Input, InputState, Key, KeySet, PointerButton, PointerLatch};
+pub use lamp_shadow::LightShadow;
 pub use layers::{LayerBlend, LayersId, SurfaceLayer, SurfaceLayers};
 pub use light::{
     GroundPool, LightKind, LightList, LightTier, LocalLight, MAX_LOCAL_LIGHTS, MAX_VERTEX_LIGHTS,
@@ -154,10 +163,10 @@ pub use players::{
     PlayerSetup, PlayersInput, PlayersRequest, Seats, first_seat,
 };
 pub use post::{
-    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, SpeedBlur, Tonemap,
-    draw_glow,
+    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, ScenePrecision, SpeedBlur,
+    Tonemap, draw_glow,
 };
-pub use precompile::{PrecompileMode, PrecompileRequest, PrecompileStatus};
+pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
 pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,
@@ -167,7 +176,7 @@ pub use render::{
     AnimBlend, AnimRef, BillboardParams, Blend, ClipId, DetailTexture, FontId, FrameStats,
     GlyphPose, Instance, Material, MaterialId, ModelId, ModelParams, Palette, Renderer, Screen,
     Shading, SpriteId, SpriteParams, SubmeshSurface, TexFilter, TextAlign, TextFx, TextOutline,
-    TextParams, Transform3, Vertex2d,
+    TextParams, Transform3, Vertex2d, preload_model,
 };
 pub use render3d::{
     Camera3, ClipInfo, DEFAULT_LIGHT, Fog, Light, MAX_CONSOLE_WEIGHTS, MAX_JOINTS, MAX_JOINTS_WIDE,
@@ -182,9 +191,13 @@ pub use ribbon::{
 };
 pub use rng::Rng;
 pub use rumble::{DutyCycle, HostedRumble, Rumble, RumbleSupport};
+pub use runtime_texture::{TextureImage, TextureRefused, TextureWrite};
 pub use scene::{
     BakedScene, LodLevel, LodPick, Lods, NODE_SURFACES_BYTES, NodeAccess, NodeOutline, SceneNode,
     SubmeshSurfaces, Tags, node_access, node_surfaces,
+};
+pub use scene_light::{
+    LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,
@@ -195,6 +208,7 @@ pub use shadow::{
     MAX_SHADOW_PLANES, ShadowCast, ShadowFrame, ShadowPlane, ShadowSettings, ShadowStats,
     ShadowTier,
 };
+pub use sprite_alpha::SpriteAlpha;
 pub use stereo::{
     Eye, LayerDepth, StereoFrame, StereoGovernor, StereoMono, StereoPolicy, StereoSettings,
     StereoStats,

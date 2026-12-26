@@ -1102,7 +1102,7 @@ fn atmosphere_cost_at_1080p() {
                     "{} zones of {frames}",
                     composite.len()
                 );
-                for (k, name) in ["atmosphere", "sun shafts", "post", "scene"]
+                for (k, name) in ["atmosphere", "sun shafts", "composite", "scene"]
                     .iter()
                     .enumerate()
                 {

@@ -205,6 +205,23 @@ rules in mind:
 
 See `scenes/interior.scene.ron` for a working portal example.
 
+### Lights (scene v10, prefab v8; issue #176, ADR 0088)
+
+- `light: Some(())` on an entity is a white point light that reaches 6 m; change `color`,
+  `intensity`, `radius`, or `kind: Spot(inner: 20.0, outer: 30.0)` (half-angles, degrees). It shines
+  along the entity's +Z: `rot: (90.0, 0.0, 0.0)` points it down. Its reach ignores the entity's scale.
+- Put as many as the place needs: a frame gets the best 8 (PC, Web), 4 (3DS) or 2 (N64) from the
+  camera. `cargo xtask scene budget <scene> --platform n64` names them and the ones left dark; a lamp
+  that must be lit on the N64 wants a short `radius` on its neighbors or a bright bulb material.
+- The per-vertex targets light a floor only where it has vertices: cut it in tiles of about the
+  lamp's reach / 2, or draw a pool decal (`ground_pool`).
+- `shadow: Some(())` casts one, for the two that matter most, on the PC and the Web, only under
+  `environment.linear_light`; `scene check` warns without it. What stands in its way needs its own
+  `shadow: Some((cast: Mesh))`, as for the sun: a pillar without it casts nothing, and nothing warns.
+- A game hands them over itself, each frame: `LightPicker::{pick, apply}` over
+  `EntityStore::light_sources(LIGHTS, cells)`. Exported code without that call is dark. The editor, the
+  scene player and `scene shot` do it for you.
+
 ### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
@@ -234,6 +251,12 @@ See `scenes/interior.scene.ron` for a working portal example.
   its ambient up: a scene of metals under a dark `surroundings` turns dark. Nothing hides the
   sky from a metal indoors: give such scenes darker colors. With it on, set
   `diffuse: 0.96`, or pale surfaces that are no metal give back more light than they get.
+- To match a picture made elsewhere (ADR 0083): `grazing: 1.0` (under a `reflection`) strengthens
+  the rim of faces seen edge-on, `metal_shine: 1.0` gives metals the glTF model's highlights
+  (GGX), at any gloss; both are 0 by default.
+- `cone: Smooth` (an S) or `cone: Squared` (the ramp squared) picks how spots fade toward their
+  outer angle (ADR 0089); left out, each `falloff` keeps its own. A sky that three colors can't
+  hold is a `SkyTable`, baked and pushed by the game's code, not a scene field.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)
@@ -332,7 +355,13 @@ props: Some((
   no allocation. `BakedScene::parse` does not look at the section (a console ROM that never
   reads props links none of its validator): call `scene.validate_props()` in a test or a
   tool for a blob from anywhere else.
-- No project schema yet (the first entity of a kind defines the types), no Inspector (#175).
+- **Schema (`assets/props.schema.ron`, ADR 0092):** `(version: 1, kinds: [(kind: "warp", help: "..",
+  fields: [(key: "lift", default: F32(0.25), min: 0.0, max: 4.0, unit: "m", gizmo: Sphere)])])`. The
+  default's variant is the type. Gizmos: `Sphere` (`F32`), `Box` and `Point` (`Vec3`), `Path` (`Vec3s`),
+  in metres, not scaled by the entity. With the file, every kind and key must be in it and every
+  number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
+  kind there first. A key left out is fine and reads as `None`: the default is only what the
+  editor writes. Without the file, the first entity of a kind defines the types.
 
 ### Collision (issue #66, ADR 0035)
 
@@ -399,7 +428,9 @@ props: Some((
 
 Instances are **linked** (edit the prefab → every instance follows). Overrides address
 children by `/`-joined names below the root (`"trunk/leaves"`) and may set `material`,
-`tint`, `visible`, `props` (values of keys the prefab part already has, same type). Prefabs may nest; cycles are reported, not followed.
+`tint`, `visible`, `props` (values of keys the prefab part already has, same type), `transform:
+(pos: .., rot: .., scale: ..)` (any of the three, bare; the rest follows the prefab), `shadow: Some((..))`
+and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Prefabs may nest; cycles are reported, not followed.
 
 ## Loop
 

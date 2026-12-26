@@ -48,3 +48,20 @@ fn showcase_n64_codegen_matches_the_scene() {
          examples/showcase/src/showcase_gen_n64.rs`"
     );
 }
+
+/// The lamps' test scene (issue #176), what the browser self-test draws.
+#[test]
+fn lanterns_codegen_matches_the_scene() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+    let scene = trino_scene::Scene::load(&root.join("scenes/lanterns.scene.ron")).unwrap();
+    let mut lib = trino_scene::Library::load(&root);
+    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+    let (code, warnings) = trino_scene::codegen::to_rust(&scene, &lib);
+    assert!(warnings.is_empty(), "scene has issues: {warnings:?}");
+    let file = root.join("examples/showcase/src/lanterns_gen.rs");
+    assert!(
+        std::fs::read_to_string(file).unwrap() == code,
+        "examples/showcase/src/lanterns_gen.rs is stale — regenerate it with `cargo xtask scene \
+         export scenes/lanterns.scene.ron examples/showcase/src/lanterns_gen.rs`"
+    );
+}

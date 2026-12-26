@@ -58,6 +58,7 @@ A project is a folder with `trino.toml`, `game/` (your Rust crate), `assets/`,
 | Profiler | Profiler tab |
 | UI Toolkit / uGUI | UI tab (`ui/*.ui.ron` screens) |
 | Lighting / Environment | Edit › Scene Settings |
+| Point Light / Spot Light | GameObject › Light, or the Light component |
 | Project Settings / Build | Project tab, File › Build |
 | Unity Hub | The launcher (File › Open Project) |
 

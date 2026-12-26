@@ -435,6 +435,19 @@ pub fn tscn(data: &[u8]) {
             for r in scene.receivers() {
                 keep(r);
             }
+            // v16's lights (issue #176), through the picker a game uses.
+            keep(scene.validate_lights().is_ok());
+            let lights = scene.lights();
+            let mut world = trino_core::EntityStore::<32>::new();
+            world.spawn_iter(scene.nodes());
+            let view = trino_core::LightView::new(&scene.camera(), trino_core::Vec2::new(4.0, 3.0));
+            let mut picker = trino_core::LightPicker::new();
+            for dt in [f32::INFINITY, 0.1] {
+                let sources = world.light_sources(lights, 1);
+                picker.pick(&view, &trino_core::Caps::PC, dt, sources);
+                assert!(picker.lights().iter().all(|l| l.intensity.is_finite()));
+            }
+            keep(picker.shadows().count());
             for node in scene.nodes().take(4096) {
                 keep(node.position());
                 keep(node.world_aabb());
@@ -474,12 +487,45 @@ pub fn tscn(data: &[u8]) {
             physics_section(&view);
             keep(view.validate_props());
             keep(view.validate_surfaces());
+            // The same answer as the scene's own.
+            let whole = view.validate_lights();
+            let scene = trino_core::BakedScene::parse(bytes).map(|s| s.validate_lights());
+            assert!(scene.is_err() || scene == Ok(whole));
             props_section(&view.props_section());
             keep(view.props(0).map(|p| p.len()));
         }
     }
     // Every borrow of `bytes` ended with the block above.
     drop(unsafe { Box::from_raw(ptr) });
+}
+
+/// TTUN (issue #184): the header, then the payload read as a struct of every
+/// kind of field, over and over: a table of any shape, and one that ends
+/// anywhere.
+pub fn ttun(data: &[u8]) {
+    use trino_core::tuning::{TuningError, TuningReader};
+    let schema = data
+        .get(8..12)
+        .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
+    let Ok((version, mut r)) = TuningReader::open(data, schema) else {
+        return;
+    };
+    keep(version);
+    assert!(matches!(
+        TuningReader::open(data, !schema),
+        Err(TuningError::Schema)
+    ));
+    fn round(r: &mut TuningReader<'_>) -> Option<()> {
+        keep(r.text()?);
+        keep((r.f32()?, r.i32()?, r.bool()?, r.vec2()?, r.vec3()?));
+        keep((r.color()?, r.list::<_, 3>(|r| r.f32())?));
+        Some(())
+    }
+    let mut rounds = 0;
+    while !r.is_empty() && round(&mut r).is_some() {
+        rounds += 1;
+    }
+    assert!(rounds <= data.len(), "every round reads something");
 }
 
 /// TPFX: the effect, a system built from it, a burst and a few updates.
@@ -1072,9 +1118,13 @@ pub fn save_frame(data: &[u8]) {
     if let Ok(v) = save::parse_slot(data) {
         assert!(v.data.len() + save::SLOT_HEADER == data.len());
     }
+    if let Ok(v) = save::parse_host_slot(data) {
+        assert!(v.data.len() + save::SLOT_HEADER == data.len());
+    }
     let half = data.len() / 2;
     let mut store = Files(
         [Some(data[..half].to_vec()), Some(data[half..].to_vec())],
+        None,
         None,
     );
     let mut out = vec![0u8; 4096];
@@ -1091,6 +1141,31 @@ pub fn save_frame(data: &[u8]) {
         "a slot-file save written after any damage reads back"
     );
     assert_eq!(r2.status, trino_core::SaveStatus::Ok);
+    // The host slot path ("T2"/"T3" + corrupted-backup preservation).
+    let mut host_store = Files(
+        [Some(data[..half].to_vec()), Some(data[half..].to_vec())],
+        None,
+        None,
+    );
+    let hr = save::read_host_slot_files(&mut host_store, &mut out, &mut scratch)
+        .expect("a host RAM store reads");
+    assert!(hr.len <= 4096 || hr.slot.is_none());
+    save::write_host_slot_files(&mut host_store, b"next-host", &mut scratch, &mut file)
+        .expect("a host RAM store writes");
+    let hr2 = save::read_host_slot_files(&mut host_store, &mut out, &mut scratch).unwrap();
+    assert_eq!(&out[..hr2.len], b"next-host");
+    assert_eq!(hr2.status, trino_core::SaveStatus::Ok);
+    if hr.slot.is_none()
+        && matches!(
+            hr.status,
+            trino_core::SaveStatus::Corrupted | trino_core::SaveStatus::UnsupportedVersion
+        )
+    {
+        assert!(
+            host_store.2.as_deref().is_some_and(|b| !b.is_empty()),
+            "a corrupted or unsupported host store keeps a copy aside"
+        );
+    }
     // The legacy single-frame layout.
     if data.len() >= save::HEADER {
         let h: [u8; save::HEADER] = data[..save::HEADER].try_into().unwrap();
@@ -1099,8 +1174,12 @@ pub fn save_frame(data: &[u8]) {
 }
 
 /// Two slot files in RAM (the PC's files, the Web's keys, the 3DS's SD
-/// files) and a legacy one.
-pub struct Files(pub [Option<Vec<u8>>; 2], pub Option<Vec<u8>>);
+/// files), a legacy one, and the single corrupted-backup copy.
+pub struct Files(
+    pub [Option<Vec<u8>>; 2],
+    pub Option<Vec<u8>>,
+    pub Option<Vec<u8>>,
+);
 
 impl trino_core::save::SlotStore for Files {
     fn read_slot(
@@ -1124,6 +1203,13 @@ impl trino_core::save::SlotStore for Files {
             buf[..n].copy_from_slice(&f[..n]);
             f.len()
         }))
+    }
+}
+
+impl trino_core::save::HostSlotStore for Files {
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), trino_core::SaveError> {
+        self.2 = Some(bytes.to_vec());
+        Ok(())
     }
 }
 

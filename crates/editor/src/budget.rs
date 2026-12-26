@@ -325,6 +325,25 @@ pub fn platform_lines_on(
         };
         out.push((line, level));
     }
+    // Lights (issue #176): how many each target evaluates, a warning where
+    // some in view stay dark.
+    for (b, label, _) in [
+        (n64, n64_label, on_n64),
+        (n3ds, n3ds_label, on_3ds),
+        (pc, "PC", true),
+    ]
+    .iter()
+    .filter(|t| t.2)
+    {
+        if let Some(line) = trino_scene::budget::light_line(b) {
+            let level = if b.lights.dark.is_empty() {
+                Level::Ok
+            } else {
+                Level::Near
+            };
+            out.push((format!("{label} {line}"), level));
+        }
+    }
     // Shadows (ADR 0025): each tier's casters, a cast past the N64's
     // planar budget warned.
     let tiers = [

@@ -211,9 +211,9 @@ shipping a 3D game first**, then by cost:
     (ADR 0010 §4): the throne room's star went from 0.14 ms to 1.3 ms. Add one or two
     point lights to `rsp_trino.S` (per-vertex distance, `vrsq`, falloff), behind the
     oracle and a CPU-vs-RSP pixel check, then drop `RspReject::LocalLight` for them.
-14. **Lights in scenes and the editor** (S–M). A `light` component (point/spot, color,
-    radius) in scene files, codegen and TSCN, gizmos and a preview in the Scene view
-    (the showcase's lamp posts would light up).
+14. **Lights in scenes: what is left** (S). Done in ADR 0088: the `light` component, the choice,
+    the editor and the budget. Left: `unity import` mapping the export's lights, and the
+    showcase's lamp posts carrying one.
 15. **Grow the 3DS GPU path** (M, ADR 0012). Textured meshes (alpha-tested first, then
     the blended ones in painter order), fog in `tnl3d.v.pica`, rigid skeletons (joint
     matrices as uniforms), local lights per vertex in the shader. Then measure on a
@@ -230,6 +230,9 @@ shipping a 3D game first**, then by cost:
   blob that lives until the batch is drawn (the RSP and the 3DS GPU path read meshes after
   the call), a vertex cap per tier, the `dynamic mesh` self-test step probing on ares and
   Azahar, and the N64's I-cache, code-size and heap checks.
+- **The rest of code-made poses** (M, #179, ADR 0078). `Renderer::push_joint_pose` gives a
+  whole pose on the PC and the Web. Left: per-joint overrides after a clip or a graph (#179
+  item 1), two-bone IK to a world target (item 3), and the rigid path on the consoles.
 - **Render targets on the consoles** (M, ADR 0046 §5). `Renderer::begin_target` draws on
   the PC and the Web; the N64 and the 3DS take the trait's default (refused) and
   `Caps::max_target_texels` is 0 there. The N64: `rdpq_attach` to an RDRAM surface that
@@ -260,7 +263,7 @@ shipping a 3D game first**, then by cost:
     on the consoles.
 12. **Audio**: Doppler and occlusion through portals, only if a game needs them. From
     #53 (ADR 0021 follow-ups): tracker music (XM/MOD; libdragon's `xm64`) on every target;
-    Opus on the PC and the Web; stereo masters (mono today, stereo averaged);
+    Opus on the PC and the Web; ~~stereo masters~~ **done** for music on the PC and the Web (#197, ADR 0074);
     ~~captions (#60)~~ **done** per sound (ADR 0027); the 3DS audio thread's share of the second core in #56's CPU budget;
     a real-hardware listen on the N64 and the 3DS (ares and Azahar only so far); `auto`
     picking PCM16 on the PC/Web when Vorbis is bigger (Ogg's ~4 KB of headers make a
@@ -343,6 +346,14 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — poses the game gives as joint matrices (2026-12-25, branch `feat/draw-model-joints`, GitHub #179 item 2, ADR 0078)
+
+| What | Where it is checked |
+|---|---|
+| `Renderer::push_joint_pose(model, &[Mat34], bounds) -> Option<AnimRef>` on the PC and the Web: up to 128 joints and four weights, by submesh, instanced, with the sun's shadow, linear light, layers and markers; `None` on the consoles | `crates/platform-pc/tests/joint_poses.rs`: the clip's picture byte for byte on both T&L paths; a made-up pose against the same skin moved on the CPU, shadow included; ten joints against ten loose parts; refusals |
+| The cull follows the pose (`Mesh::joint_reach`, `posed_sphere`, or the caller's box) | `crates/core/tests/wide_skeleton.rs`, `the_cull_follows_the_pose` |
+| 20 characters of 3 000 vertices: CPU skin + `draw_mesh` against the joints | ADR 0078 › Cost (`skinned_crowd_cost`) |
+
 ## Done — dynamic meshes written straight to the GPU's upload memory (2026-12-25, branch `perf/direct-dynamic-mesh`, ADR 0042 §5)
 
 | What | Where it is checked |
@@ -362,7 +373,121 @@ shipping a 3D game first**, then by cost:
 | Scenes `linear_blend`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
 
 Not done: linear texture filtering, resolves in linear light without the post stack, the frame
-cost on a phone, the twins in `Renderer::precompile`.
+cost on a phone.
+
+---
+
+## Done — the memory a page holds (2026-12-26, branch `feat/web-memory`, GitHub #287, ADR 0091)
+
+| Item | Evidence |
+|---|---|
+| A refused allocation: smaller targets, or a message with a cause; a lost context comes back | `tools/web-test/memory.mjs` in Chromium (WebGL2, WebGPU) and Firefox, which refuses past a limit |
+| A loss no frame saw, in a hidden tab or during the restore; the new renderer takes the old one's settings over | `platform-web/src/memory.rs`, `platform-pc/tests/take_over.rs`, the browser check |
+| A mesh goes up with its first draw; a preload and a budget per frame | `platform-pc/tests/memory_policy.rs`, the same pictures as before |
+| The CPU's copy of a mesh the GPU holds can go (`WebConfig::release_meshes`) | the same file, and the browser check |
+| A bundle goes once its group is up; unused targets are not made, or go | `platform-web/src/bundles.rs`, `memory_policy.rs` |
+| The peak in `TRINO_VRAM`, with a ceiling | `run.mjs`' `GPU_CEILING` |
+
+Not done: 16-bit indices and a smaller vertex for static meshes (168 bytes a triangle), the memory check
+in WebKit, a signal to a game that drew a render target once that its picture went with a lost context.
+
+---
+
+## Done — a schema for props, and more instance overrides (2026-12-26, branch `feat/props-inspector`, GitHub #175, ADR 0092)
+
+| Item | Evidence |
+|---|---|
+| `assets/props.schema.ron`; `scene check`, the bake and the export hold every `props` to it | `scene/tests/props_schema.rs`, `xtask/tests/scene_cli.rs` |
+| Inspector › Props, the gizmos, undo; a refused value shown and left alone; the layout at 960x600 | `editor/src/ui_tests.rs` |
+| A save changes the lines that changed, comments kept | `scene/tests/props_schema.rs`, `editor/src/ui_tests.rs` |
+| An instance's own place, shadow and collider for a part; a stale one reported; older files bake the same bytes | `scene/tests/instance_overrides.rs` |
+
+Not done: `unity import` still unpacks an instance that moves a part; gizmos are drawn, not dragged.
+
+---
+
+## Done — lights in scenes (2026-12-26, branch `feat/scene-lights`, GitHub #176, ADR 0088)
+
+| Item | Evidence |
+|---|---|
+| `light` on an entity (scene v10, prefab v8), TSCN v16 only for a scene with one, `LIGHTS` in exported code | `scene/tests/scene_lights.rs`; `no_props_golden.rs` and `tscn_ladder.rs`: every other scene keeps its bytes |
+| `LightPicker`: 8, 4 or 2 of twenty, no flicker along a camera's path, faded handovers, a despawned lamp dark at once | `core/tests/scene_lights.rs` |
+| Pictures on the PC, the Web and both console profiles; the spot's shadow; the exported code draws the file's picture | `xtask/tests/scene_lights.rs`, goldens `scene_lights_*`, the browsers' `scene_lights` |
+| Budget per platform | the same file |
+| Menu, Inspector, gizmo, undo | `editor/src/ui_tests.rs` |
+
+Not done: Unity's lights in `unity import`, a layer mask (the engine has no light layers), a spot's
+shadow measured on an integrated GPU.
+
+---
+
+## Done — typed tuning tables (2026-12-25, branch `feat/tuning-tables`, GitHub #184, ADR 0087)
+
+| Item | Evidence |
+|---|---|
+| A renamed field stops the compiler with the RON file and its line | `xtask/tests/tuning_cli.rs` runs `cargo check` on it |
+| `tuning diff` prints two revisions as a Markdown table | the same file, over a repository of its own |
+| A saved table changes the running PC game, nothing compiled | `xtask/tests/tuning_live.rs`: the platformer's hero walks at the new speed |
+| An edit bakes the table alone; the consoles and the Web bake none | `asset-pipeline/tests/record.rs` |
+
+Not done: ranges, enums, lists of any length, asset handles as a type, live reload in the browser, an
+editor panel.
+
+## Done — textures a game writes while it runs (2026-12-25, branch `feat/runtime-textures`, GitHub #222 item 1, ADR 0086)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::write_texture` in 2D, models and dynamic meshes, the frame that writes it | `platform-pc/tests/runtime_texture.rs`, both paths, texel by texel |
+| An unchanged version uploads 0 bytes (`FrameStats::texture_upload_bytes`) | the same file and the `runtime textures` step |
+| Resizing, destroying in a frame that draws it, the ceilings, a lost device | the same file |
+| WebGL2 and WebGPU | the `runtime textures` step on three read backs in the browser self-test |
+
+Not done: mipmaps for them, writing a part of a texture, the N64 and the 3DS, making a new renderer
+after a lost device (no host does).
+
+---
+
+## Done — a cutoff per draw, back faces alone, a multiply blend (2026-12-25, branch `feat/cutoff-backfaces-multiply`, GitHub #222 items 4 and 5, ADR 0085)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_alpha_cutoff`, in the picture and in the shadow map | `platform-pc/tests/draw_modes.rs`: every step around the cutoff, three ways of drawing, three kinds of light, both paths |
+| `Renderer::set_back_faces`, with mirrored matrices | the same file: against the mesh wound backwards |
+| `Blend::Multiply`, encoded and linear, its fog and its order | the same file: products worked out by hand; `core/tests/linear_blend.rs` |
+| Goldens | `tests/golden/pc/draw_modes_{cutoff,back_faces,multiply}.png` |
+| WebGL2 and WebGPU | the `draw modes` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, holes in blob and planar shadows, the N64 and
+the 3DS.
+
+---
+
+## Done — blending and its order (2026-12-25, branch `feat/blend-and-order`, GitHub #266 and #222 items 6 and 7, ADR 0082)
+
+| Item | Evidence |
+|---|---|
+| `DrawFlags::BLEND`, `ModelParams::with_order`, `Caps::draw_order` | `platform-pc/tests/draw_order.rs`: sums worked out by hand, five draws from four cameras through every way of drawing |
+| `Renderer::set_dynamic_mesh_limit`, `dropped_meshes` | the same file |
+| WebGL2 and WebGPU | the `draw order` step on a read back in the browser self-test |
+
+Not done: keys for them in material files and scenes, the N64 and the 3DS, the rest of #222.
+
+---
+
+## Done — any scale and any mirror (2026-12-25, branch `fix/scale-and-mirror`, GitHub #222 items 2 and 3, ADR 0081)
+
+| Item | Evidence |
+|---|---|
+| Normals along the inverse transpose, mirrored draws rewound; both T&L paths, models, instances, dynamic meshes, skins, planar shadows | `platform-pc/tests/any_scale.rs`: ten matrices against the same mesh baked under each |
+| A plain rotation, however deep the hierarchy, keeps its bytes | `core/tests/math_helpers.rs`; every earlier golden unchanged |
+| WebGL2 and WebGPU | the `any scale` step on a read back in the browser self-test |
+| Bodies stretched or mirrored whole by the game's own joints (ADR 0078), with order, outline and shadow | the same file, against the mesh baked in that pose |
+
+After the independent review: each pair of axes measured by its own lengths (a slab was 49 degrees
+off), a leaning model's sphere by `Mat34::max_stretch`, cofactors once per joint, and tests for the
+detail layer, a model far from the origin, mirrored water and one mirrored joint.
+
+Not done: the N64 and the 3DS (`Caps::any_scale`), a rig with one mirrored limb (`double_sided`).
 
 ---
 
@@ -375,6 +500,34 @@ cost on a phone, the twins in `Renderer::precompile`.
 | WebGL2 and WebGPU | the `draw 2d` step on a read back in the browser self-test |
 
 Not done: a filter in UI screens and scene sprites, the N64 and the 3DS.
+
+---
+
+## Done — shadows of the lamps a game marks (2026-12-25, branch `feat/lamp-shadows`, GitHub #265 and #176 item 4, ADR 0084)
+
+| Item | Evidence |
+|---|---|
+| `Renderer::set_light_shadows` (`LightShadow`: strength, bias, softness, near), `Caps::max_shadowed_lights`; `LocalLight` as it was | `core/tests/lamp_shadow.rs`: the map's geometry, flat surfaces never shadow themselves |
+| Point and spot, two at once, both T&L paths | `platform-pc/tests/lamp_shadows.rs`: within 2/255 of a ray caster on the core's lookup, golden `lamp_shadow_point` |
+| Holes of casters drawn under `set_alpha_cutoff`, drawn again when the texture's pixels, its sampling, the cutoff, the scroll or a dynamic mesh's coordinates change | `platform-pc/tests/draw_modes.rs`: `the_shadow_has_the_holes_of_the_texture`, `a_kept_lamp_map_knows_the_holes_of_its_casters` |
+| Maps kept while nothing they show changes, whatever the draws' order | the same file: faces drawn, and each frame against a renderer that never kept one |
+| `PrecompileRequest::with_linear`: no pipeline built by the first marked frame | the same file, `a_warmed_first_marked_frame_builds_nothing` |
+| No mark: the old frame byte for byte, nothing drawn | the same file |
+| Browsers | the `lamp shadow` frames of `apps/web`, read back and held to the core |
+
+Not done here: scenes and the Inspector (since done, ADR 0088); more than two lamps,
+render targets.
+
+## Done — a measured rim, and a metal's own highlights (2026-12-25, branch `feat/linear-grazing`, GitHub #247, ADR 0083)
+
+| Item | Evidence |
+|---|---|
+| `Reflection::grazing`: the share of the light mirrored edge-on, by the law of #247 | `core/tests/reflection.rs`: the law by hand, and the spheres (4.5 → 1.1 of 255 at gloss 0.5) |
+| `LinearLight::metal_shine`: a metal's highlights by the glTF model's GGX lobe | the same file: 50 balls against that model, none worse (mean 11.1 → 2.2 of 255) |
+| Both T&L paths, post stack, linear blending; 0 is the old frame byte for byte | `platform-pc/tests/{linear_light,linear_blend}.rs` |
+| Scenes `grazing` and `metal_shine`, codegen, scene settings › Linear Light | `scene/tests/linear_light.rs`, `editor/src/ui_tests.rs` |
+
+Not done: a fourth sky color, GGX highlights for what is no metal.
 
 ---
 
@@ -510,7 +663,7 @@ second weight set (`JOINTS_1`).
   with a v11 seed).
 - **Showcase:** an invisible warp pad reads `to` (a reference), `lift` and `keep_speed`.
 - **Follow-up candidates:**
-  - the Inspector and gizmos for props, and the project-level schema they need (#175);
+  - ~~the Inspector and gizmos for props, and the project-level schema they need~~ (done, #175);
   - ~~the Unity importer writing them from a scene (#173)~~ (done, below);
   - the N64 and 3DS builds were type-checked, not run in ares or Azahar.
 
@@ -747,7 +900,7 @@ Not done: a per-object velocity buffer (this is a screen-space zoom blur only); 
 | Item | Evidence |
 |---|---|
 | `trino_core::dynamic_mesh` (`DynVertex`, `DynamicMesh`, `check`, `write_tmdl`, `smooth_normals`), `Renderer::draw_mesh` (default: nothing), `Caps::max_dynamic_vertices`, `FrameStats::{dynamic_meshes, dynamic_rejected}` | `crates/core/tests/dynamic_mesh.rs`: the blob reads back as the mesh and tessellates as the baked blob with the same vertices; every broken mesh refused before a byte is written; 2 000 garbage meshes refused or written valid; `renderer_defaults` |
-| `PcRenderer::draw_mesh` (PC and Web): a slot per draw of the frame, blob and GPU stream rewritten in place (`GpuTnl::write_mesh`) | `crates/platform-pc/tests/dynamic_mesh.rs`: byte for byte the baked model's frame on the GPU and the CPU path (lit, flat, translucent, textured, water); the GPU × CPU oracle; a rewritten slot shows only this frame's vertices (a mutation that skips the GPU rewrite fails it); 120 rippling frames create no buffer; broken meshes and the console profiles draw nothing, counted; `dynamic_mesh_cost` |
+| `PcRenderer::draw_mesh` (PC and Web): a slot per draw of the frame, its GPU stream or its blob rewritten in place (`GpuTnl::write_dynamic`, ADR 0042 §5) | `crates/platform-pc/tests/dynamic_mesh.rs`: byte for byte the baked model's frame on the GPU and the CPU path (lit, flat, translucent, textured, water); the GPU × CPU oracle; a rewritten slot shows only this frame's vertices (a mutation that skips the GPU rewrite fails it); 120 rippling frames create no buffer; broken meshes and the console profiles draw nothing, counted; `dynamic_mesh_cost` |
 | castle64's `dynamic mesh` self-test step | `engine_checks`: probed on the native profile on both paths, none on the console profiles; the browsers run it (counters), ares and Azahar read the caps |
 
 Not done (ADR 0042 §4): the consoles draw no dynamic meshes yet (P2 above).

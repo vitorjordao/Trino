@@ -64,12 +64,18 @@
   const TEXT = {
     en: { loading: "Loading…", preparing: "Almost there…", rotate: "Turn your device sideways to play.",
           turn: "Fullscreen, sideways", failed: "The game could not start.", crashed: "The game stopped working.",
+          memory: "Not enough graphics memory. Close other tabs or apps and reload the page.",
+          lost: "The browser took the graphics away from the game. Reload the page.",
           again: "Try again", fullscreen: "Fullscreen" },
     pt: { loading: "Carregando…", preparing: "Quase lá…", rotate: "Vire o aparelho de lado para jogar.",
           turn: "Tela cheia, de lado", failed: "O jogo não pôde começar.", crashed: "O jogo parou de funcionar.",
+          memory: "Falta memória de vídeo. Feche outras abas ou aplicativos e recarregue a página.",
+          lost: "O navegador tirou os gráficos do jogo. Recarregue a página.",
           again: "Tentar de novo", fullscreen: "Tela cheia" },
     es: { loading: "Cargando…", preparing: "Ya casi…", rotate: "Gira el dispositivo para jugar.",
           turn: "Pantalla completa, de lado", failed: "No se pudo iniciar el juego.", crashed: "El juego dejó de funcionar.",
+          memory: "Falta memoria de vídeo. Cierra otras pestañas o aplicaciones y recarga la página.",
+          lost: "El navegador le quitó los gráficos al juego. Recarga la página.",
           again: "Reintentar", fullscreen: "Pantalla completa" },
   };
   // `?lang=` as the game reads it, else the browser's.
@@ -93,8 +99,10 @@
     $("bar").ariaValueNow = percent;
   }
   let running = false; // a failure after the first frame is another message
-  function failed(why) {
-    if (running) document.querySelector("[data-text=failed]").textContent = text.crashed;
+  function failed(why, cause) {
+    // What the player can do something about has words of its own.
+    const said = { memory: text.memory, "context-lost": text.lost }[cause] || (running && text.crashed);
+    if (said) document.querySelector("[data-text=failed]").textContent = said;
     $("why").textContent = why;
     $("failed").hidden = false;
     $("loading").hidden = true;
@@ -109,7 +117,7 @@
       canvas.focus({ preventScroll: true });
       watch();
     }
-    if (detail.phase === "failed") failed(detail.error);
+    if (detail.phase === "failed") failed(detail.error, detail.cause);
   });
   $("again").onclick = () => location.reload();
 

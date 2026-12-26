@@ -5,10 +5,11 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_PROPS_BYTES,
-    TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
-    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION,
-    has_material, node_liquid, node_surfaces,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
+    TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, has_material, node_liquid,
+    node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -77,8 +78,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
                 .iter()
                 .any(|s| s.flags.material() != DrawFlags::NONE)
     });
-    // Both sit in v12's layout.
-    let v12 = surfaces.is_some() || material || texture;
+    // The lights section (v16, issue #176, ADR 0088).
+    let lit = scene_lights(&items);
+    let lights = lights_section(&lit);
+    // The last two sit in v12's layout, and v16's holds it.
+    let v12 = surfaces.is_some() || material || texture || lights.is_some();
     // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
     // section that an older reader would call damaged.
     let liquid = items.iter().any(|it| has_liquid(it));
@@ -136,6 +140,10 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if v12 {
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
+    let lights_at = out.len();
+    if lights.is_some() {
+        out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
+    }
 
     let mut strings = Vec::new();
     fn intern(strings: &mut Vec<u8>, s: &str) -> (u32, u32) {
@@ -143,7 +151,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         strings.extend_from_slice(s.as_bytes());
         (at, s.len() as u32)
     }
-    for item in &items {
+    // The node a light is on says which one it is.
+    let mut next_light = 0;
+    for (node, item) in items.iter().enumerate() {
         let start = out.len();
         let (no, nl) = intern(&mut strings, &item.name);
         let (to, tl) = intern(&mut strings, &item.tags.join("\n"));
@@ -318,7 +328,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         f32s(&mut out, &[g.radius]);
         out.extend_from_slice(&[g.color.r, g.color.g, g.color.b, g.color.a]);
         let mode = (g.mode == trino_core::GlowMode::Always) as u8;
-        out.extend_from_slice(&[mode, 0, 0, 0]);
+        out.extend_from_slice(&[mode, 0]);
+        let carries = lit.get(next_light).is_some_and(|l| l.node == node as u32);
+        next_light += carries as usize;
+        let word = if carries { next_light as u16 } else { 0 };
+        out.extend_from_slice(&word.to_le_bytes());
         // Physics (v7, issue #66): layer, one-way, ramp, mesh, character.
         let c = item.collider;
         out.extend_from_slice(
@@ -410,6 +424,13 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if liquid {
         version = TSCN_LIQUID_VERSION;
     }
+    if let Some(section) = &lights {
+        version = TSCN_LIGHTS_VERSION;
+        let at = strings.len() as u32;
+        strings.extend_from_slice(section);
+        out[lights_at..lights_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[lights_at + 4..lights_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -424,6 +445,32 @@ fn scroll_of(p: &trino_core::ModelParams) -> Option<[i16; 2]> {
 /// Whether the node is written as a stylized liquid.
 fn has_liquid(it: &crate::DrawItem) -> bool {
     it.model.is_some() && it.liquid.is_some()
+}
+
+/// The lights of the exported `items`, each with its node.
+pub(crate) fn scene_lights(items: &[&crate::DrawItem]) -> Vec<trino_core::SceneLight> {
+    let lit = items.iter().enumerate();
+    lit.filter_map(|(i, it)| {
+        Some(trino_core::SceneLight {
+            node: i as u32,
+            ..it.light?
+        })
+    })
+    .take(trino_core::scene_light::MAX_SCENE_LIGHTS)
+    .collect()
+}
+
+/// The lights section (`u32 count`, then the records), or `None` without
+/// one.
+fn lights_section(lights: &[trino_core::SceneLight]) -> Option<Vec<u8>> {
+    if lights.is_empty() {
+        return None;
+    }
+    let mut out = (lights.len() as u32).to_le_bytes().to_vec();
+    for l in lights {
+        out.extend_from_slice(&l.to_bytes());
+    }
+    Some(out)
 }
 
 /// The surfaces section of the exported `items` (`u32 count`, the nodes'

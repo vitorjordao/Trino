@@ -80,6 +80,26 @@ pub fn engine_checks(
         if liquid(renderer)? {
             platform.log("TRINO_STEP:liquid probed\n");
         }
+        platform.log("TRINO_STEP:any scale\n");
+        if any_scale(renderer)? {
+            platform.log("TRINO_STEP:any scale probed\n");
+        }
+        platform.log("TRINO_STEP:draw order\n");
+        if draw_order(renderer)? {
+            platform.log("TRINO_STEP:draw order probed\n");
+        }
+        platform.log("TRINO_STEP:draw modes\n");
+        if draw_modes(renderer)? {
+            platform.log("TRINO_STEP:draw modes probed cutoff, back faces and multiply\n");
+        }
+        platform.log("TRINO_STEP:runtime textures\n");
+        if runtime_textures(renderer)? {
+            platform.log("TRINO_STEP:runtime textures probed\n");
+        }
+        platform.log("TRINO_STEP:linear sky\n");
+        if crate::linear_sky::linear_sky(renderer)? {
+            platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -125,6 +145,17 @@ pub fn engine_checks(
         }
         DynamicProbe::Skipped => platform.log("TRINO_STEP:linear light skipped (no read_pixel)\n"),
         DynamicProbe::NoneHere => platform.log("TRINO_STEP:linear light none on this target\n"),
+    }
+    match lamp_shadow(renderer)? {
+        DynamicProbe::Probed => {
+            platform.log("TRINO_STEP:lamp shadow ok (a lamp blocked, let through and let go)\n")
+        }
+        // A browser: `apps/web` draws the same frames and reads them back
+        // over the next ones, and fails the run where they are wrong.
+        DynamicProbe::Skipped => {
+            platform.log("TRINO_STEP:lamp shadow drawn (probed on a read back later)\n")
+        }
+        DynamicProbe::NoneHere => platform.log("TRINO_STEP:lamp shadow none on this target\n"),
     }
     match linear_blend(renderer)? {
         DynamicProbe::Probed => {
@@ -174,6 +205,14 @@ pub fn engine_checks(
     platform.log("TRINO_STEP:local lights\n");
     if local_lights(renderer)? {
         platform.log("TRINO_STEP:local lights probed\n");
+    }
+    // Left out of the N64's ROM unless asked for (the `scene-lights` feature).
+    #[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+    {
+        platform.log("TRINO_STEP:scene lights\n");
+        if scene_lights(renderer)? {
+            platform.log("TRINO_STEP:scene lights probed two of six and one gone\n");
+        }
     }
     platform.log("TRINO_STEP:ambient occlusion\n");
     if ambient_occlusion(renderer)? {
@@ -627,8 +666,10 @@ pub fn shader_precompile(
         }
     }
     let done = renderer.precompile_status();
-    if done.done != done.total || done.total != start.total {
-        return Err("shader precompile: the plan changed while it ran");
+    // (`total` may move: a request behind the page's own, or the second turn
+    // of this one, counts as one job until it starts.)
+    if done.done != done.total || (done.total == 0) != (start.total == 0) {
+        return Err("shader precompile: it ended with work left");
     }
     if done.total > 0 && done.threads == 0 {
         return Err("shader precompile: work without a worker");
@@ -1217,6 +1258,448 @@ pub fn fill_rect(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     Ok(true)
 }
 
+/// The `any scale` step (ADR 0081): sheets under a matrix that stretches or
+/// mirrors, lit square to their surface and showing the face they have.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    // A console profile draws no dynamic mesh, and strict mode refuses one.
+    if !caps.any_scale {
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        any_scale_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_any_scale(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// The sheets of the `any scale` step, from top to bottom: which way the
+/// mesh faces (along Z) and its scale.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const SCALED_SHEETS: [(f32, [f32; 3]); 3] = [
+    (-1.0, [3.0, 1.0, 1.0]),
+    (-1.0, [3.0, -1.0, 1.0]),
+    (1.0, [-3.0, -1.0, -1.0]),
+];
+
+/// One frame of the `any scale` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn any_scale_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, 0.0, 1.0),
+        ambient: 0.0,
+        ..trino_core::render3d::DEFAULT_LIGHT
+    });
+    for (i, (facing, s)) in SCALED_SHEETS.into_iter().enumerate() {
+        // The plane z = x, square to (1, 0, -1), or its back.
+        let n = Vec3::new(-facing, 0.0, facing).normalized();
+        let v = [(-0.5, -0.5), (-0.5, 0.5), (0.5, 0.5), (0.5, -0.5)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, x), n, Color::WHITE));
+        let front = [0, 1, 2, 0, 2, 3];
+        let back = [0, 2, 1, 0, 3, 2];
+        let mesh = DynamicMesh::new(&v, if facing < 0.0 { &front } else { &back });
+        let m = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(s[0], s[1], s[2]),
+            Vec3::new(0.0, 1.6 - 1.6 * i as f32, 0.0),
+        );
+        renderer.draw_mesh(&mesh, &m, &ModelParams::DEFAULT);
+    }
+    renderer.end_frame();
+}
+
+/// The pixels of an [`any_scale_frame`] drawn at `size`, `read` giving one:
+/// `Ok(false)` where it can't, or the target doesn't promise it.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_any_scale(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.any_scale {
+        return Ok(false);
+    }
+    for i in 0..3 {
+        let Some(got) = read(size.0 / 2, size.1 * (3 + 2 * i) / 10) else {
+            return Ok(false);
+        };
+        // Each is the plane z = ±x/3 now, square to (±1, 0, -3)/√10: the
+        // light along Z gives 3/√10 of white, 242. (By the matrix itself it
+        // would be 1/√10, 81; inside out, the background.)
+        if got.r.abs_diff(242) > 4 || got.b.abs_diff(242) > 4 {
+            return Err(match i {
+                0 => "any scale: a stretched sheet is lit wrong",
+                1 => "any scale: a sheet mirrored on one axis",
+                _ => "any scale: a sheet mirrored on three axes",
+            });
+        }
+    }
+    Ok(true)
+}
+
+/// The `draw order` step (ADR 0082): a far veil over near ink that blends at
+/// full alpha, and the frame's limit of dynamic meshes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let asked = renderer.set_dynamic_mesh_limit(1);
+    if asked != (caps.max_dynamic_vertices > 0) as u32 {
+        return Err("draw order: the limit granted");
+    }
+    if asked == 0 {
+        return Ok(false);
+    }
+    draw_order_frame(renderer);
+    let left_out = renderer.dropped_meshes().len();
+    renderer.set_dynamic_mesh_limit(trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME);
+    if left_out != 1 {
+        return Err("draw order: the meshes left out");
+    }
+    for _ in 0..3 {
+        draw_order_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_order(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// One frame of the `draw order` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_order_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DrawFlags, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(Color::rgb(0, 0, 90));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let ink = ModelParams {
+        flags: DrawFlags::BLEND,
+        ..ModelParams::tinted(Color::rgb(16, 16, 18))
+    };
+    let veil = ModelParams::tinted(Color::rgba(200, 40, 20, 128)).with_order(1);
+    for (z, params) in [(0.0, ink), (1.0, veil)] {
+        let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, z), n, Color::WHITE));
+        let params = ModelParams {
+            shading: Shading::Unlit,
+            ..params
+        };
+        let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]);
+        renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    }
+    renderer.end_frame();
+}
+
+/// The middle pixel of a [`draw_order_frame`] drawn at `size`, `read` giving
+/// it: `Ok(false)` where it can't, or the target has no such order.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_order(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_order {
+        return Ok(false);
+    }
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    // Half the veil over the ink. Without the mark the ink's depth hides the
+    // veil; without the order the ink, nearer, covers it.
+    if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
+        return Err("draw order: the far veil isn't over the near ink");
+    }
+    Ok(true)
+}
+
+/// The `draw modes` step (ADR 0085): a cutoff the game picks, only the back
+/// faces under a mirror, and a draw that multiplies.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    for _ in 0..3 {
+        draw_modes_frame(renderer);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    check_draw_modes(&caps, size, |x, y| renderer.read_pixel(x, y))
+}
+
+/// What the `draw modes` frame is cleared to.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const DRAW_MODES_BG: Color = Color::rgb(40, 120, 200);
+
+/// One frame of the `draw modes` step, for a caller that reads it back itself.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn draw_modes_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{Blend, DynVertex, DynamicMesh, Mat34, Shading};
+    renderer.begin_frame(DRAW_MODES_BG);
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    // A sheet facing the camera, two units a side, its texture upright.
+    let sheet = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, Color::WHITE)
+    });
+    let front = DynamicMesh::new(&sheet, &[0, 1, 2, 0, 2, 3]);
+    let back = DynamicMesh::new(&sheet, &[0, 2, 1, 0, 3, 2]);
+    let leaf = front.textured(FORMAT_CARDS[0].0);
+    let at = |x: f32, y: f32, scale: Vec3| {
+        Mat34::from_rotation_scale_translation(Vec3::ZERO, scale, Vec3::new(x, y, 0.0))
+    };
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    // Red, green, blue and a clear quarter, the lower right one.
+    let card = ModelParams {
+        shading: Shading::Unlit,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    renderer.set_alpha_cutoff(Some(0.0));
+    renderer.draw_mesh(&leaf, &at(-1.5, 1.5, one), &card);
+    renderer.set_alpha_cutoff(None);
+    renderer.draw_mesh(&leaf, &at(1.5, 1.5, one), &card);
+    let plain = |c: Color| ModelParams {
+        shading: Shading::Unlit,
+        ..ModelParams::tinted(c)
+    };
+    // Mirrored on one axis: outside stays outside.
+    let mirror = Vec3::new(-1.0, 1.0, 1.0);
+    renderer.set_back_faces(true);
+    renderer.draw_mesh(&front, &at(-1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.draw_mesh(&back, &at(1.5, -1.5, mirror), &plain(Color::WHITE));
+    renderer.set_back_faces(false);
+    let stain = ModelParams {
+        blend: Blend::Multiply,
+        ..plain(Color::rgb(128, 255, 64))
+    };
+    let small = Vec3::new(0.3, 0.3, 1.0);
+    renderer.draw_mesh(&front, &at(0.0, 0.0, small), &stain);
+    renderer.end_frame();
+}
+
+/// The pixels of a [`draw_modes_frame`] drawn at `size`, `read` giving them:
+/// `Ok(false)` where it can't, or the target ignores the three modes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_draw_modes(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if !caps.draw_modes {
+        return Ok(false);
+    }
+    // World units at the sheets' depth to pixels: eight units high.
+    let (w, h) = (size.0 as f32, size.1 as f32);
+    let mut near = |x: f32, y: f32, want: Color| {
+        let px = (w * 0.5 + x * h * 0.125) as u32;
+        let py = (h * 0.5 - y * h * 0.125) as u32;
+        read(px, py).map(|got| {
+            got.r.abs_diff(want.r) <= 4
+                && got.g.abs_diff(want.g) <= 4
+                && got.b.abs_diff(want.b) <= 4
+        })
+    };
+    let bg = DRAW_MODES_BG;
+    // Where, the color, whether it must be that one, and what else it says.
+    let probes = [
+        (2.0, 1.0, bg, true, "draw modes: a hole without a cutoff"),
+        (-1.0, 1.0, bg, false, "draw modes: a cutoff of nothing"),
+        (-1.5, -1.5, bg, true, "draw modes: a mirrored front face"),
+        (
+            1.5,
+            -1.5,
+            Color::WHITE,
+            true,
+            "draw modes: a mirrored back face",
+        ),
+        (
+            0.0,
+            0.0,
+            Color::rgb(20, 120, 50),
+            true,
+            "draw modes: a multiply draw",
+        ),
+    ];
+    for (x, y, want, same, what) in probes {
+        match near(x, y, want) {
+            None => return Ok(false),
+            Some(hit) if hit != same => return Err(what),
+            _ => {}
+        }
+    }
+    Ok(true)
+}
+
+/// The `runtime textures` step (ADR 0086): what a frame writes it shows, in
+/// 2D and in 3D, the same version uploads nothing, and a target that makes
+/// none says so.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn runtime_textures(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::TextureRefused;
+    let caps = *renderer.caps();
+    if caps.max_runtime_textures == 0 {
+        let refused = write_canvas(renderer, 0) == Err(TextureRefused::Unsupported);
+        return if refused && !renderer.destroy_texture(CANVAS) {
+            Ok(false)
+        } else {
+            Err("runtime textures: a target that makes none took one")
+        };
+    }
+    for version in 0..3 {
+        runtime_textures_frame(renderer, version)?;
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    let probed = check_runtime_textures(&caps, size, 2, |x, y| renderer.read_pixel(x, y))?;
+    // The same version again: the same picture, and not a byte.
+    runtime_textures_frame(renderer, 2)?;
+    if renderer.stats().texture_upload_bytes != 0 {
+        return Err("runtime textures: an unchanged one was uploaded");
+    }
+    if probed {
+        check_runtime_textures(&caps, size, 2, |x, y| renderer.read_pixel(x, y))?;
+    }
+    if !renderer.destroy_texture(CANVAS) || renderer.texture_version(CANVAS).is_some() {
+        return Err("runtime textures: the destroy");
+    }
+    renderer.begin_frame(Color::BLACK);
+    renderer.end_frame();
+    Ok(probed)
+}
+
+/// The texture the `runtime textures` step writes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CANVAS: SpriteId = SpriteId::from_path("runtime/selftest");
+
+/// The left and the right half of the step's picture `version`.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn canvas_colors(version: u64) -> [Color; 2] {
+    let v = (version % 3) as u8;
+    [
+        Color::rgb(250 - v * 100, 40, 60 * v),
+        Color::rgb(30, 90 * v, 240),
+    ]
+}
+
+/// How wide it is: version 1 is written over version 0's texture, version 2
+/// needs another.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn canvas_width(version: u64) -> u32 {
+    [4, 4, 8][(version % 3) as usize]
+}
+
+/// Write its two halves.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn write_canvas(
+    renderer: &mut dyn Renderer,
+    version: u64,
+) -> Result<trino_core::TextureWrite, trino_core::TextureRefused> {
+    let (w, h) = (canvas_width(version) as usize, 4);
+    let colors = canvas_colors(version);
+    let mut rgba = [255u8; 8 * 4 * 4];
+    for (i, p) in rgba.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+        let c = colors[(i % w * 2 / w).min(1)];
+        *p = [c.r, c.g, c.b, 255];
+    }
+    let image = trino_core::TextureImage {
+        width: w as u32,
+        height: h as u32,
+        rgba: &rgba[..w * h * 4],
+    };
+    renderer.write_texture(CANVAS, &image, version)
+}
+
+/// One frame of the `runtime textures` step, for a caller that reads it back
+/// itself: picture `version` on a sheet, and as a sprite in the corner.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn runtime_textures_frame(
+    renderer: &mut dyn Renderer,
+    version: u64,
+) -> Result<(), &'static str> {
+    use trino_core::{DynVertex, DynamicMesh, Mat34};
+    renderer.begin_frame(Color::rgb(0, 60, 0));
+    renderer.set_camera(&trino_core::render3d::Camera3 {
+        eye: Vec3::new(0.0, 0.0, -4.0),
+        target: Vec3::ZERO,
+        fov_y: core::f32::consts::FRAC_PI_2,
+        ..trino_core::render3d::Camera3::DEFAULT
+    });
+    if write_canvas(renderer, version).is_err() {
+        return Err("runtime textures: a write was refused");
+    }
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(0.5 + 0.5 * x, 0.5 - 0.5 * y),
+        ..DynVertex::new(Vec3::new(x, y, 0.0), n, Color::WHITE)
+    });
+    let params = ModelParams {
+        shading: Shading::Unlit,
+        filter: TexFilter::Point,
+        ..ModelParams::DEFAULT
+    };
+    let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(CANVAS);
+    renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+    let sprite = SpriteParams {
+        scale: Vec2::new(4.0, 4.0),
+        ..SpriteParams::DEFAULT
+    };
+    renderer.draw_sprite(CANVAS, Vec2::ZERO, &sprite);
+    renderer.end_frame();
+    Ok(())
+}
+
+/// The pixels of a [`runtime_textures_frame`] of `version` drawn at `size`,
+/// `read` giving them: `Ok(false)` where it can't.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_runtime_textures(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    version: u64,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if caps.max_runtime_textures == 0 {
+        return Ok(false);
+    }
+    let [left, right] = canvas_colors(version);
+    // Half a unit beside the middle, eight units high; the sprite is 16
+    // pixels wide at least.
+    let (x, y, d) = (size.0 / 2, size.1 / 2, size.1 / 16);
+    let wide = canvas_width(version) * 4;
+    let probes = [
+        (x - d, y, left, "runtime textures: the model"),
+        (x + d, y, right, "runtime textures: the model"),
+        (2, 8, left, "runtime textures: the sprite"),
+        (wide - 3, 8, right, "runtime textures: the sprite"),
+    ];
+    for (x, y, want, what) in probes {
+        let Some(got) = read(x, y) else {
+            return Ok(false);
+        };
+        let off = |a: u8, b: u8| a.abs_diff(b) > 3;
+        if off(got.r, want.r) || off(got.g, want.g) || off(got.b, want.b) {
+            return Err(what);
+        }
+    }
+    Ok(true)
+}
+
 /// The stylized liquids' step (ADR 0073): three pieces of one liquid, each
 /// pixel probed against `trino_core::liquid`.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -1445,9 +1928,9 @@ pub fn check_liquid(
 }
 
 /// Glyph access, `set_scissor` and `draw_triangles_2d`: a rectangle cut on
-/// the right, above and below, a triangle and a bilinear sprite, where the
-/// target has them; the whole rectangle and no triangle where its caps refuse
-/// them.
+/// the right, above and below, a triangle, a bilinear sprite and a turned card
+/// drawn with each filter, where the target has them; the whole rectangle and
+/// no triangle where its caps refuse them.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
@@ -1465,6 +1948,23 @@ pub fn draw_2d(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     check_draw_2d(&caps, size, |x, y| renderer.read_pixel(x, y))
 }
 
+/// The turned cards of the `draw 2d` step (issue #249): 10 x 10 white texels
+/// inside a ring of black ones, the background's color (a render target has
+/// no alpha), `scale` pixels a texel; the bilinear one's corner first, the
+/// nearest one's second.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn turned_cards(w: f32, h: f32) -> (f32, [Vec2; 2]) {
+    let scale = (w * 0.008).min(h * 0.012);
+    (
+        scale,
+        [Vec2::new(w * 0.05, h * 0.55), Vec2::new(w * 0.85, h * 0.45)],
+    )
+}
+
+/// The cards' turn: their left edge moves this many pixels a row.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const CARD_TURN: f32 = 0.07;
+
 /// One frame of the `draw 2d` step, for a caller that reads it back itself
 /// (a browser can't wait for the GPU in place).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -1477,12 +1977,18 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
     renderer.begin_frame(Color::BLACK);
     // An atlas for `SpriteParams::filter`: red and blue halves between greens.
     let atlas = trino_core::RenderTarget::new("targets/selftest-atlas", 16, 4);
+    let card = trino_core::RenderTarget::new("targets/selftest-card", 12, 12);
     if caps.sprite_filter {
         if !renderer.begin_target(&atlas, green) {
             return Err("draw 2d: no target for the sprite filter's atlas");
         }
         renderer.fill_rect(Rect::new(4.0, 0.0, 4.0, 4.0), Color::rgb(255, 0, 0));
         renderer.fill_rect(Rect::new(8.0, 0.0, 4.0, 4.0), Color::rgb(0, 0, 255));
+        renderer.end_target();
+        if !renderer.begin_target(&card, Color::BLACK) {
+            return Err("draw 2d: no target for the turned cards");
+        }
+        renderer.fill_rect(Rect::new(1.0, 1.0, 10.0, 10.0), Color::WHITE);
         renderer.end_target();
     }
     // Off center in Y, so a scissor applied upside down misses.
@@ -1521,6 +2027,22 @@ pub fn draw_2d_frame(renderer: &mut dyn Renderer) -> Result<(), &'static str> {
                 ..SpriteParams::DEFAULT
             },
         );
+        let (scale, corners) = turned_cards(w, h);
+        for (at, filter) in corners.into_iter().zip([
+            trino_core::TexFilter::Bilinear,
+            trino_core::TexFilter::Default,
+        ]) {
+            renderer.draw_sprite(
+                card.sprite,
+                at,
+                &SpriteParams {
+                    scale: Vec2::new(scale, scale),
+                    rotation: CARD_TURN,
+                    filter,
+                    ..SpriteParams::DEFAULT
+                },
+            );
+        }
     }
     renderer.end_frame();
     Ok(())
@@ -1571,6 +2093,50 @@ pub fn check_draw_2d(
             let close = |a: u8, b: u8| (a as i32 - b as i32).abs() <= 24;
             if !(close(got.r, want[0]) && got.g <= 2 && close(got.b, want[2])) {
                 return Err("draw 2d: wrong color (the bilinear sprite)");
+            }
+        }
+        // The turned cards' left edge, over rows enough for it to move a
+        // whole pixel: by the slope a row with `Bilinear`, in one step with
+        // `Default`. Where it is in a row comes from the light across it.
+        const ROWS: u32 = 18;
+        let (scale, corners) = turned_cards(w, h);
+        for (at, smooth) in corners.into_iter().zip([true, false]) {
+            let center = at + Vec2::new(6.0, 6.0) * scale;
+            let edge = center.x - 5.0 * scale;
+            let reach = scale * 0.5 + 3.0;
+            let (from, to) = ((edge - reach) as u32, (edge + reach) as u32);
+            let (mut last, mut widest, mut moved) = (None, 0.0f32, 0.0f32);
+            let (mut black, mut white, mut between) = (0, 0, 0);
+            for row in 0..ROWS {
+                let y = center.y as u32 - ROWS / 2 + row;
+                let mut light = 0.0;
+                for x in from..to {
+                    let Some(got) = read(x, y) else {
+                        return Ok(false);
+                    };
+                    match got.g {
+                        0..=7 => black += 1,
+                        248..=255 => white += 1,
+                        _ => between += 1,
+                    }
+                    light += got.g as f32 / 255.0;
+                }
+                if let Some(last) = last.replace(light) {
+                    widest = widest.max((light - last).abs());
+                    moved += light - last;
+                }
+            }
+            if black < ROWS || white < ROWS {
+                return Err("draw 2d: no edge where the turned card's is");
+            }
+            if (moved - CARD_TURN * (ROWS - 1) as f32).abs() > 0.9 || moved < 0.8 {
+                return Err("draw 2d: the card is not turned");
+            }
+            if smooth && (between < ROWS || widest > 0.3) {
+                return Err("draw 2d: the bilinear card's edge moves in steps");
+            }
+            if !smooth && (between > 0 || widest < 0.99) {
+                return Err("draw 2d: the nearest card's edge is not a hard one");
             }
         }
     }
@@ -2593,8 +3159,76 @@ pub const AUDIO_STREAM_FRAMES: u32 = 60;
 pub const AUDIO_STREAM_MIN_SAMPLES: u32 = 4_000;
 /// Frames a ramp gets to settle (attack and release are 50 ms).
 const AUDIO_DUCK_FRAMES: u32 = 15;
-/// Frames a one-shot gets to finish before decoding counts as stalled.
+/// Frames a one-shot gets to finish before decoding counts as stalled, where
+/// the backend has no clock (the consoles).
 const AUDIO_SOUND_TIMEOUT: u32 = 120;
+/// The same on the audio clock, in seconds, where it has one.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_SOUND_SECONDS: f64 = 2.0;
+/// Frames the audio clock may stand still before the output counts as gone
+/// (half a minute).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_STILL_FRAMES: u32 = 1_800;
+
+/// Whether a sound that still plays should have ended by now, asked once a
+/// frame from the one after it started. Counted on the audio clock where there
+/// is one: a page's frames go on while its output makes no sound, and a sound
+/// nobody plays can't end (issue #302).
+#[derive(Clone, Copy, Default)]
+struct SoundWait {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    start: f64,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    last: f64,
+    frames: u32,
+}
+
+impl SoundWait {
+    /// For a sound started now.
+    fn new(audio: &dyn trino_core::Audio) -> Self {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let start = audio.audio_clock().unwrap_or(0.0);
+        SoundWait {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            start,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            last: start,
+            frames: 0,
+        }
+    }
+
+    /// One frame more: `late` for a sound that had `times` a beep's time,
+    /// another error for an output that stands still.
+    fn frame(
+        &mut self,
+        audio: &dyn trino_core::Audio,
+        times: u32,
+        late: &'static str,
+    ) -> Result<(), &'static str> {
+        self.frames += 1;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(t) = audio.audio_clock() {
+            if t > self.last {
+                (self.last, self.frames) = (t, 0);
+            }
+            return if t - self.start > times as f64 * AUDIO_SOUND_SECONDS {
+                Err(late)
+            } else if self.frames > AUDIO_STILL_FRAMES {
+                Err("audio: the output stands still (its clock doesn't move)")
+            } else {
+                Ok(())
+            };
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        if self.frames > times * AUDIO_SOUND_TIMEOUT {
+            return Err(late);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CodecPhase {
@@ -2618,6 +3252,7 @@ pub struct AudioCodecs {
     phase: CodecPhase,
     frames: u32,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     volumes: [f32; trino_core::Bus::COUNT],
     base: trino_core::AudioStats,
     /// The stats after the stream played (what the runners log).
@@ -2639,6 +3274,7 @@ impl AudioCodecs {
             phase: CodecPhase::Start,
             frames: 0,
             voice: None,
+            wait: SoundWait::default(),
             volumes: [1.0; trino_core::Bus::COUNT],
             base: trino_core::AudioStats::default(),
             streamed: trino_core::AudioStats::default(),
@@ -2686,10 +3322,12 @@ impl AudioCodecs {
                         self.start_sound(audio, i + 1)?;
                     } else {
                         audio.play_music(AUDIO_OPUS, false);
+                        self.wait = SoundWait::new(audio);
                         self.enter(CodecPhase::Opus);
                     }
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: a sound never finished (decoding stalled)");
+                } else {
+                    let late = "audio codecs: a sound never finished (decoding stalled)";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Opus => {
@@ -2701,8 +3339,9 @@ impl AudioCodecs {
                     audio.play_music(AUDIO_STREAM, false);
                     self.base = audio.audio_stats();
                     self.enter(CodecPhase::Stream);
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: the Opus/codec track never finished");
+                } else {
+                    let late = "audio codecs: the Opus/codec track never finished";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Stream => {
@@ -2784,6 +3423,7 @@ impl AudioCodecs {
             return Err(what);
         }
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.enter(CodecPhase::Sound(i));
         Ok(())
     }
@@ -2877,6 +3517,7 @@ pub struct AudioControl {
     frames: u32,
     features: trino_core::AudioFeatures,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     started: u32,
     /// Position and stream samples when a music check began.
     held: f32,
@@ -2901,6 +3542,7 @@ impl AudioControl {
             frames: 0,
             features: trino_core::AudioFeatures::NONE,
             voice: None,
+            wait: SoundWait::default(),
             started: 0,
             held: 0.0,
             streamed: 0,
@@ -2952,8 +3594,9 @@ impl AudioControl {
                         }
                         self.after_pitch(audio, now_us)?;
                     }
-                } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a pitched sound never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 4, "audio control: a pitched sound never finished")?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -2973,8 +3616,12 @@ impl AudioControl {
                         }
                         self.bus_or_music(audio, now_us)?;
                     }
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a wide-pitched sound never finished");
+                } else {
+                    self.wait.frame(
+                        audio,
+                        8,
+                        "audio control: a wide-pitched sound never finished",
+                    )?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -3002,6 +3649,7 @@ impl AudioControl {
                         return Err("audio control: the bus didn't resume");
                     }
                     self.started = now_us;
+                    self.wait = SoundWait::new(audio);
                     self.enter(ControlPhase::BusResumed);
                 }
             }
@@ -3014,8 +3662,9 @@ impl AudioControl {
                         return Err("audio control: a held voice didn't go on from where it was");
                     }
                     self.music(audio)?;
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a resumed voice never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 8, "audio control: a resumed voice never finished")?;
                 }
             }
             ControlPhase::Play => {
@@ -3113,6 +3762,7 @@ impl AudioControl {
             .play_voice(AUDIO_PITCH_SOUND, &params, false)
             .ok_or("audio control: no voice for the pitched sound")?;
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.started = now_us;
         self.enter(phase);
         Ok(())
@@ -3248,7 +3898,134 @@ fn features_read_back(
     if held != f.bus_pause || audio.bus_paused(Bus::Ui) {
         return Err("audio control: a feature doesn't read back as the backend says");
     }
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    {
+        voice_position_reads_back(audio)?;
+        music_voice_and_width_read_back(audio, f)?;
+    }
     Ok(())
+}
+
+/// A music asset plays as a voice, which is no stinger, and the music's width
+/// reads back, where the backend says so (#297). Not on the consoles: both do
+/// the trait's nothing (`crates/core/tests/audio.rs`), and code is RAM there.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn music_voice_and_width_read_back(
+    audio: &mut dyn trino_core::Audio,
+    f: &trino_core::AudioFeatures,
+) -> Result<(), &'static str> {
+    audio.set_music_width(0.5);
+    let width = audio.music_width();
+    audio.set_music_width(1.0);
+    if width != if f.music_width { 0.5 } else { 1.0 } {
+        return Err("audio control: the music's width doesn't read back as the backend says");
+    }
+    // Looped: with no output device a one-shot is over at once.
+    let v = audio.play_music_voice(AUDIO_STREAM, &trino_core::SoundParams::DEFAULT, true);
+    let plays = v.is_some_and(|v| {
+        let ok = audio.voice_playing(v) && !audio.stinger_playing();
+        audio.stop_voice(v);
+        ok && !audio.voice_playing(v)
+    });
+    if plays != f.music_voice {
+        return Err("audio control: a music asset isn't a voice as the backend says");
+    }
+    Ok(())
+}
+
+/// A voice sent to a position is there, to the sample (#269): on a held bus,
+/// so no time passes between the two calls.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn voice_position_reads_back(audio: &mut dyn trino_core::Audio) -> Result<(), &'static str> {
+    use trino_core::{Bus, SoundParams};
+    audio.pause_bus(Bus::Sfx);
+    let v = audio.play_voice(AUDIO_PITCH_SOUND, &SoundParams::DEFAULT.on(Bus::Sfx), false);
+    let ok = v.is_some_and(|v| {
+        let there = audio.set_voice_position(v, 0.1) && {
+            let at = audio.voice_position(v).unwrap_or(-1.0);
+            (at - 0.1).abs() <= 1.0 / 22_050.0
+        };
+        audio.stop_voice(v);
+        there && audio.voice_position(v).is_none()
+    });
+    audio.resume_bus(Bus::Sfx);
+    if audio.audio_clock().is_some() != audio.audio_features().schedule {
+        return Err("audio control: a clock where nothing can be scheduled, or none where it can");
+    }
+    // One a minute ahead on the mixer's clock waits at its start.
+    let at = audio.audio_clock().unwrap_or(0.0) + 60.0;
+    let waits = !audio.audio_features().schedule
+        || audio
+            .schedule_voice(AUDIO_PITCH_SOUND, &SoundParams::DEFAULT, false, at)
+            .is_some_and(|v| {
+                let ok = audio.voice_playing(v) && audio.voice_position(v) == Some(0.0);
+                audio.stop_voice(v);
+                ok
+            });
+    if !waits {
+        return Err("audio control: a scheduled voice doesn't wait for its time");
+    }
+    if audio.audio_features().schedule {
+        scheduled_music_changes(audio, at)?;
+    }
+    if ok {
+        Ok(())
+    } else {
+        Err("audio control: a voice isn't where it was sent")
+    }
+}
+
+/// One music change waits at a time (ADR 0076): counted in playing tracks,
+/// with times too far ahead (`at`, a minute) to come.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn scheduled_music_changes(audio: &mut dyn trino_core::Audio, at: f64) -> Result<(), &'static str> {
+    audio.stop_music();
+    let none = audio.audio_stats().voices;
+    audio.play_music(AUDIO_STREAM, true);
+    let check = |audio: &mut dyn trino_core::Audio, tracks: u16, what| {
+        if audio.audio_stats().voices == none + tracks {
+            Ok(())
+        } else {
+            Err(what)
+        }
+    };
+    audio.schedule_music_layers(&[AUDIO_OPUS], true, at);
+    audio.schedule_music_crossfade(&[AUDIO_STREAM], true, at - 30.0, 100, true);
+    check(
+        audio,
+        2,
+        "audio control: a second music change keeps the first",
+    )?;
+    audio.pause_music();
+    check(
+        audio,
+        2,
+        "audio control: a pause drops the music a change waits for",
+    )?;
+    audio.resume_music();
+    check(
+        audio,
+        2,
+        "audio control: a resume drops the music a change waits for",
+    )?;
+    audio.cancel_music_change();
+    check(audio, 1, "audio control: a music change isn't called off")?;
+    if plain(audio.music_layer(0), -1.0) != 1.0 {
+        return Err("audio control: the music isn't itself after a change is called off");
+    }
+    audio.schedule_music_layers(&[AUDIO_OPUS], true, at);
+    audio.crossfade_music_layers(&[AUDIO_STREAM], true, 100);
+    check(
+        audio,
+        2,
+        "audio control: a crossfade keeps the change that waited",
+    )?;
+    audio.stop_music();
+    check(
+        audio,
+        0,
+        "audio control: a scheduled track outlives stop_music",
+    )
 }
 
 /// A [`trino_core::VoicePool`] of two over the backend's voices, each a
@@ -3766,6 +4543,7 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
         horizon: Vec3::new(0.7, 0.6, 0.5),
         ground: Vec3::new(0.1, 0.08, 0.05),
         strength: 1.0,
+        grazing: 1.0,
     };
     for (falloff, reflection, gloss, metal) in [
         (LocalFalloff::Smooth, Reflection::OFF, 0, 0),
@@ -3780,6 +4558,8 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
             },
             falloff,
             reflection,
+            // Read by the second frame's metal alone (ADR 0083).
+            metal_shine: 0.5,
             ..LinearLight::DEFAULT
         };
         renderer.begin_frame(Color::BLACK);
@@ -3828,6 +4608,177 @@ pub fn linear_light(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     Ok(DynamicProbe::Probed)
 }
 
+/// A marked lamp's shadow ([`Renderer::set_light_shadows`], ADR 0084): the
+/// three frames of [`lamp_shadow_frame`]. The consoles have no such maps
+/// and compile none of it.
+#[cfg(any(target_os = "none", target_os = "horizon"))]
+pub fn lamp_shadow(_: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    Ok(DynamicProbe::NoneHere)
+}
+
+/// See above.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn lamp_shadow(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static str> {
+    let caps = *renderer.caps();
+    if caps.max_shadowed_lights == 0 {
+        return Ok(DynamicProbe::NoneHere);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    for i in 0..LAMP_SHADOW_FRAMES.len() {
+        lamp_shadow_frame(renderer, i);
+        if !check_lamp_shadow(i, size, |x, y| renderer.read_pixel(x, y))? {
+            return Ok(DynamicProbe::Skipped);
+        }
+    }
+    Ok(DynamicProbe::Probed)
+}
+
+/// What each frame of the `lamp shadow` step shows at the picture's middle:
+/// the shadows' strength, how far aside each lamp's sheet hangs, the share of
+/// each lamp that is left, and what is wrong otherwise.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const LAMP_SHADOW_FRAMES: [(f32, [f32; 2], [f32; 2], &str); 3] = [
+    (
+        1.0,
+        [0.0, 0.0],
+        [0.0, 0.0],
+        "lamp shadow: a sheet lets a lamp through",
+    ),
+    (
+        0.6,
+        [0.0, 0.0],
+        [0.4, 0.4],
+        "lamp shadow: a strength of 0.6 doesn't leave 40 % of each lamp",
+    ),
+    (
+        1.0,
+        [3.0, 0.0],
+        [1.0, 0.0],
+        "lamp shadow: the first lamp alone doesn't light the wall",
+    ),
+];
+
+/// The step's lamps, a warm one above and a cool one below: each stands at
+/// another height than its sheet, so a map upside down misses it, and neither
+/// sheet is on the other lamp's way.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_LAMPS: [trino_core::LocalLight; 2] = [
+    trino_core::LocalLight::point(Vec3::new(0.9, 0.5, -1.5), Color::rgb(230, 130, 60), 6.0),
+    trino_core::LocalLight::point(Vec3::new(-0.6, -0.9, -1.5), Color::rgb(60, 130, 220), 6.0),
+];
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_LIGHT: trino_core::lit::LinearLight = trino_core::lit::LinearLight {
+    sun: Vec3::ZERO,
+    ambient: trino_core::lit::Ambient::Flat(Vec3::new(0.03, 0.05, 0.08)),
+    ..trino_core::lit::LinearLight::DEFAULT
+};
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const LAMP_SHADOW_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 0.0, -3.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// Frame `i` of the `lamp shadow` step: a wall under two lamps, and a sheet
+/// halfway to each or, in the last one, the first's aside. The maps are drawn
+/// in the first, kept in the second and drawn again in the third.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn lamp_shadow_frame(renderer: &mut dyn Renderer, i: usize) {
+    use trino_core::{DynVertex, DynamicMesh, LightShadow, Mat34};
+    let (strength, aside, ..) = LAMP_SHADOW_FRAMES[i];
+    let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(x, y)| {
+        DynVertex::new(
+            Vec3::new(x, y, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Color::WHITE,
+        )
+    });
+    let quad = DynamicMesh::new(&quad, &[0, 2, 1, 0, 3, 2]);
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_camera(&LAMP_SHADOW_CAMERA);
+    renderer.set_linear_light(Some(&LAMP_SHADOW_LIGHT));
+    renderer.set_local_lights(&LAMP_SHADOW_LAMPS);
+    renderer
+        .set_light_shadows(&LAMP_SHADOW_LAMPS.map(|l| LightShadow::of(&l).with_strength(strength)));
+    let params = ModelParams {
+        double_sided: true,
+        shadow: trino_core::ShadowCast::Mesh,
+        ..ModelParams::DEFAULT
+    };
+    renderer.draw_mesh(&quad, &Mat34::IDENTITY, &params);
+    for (lamp, aside) in LAMP_SHADOW_LAMPS.iter().zip(aside) {
+        let half = lamp.pos * 0.5;
+        let mut at = Mat34::IDENTITY;
+        for (axis, to) in [half.x + aside, half.y, half.z].into_iter().enumerate() {
+            at.m[axis][axis] = 0.2;
+            at.m[axis][3] = to;
+        }
+        renderer.draw_mesh(&quad, &at, &params);
+    }
+    renderer.end_frame();
+}
+
+/// The middle of [`lamp_shadow_frame`] `i`, in a picture of `size`, against
+/// the core's color; `false` where `read` gives no pixel.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_lamp_shadow(
+    i: usize,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let (.., left, why) = LAMP_SHADOW_FRAMES[i];
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    let want = lamp_shadow_color(left);
+    let far = |a: u8, b: u8| a.abs_diff(b) > 3;
+    if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
+        return Err(why);
+    }
+    Ok(true)
+}
+
+/// The core's color of the wall's middle with `left` of each lamp.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+fn lamp_shadow_color(left: [f32; 2]) -> Color {
+    use trino_core::lit::{self, LinearScene, LinearSurface};
+    let wall = LinearSurface {
+        pos: Vec3::ZERO,
+        normal: Vec3::new(0.0, 0.0, -1.0),
+        albedo: Vec3::ONE,
+        emissive: Vec3::ZERO,
+        gloss: 0.0,
+        metal: 0.0,
+    };
+    let scene = LinearScene {
+        linear: &LAMP_SHADOW_LIGHT,
+        sun_dir: Vec3::new(0.0, -1.0, 0.0),
+        locals: &LAMP_SHADOW_LAMPS,
+        wetness: 0.0,
+        eye: LAMP_SHADOW_CAMERA.eye,
+    };
+    lit::display(lit::shade_linear_lamps(&wall, &scene, 1.0, &|i| left[i]))
+}
+
+/// No wrong share of either lamp passes for the right one.
+#[cfg(test)]
+#[test]
+fn the_lamp_shadow_probe_tells_every_share_apart() {
+    let shares = [0.0, 0.4, 1.0];
+    for (.., left, why) in LAMP_SHADOW_FRAMES {
+        let want = lamp_shadow_color(left);
+        assert!(want.r.max(want.g).max(want.b) < 250, "{why}: saturated");
+        for wrong in shares.iter().flat_map(|a| shares.map(|b| [*a, b])) {
+            let got = lamp_shadow_color(wrong);
+            let far = |a: u8, b: u8| a.abs_diff(b) > 10;
+            assert!(
+                wrong == left || far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b),
+                "{wrong:?} passes for {left:?}"
+            );
+        }
+    }
+}
+
 /// Linear blending ([`Renderer::set_linear_blend`], ADR 0068): the frame of
 /// [`linear_blend_frame`] shows, class by class, the numbers worked out by
 /// hand: `(1, 0.824, 0.247)` at 9 % over sRGB (22, 22, 46) is (88, 72, 48)
@@ -3844,26 +4795,134 @@ pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     if !renderer.caps().linear_blend {
         return Ok(DynamicProbe::NoneHere);
     }
-    for post in [false, true] {
+    for post in LINEAR_BLEND_FRAMES {
         linear_blend_frame(renderer, post);
-        if !check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+        if !check_linear_blend(post, |x, y| renderer.read_pixel(x, y))? {
             return Ok(DynamicProbe::Skipped);
         }
     }
+    planar_once_frame(renderer);
+    let size = (renderer.caps().screen_width, renderer.caps().screen_height);
+    check_planar_once((size.0 as u32, size.1 as u32), |x, y| {
+        renderer.read_pixel(x, y)
+    })?;
     Ok(DynamicProbe::Probed)
 }
 
-/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
-/// 1/255; `false` where `read` gives none.
+/// The step's frames: without a post stack, and through one whose scene has
+/// 64 bits a pixel, then 32 (`ScenePrecision`, ADR 0090).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn check_linear_blend(
+pub const LINEAR_BLEND_FRAMES: [Option<trino_core::ScenePrecision>; 3] = [
+    None,
+    Some(trino_core::ScenePrecision::Bits64),
+    Some(trino_core::ScenePrecision::Bits32),
+];
+
+/// Two planar shadows, one over the other, in a scene of 32 bits a pixel:
+/// it has no alpha to mark who darkened a pixel, and the overlap is still
+/// as dark as one shadow (ADR 0090).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn planar_once_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_post(Some(&trino_core::PostSettings {
+        precision: trino_core::ScenePrecision::Bits32,
+        ..trino_core::PostSettings::DEFAULT
+    }));
+    renderer.set_camera(&PLANAR_ONCE_CAMERA);
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, -0.7, -0.7),
+        ..DEFAULT_LIGHT
+    });
+    renderer.set_shadows(Some(&ShadowSettings {
+        tier_max: ShadowTier::Planar,
+        color: Color::rgba(0, 0, 0, 128),
+        ..ShadowSettings::DEFAULT
+    }));
+    renderer.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    let flat = |half: f32| {
+        [(-half, -half), (half, -half), (half, half), (-half, half)].map(|(x, z)| {
+            DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE)
+        })
+    };
+    let (floor, tile) = (flat(4.0), flat(0.5));
+    let params = |shadow| ModelParams {
+        shadow,
+        ..flat_gray(200, trino_core::Blend::Alpha)
+    };
+    let mut quad = |v: &[DynVertex], at: Vec3, shadow| {
+        let at = Transform3 {
+            position: at,
+            ..Transform3::default()
+        };
+        let mesh = DynamicMesh::new(v, &[0, 1, 2, 0, 2, 3]);
+        let params = ModelParams {
+            double_sided: true,
+            ..params(shadow)
+        };
+        renderer.draw_mesh(&mesh, &at.matrix(), &params);
+    };
+    quad(&floor, Vec3::ZERO, ShadowCast::None);
+    for x in [-0.25, 0.25] {
+        quad(&tile, Vec3::new(x, 0.5, 1.0), ShadowCast::Mesh);
+    }
+    renderer.end_frame();
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const PLANAR_ONCE_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -4.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// [`planar_once_frame`]'s pixels: the floor by itself, under one shadow and
+/// under both. `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_planar_once(
+    size: (u32, u32),
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<bool, &'static str> {
+    let mut seen = [0u8; 3];
+    for (seen, x) in seen.iter_mut().zip([1.5, 0.5, 0.0]) {
+        let screen = Vec2::new(size.0 as f32, size.1 as f32);
+        let at = PLANAR_ONCE_CAMERA.world_to_screen(Vec3::new(x, 0.0, 0.25), screen);
+        let at = at.ok_or("planar shadows: a probe is off the picture")?;
+        let Some(c) = read(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *seen = c.g;
+    }
+    let [lit, one, both] = seen;
+    if lit < 190 {
+        return Err("planar shadows: the floor is not lit beside them");
+    }
+    if !(80..=125).contains(&one) {
+        return Err("planar shadows: one shadow doesn't darken the floor by half");
+    }
+    if one.abs_diff(both) > 3 {
+        return Err("planar shadows: the overlap is not as dark as one shadow");
+    }
+    Ok(true)
+}
+
+/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
+/// 1/255 (3 for a scene of 32 bits, whose writes are cut to 5 or 6 bits and
+/// an exponent); `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_linear_blend(
+    post: Option<trino_core::ScenePrecision>,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let by = match post {
+        Some(trino_core::ScenePrecision::Bits32) => 3,
+        _ => 1,
+    };
     for (x, y, want, why) in LINEAR_BLEND_PROBES {
         let Some(got) = read(x, y) else {
             return Ok(false);
         };
-        let far = |a: u8, b: u8| a.abs_diff(b) > 1;
+        let far = |a: u8, b: u8| a.abs_diff(b) > by;
         if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
             return Err(why);
         }
@@ -3906,7 +4965,7 @@ pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
 /// `post`: through a post stack that changes nothing, whose scene then holds
 /// linear light; the numbers are the same.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
+pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: Option<trino_core::ScenePrecision>) {
     use trino_core::lit::LinearBlend;
     use trino_core::{Blend, DynVertex, DynamicMesh};
     let caps = *renderer.caps();
@@ -3918,7 +4977,11 @@ pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
         ..Camera3::DEFAULT
     };
     renderer.begin_frame(Color::rgb(22, 22, 46));
-    renderer.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+    let post = post.map(|precision| trino_core::PostSettings {
+        precision,
+        ..trino_core::PostSettings::DEFAULT
+    });
+    renderer.set_post(post.as_ref());
     renderer.set_camera(&camera);
     renderer.set_linear_blend(Some(&LinearBlend::ALL));
     // Screen pixels to the plane 2 m ahead, by the engine's own projection.
@@ -5624,6 +6687,115 @@ pub fn local_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     }
     if after != off {
         return Err("local lights: lights survived begin_frame");
+    }
+    Ok(true)
+}
+
+/// The `scene lights` step's lamps, on entities 0 to 5: a red point light by
+/// the card's left column, a green spot at its right one, and four faint ones
+/// no target has to spare a place for when it takes only two.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+static SCENE_LAMPS: [trino_core::SceneLight; 3] = {
+    const fn lamp(light: LocalLight) -> trino_core::SceneLight {
+        trino_core::SceneLight {
+            node: 0,
+            light,
+            shadow: trino_core::LampShadow::NONE,
+        }
+    }
+    let along = Vec3::new(0.0, 0.0, 1.0);
+    let red = LocalLight::point(Vec3::ZERO, Color::rgb(255, 0, 0), 0.6).with_intensity(3.0);
+    let green = LocalLight::spot(Vec3::ZERO, along, 0.52, 0.66, Color::rgb(0, 255, 0), 2.0);
+    let faint = LocalLight::point(Vec3::ZERO, Color::rgb(0, 0, 40), 0.3);
+    [lamp(red), lamp(green), lamp(faint)]
+};
+
+/// Lights of a scene ([`trino_core::scene_light`], ADR 0088): six lamps on
+/// entities, of which every target draws the two that matter, a point and a
+/// spot's cone, each on its column of the card; and the red one's entity
+/// despawned, dark in that very frame. `Ok(false)` where `read_pixel` is
+/// unsupported.
+#[cfg(any(not(target_os = "none"), feature = "scene-lights"))]
+#[inline(never)]
+pub fn scene_lights(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::{Entity, EntityStore, LightPicker, LightView, SceneLights};
+    let caps = *renderer.caps();
+    let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -1.5),
+        ..Camera3::DEFAULT
+    };
+    let dim = Light {
+        dir: Vec3::new(0.0, 0.0, -1.0),
+        ambient: 0.35,
+        ..DEFAULT_LIGHT
+    };
+    let mut world: EntityStore<6> = EntityStore::new();
+    let mut red = None;
+    // The faint ones first: the order of the scene decides nothing.
+    for (light, x, z) in [
+        (3, 0.0, -0.2),
+        (3, 0.1, -0.2),
+        (3, -0.1, -0.2),
+        (3, 0.0, -0.3),
+        (1, -0.4, -0.25),
+        (2, 0.4, -0.8),
+    ] {
+        let mut e = Entity {
+            light,
+            ..Entity::EMPTY
+        };
+        e.matrix.m[0][3] = x;
+        e.matrix.m[2][3] = z;
+        let id = world.spawn(e);
+        if light == 1 {
+            red = id;
+        }
+    }
+    let mut picker = LightPicker::new();
+    let view = LightView::new(&camera, screen);
+    let mut seen = [[Color::BLACK; 2]; 2];
+    for (pass, seen) in seen.iter_mut().enumerate() {
+        if pass == 1 {
+            red.map(|id| world.despawn(id));
+        }
+        // Several frames: the 3DS LCD is double-buffered.
+        for _ in 0..3 {
+            let lamps = world.light_sources(SceneLights::List(&SCENE_LAMPS), u64::MAX);
+            picker.pick(&view, &caps, 1.0 / 60.0, lamps);
+            if picker.lights().len() != (caps.max_local_lights as usize).min(world.len()) {
+                return Err("scene lights: not as many as the target takes");
+            }
+            renderer.begin_frame(Color::BLACK);
+            renderer.set_camera(&camera);
+            renderer.set_light(&dim);
+            picker.apply(renderer);
+            renderer.draw_model(
+                SLOTS_CARD,
+                &Transform3::default(),
+                Material::VertexLit,
+                &ModelParams::DEFAULT,
+            );
+            renderer.end_frame();
+        }
+        for (got, x) in seen.iter_mut().zip([-0.4, 0.4]) {
+            let at = camera.world_to_screen(Vec3::new(x, 0.0, 0.0), screen);
+            let Some(c) = at.and_then(|p| renderer.read_pixel(p.x as u32, p.y as u32)) else {
+                return Ok(false);
+            };
+            *got = c;
+        }
+    }
+    let over = |a: u8, b: u8| a as i32 >= b as i32 + 40;
+    let [[left, right], [dark, still]] = seen;
+    if !over(left.r, left.g) {
+        return Err("scene lights: the left column is not red");
+    }
+    if !over(right.g, right.r) || !over(still.g, still.r) {
+        return Err("scene lights: the spot's cone is not on the right column");
+    }
+    if over(dark.r, dark.g) {
+        return Err("scene lights: a despawned lamp still lights");
     }
     Ok(true)
 }

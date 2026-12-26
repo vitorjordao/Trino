@@ -11,6 +11,9 @@ rust-version.workspace = true
 default = ["heap-stats"]
 # Count the system allocator as the heap (`HEAP`, `TRINO_FRAME heap=`).
 heap-stats = []
+# `trino_runner_pc::golden`: a game's tests compare frames with committed
+# PNGs (issue #202). For [dev-dependencies].
+golden = ["dep:trino-golden"]
 # Rebake + re-upload assets live when a master changes.
 watch = ["trino-asset-pipeline/watch"]
 # Gamepads through gilrs (Linux: needs libudev-dev at build time).
@@ -32,6 +35,7 @@ trino-platform-pc = { workspace = true }
 trino-asset-pipeline = { workspace = true }
 # Online play (issue #67): `TRINO_NET`.
 trino-net = { workspace = true }
+trino-golden = { workspace = true, optional = true }
 winit = { workspace = true }
 pollster = { workspace = true }
 # `raw-bindings` exposes `steamworks::sys` (Steam Input's handle types).

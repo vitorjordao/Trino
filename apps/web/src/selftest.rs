@@ -34,12 +34,15 @@
 //!    to its star.
 //! 4. Solid Eleven's scripted match (its own asset pack): the sim hash must
 //!    equal the PC's and the consoles' (`solid_eleven::selftest`).
-//! 5. Golden frames read back at 640×480 — the showcase river and the
-//!    castle64 hub — handed to the harness (`trino_frame`), which compares
+//! 5. Golden frames read back at 640×480 — the showcase river, the
+//!    castle64 hub, a scene's lamps (ADR 0088) — handed to the harness (`trino_frame`), which compares
 //!    them with `tests/golden/web/`. A read back of the `draw 2d` frame is
 //!    probed here, so the scissor and the triangles are checked in a
-//!    browser; so are the `liquid` frame, against the core, and the
-//!    `linear blend` frame's, without a post stack and under one.
+//!    browser; so are the `liquid` frame, against the core, the `any
+//!    scale`, `draw order`, `draw modes` and `runtime textures` frames' and
+//!    the `linear blend` frame's, without a post stack and under one, and the
+//!    three `lamp shadow` frames, against the core. The `linear sky` frame is
+//!    both: probed against the core and a golden.
 //!
 //! `TRINO_TEST_PASS` or `TRINO_TEST_FAIL:<why>` ends the run.
 
@@ -53,10 +56,35 @@ const DT: f32 = 1.0 / 60.0;
 const DRAW_2D: &str = "draw 2d";
 /// Probed here too: the stylized liquids (ADR 0073).
 const LIQUID: &str = "liquid";
-/// Probed here too: the numbers worked out by hand (ADR 0068).
-const LINEAR_BLEND: &str = "linear blend";
-/// The same frame through the post stack, whose scene holds linear light.
-const LINEAR_BLEND_POST: &str = "linear blend under post";
+/// And the stretched and mirrored sheets (ADR 0081).
+const ANY_SCALE: &str = "any scale";
+/// And the far veil over near ink (ADR 0082).
+const DRAW_ORDER: &str = "draw order";
+/// And the cutoff, the back faces and the multiply blend (ADR 0085).
+const DRAW_MODES: &str = "draw modes";
+/// And three pictures of one texture, a frame each (ADR 0086).
+const RUNTIME_TEXTURES: [&str; 3] = [
+    "runtime textures",
+    "runtime textures, rewritten",
+    "runtime textures, resized",
+];
+/// Probed here too: the numbers worked out by hand (ADR 0068), then the same
+/// frame through the post stack, whose scene holds linear light in 64 bits a
+/// pixel and in 32 (ADR 0090).
+const LINEAR_BLEND: [&str; castle64::selftest::LINEAR_BLEND_FRAMES.len()] = [
+    "linear blend",
+    "linear blend under post",
+    "linear blend under post, 32 bits",
+];
+/// Planar shadows over a scene without an alpha (ADR 0090).
+const PLANAR_ONCE: &str = "planar shadows, 32 bits";
+/// And a sky mirrored by table, an ambient's horizon, a cone and a pane in
+/// the shadow (ADR 0089): a golden too.
+const LINEAR_SKY: &str = "linear sky";
+/// A marked lamp's shadow (ADR 0084): blocked, at a strength of 0.6 with
+/// the map kept, and let go with the map drawn again.
+const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
+    ["lamp shadow", "lamp shadow kept", "lamp shadow drawn again"];
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -73,6 +101,9 @@ enum Stage {
     Groups(u32),
     GroupSoak(Box<GroupSoak>),
     Audio(Box<AudioRun>),
+    /// A stereo track's graph rendered offline by the browser (ADR 0074), and
+    /// when it began.
+    Stereo(trino_platform_web::StereoCheck, u64),
     /// `open url`'s second half: a tab opens on a new gesture. Holds when
     /// the stage began waiting (page clock, µs).
     OpenUrl(Option<u64>),
@@ -80,8 +111,19 @@ enum Stage {
     Castle(Box<CastleRun>),
     LoadFootball,
     Football(Box<solid_eleven::SolidElevenGame>, u32),
+    /// The linear blend's and the lamps' pipelines, built ahead (issue #307)
+    /// for each of `LINEAR_BLEND_FRAMES`' scenes: how many were asked for.
+    BlendWarm(usize),
     Golden(Vec<(&'static str, Option<PendingRead>)>),
     Done,
+}
+
+/// The frame just drawn found its pipelines built.
+fn built_ahead(r: &trino_render_wgpu::PcRenderer, name: &str, failed: &mut Option<String>) {
+    let built = r.frame_times().pipelines;
+    if built != 0 {
+        *failed = Some(format!("{name}: {built} pipelines after the precompile"));
+    }
 }
 
 /// castle64's run, frame by frame.
@@ -150,6 +192,9 @@ impl GroupRetry {
         let pack = host
             .set_groups_beside("assets/not-here.pak")
             .ok_or("asset groups: no pack to fetch them beside")?;
+        // The consoles' check loads and unloads inside one task of the
+        // browser, where no request is ever answered.
+        host.keep_bundles(true);
         host.platform.load_group(castle64::selftest::LEVEL);
         Ok(GroupRetry {
             pack,
@@ -366,6 +411,8 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
         "TRINO_STEP:asset groups took {}ms",
         (host.platform.now_micros() - t0) / 1000
     ));
+    // The soak asks for its bundle each time, as a game's page does.
+    host.keep_bundles(false);
     Ok(true)
 }
 
@@ -451,6 +498,11 @@ impl Run {
                 host.platform.log("TRINO_STEP:host services web\n");
                 if let Err(e) = host_services_refusals(host) {
                     self.fail(format!("host services: {e}"));
+                    return Flow::Continue;
+                }
+                host.platform.log("TRINO_STEP:save capacity web\n");
+                if let Err(e) = save_capacity_web(host) {
+                    self.fail(format!("save capacity web: {e}"));
                     return Flow::Continue;
                 }
                 host.platform.log("TRINO_STEP:ktx2 transcode\n");
@@ -539,8 +591,24 @@ impl Run {
             }
             Stage::Audio(a) => match audio_frame(a, host, started) {
                 Ok(false) => {}
-                Ok(true) => self.stage = Stage::OpenUrl(None),
+                Ok(true) if !host.audio.has_web_audio() => self.stage = Stage::OpenUrl(None),
+                Ok(true) => {
+                    host.platform.log("TRINO_STEP:stereo music\n");
+                    let check = trino_platform_web::StereoCheck::start();
+                    self.stage = Stage::Stereo(check, started);
+                }
                 Err(e) => self.fail(e),
+            },
+            Stage::Stereo(check, since) => match check.poll() {
+                Some(Ok(())) => {
+                    js::log("TRINO_STEP:stereo music ok");
+                    self.stage = Stage::OpenUrl(None);
+                }
+                Some(Err(e)) => self.fail(format!("stereo music: {e}")),
+                None if started - *since > AUDIO_WAIT_US => {
+                    self.fail("stereo music: the offline render never ended".into());
+                }
+                None => {}
             },
             Stage::OpenUrl(since) => match open_url_frame(since, host, started) {
                 Ok(false) => {}
@@ -670,9 +738,36 @@ impl Run {
                         solid_eleven::selftest::hash(g)
                     ));
                     match solid_eleven::selftest::check(g) {
-                        Ok(()) => self.stage = Stage::Golden(Vec::new()),
+                        Ok(()) => self.stage = Stage::BlendWarm(0),
                         Err(e) => self.fail(format!("solid eleven: {e}")),
                     }
+                }
+            }
+            Stage::BlendWarm(asked) => {
+                use trino_core::{
+                    LinearPasses, PrecompileRequest, ScenePrecision, lit::LinearBlend,
+                };
+                // One after the other: a request for a precision takes the
+                // other one's passes off the queue.
+                const SCENES: [ScenePrecision; 2] =
+                    [ScenePrecision::Bits64, ScenePrecision::Bits32];
+                if !host.renderer.precompile_status().is_done() {
+                    // (A pass is built as a frame begins: a loading screen's.)
+                    let r = &mut host.renderer;
+                    trino_core::Renderer::begin_frame(r, trino_core::Color::BLACK);
+                    trino_core::Renderer::end_frame(r);
+                } else if let Some(&precision) = SCENES.get(*asked) {
+                    let request = PrecompileRequest::EVERYTHING
+                        .with_linear(LinearPasses::default().with_lamp_shadows())
+                        .with_linear_blend(LinearBlend::ALL)
+                        .with_precision(precision);
+                    let jobs = host.renderer.precompile(&request).total;
+                    js::log(&format!(
+                        "TRINO_STEP:linear blend precompile {precision:?} jobs={jobs}"
+                    ));
+                    *asked += 1;
+                } else {
+                    self.stage = Stage::Golden(Vec::new());
                 }
             }
             Stage::Golden(reads) => {
@@ -707,6 +802,10 @@ impl Run {
                         "texture_formats",
                         Some(host.renderer.start_read_offscreen()),
                     ));
+                    // Twenty lamps of a scene, the eight picked and the
+                    // spot's shadow, from exported code (issue #176).
+                    showcase::lanterns::frame(&mut host.renderer);
+                    reads.push(("scene_lights", Some(host.renderer.start_read_offscreen())));
                     // The `draw 2d` probes, on a frame read back over the
                     // next frames: in place, a browser gives no pixel.
                     if let Err(e) = castle64::selftest::draw_2d_frame(&mut host.renderer) {
@@ -718,10 +817,55 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
-                    for (name, post) in [(LINEAR_BLEND, false), (LINEAR_BLEND_POST, true)] {
-                        castle64::selftest::linear_blend_frame(&mut host.renderer, post);
+                    castle64::selftest::any_scale_frame(&mut host.renderer);
+                    reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::draw_order_frame(&mut host.renderer);
+                    reads.push((DRAW_ORDER, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::draw_modes_frame(&mut host.renderer);
+                    reads.push((DRAW_MODES, Some(host.renderer.start_read_offscreen())));
+                    for (version, name) in (0..).zip(RUNTIME_TEXTURES) {
+                        let frame = castle64::selftest::runtime_textures_frame;
+                        if let Err(e) = frame(&mut host.renderer, version) {
+                            self.failed = Some(e.into());
+                        }
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
+                    let frames = castle64::selftest::LINEAR_BLEND_FRAMES;
+                    for (name, post) in LINEAR_BLEND.into_iter().zip(frames) {
+                        castle64::selftest::linear_blend_frame(&mut host.renderer, post);
+                        built_ahead(&host.renderer, name, &mut self.failed);
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
+                    castle64::selftest::planar_once_frame(&mut host.renderer);
+                    reads.push((PLANAR_ONCE, Some(host.renderer.start_read_offscreen())));
+                    let (packed, scene) = (
+                        host.renderer.post_packed(),
+                        host.renderer.scene_memory().scene,
+                    );
+                    js::log(&format!(
+                        "TRINO_SCENE_BITS: 32-bit float targets {packed}, {scene} bytes a scene \
+                         of {}x{}",
+                        GOLDEN.0, GOLDEN.1,
+                    ));
+                    // WebGL2's one extension brings both float formats, so a
+                    // browser with the wide one has the small one too
+                    // (WebGPU's is a feature of its own: it may be missing).
+                    let gl = host.renderer.adapter_info().contains("(Gl)");
+                    let bytes = if packed { 4 } else { 8 };
+                    if (gl && packed != host.renderer.post_hdr())
+                        || (packed && scene != u64::from(GOLDEN.0 * GOLDEN.1) * bytes)
+                    {
+                        self.failed = Some(format!(
+                            "scene bits: a 32-bit scene took {scene} bytes (packed {packed})"
+                        ));
+                    }
+                    for (i, name) in LAMP_SHADOWS.into_iter().enumerate() {
+                        castle64::selftest::lamp_shadow_frame(&mut host.renderer, i);
+                        built_ahead(&host.renderer, name, &mut self.failed);
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
+                    castle64::linear_sky::linear_sky_frame(&mut host.renderer);
+                    reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -736,19 +880,55 @@ impl Run {
                             px.get(at..at + 4)
                                 .map(|p| Color::rgba(p[0], p[1], p[2], p[3]))
                         };
-                        if *name == LINEAR_BLEND || *name == LINEAR_BLEND_POST {
-                            match castle64::selftest::check_linear_blend(pixel) {
+                        let linear = LINEAR_BLEND.iter().position(|n| n == name);
+                        if linear.is_some() || *name == PLANAR_ONCE {
+                            let checked = match linear {
+                                Some(i) => castle64::selftest::check_linear_blend(
+                                    castle64::selftest::LINEAR_BLEND_FRAMES[i],
+                                    pixel,
+                                ),
+                                None => castle64::selftest::check_planar_once((w, h), pixel),
+                            };
+                            match checked {
                                 Ok(true) => {
                                     js::log(&format!("TRINO_STEP:{name} probed on a read back"))
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if *name == DRAW_2D || *name == LIQUID {
+                        } else if let Some(i) = LAMP_SHADOWS.iter().position(|n| n == name) {
+                            match castle64::selftest::check_lamp_shadow(i, (w, h), pixel) {
+                                Ok(true) => {
+                                    js::log(&format!("TRINO_STEP:{name} probed on a read back"))
+                                }
+                                Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(e.into()),
+                            }
+                        } else if [
+                            DRAW_2D, LIQUID, ANY_SCALE, DRAW_ORDER, DRAW_MODES, LINEAR_SKY,
+                        ]
+                        .contains(name)
+                            || RUNTIME_TEXTURES.contains(name)
+                        {
                             let caps = host.renderer.caps();
                             let checked = if *name == LIQUID {
                                 castle64::selftest::check_liquid(caps, (w, h), pixel)
+                            } else if *name == ANY_SCALE {
+                                castle64::selftest::check_any_scale(caps, (w, h), pixel)
+                            } else if *name == DRAW_ORDER {
+                                castle64::selftest::check_draw_order(caps, (w, h), pixel)
+                            } else if *name == DRAW_MODES {
+                                castle64::selftest::check_draw_modes(caps, (w, h), pixel)
+                            } else if let Some(v) = RUNTIME_TEXTURES.iter().position(|n| n == name)
+                            {
+                                let check = castle64::selftest::check_runtime_textures;
+                                check(caps, (w, h), v as u64, pixel)
+                            } else if *name == LINEAR_SKY {
+                                js::trino_frame("linear_sky", w, h, &px);
+                                castle64::linear_sky::check_linear_sky(caps, (w, h), pixel)
                             } else {
+                                // A golden too: the turned cards (#249).
+                                js::trino_frame("draw_2d", w, h, &px);
                                 castle64::selftest::check_draw_2d(caps, (w, h), pixel)
                             };
                             match checked {
@@ -801,6 +981,84 @@ const OPEN_URL_WAIT_US: u64 = 20_000_000;
 /// Where the harness expects the tab (`tools/web-test/run.mjs` serves it).
 const OPEN_URL_PATH: &str = "/trino-open-url-test";
 
+/// Step `save capacity web` (issue #221, items 2 & 3): writes exactly
+/// `save_capacity()` bytes (1 MiB, `"T3"` slot format) into `localStorage` and
+/// reads them back byte for byte, rejects `save_capacity() + 1`, and proves a
+/// corrupted save pair is kept aside under `<key>.corrupted` before the next
+/// write replaces it.
+fn save_capacity_web(host: &mut WebHost) -> Result<(), String> {
+    use trino_core::{Caps, SaveError, SaveFault, SaveStatus};
+    let p = &mut host.platform;
+    let cap = p.save_capacity();
+    if cap != Caps::WEB.save_bytes as usize {
+        return Err(format!(
+            "expected {} B capacity, got {cap}",
+            Caps::WEB.save_bytes
+        ));
+    }
+    // One byte past the limit must fail with TooLarge.
+    let mut big = vec![0u8; cap + 1];
+    for (i, b) in big.iter_mut().enumerate() {
+        *b = (i.wrapping_mul(31).wrapping_add(7) & 0xFF) as u8;
+    }
+    if p.save_write(&big)
+        != Err(SaveError::TooLarge {
+            len: cap + 1,
+            capacity: cap,
+        })
+    {
+        return Err("save_capacity() + 1 was not rejected with TooLarge".into());
+    }
+    // Exactly save_capacity() bytes must round-trip through localStorage in
+    // both slots (A and B), and survive corruption with a full 1 MiB backup.
+    p.save_write(&big[..cap])
+        .map_err(|e| format!("1 MiB write A failed: {e:?}"))?;
+    let mut big_b = big[..cap].to_vec();
+    big_b[0] ^= 0xFF;
+    p.save_write(&big_b)
+        .map_err(|e| format!("1 MiB write B failed: {e:?}"))?;
+    let mut back = vec![0u8; cap];
+    let n = p
+        .save_read(&mut back)
+        .map_err(|e| format!("1 MiB read failed: {e:?}"))?;
+    if n != cap || p.save_status() != SaveStatus::Ok || back != big_b {
+        return Err(format!(
+            "1 MiB read-back mismatch (n={n}, status={:?})",
+            p.save_status()
+        ));
+    }
+    p.save_fault(SaveFault::FlipAll)
+        .map_err(|e| format!("fault all 1 MiB: {e:?}"))?;
+    let mut small = [0u8; 64];
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("corrupted read: {e:?}"))?;
+    if n != 0 || p.save_status() != SaveStatus::Corrupted {
+        return Err(format!(
+            "expected Corrupted after FlipAll, got n={n} status={:?}",
+            p.save_status()
+        ));
+    }
+    p.save_write(b"web-after-corrupt")
+        .map_err(|e| format!("write after corrupt: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("save_corrupted_backup() is false after overwriting a corrupted save".into());
+    }
+    let n = p
+        .save_read(&mut small)
+        .map_err(|e| format!("read after corrupt: {e:?}"))?;
+    if &small[..n] != b"web-after-corrupt" || p.save_status() != SaveStatus::Ok {
+        return Err("save after corruption did not read back intact".into());
+    }
+    // Leave an intact small save in both slots for the rest of the harness.
+    p.save_write(b"trino-save-v1")
+        .map_err(|e| format!("restore save: {e:?}"))?;
+    if !p.save_corrupted_backup() {
+        return Err("a later normal save lost the corrupted backup".into());
+    }
+    Ok(())
+}
+
 /// Step `host services`, the half a page can check alone (#200): the
 /// display density is the browser's `devicePixelRatio`; a page can't quit but
 /// can open addresses; a bad address is `Invalid` whatever the gesture; and
@@ -818,6 +1076,27 @@ fn host_services_refusals(host: &mut WebHost) -> Result<(), String> {
     p.request_quit(); // a no-op: the page is still here on the next line
     if !p.can_open_url() {
         return Err("a page can't open addresses".into());
+    }
+    // Cursor control (issue #221, item 4): supported on Web, defaults to
+    // Normal, switches cleanly through Hidden and back to Normal, and reports
+    // Normal while a Locked request has not been granted by the browser.
+    if !host.renderer.caps().cursor_control {
+        return Err("Caps::WEB.cursor_control is false".into());
+    }
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not start Normal".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Hidden);
+    if p.cursor() != trino_core::CursorMode::Hidden {
+        return Err("cursor did not become Hidden".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Locked);
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("ungranted Locked must still report Normal".into());
+    }
+    p.set_cursor(trino_core::CursorMode::Normal);
+    if p.cursor() != trino_core::CursorMode::Normal {
+        return Err("cursor did not return to Normal".into());
     }
     for bad in [
         "",

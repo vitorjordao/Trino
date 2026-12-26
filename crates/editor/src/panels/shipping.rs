@@ -422,7 +422,7 @@ fn achievements(app: &mut App, ui: &mut egui::Ui) {
                         });
                     if a.stat.is_some() {
                         changed |= ui
-                            .add(egui::DragValue::new(&mut a.threshold).prefix(">= "))
+                            .add(theme::drag(&mut a.threshold).prefix(">= "))
                             .changed();
                     }
                 });
@@ -470,12 +470,8 @@ fn achievements(app: &mut App, ui: &mut egui::Ui) {
                 )
                 .on_hover_text("stat id")
                 .changed();
-            changed |= ui
-                .add(egui::DragValue::new(&mut s.min).prefix("min "))
-                .changed();
-            changed |= ui
-                .add(egui::DragValue::new(&mut s.max).prefix("max "))
-                .changed();
+            changed |= ui.add(theme::drag(&mut s.min).prefix("min ")).changed();
+            changed |= ui.add(theme::drag(&mut s.max).prefix("max ")).changed();
             changed |= ui
                 .checkbox(&mut s.increment_only, "increment only")
                 .changed();

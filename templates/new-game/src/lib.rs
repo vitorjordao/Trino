@@ -365,8 +365,9 @@ impl {{name_camel}}Game {
             }
             let mut buf = [0u8; 128];
             if let Ok(l) = trino_core::save::load_game(self, platform, &mut buf, SAVE_VERSION) {
-                if l.from > SAVE_VERSION {
+                if l.from > SAVE_VERSION || l.status == trino_core::SaveStatus::UnsupportedVersion {
                     self.save_blocked = true;
+                    platform.log("save is from a newer version: not saving\n");
                 } else if let Ok((saved, _)) = AchievementState::unpack(&buf[..l.len]) {
                     platform.restore_achievements(&saved);
                 }
@@ -889,6 +890,19 @@ mod tests {
         game.update_with(&mut host, &input, &mut NullAudio, 0.1);
         assert!(host.is_unlocked(FIRST_STEPS));
         assert_eq!(host.save, newer[..k], "never overwritten");
+
+        // Unsupported host container version ("T3" v2): also blocks saving and
+        // shows the newer-version notice without overwriting.
+        let mut host = console(Vec::new());
+        host.status = SaveStatus::UnsupportedVersion;
+        let mut game = {{name_camel}}Game::new(Vec2::new(320.0, 240.0));
+        game.update_with(&mut host, &InputState::default(), &mut NullAudio, 0.1);
+        assert!(game.save_blocked);
+        assert_eq!(game.mode, Mode::SaveNotice);
+        assert!(game.ui.get_bool("newer"));
+        game.mode = Mode::Play;
+        game.update_with(&mut host, &input, &mut NullAudio, 0.1);
+        assert!(host.save.is_empty(), "unsupported version must not be overwritten");
     }
 
     /// Moving unlocks FIRST_STEPS (a popup) and saves the achievements; a

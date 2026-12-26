@@ -183,6 +183,10 @@ On Linux the PC crates need `pkg-config` and ALSA headers (`apt install pkg-conf
   3).wav(..))`. A `HeadlessError::NoGpu` skips unless `TRINO_REQUIRE_GPU`. The example:
   `xtask/tests/headless.rs` (golden `tests/golden/pc/headless_castle64_300.png`,
   `TRINO_BLESS=1` rewrites it).
+- **A game's golden frames** (#202): `trino_runner_pc::golden::{Goldens, headless_or_skip}`, the
+  same comparison as `test n64|3ds|web` (`crates/golden`). A new engine test uses it too
+  instead of its own `read_png`: xtask's tests have the feature on. The blank template's PNG:
+  `TRINO_BLESS=1 cargo test -p xtask --test standalone standalone_project`.
 - **Failures are loud:** an output asked for by name and not written exits 1 with
   `TRINO_HEADLESS_ERROR: <why>`: PNG frames, a GIF with no frame, a WAV past 4 GB, an mp4
   with no ffmpeg, the screenshot. `headless run --json` then says `ok: false` with the

@@ -44,3 +44,5 @@ libc = "0.2"
 tempfile = { workspace = true }
 # Headless panel-flow tests (the egui 0.35 line).
 egui_kittest = { workspace = true }
+# A device as the window asks for it, with no window.
+pollster = { workspace = true }

@@ -37,6 +37,10 @@ ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.
   `fetch` in `__fetches` and checks the second one's `cache: "reload"`), and later
   soaks load/unload over animation frames: WebGL2 frees GPU objects
   only once the event loop turns.
+- The page's warm-up is `WebConfig::precompile` (`EVERYTHING` unless told, one pass a
+  frame). A game drawn with `ScenePrecision::Bits32` gives
+  `Some(PrecompileRequest::EVERYTHING.with_precision(..))` there, or it builds 64-bit passes
+  it never draws with.
 - Input, clock, rumble, images (ADR 0045): the keyboard's bindings are
   `keys::WebBindings` (the PC's key table and labels), rebound by `KeyRequest`s the
   runtime applies before each poll and stored in `localStorage` `trino-input:<save>`
@@ -73,10 +77,12 @@ castle64 settle/walk/jump + the bot's Green Hills run, `quality bench` (#55: the
 calibration one rAF per frame, each preset's median of frame intervals, ≤ 3 s, the
 renderer restored; `TRINO_STEP:quality bench low=… pick=… elapsed_ms=…`), Solid Eleven's scripted match
 (`TRINO_SE_HASH` must equal `solid_eleven::selftest::EXPECTED_HASH`), then the golden
-frames `showcase`, `castle64_hub`, `texture_formats` at 640×480, single-sampled.
+frames `showcase`, `castle64_hub`, `texture_formats`, `draw_2d` at 640×480, single-sampled.
 
 The harness then reloads (`localStorage` save still there), clicks (audio `running`) and
 presses keys (`__trino.info.input` shows them). Runs: `chromium-webgl2`,
+`chromium-webgl2-noblocks` (every compressed texture extension hidden, #309: the self-test and
+the goldens from textures decoded to RGBA8, `target=RGBA8` checked in the load's log),
 `chromium-webgpu` (skipped, not failed, when the browser gives no adapter),
 `firefox-webgl2`, `webkit-webgl2`. Goldens: mean ≤ 3/255, ≤ 2% far pixels; `--bless`
 rewrites them from the first passing run — review the PNGs, and run `web_parity`.
@@ -120,6 +126,34 @@ says what was picked; WebGPU reports `gpu=unknown` (browsers hide the adapter's 
   system's Firefox (WebDriver BiDi, a throwaway profile). Playwright's
   `touchscreen.tap` sends nothing there, on any page: the finger in a frame is skipped
   and the log says so; CI's own Firefox checks it.
+
+## Memory (issue #287, ADR 0091)
+
+- `renderer/memory.rs` holds the policy (`KEEP` on the PC, `SAVE` on the Web) and the count
+  (`video_memory`); `platform-web/src/memory.rs` the browser-free half of what a refusal or a lost
+  context leads to (`Ladder`, `Guard`), which host tests run; `runtime.rs` asks and acts.
+- See it: `__trino.info.vram`, the console's `TRINO_VRAM` line. `tools/web-test/memory.mjs <url>
+  [webgl2|webgpu] [chromium|firefox]` runs the check alone against a served build: it wraps the
+  browser's calls, counts every texture and buffer, and refuses past a limit.
+- A new pass with targets of its own joins `pass_bytes` and `free_targets` (memory.rs), or the count
+  is short and a shrink leaves it whole. The check compares the engine's count with the outside one.
+- A new reader of a mesh's vertices on the CPU calls `kept.read(id)` first: with `release_meshes`
+  the vertices may be gone, and a slice of nothing draws nothing without a word.
+- A new field of `PcRenderer` or `Memory` is decided in `renderer/take_over.rs` (it does not compile
+  before): carried to the renderer made after a lost context, or a reason why not. Something a game
+  sets once and never again is carried; give it a line in `platform-pc/tests/take_over.rs`.
+- `?pack=bytes` loads the pack as a page with bytes of its own does (`load_pack_bytes`), for the check.
+- Something new that a frame makes calls `note_growth()` after it, or the peak misses it.
+- Local WebGPU loses its device by itself without the SwiftShader arguments of `run.mjs`.
+- `run.mjs`' ceiling (`GPU_CEILING`) is castle64's peak at 1280x720, High: raise it on purpose.
+
+## Textures (issue #309, ADR 0093)
+
+- The pack and the bundles have a texture once: KTX2, or RGBA8 where the bake made no KTX2 of it.
+  `TRINO_ASSETS: … target= ktx2_gpu= ktx2_rgba8=` says what the browser samples.
+- On WebGL2 `target=BC` needs `s3tc`, `s3tc_srgb`, `rgtc` and `bptc` all four (wgpu's rule).
+- A KTX2 entry alone begins an asset. Loaders ask `Entry::begins_asset`; one that lists "variants" by
+  kind drops the second of two textures in a row, with no error.
 
 ## Traces (issue #62)
 
@@ -182,6 +216,10 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   `cargo test -p trino-render-wgpu webgl2_shaders_translate_to_glsl_es_300`.
 - **WebGL2 can't copy depth** (`copy_texture_to_texture` → `GL_INVALID_FRAMEBUFFER_
   OPERATION`): `renderer/depth_blit.rs` draws it.
+- **WebGL2 texture arrays:** wgpu's GL backend makes a square texture with a multiple of six layers a
+  cube and one with a single layer a plain texture; an array view of either reads 0, silently
+  (`lamp_map::array_layers` asks for one more). Only the browsers show it: the renderer takes its
+  WebGL2 path on wasm alone, so a native renderer forced to GL stops at its first pipeline.
 - **No MSAA on WebGL2** (no `sampler2DMS` to read the multisampled depth): `set_msaa` keeps
   one sample there; the goldens are single-sampled anyway.
 - **No synchronous read-back in a browser:** `read_pixel` is `None` (probes `skipped`);
@@ -245,6 +283,9 @@ zones need `TIMESTAMP_QUERY`: none on WebGL2.
   the harness dispatches plain events carrying `touches` / `changedTouches` objects. Its
   `maxTouchPoints` stays 0 even with `hasTouch`, so `has_touch_screen` turns on with the
   first finger there.
+- `__trino.info.buttons` tells every change of the pointer's buttons as `<bits> <x>,<y>`. To put a
+  whole click inside one frame, dispatch its events in one `page.evaluate`: `page.mouse.click`
+  takes several tasks, and a frame may run between them.
 - A blur or a focus dispatched on `window` is what the backend listens for; a hidden page
   is `visibilitychange`. Both events in one `evaluate` make a loss that is over before the
   next frame, which the game must still read.
@@ -276,6 +317,13 @@ What the `web` job needs, all found the hard way (reproduce with Docker:
   Desktop's host network is not WSL's localhost).
 - Self-test checks that count frames need steady frames: the first frames after the
   GPU-heavy steps are slow (the `audio codecs` step waits for 10 steady frames).
+- **The audio clock can stand still under a context that says `running`** (#302): Chromium parks
+  its output after 30 s of silence, and the next sound waits for the output to come back: 10 ms
+  on a desktop, 2 s on CI's PulseAudio null sink. `ended` then comes late but on time by
+  `currentTime`. On CI it takes about 35 s of silence (up to 32 s the output woke at once), so
+  only the slowest runs failed at `audio codecs`.
+  A deadline for a sound counts `Audio::audio_clock()`, not frames (`SoundWait` in castle64's
+  self-test). To see it, log `currentTime` beside `performance.now()`.
 - Never `pkill -f` a pattern that also appears in your own shell command: it kills that
   shell.
 

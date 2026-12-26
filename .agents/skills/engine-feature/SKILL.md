@@ -52,6 +52,17 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     longer payload in the colored and textured builds only (`TrinoCmd_DrawPal`), so the
     commands without it keep their size and the white and water overlays their bytes,
     and a flag word the copy brings into `DRAW` that the vertex loop tests per pass.
+- **A fact few nodes have goes beside the nodes, not in them** (lights, ADR 0088): `SceneNode` and
+  `Entity` are paid per node and per slot in console RAM. A `u16` in their padding indexes a table (a
+  `LIGHTS` static, a TSCN section); `tests/props.rs` pins their sizes, so check it first.
+- **Choosing the best N of many each frame needs memory:** a sort swaps two near-equal ones every
+  frame. Hold what is in by a margin, break ties by id, fade the handover, drop at once what is gone,
+  and test it along a camera path with a shake a plain sort fails (`core/tests/scene_lights.rs`).
+  "Ranks last" is a key of its own before the weight, never a factor on it: a tenth still beat what was
+  far. A limit that changes releases or opens places; it never resets what is held. Write the expected
+  picks by hand: a test that sorts by the picker's own weight agrees with any weight.
+- **What decoding a node looks up, every ROM pays,** with or without the feature: put the index in the
+  node's reserved bytes, and let `validate_*` hold it to the section (TSCN v16's lights).
 - **A field that selects part of a mesh needs every draw site that builds a `Mesh`** (the
   `submesh` byte of #177): `Mesh::from_layout(..).with_submesh(params.submesh)` in each
   backend's draw, water and shadow-free paths, resident per-mesh tables keyed
@@ -101,6 +112,41 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   `trino_scene::budget` predicts the same split and a test holds the two equal
   (`xtask/tests/scene_budget.rs::pc_budget_reports_the_gpu_split`). Phase 1 of #51
   shipped exactly that, with the CPU path still drawing.
+- **Two paths that agree can share a fault** (ADR 0081): the GPU and the CPU T&L both lit a
+  stretched ball by the matrix and drew a mirrored one inside out, and every oracle passed. Hold
+  both to a third picture that skips the code in question: here, the mesh baked where the
+  matrix puts it, with the test's own arithmetic (`crates/platform-pc/tests/any_scale.rs`). Then
+  leave the comfortable shapes: a review found a 40 x 0.5 x 40 slab lit wrong, and a model gone with
+  its center behind the camera, after ten matrices on a ball at the origin had passed.
+- **A mode set before a draw is tested with several values in one batch** (ADR 0085). The draws are
+  queued and drawn at the flush, so a mode read there is the last one set, and a test with one mode a
+  frame passes. Draw three cutoffs, mirrored and not, on both paths, with the mode's shadow beside
+  it. A new mode also has to reach every set of pipelines (`SCENE_PIPES`: single and multisampled,
+  HDR, the linear twins, the precompile): one frame through each, against the plain one
+  (`every_kind_of_target_draws_the_same_modes`).
+- **Judge a fragment shader by its registers, not by the time on the GPU you have** (ADR 0084, #265).
+  A lamp's shadow cost +0.11 ms on a discrete GPU and +7 on an integrated one, whose shader had gone from
+  4 waves to 2. Before calling shader work done, compare `VGPRs` and `Subgroups per SIMD` before and
+  after, in every variant (`docs/TESTING.md` › Registers of a shader).
+- **A new set of pipelines joins the precompile in the same change** (ADR 0031, #307): a `JobKind`, a
+  request field if only some games draw with it, and a test that counts `render_thread` pipelines over
+  frames that draw every kind, across a change of MSAA.
+- **A self-test step for the native profile alone needs its own test on the PC** (ADR 0085).
+  `engine_checks` runs on the N64 and 3DS profiles there, where such a step answers `Ok(false)`: one
+  that drew its card without a texture passed on the PC, and the browsers found it. Add the step to
+  `xtask/tests/engine_checks.rs::the_steps_of_the_native_draws_probe_the_native_profile_only`, which
+  asks for `Ok(true)` on both T&L paths.
+- **Two features merged in parallel meet where neither has a test** (ADR 0084, 0085): cutouts had the
+  sun's map, lamps had solid casters, and solid shadows under a lamp would have compiled and passed.
+  List what each side feeds the shared code (both lists of casters, everything a cache compares) and
+  test the pair: one feature on, the other's usual path off. For a cache, change each input alone,
+  compare with a renderer that kept nothing, and check that the same frame again draws nothing.
+- **A GPU resource a game rewrites has three paths: made, written over, replaced by another size**
+  (ADR 0086). A test with one size only ever writes over. Take each through every place the handle
+  goes (`runtime_texture.rs::WAYS`), with what the renderer worked out from the contents (a texture's
+  opaque, cut or blended) changing on a write over, and with a destroy before and after the draw.
+  A blended draw taken for opaque looks right over nothing: put a sheet behind it, drawn after it, with
+  a texture whose handle is the higher one (the GPU path draws opaque models in that order).
 - **A GPU path is held to the CPU path by an oracle on every golden scene, not by
   eye.** The PC's `tnl_oracle::compare` draws one frame on both paths with the same
   renderer (≤ 1/255 mean, ≤ 0.5% of pixels over 8/255) and the native goldens call
@@ -165,6 +211,21 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **A small table replaces a fit only after its spacing is measured** (ADR 0089): the same 32
+  columns gave 59/255 spaced evenly and 3.5 spaced by the cube. Sample the reference on the CPU in
+  the test, try sizes there, and write the losers in the ADR. Measure the fit it replaces at its
+  best (least squares), or the gain is made up. State the case it doesn't close too.
+- **Something kept between frames (a lamp's shadow map: ADR 0084) is compared by all it was drawn
+  from**, bit for bit: the mesh's revision, the matrix, the pose. Test every way it goes stale (moved,
+  posed, rewritten, gone, in and out of reach, a parameter no matrix holds, a mesh loaded again)
+  against a renderer that never kept it, and test that a still frame draws none, its draws in
+  another order included.
+- **A probe that answers "skipped" where there is no `read_pixel` proves nothing in a browser**: split
+  it into a frame and a check (`lamp_shadow_frame`, `check_lamp_shadow`) and read the frame back in
+  `apps/web/src/selftest.rs`.
+- **Two branches that merge without a conflict can still break each other** (ADR 0084 and 0078): the
+  lamps' casters posed a mesh by its clip where the other branch had taught every such place about
+  given matrices. After a merge, look for each branch's rule in the other one's new code.
 - **A second set of pipelines or passes needs one frame with every kind of draw** (ADR 0068): 14 of
   21 planted defects passed tests that drew one kind each. Draw them all, opaque and cut-out ones
   and 2D under the 3D too, by two routes that must agree
@@ -379,7 +440,7 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
 
 - **A new binary format or player file gets a fuzz target** in the same PR (the
   `robustness` skill › Adding a format): `crates/fuzz/tests/targets.rs::
-  every_binary_format_has_a_target` fails on a `…MAGIC` no target names. Validate at
+  every_binary_format_has_a_target` fails on a magic no target names. Validate at
   parse (load time), never in the hot path, and use checked arithmetic for every size
   product: the consoles' `usize` is 32 bits.
 - A self-test step must **assert** what the feature does: probe pixels, read back

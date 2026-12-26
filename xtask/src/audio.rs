@@ -1,5 +1,6 @@
 //! `cargo xtask audio inspect <sounds/x|music/x> [--platform pc|n64|3ds|web]
 //! [--json]` — what each platform keeps of a sound: codec and why, rate,
+//! channels (a stereo track stays stereo on the PC and the Web, ADR 0074),
 //! bytes on the medium (ROM, RomFS, asset file, download) and against
 //! PCM16, SNR of what it plays against the master, RAM resident and while
 //! playing, who decodes it (`trino_asset_pipeline::audio::inspect`, the
@@ -93,6 +94,7 @@ fn to_json(r: &AudioReport) -> serde_json::Value {
         "auto": e.settings.auto,
         "why": r.why,
         "rate": e.rate,
+        "channels": e.channels,
         "frames": e.frames,
         "seconds": e.frames as f64 / e.rate.max(1) as f64,
         "bytes": r.bytes,
@@ -127,10 +129,11 @@ fn line(r: &AudioReport) -> String {
         String::new()
     };
     format!(
-        "  {:<4} {:<8} {:>5} Hz {:>6.2} s  {approx}{:>8} B  {:>5.1}% of PCM16  SNR {:<10} {}  bus {:<8} RAM {} B{playing}",
+        "  {:<4} {:<8} {:>5} Hz {:<6} {:>6.2} s  {approx}{:>8} B  {:>5.1}% of PCM16  SNR {:<10} {}  bus {:<8} RAM {} B{playing}",
         e.platform.key(),
         e.settings.codec.label(),
         e.rate,
+        audio::channels_name(e.channels),
         e.frames as f64 / e.rate.max(1) as f64,
         r.bytes,
         r.ratio() * 100.0,
@@ -279,22 +282,28 @@ fn preview(assets: &Path, logical: &str, o: &Options, out: &Path) -> Result<(), 
     let source = trino_asset_pipeline::resolve::resolve_source(assets, Platform::Pc, &file)?;
     let master = decode_master(&source)?;
     let master_path = out.join(format!("{name}.master.wav"));
-    audio::write_wav(&master_path, master.rate, &master.samples)?;
-    written.push(
-        serde_json::json!({ "platform": "master", "file": master_path, "rate": master.rate }),
-    );
+    let channels = if master.stereo.is_some() { 2 } else { 1 };
+    let samples = master.channels(channels);
+    audio::write_wav(&master_path, master.rate, channels, samples)?;
+    written.push(serde_json::json!({
+        "platform": "master",
+        "file": master_path,
+        "rate": master.rate,
+        "channels": channels,
+    }));
     for r in &reports {
         let e = &r.encoded;
         let key = e.platform.key();
         match &e.decoded {
             Some(samples) => {
                 let path = out.join(format!("{name}.{key}.{}.wav", e.settings.codec.label()));
-                audio::write_wav(&path, e.rate, samples)?;
+                audio::write_wav(&path, e.rate, e.channels, samples)?;
                 written.push(serde_json::json!({
                     "platform": key,
                     "codec": e.settings.codec.label(),
                     "file": path,
                     "rate": e.rate,
+                    "channels": e.channels,
                     "bytes": r.bytes,
                     "snr_db": r.snr_db,
                 }));

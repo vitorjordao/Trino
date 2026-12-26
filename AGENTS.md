@@ -5,7 +5,7 @@ single codebase, with a visual editor, console-simulation modes, live reload and
 testing. This file is the canonical entry point for **any** AI agent (Claude Code, Codex,
 Gemini CLI, Cursor, Copilot, …) and a good one for humans.
 
-What to build next (ranked): `docs/BACKLOG.md`. Guides by topic (architecture, assets,
+What to build next (ranked): `docs/BACKLOG.md`. What a game must change on an update: `CHANGELOG.md`. Guides by topic (architecture, assets,
 platforms, hardware): `docs/README.md`. Historical plans the engine was first built from,
 2D-first and since outgrown: `PLANO_EXECUCAO_TRINO.md` (phases and acceptance criteria) and
 `PLANO_ENGINE_TRINO.md` (original rationale), both in Portuguese.
@@ -442,8 +442,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   With the lock file not known for sure (a moved target folder, #234) or a library of the bake in a
   folder (`[patch]`, `paths` in a cargo configuration), the program itself is the version: each
   rebuild bakes everything once. A path dependency in another repository changes nothing.
-  `paths` is missed (#250) for a library below a published one (`ttf-parser`) and, with the
-  engine as a git dependency, for any: `--full` after each edit there, or `[patch]`.
+  `paths` is read from cargo's configuration files too (#250, `record/config.rs`); given only as
+  `--config 'paths=..'` it can be missed: `--full` after each edit there, or `[patch]`.
 
 Ranked next steps: `docs/BACKLOG.md`. N64 throughput is no longer the top risk for
 castle64. Next for the RSP path: clipping on the RSP, smooth skins on the overlay, and a
@@ -591,6 +591,16 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
+  r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
+  one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
+  bind), in any draw of that model. PC native and Web; `None` on the consoles, the PC's console
+  profiles and bad data (count, NaN, no skeleton). Cleared at `begin_frame`:
+  an answer kept, or put on another model, draws the rest pose and warns once per model (its
+  frame's mark is in `AnimRef::over`'s clip). A body mirrored whole by its
+  joints draws right; one mirrored limb alone needs `double_sided` (ADR 0081 §2).
+  `bounds` is a model-space box, else worked out from the joints. `renderer/joints.rs`; the slot is
+  `AnimRef::pose` from `AnimRef::JOINTS` up. Tests: `crates/platform-pc/tests/joint_poses.rs`.
 - **Gameplay state and entities (2026-12-08, ADR 0049, `docs/ENTITIES.md`, skill
   `gameplay-state`):** no dynamic ECS, by decision. A game's state is plain data it owns:
   one struct with fixed arrays, `EntityStore<N>` for scene objects, columns by hand for
@@ -612,7 +622,18 @@ since #122.
   `scene export` writes `PROPS_BYTES` + `PROPS` (the TSCN section's bytes). Core reader:
   `trino_core::props` (`PropsSection`, `Props`, never panics, no allocation),
   `BakedScene::props(node)`. The showcase's `warp-pad` reads three fields.
-  Inspector (#175) and Unity importer (#173) are not done.
+- **Props schema and instance overrides (2026-12-26, ADR 0092, issue #175):** scene v11, prefab v9,
+  TSCN unchanged.
+  - `assets/props.schema.ron` (`trino_scene::schema`, `Library::props_schema`): kinds and fields, each
+    with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
+    bake and the export refuse what it does not allow. It is never baked and fills nothing in.
+    Without it: as before, and no Props section in the Inspector.
+  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
+  - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
+    (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
+    whole canonical text. `lost_comments` is what the editor then says it lost.
+  - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -663,6 +684,12 @@ since #122.
   smoke with no X server. A frame's body (groups, update, access, render, the meter, the
   screenshot) is `trino_runner_pc::frame`, shared by `run`, `apps/pc` and the harness: change
   it there, not in a loop.
+- **Golden frames of a game's own tests (2026-12-25, GitHub #202):** `trino_runner_pc::golden` (feature
+  `golden`, dev-dependencies only): `Goldens::new(root, "pc").check("pause", &run.frame())` against
+  `tests/golden/pc/pause.png`; `TRINO_BLESS=1` rewrites; a failure leaves the new picture and the
+  difference in `actual/`. `trino.toml [test] pc_goldens`: `test pc` fails when no test compares a listed
+  name (`xtask/src/pc_goldens.rs`). The blank template has one (`templates/blank/`); rewrite its PNG with
+  `TRINO_BLESS=1 cargo test -p xtask --test standalone standalone_project`. Recipe: `docs/COOKBOOK.md`.
 - **Mipmaps (2026-11-23, ADR 0043 §1, Bongo-Kart #178):** `mipmaps = true` on a sprite
   gives the PC and the Web a chain (`trino_core::mip`: 2×2 means in linear light, alpha
   weighted, down to 4 texels; powers of two only). The PC's `<id>.bc` holds every level and
@@ -735,6 +762,42 @@ since #122.
   - Tests: `crates/platform-pc/tests/audio_followups.rs`,
     `crates/asset-pipeline/tests/audio_ogg_masters.rs`, the PC mixer's unit tests, the `audio control`
     step.
+- **Stereo music (2026-12-25, ADR 0074, GitHub #197):** a stereo `[music.*]` master (tracks,
+  layers, stingers) keeps two channels on the PC and the Web (`AudioFeatures::stereo_music`).
+  `mono = true` on the entry averages it there too. `[sounds.*]` and the consoles take the average, the
+  same bytes as before; two equal sides bake as mono.
+  - `SoundBlob::channels` (1 or 2) is what plays; `frames` and every position count samples per
+    channel; interleaved everywhere but a Web `AudioBuffer`. A stereo Ogg under a mono header is
+    averaged.
+  - A pan is a balance: a side only turns down. On the Web a stereo playback takes
+    `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
+  - `play_music_voice(music, &params, looped)` (#297): a `[music.*]` asset as a voice, a stereo stinger
+    with a volume and no duck. `set_music_width(0..=1)`: 1 the file, 0 its average; layers and
+    crossfades too. PC and Web (`AudioFeatures::{music_voice, music_width}`), ADR 0074 §8.
+  - Tests: `crates/platform-pc/tests/audio_width.rs`, `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
+    `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
+- **The output device comes back, voice positions, fading layers (2026-12-25, ADR 0075, GitHub
+  #269):**
+  - **PC device:** `audio/output.rs` holds it on a thread of its own and opens the default one again
+    when it is lost; nothing advances in between, and the mixer keeps its rate (`Feed` resamples the
+    mix for a device at another). `PcAudio::with_device(impl OutputDevice)` is the tests' seam.
+    A one-shot asked for with no device is not born. cpal ≥ 0.18.2 (0.18.1 missed Windows' new default).
+  - **`voice_position` / `set_voice_position`** (PC, Web; `AudioFeatures::voice_position`): `f64`
+    seconds of the sound.
+  - **`crossfade_music_layers(layers, looped, fade_ms)`** (PC, Web); `play_music_layers` cuts.
+  - Tests: `crates/platform-pc/tests/audio_device.rs`, the `audio control` step.
+- **The audio clock (2026-12-25, ADR 0076, GitHub #269):** `audio_clock()` (seconds of sound made),
+  `schedule_voice(sound, params, looped, at)` and `schedule_music_layers(layers, looped, at)`: equal
+  times are equal samples (PC, Web; `AudioFeatures::schedule`; the consoles play at once). A passed
+  time is now, an infinite one refused; a waiting voice ducks nothing. `schedule_music_crossfade(.., at,
+  fade_ms, sync)`; one music change waits at a time (another replaces it) and `cancel_music_change()`
+  calls it off, paused music included. No output device: no clock, `schedule` false. Tests:
+  `crates/platform-pc/tests/audio_clock.rs`; on the Web, the backend over an `OfflineAudioContext`
+  (`platform-web/src/audio_check.rs::backend`).
+- **Decoded clips in 16 bits (2026-12-25, ADR 0077, GitHub #269):** `ClipDecoder` keeps a clip that
+  loads whole as `ClipData::Pcm16` with a scale (its peak, when a lossy decode passes 1): half the
+  memory, the mix within a 16-bit step a voice. PC only: an `AudioBuffer` is f32. `upload_sound`'s f32
+  stays f32. A new branch of the PC mixer reads samples through `Sample`, not one form.
 - **Clock, rumble, remapping, images (2026-11-24, ADR 0045, Bongo-Kart #180, #182,
   #183):** new `Platform` methods with defaults (no `GAME_API_VERSION` bump).
   - **`unix_seconds()`:** PC `SystemTime` (`TRINO_UNIX_TIME` pins it), Web `Date.now()`
@@ -778,6 +841,28 @@ since #122.
   `pagehide`, once per disappearance (`trino_platform_web::closing::HideCalls`), and the game may go
   on: save, take nothing down. The consoles never call it. `Headless::close()` for tests;
   `WebHost::on_closing` for a host of its own; `GAME_API_VERSION` 7.
+- **Real save capacity and damaged saves kept aside (2026-12-25, ADR 0079, issue #221 items 2–3):**
+  PC and Web host slot files (`read_host_slot_files` / `write_host_slot_files`) write `"T2"` up
+  to `u16::MAX` and versioned `"T3"` (`u32` length, `SLOT_V3_VERSION = 1`) above it up to 1 MiB,
+  keeping `"T2"` and legacy files readable and console save paths untouched. Unknown `"T3"`
+  versions report `SaveStatus::UnsupportedVersion` and are copied aside before overwrite. When
+  no slot is intact and damage exists (even with a pre-slot legacy file on disk), one copy is
+  kept at `<save>.corrupted` / `<key>.corrupted` (`Platform::save_corrupted_backup`) on a
+  best-effort basis (on tight quota the backup yields so the save still succeeds).
+- **Mouse cursor control (2026-12-25, ADR 0080, issue #221 item 4):**
+  `Platform::set_cursor` / `Platform::cursor` (`CursorMode::{Normal, Hidden, Locked}`,
+  `Caps::cursor_control`), driven by the pure `HostedCursor` state machine in `trino-core`
+  (`CursorAction`, `LockAction`). `cursor()` reports `Locked` only once the OS or browser
+  actually grants the lock; focus loss or panic (`GuardedWindow<Window>` / `CursorRestore`
+  owned by `Ctx` on PC, `blur`/`visibilitychange`/panic hook on Web) always restores `Normal`.
+  While locked on PC, `PcInput` drives a virtual pointer clamped to window bounds from
+  `DeviceEvent::MouseMotion` (OS units, no double-counting) and restores the real OS cursor
+  position on unlock; refused grabs retry on the next click/key. Unbounded 360° free-look
+  pointer delta is tracked in issue #285. On Web, denied locks stay visible and retry on the
+  next user gesture, `Locked` -> `Hidden` stays hidden across `pointerlockchange`, late
+  game-initiated `pointerlockchange(true)` releases immediately, and external locks (page
+  toolbar button) are left untouched. No-op on consoles; rollback netplay (`Neutral`) does not
+  forward `set_cursor`.
 - **The frame time limit (2026-12-24, issue #245, ADR 0060 §5):** `RunConfig::max_dt` (PC) and
   `WebConfig::max_dt` (Web), 0.1 s by default, cut a frame's `dt`; both hosts go through
   `trino_core::frame_time::frame_dt`. `Platform::frame_seconds(dt)` is the uncut time, `dt` itself on
@@ -813,7 +898,8 @@ since #122.
     `DrawFlags::NO_SHADOW_RECEIVE`. `Caps::linear_light`; consoles and console profiles
     keep `Light`.
   - **Shadow:** the map is drawn before the scene and scales each fragment's sun; the
-    composite doesn't run, so ambient, lamps, unlit and translucent draws keep their light.
+    composite doesn't run, so ambient, lamps and unlit draws keep their light, and translucent
+    ones too unless `set_translucent_shadows(true)` (ADR 0089).
     The tier is the whole frame's: a draw lit by `Light` beside it has no mapped shadow
     (`PcFrameTimes::linear_mixed`, a warning in debug builds).
   - **States:** 20 lighting states share a uniform block (WebGL2's 16 KB), 16 blocks a frame,
@@ -831,6 +917,26 @@ since #122.
     gives up `metal · min(strength, 1)` of its ambient. `Lobe`'s fits live twice, in the core and
     in `linear.wgsl` (`lin_mirror`): change both. Scenes: `reflection`, `surroundings`. It rides
     in the `w`s of the set's harmonics; those are full now.
+    `Reflection::grazing` and `LinearLight::metal_shine` (ADR 0083, 0 by default) strengthen the
+    rim and give a metal's share GGX highlights (`lit::metal_highlight`); each frame picks its modules by `linear::Terms`.
+  - **Lamp shadows (ADR 0084, #265):** `r.set_light_shadows(&[LightShadow::of(&torch)
+    .with_strength(0.7)])` before the casting draws (cleared at `begin_frame`): the first
+    `Caps::max_shadowed_lights` (2) get a depth map each (`renderer/lamp_map.rs`,
+    `lamp_shadow::LampMap` the reference). Casters are the sun's (`ShadowCast::Mesh`/`Auto`). A face
+    is redrawn only when what it shows changed (`PcFrameTimes::lamp_faces`); whatever new input a
+    caster's triangles get must join `lamp_map::Caster::state` (a cut one's textures are there by
+    `SpriteEntry::rev`, which every write of a sprite's pixels raises). The modules of a marked frame are
+    `linear::lamps_on`'s; `PrecompileRequest::with_linear(LinearPasses)` builds them at the load,
+    `with_linear_blend(blend)` the linear blend's twins too (#307).
+  - **Sky table, cone curve, translucent receivers (ADR 0089, #299):** `SkyTable::bake(&|height|
+    color)` once and `light.sky_table = r.push_sky(&table)` every frame mirror any sky by height
+    instead of the three colors (eight a frame; the id is that frame's; past them or without a
+    strength, the colors). `LinearLight::cone` (`ConeFade`), also in scenes.
+    `r.set_translucent_shadows(true)` around the blended draws that take shadows (state read when
+    the draw is queued, cleared at `begin_frame`). `Terms::Tabled` is a rung over `Measured`: at the
+    load, `LinearPasses::with_sky_table`, whose modules also draw the frames without a table
+    (`linear_variant`). Bake only where `caps().linear_light`. Tests: `crates/core/tests/sky_table.rs`, the `linear sky`
+    step (PC and browsers).
   - **`Tonemap::Neutral`** is Khronos PBR Neutral, from its published equations.
   - **Tests:** `crates/{core,scene,platform-pc}/tests/linear_light.rs`.
 - **Linear blending (2026-12-24, ADR 0068, issue #238):** translucent draws mixed in linear
@@ -851,6 +957,21 @@ since #122.
   - **Scenes:** `environment.linear_blend`, codegen `LINEAR_BLEND`; not in TSCN. Editor: scene
     settings › Linear Light.
   - **Tests:** `crates/{core,platform-pc}/tests/linear_blend.rs`; the browsers probe a read back.
+- **The cost of a linear frame (2026-12-26, ADR 0090, issue #300):** PC native and Web.
+  - `PostSettings::precision` (`ScenePrecision::{Bits64, Bits32}`; scenes: `post: (precision: Bits32)`):
+    `Rg11b10Ufloat` for the scene, its MSAA color, the second color and the bloom chain; 64 bits by
+    default, where the adapter can't, and for a clear with an alpha. `precompile` builds one
+    precision's passes (`with_precision`); the other's are parked (`set_float`).
+  - **No alpha at 32 bits:** a draw that marks the scene's alpha (planar shadows, translucent outlined
+    text) goes through a layer (`renderer/once.rs`). A new one that does joins it.
+  - A `precompile` made while one runs waits behind it (`warm_waiting`), and one that names a precision
+    drops the other's queued passes; `WebConfig::precompile` is the page's own. What `set_float` parks is
+    pipelines only: a pass with targets releases them there.
+  - The occlusion darkens a linear scene in place, up to 4/255 off (`ao::linear_wgsl`); opaque GPU draws go near to
+    far by octave of depth (`gpu_tnl::band`, `with_order` first); a dynamic mesh's vertex goes up once
+    (`shares_vertices`; not for flat shading or decals, which read `MeshVertex::face`).
+  - Tests: `crates/platform-pc/tests/{scene_bits,linear_frame}.rs`; the measurement by zone is
+    `linear_frame_by_zone` (ignored, `--features trino-core/trace`).
 - **Surface layers (2026-12-05, ADR 0047, Bongo-Kart #82):** up to three textures over a
   draw's texture, weighed by a control texture (R, G, B), blended by height, overlay or
   multiply; the base untiled by a second turned sample where the control's A says; the
@@ -894,13 +1015,98 @@ since #122.
   Tests: `crates/core/tests/liquid.rs`, `crates/scene/tests/liquid.rs`,
   `crates/platform-pc/tests/liquid.rs` (a ray per pixel against the core), the self-test's `liquid`
   step (the browsers too).
+- **Any scale and any mirror (2026-12-25, ADR 0081, issue #222 items 2 and 3):** on the PC native
+  profile and the Web (`Caps::any_scale`) a draw under a matrix that stretches, shears or mirrors is
+  the picture of the mesh baked that way: models, instances, dynamic meshes, skins, both T&L paths.
+  `Mat34::transform_normal` is the reference; `Mesh::skewed_by` decides who needs it (a box
+  stretched along its axes doesn't, and keeps its bytes). `renderer/affine.rs`: the GPU path flags
+  the copy in the detail scale's empty mantissa (`FLAG_SKEWED`, `FLAG_MIRRORED`) and draws a mirrored
+  one through one shared index buffer; the CPU path places the mesh in the world first, so the
+  core's T&L is untouched. The consoles and their profiles keep the old picture: bake the mesh at
+  its size there. Tests: `crates/platform-pc/tests/any_scale.rs`, the self-test's `any scale` step
+  (the browsers too).
+- **Blending and its order (2026-12-25, ADR 0082, issues #266 and #222 items 6 and 7):** PC native
+  and Web (`Caps::draw_order`); the consoles and their profiles ignore the first two.
+  - `DrawFlags::BLEND`: translucent at full alpha too (depth tested, not written, sorted). A
+    material's mark: `SubmeshSurface` carries it.
+  - `ModelParams::with_order(-8..=7)`: before the distance among one batch's translucent and additive
+    draws, on both T&L paths and in `merge_back_to_front`. It is the high nibble of `flags`
+    (`ModelParams` stays 144 bytes): read it with `order()`, never compare `flags` whole. Any 2D
+    draw, any `set_camera` (the same one too) and a `set_linear_blend` that changes `scene` end the
+    batch.
+  - `Renderer::set_dynamic_mesh_limit` (256 unless asked, up to 16,384) and `dropped_meshes`: which
+    `draw_mesh` calls drew nothing, and why.
+  - Tests: `crates/platform-pc/tests/draw_order.rs`, the self-test's `draw order` step.
+- **Cutoff, back faces, multiply (2026-12-25, ADR 0085, issue #222 items 4 and 5):** PC native and
+  Web (`Caps::draw_modes`); the consoles and their profiles ignore the first two and draw the third
+  as `Blend::Alpha`.
+  - `Renderer::set_alpha_cutoff(Option<f32>)`: the opaque textured draws after it are cut there, in
+    steps of 1/255, and so is their shadow on the sun's map and the marked lamps'.
+    `set_back_faces(bool)`: only the faces that turn away, judged after the mirror. State like
+    `set_texture_filter`, cleared at `begin_frame`; neither ends a batch, so a batch holds draws of
+    every kind.
+  - `Blend::Multiply`: `dst · (src·a + 1 − a)`, sorted with the translucent draws; fog fades it to
+    white. References: `surface::multiply_encoded`, `lit::multiply`.
+  - Code: `Mix`/`Mode` in `renderer/mod.rs`, `FLAG_REWOUND`/`FLAG_MULTIPLY` in `gpu_tnl.rs`, `mul_mix`
+    in the shaders, `caster_cuts` (both maps') and `CasterTris` in `shadow_map.rs`.
+  - Tests: `crates/platform-pc/tests/draw_modes.rs`, the self-test's `draw modes` step (the browsers
+    too).
+- **Lights in scenes (2026-12-26, ADR 0088, issue #176):** `light: Some((kind: Spot(inner: 20.0,
+  outer: 30.0), color: .., radius: 8.0, shadow: Some(())))` on an entity; scene v10, prefab v8, **TSCN
+  v16 only for a scene with one**.
+  - `SceneNode::light` / `Entity::light` (`u16`, in padding) is 1 + an index in `SceneLights`: the
+    exported `LIGHTS`, or `BakedScene::lights()`.
+  - `LightPicker` (`core/src/scene_light.rs`) chooses a frame's `Caps::max_local_lights`: each frame
+    `pick(&LightView::new(&camera, screen), r.caps(), dt, store.light_sources(LIGHTS, cells))`, then
+    `apply(r)`. A lamp keeps its place by a margin, handovers fade, a despawned one is dark at once,
+    marked ones get the shadow maps. Presentation: never in a hashed state.
+  - A lamp out of the picture (or in an unseen cell) ranks after every one in it. The limit may change
+    from frame to frame (a flash of the game's own takes a place): only the weakest fade. `apply`
+    replaces the game's own lights; the module docs show both lists as one. A cut of the camera is
+    `clear()`.
+  - Walkers: the scene player, `scene shot`, both editor views, the showcase (not on the consoles: a
+    ROM links the picker only when its game calls it).
+  - `FrameBudget::lights` (`scene budget`, the editor's HUD). Editor: GameObject › Light, Inspector ›
+    Light, the reach and cone of the selected one.
+  - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
+    (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
+    lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
+- **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
+  (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
+  - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },
+    version)` every frame, before the draws: the same version reads and uploads nothing
+    (`FrameStats::{texture_uploads, texture_upload_bytes}`), a new one shows this frame, another size
+    replaces it. `TextureRefused` says why not. The handle goes wherever a sprite's does.
+  - A frame shows one picture of a texture, the last written before `end_frame`.
+    `destroy_texture` frees once the frame is drawn; `texture_version` is what it holds.
+  - Code: `core/src/runtime_texture.rs` (`admit`), `renderer/runtime_textures.rs`. Tests:
+    `crates/platform-pc/tests/runtime_texture.rs`, the self-test's `runtime textures` step (the
+    browsers too).
 - **Filter per sprite (2026-12-24, ADR 0070, issue #249):** `SpriteParams::filter`
   (`TexFilter`; `Default` and `Point` = the nearest texel, as always). `Bilinear` is held half a
   texel inside `region` in `fs_sprite` (`sprite_uv`), so an atlas neighbor never shows; level 0
   only. PC native and Web (`Caps::sprite_filter`); the consoles and the PC's console profiles
   ignore it. The filter is in `Segment::Sprites`' key; no pipeline of its own. The quad's edge is
   still a hard cut: art needs a transparent texel, in its own color, inside the region. Tests:
-  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step.
+  `crates/platform-pc/tests/sprite_filter.rs`, the `draw 2d` step (a turned card with each filter,
+  probed on a read back in the browsers, golden `tests/golden/web/draw_2d.png`).
+- **The memory a page holds (2026-12-26, ADR 0091, issue #287):** the Web's renderer runs
+  `MemoryPolicy::SAVE` (the PC's `KEEP` is the old behavior). Pictures are the same.
+  - The host asks the GPU after new targets and after each group whether it had room. Refused:
+    everything a size makes goes, then smaller targets (`platform-web/src/memory.rs::Ladder`); with
+    none left `trino-loading` says `failed`, `cause: "memory"`. A lost WebGL2 context comes back
+    with a new renderer, else `cause: "context-lost"`.
+  - A mesh goes up with its first draw, in that frame. `trino_core::preload_model(r, model)`, or
+    `WebConfig::mesh_upload_budget` (a mesh past it is not drawn yet), for a view full of new ones.
+  - `WebConfig::release_meshes` (off): the CPU's copy of a mesh the GPU holds goes; a late reader
+    (a shadow, `inspect_model`) waits for a second read of the file.
+  - A group's bundle goes once the group is up (`WebConfig::keep_bundles` keeps it: a loop that loads
+    a group twice inside one browser task needs it, no request is answered there). The water's depth copy goes after 600 frames
+    without use; render targets stay unless `WebConfig::idle_targets` says a number.
+  - After a lost context the new renderer takes the old one's settings over (`renderer/take_over.rs`):
+    a new field of `PcRenderer` does not compile until it is decided there. Render targets are empty
+    until drawn again.
+  - `PcRenderer::video_memory`, `TRINO_VRAM`, `__trino.info.vram`; `tools/web-test/memory.mjs`.
 - **Render targets (2026-11-24, ADR 0046, Bongo-Kart #184):** a small scene drawn into a
   texture that a sprite or a model then samples (mirrors, monitors, stadium screens).
   - **API:** `RenderTarget::new("targets/mirror", w, h)` names it, and its `sprite` handle
@@ -980,6 +1186,10 @@ since #122.
   bar, a rotate prompt, fullscreen and texts per language. `test web` checks it
   (`run.mjs --own-page`). `cargo xtask package web [--itch]` zips a clean release build
   (`xtask/src/package/web.rs`), with `wasm-opt` only where the machine has it.
+  **Sizes (2026-12-26, ADR 0093, issue #309):** a package has each texture once: KTX2 on the Web (a browser
+  without compressed formats decodes it: the harness's `chromium-webgl2-noblocks` run), the BC blocks
+  alone on the PC (`Blocks::Alone`, a `TBCS` file; the 3DS profile keeps the master); the packager
+  prints what each kind of asset weighs (`package/weights.rs`, `kinds` in `--json`).
   **Content profiles:** `[package.<name>] groups`, `features` and `package … --profile <name>`
   ship `boot` and those groups (`asset-pipeline/src/profile.rs`, applied in `Manifest::load`);
   `xtask/src/package/profile.rs` reads the packaged files back; a missing group is named, and
@@ -1104,6 +1314,11 @@ since #122.
     along the light and fades the shadow (WebGL2 reads the map through a second float
     binding); blobs fade over `fade_distance` when set. Solid Eleven opts in. Not in
     TSCN v5.
+  - **Casters pulled along their normals (2026-12-26, #308, ADR 0025 §13):**
+    `ShadowSettings::normal_bias` (texels of the sun's map, 0 by default): where the sun grazes a
+    caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
+    is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
+    core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -1125,7 +1340,7 @@ since #122.
     priority, `draw`, `CaptionPlace::SecondScreen` on the 3DS), `CameraFx`, `ScreenFlash`
     (≤ 3 flashes/s under the guard), `FlashMonitor` (PC strict mode warns on raw
     strobes), `HoldToggle`.
-  - **Outlines:** `access::Outline`/`draw_outlined` ring key 3D objects in high contrast
+  - **Outlines:** `access::Outline`/`draw_outlined` (`Outline::draw_posed`: with a pose) ring key 3D objects in high contrast
     with a second unlit draw just behind them (no backend code; castle64's player and
     boars, Solid Eleven's ball).
   - **Tools:** `cargo xtask access check|shot --json` (every screen at 200 % on each
@@ -1551,8 +1766,8 @@ since #122.
   - **Zones:** the N64, 3DS and PC renderers' stage sites (begin, draw, sort, submit,
     `rsp queue`, 2D, end, present, encode, queue submit) and the hosts' update/render/audio;
     counters per frame (draws, tris, RSP/GPU draws); the PC's GPU passes from timestamp
-    queries (`renderer/gpu_zones.rs`: scene, shadow map, AO, sun shafts, atmosphere, post,
-    upscale, 2D, VI, CVD).
+    queries (`renderer/gpu_zones.rs::ZONES`: the maps, scene, the AO's three parts, sun shafts,
+    atmosphere, bloom, speed blur, composite, upscale, 2D, VI, CVD).
   - **Tools:** the host crate `trino-trace` (collect, Chrome/Perfetto JSON both ways,
     `SessionStats`, `Diff`); `cargo xtask trace collect|report|diff [--json]`; `test
     n64|3ds|web` write `target/traces/<platform>.json` (+ `.log`); `--trace` on `run pc`
@@ -1713,6 +1928,16 @@ since #122.
   - **CI:** `.github/workflows/robustness.yml` nightly (Miri on trino-core, ASan on core and
     the pipeline, six fuzz shards × 10 min per target under ASan).
 
+- **Typed tuning tables (2026-12-25, ADR 0087, issue #184):** `[tuning.<name>]` (`file`, `rust`, `live`):
+  a RON file with `version`, its `types` and its `tables` → `const` Rust (`Tuning::BAKED`), committed.
+  - `cargo xtask tuning export` writes it; `build`, `run` and `watch` do it first. A generated `const`
+    (`tuning::fresh`) stops a plain `cargo build` at the RON file's line when the two differ.
+  - `Live<T>` in the game's state + `refresh(platform)`: the PC follows the blob `tuning/<name>`
+    (`TTUN`, `live = true`); other fields or damaged: refused, `TRINO_TUNING:`, the values stay. On the
+    N64, the 3DS and the Web it is empty and reads the constants.
+  - Code: `core/src/tuning.rs`, `scene/src/tuning.rs` (parser, blob, Rust, diff),
+    `asset-pipeline/src/tuning.rs`, `xtask/src/tuning.rs`. Example: the platformer. Tests:
+    `xtask/tests/tuning_{cli,live}.rs`.
 - **Fixed step and a seeded generator for ported simulations (2026-12-21, ADR 0051, GitHub
   #182):** `trino_core::FixedStep` (`new(hz)`, `with_max_steps`, `advance(dt)` →
   `Steps { count, alpha, dropped }`, `step_dt`, `reset`) counts integer microseconds, so the
@@ -1835,6 +2060,7 @@ rebinding still works.
 | `crates/install` | `trino-install`: the managed editor install that follows `main` (layout per OS, `git` with timeouts, check, fast-forward + rebuild with rollback); xtask and the editor's updater call it. No dependencies |
 | `crates/scene` | Scenes, prefabs, materials (RON), resolve → draw list, codegen |
 | `crates/runner-pc` | Ready-made PC host (window, renderer, audio, asset bake) for standalone projects |
+| `crates/golden` | `trino-golden`: a picture against a committed PNG (tolerance, bless, the difference on disk). xtask's console and browser goldens and games' tests (`trino_runner_pc::golden`) share it; xtask can't use the runner, which links ALSA |
 | `crates/trace` | Host-side trace tools (`trino-trace`): `TRINO_TRACE` logs → Perfetto/Chrome JSON, per-zone statistics and diffs (xtask and the editor) |
 | `crates/unity` | `trino-unity`: reads and validates a Unity export (`trino-unity-export` v1: canonical JSON, `.tuxb`, SHA-256 names, references, the check groups); xtask uses it for `unity check-export` and `unity import` (#173). Host only, no dependencies |
 | `crates/asset-pipeline` | Asset baking (sprites, audio, glTF → TMDL + skeleton, fake objects) + watching |
@@ -1947,6 +2173,7 @@ cargo xtask anim export <name> --out x.tang [--dir <project>]     # a graph's ba
 cargo xtask anim export <name> --rust x.rs [--static NAME] [--dir <project>]   # its decoded tables as static Rust: no parser linked (#138)
 cargo xtask model inspect models/x --anim --compressed [--json]    # + root motion, events, ANMC bytes and errors per clip
 cargo xtask particles new <name> --sprite sprites/x | check | inspect <name> [--json]   # particle effects as text
+cargo xtask tuning check | export | diff <rev> [<rev>]   # balance tables ([tuning.*]): problems by file:line, their constants, what changed as Markdown
 cargo xtask curve check <file.curve.ron>.. | export <in.curve.ron> <out.rs> [--name N]   # keyframe curves as text, exported as const Rust
 cargo xtask impostor new <name> --model models/x [--views N --pitch DEG --tile PX]   # pre-render a billboard atlas
 cargo xtask impostor bake <name>|--all | check | list [--json]                     # re-render / stale check / list
@@ -2105,6 +2332,22 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **egui's `DragValue` (a slider's number too) stores its shown text again when the focus leaves**, clamped
+  and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
+  `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a
+  value "only shown" also tabs through it.
+- **A list edited as text is matched by name, never by index** (ADR 0092 §5): reordered entities swapped
+  their values under comments that stayed. When in doubt an item is new, and the lost comment is said.
+- **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a
+  field an older engine doesn't know, and a moved part would be drawn in the prefab's place with no
+  error. Its golden for "old files bake the same" is written by the code from before the change.
+- **A tuning table's `rust` never goes in a crate xtask links** (ADR 0087): castle64, the showcase and
+  Solid Eleven's stale constants would stop xtask from compiling, and it is what writes them.
+- **Exported or baked lights are data until the game hands them over** (ADR 0088): `draw_nodes` and
+  `EntityStore::draw` don't. A level lit in the editor and dark in the game lacks `LightPicker::pick`
+  and `apply` between `set_camera` and the draws.
+- **A sphere behind a cone's apex is nearest to the apex, not to the cone's side** (`LightView::sees`):
+  measured from the side alone, a lamp behind the camera counted as in the picture and took a place.
 - **A compressed answer's `Content-Length` is no total for `fetch`** (ADR 0071): it counts the
   compressed bytes, the page reads the decoded ones. `Progress::new` drops it; a page divides by
   the sizes the build wrote (`{{WASM_BYTES}}`, `{{PACK_BYTES}}`).
@@ -2118,6 +2361,29 @@ cargo test --workspace
   after it and undid its `blur`. A made-up `visibilitychange` needs `bubbles: true`, like the real one.
 - **WGSL: parenthesize a shift beside `|` or `&`, a mask beside `!=`, and `&&` beside `||`.**
   naga accepts the mix, Chrome's WebGPU rejects the module (`crates/render-wgpu/tests/wgsl_grammar.rs`).
+- **Rewind a mirrored draw's triangles by hand only under `!caps.any_scale`** (ADR 0081): the PC and
+  the Web do it now, and twice is inside out again; the N64, the 3DS and their profiles still need
+  it. Vertices mirrored by the game itself, under a plain matrix, need it everywhere.
+- **A tolerance over the longest axis is no tolerance for a long box** (ADR 0081 §1), and a bounding
+  sphere under a leaning matrix grows by `max_stretch`, not `max_scale`: compare each pair of axes by
+  its own lengths, and test with a 40 x 0.5 x 40 slab, not only a ball.
+- **A new draw path that reads a mesh's normals or its winding asks `affine::Shape`** (ADR 0081), or
+  a mirrored model comes out inside out on that path alone. Compare it with the mesh baked under
+  the matrix (`any_scale.rs`), never with the other path: both once had the same fault.
+- **A fact the draw is decided by belongs in `MeshLayout::without_vertices` too** (ADR 0042 §5): a
+  dynamic mesh on the GPU path has no vertices to ask. `axis_normals` was left `false` there, and a
+  stretched dynamic box took other sums than the same box baked.
+- **`DrawFlags` holds an order beside its yes-or-no bits** (ADR 0082): the byte is full. `with` ORs
+  both, so two orders mix into a third; a new mark needs another home, not a ninth bit.
+- **Renderer state that shapes a draw is read when the draw is queued** (ADR 0085): a batch is drawn
+  at its flush, when the state is the last draw's. It goes in the copy, the key and the shadow's
+  caster, and its test draws several values in one batch.
+- **What is kept from a texture must know its pixels' revision** (ADR 0084 §4): a write of the same size
+  makes no new texture, view or bind group, so a map drawn through its holes looked unchanged. A new
+  place that writes a sprite's pixels raises `sprite_rev`; one that changes the sampling, `resampled()`.
+- **`queue.write_texture` lands before the next submit, whatever was recorded first** (ADR 0086): two
+  writes of a texture in a frame show the second in every draw. A picture per draw needs a texture
+  per picture.
 - **A ribbon is built in the space it is drawn in.** `Alignment::View { eye }` takes the
   eye in the mesh's own space: build in world space and draw with `Mat34::IDENTITY`, or
   bring the eye into the model's space. A corner sharper than `miter_limit` folds its quad
@@ -2312,10 +2578,22 @@ cargo test --workspace
 - **`BiquadFilterNode.Q` is in dB for the low-pass and the high-pass** (a gain, not a quality
   factor): Butterworth is -3.01 dB. A pass-through needs no `disconnect` click: a high-pass at 0 Hz
   and a low-pass at Nyquist are unity in the spec, so glide a stage open and remove the nodes later.
+- **`play_voice`'s `None` tells a `VoicePool` to stop a lower voice and ask again** (ADR 0075): a sound
+  that is only not worth starting (a one-shot with no device) answers a voice that is already over.
+- **A deadline for a sound is counted on the audio clock, not in frames** (#302): Chromium parks an output
+  that was silent for 30 s, and the page's frames go on while it wakes (2 s on CI). No voice is stuck.
+- **An audio test never counts on the machine's device**: CI has none. `PcAudio::new_offline`, or run it
+  with `ALSA_CONFIG_PATH=/dev/null` before sending.
+- **An audio buffer's length is not its frames** (ADR 0074): a clip, a ring or a chunk may hold two
+  interleaved channels. Count positions, loops and seeks in frames, multiply by the channels only
+  to index, and test with sides that differ: equal ones hide a swap and a sum.
 - **A filter that changes shape clicks unless it fades.** A direct-form biquad continues a moving
   cutoff from its own outputs, but a low-pass that becomes a high-pass, or a filter going on or off,
   steps: the PC runs the old chain beside the new one and cross-fades 5 ms
   (`BusFilterState`, `retuning_a_filter_never_clicks`).
+- **A new `Audio` method also goes in `Captioned`** (`core/src/access/captions.rs`, ADR 0075): the
+  wrapper falls back to the trait's default without an error, so with captions on crossfades cut and
+  `pause_music` did nothing. `the_caption_wrapper_forwards_the_controls` lists them: add yours.
 - **`PcAudio::render` offline fills a stream's ring once per call:** one call for seconds
   of output drains the half-second ring and the rest is silence. Render device-sized
   buffers (256–1024 frames) in tests (`audio_music.rs::render`).
@@ -2341,6 +2619,9 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
+  `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
+  that path draws the bind pose of a model posed from code.
 - **A host request kept in one `Option` slot loses the second request of a frame.** The
   PC's input requests were one slot, so `rebind_key` then `reset_bindings` in the same
   update kept only the reset (ADR 0045). Requests a game can make several of per frame
@@ -2349,7 +2630,17 @@ cargo test --workspace
 - **Key taps are latched until the next read** (ADR 0045 §4): `PcInput::poll` /
   `keyboard_state` and the Web's `Keyboard::state` clear them. A host that reads the
   keyboard twice in one frame gives the second read no taps; read it once and share the
-  `InputState`.
+  `InputState`. Mouse buttons go through `trino_core::PointerLatch` (#291), which also holds the
+  *place*: the pointer has often moved on by the time the frame reads the click.
+- **An empty range of a wgpu buffer is a panic** (`slice(..0)`), not an empty draw: a pass that
+  gathers vertices guards the vertices, not the list of its casters (a mesh may have no triangle).
+- **An index of 65,535 ends the strip on WebGL2**, triangle lists included, and no other backend shows
+  it (ADR 0090 §7): keep a 16-bit indexed mesh under 65,536 vertices.
+- **wgpu's GL backend lists no `RG11B10UFLOAT_RENDERABLE`** though WebGL2 draws the format (ADR 0090
+  §3): ask the format's own capabilities there, the feature on WebGPU.
+- **A probe on the axis of its scene can't see a flip** (the browsers' lamp shadow): put the light,
+  the blocker and the read pixel at three heights, and give each of a table's entries (two lamps)
+  its own color.
 - **A ggrs batch's last advance is not always a new frame.** A rollback can re-simulate
   up to the current frame and add none; `trino_net::run_requests` decides by ggrs's
   frame numbers (`FrameClock`). Effects keyed on "the newest advance" doubled a sound.
@@ -3073,6 +3364,10 @@ cargo test --workspace
   source so the MSAA and `depth_as_float` rewrites leave it alone.
 - **WebGL2 can't copy a depth texture** (`glCopyTexSubImage2D` on a depth attachment: "Depth
   stencil texture in color attachment"); draw it over (`renderer/depth_blit.rs`).
+- **On WebGL2 a square texture with 6 or 12 layers is a cube, and one with 1 layer is plain**
+  (ADR 0084): wgpu's GL backend guesses the kind from the size, and a `D2Array` view of either reads 0,
+  with no error. Ask for a layer more (`lamp_map::array_layers`). A shadow's probe needs a lit
+  frame: a map that always reads 0 passes every "it is dark here".
 - **`std::time::Instant` panics on wasm32-unknown-unknown.** Shared code uses
   `web_time::Instant` (std's own type on native).
 - **No browser reads the GPU back synchronously.** WebGPU maps buffers between frames, WebGL2's
@@ -3315,6 +3610,8 @@ cargo test --workspace
   an emissive and then multiplied its strength, the test did the same, and a strong emission lost
   most of its light unseen (16 came out as 3.3). Take the reference from the core and hold one
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
+- **A template's golden must not show the project's name** (#202): the title screen does, so the blank
+  template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.
@@ -3378,6 +3675,8 @@ cargo test --workspace
 - **A CPU reference for a picture uses the core's own `math3d::sin`/`cos`** for the camera's
   focal length: they are coarse polynomials, and `f32::cos` moves a shadow's edge by a texel
   (7/255 in a penumbra, ADR 0067).
+- **A kept shadow map hides a caster's change** (ADR 0084): test it against a renderer that never kept
+  one, and count the faces drawn; the same picture proves nothing when nothing moved.
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block; and
@@ -3411,3 +3710,31 @@ cargo test --workspace
   Draw several, the one with the field off first and last, then under the post stack.
 - A `Renderer` that wraps another must forward every defaulted method: a missing
   `set_scissor`/`scissor`/`draw_text_fx` draws unclipped plain text with no error.
+- **WebGL2 refuses an allocation in silence** (ADR 0091): only `getError` tells, and wgpu never asks. A
+  browser frees a deleted texture between two of its tasks, so release, wait some animation frames,
+  then make the smaller one; and nothing may draw in between (the quality bench once did, and panicked).
+- **A context can be lost and given back between two frames** (ADR 0091 §2): `isContextLost()` is false
+  again and every texture is gone. Count the event, never poll the state.
+- **A destroyed 1x1 stand-in comes back**: a texture made again only "when the size changes" is not
+  made for the same size, and wgpu panics at the submit. Never destroy a stand-in.
+- **A test plate must be seen** (#287): a sheet wound the other way, or water with no texture, draws
+  nothing, and "both pictures are equal" passes. Assert that the picture changes without it.
+- **A bundle's KTX2 entry is an asset, not a variant of the entry before it** (ADR 0093): the bundles hold
+  no raw master now. A loader asks `Entry::begins_asset`; one that skips "variant kinds" loses every
+  second texture without an error.
+- **`LoadedSprite::rgba` may be empty** (ADR 0093): a PC package has the BC blocks alone. Read
+  `pc_pixels()` for pixels and `alpha` for what the alpha is for.
+- **JSON has no `Infinity`**: an init script's `{ limit: Infinity }` arrives as `null`, which is 0.
+- **A baked sky's columns follow where the sky changes** (ADR 0089): a band thinner than a twentieth of
+  the height falls between a `SkyTable`'s columns. And a `SkyId` kept past its frame draws the three
+  colors: push the table every frame, it uploads only when it changed.
+- **No loop of texture reads inside the loop over the lights** (ADR 0084, #265): what each light worked
+  out stays in registers across every read, and an integrated GPU then runs half the waves (64 → 124
+  registers, 9.8 → 17 ms a frame) while a discrete one shows nothing. Work it out before the loop, and
+  count registers (`docs/TESTING.md` › Registers of a shader).
+- **A self-shadow test covers the widest filter and the lowest sun**, not a hard edge at 45°: a slope
+  needs slack for as far as the filter reaches (ADR 0025 §13).
+- **After a merge by hand, an unused function is a lost call**: `warm_wait` kept its first lines and
+  dropped the wait itself, and only the compiler's warning said so.
+- **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
+  the width the lit side lost.

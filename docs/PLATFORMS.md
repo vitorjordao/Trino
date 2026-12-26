@@ -61,9 +61,9 @@ it links libudev (`libudev-dev`), so it is opt-in there. Keys and pad buttons ca
 rebound from the game (`Platform::rebind`).
 
 Audio goes out through cpal. Sounds are `TSN2` (Ogg Vorbis by default, decoded by lewton
-in Rust): effects decode to f32 at load, music streams — a worker thread decodes into a
+in Rust): effects decode at load (16 bits, ADR 0077), music streams — a worker thread decodes into a
 half-second lock-free ring per playback, so a 10-minute track costs its Ogg bytes plus
-~320 KB, and loops are sample-exact. Six buses (master, music, sfx, voice, ambience, ui)
+~370 KB (~510 KB in stereo), and loops are sample-exact. Six buses (master, music, sfx, voice, ambience, ui)
 with mutes and duck rules start from the project's `assets/audio.toml`; the player's
 volumes persist per game in `<save_name>.audio` next to the save
 ([ADR 0021](adr/0021-audio-pipeline.md), [ASSETS.md](ASSETS.md#audio-a-codec-per-platform-streaming-buses-adr-0021)).
@@ -119,6 +119,10 @@ A layered pose (`Renderer::push_pose`, issue #112,
 the Expansion Pak and on the 3DS, four of twelve on the New 3DS, the PC and the Web. `cargo
 xtask anim check --platform <p>` prints the fold, and the editor's Graph mode previews it
 in each console's look.
+
+A pose the game gives as joint matrices (`Renderer::push_joint_pose`,
+[ADR 0078](adr/0078-joint-poses.md)) is for the PC's native profile and the Web. The consoles
+and the PC's console profiles answer `None`: draw a clip there.
 
 ### Post-processing
 
@@ -460,13 +464,16 @@ What a browser changes:
   `localStorage` (`trino-quality:<game>`). A frame cap skips animation frames; dynamic
   resolution follows the frame intervals. The self-test and `?frames=` runs use High.
 - **Saves** go to `localStorage` as two slots (`trino-save:<game>.a` and `.b`, base64
-  slot files, issue #68; at most `Caps::WEB.save_bytes` = 1 MiB): one `setItem` per
-  slot, never over the newest intact one. The bare `trino-save:<game>` key from before
-  is read only when no slot is intact. A private window without storage reports
-  `save_capacity() == 0`.
+  slot files, issue #68 and ADR 0079; up to `Caps::WEB.save_bytes` = 1 MiB using `"T2"` up
+  to 65 535 B and versioned `"T3"` above it): one `setItem` per slot, never over the
+  newest intact one. When both slots are unreadable (`SaveStatus::Corrupted`), one copy is
+  kept under `trino-save:<game>.corrupted` (`Platform::save_corrupted_backup`) before the
+  next write replaces them. The bare `trino-save:<game>` key from before is read only when
+  no slot is intact. A private window without storage reports `save_capacity() == 0`.
 - **Assets** come in one pack per game (`assets/trino.pak`, `assets/solid-eleven.pak`),
   fetched at boot. Textures are KTX2 (Basis Universal), transcoded at load to BC on
-  desktops, ETC2 or ASTC on phones, RGBA8 elsewhere; sounds are `TSN2` (Vorbis by default)
+  desktops, ETC2 or ASTC on phones, RGBA8 where the browser has none of them (more video
+  memory, the same textures); sounds are `TSN2` (Vorbis by default)
   and the project's mix rides along (pack TPAK v3: v3 names asset groups, whose bundles
   sit beside the pack as `trino.<group>.tbnd` and download the first time the game loads
   the group, ADR 0022; v1 and v2 packs still load).

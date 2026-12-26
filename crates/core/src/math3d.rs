@@ -211,6 +211,88 @@ impl Mat34 {
         )
     }
 
+    /// The three axes as this matrix places them.
+    fn axes(&self) -> [Vec3; 3] {
+        [0, 1, 2].map(|c| Vec3::new(self.m[0][c], self.m[1][c], self.m[2][c]))
+    }
+
+    /// Whether this matrix mirrors (a negative determinant: a scale negative
+    /// on one axis, or on all three): what is drawn with it has its triangles
+    /// wound the other way. One that flattens (determinant 0) doesn't.
+    pub fn mirrors(&self) -> bool {
+        let [x, y, z] = self.axes();
+        x.cross(y).dot(z) < 0.0
+    }
+
+    /// How far apart two squared axis lengths may be over the largest, and the
+    /// cosine two axes may have between them, and still be a rotation's.
+    /// The core's `sin`/`cos` leave up to 0.004 in one rotation, more in a
+    /// hierarchy's product; 0.02 is 1 % of a scale and a degree of lean.
+    const SHAPE_TOLERANCE: f32 = 0.02;
+
+    /// Whether the axes stay at right angles, to within what the core's
+    /// `sin`/`cos` leave of a rotation (no shear, no axis flattened).
+    pub fn is_orthogonal(&self) -> bool {
+        let [x, y, z] = self.axes();
+        let (a, b, c) = (x.dot(x), y.dot(y), z.dot(z));
+        // Each pair by its own two lengths: by the longest axis, a long box
+        // could lean on its short side as far as it liked.
+        const TOL2: f32 = Mat34::SHAPE_TOLERANCE * Mat34::SHAPE_TOLERANCE;
+        let square = |dot: f32, a: f32, b: f32| dot * dot <= TOL2 * a * b;
+        a.min(b).min(c) > 0.0
+            && square(x.dot(y), a, b)
+            && square(x.dot(z), a, c)
+            && square(y.dot(z), b, c)
+    }
+
+    /// At least as far as this matrix takes a point one unit from the origin
+    /// (its translation aside): what a bounding sphere's radius multiplies by
+    /// under any matrix. The longest axis where the axes are at right angles;
+    /// one that leans can reach past all three, and gets the root of the sum
+    /// of their squares (up to 1.73 times too far).
+    pub fn max_stretch(&self) -> f32 {
+        let s = self.axis_scales_sq();
+        if self.is_orthogonal() {
+            sqrt(s.x.max(s.y).max(s.z))
+        } else {
+            sqrt(s.x + s.y + s.z)
+        }
+    }
+
+    /// Whether this matrix keeps shapes: a rotation, a scale equal on every
+    /// axis and perhaps a mirror. [`transform_dir`](Self::transform_dir) then
+    /// turns normals right; under any other they need
+    /// [`transform_normal`](Self::transform_normal).
+    pub fn is_uniform(&self) -> bool {
+        let s = self.axis_scales_sq();
+        let tol = s.x.max(s.y).max(s.z) * Self::SHAPE_TOLERANCE;
+        self.is_orthogonal() && (s.x - s.y).abs() <= tol && (s.x - s.z).abs() <= tol
+    }
+
+    /// A surface's normal under this matrix: along the inverse transpose, so
+    /// it stays square to the surface whatever the scale, shear or mirror, and
+    /// as long as [`transform_dir`](Self::transform_dir) would leave it (the
+    /// weight it has where joints blend). Under a matrix that
+    /// [`is_uniform`](Self::is_uniform) the two agree.
+    ///
+    /// Computed from the cofactors (the determinant times the inverse
+    /// transpose), which also answer for a matrix that flattens.
+    pub fn transform_normal(&self, n: Vec3) -> Vec3 {
+        self.normal_map().apply(n)
+    }
+
+    /// [`transform_normal`](Self::transform_normal) for many normals: the
+    /// cofactors worked out once.
+    pub fn normal_map(&self) -> NormalMap {
+        let [x, y, z] = self.axes();
+        let cofactors = [y.cross(z), z.cross(x), x.cross(y)];
+        NormalMap {
+            matrix: *self,
+            cofactors,
+            mirrors: cofactors[2].dot(z) < 0.0,
+        }
+    }
+
     /// self * rhs (apply rhs first).
     pub fn mul(&self, rhs: &Mat34) -> Mat34 {
         let mut out = [[0.0f32; 4]; 3];
@@ -223,6 +305,30 @@ impl Mat34 {
             }
         }
         Mat34 { m: out }
+    }
+}
+
+/// How a matrix turns normals ([`Mat34::normal_map`]).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct NormalMap {
+    matrix: Mat34,
+    cofactors: [Vec3; 3],
+    mirrors: bool,
+}
+
+impl NormalMap {
+    /// [`Mat34::transform_normal`] of `n`.
+    #[inline]
+    pub fn apply(&self, n: Vec3) -> Vec3 {
+        let [a, b, c] = self.cofactors;
+        let along = a * n.x + b * n.y + c * n.z;
+        let moved = self.matrix.transform_dir(n);
+        let len2 = along.dot(along);
+        if len2 <= 0.0 {
+            return moved;
+        }
+        let k = sqrt(moved.dot(moved) / len2);
+        along * if self.mirrors { -k } else { k }
     }
 }
 

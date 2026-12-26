@@ -39,6 +39,9 @@ pub struct Library {
     /// The project's semantic colors (`assets/palettes.ron`, issue #96):
     /// what a model's `Semantic` slot resolves to.
     pub palettes: Option<crate::access::PalettesDef>,
+    /// What the project's `props` hold (`assets/props.schema.ron`, issue
+    /// #175); `None` without the file, and nothing is checked against it.
+    pub props_schema: Option<crate::schema::PropsSchema>,
     /// Files that failed to parse (path: error) — shown, never fatal.
     pub errors: Vec<String>,
 }
@@ -79,6 +82,10 @@ impl Library {
         }
         match crate::access::load_palettes(root) {
             Ok(p) => lib.palettes = p,
+            Err(e) => lib.errors.push(e),
+        }
+        match crate::schema::PropsSchema::load(root) {
+            Ok(s) => lib.props_schema = s,
             Err(e) => lib.errors.push(e),
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {

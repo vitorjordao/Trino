@@ -80,6 +80,8 @@ pub struct FrameBudget {
     /// (each distinct model once, LOD levels included, wherever the camera
     /// is): what the scene's models take of the console's RAM.
     pub model_bytes: u32,
+    /// The scene's lights on this platform (issue #176).
+    pub lights: LightBudget,
     /// The frame's shadows on this platform.
     pub shadows: ShadowBudget,
     /// Stereo 3D where the platform has a stereo screen and the scene asks
@@ -203,6 +205,62 @@ pub fn stereo_line(b: &FrameBudget) -> Option<String> {
         s.separation,
         s.convergence
     ))
+}
+
+/// The scene's `light` components on a platform (issue #176, ADR 0088): how
+/// many it evaluates, and which ones from this camera.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LightBudget {
+    /// Lights in the scene on this platform.
+    pub authored: u32,
+    /// Most of them in one frame (`Caps::max_local_lights`).
+    pub cap: u32,
+    /// The entities whose lights light the frame (a light the platform holds
+    /// that reaches nothing in the picture is not one).
+    pub lit: Vec<String>,
+    /// The others in view: they are dark from this camera.
+    pub dark: Vec<String>,
+    /// Lights in the frame that cast a shadow here, and those that ask for
+    /// one and cast none.
+    pub shadowed: u32,
+    pub unshadowed: u32,
+    /// Mesh draws on the screen that a light reaches. On the N64 and the 3DS each one is
+    /// lit per vertex on the CPU.
+    pub draws: u32,
+}
+
+/// `lights: 2 of 20 (at most 2 a frame), 3 in view stay dark; 5 draws lit
+/// per vertex, on the CPU` (`None` for a scene without lights).
+pub fn light_line(b: &FrameBudget) -> Option<String> {
+    let l = &b.lights;
+    if l.authored == 0 {
+        return None;
+    }
+    let mut line = format!(
+        "lights: {} of {} (at most {} a frame)",
+        l.lit.len(),
+        l.authored,
+        l.cap
+    );
+    if !l.dark.is_empty() {
+        line += &format!(", {} in view stay dark", l.dark.len());
+    }
+    let how = match caps_of(b.target).light_tier {
+        trino_core::LightTier::PerPixel => "per pixel",
+        trino_core::LightTier::PerVertex => "per vertex, on the CPU",
+    };
+    line += &format!(
+        "; {} draw{} lit {how}",
+        l.draws,
+        if l.draws == 1 { "" } else { "s" }
+    );
+    if l.shadowed + l.unshadowed > 0 {
+        line += &format!("; {} with a shadow", l.shadowed);
+    }
+    if l.unshadowed > 0 {
+        line += &format!(", {} without the one asked for", l.unshadowed);
+    }
+    Some(line)
 }
 
 /// A platform's shadows ([`trino_core::shadow`]): its tier and what each
@@ -588,10 +646,19 @@ pub fn estimate<'m>(
     screen: Vec2,
     target: Target,
 ) -> FrameBudget {
-    let ctx = TnlContext::new(camera, light, screen);
+    let visible = resolved.visible_cells(camera, screen);
+    // The lights the platform picks from this camera. The per-vertex tier
+    // reads them in the T&L, and they decide each draw's path there.
+    let caps = caps_of(target);
+    let (lights, picked) = lights_of(resolved, camera, screen, visible, &caps);
+    let mut ctx = TnlContext::new(camera, light, screen);
+    if caps.light_tier == trino_core::LightTier::PerVertex {
+        ctx = ctx.with_local_lights(&picked);
+    }
     let mut scratch = Box::new(TnlScratch::new());
     let mut b = FrameBudget {
         target,
+        lights,
         model_bytes: model_bytes(resolved, meshes),
         ..FrameBudget::default()
     };
@@ -603,7 +670,6 @@ pub fn estimate<'m>(
     shadows.set(resolved.shadows.as_ref(), &caps_of(target), ShadowTier::Map);
     b.shadows.tier = shadows.tier();
     b.shadows.receivers = resolved.receivers().len() as u32;
-    let visible = resolved.visible_cells(camera, screen);
     let mut reasons: Vec<(RspReject, u32)> = Vec::new();
     let mut gpu_reasons: Vec<(GpuReject, u32)> = Vec::new();
     let mut pc_reasons: Vec<(PcGpuReject, u32)> = Vec::new();
@@ -680,8 +746,12 @@ pub fn estimate<'m>(
         for (mesh, params, slot) in units {
             let params = &params;
             b.draws += 1;
+            let lit = params.shading != trino_core::Shading::Unlit
+                && trino_core::light::reach_mask(&mesh, &item.matrix, &picked) != 0;
             let stats =
                 tessellate_with(&ctx, &mut scratch, &mesh, &item.matrix, params, &mut |_| {});
+            // (One off the screen is lit nowhere.)
+            b.lights.draws += (lit && stats.culled == 0) as u32;
             // The outline's copy (high contrast on): unlit, solid, both faces.
             if let Some(o) = item.outline.as_ref().filter(|_| slot <= 1) {
                 let ring = o.at(&item.matrix);
@@ -748,9 +818,10 @@ pub fn estimate<'m>(
             }
             if matches!(console, Target::Pc | Target::Web) {
                 // A glossy draw is shaded per pixel on the PC: the GPU path's lit
-                // pipelines (the estimate has no local lights or wetness, the
-                // other two reasons).
-                let per_pixel = params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
+                // pipelines (so is one a light reaches; the estimate has no
+                // wetness, the other reason).
+                let per_pixel =
+                    lit || params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
                 match pc_gpu_mesh_check(&mesh)
                     .and_then(|_| pc_gpu_check(&ctx, &mesh, &item.matrix, params))
                 {
@@ -827,6 +898,44 @@ pub fn estimate<'m>(
     }
     b.stereo = stereo_of(&b, resolved.stereo.as_ref());
     b
+}
+
+/// The lights `resolved` has for the frame seen from `camera`: what the
+/// platform's [`trino_core::LightPicker`] starts with there.
+fn lights_of(
+    resolved: &Resolved,
+    camera: &Camera3,
+    screen: Vec2,
+    visible: u64,
+    caps: &trino_core::Caps,
+) -> (LightBudget, Vec<trino_core::LocalLight>) {
+    let view = trino_core::LightView::new(camera, screen);
+    let mut picker = trino_core::LightPicker::new();
+    picker.pick(&view, caps, f32::INFINITY, resolved.light_sources(visible));
+    let mut b = LightBudget {
+        cap: caps.max_local_lights as u32,
+        ..LightBudget::default()
+    };
+    for s in resolved.light_sources(visible) {
+        b.authored += 1;
+        // A place left over goes to a light out of the picture: it lights
+        // nothing of the frame.
+        if !view.shows(&s) {
+            continue;
+        }
+        let name = resolved.items[s.id as usize].name.clone();
+        if !picker.ids().any(|id| id == s.id) {
+            b.dark.push(name);
+            continue;
+        }
+        b.lit.push(name);
+        if s.shadow.strength > 0.0 {
+            let mapped = resolved.linear_light && picker.shadows().any(|m| m.is_of(&s.light));
+            b.shadowed += mapped as u32;
+            b.unshadowed += !mapped as u32;
+        }
+    }
+    (b, picker.lights().to_vec())
 }
 
 /// The baked bytes of the distinct models `resolved` can draw (each

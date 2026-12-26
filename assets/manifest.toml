@@ -791,3 +791,10 @@ file = "luts/dusk.png"
 [scenes.post-reference]
 file = "scenes/post-reference.scene.ron"
 bake_grading = true
+
+[tuning.platformer]
+# A typed RON file written as Rust constants (`cargo xtask tuning export`,
+# ADR 0087); `live`: the PC game follows the file while it runs.
+file = "tuning/platformer.tuning.ron"
+rust = "examples/platformer/src/tuning_gen.rs"
+live = true

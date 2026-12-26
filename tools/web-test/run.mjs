@@ -24,6 +24,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import zlib from "node:zlib";
+import { memoryCheck, releaseCheck, textureLossCheck } from "./memory.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -84,6 +85,29 @@ const until = async (page, key, pattern) => {
     return "";
   }
 };
+
+// A WebGL2 browser without one compressed texture format.
+const hideBlocks = () => {
+  const gl = WebGL2RenderingContext.prototype;
+  const { getExtension, getSupportedExtensions } = gl;
+  const blocks = /compress/i;
+  gl.getSupportedExtensions = function () {
+    return getSupportedExtensions.call(this).filter((name) => !blocks.test(name));
+  };
+  gl.getExtension = function (name) {
+    return blocks.test(name) ? null : getExtension.call(this, name);
+  };
+};
+// What the pack's load said of its textures: every KTX2 file up, as RGBA8.
+// Returns what went wrong.
+function noblocksBad(log) {
+  const line = log.find((l) => l.includes("TRINO_ASSETS:")) || "";
+  const told = Object.fromEntries([...line.matchAll(/(\w+)=(\w+)/g)].map((m) => [m[1], m[2]]));
+  // A small project may have no KTX2 file at all.
+  const some = smoke || told.ktx2 > 0;
+  const good = some && told.target === "RGBA8" && told.ktx2_rgba8 === told.ktx2 && told.ktx2_gpu === "0";
+  return good ? [] : [`no compressed format, but the load said "${line}"`];
+}
 
 // Events in one task, so no frame runs between them.
 const blurAndFocus = () => {
@@ -488,6 +512,9 @@ const plan = [];
 for (const b of browsers) {
   if (b === "chromium") {
     plan.push({ name: "chromium-webgl2", browser: "chromium", backend: "webgl2", args: [] });
+    // A browser that samples no compressed texture (issue #309): the same
+    // frames, from KTX2 files decoded to RGBA8.
+    plan.push({ name: "chromium-webgl2-noblocks", browser: "chromium", backend: "webgl2", noblocks: true, args: [] });
     // The full Chromium (not the headless shell, which has no WebGPU
     // adapter): the machine's GPU, or SwiftShader's Vulkan on a GPU-less
     // Linux runner.
@@ -517,6 +544,12 @@ for (const b of browsers) {
 }
 
 const engines = { chromium, firefox, webkit };
+
+// The most video memory castle64 may ask for at 1280x720 on High (issue #287):
+// it asks for 24.3 MB, and asked for 26.8 when every mesh went up with the load
+// and every target was made at once.
+// WebGPU's has 4x MSAA.
+const GPU_CEILING = { webgl2: 24_600_000, webgpu: 27_600_000 };
 
 fs.mkdirSync(out, { recursive: true });
 const results = { url: base, runs: [] };
@@ -561,6 +594,7 @@ for (const run of plan) {
     );
 
     await context.addInitScript(recordLoading);
+    if (run.noblocks) await context.addInitScript(hideBlocks);
     // What the page asks `fetch` for, and with which cache mode: only the
     // browser sees the option (a failed group's next download, issue #236).
     await context.addInitScript(() => {
@@ -670,7 +704,7 @@ for (const run of plan) {
       const first = log.slice(0, log.findIndex((l) => l.phase === "ready") + 1 || undefined);
       const bad = smoke ? loadingBad(first) : [];
       r.loading = { events: log.length, last: first.filter((l) => l.phase === "download").pop() };
-      if (own_page) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
+      if (own_page && !run.noblocks) bad.push(...(await ownPageCheck(browser, `${base}?backend=${run.backend}`)));
       if (bad.length) {
         r.pass = false;
         r.error = `loading: ${bad.join("; ")}`;
@@ -685,13 +719,26 @@ for (const run of plan) {
       );
       r.group_fetches = bundles.map((f) => `${f.url.split("/").pop()} ${f.cache}`);
       const modes = bundles.map((f) => f.cache).join(",");
-      if (modes !== "default,reload") {
+      // Once it is up its bytes are gone (#287): a later visit reads the browser's copy.
+      if (!/^default,reload(,force-cache)*$/.test(modes)) {
         r.pass = false;
-        r.error = `a failed group's downloads used the cache modes "${modes}", not "default,reload"`;
+        r.error = `a failed group's downloads used the cache modes "${modes}", not "default,reload" and then "force-cache"`;
       }
     }
 
-    if (r.pass) {
+    if (r.pass && run.noblocks) {
+      const bad = noblocksBad(log);
+      if (!smoke) {
+        const loss = await textureLossCheck(browser, `${base}?game=castle64&quality=high&backend=${run.backend}`, hideBlocks);
+        r.memory = loss.out;
+        bad.push(...loss.bad.map((b) => `a lost context: ${b}`));
+      }
+      r.pass = bad.length === 0;
+      r.error = bad.join("; ");
+    }
+
+    // The rest is not of textures: the other runs have it.
+    if (r.pass && !run.noblocks) {
       // 2) The save the self-test wrote is still there after a reload,
       // and the game reads it (castle64 boots with it).
       // The save's A/B slots (issue #68: `<key>.a`, `<key>.b`).
@@ -810,6 +857,36 @@ for (const run of plan) {
       });
       if (unseenCalls !== 0) extra.push(`closing: ${unseenCalls} calls before the first update`);
       await unseen.close();
+      // A click that begins and ends in one frame is down in the next one,
+      // where it was, and up in the one after (issue #291); two are one.
+      const click = (lost) => {
+        const c = document.querySelector("canvas");
+        const r = c.getBoundingClientRect();
+        const send = (type, x) =>
+          c.dispatchEvent(new MouseEvent(type, { clientX: r.left + x, clientY: r.top + 90, bubbles: true }));
+        send("mousemove", 60);
+        for (const type of ["mousedown", "mouseup", "mousedown", "mouseup"]) send(type, 60);
+        send("mousemove", 300);
+        if (lost) window.dispatchEvent(new Event("blur"));
+        if (lost) window.dispatchEvent(new Event("focus"));
+      };
+      const told = async (lost) => {
+        await page.waitForTimeout(200);
+        await watch(page, "buttons");
+        await watch(page, "input");
+        const from = await page.evaluate(() => Number(globalThis.__trino.info.frames));
+        await page.evaluate(click, lost);
+        await page.waitForFunction((f) => Number(globalThis.__trino.info.frames) > f + 5, from, { timeout: 15000 });
+        return (await history(page, "buttons")).slice(1);
+      };
+      const short = await told(false);
+      const place = (short[0] || "").split(" ")[1];
+      const moved = ((await history(page, "input")).at(-1) || "").match(/pointer=(\S+)/);
+      if (short.length !== 2 || short[0] !== `1 ${place}` || short[1] !== `0 ${place}` || !moved || moved[1] === place) {
+        extra.push(`a short click read as ${JSON.stringify(short)}, then ${moved}`);
+      }
+      const lost = await told(true);
+      if (lost.some((l) => Number(l.split(" ")[0]) & 7)) extra.push(`a click lost with the focus read as ${JSON.stringify(lost)}`);
       // A held mouse button is cancelled, not released.
       await page.mouse.down();
       await page.waitForTimeout(200);
@@ -845,6 +922,21 @@ for (const run of plan) {
         const touch = await touchCheck(browser, run, `${base}?${game}backend=${run.backend}`);
         r.touches = touch.log;
         if (touch.bad.length) extra.push(`touch: ${touch.bad.join(", ")} (${touch.log.join(" | ")})`);
+      }
+
+      // 8) A GPU with little memory, or none left (issue #287). Not in WebKit.
+      if (!smoke && run.browser !== "webkit") {
+        const at = `${base}?game=castle64&quality=high&backend=${run.backend}`;
+        const ceiling = GPU_CEILING[run.backend];
+        // One after the other: Firefox draws only the page in front.
+        const checks = [
+          await memoryCheck(browser, at, { webgl2: run.backend === "webgl2", ceiling }),
+          await releaseCheck(browser, at),
+        ];
+        if (run.backend === "webgl2") checks.push(await textureLossCheck(browser, at));
+        r.memory = Object.assign({}, ...checks.map((c) => c.out));
+        console.log(`[web-test] ${run.name}: castle64 asks for ${r.memory.peak} bytes of video memory at most (ceiling ${ceiling})`);
+        extra.push(...checks.flatMap((c) => c.bad).map((b) => `memory: ${b}`));
       }
       if (extra.length) {
         r.pass = false;

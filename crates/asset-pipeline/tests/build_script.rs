@@ -191,3 +191,16 @@ fn a_build_with_no_lock_file_beside_it_is_not_known() {
     let told = p.build(&[]);
     assert!(told.unknown() && told.lock.is_empty(), "{told:?}");
 }
+
+#[test]
+fn a_packaged_build_omits_the_lock_file_path() {
+    let p = Project::new();
+    let dev = p.build(&[]);
+    assert!(!dev.lock.is_empty(), "dev build should record Cargo.lock");
+    let pkg = p.build(&[("TRINO_PACKAGED", Path::new("1"))]);
+    assert!(
+        pkg.lock.is_empty(),
+        "packaged build leaked Cargo.lock path: {}",
+        pkg.lock
+    );
+}

@@ -22,7 +22,8 @@ formats = { n64 = "CI4", 3ds = "ETC1A4" }  # n64 REQUIRED: CI4, CI8, RGBA5551, I
 # min_psnr = 38                 # overrides quality; also checks an explicit format
 
 [sounds.jump]
-file = "sounds/jump.wav"        # PCM 16-bit or float, mono/stereo (stereo is averaged)
+file = "sounds/jump.wav"        # PCM 16-bit or float; stereo is averaged for sounds,
+                                # kept for [music.*] on the PC and the Web (ADR 0074)
 # loop = true                   # looping SFX (scene `sound` sources / voices); default false
 # codec = "pcm"                 # or per platform: { n64 = "vadpcm", 3ds = "dspadpcm", pc = "vorbis" }
                                 # auto (default): N64 VADPCM, 3DS DSP-ADPCM, PC/Web Vorbis;
@@ -34,6 +35,7 @@ file = "sounds/jump.wav"        # PCM 16-bit or float, mono/stereo (stereo is av
 
 [music.theme]
 file = "music/theme.wav"        # loops; streams by default (stream = false to load whole)
+# mono = true                   # a stereo master baked as mono on the PC and the Web: half the bytes
 
 [music.fanfare]
 file = "sounds/win.wav"
@@ -60,7 +62,9 @@ and the Web ship the file's bytes unchanged (no second lossy pass); `codec = "vo
 `sample_rate` other than the master's bake from the decoded samples, and so do the consoles.
 `audio inspect` says "shipped as it is". **Filters and holds** are runtime calls, not assets:
 `set_bus_filter(bus, LowPass | HighPass | BandPass)` and `pause_bus` are the PC's and the Web's (the 3DS
-holds a bus; the N64 neither), `set_music_pan` is everywhere; ask `audio_features()` first.
+holds a bus; the N64 neither), `set_music_pan` is everywhere; ask `audio_features()` first. A stereo
+stinger over music the game ducks itself is `play_music_voice` (a voice: volume, no duck), and
+`set_music_width` narrows a stereo track toward its average: PC and Web (ADR 0074 §8).
 
 **Pitched sounds** (`SoundParams::pitch`, ADR 0044): an engine loop, skids or coins that
 vary by pitch. The N64 plays a channel at most at the output's 44.1 kHz, so bake them
@@ -487,6 +491,26 @@ groups = ["level1"]              # default ["boot"]: loaded at boot, always resi
   grading_mix: t, .. }` grades through both and mixes by `t` on the PC and the Web
   (`trino_core::post::grade_mix` is the reference). Declare both as `[luts.*]`; the
   consoles keep their baked `grading`.
+
+## Tuning tables (issue #184, ADR 0087)
+
+The balance of a game goes in `assets/shared/tuning/<name>.tuning.ron` (its `types`, its `tables`, a
+`version`), never in new `const`s:
+
+```toml
+[tuning.enemies]
+file = "tuning/enemies.tuning.ron"
+rust = "game/src/enemies_tuning.rs"   # generated; include! it and commit it
+live = true                           # the PC follows the file (Live<T> in the game's state)
+```
+
+1. Edit the RON, raise `version` when the balance is a new one.
+2. `cargo xtask tuning check` (each problem as `file:line:column`), then `tuning export`.
+3. `cargo xtask tuning diff origin/main` → paste the table in the pull request.
+
+A compiler error that names a `.tuning.ron` line means the export is missing, not that the Rust is
+wrong. Never edit the generated file. A field renamed under a running game is refused
+(`TRINO_TUNING:`) until the game is built again.
 
 ## Verify
 

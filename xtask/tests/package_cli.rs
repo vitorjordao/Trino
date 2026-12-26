@@ -104,13 +104,75 @@ fn a_scaffolded_project_packages_and_runs_outside_the_repo() {
         .any(|e| e.file_name().to_string_lossy().ends_with("-smoke.png"));
     assert!(shot, "the smoke run's frame");
     let folder = Path::new(r["folder"].as_str().unwrap());
-    let marker = std::fs::read_to_string(find(folder, "trino-package.txt").unwrap()).unwrap();
+    let marker_path = find(folder, "trino-package.txt").unwrap();
+    let marker = std::fs::read_to_string(&marker_path).unwrap();
     assert!(
         marker.contains("name=pkg-blank") && marker.contains("assets=assets/pc"),
         "{marker}"
     );
+    // Issue #283: packaged executable carries no build-machine paths.
+    let bin_name = if cfg!(windows) {
+        "pkg-blank.exe"
+    } else {
+        "pkg-blank"
+    };
+    let exe_path = find(folder, bin_name).unwrap();
+    let exe_bytes = std::fs::read(&exe_path).unwrap();
+    for needle in [
+        std::env::var("HOME").ok(),
+        std::env::var("USERPROFILE").ok(),
+        Some(dir.display().to_string()),
+        Some(root().canonicalize().unwrap().display().to_string()),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if !needle.is_empty() {
+            assert!(
+                !exe_bytes
+                    .windows(needle.len())
+                    .any(|w| w == needle.as_bytes()),
+                "packaged binary {} leaks build path `{needle}`",
+                exe_path.display()
+            );
+        }
+    }
+    // Issue #283: PC package assets contain only allowed PC extensions, no 3DS/N64 files.
+    let assets_pc = marker_path.parent().unwrap().join("assets/pc");
+    let allowed = [
+        "toml", "sprite", "bc", "model", "sound", "mixer", "font", "blob", "tbnd",
+    ];
+    check_pc_extensions(&assets_pc, &assets_pc, &allowed);
     let itch = Path::new(r["extra"]["itch"]["dir"].as_str().unwrap());
     assert!(itch.join(".itch.toml").is_file());
+}
+
+fn check_pc_extensions(root: &Path, dir: &Path, allowed: &[&str]) {
+    for e in std::fs::read_dir(dir).unwrap().flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            check_pc_extensions(root, &p, allowed);
+        } else {
+            let rel = p
+                .strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            assert!(
+                !rel.ends_with(".3ds.sprite"),
+                "3DS preview in PC package: {rel}"
+            );
+            assert!(
+                !rel.ends_with(".graded.model"),
+                "graded model in PC package: {rel}"
+            );
+            let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("");
+            assert!(
+                allowed.contains(&ext),
+                "unexpected PC package extension `{ext}` in {rel}"
+            );
+        }
+    }
 }
 
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {

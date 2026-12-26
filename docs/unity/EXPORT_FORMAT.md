@@ -1095,7 +1095,7 @@ generated folders, and are RON.
 | `audio_source` | `sound: Some((path, radius, volume))` | today |
 | `other` components (particles, trails, lines, probes, uGUI) | `<scene>.components.ron`, the dump as it is | by hand; trails and lines need [#192](https://github.com/vitorjordao/Trino/issues/192) |
 | `script` components | By the rules file: a tag, a collider, nothing, or the entity's `props` (`kind`, typed fields, references as entity names; [#174](https://github.com/vitorjordao/Trino/issues/174)) | today |
-| ScriptableObjects | `assets/shared/data/<name>.ron` and a `[blobs.*]` entry | today as a blob; typed tables need [#184](https://github.com/vitorjordao/Trino/issues/184) |
+| ScriptableObjects | `assets/shared/data/<name>.ron` and a `[blobs.*]` entry | today as a blob; by hand as a typed table ([`[tuning.*]`](../ASSETS.md#tuning-tables)) |
 | Material with `urp` | `assets/materials/<name>.material.ron`: `tint` (base color), `texture`, `shading` (`Unlit` for Unlit), `emissive` and `emissive_strength` (HDR emission), `metal` (metallic), `double_sided`, `gloss` (smoothness), `blend`, `filter`. Tiling and offset are baked into the model's UVs | today |
 | Material with another shader | A placeholder `material.ron`, and the properties in the report | by hand ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)) |
 | Texture image and settings | A PNG under `assets/shared/sprites/` and a `[sprites.*]` entry (`mipmaps`; resized to a power of two when mipmapped, and to `max_size`); `wrap` clamped on both axes is `wrap: Clamp` of the materials that use it | today |

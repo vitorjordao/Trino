@@ -147,7 +147,10 @@ fn access_file() -> PathBuf {
 }
 
 struct Ctx {
-    window: Arc<Window>,
+    /// Window paired with its RAII cursor-restore guard so dropping `Ctx`
+    /// (normal exit or panic unwind) always restores [`trino_core::CursorMode::Normal`]
+    /// (issue #221, ADR 0080).
+    window: trino_runner_pc::cursor::GuardedWindow<Window>,
     renderer: PcRenderer,
     audio: PcAudio,
     input: PcInput,
@@ -341,12 +344,15 @@ impl App {
         );
 
         platform.set_display_density(window.scale_factor() as f32);
+        let out = window.inner_size();
+        let mut input = PcInput::new();
+        input.window_resized(out.width, out.height);
         window.request_redraw();
         Ctx {
-            window,
+            window: trino_runner_pc::cursor::GuardedWindow::new(window),
             renderer,
             audio,
-            input: PcInput::new(),
+            input,
             platform,
             quality,
             groups,
@@ -377,6 +383,7 @@ impl ApplicationHandler for App {
         }
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
+            trino_runner_pc::cursor::apply(ctx.window.as_ref(), trino_core::CursorMode::Normal);
             ctx.session.finish();
             // The game's last call (issue #221): not for a scene, a smoke
             // run, a bot's run or a replay.
@@ -408,6 +415,19 @@ impl ApplicationHandler for App {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(ctx) = self.ctx.as_mut()
+        {
+            ctx.input.handle_mouse_motion(dx, dy, &ctx.renderer);
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -428,6 +448,16 @@ impl ApplicationHandler for App {
             WindowEvent::ScaleFactorChanged { .. } => ctx
                 .platform
                 .set_display_density(ctx.window.scale_factor() as f32),
+            WindowEvent::Focused(focused) => {
+                ctx.input
+                    .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
+                trino_runner_pc::cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
+            }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 // Live asset reload: swap content under stable handles.
@@ -463,7 +493,13 @@ impl ApplicationHandler for App {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
-                ctx.platform.set_focused(ctx.input.take_focused());
+                let focused = ctx.input.take_focused();
+                trino_runner_pc::cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 ctx.platform.players.publish(ctx.input.seats());
                 if let Some(bot) = &mut ctx.bot {
@@ -541,7 +577,12 @@ impl ApplicationHandler for App {
                     t.frame();
                 }
 
-                // The frame's rumble to the pads (Bongo-Kart #180).
+                // The frame's rumble to the pads (Bongo-Kart #180) and cursor mode (#221).
+                trino_runner_pc::cursor::sync(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                );
                 ctx.platform.publish_rumble(&mut ctx.input);
                 trino_runner_pc::save_access_settings(
                     &mut ctx.platform,
@@ -651,5 +692,20 @@ fn headless_main(profile: SimProfile) -> i32 {
             println!("TRINO_HEADLESS_ERROR: {e}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Issue #221: `Ctx` must hold its window inside `GuardedWindow` so
+    /// removing the cursor-restore guard from `Ctx` fails to compile.
+    #[test]
+    fn ctx_window_is_guarded_against_cursor_trap() {
+        fn assert_guarded(ctx: &Ctx) -> &trino_runner_pc::cursor::GuardedWindow<Window> {
+            &ctx.window
+        }
+        let _check: fn(&Ctx) -> &trino_runner_pc::cursor::GuardedWindow<Window> = assert_guarded;
     }
 }

@@ -336,6 +336,10 @@ pub struct FrameStats {
     /// [`Renderer::begin_target`] calls refused (see its docs), on the
     /// backends that draw targets.
     pub targets_rejected: u32,
+    /// [`Renderer::write_texture`] calls that uploaded, since the frame
+    /// before, and the bytes of their pixels: 0 while every version stands.
+    pub texture_uploads: u32,
+    pub texture_upload_bytes: u32,
 }
 
 /// How a 3D surface reacts to light. Evaluated per vertex by the engine's
@@ -389,6 +393,8 @@ pub struct AnimRef {
     /// pose table this frame ([`Renderer::push_pose`]), which the backend
     /// draws instead of the three clips above (they are the pose folded to
     /// the base N64's tier: what a backend without the table draws). 0: none.
+    /// From [`AnimRef::JOINTS`] up: a pose the game gave as matrices
+    /// ([`Renderer::push_joint_pose`]).
     pub pose: u16,
 }
 
@@ -411,6 +417,9 @@ impl AnimBlend {
 }
 
 impl AnimRef {
+    /// The first [`pose`](AnimRef::pose) slot of the table of joint matrices.
+    pub const JOINTS: u16 = 0x8000;
+
     /// Play `clip` at `time` seconds.
     pub const fn new(clip: ClipId, time: f32) -> Self {
         AnimRef {
@@ -487,9 +496,11 @@ pub struct ModelParams {
     /// or the tier's pick. Doesn't change the draw itself.
     pub shadow: crate::shadow::ShadowCast,
     /// How the draw's color meets what is behind it: [`Blend::Alpha`] (the
-    /// default: opaque, or blended by the tint's and the vertices' alpha)
-    /// or [`Blend::Add`] (light added: sparks, flames, glows, lasers).
-    /// Ignored by water surfaces, which blend their own way.
+    /// default: opaque, or blended by the tint's and the vertices' alpha),
+    /// [`Blend::Add`] (light added: sparks, flames, glows, lasers) or
+    /// [`Blend::Multiply`] (multiplies what is behind it: shadows, tints,
+    /// stains, where [`crate::Caps::draw_modes`] is true). Ignored by water
+    /// surfaces, which blend their own way.
     pub blend: Blend,
     /// Up to three textures over [`texture`](Self::texture), weighed by a
     /// control texture and blended by height, with relief on the per-pixel
@@ -533,7 +544,10 @@ pub struct ModelParams {
     /// another surface, [`DrawFlags::CLAMP`](crate::DrawFlags::CLAMP) for a
     /// texture that stops at its edges, on every target and ignored by
     /// water; [`DrawFlags::NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE)
-    /// for a draw the sun's mapped shadow leaves alone.
+    /// for a draw the sun's mapped shadow leaves alone;
+    /// [`DrawFlags::BLEND`](crate::DrawFlags::BLEND) for one that blends at
+    /// full alpha too. Its place among the translucent draws is here as well
+    /// ([`with_order`](Self::with_order)).
     pub flags: crate::surface::DrawFlags,
     /// How fast the texture moves over the draw, in repeats per second
     /// (issue #186, ADR 0066): conveyor belts, waterfalls, energy fields.
@@ -646,6 +660,19 @@ pub enum Blend {
     /// own place. Split the mesh where it crosses, into two models or two
     /// submeshes drawn apart, to give each part its own (ADR 0016 §14).
     Add,
+    /// Multiplies what is behind it: `dst · (src · a + 1 − a)` (issue #222,
+    /// ADR 0085). White (`1, 1, 1`) or zero alpha leaves the frame untouched;
+    /// full-alpha black turns it black. Depth tested, never written; drawn
+    /// after the batch's opaque draws, sorted with the translucent and
+    /// additive ones by [`ModelParams::order`] then distance. Fog fades the
+    /// draw toward white (multiplying by 1) instead of the fog color, in
+    /// both base and linear light.
+    ///
+    /// Where [`crate::Caps::draw_modes`] is true (PC native and the Web),
+    /// both in encoded blending and under
+    /// [`Renderer::set_linear_blend`]. The consoles and the PC's console
+    /// profiles ignore it (falling back to opaque/alpha).
+    Multiply,
 }
 
 /// How a draw's texture is sampled ([`ModelParams::filter`]; for a 2D
@@ -713,6 +740,35 @@ impl DetailTexture {
 pub type Palette = [Color; 4];
 
 impl ModelParams {
+    /// These params at `order` among the batch's translucent and additive
+    /// draws, -8 to 7 (clamped): the lower is drawn first, under the others,
+    /// and distance decides only between equal orders
+    /// ([`DrawFlags::with_order`](crate::DrawFlags::with_order), issue #222,
+    /// ADR 0082). It moves no water. Among opaque draws it changes the cost
+    /// and not the picture: they go from near to far, and one at a higher
+    /// order after the others, as a sky that is mostly hidden should
+    /// (ADR 0090 §6).
+    ///
+    /// **One batch only.** These end it, and what comes after is over it
+    /// whatever its order: any 2D draw ([`Renderer::fill_rect`], a sprite,
+    /// text), any [`Renderer::set_camera`], with the camera already set too,
+    /// a [`Renderer::set_linear_blend`] that changes `scene`, and a change of
+    /// screen or of render target. A light, lamps or a scissor don't.
+    ///
+    /// Where [`crate::Caps::draw_order`] says so.
+    pub const fn with_order(self, order: i8) -> Self {
+        ModelParams {
+            flags: self.flags.with_order(order),
+            ..self
+        }
+    }
+
+    /// The draw's place among the translucent ones
+    /// ([`with_order`](Self::with_order)).
+    pub const fn order(&self) -> i8 {
+        self.flags.order()
+    }
+
     pub const DEFAULT: ModelParams = ModelParams {
         tint: Color::WHITE,
         emissive: Color::BLACK,
@@ -875,6 +931,19 @@ impl Screen {
     }
 }
 
+/// Have `model` ready on the GPU before its first draw (issue #287). In a
+/// browser a mesh goes up with the first draw that shows it; a door that opens
+/// on a hall full of new ones holds that frame. Call it for them behind the
+/// loading screen, or a few a frame while the player walks up. Nothing to do
+/// on the other targets, whose meshes are there from the load on.
+#[inline]
+pub fn preload_model(r: &mut dyn Renderer, model: ModelId) {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    r.preload_model(model);
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    let _ = (r, model);
+}
+
 /// What every platform backend implements.
 ///
 /// Call order per frame: `begin_frame` → any number of draws → `end_frame`.
@@ -918,6 +987,39 @@ pub trait Renderer {
     /// for bit). The default keeps no table: the folded `AnimRef`.
     fn push_pose(&mut self, pose: &crate::anim::AnimPose) -> AnimRef {
         pose.to_ref()
+    }
+
+    /// A pose the game made itself for the next draws (issue #179, ADR
+    /// 0078): one model-space matrix per joint of `model`, in its joint
+    /// order (where each joint **is**, as [`pose_joints`](Self::pose_joints)
+    /// gives them for a clip; the backend applies the inverse bind matrices).
+    /// Any affine matrix does: non-uniform scale, a squashed or flattened
+    /// joint, a mirrored body. (A draw has one winding, that of most of its
+    /// joints: where only a limb mirrors, one or three negative scales, that
+    /// limb shows its inside. Bake it mirrored, or draw the pose with
+    /// [`ModelParams::double_sided`].) The answer goes in
+    /// [`ModelParams::anim`] of any draw of that model (whole, by submesh, instanced): the shadow, the lights, the
+    /// layers and the markers follow the pose like a clip's. The matrices
+    /// are read during the call. The table is **cleared at `begin_frame`**:
+    /// push again every frame, and never keep the answer. One kept, or put on
+    /// another model, draws the rest pose, with one warning per model.
+    ///
+    /// `bounds` is a model-space box `(min, max)` around the posed mesh, for
+    /// the view's cull, the sorting and the shadow; `None` works one out
+    /// from the joints. One too small makes the model vanish at the edge of
+    /// the view.
+    ///
+    /// `None`, and nothing drawn or kept, when the model is not loaded or has
+    /// no skeleton, `joints` is not one per joint, a number is NaN or
+    /// infinite, or the target takes no such pose: the consoles, where this
+    /// default answers, and the PC's console profiles.
+    fn push_joint_pose(
+        &mut self,
+        _model: ModelId,
+        _joints: &[crate::math3d::Mat34],
+        _bounds: Option<(crate::math::Vec3, crate::math::Vec3)>,
+    ) -> Option<AnimRef> {
+        None
     }
 
     /// The model-space joint matrices this backend draws `model` with for
@@ -1090,6 +1192,39 @@ pub trait Renderer {
     /// [`Light`](crate::Light), without shadow, and counted.
     fn set_linear_light(&mut self, _light: Option<&crate::lit::LinearLight>) {}
 
+    /// Hand over a sky for this frame's linear lights to mirror
+    /// ([`crate::lit::SkyTable`], issue #299, ADR 0089): put the answer in
+    /// [`LinearLight::sky_table`](crate::lit::LinearLight::sky_table),
+    /// beside a reflection with a strength. Push it every frame, after
+    /// [`begin_frame`](Self::begin_frame): only a table that changed is sent
+    /// to the GPU, so one may also change every frame.
+    ///
+    /// A frame holds [`SkyId::MAX`](crate::lit::SkyId::MAX) different ones.
+    /// Past them, and where [`Caps::linear_light`] is false,
+    /// [`SkyId::NONE`](crate::lit::SkyId::NONE): the light then mirrors its
+    /// reflection's three colors, so give those too. Bake only where the cap
+    /// is true ([`SkyTable::bake`](crate::lit::SkyTable::bake) is slow, and
+    /// nothing else reads a table).
+    fn push_sky(&mut self, _table: &crate::lit::SkyTable) -> crate::lit::SkyId {
+        crate::lit::SkyId::NONE
+    }
+
+    /// Whether the next translucent draws (blended, additive, multiplying)
+    /// receive shadows under a [linear light](Self::set_linear_light), as
+    /// opaque ones do: the sun's map and the marked lamps'
+    /// ([`set_light_shadows`](Self::set_light_shadows)) take their part of
+    /// the light away (issue #299, ADR 0089). A
+    /// [`NO_SHADOW_RECEIVE`](crate::DrawFlags::NO_SHADOW_RECEIVE) draw still
+    /// receives none, and no translucent draw is written to a map. The
+    /// shadow under it is drawn too: a pane shows both.
+    ///
+    /// `false` by default and at every [`begin_frame`](Self::begin_frame);
+    /// call it around the draws that want it. Does not end the 3D batch.
+    /// Ignored where [`Caps::linear_light`] is false, by draws the linear
+    /// light doesn't light (unlit ones, water, billboards), and in a render
+    /// target.
+    fn set_translucent_shadows(&mut self, _on: bool) {}
+
     /// Blend the next translucent draws in linear light
     /// ([`crate::lit::LinearBlend`], issue #238, ADR 0068) where
     /// [`Caps::linear_blend`] is true (PC native, the Web): the 3D, the 2D
@@ -1130,6 +1265,20 @@ pub trait Renderer {
     /// `begin_frame`**, like the local lights: set it every frame, before
     /// the draws that cast.
     fn set_shadows(&mut self, _shadows: Option<&crate::shadow::ShadowSettings>) {}
+
+    /// Local lights that cast shadows this frame
+    /// ([`crate::LightShadow`], issue #265, ADR 0084): the first
+    /// [`Caps::max_shadowed_lights`] of them that would show, under
+    /// [`set_linear_light`](Self::set_linear_light). Each names a light of
+    /// [`set_local_lights`](Self::set_local_lights) by its place, reach and
+    /// kind, and has its own strength, bias and softness. The casters are
+    /// the sun's: the draws whose [`ModelParams::shadow`] is a mesh (or
+    /// `Auto`), with or without [`set_shadows`](Self::set_shadows). A map is
+    /// kept from frame to frame and drawn again only where a light or a
+    /// caster in its reach changed. **Cleared at `begin_frame`**: set it
+    /// every frame, before the draws that cast. An empty list, or never
+    /// called: the frame as always. Ignored where the caps say 0.
+    fn set_light_shadows(&mut self, _shadows: &[crate::LightShadow]) {}
 
     /// The surfaces blob and planar shadows land on this frame (the first
     /// [`crate::shadow::MAX_SHADOW_PLANES`]): each caster's goes onto the
@@ -1175,6 +1324,36 @@ pub trait Renderer {
     /// like `set_light`): toggle the whole game between crisp and smooth
     /// textures. `TexFilter::Default` restores the target's own default.
     fn set_texture_filter(&mut self, _filter: TexFilter) {}
+
+    /// Per-draw alpha cutoff for subsequent opaque textured 3D draws (models,
+    /// instances, dynamic meshes and shadow-map casters; issue #222, ADR
+    /// 0085).
+    ///
+    /// - `None` (the default, **cleared at [`begin_frame`](Self::begin_frame)**):
+    ///   existing behavior — only cutout-mask textures discard below 0.5,
+    ///   and smooth-alpha textures blend.
+    /// - `Some(c)` (clamped to `0.0..=1.0`, `NaN` → `0.5`): opaque textured
+    ///   draws discard fragments with alpha below `c` and write depth, even
+    ///   when the texture has smooth alpha; their casters on the shadow maps
+    ///   (the sun's and the marked lamps', [`set_light_shadows`](
+    ///   Self::set_light_shadows)) discard with the same threshold so holes
+    ///   match in the shadow.
+    ///
+    /// Does not end the 3D batch. Where [`Caps::draw_modes`] is true (PC
+    /// native and the Web); the consoles and their PC profiles ignore it.
+    fn set_alpha_cutoff(&mut self, _cutoff: Option<f32>) {}
+
+    /// Draw only back faces (`only == true`) for subsequent single-sided 3D
+    /// draws (`ModelParams::double_sided == false`), used for inverted-hull
+    /// outlines (issue #222, ADR 0085). Composes with mirrored matrices
+    /// (`Caps::any_scale`): a mirrored model with `back_faces == true` still
+    /// draws its real back faces. `double_sided: true` still draws both
+    /// sides.
+    ///
+    /// **Cleared at [`begin_frame`](Self::begin_frame)** (`false`). Does not
+    /// end the 3D batch. Where [`Caps::draw_modes`] is true (PC native and
+    /// the Web); the consoles and their PC profiles ignore it.
+    fn set_back_faces(&mut self, _only: bool) {}
 
     /// The water clock and ripples for this frame's
     /// [`water`](ModelParams::water) draws ([`crate::water`]): `time` in
@@ -1309,6 +1488,25 @@ pub trait Renderer {
     ) {
     }
 
+    /// Ask for `meshes` [`draw_mesh`](Self::draw_mesh) calls a frame, from
+    /// the next call on, until it is set again (issue #222, ADR 0082).
+    /// Returns what the target grants: at most
+    /// [`crate::dynamic_mesh::MAX_MESHES_PER_FRAME`], 0 where it draws none
+    /// (the consoles). Unasked, the PC and the Web draw
+    /// [`crate::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`]. Each mesh of the
+    /// fullest frame keeps its buffers.
+    fn set_dynamic_mesh_limit(&mut self, _meshes: u32) -> u32 {
+        0
+    }
+
+    /// The [`draw_mesh`](Self::draw_mesh) calls of this frame (the last one,
+    /// before [`begin_frame`](Self::begin_frame)) that drew nothing, in
+    /// order, and why: at most [`crate::dynamic_mesh::MAX_DROPS_LISTED`];
+    /// [`FrameStats::dynamic_rejected`] counts them all.
+    fn dropped_meshes(&self) -> &[crate::dynamic_mesh::DroppedMesh] {
+        &[]
+    }
+
     fn end_frame(&mut self);
 
     /// Send the next draws (2D and 3D) into `target`'s texture, cleared to
@@ -1330,6 +1528,51 @@ pub trait Renderer {
     /// texture: later draws that sample the target's sprite show them. A
     /// no-op without an open target; `end_frame` ends one left open.
     fn end_target(&mut self) {}
+
+    /// Send `model`'s vertices to the GPU now instead of with its first draw
+    /// ([`preload_model`], which a game calls: it compiles everywhere).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn preload_model(&mut self, _model: ModelId) {}
+
+    /// Give `sprite` the pixels of `image`: a texture the game makes while
+    /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then
+    /// goes wherever a [`SpriteId`] does, in 2D and 3D. The first write
+    /// creates it; another size replaces it.
+    ///
+    /// **Call it every frame, before the draws.** With the `version` the
+    /// texture already has, at the same size, the pixels aren't read and
+    /// nothing is uploaded ([`FrameStats::texture_upload_bytes`]): change
+    /// the number when they change. One written this frame shows this frame.
+    ///
+    /// A refusal says why and leaves the texture as it was. Up to
+    /// [`Caps::max_runtime_textures`] are held at a time, of
+    /// [`Caps::max_runtime_texels`] in all: 0 on the consoles, where this
+    /// default refuses. The pixels are read during the call.
+    fn write_texture(
+        &mut self,
+        _sprite: SpriteId,
+        _image: &crate::runtime_texture::TextureImage<'_>,
+        _version: u64,
+    ) -> Result<crate::runtime_texture::TextureWrite, crate::runtime_texture::TextureRefused> {
+        Err(crate::runtime_texture::TextureRefused::Unsupported)
+    }
+
+    /// Free a texture of [`write_texture`](Self::write_texture) once the
+    /// frame is drawn: draws of this frame, before or after the call, still
+    /// show it, and its room under the ceilings comes back with the next
+    /// one. Writing it again in the same frame keeps it. `false` when there
+    /// is none (a baked sprite is not the game's to free).
+    fn destroy_texture(&mut self, _sprite: SpriteId) -> bool {
+        false
+    }
+
+    /// The version `sprite` holds, when it is a texture of
+    /// [`write_texture`](Self::write_texture): for a game whose pixels cost
+    /// something to make. `None` after a destroy, and on a renderer that was
+    /// made anew.
+    fn texture_version(&self, _sprite: SpriteId) -> Option<u64> {
+        None
+    }
 
     /// Draw `sprite` as a camera-facing quad at world position `pos` (its
     /// center) — z-tested and fogged like the 3D around it, batched with

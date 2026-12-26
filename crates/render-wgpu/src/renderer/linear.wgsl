@@ -13,12 +13,24 @@
 // (ADR 0069) and `false` in the others', whose compiled code is then what it
 // was without the reflection: even skipped at run time, the term made a
 // driver round one pixel in 300,000 another way.
+//
+// MEASURED (ADR 0083) is the same switch for `Reflection::grazing` and
+// `LinearLight::metal_shine`: `true` only in a frame that asks for one.
+
+// TABLED (ADR 0089) again, for a sky mirrored by table.
+//
+// LAMPS is true in the modules of a frame whose lamps cast shadows (ADR
+// 0084, `lamps_on` in linear.rs): the others' code is what it was.
+const LAMPS: bool = false;
 
 struct LinLight {
     pos_radius: vec4<f32>,
     // Linear color x intensity; w: 1 = a spot.
     color_spot: vec4<f32>,
     dir_cos: vec4<f32>,
+    // x: 1 / (cos inner - cos outer); y: its map + 1 (0: no shadow); z: 1 =
+    // the cone fades by the ramp squared (0: an S). The first light's w: the
+    // set's sky table + 1 (0: none), then sh[0].w is the whole strength.
     cone: vec4<f32>,
 };
 
@@ -43,6 +55,7 @@ struct LinSet {
     // the strength, at most 1 (0: off).
     sh: array<vec4<f32>, 9>,
     up: vec4<f32>,
+    // w: `grazing` and `metal_shine` (linear.rs, `measured`).
     down: vec4<f32>,
     lights: array<LinLight, 8>,
 };
@@ -60,7 +73,8 @@ struct SunMap {
     row2: vec4<f32>,
     // Offset along the normal (world), depth bias, spacing (uv), distance.
     look: vec4<f32>,
-    // x: compares per side, y: 1 while the frame has a map.
+    // x: compares per side, y: 1 while the frame has a map, z:
+    // `ShadowLookup::across`, w: a texel (uv).
     taps: vec4<f32>,
     // The debug view's shadow color, encoded; w: its opacity (0: no view).
     debug: vec4<f32>,
@@ -70,6 +84,25 @@ struct SunMap {
 @group(LINEAR_GROUP) @binding(1) var<uniform> sun_map: SunMap;
 @group(LINEAR_GROUP) @binding(2) var t_sun_map: SUNMAP;
 @group(LINEAR_GROUP) @binding(3) var s_sun_map: sampler_comparison;
+
+// The marked lamps' maps (`LampMap`).
+struct LampMap {
+    // xyz: the lamp; w: nearer than this nothing casts.
+    pos: vec4<f32>,
+    // far / (far - near), a face's half width at 1, strength, bias.
+    look: vec4<f32>,
+    // Texels per side (0: no such lamp), between two compares (texels),
+    // compares per side, the lamp's reach.
+    grid: vec4<f32>,
+    // A spot's axis; w: 1 = six faces, along the world's axes.
+    axis: vec4<f32>,
+};
+struct LampMaps { lamps: array<LampMap, 2> };
+@group(LINEAR_GROUP) @binding(4) var<uniform> lamp_maps: LampMaps;
+@group(LINEAR_GROUP) @binding(5) var t_lamp_maps: texture_depth_2d_array;
+// The frame's sky tables, one under the other (sky.rs).
+@group(LINEAR_GROUP) @binding(6) var t_skies: texture_2d<f32>;
+@group(LINEAR_GROUP) @binding(7) var s_skies: sampler;
 
 struct LinOut {
     @builtin(position) clip: vec4<f32>,
@@ -90,11 +123,12 @@ struct LinOut {
 
 const LIN_RECEIVES: u32 = 8192u;
 
-// The gloss (0..1, a byte) and the detail layer's scale (a byte, 0 = none)
-// in one number: what crosses to the fragment fills six vectors, and a
-// seventh cost a scene of small triangles a seventh more.
-fn lin_gloss_detail(gloss: f32, detail: f32) -> f32 {
-    return floor(gloss * 255.0 + 0.5) + detail * 256.0;
+// The gloss (0..1, a byte), the detail layer's scale (0..=16, 0 = none) and
+// the first alpha a cutout draw keeps (a byte) in one number: what crosses to
+// the fragment fills six vectors, and a seventh cost a scene of small
+// triangles a seventh more.
+fn lin_gloss_detail(gloss: f32, detail: f32, first: u32) -> f32 {
+    return floor(gloss * 255.0 + 0.5) + detail * 256.0 + f32(first) * 8192.0;
 }
 
 fn lin_decode(v: vec3<f32>) -> vec3<f32> {
@@ -119,9 +153,26 @@ fn lin_ambient(s: u32, n: vec3<f32>) -> vec3<f32> {
     return max(a, vec3<f32>(0.0));
 }
 
-// `Reflection::mirrored`: the surroundings a surface of roughness `r` (1 −
-// gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s.
-fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>) -> vec3<f32> {
+// `Reflection::grazing` and `LinearLight::metal_shine`, 12 bits each.
+fn lin_measured(s: u32) -> vec2<f32> {
+    // Exact as it is: both at 1 fill an f32's 24 bits, and + 0.5 would carry.
+    let bits = u32(lin_sets.sets[s].down.w);
+    return vec2<f32>(f32(bits & 4095u), f32(bits >> 12u)) / 4095.0;
+}
+
+// `SkyTable::at`: table `k` for roughness `r` around height `y`. The texel
+// centers keep the filter inside the table's own rows.
+fn lin_sky(k: f32, y: f32, r: f32) -> vec3<f32> {
+    let h = clamp(y, -1.0, 1.0);
+    let t = sign(h) * pow(abs(h), 1.0 / 3.0);
+    let at = vec2<f32>((t * 0.5 + 0.5) * 31.0 + 0.5, k * 16.0 + pow(r, 2.0 / 3.0) * 15.0 + 0.5);
+    return textureSampleLevel(t_skies, s_skies, at / vec2<f32>(32.0, 128.0), 0.0).rgb;
+}
+
+// `Reflection::mirrored_by`: the surroundings a surface of roughness `r` (1 −
+// gloss) mirrors, `f0` of them head-on. The formulas are `Lobe`'s and
+// `grazing_share`'s.
+fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>, metal: f32) -> vec3<f32> {
     let l = &lin_sets.sets[s];
     let nv = clamp(dot(n, v), 0.0, 1.0);
     let a = r * r;
@@ -135,10 +186,38 @@ fn lin_mirror(s: u32, n: vec3<f32>, v: vec3<f32>, r: f32, f0: vec3<f32>) -> vec3
     let y = along_n * n.y + along_m * (2.0 * nv * n.y - v.y);
     let width = r * (0.613 - 0.157 * r);
     let wide = sqrt(y * y * (1.0 - 0.497 * a) + width * width);
-    let light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
+    var light = vec3<f32>((*l).sh[0].w, (*l).sh[1].w, (*l).sh[2].w)
         + vec3<f32>((*l).sh[3].w, (*l).sh[4].w, (*l).sh[5].w) * ((wide + y) * 0.5)
         + vec3<f32>((*l).sh[6].w, (*l).sh[7].w, (*l).sh[8].w) * ((wide - y) * 0.5);
-    return max(light * (f0 * (whole - bias) + bias), vec3<f32>(0.0));
+    if TABLED && (*l).lights[0].cone.w > 0.5 {
+        let mean = y / sqrt(along_n * along_n + along_m * along_m + 2.0 * along_n * along_m * nv);
+        let eye = 2.0 * nv * n.y - v.y;
+        let at = mix(mean, eye, lin_measured(s).x);
+        light = min(lin_sky((*l).lights[0].cone.w - 1.0, at, r) * (*l).sh[0].w, vec3<f32>(32768.0));
+    }
+    var share = f0 * (whole - bias) + bias;
+    if MEASURED {
+        let edge = min(2.0 - r - 0.96 * (1.0 - metal), 1.0);
+        let x = (1.0 - nv) * (1.0 - nv);
+        let law = (f0 + (edge - f0) * (x * x)) / (1.0 + a * a);
+        share += (law - share) * lin_measured(s).x;
+    }
+    return max(light * share, vec3<f32>(0.0));
+}
+
+// `trino_core::lit::metal_highlight`: GGX, `D · V · (n·l)`.
+fn metal_highlight(n: vec3<f32>, l: vec3<f32>, v: vec3<f32>, gloss: f32) -> f32 {
+    let nl = max(dot(n, l), 0.0);
+    let nv = max(dot(n, v), 0.0);
+    // 1 - (n.h)^2, precise where a sharp lobe reads it: near 0.
+    let across = cross(n, normalize(l + v));
+    let far = min(dot(across, across), 1.0);
+    let r = max(1.0 - gloss, 0.05);
+    let a2 = (r * r) * (r * r);
+    let d = far + (1.0 - far) * a2;
+    let mask = sqrt(vec2<f32>(nl, nv) * vec2<f32>(nl, nv) * (1.0 - a2) + a2);
+    let vis = 0.5 * nl / max(nv * mask.x + nl * mask.y, 1e-9);
+    return min(a2 / (d * d) * vis, 1024.0);
 }
 
 // `ShadowLookup::visibility`: how much of the sun reaches the point.
@@ -153,9 +232,13 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
         return 1.0;
     }
     let uv = vec2<f32>(m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
-    let reference = m.z - sun_map.look.y;
     let side = u32(sun_map.taps.x + 0.5);
     let k = (f32(side) - 1.0) * 0.5;
+    // `ShadowLookup::rise`: as deep as the compares reach along the slope.
+    let slope = abs(vec2<f32>(dot(sun_map.row0.xyz, n), dot(sun_map.row1.xyz, n)));
+    let reach = k * sun_map.look.z + sun_map.taps.w;
+    let gain = reach * (slope.x + slope.y) - 1.5 * sun_map.taps.w * max(slope.x, slope.y);
+    let reference = m.z - sun_map.look.y - sun_map.taps.z * gain / max(ndl, 0.01);
     var lit = 0.0;
     for (var j = 0u; j < side; j = j + 1u) {
         for (var i = 0u; i < side; i = i + 1u) {
@@ -169,23 +252,110 @@ fn sun_visible(world: vec3<f32>, n: vec3<f32>, ndl: f32, z: f32, strength: f32) 
     return 1.0 - strength * blocked * fade;
 }
 
-// Linear light as the target takes it: fogged at view depth `z`, encoded,
-// and under the shadow's debug view its color where the sun doesn't reach.
-fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32) -> vec3<f32> {
+// `LampMap::visibility`: how much of the marked lamp `k` reaches the point.
+// Called at the top of the shading, never in the loop over the lights: what
+// is alive around a loop of compares is kept in registers through all of it
+// (ADR 0084, Measured).
+fn lamp_visible(k: u32, world: vec3<f32>, n: vec3<f32>) -> f32 {
+    let m = &lamp_maps.lamps[k];
+    let near = (*m).pos.w;
+    let d0 = world - (*m).pos.xyz;
+    let far = (*m).grid.w;
+    if dot(d0, d0) >= far * far || dot(n, d0) >= 0.0 {
+        return 1.0;
+    }
+    var forward = (*m).axis.xyz;
+    var layer = k * 6u;
+    if (*m).axis.w > 0.5 {
+        let a = abs(d0);
+        if a.x >= a.y && a.x >= a.z {
+            forward = vec3<f32>(select(1.0, -1.0, d0.x < 0.0), 0.0, 0.0);
+            layer += select(0u, 1u, d0.x < 0.0);
+        } else if a.y >= a.z {
+            forward = vec3<f32>(0.0, select(1.0, -1.0, d0.y < 0.0), 0.0);
+            layer += select(2u, 3u, d0.y < 0.0);
+        } else {
+            forward = vec3<f32>(0.0, 0.0, select(1.0, -1.0, d0.z < 0.0));
+            layer += select(4u, 5u, d0.z < 0.0);
+        }
+    }
+    let z0 = dot(d0, forward);
+    if z0 <= near {
+        return 1.0;
+    }
+    let side = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(forward.y) < 0.9);
+    let right = normalize(cross(side, forward));
+    let up = cross(forward, right);
+    let size = (*m).grid.x;
+    let spacing = (*m).grid.y;
+    let texel = 2.0 * (*m).look.y * z0 / size;
+    let taps = u32((*m).grid.z + 0.5);
+    let k0 = (f32(taps) - 1.0) * 0.5;
+    let facing = dot(n, forward);
+    let slope = sqrt(max(1.0 - facing * facing, 0.0));
+    let d = d0 + n * (texel * (k0 * spacing + 1.0) * 1.42 * slope);
+    let z = max(dot(d, forward), near);
+    let reference = (1.0 - near / max(z - texel - (*m).look.w, near)) * (*m).look.x;
+    let uv = vec2<f32>(0.5, 0.5) + vec2<f32>(dot(d, right), -dot(d, up)) * (0.5 / (z * (*m).look.y));
+    let out = abs(uv - vec2<f32>(0.5, 0.5));
+    if max(out.x, out.y) >= 0.5 {
+        return 1.0;
+    }
+    var lit = 0.0;
+    for (var j = 0u; j < taps; j = j + 1u) {
+        for (var i = 0u; i < taps; i = i + 1u) {
+            let o = (vec2<f32>(f32(i), f32(j)) - vec2<f32>(k0, k0)) * (spacing / size);
+            lit = lit + textureSampleCompareLevel(t_lamp_maps, s_sun_map, uv + o, i32(layer), reference);
+        }
+    }
+    return 1.0 - (*m).look.z * (1.0 - lit / f32(taps * taps));
+}
+
+// What a surface gives back of a light from `dir`, per unit of its color.
+// `diffuse`: the share its albedo scatters; `own`: of the highlights, the
+// metal's.
+fn lin_given(albedo: vec3<f32>, metal: f32, own: f32, gloss: f32, diffuse: f32, n: vec3<f32>, dir: vec3<f32>, v: vec3<f32>) -> vec3<f32> {
+    var back = albedo * diffuse;
+    if gloss > 0.0 {
+        back += (1.0 + (albedo - 1.0) * metal) * (specular(n, dir, v, gloss) * (1.0 - own));
+    }
+    if MEASURED && own > 0.0 {
+        back += (vec3<f32>(0.04) + (albedo - 0.04) * metal) * (metal_highlight(n, dir, v, gloss) * own);
+    }
+    return back;
+}
+
+// Linear light as the target takes it: fogged at view depth `z` (to white
+// when it multiplies the frame, ADR 0085), encoded, and under the shadow's
+// debug view its color where the sun doesn't reach.
+fn lin_finish(s: u32, lit: vec3<f32>, z: f32, visible: f32, multiplies: bool) -> vec3<f32> {
     let l = &lin_sets.sets[s];
     var rgb = lit;
     if (*l).fog.w > 0.5 {
         let f = clamp((z - (*l).misc.x) * (*l).misc.y, 0.0, 1.0);
-        rgb += ((*l).fog.rgb - rgb) * f;
+        rgb += (select((*l).fog.rgb, vec3<f32>(1.0), multiplies) - rgb) * f;
     }
     let shown = lin_encode(rgb);
     return shown + (sun_map.debug.rgb - shown) * ((1.0 - visible) * sun_map.debug.w);
 }
 
-fn linear_color(in: LinOut) -> vec4<f32> {
+fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
+    // How much of each marked lamp reaches the point, before anything else is
+    // alive, in one register.
+    var lamps_seen = 0xffffffffu;
+    if LAMPS {
+        if (u32(in.glow.w + 0.5) & LIN_RECEIVES) != 0u && dot(in.normal, in.normal) >= 1e-8 {
+            let g = normalize(in.normal);
+            var seen = vec2<f32>(lamp_visible(0u, in.world, g), 1.0);
+            if lamp_maps.lamps[1].grid.x > 0.0 {
+                seen.y = lamp_visible(1u, in.world, g);
+            }
+            lamps_seen = pack2x16unorm(seen);
+        }
+    }
     // Sampled unconditionally: textureSample requires uniform control flow.
     let packed = u32(in.tint.w + 0.5);
-    let detail_scale = f32(packed >> 8u);
+    let detail_scale = f32((packed >> 8u) & 31u);
     let base = textureSample(t_sprite, s_sprite, in.uv);
     let detail = textureSample(t_detail, s_detail, in.uv * max(detail_scale, 1.0));
     let surf = layered(in.uv, base, in.weights, in.world);
@@ -210,7 +380,7 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         // A mesh without a normal here: the ambient's average alone
         // (`Ambient::mean`).
         let mean = max((*l).sh[0].rgb + ((*l).up.rgb + (*l).down.rgb) * 0.25, vec3<f32>(0.0));
-        return vec4<f32>(lin_finish(s, albedo * mean * (*l).misc.z + emissive, z, 1.0), alpha);
+        return vec4<f32>(lin_finish(s, albedo * mean * (*l).misc.z + emissive, z, 1.0, multiplies), alpha);
     }
     let n = normalize(relief);
     let v = normalize((*l).eye.xyz - in.world);
@@ -231,10 +401,17 @@ fn linear_color(in: LinOut) -> vec4<f32> {
     }
     let sun = (*l).sun.rgb * visible;
     let keep = 1.0 - metal;
-    var diffuse = lin_ambient(s, n) + sun * ndl * keep;
-    var shine = vec3<f32>(0.0);
-    if gloss > 0.0 && ndl > 0.0 {
-        shine = sun * specular(nh, to_sun, v, gloss);
+    let given = (*l).misc.z * (1.0 - 0.4 * wet);
+    // The share of the highlights that is the metal's own.
+    var own = 0.0;
+    if MEASURED {
+        own = metal * lin_measured(s).y;
+    }
+    // One sum, every light straight into it: a sum each for the diffuse and
+    // the highlights is registers the loop has to keep.
+    var rgb = emissive + albedo * lin_ambient(s, n) * given;
+    if ndl > 0.0 {
+        rgb += sun * lin_given(albedo, metal, own, gloss, ndl * keep * given, nh, to_sun, v);
     }
     let count = u32((*l).eye.w + 0.5);
     for (var i = 0u; i < count; i++) {
@@ -261,35 +438,41 @@ fn linear_color(in: LinOut) -> vec4<f32> {
         if cs.w > 0.5 {
             let dc = (*li).dir_cos;
             let t = clamp((dot(-dir, dc.xyz) - dc.w) * (*li).cone.x, 0.0, 1.0);
-            att *= t * t * select(3.0 - 2.0 * t, 1.0, square);
+            att *= t * t * select(3.0 - 2.0 * t, 1.0, (*li).cone.z > 0.5);
+        }
+        let nl = max(dot(n, dir), 0.0);
+        if LAMPS && (*li).cone.y > 0.5 {
+            let seen = unpack2x16unorm(lamps_seen);
+            att *= select(seen.y, seen.x, (*li).cone.y < 1.5);
         }
         let c = cs.rgb * att;
-        let nl = max(dot(n, dir), 0.0);
-        diffuse += c * nl * keep;
-        if gloss > 0.0 && nl > 0.0 {
-            shine += c * specular(nh, dir, v, gloss);
+        if nl > 0.0 {
+            rgb += c * lin_given(albedo, metal, own, gloss, nl * keep * given, nh, dir, v);
         }
     }
-    var rgb = albedo * diffuse * ((*l).misc.z * (1.0 - 0.4 * wet))
-        + shine * (1.0 + (albedo - 1.0) * metal) + emissive;
     if MIRRORS && (*l).up.w > 0.0 {
-        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal);
+        rgb += lin_mirror(s, nh, v, 1.0 - gloss, vec3<f32>(0.04) + (albedo - 0.04) * metal, metal);
         // A metal's share of the ambient stood in for it.
-        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * (*l).misc.z * (1.0 - 0.4 * wet));
+        rgb -= albedo * lin_ambient(s, n) * (metal * (*l).up.w * given);
     }
-    return vec4<f32>(lin_finish(s, rgb, z, visible), alpha);
+    return vec4<f32>(lin_finish(s, rgb, z, visible, multiplies), alpha);
 }
 
 @fragment
 fn fs_linear(in: LinOut) -> @location(0) vec4<f32> {
-    return linear_color(in);
+    return linear_color(in, false);
+}
+
+@fragment
+fn fs_linear_mul(in: LinOut) -> @location(0) vec4<f32> {
+    return mul_mix(linear_color(in, true));
 }
 
 // A texture whose alpha is a mask (`fs_mesh_cut`).
 @fragment
 fn fs_linear_cut(in: LinOut) -> @location(0) vec4<f32> {
-    let c = linear_color(in);
-    if c.a < 0.5 {
+    let c = linear_color(in, false);
+    if c.a < cut_at(u32(in.tint.w + 0.5) >> 13u) {
         discard;
     }
     return vec4<f32>(c.rgb, 1.0);

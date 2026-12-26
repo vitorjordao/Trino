@@ -10,16 +10,19 @@
 //! or foreign one. GPU-gated like the goldens.
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
+use trino_core::lit::{LinearLight, Reflection, SkyId, SkyTable};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
-    AmbientOcclusion, Atmosphere, Color, CvdMode, Material, ModelId, ModelParams, PostSettings,
-    PrecompileRequest, Renderer, ShadowCast, ShadowPlane, ShadowSettings, Transform3, Vec3,
+    AmbientOcclusion, Atmosphere, Blend, Color, CvdMode, DynVertex, DynamicMesh, LinearPasses,
+    Material, ModelId, ModelParams, PostSettings, PrecompileRequest, Renderer, ScenePrecision,
+    ShadowCast, ShadowPlane, ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::RendererOptions;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
 const FLOOR: ModelId = ModelId(1);
 const CRATE: ModelId = ModelId(2);
+const LEAF: SpriteId = SpriteId(3);
 
 /// One GPU test at a time (parallel headless devices crash some drivers).
 fn gpu() -> std::sync::MutexGuard<'static, ()> {
@@ -48,6 +51,10 @@ fn headless_on(profile: SimProfile, options: &RendererOptions) -> Option<PcRende
                     size: [0.8, 0.8, 0.8],
                 }),
             );
+            let holes: Vec<u8> = (0..16u8)
+                .flat_map(|k| [90, 160, 60, if k % 2 == 0 { 255 } else { 90 }])
+                .collect();
+            r.upload_sprite(LEAF, 4, 4, &holes);
             // The setup's own pipelines (the GPU T&L path the uploads
             // built) belong to the first frame: draw it.
             r.begin_frame(Color::BLACK);
@@ -143,6 +150,35 @@ fn frame_air(r: &mut PcRenderer, ao: bool, post: Option<PostSettings>, air: bool
             ..ModelParams::DEFAULT
         },
     );
+    // The draw modes of ADR 0085: a leaf cut in the scene and in the map, a
+    // hull from behind, a stain.
+    let v = [(-0.5, 0.0), (-0.5, 1.0), (0.5, 1.0), (0.5, 0.0)].map(|(x, y)| DynVertex {
+        uv: Vec2::new(x, y),
+        ..DynVertex::new(
+            Vec3::new(x, y, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Color::WHITE,
+        )
+    });
+    let leaf = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).textured(LEAF);
+    let cast = ModelParams {
+        shadow: ShadowCast::Mesh,
+        double_sided: true,
+        ..ModelParams::DEFAULT
+    };
+    r.set_alpha_cutoff(Some(0.6));
+    r.draw_mesh(&leaf, &at(Vec3::new(-1.5, 0.3, 0.0)), &cast);
+    r.set_alpha_cutoff(None);
+    r.set_back_faces(true);
+    let hull = ModelParams::tinted(Color::BLACK);
+    let m = at(Vec3::new(1.5, 0.1, 0.0));
+    r.draw_model_matrix(CRATE, &m, Material::VertexLit, &hull);
+    r.set_back_faces(false);
+    let stain = ModelParams {
+        blend: Blend::Multiply,
+        ..ModelParams::tinted(Color::rgb(200, 90, 90))
+    };
+    r.draw_mesh(&leaf, &at(Vec3::new(0.0, 0.2, -1.5)), &stain);
     r.end_frame();
     r.frame_times().pipelines
 }
@@ -315,6 +351,227 @@ fn a_frame_waits_for_the_pass_a_worker_is_compiling() {
     assert!(r.precompile_status().is_done());
     // And the next shadow frame is free.
     assert_eq!(frame(&mut r, false), 0);
+}
+
+const WIDE: PrecompileRequest = PrecompileRequest::EVERYTHING;
+const HALF: PrecompileRequest = WIDE.with_precision(ScenePrecision::Bits32);
+
+/// Every pass over the post stack's scene, the linear tier's aside.
+const OVER_SCENE: [&str; 7] = [
+    "scene",
+    "scene ms",
+    "mesh",
+    "mesh ms",
+    "post",
+    "atmosphere",
+    "atmosphere ms",
+];
+
+fn wait_in_flight(r: &PcRenderer) {
+    let t0 = std::time::Instant::now();
+    while r.precompile_in_flight() == 0 {
+        assert!(t0.elapsed().as_secs() < 30, "the worker never took its job");
+        std::thread::yield_now();
+    }
+}
+
+/// Loading frames until nothing is left.
+fn load(r: &mut PcRenderer) {
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+    }
+}
+
+/// The host's request at the start names the game's precision (the Web's
+/// `WebConfig::precompile`): one request, one format, nothing left for a
+/// frame.
+#[test]
+fn a_first_request_for_32_bits_builds_no_64_bit_pass() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    if !r.post_packed() {
+        return;
+    }
+    r.precompile(&HALF);
+    load(&mut r);
+    assert_eq!(r.float_passes(ScenePrecision::Bits64), [""; 0]);
+    assert_eq!(r.float_passes(ScenePrecision::Bits32), OVER_SCENE);
+    r.set_msaa(true);
+    let post = PostSettings {
+        precision: ScenePrecision::Bits32,
+        ..PostSettings::FILMIC
+    };
+    assert_eq!(frame_air(&mut r, true, Some(post), true), 0);
+}
+
+/// The host warms 64 bits at the start and the game asks for its own while
+/// that runs: the request returns at once (the worker is held: finishing the
+/// queue there would never return), no 64-bit pass is built, and what isn't
+/// over the scene is built once.
+#[test]
+fn a_request_for_the_other_precision_drops_the_queued_passes() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    if !r.post_packed() {
+        return;
+    }
+    r.set_precompile_threads(1);
+    let gate = r.hold_precompile();
+    let start = r.precompile(&WIDE);
+    wait_in_flight(&r);
+    let mine = HALF.with_linear(LinearPasses::default());
+    let asked = r.precompile(&mine);
+    assert!(!asked.is_done() && asked.done == 0, "{asked:?}");
+    assert!(asked.total < start.total, "{start:?}, then {asked:?}");
+    // Asked for again, it waits once.
+    assert_eq!(r.precompile(&mine).total, asked.total);
+    gate.release();
+    load(&mut r);
+    assert_eq!(r.float_passes(ScenePrecision::Bits64), [""; 0]);
+    let built = r.float_passes(ScenePrecision::Bits32);
+    assert_eq!(built[..7], OVER_SCENE);
+    assert_eq!(built[7..], ["linear"]);
+    // As many pipelines as one request for all of it.
+    let Some(mut one) = headless() else { return };
+    one.precompile(&mine.blocking());
+    assert_eq!(
+        r.pipeline_counts().precompiled,
+        one.pipeline_counts().precompiled
+    );
+    assert_eq!(r.precompile(&mine.blocking()).total, 0, "nothing left");
+}
+
+/// A scene's own passes asked for during the load wait behind the start's,
+/// which all stay; frames build none of the queue for it.
+#[test]
+fn a_request_waits_behind_the_one_that_runs() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    r.set_precompile_threads(1);
+    let gate = r.hold_precompile();
+    let start = r.precompile(&WIDE);
+    wait_in_flight(&r);
+    let scene = PrecompileRequest::CURRENT.with_linear(LinearPasses::default());
+    let both = r.precompile(&scene);
+    assert_eq!((both.done, both.total), (0, start.total + 1), "{both:?}");
+    let before = r.pipeline_counts().render_thread;
+    for _ in 0..3 {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+    }
+    assert_eq!(r.pipeline_counts().render_thread, before);
+    gate.release();
+    load(&mut r);
+    assert_eq!(r.pipeline_counts().render_thread, before);
+    assert_eq!(r.float_passes(ScenePrecision::Bits64), OVER_SCENE);
+    let done = r.precompile_status();
+    assert!(done.is_done() && done.total > start.total, "{done:?}");
+    assert_eq!(r.precompile(&scene.blocking()).total, 0, "both are built");
+}
+
+/// Passes for one precision that come in while frames draw in the other go
+/// beside them, and each is found when its frames come.
+#[test]
+fn passes_for_the_precision_not_in_use_are_put_aside() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    if !r.post_packed() {
+        return;
+    }
+    let post = |precision| {
+        Some(PostSettings {
+            precision,
+            ..PostSettings::FILMIC
+        })
+    };
+    let (wide, half) = (post(ScenePrecision::Bits64), post(ScenePrecision::Bits32));
+    frame_with(&mut r, true, wide);
+    let drawn = r.read_offscreen();
+    r.precompile(&HALF);
+    let t0 = std::time::Instant::now();
+    while !r.precompile_status().is_done() {
+        frame_with(&mut r, true, wide);
+        assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+    }
+    assert_eq!(frame_with(&mut r, true, wide), 0);
+    assert!(drawn == r.read_offscreen(), "the picture is the same");
+    assert_eq!(r.float_passes(ScenePrecision::Bits32), OVER_SCENE);
+    assert_eq!(frame_with(&mut r, true, half), 0);
+    assert_eq!(frame_with(&mut r, true, wide), 0);
+}
+
+/// The linear tier's passes for a sky by table (ADR 0089) go with the scene's
+/// precision like its others, and a frame without a table draws with them
+/// while the request for them still waits its turn.
+#[test]
+fn the_sky_tables_passes_follow_the_precision() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    if !r.post_packed() {
+        return;
+    }
+    let table = SkyTable::bake(&|h| Vec3::ONE * (h * 0.5 + 0.5));
+    let sky = LinearPasses::default().with_sky_table();
+    let draw = |r: &mut PcRenderer, precision, tabled: bool| {
+        r.begin_frame(Color::BLACK);
+        r.set_post(Some(&PostSettings {
+            precision,
+            ..PostSettings::FILMIC
+        }));
+        let sky_table = if tabled {
+            r.push_sky(&table)
+        } else {
+            SkyId::NONE
+        };
+        r.set_camera(&Camera3::DEFAULT);
+        r.set_light(&DEFAULT_LIGHT);
+        r.set_linear_light(Some(&LinearLight {
+            reflection: Reflection {
+                strength: 1.0,
+                ..Reflection::OFF
+            },
+            sky_table,
+            ..LinearLight::from_light(&DEFAULT_LIGHT)
+        }));
+        let params = ModelParams {
+            gloss: 200,
+            metal: 255,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model(CRATE, &Transform3::default(), Material::VertexLit, &params);
+        r.end_frame();
+        r.pipeline_counts().last_frame
+    };
+    let (wide, half) = (ScenePrecision::Bits64, ScenePrecision::Bits32);
+    for all in [WIDE, HALF] {
+        r.precompile(&all.with_linear(sky).blocking());
+    }
+    // (`last_frame` counts from the frame before: the requests' own.)
+    load(&mut r);
+    r.begin_frame(Color::BLACK);
+    r.end_frame();
+    for precision in [half, wide, half, wide] {
+        for tabled in [true, false] {
+            assert_eq!(draw(&mut r, precision, tabled), 0, "{precision:?} {tabled}");
+        }
+    }
+    // A menu while the request waits behind the page's.
+    let Some(mut r) = headless() else { return };
+    r.set_precompile_threads(1);
+    let hold = r.hold_precompile();
+    r.precompile(&WIDE);
+    wait_in_flight(&r);
+    r.precompile(&WIDE.with_linear(sky));
+    hold.release();
+    draw(&mut r, wide, false);
+    while !r.precompile_status().is_done() {
+        draw(&mut r, wide, false);
+    }
+    assert_eq!(draw(&mut r, wide, true), 0);
 }
 
 #[test]

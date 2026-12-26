@@ -667,7 +667,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
         ui.spacing_mut().slider_width = (ui.available_width() - 160.0).clamp(40.0, 360.0);
         if ui
-            .add(egui::Slider::new(&mut a.time, 0.0..=duration.max(1e-3)).suffix(" s"))
+            .add(theme::view_slider(&mut a.time, 0.0..=duration.max(1e-3)).suffix(" s"))
             .on_hover_text("Time in the clip")
             .changed()
         {
@@ -1010,10 +1010,10 @@ fn ik_ui(ui: &mut egui::Ui, a: &mut AnimPanel, has_chains: bool) {
         }
         ui.checkbox(&mut a.ik_ground, "Stand on uneven ground");
         theme::prop(ui, "Slope", |ui| {
-            ui.add(egui::Slider::new(&mut a.ik_slope, -30.0..=30.0).suffix("°"));
+            ui.add(theme::view_slider(&mut a.ik_slope, -30.0..=30.0).suffix("°"));
         });
         theme::prop(ui, "Step", |ui| {
-            ui.add(egui::Slider::new(&mut a.ik_step, -0.3..=0.3).suffix(" m"))
+            ui.add(theme::view_slider(&mut a.ik_step, -0.3..=0.3).suffix(" m"))
                 .on_hover_text("Under the left foot");
         });
         ui.checkbox(&mut a.ik_force, "Force on the N64")
@@ -1063,7 +1063,7 @@ fn controls(
     let a = &mut app.anim;
     theme::component(ui, "anim-play", icon::TIMER, c::TEXT, "Playback", |ui| {
         theme::prop(ui, "Speed", |ui| {
-            ui.add(egui::Slider::new(&mut a.speed, 0.0..=3.0).suffix("×"));
+            ui.add(theme::view_slider(&mut a.speed, 0.0..=3.0).suffix("×"));
         });
         theme::prop(ui, "Crossfade", |ui| {
             let shown = a
@@ -1096,7 +1096,7 @@ fn controls(
         });
         if let Some((_, w)) = &mut a.blend {
             theme::prop(ui, "Weight", |ui| {
-                ui.add(egui::Slider::new(w, 0.0..=1.0))
+                ui.add(theme::view_slider(w, 0.0..=1.0))
                     .on_hover_text("0 = only the clip, 1 = only the crossfade target");
             });
         }
@@ -1189,7 +1189,7 @@ fn controls(
     theme::component(ui, "anim-view", icon::EYE, c::TEXT, "View", |ui| {
         ui.checkbox(&mut a.grid, "Ground grid");
         theme::prop(ui, "Onion skin", |ui| {
-            ui.add(egui::Slider::new(&mut a.ghosts, 0..=6))
+            ui.add(theme::view_slider(&mut a.ghosts, 0..=6))
                 .on_hover_text("Earlier frames drawn faded behind the pose");
         });
         let mut on = a.palette.is_some();
@@ -1542,7 +1542,7 @@ fn graph_mode(
                     }
                 });
                 theme::prop(ui, "Speed", |ui| {
-                    ui.add(egui::Slider::new(&mut a.speed, 0.0..=3.0).suffix("×"));
+                    ui.add(theme::view_slider(&mut a.speed, 0.0..=3.0).suffix("×"));
                 });
                 if ui.button(format!("{} Restart", icon::ARROW_COUNTER_CLOCKWISE)).clicked()
                     && let Some(g) = a.graph.as_mut()
@@ -1660,7 +1660,7 @@ fn clip_meta(
             ui.horizontal(|ui| {
                 let r = ui
                     .add(
-                        egui::DragValue::new(t)
+                        theme::drag(t)
                             .range(0.0..=duration)
                             .speed(0.01)
                             .suffix(" s"),

@@ -42,7 +42,7 @@ code translates, and how far the result is from the original.
 |---|---|---|
 | Pure C# rules (no `Transform`, no `Time`) and their EditMode tests | Rust modules and `#[test]` | **Today** |
 | Scenes and prefabs | `scenes/*.scene.ron`, `prefabs/*.prefab.ron` | **Today** out of Unity, as a neutral export (step 3.2); into Trino's files with `cargo xtask unity import` ([IMPORT.md](IMPORT.md)) |
-| Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**, by hand in the RON ([#174](https://github.com/vitorjordao/Trino/issues/174)); the Inspector is **not yet** ([#175](https://github.com/vitorjordao/Trino/issues/175)) |
+| Inspector fields on scene objects | `props` on the entity: a kind and typed fields, references to other entities | **Today**: `assets/props.schema.ron` says each field's type, range and unit, and the Inspector shows it |
 | FBX models | glTF baked to TMDL | **Today**; several materials per model with `submeshes = true` ([#177](https://github.com/vitorjordao/Trino/issues/177), up to 8); set `mirror_x = true` in the manifest so glTF matches the left-handed world |
 | Skinned characters | Rigid skeleton, or smooth skinning with 2 weights | Up to 32 joints on every target; **up to 128 joints and 4 weights on the PC and the Web** (`skinning = "smooth4"`, [ADR 0055](../adr/0055-skeleton-tier.md)) |
 | Animator Controllers | `assets/anim/*.anim.ron` graphs | **By hand** |
@@ -51,13 +51,13 @@ code translates, and how far the result is from the original.
 | URP Lit / Unlit materials | `*.material.ron` | **Today**, lit per vertex; per pixel in linear light on the PC and the Web with `linear_light` (ADR 0067), diffuse plus a mirrored three-color sky (ADR 0069) |
 | Custom shaders, Shader Graph | Material fields, or baked textures | **By hand**, case by case (step 3.5) |
 | Baked lighting, light probes | None | Redo with vertex colors, or keep the look real time |
-| Point and spot lights in scenes | `set_local_lights` from code | Scene component and spots are **not yet** ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
+| Point and spot lights in scenes | The `light` component; `LightPicker` hands the frame its best ones | **Today** (ADR 0088); the importer does not map them yet ([#176](https://github.com/vitorjordao/Trino/issues/176)) |
 | `LineRenderer`, `TrailRenderer`, a rope you move every frame | `RibbonWriter` over a dynamic mesh, with `Trail` and `Rope` for the moving ones ([ADR 0058](../adr/0058-ribbons.md)) | **Today** on the PC and the Web ([#192](https://github.com/vitorjordao/Trino/issues/192)); the consoles draw no dynamic meshes, so draw billboards along the trail's points there |
 | Box, sphere, capsule, mesh colliders | The same shapes | **Today**; a rotated box collides as its bounding box ([#181](https://github.com/vitorjordao/Trino/issues/181)) |
 | Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
 | Rigidbody dynamics, joints, cloth | None | Simulate the few you need in the game |
 | Coroutines | Timers and sequences in your state | **A recipe** ([step 4.5](#45-coroutines), the cookbook) |
-| ScriptableObjects | RON or blob assets the game reads | **By hand**; typed tables are **not yet** ([#184](https://github.com/vitorjordao/Trino/issues/184)) |
+| ScriptableObjects | Typed tables, [`[tuning.*]`](../ASSETS.md#tuning-tables): RON written as Rust constants, live on the PC | **By hand** (the RON); a table's types are checked |
 | uGUI built in scenes | `ui/*.ui.ron` screens | **By hand** |
 | uGUI built from code, animated | Draw calls from your game | **Today**; `draw_text_fx` (per letter, outline), `set_scissor` and `draw_triangles_2d` on the PC and the Web ([ADR 0062](../adr/0062-2d-text-scissor-triangles.md)), ask `Caps`; the consoles draw the plain text, unclipped |
 | TextMeshPro / dynamic fonts | Bitmap fonts baked at one size | **Today**; scalable fonts are **not yet** ([#195](https://github.com/vitorjordao/Trino/issues/195)) |
@@ -157,6 +157,20 @@ Unity and Trino use the same frame: **Y up, metres, +Z forward, +X right, left-h
 
 - **Positions and scales copy.** No axis swap, no sign change. Keep the hierarchy: both
   engines compose `T·R·S` down the tree, so a non-uniform parent gives the same shear.
+- **Negative scales (triangles inside out, winding).** Unity flips the culling of a mirrored
+  object by itself. So do the PC and the Web (`Caps::any_scale`,
+  [ADR 0081](../adr/0081-any-scale-and-mirror.md)): remove any winding fix the port carries for
+  them (two indices swapped under a negative determinant, a second reversed mesh), or the model is
+  wound twice and shows its inside. The N64, the 3DS and the PC's console profiles don't: there
+  the game **still** reverses it by hand. One code for both:
+
+  ```rust
+  let by_hand = m.mirrors() && !r.caps().any_scale;
+  let model = if by_hand { DOOR_REVERSED } else { DOOR };
+  r.draw_model_matrix(model, &m, Material::VertexLit, &params);
+  ```
+
+  Vertices your code mirrors itself and draws with a plain matrix need reversing everywhere.
 - **Rotations change representation.** Unity stores a quaternion and shows Euler angles
   applied Z, then X, then Y. A scene's `rot` is Euler degrees with `R = Rz·Ry·Rx`. Never
   copy Unity's Euler angles: they match only for a rotation about one axis. From Unity's
@@ -223,9 +237,9 @@ your own Editor script prints (name, parent, local position, quaternion, scale, 
 converting rotations as above. The format is in [ASSETS.md](../ASSETS.md), and
 `cargo trino scene check` validates it.
 
-What a prefab instance can override is narrower than in Unity: `material`, `tint` and
-`visible` ([#175](https://github.com/vitorjordao/Trino/issues/175) adds child
-transforms, colliders and `props`). Unpack an instance that overrides more.
+What a prefab instance can override is narrower than in Unity: a part's place, `material`,
+`tint`, `visible`, `props` by key, shadow and collider (another one, or none). Unpack an
+instance that overrides more. (`unity import` unpacks one that moves a part too, for now.)
 
 ### 3.3 Models
 
@@ -289,7 +303,11 @@ evaluates. Start with the built-in shaders, which are most of a project:
 | Decal, or an offset that avoids z-fighting | `decal: true` on a quad in the surface's plane | **Today**; projecting one over any geometry is not planned |
 | Normal map | — | Not planned; bake the detail into the texture or use `detail` |
 | Transparent, additive | Tint alpha below 255, `blend: Add` | **Today** |
-| Two sided | `double_sided` | **Today** |
+| Transparent, multiply | `Blend::Multiply` in code (PC and Web, [ADR 0085](../adr/0085-cutoff-back-faces-multiply.md)); not in material files. The consoles draw it as alpha | **Today** |
+| Alpha clipping, its threshold | A mask is cut at one half; `Renderer::set_alpha_cutoff` before the draw sets another, and the mapped shadow gets the same holes (PC and Web) | **Today** |
+| A texture written by a script (`Texture2D.SetPixels32` and `Apply`) | `Renderer::write_texture` with a version ([ADR 0086](../adr/0086-runtime-textures.md), PC and Web); no mipmaps | **Today** |
+| Render face: Both | `double_sided` | **Today** |
+| Render face: Back (an outline by an inverted hull) | `Renderer::set_back_faces(true)` before the draw, `false` after it (PC and Web) | **Today** |
 
 Then take each custom shader and ask, in this order:
 
@@ -326,22 +344,44 @@ This is where a URP game differs most, so measure it first.
   the scene's `linear_blend` (`Renderer::set_linear_blend`, ADR 0068): 3D, 2D and text have a
   switch each. Keep the alphas as they were in Unity. The consoles ignore it, so a faint panel
   needs a stronger alpha there.
+- **Render queues and full alpha.** A material that is transparent by its state (`ZWrite Off`,
+  queue 3000) and full in alpha gets `DrawFlags::BLEND`; no more clamping to 254. Its queue or
+  sorting order becomes `ModelParams::with_order(-8..=7)`, compared before the distance as
+  Unity does, but **only inside one batch**, not over the whole camera. Three calls between two
+  draws end the batch, and the second is then over the first whatever their orders:
+  - any 2D draw (`fill_rect`, a sprite, text);
+  - any `set_camera`, even with the camera already set;
+  - a `set_linear_blend` that changes `scene`.
+
+  Set the camera and the blend once, draw all the translucent 3D, then the 2D. A change of light,
+  lamps or scissor is fine. (So are a change of screen and a render target, which are pictures of
+  their own.) PC and Web ([ADR 0082](../adr/0082-blend-and-order.md)); set in code, not yet in
+  material files.
 - **Environment reflections.** `reflection: 1.0` under `linear_light` mirrors a sky of three
   colors (ADR 0069). Read them from the source's skybox straight up, at the horizon and
   straight down, in linear light, multiply by its reflection intensity and write them as
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
-  `metal`; the importer writes both. There are no cube maps and no reflection probes.
+  `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
+  metal highlights closer to the source's (ADR 0083).
+  A skybox with a thin bright horizon doesn't fit three colors: write it as a function of the
+  height, bake a `SkyTable` from it at the load, where `caps().linear_light`, and push it every
+  frame (ADR 0089).
+  There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
   turns the three colors into harmonics first, with a projection of its own: measure it
   (light a white sphere with the ambient alone and read a few normals) and pass the
   coefficients as `Sh` when `Trilight`'s gradient isn't close enough.
 - **Lamps.** `falloff: InverseSquare` under `linear_light` is a windowed `1/d²`; the
-  default is the engine's `(1 − d²/r²)²`.
-- **Local lights** are set by the game each frame (8 on the PC and the Web), not placed
-  in the scene. Keep your lamps in a table, pick the nearest each frame, and add
-  hysteresis so none flickers at the edge of the budget. A scene component, spot lights
-  and the selection are [#176](https://github.com/vitorjordao/Trino/issues/176).
+  default is the engine's `(1 − d²/r²)²`. `cone: Smooth` or `cone: Squared` picks how a spot fades
+  toward its outer angle (ADR 0089); by default each falloff has its own.
+- **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
+  under `linear_light` (ADR 0089); by default they take the full sun.
+- **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
+  8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a
+  `LightPicker` and call `pick` and `apply` each frame. Unity's angles are the whole cone's;
+  Trino's `inner` and `outer` are half of them. Two of them can cast a shadow, on the PC and the
+  Web. There is no culling mask.
 - **Baked lightmaps and probes** do not exist. Bake the light into vertex colors in
   Blender, or keep the scene real time.
 - **Post-processing** lives in the scene's settings: bloom, vignette, color grading by
@@ -436,7 +476,7 @@ props: Some((
 | `Color` (floats, often HDR above 1) | `Color`, **lossy**: clamp each channel to 0..1 and round it to 8 bits, so an HDR intensity is lost. Keep it as an `F32` next to the `Color` when the game needs it |
 | a clip, texture, mesh or sound reference | `Asset("path/without/extension")` (a path the manifest declares: `scene check` refuses any other) |
 | a **prefab** reference | **Not** an `Asset`: prefabs are flattened at the bake and the game has no handle to instantiate one. Use an `Entity` that points at a part of the scene made from that prefab, or a `Text`/`I32` key into a table in the game that spawns it |
-| a ScriptableObject reference | No equivalent: use an `I32` or `Text` key into a table in the game's code (data tables, [#184](https://github.com/vitorjordao/Trino/issues/184)) |
+| a ScriptableObject reference | No equivalent: use an `I32` or `Text` key into a table (step 4.6) |
 | a `GameObject`, `Transform` or component reference in the same scene | `Entity("path/from/the/scene/root")` |
 | `List<T>` / `T[]` of the above | the plural: `F32s`, `Vec3s`, `Entities`, ... |
 
@@ -485,11 +525,11 @@ props: Some((
   when the level loads, into your own fixed arrays (ENTITIES.md, Authored data).
 - **Importing:** `cargo xtask unity import` writes them from a Unity scene: a rules file
   maps each of your classes to a `props` kind ([IMPORT.md](IMPORT.md#the-rules-file)).
-- **Not yet:** the Inspector that shows and edits them
-  ([#175](https://github.com/vitorjordao/Trino/issues/175)).
-  There is no project-wide schema either: until #175, the first entity of a kind defines
-  each key's type, and `scene check` reads every scene of the project to refuse a kind
-  whose key has another type in another scene.
+- **`[Range]`, `[Tooltip]` and a default** go in `assets/props.schema.ron`
+  ([ASSETS.md](../ASSETS.md)): each kind once, with its fields. The Inspector shows them, and
+  `OnDrawGizmosSelected`'s usual radius, box or path is a field's `gizmo`. Without the file,
+  the first entity of a kind defines each key's type, and `scene check` reads every scene to
+  refuse a kind whose key has another type in another one.
 - Nested structs, enums and `UnityEvent`s are not a field type: use one field per member,
   an int for an enum, and a game-side table for events.
 - **From a Unity project:** the Unity export (step 3.2) already holds every serialized
@@ -635,13 +675,15 @@ which is what a respawn becomes when the cursor is data.
 
 ### 4.6 ScriptableObjects
 
-Convert each `.asset` to a RON file and generate Rust constants from it. Derive field
-names one to one (`_fallSpeed` becomes `fall_speed`) and make the converter fail on a
-field with no destination. Carry the asset's version; refuse an old one instead of
-porting its upgrade code. The proof is a field-by-field diff against the YAML.
+Each ScriptableObject class becomes a type of a tuning table and each `.asset` a table of
+it ([`[tuning.*]`](../ASSETS.md#tuning-tables)): the engine writes the Rust constants,
+checks every field by line, prints a `diff` for the pull request, and the PC changes the
+values while the game runs, as the Inspector did in Play mode (and here they stay).
 
-A manifest kind for typed tables, with a `diff` for pull requests and live tuning on the
-PC, is [#184](https://github.com/vitorjordao/Trino/issues/184).
+The conversion from `.asset` to RON is yours. Derive field names one to one
+(`_fallSpeed` becomes `fall_speed`) and make the converter fail on a field with no
+destination. Carry the asset's version into the table's `version`; refuse an old one
+instead of porting its upgrade code. The proof is a field-by-field diff against the YAML.
 
 ### 4.7 Physics and the player
 
@@ -737,7 +779,9 @@ numbers, is the proof.
 ## 7. Ship
 
 - **PC:** `cargo trino package pc` builds the Linux, Windows and macOS packages, with
-  `--itch` and `--steam` ([SHIPPING.md](../SHIPPING.md)).
+  `--itch` and `--steam` ([SHIPPING.md](../SHIPPING.md)). In `pc/src/main.rs`, use
+  `trino_runner_pc::project_root!()` (not `env!("CARGO_MANIFEST_DIR")`) so the shipped
+  executable never embeds build-machine paths (`package pc` rejects any binary that does).
 - **Web:** `cargo trino build web` writes a folder to serve, WebGPU with a WebGL2
   fallback. A page of your own, a zip for itch.io and a demo that packs only some levels
   are [#201](https://github.com/vitorjordao/Trino/issues/201).

@@ -23,7 +23,7 @@ use std::rc::Rc;
 
 use trino_core::{
     Button, DeviceKind, GamepadStatus, Input, InputState, PadFamily, PlayersInput, PointerButton,
-    Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker, Vec2,
+    PointerLatch, Rumble, RumbleSupport, Seats, TouchPoint, TouchTracker, Vec2,
 };
 
 use crate::platform::KeyRequest;
@@ -39,7 +39,9 @@ pub(crate) struct Shared {
     keyboard: Keyboard,
     /// The pointer in the canvas's device pixels, `None` off the canvas.
     pub(crate) pointer_px: Option<(f64, f64)>,
-    buttons: [bool; 3],
+    /// The mouse's buttons, a click shorter than a frame included (issue
+    /// #291); each place is a `pointer_px`.
+    mouse: PointerLatch<Option<(f64, f64)>>,
     /// A held button was let go of by the page, not the player: no click.
     cancelled_press: bool,
     wheel: f32,
@@ -52,8 +54,17 @@ pub(crate) struct Shared {
     /// It was lost and the game hasn't been told yet (no frame runs while
     /// the page is hidden, and the focus is often back before the next).
     focus_lost: bool,
+    /// Pending `pointerlockchange` states (`true` = locked to canvas,
+    /// `false` = unlocked) since the last frame (issue #221).
+    pointer_lock_events: Vec<bool>,
+    /// A `pointerlockerror` or rejected `requestPointerLock()` promise since
+    /// the last frame (issue #221).
+    pointer_lock_denied: bool,
     /// A gesture happened (the runtime resumes audio on it).
     pub(crate) gesture: bool,
+    /// A gesture happened since the last cursor sync (retries a denied
+    /// `Locked` request on the next click or key, issue #221).
+    cursor_gesture: bool,
     /// The page clock (µs) at the last gesture: what `open_url`'s freshness
     /// rule reads ([`crate::gesture`]).
     pub(crate) gesture_at_us: Option<u64>,
@@ -68,8 +79,7 @@ impl Shared {
     /// releases go elsewhere.
     fn release_all(&mut self) {
         self.keyboard.release_all();
-        self.cancelled_press |= self.buttons != [false; 3];
-        self.buttons = [false; 3];
+        self.cancelled_press |= self.mouse.cancel();
         self.touches.cancel_all();
     }
 
@@ -81,6 +91,7 @@ impl Shared {
     /// A click, key or tap just happened.
     fn mark_gesture(&mut self) {
         self.gesture = true;
+        self.cursor_gesture = true;
         self.gesture_at_us = page_micros();
     }
 }
@@ -94,9 +105,10 @@ fn page_micros() -> Option<u64> {
 
 pub struct WebInput {
     pub(crate) shared: Rc<RefCell<Shared>>,
-    /// The game's picture: the runtime maps `pointer_px` through the
-    /// renderer before each poll.
-    pub(crate) pointer: Option<(Vec2, u8)>,
+    /// This frame's pointer in game pixels and its buttons
+    /// ([`WebInput::frame_pointer`]).
+    pointer: Option<(Vec2, u8)>,
+    buttons: u8,
     /// This frame's fingers in game pixels, and the one that is the pointer
     /// ([`WebInput::frame_touches`]).
     fingers: InputState,
@@ -108,12 +120,25 @@ pub struct WebInput {
     pad_family: Option<PadFamily>,
     /// The keyboard and each pad as devices with seats (issue #67).
     pub(crate) seats: Seats,
+    /// Reusable rejection handler for Promise-returning `requestPointerLock()`
+    /// calls so denials are never unhandled rejections (issue #221).
+    on_lock_reject: Closure<dyn FnMut(JsValue)>,
     _listeners: Vec<Listener>,
 }
 
 /// An event listener kept alive for the page's life.
 struct Listener {
     _closure: Box<dyn std::any::Any>,
+}
+
+/// Restore a canvas's cursor to visible and release Pointer Lock if held.
+pub(crate) fn restore_canvas_cursor(canvas: &HtmlCanvasElement) {
+    if locked_to(canvas)
+        && let Some(d) = web_sys::window().and_then(|w| w.document())
+    {
+        d.exit_pointer_lock();
+    }
+    let _ = canvas.style().set_property("cursor", "");
 }
 
 /// Is the pointer locked to `canvas`?
@@ -195,6 +220,7 @@ impl WebInput {
         // `blur` and `focus` don't bubble, and these listeners don't capture:
         // they hear the window's own, not an element's.
         let s = shared.clone();
+        let c = canvas.clone();
         listeners.push(listen(
             &window,
             "blur",
@@ -203,6 +229,7 @@ impl WebInput {
                 let mut s = s.borrow_mut();
                 s.release_all();
                 s.lose_focus();
+                restore_canvas_cursor(&c);
             },
         ));
         let s = shared.clone();
@@ -225,7 +252,40 @@ impl WebInput {
                 move |_: web_sys::FocusEvent| s.borrow_mut().unfocused = false,
             ));
             let s = shared.clone();
+            let c = canvas.clone();
             let d = document.clone();
+            listeners.push(listen(
+                document.as_ref(),
+                "pointerlockchange",
+                true,
+                move |_: web_sys::Event| {
+                    let locked = locked_to(&c);
+                    let mut s = s.borrow_mut();
+                    // If focus was lost while a lock request was in flight,
+                    // release it immediately even while rAF is paused (B4).
+                    if locked && s.unfocused {
+                        d.exit_pointer_lock();
+                    }
+                    // Do NOT clear `canvas.style.cursor` here: `HostedCursor`
+                    // decides visibility on `pointerlockchange` so `Locked` ->
+                    // `Hidden` keeps `cursor: none` (B1).
+                    if s.pointer_lock_events.len() < 16 {
+                        s.pointer_lock_events.push(locked);
+                    }
+                },
+            ));
+            let s = shared.clone();
+            listeners.push(listen(
+                document.as_ref(),
+                "pointerlockerror",
+                true,
+                move |_: web_sys::Event| {
+                    s.borrow_mut().pointer_lock_denied = true;
+                },
+            ));
+            let s = shared.clone();
+            let d = document.clone();
+            let c = canvas.clone();
             listeners.push(listen(
                 &document.into(),
                 "visibilitychange",
@@ -235,6 +295,7 @@ impl WebInput {
                     if d.visibility_state() == web_sys::VisibilityState::Hidden {
                         s.release_all();
                         s.lose_focus();
+                        restore_canvas_cursor(&c);
                     } else {
                         s.unfocused = !d.has_focus().unwrap_or(true);
                     }
@@ -292,13 +353,14 @@ impl WebInput {
                 }
                 let mut s = s.borrow_mut();
                 s.mark_gesture();
-                if let Some(slot) = match e.button() {
-                    0 => Some(0),
-                    2 => Some(1),
-                    1 => Some(2),
+                if let Some(button) = match e.button() {
+                    0 => Some(PointerButton::Primary),
+                    2 => Some(PointerButton::Secondary),
+                    1 => Some(PointerButton::Middle),
                     _ => None,
                 } {
-                    s.buttons[slot] = down;
+                    let at = s.pointer_px;
+                    s.mouse.button(button, down, at);
                     s.from_touch = false;
                 }
             }));
@@ -364,9 +426,15 @@ impl WebInput {
             }));
         }
 
+        let s = shared.clone();
+        let on_lock_reject = Closure::<dyn FnMut(JsValue)>::new(move |_: JsValue| {
+            s.borrow_mut().pointer_lock_denied = true;
+        });
+
         WebInput {
             shared,
             pointer: None,
+            buttons: 0,
             fingers: InputState::IDLE,
             finger: None,
             finger_cancelled: false,
@@ -374,8 +442,19 @@ impl WebInput {
             pad_name: None,
             pad_family: None,
             seats: Seats::new(),
+            on_lock_reject,
             _listeners: listeners,
         }
+    }
+
+    /// Take this frame's mouse, `map` turning the canvas's device pixels into
+    /// the game's. Once a frame, before [`Input::poll_players`].
+    pub(crate) fn frame_pointer(&mut self, map: impl FnOnce(f64, f64) -> Option<(Vec2, u8)>) {
+        let mut s = self.shared.borrow_mut();
+        let now = s.pointer_px;
+        let (buttons, px) = s.mouse.frame(now);
+        self.buttons = buttons;
+        self.pointer = px.and_then(|(x, y)| map(x, y));
     }
 
     /// Take this frame's fingers, `map` turning the canvas's device pixels
@@ -416,6 +495,47 @@ impl WebInput {
     /// Did a click, key or touch happen since the last call?
     pub fn take_gesture(&mut self) -> bool {
         std::mem::take(&mut self.shared.borrow_mut().gesture)
+    }
+
+    /// Pending `pointerlockchange` states (`true` = locked to canvas,
+    /// `false` = unlocked) since the last call.
+    pub fn take_pointer_lock_events(&mut self) -> Vec<bool> {
+        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_events)
+    }
+
+    /// Did the browser refuse Pointer Lock (`pointerlockerror` or rejected
+    /// promise) since the last call?
+    pub fn take_pointer_lock_denied(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().pointer_lock_denied)
+    }
+
+    /// Did a user click, key press or touch happen since the last cursor sync?
+    pub fn take_cursor_gesture(&mut self) -> bool {
+        std::mem::take(&mut self.shared.borrow_mut().cursor_gesture)
+    }
+
+    /// Request Pointer Lock on `canvas`, attaching the reusable rejection
+    /// handler when the browser returns a Promise so denied requests (e.g.
+    /// without a user gesture) are never unhandled and feed `on_lock_denied`.
+    pub(crate) fn request_pointer_lock(&self, canvas: &HtmlCanvasElement) {
+        let Ok(func) = js_sys::Reflect::get(canvas, &"requestPointerLock".into()) else {
+            self.shared.borrow_mut().pointer_lock_denied = true;
+            return;
+        };
+        let Ok(func) = func.dyn_into::<js_sys::Function>() else {
+            self.shared.borrow_mut().pointer_lock_denied = true;
+            return;
+        };
+        match func.call0(canvas) {
+            Ok(val) => {
+                if let Ok(promise) = val.dyn_into::<js_sys::Promise>() {
+                    let _ = promise.catch(&self.on_lock_reject);
+                }
+            }
+            Err(_) => {
+                self.shared.borrow_mut().pointer_lock_denied = true;
+            }
+        }
     }
 
     /// The gamepads: none seen yet, or connected.
@@ -640,16 +760,7 @@ impl WebInput {
     fn keyboard_state(&mut self) -> InputState {
         let mut s = self.shared.borrow_mut();
         let mut state = s.keyboard.state();
-        for (i, b) in [
-            PointerButton::Primary,
-            PointerButton::Secondary,
-            PointerButton::Middle,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            state.set_pointer_button(b, s.buttons[i]);
-        }
+        state.set_pointer_bits(self.buttons);
         state.wheel = std::mem::take(&mut s.wheel);
         if let Some((p, screen)) = self.pointer {
             state.pointer = Some(p);

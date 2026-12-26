@@ -13,17 +13,17 @@
 
 use std::collections::HashMap;
 
-use trino_core::anim::AnimPose;
-use trino_core::render3d::PoseCacheEntry;
 use trino_core::render3d::{
     MeshLayout, ScreenTri, SurfaceScratch, TnlContext, TnlScratch, TnlStats, tessellate_surface,
     tessellate_with,
 };
 use trino_core::{
-    Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
+    Blend, Caps, Color, EmissiveStrength, Mat34, Mesh, ModelParams, Shading, Vec3, surface, trace,
 };
 
+use super::affine::{Placed, Pose};
 use super::batch::TexKey;
+use super::joints::Poses;
 use super::{LinearTri, NO_SURFACE, SurfTri};
 
 /// Below this many source triangles in a batch, one thread does it all
@@ -75,6 +75,11 @@ pub struct CpuJob {
     pub swell: Option<trino_core::water::WaveSet>,
     /// How far the draw's texture has scrolled (`UvScroll::offset`).
     pub offset: [u16; 2],
+    /// Only the back faces (`Renderer::set_back_faces`, ADR 0085).
+    pub back_faces: bool,
+    /// The first alpha an opaque textured draw keeps
+    /// (`Renderer::set_alpha_cutoff`, ADR 0085), 0..=255.
+    pub cutoff: Option<u8>,
 }
 
 /// What the emissive of a triangle's draw adds to each corner's color when
@@ -94,6 +99,10 @@ pub struct Scratch {
     white: Vec<[u8; 4]>,
     /// A swelling job's vertices, lifted.
     lifted: Vec<[u8; 12]>,
+    /// A stretched or mirrored job's vertices, in the world.
+    placed: Placed,
+    /// Its pose.
+    skin: Box<[Mat34; trino_core::POSE_JOINTS]>,
 }
 
 impl Scratch {
@@ -103,6 +112,8 @@ impl Scratch {
             surf: Box::new(SurfaceScratch::new()),
             white: Vec::new(),
             lifted: Vec::new(),
+            placed: Placed::default(),
+            skin: Box::new([Mat34::IDENTITY; trino_core::POSE_JOINTS]),
         }
     }
 }
@@ -133,8 +144,7 @@ pub fn run(
     caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     jobs: &[CpuJob],
     pool: &mut Vec<Scratch>,
     threads: usize,
@@ -149,15 +159,7 @@ pub fn run(
         pool.push(Scratch::new());
     }
     if workers == 1 {
-        return vec![run_chunk(
-            caps,
-            meshes,
-            ctxs,
-            poses,
-            cache,
-            jobs,
-            &mut pool[0],
-        )];
+        return vec![run_chunk(caps, meshes, ctxs, poses, jobs, &mut pool[0])];
     }
     let chunks = split(jobs, workers, total);
     std::thread::scope(|s| {
@@ -172,7 +174,7 @@ pub fn run(
                     let _lane =
                         trace::bind_thread(trace::track::on(trace::track::WORKER, i as u8 + 1));
                     trino_core::zone!("tnl chunk");
-                    run_chunk(caps, meshes, ctxs, poses, cache, part, scratch)
+                    run_chunk(caps, meshes, ctxs, poses, part, scratch)
                 })
             })
             .collect();
@@ -207,8 +209,7 @@ fn run_chunk(
     caps: &Caps,
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     jobs: &[CpuJob],
     scratch: &mut Scratch,
 ) -> ChunkOut {
@@ -216,7 +217,7 @@ fn run_chunk(
     for job in jobs {
         let before = out.tris.len();
         let t0 = web_time::Instant::now();
-        let stats = run_job(meshes, ctxs, poses, cache, job, scratch, &mut out);
+        let stats = run_job(meshes, ctxs, poses, job, scratch, &mut out);
         if !matches!(job.kind, JobKind::Ready(_)) {
             surface::place(caps, &job.params, job.offset, &mut out.tris[before..]);
         }
@@ -275,8 +276,7 @@ fn lifted<'a>(
 fn run_job(
     meshes: &HashMap<u32, (Vec<u8>, MeshLayout)>,
     ctxs: &[TnlContext],
-    poses: &[AnimPose],
-    cache: &[PoseCacheEntry],
+    poses: Poses<'_>,
     job: &CpuJob,
     scratch: &mut Scratch,
     out: &mut ChunkOut,
@@ -289,15 +289,38 @@ fn run_job(
     let Some((blob, layout)) = meshes.get(&job.model) else {
         return TnlStats::default();
     };
-    let mesh = Mesh::from_layout(blob, layout)
-        .with_submesh(job.params.submesh)
-        .with_poses(poses)
-        .with_pose_cache(cache);
+    let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
+    let mesh = poses.attach(mesh, job.model, job.params.anim);
+    // Stretched or mirrored: from here on a still mesh in the world.
+    let mut job = *job;
+    let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
+    let joints = &scratch.skin[..joints];
+    let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);
+    let behind = job.back_faces && !job.params.double_sided;
+    let mesh = if !shape.plain() {
+        let placed = scratch
+            .placed
+            .mesh(mesh, &job.matrix, joints, shape, behind);
+        job.matrix = Mat34::IDENTITY;
+        placed
+    } else if behind {
+        scratch.placed.seen_from_behind(mesh)
+    } else {
+        mesh
+    };
+    let job = &job;
     let mesh = match &job.swell {
         Some(waves) => lifted(mesh, &job.matrix, waves, job.whole, &mut scratch.lifted),
         None => mesh,
     };
     let mut ctx = &ctxs[job.ctx as usize];
+    // A multiply draw fades to white in the fog, by its alpha (the linear
+    // tier does it per pixel).
+    let fades = fades(job, ctx).then(|| (ctx.light().fog, ctx.without_fog()));
+    if let Some((_, clear)) = &fades {
+        ctx = clear;
+    }
+    let first = out.tris.len();
     // A painted job: its colors as weights first (the unlit color of each
     // vertex of the stream, under a white tint), then the same stream drawn
     // from a white mesh. The colors decide neither culling nor splitting
@@ -392,7 +415,7 @@ fn run_job(
         tris.push(tri);
         surf.push(Some(SurfTri { v: *v, ..s }));
     };
-    match job.kind {
+    let stats = match job.kind {
         JobKind::Plain => tessellate_with(
             ctx,
             &mut scratch.tnl,
@@ -464,7 +487,32 @@ fn run_job(
             }
         }
         JobKind::Ready(_) => unreachable!(),
+    };
+    if let Some((fog, _)) = &fades {
+        for tri in &mut out.tris[first..] {
+            for (c, z) in tri.colors.iter_mut().zip(tri.w) {
+                let f = ((z - fog.near) / (fog.far - fog.near)).clamp(0.0, 1.0);
+                c.a = (c.a as f32 * (1.0 - f) + 0.5) as u8;
+            }
+        }
     }
+    stats
+}
+
+/// Does the fog take `job`'s alpha instead of its color
+/// (`trino_core::Blend::Multiply`)?
+fn fades(job: &CpuJob, ctx: &TnlContext) -> bool {
+    let linear = matches!(
+        job.kind,
+        JobKind::Lit {
+            linear: Some(_),
+            ..
+        }
+    );
+    job.params.blend == Blend::Multiply
+        && job.params.water.is_none()
+        && !linear
+        && ctx.light().fog.enabled()
 }
 
 /// Does the emissive of a draw go past the T&L's vertex colors?
@@ -608,6 +656,8 @@ mod tests {
                     whole: false,
                     swell: None,
                     offset: [0, 0],
+                    back_faces: false,
+                    cutoff: None,
                 }
             })
             .collect();
@@ -620,43 +670,22 @@ mod tests {
             }
             (tris, per_job)
         };
+        let none = crate::renderer::joints::JointPoses::default();
+        let poses = Poses {
+            layered: &[],
+            cache: &[],
+            joints: &none,
+        };
         let mut pool = Vec::new();
-        let serial = flat(run(
-            &Caps::PC,
-            &meshes,
-            &ctxs,
-            &[],
-            &[],
-            &jobs,
-            &mut pool,
-            1,
-        ));
+        let serial = flat(run(&Caps::PC, &meshes, &ctxs, poses, &jobs, &mut pool, 1));
         assert!(serial.0.len() > 10_000, "a real workload");
         for threads in [2, 3, 8, 64] {
-            let chunks = run(
-                &Caps::PC,
-                &meshes,
-                &ctxs,
-                &[],
-                &[],
-                &jobs,
-                &mut pool,
-                threads,
-            );
+            let chunks = run(&Caps::PC, &meshes, &ctxs, poses, &jobs, &mut pool, threads);
             assert_eq!(chunks.len(), threads.min(jobs.len()), "{threads} workers");
             assert_eq!(flat(chunks), serial, "{threads} workers");
         }
         // A small batch stays on one thread.
-        let small = run(
-            &Caps::PC,
-            &meshes,
-            &ctxs,
-            &[],
-            &[],
-            &jobs[..1],
-            &mut pool,
-            8,
-        );
+        let small = run(&Caps::PC, &meshes, &ctxs, poses, &jobs[..1], &mut pool, 8);
         assert_eq!(small.len(), 1);
     }
 
@@ -674,6 +703,8 @@ mod tests {
             whole: false,
             swell: None,
             offset: [0, 0],
+            back_faces: false,
+            cutoff: None,
         };
         let jobs: Vec<CpuJob> = [900, 10, 10, 10, 500, 500, 2000, 1, 1]
             .into_iter()

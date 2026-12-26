@@ -272,6 +272,15 @@ pub(super) struct StereoPass {
 }
 
 impl StereoPass {
+    pub(super) fn bytes(&self) -> u64 {
+        let of = super::memory::texture_bytes;
+        self.eyes.as_ref().map_or(0, |e| of(&e.left) + of(&e.right))
+    }
+
+    pub(super) fn release(&mut self) {
+        self.eyes = None;
+    }
+
     pub fn new(device: &wgpu::Device) -> StereoPass {
         let entry = |binding| wgpu::BindGroupLayoutEntry {
             binding,

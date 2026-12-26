@@ -168,11 +168,14 @@ export function trino_error_overlay(text) {
 //               the server gave no usable size; the last one is complete)
 //   "prepare"   it is here; textures, sounds and models are going up
 //   "ready"     the game drew its first frame
-//   "failed"    `error` says why (also a crash later on)
+//   "failed"    `error` says why (also a crash later on), and `cause` names
+//               what a player can do something about: "memory" (the GPU has no
+//               room for the smallest picture), "context-lost" (the browser
+//               took the GPU away and did not give it back), else null
 // Kept in `__trino.loading` for a page that looks late, and sent as a
 // `trino-loading` event on `window` with the same object as its `detail`.
 // The first frame is the end of it: only a failure comes after `ready`.
-export function trino_loading(phase, loaded, total, error) {
+export function trino_loading(phase, loaded, total, error, cause) {
   const before = state.loading;
   if (before && (before.phase === "failed" || (before.phase === "ready" && phase !== "failed"))) return;
   const detail = {
@@ -180,6 +183,7 @@ export function trino_loading(phase, loaded, total, error) {
     loaded: phase === "download" || !before ? loaded : before.loaded,
     total: phase === "download" || !before ? (Number.isNaN(total) ? null : total) : before.total,
     error: error ?? null,
+    cause: cause ?? null,
   };
   state.loading = detail;
   window.dispatchEvent(new CustomEvent("trino-loading", { detail }));

@@ -292,4 +292,34 @@ mod tests {
         let mut c = &mut card;
         assert_eq!(Shared(&mut c).write_slot(0, b"x"), Err(SaveError::Io));
     }
+
+    #[test]
+    fn exact_3ds_capacity_round_trips_in_t2_and_plus_one_fails() {
+        let cap = Caps::N3DS.save_bytes as usize - save::SLOT_HEADER;
+        assert_eq!(cap, 65_520);
+        let mut card = Card::default();
+        let exact: Vec<u8> = (0..cap).map(|i| (i * 19 + 3) as u8).collect();
+        let mut scratch = vec![0u8; Caps::N3DS.save_bytes as usize];
+        let mut file = vec![0u8; save::slot_file_len(cap)];
+        write_slot_files(&mut GameSlots(&mut card), &exact, &mut scratch, &mut file).unwrap();
+        assert_eq!(&card.files[&0][..2], b"T2");
+        let mut out = vec![0u8; cap];
+        let r = read_slot_files(&mut GameSlots(&mut card), &mut out, &mut scratch).unwrap();
+        assert_eq!((r.len, r.status), (cap, SaveStatus::Ok));
+        assert_eq!(out, exact);
+        let over = vec![0u8; cap + 1];
+        let mut over_file = vec![0u8; Caps::N3DS.save_bytes as usize];
+        assert_eq!(
+            write_slot_files(
+                &mut GameSlots(&mut card),
+                &over,
+                &mut scratch,
+                &mut over_file
+            ),
+            Err(SaveError::TooLarge {
+                len: cap + 1,
+                capacity: cap
+            })
+        );
+    }
 }

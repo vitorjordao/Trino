@@ -71,3 +71,11 @@ resolution has little use for.
   needs nothing.
 - Text (`draw_text`), UI screens and a scene's sprites have no filter of their own and draw as
   before. Text at any size is the distance field of issue #195.
+
+## Testing
+
+- `crates/platform-pc/tests/sprite_filter.rs`, with the golden `tests/golden/pc/sprite_filter.png`.
+- The self-test's `draw 2d` step, on the PC and in every browser (WebGL2 and WebGPU, on a read
+  back): a region between green neighbors shows no green, and a card turned by 0.07 rad moves its
+  edge by the slope a row with `Bilinear`, in one whole pixel with `Default`. The browsers' frame is
+  also a golden (`tests/golden/web/draw_2d.png`), which `web_parity` holds to the PC's.

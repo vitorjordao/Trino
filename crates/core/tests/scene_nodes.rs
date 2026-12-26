@@ -36,6 +36,7 @@ const fn node(name: &'static str, tags: &'static [&'static str], x: f32, z: f32)
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     }
 }
 
@@ -421,9 +422,9 @@ fn baked_scene_rejects_bad_blobs() {
     // pipeline), and so do v10 (turned boxes) and v11 (the props section,
     // `props.rs`), v12 (a surface per submesh, `submesh_materials.rs`),
     // v13 (emissive strength and metal, `material_surface.rs`), v14
-    // (decals, clamped and scrolling textures, `scroll_decal_wrap.rs`) and v15
-    // (stylized liquids, `liquid.rs` of the scene crate).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 16] {
+    // (decals, clamped and scrolling textures, `scroll_decal_wrap.rs`), v15
+    // (stylized liquids, `liquid.rs` of the scene crate) and v16 (lights).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 17] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(
@@ -578,6 +579,29 @@ fn draw_nodes_with_swaps_semantic_slots_and_rings_outlined_nodes() {
     assert_eq!(ringed[0].2.emissive, Color::rgb(255, 230, 0));
     assert!(ringed[0].1.m[0][0] > 1.0, "the copy is scaled up");
     assert_eq!(ringed[1].2.palette, seen[0].2.palette);
+    // An animated node's ring plays its clip.
+    let clip = trino_core::ClipId(7);
+    let animated = SceneNode {
+        anim: Some((clip, 2.0)),
+        ..node
+    };
+    let mut r = recorder();
+    r.set_camera(&camera);
+    r.begin_frame(Color::BLACK);
+    let access = NodeAccess::new(Some(&colors), &hc, Some(&camera));
+    let root = Mat34::IDENTITY;
+    scene::draw_nodes_with(
+        &mut r,
+        &[animated],
+        &root,
+        0.5,
+        camera.eye,
+        u64::MAX,
+        &access,
+    );
+    let anim = Some(trino_core::AnimRef::new(clip, 1.0));
+    let poses: Vec<_> = r.models().iter().map(|m| m.2.anim).collect();
+    assert_eq!(poses, [anim, anim]);
     // No camera, no ring.
     assert_eq!(draw(&NodeAccess::new(Some(&colors), &hc, None)).len(), 1);
 }

@@ -3,7 +3,7 @@
 //!
 //! ```ignore
 //! fn main() {
-//!     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+//!     let root = trino_runner_pc::project_root!();
 //!     trino_runner_pc::run(trino_runner_pc::RunConfig::new("My game", root), |screen| {
 //!         my_game::MyGame::new(screen)
 //!     });
@@ -63,7 +63,10 @@
 
 pub mod closing;
 pub mod crash;
+pub mod cursor;
 pub mod frame;
+#[cfg(feature = "golden")]
+pub mod golden;
 pub mod headless;
 pub mod net;
 pub mod package;
@@ -71,6 +74,8 @@ pub mod quality;
 #[cfg(feature = "steam")]
 pub mod steam;
 pub mod store;
+
+mod project_root;
 
 pub use package::PackageInfo;
 pub use quality::QualityHost;
@@ -502,8 +507,8 @@ pub fn decode_sounds(
 }
 
 /// Upload one baked sprite the way `target` shows it: the 3DS preview on
-/// the 3DS profile, the master on the N64's, and on the PC the BCn blocks
-/// where the GPU samples them, else those blocks decoded (logged once).
+/// the 3DS profile, the BCn blocks on the others where the GPU samples
+/// them, else those blocks decoded (logged once).
 /// A sprite with `mipmaps = true` (Bongo-Kart #178) goes up with its chain
 /// on the PC: the baked BC levels, or one made from the pixels; the
 /// console profiles sample its level 0 only.
@@ -513,7 +518,9 @@ pub fn upload_sprite(
     target: trino_asset_pipeline::Platform,
 ) {
     let id = trino_core::SpriteId(sprite.id);
-    if target == trino_asset_pipeline::Platform::Pc
+    // A package made for another profile has no other pixels for the 3DS's.
+    let blocks_only = sprite.rgba.is_empty();
+    if (target == trino_asset_pipeline::Platform::Pc || blocks_only)
         && let Some(c) = &sprite.compressed
     {
         let format = match c.format {
@@ -521,9 +528,9 @@ pub fn upload_sprite(
             trino_asset_pipeline::BcFormat::Bc3 => trino_platform_pc::CompressedFormat::Bc3,
             trino_asset_pipeline::BcFormat::Bc7 => trino_platform_pc::CompressedFormat::Bc7,
         };
-        // The master says what the alpha is (the blocks of a BC7 can't):
+        // The master said what the alpha is (the blocks of a BC7 can't):
         // a mask lets the GPU path cut it instead of the CPU path blending.
-        let alpha = trino_platform_pc::SpriteAlpha::of_rgba(&sprite.rgba);
+        let alpha = sprite.alpha;
         let levels = sprite
             .compressed_levels()
             .unwrap_or_else(|| vec![&c.data[..]]);
@@ -581,7 +588,7 @@ pub fn texture_line(renderer: &PcRenderer) -> String {
 
 /// Whose sprite pixels a renderer draws: the 3DS profile samples each
 /// sprite's 3DS format (the bake's `preview_3ds`), every other profile the
-/// master.
+/// PC's: the sprite's BC blocks where it has them, else the master.
 pub fn sprite_platform(renderer: &PcRenderer) -> trino_asset_pipeline::Platform {
     // By profile: a tier's Caps (the New 3DS's) are not the console's table.
     if renderer.profile() == SimProfile::N3ds {
@@ -983,6 +990,21 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
         .and_then(|v| SimProfile::parse(&v))
         .or(config.default_profile)
         .unwrap_or(SimProfile::N64);
+    if let Some(pkg) = &config.package
+        && pkg.profile().unwrap_or(SimProfile::Native) == SimProfile::Native
+        && matches!(profile, SimProfile::N64 | SimProfile::N3ds)
+    {
+        eprintln!(
+            "[trino] TRINO_SIM={profile:?} on a native package: console previews (.3ds.sprite, \
+             .graded.model, N64 TMEM formats) are omitted from native packages; set \
+             `[pc] profile = \"{}\"` in trino.toml and re-package to include them",
+            if profile == SimProfile::N64 {
+                "n64"
+            } else {
+                "3ds"
+            }
+        );
+    }
     let mut host = Host {
         config,
         profile,
@@ -1008,7 +1030,10 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
 type MakeGame = Box<dyn FnOnce(Vec2) -> Box<dyn Game>>;
 
 struct Ctx {
-    window: Arc<Window>,
+    /// Window paired with its RAII cursor-restore guard so dropping `Ctx`
+    /// (normal exit or panic unwind) always restores [`trino_core::CursorMode::Normal`]
+    /// (issue #221, ADR 0080).
+    window: cursor::GuardedWindow<Window>,
     settings: DisplaySettings,
     monitor: (u32, u32),
     renderer: PcRenderer,
@@ -1292,6 +1317,7 @@ impl Host {
         session.start(game.as_ref());
         window.request_redraw();
         let mut input = PcInput::new();
+        input.window_resized(out.width, out.height);
         if let Ok(t) = std::fs::read_to_string(cfg.input_file()) {
             input.set_all_bindings(trino_platform_pc::input::players_bindings_from_text(&t));
         }
@@ -1302,7 +1328,7 @@ impl Host {
         }
         platform.publish_input(&input);
         let mut ctx = Ctx {
-            window,
+            window: cursor::GuardedWindow::new(window),
             settings,
             monitor,
             renderer,
@@ -1426,6 +1452,7 @@ impl ApplicationHandler for Host {
         }
         // A recording is written (a replay reported) when the window closes.
         if let Some(ctx) = &mut self.ctx {
+            cursor::apply(ctx.window.as_ref(), trino_core::CursorMode::Normal);
             ctx.session.finish();
             if let Some(n) = &ctx.net {
                 println!("{}", n.line());
@@ -1459,6 +1486,19 @@ impl ApplicationHandler for Host {
         }
     }
 
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event
+            && let Some(ctx) = self.ctx.as_mut()
+        {
+            ctx.input.handle_mouse_motion(dx, dy, &ctx.renderer);
+        }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         let Some(ctx) = self.ctx.as_mut() else {
             return;
@@ -1477,6 +1517,16 @@ impl ApplicationHandler for Host {
             }
             // Dragged to another monitor, or the system's scale changed.
             WindowEvent::ScaleFactorChanged { .. } => publish(ctx, self.profile),
+            WindowEvent::Focused(focused) => {
+                ctx.input
+                    .handle_window_event(&WindowEvent::Focused(focused), &ctx.renderer);
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
+            }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
                 #[cfg(feature = "watch")]
@@ -1508,7 +1558,13 @@ impl ApplicationHandler for Host {
                     ctx.input.seats_mut().apply(r);
                 }
                 let mut live = ctx.input.poll_players();
-                ctx.platform.set_focused(ctx.input.take_focused());
+                let focused = ctx.input.take_focused();
+                cursor::on_focus(
+                    &mut ctx.platform,
+                    ctx.window.as_ref(),
+                    &mut ctx.input,
+                    focused,
+                );
                 ctx.platform.set_touch_screen(ctx.input.has_touch());
                 if let Some(s) = &mut ctx.store {
                     s.input(&mut live.players[0], &mut ctx.platform);
@@ -1570,6 +1626,7 @@ impl ApplicationHandler for Host {
                 if let Some(s) = ctx.platform.take_display_request() {
                     apply_display(ctx, self.profile, &self.config.display_file(), s);
                 }
+                cursor::sync(&mut ctx.platform, ctx.window.as_ref(), &mut ctx.input);
                 apply_input(ctx, &self.config.input_file());
                 save_audio_settings(&ctx.audio, &self.config.audio_file(), &mut ctx.audio_saved);
                 save_access_settings(
@@ -1867,5 +1924,15 @@ mod tests {
             picture_for(SimProfile::Native, (1920, 1080), 0),
             (640, 360, 3)
         );
+    }
+
+    /// Issue #221: `Ctx` must hold its window inside `GuardedWindow` so
+    /// removing the cursor-restore guard from `Ctx` fails to compile.
+    #[test]
+    fn ctx_window_is_guarded_against_cursor_trap() {
+        fn assert_guarded(ctx: &Ctx) -> &cursor::GuardedWindow<Window> {
+            &ctx.window
+        }
+        let _check: fn(&Ctx) -> &cursor::GuardedWindow<Window> = assert_guarded;
     }
 }

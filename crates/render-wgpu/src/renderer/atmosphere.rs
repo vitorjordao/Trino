@@ -155,6 +155,75 @@ pub(crate) fn over_wgsl(multisampled: bool, webgl2: bool) -> String {
     super::blend::over_wgsl(&wgsl(multisampled, webgl2), &[entry])
 }
 
+/// Group 0: the params, the depth, the shafts and their sampler.
+fn layout_entries(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+) -> wgpu::BindGroupLayout {
+    let mut entries = vec![
+        wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer {
+                ty: wgpu::BufferBindingType::Uniform,
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 1,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: super::depth_sample_type(webgl2 && !multisampled),
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 2,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        },
+        wgpu::BindGroupLayoutEntry {
+            binding: 4,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+            count: None,
+        },
+    ];
+    // WebGL2 reads the depth through a nearest sampler (`depth_as_float`).
+    let webgl2 = webgl2 && !multisampled;
+    if webgl2 {
+        entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
+    }
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("trino-atmosphere-bgl"),
+        entries: &entries,
+    })
+}
+
+/// The composite over a scene of linear light, for an [`AtmosPass`] of this
+/// kind.
+pub(super) fn over(
+    device: &wgpu::Device,
+    multisampled: bool,
+    webgl2: bool,
+    format: wgpu::TextureFormat,
+) -> super::blend::Over {
+    let bgl = layout_entries(device, multisampled, webgl2);
+    let source = over_wgsl(multisampled, webgl2);
+    let shader = super::blend::module(device, "trino-atmosphere (linear scene)", source);
+    super::blend::Over::new(device, &shader, "fs_over_composite", &bgl, format)
+}
+
 pub(super) struct AtmosPass {
     bgl: wgpu::BindGroupLayout,
     /// WebGL2's nearest sampler for the depth (`super::depth_as_float`).
@@ -172,7 +241,17 @@ pub(super) struct AtmosPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
-    over: Option<super::blend::Over>,
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
+    pub over: Option<super::blend::Over>,
+}
+
+impl AtmosPass {
+    /// Its shaft targets' video memory.
+    pub(super) fn bytes(&self) -> u64 {
+        let of = super::memory::view_bytes;
+        self.targets.as_ref().map_or(0, |t| of(&t.a) + of(&t.b))
+    }
 }
 
 /// What [`AtmosPass::encode`] did.
@@ -182,6 +261,11 @@ pub(super) struct AtmosWork {
 }
 
 impl AtmosPass {
+    /// Let go of the shafts' targets, which the next frame makes again.
+    pub(super) fn release(&mut self) {
+        self.targets = None;
+    }
+
     /// `color_format`: the scene color it blends over; `multisampled`: the
     /// depth it reads is the MSAA depth target (each pixel's first
     /// sample); `hdr`: the adapter renders half floats (the shafts' format).
@@ -194,53 +278,8 @@ impl AtmosPass {
     ) -> AtmosPass {
         let kind = (multisampled, webgl2);
         let shader = super::blend::module(device, "trino-atmosphere", wgsl(multisampled, webgl2));
-        let mut entries = vec![
-            wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 1,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: super::depth_sample_type(webgl2 && !multisampled),
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 2,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Texture {
-                    sample_type: wgpu::TextureSampleType::Float { filterable: true },
-                    view_dimension: wgpu::TextureViewDimension::D2,
-                    multisampled: false,
-                },
-                count: None,
-            },
-            wgpu::BindGroupLayoutEntry {
-                binding: 4,
-                visibility: wgpu::ShaderStages::FRAGMENT,
-                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
-                count: None,
-            },
-        ];
-        // WebGL2 reads the depth through a nearest sampler (`depth_as_float`).
+        let bgl = layout_entries(device, multisampled, webgl2);
         let webgl2 = webgl2 && !multisampled;
-        if webgl2 {
-            entries.push(super::nearest_sampler_entry(super::NEAREST_DEPTH_BINDING.1));
-        }
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("trino-atmosphere-bgl"),
-            entries: &entries,
-        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("trino-atmosphere-layout"),
             bind_group_layouts: &[Some(&bgl)],
@@ -336,6 +375,7 @@ impl AtmosPass {
             targets: None,
             kind,
             over: None,
+            format: color_format,
         }
     }
 
@@ -482,12 +522,11 @@ impl AtmosPass {
         };
         zone(encoder, "atmosphere");
         if let Some(from) = under {
-            let over = self.over.get_or_insert_with(|| {
-                let source = over_wgsl(self.kind.0, self.kind.1);
-                let label = "trino-atmosphere (linear scene)";
-                let shader = super::blend::module(device, label, source);
-                super::blend::Over::new(device, &shader, "fs_over_composite", &self.bgl)
-            });
+            let (ms, webgl2) = self.kind;
+            let format = self.format;
+            let over = self
+                .over
+                .get_or_insert_with(|| over(device, ms, webgl2, format));
             over.encode(device, encoder, &composite_bg, (from, color), params.size);
         } else {
             run(

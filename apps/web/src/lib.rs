@@ -98,10 +98,27 @@ mod web {
         let save = if save.is_empty() { "castle64" } else { save };
         let mut host = WebHost::new(WebConfig::new(save, &query)).await?;
         host.platform.set_heap(Some(&HEAP));
-        host.load_pack(which.pack()).await?;
+        // `?pack=bytes`: as a page that fetches its pack itself, for the
+        // memory check (tools/web-test/memory.mjs).
+        if query.get("pack").as_deref() == Some("bytes") {
+            let bytes = trino_platform_web::fetch(which.pack()).await?;
+            host.set_groups_beside(which.pack());
+            host.load_pack_bytes(&bytes)?;
+        } else {
+            host.load_pack(which.pack()).await?;
+        }
         if selftest {
             crate::selftest::start(host);
             return Ok(());
+        }
+        // `?groups=a,b`: asset groups loaded beside the game, for the check of a
+        // lost context (tools/web-test/memory.mjs).
+        let mut groups: Vec<_> = query.get("groups").map_or(Vec::new(), |names| {
+            let ids = names.split(',').map(trino_core::GroupId::from_name);
+            ids.collect()
+        });
+        for g in &groups {
+            trino_core::Platform::load_group(&mut host.platform, *g);
         }
         // The progress in `localStorage` (issue #121), but never in a smoke
         // run (`?frames`), a replay or a recording.
@@ -135,6 +152,15 @@ mod web {
             let game = &mut *game.borrow_mut();
             if let Some(screen) = host.sync_size() {
                 game.resize(screen);
+            }
+            let state = |g: &_| trino_core::Platform::group_state(&host.platform, *g);
+            if !groups.is_empty()
+                && groups
+                    .iter()
+                    .all(|g| state(g) == trino_core::LoadState::Ready)
+            {
+                trino_platform_web::js::trino_info("groups", "ready");
+                groups.clear();
             }
             let live = host.poll_players();
             if let Some(n) = &mut net {
@@ -189,6 +215,7 @@ mod web {
             if smoke.is_some_and(|n| frames >= n) {
                 session.finish();
                 trino_platform_web::js::log(&host.frame_line(label));
+                trino_platform_web::js::log(&host.vram_line());
                 trino_platform_web::js::trino_finish(true, None);
                 return Flow::Stop;
             }

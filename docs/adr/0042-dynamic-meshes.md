@@ -5,7 +5,7 @@ Status: accepted (November 2026). Implemented in `trino-core` (`dynamic_mesh`: `
 `smooth_normals`, `MAX_DYNAMIC_VERTICES`, `MAX_DYNAMIC_INDICES`; `Renderer::draw_mesh` with a
 default that draws nothing; `Caps::max_dynamic_vertices`; `FrameStats::{dynamic_meshes,
 dynamic_rejected}`), `trino-render-wgpu` (`PcRenderer::draw_mesh`, its slots,
-`GpuTnl::write_dynamic`, `PcRenderer::mesh_buffers_created`, `MAX_DYNAMIC_DRAWS`) and
+`GpuTnl::write_dynamic`, `PcRenderer::mesh_buffers_created`, the frame's limit) and
 castle64's self-test (`dynamic mesh`).
 
 ## Context
@@ -58,7 +58,7 @@ draw report and the stereo recording. Nothing in the T&L knows dynamic meshes ex
   (`ModelId::from_path("trino/dynamic-mesh/k")`) whose GPU stream is rewritten in its buffer
   (`GpuTnl::write_dynamic`: reused while it fits, else replaced by one of the next power of
   two), or whose blob is rewritten in place (the `Vec` keeps its capacity; §5 says which). Each draw of a frame has its own slot, so a frame may draw any number of
-  different dynamic meshes (up to `MAX_DYNAMIC_DRAWS`, 256), and nothing allocates once a
+  different dynamic meshes (up to 256, or what `set_dynamic_mesh_limit` was asked: ADR 0082), and nothing allocates once a
   slot has held a mesh that big (`mesh_buffers_created` stays put).
 - **The GPU copy never lags.** Every draw the GPU path takes rewrites the slot's stream
   from the call's own vertices, whatever path the slot's last draw took.

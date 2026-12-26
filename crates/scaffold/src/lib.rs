@@ -300,12 +300,19 @@ pub fn scaffold(
         EngineSource::Git { .. } => "../Trino/Cargo.toml".to_string(),
     };
     let game_new = template.constructor(names);
+    // Only the blank template ships a PC golden and the test that draws it
+    // (`templates/blank/`).
+    let pc_goldens = match template {
+        Template::Blank => "pc_goldens = [\"pause\"]",
+        Template::Demo(_) => "# pc_goldens = [\"pause\"]",
+    };
     let render = |text: &str| {
         // `{{game_new}}` first: it expands to text with name placeholders
         // already filled.
         names
             .render(&text.replace("{{game_new}}", &game_new))
             .replace("{{trino_deps}}", &deps)
+            .replace("{{pc_goldens}}", pc_goldens)
             .replace("{{engine_manifest}}", &engine_manifest)
     };
     let templates = engine_root.join("templates");
@@ -419,6 +426,14 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
             copy_tree(&from, &dest.join(dir), &mut |_, b| b)?;
         }
     }
+    // The engine's tuning tables (issue #184) belong to an example that
+    // isn't copied: their generated Rust has no place in the project.
+    let manifest = dest.join("assets/manifest.toml");
+    write(&manifest, &without_tuning(&read(&manifest)?))?;
+    let tables = dest.join("assets/shared/tuning");
+    if tables.is_dir() {
+        std::fs::remove_dir_all(&tables).map_err(|e| format!("{}: {e}", tables.display()))?;
+    }
     // The engine's string tables are its self-test's (issue #59): the
     // project keeps the starter's, which its `ui/` screens read.
     let i18n = dest.join("assets/i18n");
@@ -454,6 +469,20 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         }
     }
     Ok(())
+}
+
+/// A manifest's text without its `[tuning.*]` entries.
+fn without_tuning(manifest: &str) -> String {
+    let mut inside = false;
+    manifest
+        .split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with('[') {
+                inside = line.starts_with("[tuning.");
+            }
+            !inside
+        })
+        .collect()
 }
 
 /// The engine font's manifest entry, for a demo manifest that lacks it.
@@ -782,6 +811,9 @@ mod tests {
             manifest.contains("[models.c64_boar]"),
             "the engine's manifest"
         );
+        // Without the tuning table of an example that isn't copied.
+        assert!(!manifest.contains("tuning"), "{manifest}");
+        assert!(!c64.join("assets/shared/tuning").exists());
         // The starter's string table, not the engine's self-test ones.
         let en = std::fs::read_to_string(c64.join("assets/i18n/en-US.ron")).unwrap();
         assert!(en.contains("\"title.play\""), "{en}");
@@ -829,7 +861,22 @@ mod tests {
         let toml = std::fs::read_to_string(fb.join("trino.toml")).unwrap();
         assert!(toml.contains("n64_goldens = [\"match\"]"), "{toml}");
         assert!(toml.contains("name = \"my-game\""), "{toml}");
+        assert!(toml.contains("# pc_goldens = ["), "{toml}");
+        // Only the blank template has a PC golden: the test, the PNG byte
+        // for byte, its name in trino.toml.
+        let png = "tests/golden/pc/pause.png";
+        for t in ["castle64", "showcase", "football"] {
+            assert!(!tmp.path().join(t).join("pc/tests/golden.rs").exists());
+        }
         let blank = tmp.path().join("blank");
+        assert_eq!(
+            std::fs::read(blank.join(png)).unwrap(),
+            std::fs::read(root.join("templates/blank").join(png)).unwrap()
+        );
+        let test = std::fs::read_to_string(blank.join("pc/tests/golden.rs")).unwrap();
+        assert!(test.contains("my_game::MyGameGame::new"), "{test}");
+        let toml = std::fs::read_to_string(blank.join("trino.toml")).unwrap();
+        assert!(toml.contains("\npc_goldens = [\"pause\"]"), "{toml}");
         assert!(
             !blank.join("scenes").exists(),
             "blank copies no demo content"

@@ -42,6 +42,7 @@ use serde::{Deserialize, Serialize};
 use crate::bake::BakedEntry;
 use crate::manifest::{Manifest, Platform};
 
+mod config;
 /// `build.rs`'s; `program` reads a lock file with it too.
 #[allow(dead_code)] // `build.rs` uses the rest of it.
 mod lock;

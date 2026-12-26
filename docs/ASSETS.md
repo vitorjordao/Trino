@@ -61,10 +61,8 @@ folder ends byte for byte a clean bake's. To bake everything: `cargo xtask asset
 `TRINO_BAKE=full` for a run of the game or of `cargo xtask assets`, or the editor's Assets ›
 Reimport All (the editor doesn't read the variable). A rebuilt program also bakes everything once
 when the project's cargo target folder is not the one beside its `Cargo.lock`, or a library of the
-bake is a folder (`[patch]`, or `paths` in a cargo configuration). **`paths` is not always seen**
-(#250): not for a library below a published one (`ttf-parser`, through `ab_glyph`), nor for any
-library when the engine is a git dependency. There, bake everything after each edit of the library,
-or use `[patch]`.
+bake is a folder (`[patch]`, or `paths` in a cargo configuration). `paths` given on the command
+line (`--config`) is not always seen: put it in `.cargo/config.toml`, or use `[patch]`.
 
 ## Texture formats
 
@@ -121,7 +119,9 @@ min_psnr = 38                    # ...checked: below 38 dB the bake fails
 | `RGBA8` | 32 | everything | sides not multiples of 4, gradients that need it |
 
 - The PC bake writes the blocks (`<id>.bc`, `compressed` in the index); the master
-  stays beside it. The runner and the editor upload the blocks where the GPU samples
+  stays beside it, for the tools and the 3DS look. A package (`package pc`) has the one its
+  profile draws: the blocks alone, or for `profile = "3ds"` the master and
+  its 3DS preview ([ADR 0093](adr/0093-package-sizes.md)). The runner and the editor upload the blocks where the GPU samples
   BC (`TEXTURE_COMPRESSION_BC`, every desktop GPU) and the decoded blocks otherwise,
   so the picture is the same. `TRINO_BC=0` forces the fallback.
 - BC4/BC5 (one and two channels) are not offered: wgpu has no texture swizzle to
@@ -138,8 +138,9 @@ min_psnr = 38                    # ...checked: below 38 dB the bake fails
 | `KTX2-UASTC` | 1 byte a texel | BC7 / ASTC 4×4: 1 byte a texel | what ETC1S blurs (gradients, faces, UI) |
 | `RGBA8` | 4 bytes a texel | 4 bytes a texel | sides not multiples of 4, pixel art that must stay exact |
 
-- The bake writes `<id>.ktx2` beside the master (`ktx2` in the index), and `cargo xtask
-  build web` packs the KTX2 instead of the master. The page transcodes each texture
+- The bake writes `<id>.ktx2` beside the master (`ktx2` in the index); the pack and the
+  groups' bundles hold the KTX2 in the master's place, so each texture once
+  ([ADR 0093](adr/0093-package-sizes.md)). The page transcodes each texture
   once, with Binomial's transcoder, to BC on desktops, ETC2 or ASTC on phones, RGBA8
   where the GPU has none (`TRINO_ASSETS: … target=BC` in the console says which).
 - `auto` (the default) keeps the smallest download that reaches the threshold: ETC1S,
@@ -240,8 +241,11 @@ mipmaps = true               # +33 % of its memory on the PC and the Web
 
 ## Audio: a codec per platform, streaming, buses (ADR 0021)
 
-One WAV master (16-bit or float, mono or stereo: stereo is averaged to mono) bakes to
-what each platform plays best:
+One WAV master (16-bit or float, mono or stereo) bakes to what each platform plays best.
+A stereo `[music.*]` master stays stereo on the PC and the Web
+([ADR 0074](adr/0074-stereo-music.md)), about twice a mono track's bytes, unless its entry says
+`mono = true`; on the consoles, and for every `[sounds.*]`, it is
+averaged to mono:
 
 | Platform | `auto` | Other codecs | Decoded by | Streams from |
 |---|---|---|---|---|
@@ -258,6 +262,7 @@ stream = true                  # music streams by default; sounds load whole
 codec = { n64 = "vadpcm", 3ds = "dspadpcm", pc = "vorbis" }  # or "auto" (the default)
 quality = 6                    # Vorbis quality 0..10 (default 6)
 sample_rate = { n64 = 22050 }  # resample per platform (default: the master's; N64 at most 44100)
+mono = false                   # true: a stereo track baked as mono on the PC and the Web too
 bus = "music"                  # music (default for [music.*]), sfx (sounds), voice, ambience, ui
 ```
 
@@ -287,8 +292,10 @@ frame and an Opus track ~4.6 ms (`audio inspect` quotes it), so keep Opus for lo
 where ROM space matters.
 
 **Streaming** keeps memory flat however long the track: the PC holds the encoded file and
-~320 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
-Web the Ogg bytes and about 1 s of decoded chunks, the 3DS three 8 KB wave buffers, the N64
+~370 KB while it plays (a 10-minute track: 739 KB encoded instead of 115 MB of floats), the
+Web the Ogg bytes and about 1 s of decoded chunks (a stereo track holds
+a file about twice the size, ~510 KB while it plays on the PC, and two channels of chunks on the
+Web), the 3DS three 8 KB wave buffers, the N64
 ~1 KB per open `wav64` and the mixer's sample buffer per playing channel (48 KB for a
 44.1 kHz track).
 
@@ -321,6 +328,13 @@ music play on; `resume_bus` goes on from the same sample). Both are the PC's and
 holds a bus too, the N64 does neither, and `audio_features()` says which: a game checks
 `filters(&kind)` and `bus_pause` and does without (ADR 0061). `set_music_pan` places the music in the
 stereo field on every target.
+
+On the PC and the Web a stereo track has two more calls
+([ADR 0074 §8](adr/0074-stereo-music.md)). `play_music_voice(music, &params, looped)` plays a
+`[music.*]` asset as a voice: a stereo stinger at your volume that ducks nothing, for a game that
+ducks its own music (`play_stinger` always takes the music to 0.3). `set_music_width(0..=1)` narrows
+the music: 1 is the file, 0 its average on both sides, on every layer and through a crossfade. The
+consoles do neither: ask `audio_features().music_voice` and fall back to `play_stinger`.
 
 The player's own volumes come from the game (`Audio::set_bus_volume`/`set_bus_muted`, e.g.
 an options menu): the PC keeps them per game in `target/save/<save_name>.audio`; console games
@@ -589,6 +603,13 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **What props hold** (`assets/props.schema.ron`, optional,
+  [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
+  fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
+  field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
+  `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  another type and a number out of range; the editor has a field and a gizmo for each. The file is
+  not baked, and a default is never filled in.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
@@ -609,6 +630,14 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   surface. Other scenes keep their version and bytes. A decal, a clamped or a scrolling texture on
   some draw ([ADR 0066](adr/0066-texture-scroll-decals-and-wrap.md)) makes it **v14** for the same
   reason.
+- **Lights** (scene v10, prefab v8, TSCN v16, [ADR 0088](adr/0088-scene-lights.md)): `light:
+  Some((kind: Spot(inner: 20.0, outer: 30.0), color: (255, 230, 190), intensity: 1.5, radius: 8.0,
+  shadow: Some((strength: 0.8))))` on an entity. Every field has a default (`Some(())` is a white point
+  light that reaches 6 m); the angles are half-angles in degrees and a spot shines along the entity's
+  +Z. A scene with a light bakes **TSCN v16**: 8 bytes at the end of v12's environment (the lights
+  section's offset and length in the data table), and the section, `u32 count` then 40 bytes a light,
+  ascending by node (`trino_core::scene_light::SCENE_LIGHT_BYTES` lists them). Exported code has the
+  same table as `LIGHTS`. Worked example: `scenes/lanterns.scene.ron`.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.
@@ -651,6 +680,11 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
     default: off). `surroundings` is `Ambient` (the ambient's colors, the default) or
     `Gradient(sky: (120, 170, 255), horizon: (230, 235, 240), ground: (70, 60, 50),
     intensity: 1.0)`.
+  - **To match a picture made elsewhere** ([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)),
+    both 0 (off) by default: `grazing: 1.0` mirrors more on faces seen edge-on (it needs
+    `reflection`), and `metal_shine: 1.0` gives metals the highlights of the glTF model (GGX,
+    in the metal's color and strength) under the sun and the lamps, a matte metal's wide one
+    too.
   - **Code and bakes:** `scene export` writes `LINEAR_LIGHT` for
     `Renderer::set_linear_light`; TSCN carries none, like `ao` and `post`.
 - **Linear blending** ([ADR 0068](adr/0068-linear-blending.md)), the PC's and the Web's:
@@ -700,6 +734,49 @@ how far one moves colors.
   pixels); the PC bake keeps the model as authored and adds a graded twin that the
   PC's console profiles draw. Unlit colors match the PC's run-time grading exactly;
   lit ones differ by the order (graded before the light).
+
+## Tuning tables
+
+`[tuning.<name>]` (issue #184, [ADR 0087](adr/0087-tuning-tables.md)) is a game's balance as text: a
+RON file that declares its types and the tables that use them, written as Rust constants. This is the
+platformer's:
+
+```ron
+(
+    version: 1,
+    types: (
+        Walker: (speed: F32, jump: F32),
+        Pickup: (reach: F32),
+    ),
+    tables: (
+        hero: Walker(speed: 100, jump: 250),
+        coin: Pickup(reach: 5),
+        flag: Pickup(reach: 7),
+    ),
+)
+```
+
+```toml
+[tuning.platformer]
+file = "tuning/platformer.tuning.ron"           # under assets/shared/
+rust = "examples/platformer/src/tuning_gen.rs"  # from the project's root, committed
+live = true                                     # the PC follows the file while the game runs
+```
+
+- **Fields** are `Bool`, `I32`, `F32`, `Text`, `Vec2`, `Vec3`, `Color` (three or four bytes), a type of
+  the file, or `List(<field>, <count>)`, an array. Every field is there in every table.
+- **In the game:** `pub mod tuning { include!("tuning_gen.rs"); }`, then `Platformer::BAKED.hero.speed`
+  (a constant), or a `Live<Platformer>` in the state for the PC to change. The
+  [cookbook](COOKBOOK.md#tune-the-balance-of-a-running-game) has the code.
+- **Commands:** `cargo xtask tuning check` names each unknown field, missing field and wrong type as
+  `file:line:column`; `tuning export` writes the Rust (`build`, `run` and `watch` do it first); `tuning
+  diff <rev> [<rev>]` prints what changed as a Markdown table for a pull request.
+- **A stale file doesn't compile:** after an edit, a plain `cargo build` stops with the RON file and
+  the line until the export runs. Comments and spacing may change freely.
+- **Targets:** the N64, the 3DS and the Web have the constants and no blob. The PC bakes a `TTUN` blob
+  for a `live` table; one written for other fields is refused with a `TRINO_TUNING:` line, and the
+  game keeps its values.
+- **No per-platform override:** a file of the table's name under `assets/<platform>/` is an error.
 
 ## UI screens
 

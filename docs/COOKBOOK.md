@@ -20,8 +20,10 @@ exists? [FEATURES.md](FEATURES.md).
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
 [checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
 [a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient) ·
+[balance tables](#tune-the-balance-of-a-running-game) ·
 [a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope) ·
-[the Web build's page](#give-the-web-build-its-own-page)
+[the Web build's page](#give-the-web-build-its-own-page) ·
+[golden frames](#compare-a-frame-with-a-committed-picture)
 
 ---
 
@@ -44,13 +46,18 @@ exists? [FEATURES.md](FEATURES.md).
 | a sprite that faces the camera in the world (coins, smoke) | `draw_billboard`, `ParticleSystem` | z-tested and fogged; on the N64 a billboard is far cheaper than a 3D mesh |
 | a far object at almost no cost | a LOD chain ending in an impostor (`model.lod`) | one billboard per view, baked by the engine |
 | geometry the game writes every frame | `draw_mesh` (`DynamicMesh`) | PC and Web only for now (`Caps::max_dynamic_vertices` is 0 on the consoles) |
+| a character posed by your own code (no clip, a solver, squash and stretch) | `push_joint_pose` with one matrix per joint, its answer in `ModelParams::anim` | the GPU moves the vertices, and shadow, lights, submeshes and instances follow; PC and Web (`None` on the consoles) |
 | a sword swipe, a comet tail, a rope, a laser (`LineRenderer`, `TrailRenderer`) | `RibbonWriter` + `Trail` / `Rope`, then `draw_mesh` | a width curve and a gradient along the strand, camera-facing or flat, round corners and ends, no allocation per frame; PC and Web only, like every dynamic mesh |
+| a picture the game paints or loads while it runs (`Texture2D.SetPixels`) | `write_texture` with a version, every frame | PC and Web only (`Caps::max_runtime_textures`); the same version uploads nothing |
 | a mirror or a stadium screen | `begin_target` / `end_target` | PC and Web only for now (`Caps::max_targets`) |
 | bloom, a tonemap, a grading LUT | `set_post` (+ `grading` on assets for the consoles) | the Full tier on the PC and the Web, baked into colors on the consoles |
 | lamps, torches | `LocalLight` + `set_local_lights` each frame | per pixel on the PC, per vertex on the consoles (2 on the N64) |
+| the lamps of a level, more than a target draws | the `light` component on scene entities + a `LightPicker` each frame (`pick`, `apply`) | the 8, 4 or 2 that matter from the camera, without flicker; they follow their entities (ADR 0088) |
 | the look of a linear, HDR scene (a bright sun, a three-color ambient, a shadow that takes only the sun) | `set_linear_light` (a scene's `linear_light`) + `set_post` with a tonemap | per pixel on the PC and the Web; the consoles keep `Light`, so set both |
 | faint panels, glows and glass that look as in a linear renderer | `set_linear_blend(Some(&LinearBlend::ALL))` (a scene's `linear_blend`), or one class of it | PC and Web; without post, group draws of one space (each change splits the pass); with post, draw the HUD after the 3D (one drawn before the last 3D in view changes when that model leaves it) or use all three; the consoles need their own alpha |
 | metals that show the sky, and a sheen on faces seen edge-on | `LinearLight::reflection` (a scene's `linear_light` with `reflection: 1.0`) + `gloss` and `metal` in the material | the PC and the Web, under the linear light only |
+| a stronger rim, and metals with the highlights of the glTF model | `linear_light` with `grazing: 1.0` (under a `reflection`) and `metal_shine: 1.0` | the PC and the Web, under the linear light only |
+| a torch or a lamp whose light a wall stops | `Renderer::set_light_shadows(&[LightShadow::of(&torch)])` beside `set_local_lights`, `ModelParams::shadow: ShadowCast::Mesh` on what casts; at the load, `precompile(&PrecompileRequest::EVERYTHING.with_linear(LinearPasses::of(&light).with_lamp_shadows()))` (and `.with_linear_blend(blend)` for a game that calls `set_linear_blend`) | the PC and the Web, under the linear light only, two lamps at once |
 | a shadow under a character | `ModelParams::shadow = ShadowCast::Auto { .. }` + `set_shadow_receivers` | a map, a planar shadow or a blob, by tier; blobs need a receiver |
 
 ### Game state and content
@@ -68,6 +75,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
 | a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
+| the balance: speeds, prices, odds, waves | a `[tuning.*]` table, read as constants or through `Live<T>` | typed RON, checked by line, `tuning diff` for the review; the PC changes it while the game runs |
 | a color that changes over a life | a `Gradient` (color keys, alpha keys) | blended or stepped, `Color` bytes out; drives `ParticleSystem::draw_with` through a `ParticleLook` |
 | a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
@@ -393,6 +401,8 @@ pub fn from_baked(baked: &BakedScene, screen: Vec2) -> Self {
         screen,
     );
     game.set_shadows(baked.shadows(), baked.receivers());
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    game.set_lights(baked.lights());
     game
 }
 ```
@@ -1064,6 +1074,32 @@ leaves that side to the emitter's linear `size` and `color` ranges, so an effect
 before curves existed draws as it did. Rotations come with the same promise: see
 [Quaternion and scalar helpers](unity/MIGRATING.md) for the Unity names.
 
+### Tune the balance of a running game
+
+Speeds, prices and odds go in a `[tuning.*]` table
+([ASSETS.md](ASSETS.md#tuning-tables)): a RON file that `cargo xtask tuning export` writes as
+constants. The platformer includes them and keeps a `Live` copy in its state:
+
+<!-- snippet: examples/platformer/src/lib.rs#cookbook-tuning-include -->
+```rust
+/// The balance (`assets/shared/tuning/platformer.tuning.ron`): constants, and
+/// on the PC a table that follows the file while the game runs (ADR 0087).
+pub mod tuning {
+    include!("tuning_gen.rs");
+}
+```
+
+<!-- snippet: examples/platformer/src/lib.rs#cookbook-tuning-refresh -->
+```rust
+self.tuning.refresh(platform);
+self.update(input, audio, dt);
+```
+
+`self.tuning.hero.speed` is then the file's value. With `live = true` in the manifest, run the
+game on the PC as you always do in development and save the RON file: the next frame uses it, and no
+compiler runs. On the N64, the 3DS and the Web `Live` is empty and the same expression is the
+constant. For a value nobody tunes live, read `tuning::Platformer::BAKED.hero.speed`.
+
 ### Draw a trail, a line or a rope
 
 A sword swipe, a comet's tail, a grappling rope and a laser are all a list of points in
@@ -1175,7 +1211,7 @@ scripts: a script reads `document.title`.
 
 ```js
 window.addEventListener("trino-loading", ({ detail }) => {
-  // detail = { phase, loaded, total, error }
+  // detail = { phase, loaded, total, error, cause }
 });
 ```
 
@@ -1186,9 +1222,37 @@ window.addEventListener("trino-loading", ({ detail }) => {
 | `ready` | the game drew its first frame: hide the loading screen |
 | `failed` | `error` says why; also a crash later on |
 
+`cause` names a failure the player can do something about, for the page to say in their
+language (the starter page does): `"memory"`, the GPU has no room for the smallest
+picture; `"context-lost"`, the browser took the GPU away and did not give it back. Else
+it is `null`, and `error` is for a report, not for the player.
+
 Those are the pack's bytes. `trino.wasm` comes before it and is often the bigger one:
 the starter page counts it itself, and uses the two size markers so its bar has a real
 total on any server.
+
+**A page on a phone with little memory** ([ADR 0091](adr/0091-web-memory.md)). The engine draws
+smaller when the GPU has no room and starts over after a lost context, by itself. What is
+left to choose:
+
+- A door that opens on many models never seen before makes one long frame: their vertices go
+  up with their first draw. Call `trino_core::preload_model(r, model)` for them behind the
+  loading screen (it does nothing on the other targets), or set
+  `WebConfig::mesh_upload_budget = Some(bytes)`: a model past it is not drawn until a later
+  frame has room.
+- `WebConfig::release_meshes = true` (`?release_meshes=1`) drops the page's copy of a model the
+  GPU holds. A shadow or an `inspect_model` that starts later goes without for a moment, while
+  the file is read again.
+- After a refusal the picture stays small. A host of its own that leaves a big level calls
+  `WebHost::retry_full_size()`.
+- `WebConfig::keep_bundles = true` keeps each group's file in memory, for a page that must load a
+  level again without a network.
+- `WebConfig::idle_targets = Some(600)` lets a render target go after that many frames unused. Only
+  for a game that draws each target in the frames that show it.
+- After a lost context a render target is empty until it is drawn again. A page with a picture drawn
+  once (a portrait, a map) draws it again now and then, or each time its screen opens.
+- `__trino.info.vram` (the `TRINO_VRAM` line) says what is held, by kind, and the peak;
+  `mesh_burst` is the longest frame of first draws.
 
 **What a phone needs**, all in the starter page:
 
@@ -1223,3 +1287,57 @@ nothing of the developer page is left. How your page shows that is yours. Where 
 the starter's elements, they are checked too: `#loading` shows during the download and is
 gone after, `#failed` shows a failure (another text once the game was running), `#rotate`
 keeps the focus from the game.
+
+### Compare a frame with a committed picture
+
+A game's own test runs it with no window, draws a frame and compares it with a PNG in the
+project. A new project has one: `pc/tests/golden.rs` holds its pause menu to
+`tests/golden/pc/pause.png`. For an older project, two pieces:
+
+```toml
+# pc/Cargo.toml: only the tests carry it, never the game's build
+[dev-dependencies]
+trino-runner-pc = { workspace = true, features = ["golden"] }
+```
+
+```toml
+# trino.toml: `cargo trino test pc` fails when no test compares one of these
+[test]
+pc_goldens = ["pause"]
+```
+
+`trino_runner_pc::golden::headless_or_skip(config, make)` starts the run (`None` on a machine
+without a GPU, a failure with `TRINO_REQUIRE_GPU=1`). Then play to the frame and compare:
+
+<!-- snippet: templates/blank/pc/tests/golden.rs#game-golden -->
+```rust
+// A on the title's Play, Start in the game: each held for a frame.
+for button in [None, Some(Button::A), None, Some(Button::Start), None] {
+    let mut pad = InputState::IDLE;
+    if let Some(button) = button {
+        pad.set(button, true);
+    }
+    run.step(&PlayersInput::single(pad));
+}
+Goldens::new(&root, "pc")
+    .check("pause", &run.frame())
+    .unwrap();
+```
+
+```
+cargo test -p my-game-pc                  # compare
+TRINO_BLESS=1 cargo test -p my-game-pc    # write the PNGs again; or cargo trino test pc --bless
+```
+
+- **A failure** names the distance, its limit and the worst pixel, and leaves two files in
+  `tests/golden/pc/actual/`: `pause.png`, the new picture, and `pause.diff.png`, where red is
+  another color and yellow a small step. Look at them before writing the golden again.
+- **The tolerance** is `Tolerance::DRIVERS` unless `.tolerance(..)` says otherwise: a mean
+  difference of 1 (of 255) and 0.1 % of the pixels more than 32 apart, because two GPUs round
+  differently. A change smaller than that passes: 77 pixels at 320x240. Tighten `far` where
+  the thing under test is small.
+- **What makes the frame the same every time** is the headless run: its own clock, no save, no
+  settings of the player. A picture with the game's version or a random number in it is not one
+  to keep.
+- `run.second_screen()` gives the 3DS's touch screen, and any `(width, height, rgba)` can be
+  compared as a frame is.

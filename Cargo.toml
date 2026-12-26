@@ -27,6 +27,7 @@ trino-runner-pc = { path = "crates/runner-pc" }
 trino-scaffold = { path = "crates/scaffold" }
 trino-install = { path = "crates/install" }
 trino-trace = { path = "crates/trace" }
+trino-golden = { path = "crates/golden" }
 trino-unity = { path = "crates/unity" }
 trino-net = { path = "crates/net" }
 hello-sprite = { path = "examples/hello-sprite" }
@@ -38,7 +39,8 @@ winit = "0.30"
 # wgpu 29 = what egui-wgpu 0.35 (the editor UI, Fase 3) resolves to. Keep in
 # lockstep with the egui upgrade cadence, never bump one without the other.
 wgpu = "29"
-cpal = "0.18"
+# 0.18.1 says `DeviceChanged` on Windows without moving the stream (ADR 0075).
+cpal = "0.18.2"
 pollster = "0.4"
 # The Web target (#47): wasm32-unknown-unknown bindings, browser APIs and a
 # clock that works in a browser. wasm-bindgen is pinned exactly: the

@@ -418,7 +418,7 @@ fn corpus(args: &[&str], json: bool) -> ExitCode {
             continue;
         };
         let kind = match bytes.get(..4) {
-            Some(b"TSPR" | b"TSPM" | b"TSPD") => 0u8,
+            Some(b"TSPR" | b"TSPM" | b"TSPD" | b"TBCS") => 0u8,
             Some(b"TSN2") => 1,
             Some(b"TMIX") => 3,
             Some(b"TMDL") => 4,
@@ -445,11 +445,17 @@ fn corpus(args: &[&str], json: bool) -> ExitCode {
             }
         }
     }
+    // `pc_asset`'s writer seeds are of what only a package's bake makes: the
+    // commit keeps them all.
+    let mut kept: BTreeMap<&'static str, Vec<Vec<u8>>> = BTreeMap::new();
     for (t, name, bytes) in trino_fuzz::seedgen::generated()
         .into_iter()
         .chain(trino_fuzz::seedgen::generated_host())
     {
         let _ = name;
+        if t == "pc_asset" {
+            kept.entry(t).or_default().push(bytes.clone());
+        }
         by_target.entry(t).or_default().push(bytes);
     }
     let mut rows = Vec::new();
@@ -472,7 +478,8 @@ fn corpus(args: &[&str], json: bool) -> ExitCode {
             let _ = std::fs::create_dir_all(&seeds);
             let mut small: Vec<&Vec<u8>> = v.iter().filter(|b| b.len() <= 24 * 1024).collect();
             small.sort_by_key(|b| (b.len(), trino_core::save::checksum(b)));
-            let pick: Vec<&Vec<u8>> = spread(&small, 4);
+            let mut pick: Vec<&Vec<u8>> = spread(&small, 4);
+            pick.extend(kept.get(t.name).into_iter().flatten());
             for b in pick {
                 let _ = std::fs::write(
                     seeds.join(format!("{:08x}", trino_core::save::checksum(b))),

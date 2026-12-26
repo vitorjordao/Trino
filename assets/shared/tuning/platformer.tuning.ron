@@ -1,0 +1,18 @@
+// The 2D platformer's balance. The game compiles it as constants
+// (`cargo xtask tuning export`) and, on the PC, follows this file while it
+// runs. Distances are pixels, times seconds.
+(
+    version: 1,
+    types: (
+        Walker: (speed: F32, jump: F32),
+        World: (gravity: F32, max_fall: F32),
+        // Half the side of the box the hero has to touch.
+        Pickup: (reach: F32),
+    ),
+    tables: (
+        hero: Walker(speed: 100, jump: 250),
+        world: World(gravity: 600, max_fall: 300),
+        coin: Pickup(reach: 5),
+        flag: Pickup(reach: 7),
+    ),
+)

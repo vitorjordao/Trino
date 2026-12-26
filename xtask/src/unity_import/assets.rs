@@ -405,7 +405,7 @@ impl<'a> Assets<'a> {
                     Some("multiply") => report.warn(
                         "blend_mode",
                         &scope,
-                        "multiply blending has no equivalent: drawn with alpha blending",
+                        "material files have no multiply blend: drawn with alpha blending (in code, `Blend::Multiply`)",
                     ),
                     _ => {}
                 }
@@ -413,7 +413,7 @@ impl<'a> Assets<'a> {
                 report.warn(
                     "alpha_clip",
                     &scope,
-                    "alpha clip (cut-out) has no equivalent: drawn opaque",
+                    "material files have no alpha cutoff: a mask is cut at one half (in code, `Renderer::set_alpha_cutoff`)",
                 );
             }
             for (field, what) in [

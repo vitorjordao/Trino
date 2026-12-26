@@ -924,3 +924,43 @@ fn scene_with(base: &Scene, e: &Entity) -> Scene {
     s.entities.push(e.clone());
     s
 }
+
+/// What is off the screen is not lit, and a lamp held in a place to spare that
+/// reaches nothing of the picture lights nothing of it (issue #176).
+#[test]
+fn lights_and_draws_off_the_screen_are_not_counted_as_lit() {
+    let (meshes, lib) = assets();
+    let mut scene = Scene::new("lamps");
+    scene.environment.camera.eye = [0.0, 1.0, -6.0];
+    scene.environment.camera.target = [0.0, 1.0, 0.0];
+    let lamp = |name: &str, z: f32| {
+        let mut e = Entity::new(name).at([0.0, 1.0, z]);
+        e.light = Some(trino_scene::LightComponent {
+            radius: 3.0,
+            shadow: Some(Default::default()),
+            ..Default::default()
+        });
+        e
+    };
+    let crate_at = |name: &str, z: f32| {
+        Entity::new(name)
+            .at([0.5, 0.0, z])
+            .with_model(ModelComponent::new("models/crate"))
+    };
+    scene.entities = vec![
+        crate_at("seen", 0.5),
+        crate_at("behind", -13.0),
+        lamp("near", 0.0),
+        lamp("back", -13.0),
+    ];
+    for t in [Target::Pc, Target::Web, Target::N3ds, Target::N64] {
+        let b = estimate(&scene, &lib, &meshes, t);
+        assert_eq!(b.draws, 2, "{t:?}");
+        let l = &b.lights;
+        assert_eq!((l.authored, l.draws), (2, 1), "{t:?}: {l:?}");
+        assert_eq!((&l.lit[..], l.dark.len()), (&["near".to_string()][..], 0));
+        // Its shadow has no map here (no linear light); the other's isn't
+        // missed.
+        assert_eq!((l.shadowed, l.unshadowed), (0, 1), "{t:?}");
+    }
+}

@@ -13,7 +13,7 @@ use common::*;
 use trino_core::anim::{AnimPose, JointMask, LayerMode, PoseLayer, SampleRole};
 use trino_core::render3d::{
     Camera3, DEFAULT_LIGHT, MAX_JOINTS, MAX_JOINTS_WIDE, MAX_SKIN_WEIGHTS, Mesh, MeshError,
-    POSE_JOINTS, ScreenTri, tessellate,
+    POSE_JOINTS, ScreenTri, posed_sphere, tessellate,
 };
 use trino_core::{AnimRef, Caps, ClipId, Mat34, ModelParams, Vec2, Vec3};
 
@@ -405,4 +405,79 @@ fn caps_tell_the_tiers_apart() {
     }
     // What this build can hold is what its tier takes.
     assert_eq!(POSE_JOINTS, MAX_JOINTS_WIDE);
+}
+
+/// The game's own matrices (ADR 0078) win over any clip, bind applied; a
+/// count that is not the model's leaves the mesh as it was.
+#[test]
+fn given_joints_win_over_the_clip_and_miscounts_are_ignored() {
+    let blob = chain_blob(40);
+    let m = Mesh::from_tmdl(&blob).unwrap();
+    let mut clip = [Mat34::IDENTITY; POSE_JOINTS];
+    m.pose_world(Some(sway_end()), &mut clip);
+    let mut given = clip;
+    given[40].m[0][3] += 3.0;
+    let ball = (Vec3::new(1.0, 2.0, 3.0), 4.0);
+    let posed = m.with_joints(&given[..JOINTS], ball);
+    assert_eq!(posed.bounds(), Some(ball));
+    let mut out = [Mat34::IDENTITY; POSE_JOINTS];
+    for anim in [None, Some(sway_end())] {
+        assert_eq!(posed.pose_world(anim, &mut out), JOINTS);
+        assert_eq!(out[..JOINTS], given[..JOINTS]);
+        assert_eq!(posed.pose(anim, &mut out), JOINTS);
+        assert!(near(out[40].m[0][3], skin_x(40) + 3.0), "the bind applied");
+        assert!(near(out[40].m[1][3], 0.0));
+    }
+    for n in [0, 1, JOINTS - 1, JOINTS + 1] {
+        let same = m.with_joints(&given[..n], ball);
+        assert_eq!(same.bounds(), m.bounds(), "{n} joints");
+        same.pose_world(Some(sway_end()), &mut out);
+        assert_eq!(out[..JOINTS], clip[..JOINTS], "{n} joints");
+    }
+    let still = cube_tmdl();
+    let still = Mesh::from_tmdl(&still).unwrap();
+    assert_eq!(
+        still.with_joints(&given[..1], ball).bounds(),
+        still.bounds()
+    );
+}
+
+/// The sphere worked out from the joints holds every vertex, whatever the
+/// joints do and however a vertex's weight is shared, and is not much wider
+/// than the mesh.
+#[test]
+fn the_posed_sphere_holds_every_vertex_in_any_pose() {
+    let mut blob = chain_blob(3);
+    let n = Mesh::from_tmdl(&blob).unwrap().vertex_count;
+    section(&mut blob, b"SKW4", &skw4(n, [10, 40, 64, 60, 50, 70]));
+    let m = Mesh::from_tmdl(&blob).unwrap();
+    let mut reach = [None; POSE_JOINTS];
+    assert_eq!(m.joint_reach(&mut reach), JOINTS);
+    let moves: Vec<_> = (0..JOINTS).filter(|&j| reach[j].is_some()).collect();
+    assert_eq!(moves, [3, 10, 40, 64], "only the joints with weight");
+    let mut rng = trino_core::Rng::new(7);
+    for _ in 0..200 {
+        let mut given = [Mat34::IDENTITY; JOINTS];
+        for cell in given.iter_mut().flat_map(|m| m.m.as_flattened_mut()) {
+            *cell = rng.range_f32(-2.0, 2.0);
+        }
+        let (c, r) = posed_sphere(&reach[..JOINTS], &given).unwrap();
+        let mut skin = [Mat34::IDENTITY; POSE_JOINTS];
+        let count = m.with_joints(&given, (c, r)).pose(None, &mut skin);
+        for i in 0..m.vertex_count {
+            let d = m.posed_position(i, &skin, count) - c;
+            assert!(d.dot(d).sqrt() <= r, "vertex {i} outside");
+        }
+    }
+    // At the bind pose: as tight as a sphere around the cube's box is.
+    let mut bind = [Mat34::IDENTITY; JOINTS];
+    for (j, b) in bind.iter_mut().enumerate() {
+        b.m[1][3] = j as f32;
+    }
+    let (c, r) = posed_sphere(&reach[..JOINTS], &bind).unwrap();
+    let far = (0..m.vertex_count)
+        .map(|i| (m.position(i) - c).dot(m.position(i) - c).sqrt())
+        .fold(0.0, f32::max);
+    assert!(r >= far && r <= far * 1.01, "{r} around {far}");
+    assert_eq!(posed_sphere(&[None; 2], &bind), None);
 }

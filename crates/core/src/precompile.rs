@@ -51,16 +51,87 @@ pub struct PrecompileRequest {
     /// and off, every color-vision view), not only the current settings':
     /// the options page then never hitches.
     pub all_settings: bool,
+    /// The linear-light tier's pipelines too, for a game that draws under
+    /// it ([`with_linear`](Self::with_linear)). `None`: they are built in
+    /// the first frame that needs them, as `EVERYTHING` can't know which.
+    pub linear: Option<LinearPasses>,
+    /// The pipelines of [`crate::Renderer::set_linear_blend`] too, for a
+    /// game that draws under it ([`with_linear_blend`](Self::with_linear_blend)):
+    /// every draw's twin, with [`linear`](Self::linear) the linear tier's
+    /// as well. `None`: they are built in the first frame that needs them.
+    pub linear_blend: Option<crate::lit::LinearBlend>,
+    /// The bits of the post stack's scene its passes are built for: one
+    /// format, never both ([`with_precision`](Self::with_precision)).
+    pub precision: crate::post::ScenePrecision,
+}
+
+/// What a game's frames under [`Renderer::set_linear_light`] ask for
+/// ([`PrecompileRequest::with_linear`]).
+///
+/// ```
+/// use trino_core::{PrecompileRequest, LinearPasses, lit::LinearLight};
+/// # let night = LinearLight::DEFAULT;
+/// // A room under one marked lamp (`Renderer::set_light_shadows`).
+/// let request =
+///     PrecompileRequest::EVERYTHING.with_linear(LinearPasses::of(&night).with_lamp_shadows());
+/// # assert!(request.linear.unwrap().lamp_shadows);
+/// ```
+///
+/// [`Renderer::set_linear_light`]: crate::Renderer::set_linear_light
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct LinearPasses {
+    /// Some light has a [`crate::reflection::Reflection`].
+    pub reflection: bool,
+    /// Some light has `Reflection::grazing` or `LinearLight::metal_shine`.
+    pub measured: bool,
+    /// Some light has a [`crate::lit::LinearLight::sky_table`].
+    pub sky_table: bool,
+    /// Some lamp is marked ([`crate::Renderer::set_light_shadows`]).
+    pub lamp_shadows: bool,
+}
+
+impl LinearPasses {
+    /// What frames whose richest light is `light` ask for.
+    pub fn of(light: &crate::lit::LinearLight) -> LinearPasses {
+        LinearPasses {
+            reflection: light.reflection.is_on(),
+            measured: light.reflection.grazing > 0.0 || light.metal_shine > 0.0,
+            // (Tables live a frame: at the load no light has one yet.)
+            sky_table: light.sky_table.is_some(),
+            lamp_shadows: false,
+        }
+    }
+
+    /// The game pushes a sky ([`crate::Renderer::push_sky`]).
+    pub const fn with_sky_table(self) -> LinearPasses {
+        LinearPasses {
+            sky_table: true,
+            ..self
+        }
+    }
+
+    pub const fn with_lamp_shadows(self) -> LinearPasses {
+        LinearPasses {
+            lamp_shadows: true,
+            ..self
+        }
+    }
 }
 
 impl PrecompileRequest {
     pub const EVERYTHING: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: true,
+        linear: None,
+        linear_blend: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
         all_settings: false,
+        linear: None,
+        linear_blend: None,
+        precision: crate::post::ScenePrecision::Bits64,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -68,6 +139,40 @@ impl PrecompileRequest {
             mode: PrecompileMode::Blocking,
             ..self
         }
+    }
+
+    /// The same and the linear-light tier's pipelines.
+    pub const fn with_linear(self, passes: LinearPasses) -> PrecompileRequest {
+        PrecompileRequest {
+            linear: Some(passes),
+            ..self
+        }
+    }
+
+    /// The same and what frames under `blend` draw with. A blend that is
+    /// off asks for nothing.
+    ///
+    /// ```
+    /// use trino_core::{PrecompileRequest, LinearPasses, lit::LinearBlend};
+    /// let blend = LinearBlend { scene: true, ui: true, text: false };
+    /// let request = PrecompileRequest::EVERYTHING
+    ///     .with_linear(LinearPasses::default().with_lamp_shadows())
+    ///     .with_linear_blend(blend);
+    /// # assert_eq!(request.linear_blend, Some(blend));
+    /// ```
+    pub const fn with_linear_blend(self, blend: crate::lit::LinearBlend) -> PrecompileRequest {
+        PrecompileRequest {
+            linear_blend: Some(blend),
+            ..self
+        }
+    }
+
+    /// The post stack's passes for `PostSettings::precision` = `precision`,
+    /// in place of the 64-bit ones. (`CURRENT` follows the last frame's
+    /// format by itself.) Where the GPU can't blend into the 32-bit format,
+    /// the frame's fallback is what is built.
+    pub const fn with_precision(self, precision: crate::post::ScenePrecision) -> PrecompileRequest {
+        PrecompileRequest { precision, ..self }
     }
 }
 
@@ -77,7 +182,8 @@ impl Default for PrecompileRequest {
     }
 }
 
-/// Progress of the last [`Renderer::precompile`](crate::Renderer::precompile).
+/// Progress of [`Renderer::precompile`](crate::Renderer::precompile): of the
+/// last request, and of the ones it was queued behind.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct PrecompileStatus {
     /// Jobs finished (each builds one pass: a few pipelines).

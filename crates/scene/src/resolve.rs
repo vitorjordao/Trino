@@ -43,6 +43,8 @@ pub struct DrawItem {
     pub receiver: Option<ShadowPlane>,
     /// Its halo (`glow`, issue #64): the consoles' bloom.
     pub glow: Option<trino_core::Glow>,
+    /// Its light in its own space (`light`, issue #176).
+    pub light: Option<trino_core::SceneLight>,
     /// Its character body (`character`, issue #66).
     pub character: Option<trino_core::physics::Character>,
     /// The animation graph it plays (`anim_graph`, issue #65): a player
@@ -102,8 +104,9 @@ impl DrawItem {
         if access.high_contrast
             && let (Some(camera), Some(o)) = (access.camera, &self.outline)
         {
+            let material = trino_core::Material::VertexLit;
             o.at(matrix)
-                .draw(r, camera, model, matrix, trino_core::Material::VertexLit);
+                .draw_posed(r, camera, model, matrix, material, params.anim);
         }
         let liquid = self.liquid.map(|l| l.over(r, params));
         let params = liquid.as_ref().unwrap_or(params);
@@ -126,6 +129,7 @@ impl DrawItem {
             || self.model.is_some()
             || self.vis.is_some()
             || self.glow.is_some()
+            || self.light.is_some()
             || self.props.is_some()
     }
 
@@ -238,6 +242,9 @@ pub struct Resolved {
     /// The scene's post-processing (`environment.post`, `None` when off;
     /// issue #64).
     pub post: Option<trino_core::PostSettings>,
+    /// Whether the scene is lit in linear light
+    /// (`environment.linear_light`), which its lights' shadows need.
+    pub linear_light: bool,
     /// The props of the nodes that have any, references resolved to node
     /// indices (the index among the exported items: `BakedScene::node(i)`,
     /// the exported `NODES[i]`), ascending by node. What the TSCN's props
@@ -354,6 +361,7 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
             shadows: scene.environment.core_shadows(),
             stereo: scene.environment.core_stereo(),
             post: scene.environment.core_post(),
+            linear_light: scene.environment.core_linear_light().is_some(),
             ..Resolved::default()
         },
         stack: Vec::new(),
@@ -372,6 +380,15 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
     }
     link_portals(&mut ctx);
     link_props(&mut ctx);
+    let casts = |i: &&DrawItem| i.light.is_some_and(|l| l.shadow.strength > 0.0);
+    if !ctx.out.linear_light
+        && let Some(first) = ctx.out.items.iter().find(casts)
+    {
+        ctx.out.warnings.push(format!(
+            "{}: its light's shadow needs `environment.linear_light`, which is off",
+            first.name
+        ));
+    }
     ctx.out
 }
 
@@ -494,7 +511,12 @@ fn link_props(ctx: &mut Ctx) {
                 value,
             });
             // The type of a key is the type it has on every entity of its kind.
+            // (The project's schema, when it has the key, was asked already.)
             let ty = f.value.ty();
+            let declared = ctx.lib.props_schema.as_ref();
+            if declared.is_some_and(|s| s.declares(&props.kind, &f.key)) {
+                continue;
+            }
             let known = schema
                 .entry(props.kind.as_str())
                 .or_default()
@@ -883,6 +905,9 @@ fn visit(
         for problem in p.problems() {
             ctx.out.props_problem(format!("{name}: {problem}"));
         }
+        for problem in ctx.lib.props_schema.iter().flat_map(|s| s.check(p)) {
+            ctx.out.props_problem(format!("{name}: {problem}"));
+        }
         let mut abs = p.clone();
         let scope = ctx.scope.clone();
         let mut bad = Vec::new();
@@ -908,6 +933,9 @@ fn visit(
         }
         abs
     });
+    for problem in e.light.iter().flat_map(|l| l.problems()) {
+        ctx.out.warnings.push(format!("{name}: {problem}"));
+    }
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -928,6 +956,7 @@ fn visit(
         vis,
         receiver,
         glow: e.glow.as_ref().map(|g| g.core()),
+        light: e.light.as_ref().map(|l| l.core()),
         character: e.character.as_ref().map(|c| c.to_core()),
         anim_graph,
         from_prefab,
@@ -959,6 +988,9 @@ fn visit(
                         for o in &inst.overrides {
                             for p in o.props_problems(&prefab.root) {
                                 ctx.out.props_problem(format!("{name}: {p}"));
+                            }
+                            if let Some(p) = o.collider_problem(&prefab.root) {
+                                ctx.out.warnings.push(format!("{name}: {p}"));
                             }
                         }
                         // A path from the scene root written in the prefab

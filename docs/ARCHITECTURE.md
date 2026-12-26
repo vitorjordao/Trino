@@ -34,6 +34,7 @@ game ──► trino-core ◄── trino-platform-{pc,n64,3ds,web}      apps/* 
 | `crates/scene` | Scenes, prefabs and materials (RON): load, migrate, resolve per platform, export to code |
 | `crates/editor` | The egui editor |
 | `crates/runner-pc` | A ready-made PC host for standalone projects |
+| `crates/golden` | Golden images: compare with a committed PNG, bless; shared by xtask and games' tests |
 | `crates/net` (`trino-net`) | Rollback sessions over ggrs: UDP, WebRTC, a simulated network, the lobby. Hosts use it; games see only `Platform::players` ([ADR 0036](adr/0036-players-replays-netplay.md)) |
 | `crates/trace` (`trino-trace`) | Host-side trace tools: `TRINO_TRACE` logs to Perfetto JSON, statistics, diffs ([ADR 0030](adr/0030-unified-profiler.md)) |
 | `apps/{pc,n64,3ds,web}` | Thin binaries that join a game to a backend (`apps/web` is a wasm module and its page) |
@@ -340,7 +341,20 @@ the lamps with either falloff. `trino_core::lit::shade_linear` is the reference 
 scales each fragment's own sun term, so the composite that darkens the finished frame does
 not run. The consoles keep `set_light`. Details in [ADR 0067](adr/0067-linear-light-tier.md).
 `LinearLight::reflection` adds what surfaces mirror of a three-color surroundings
-(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)).
+(`trino_core::reflection`, [ADR 0069](adr/0069-linear-environment-reflection.md)); `Reflection::grazing` and
+`LinearLight::metal_shine` strengthen its rim and give metals GGX highlights
+([ADR 0083](adr/0083-measured-rim-and-metal-highlights.md)).
+
+`Renderer::set_light_shadows` marks up to two of the lamps (`Caps::max_shadowed_lights`): each gets
+a depth map (six faces a point light, one a narrow spot, `renderer/lamp_map.rs`) that scales its own
+term, read as `trino_core::lamp_shadow::LampMap` says. A face is drawn again only when a caster it
+sees, or the lamp, changed ([ADR 0084](adr/0084-shadows-of-marked-lamps.md)).
+
+In the place of the three colors a light may mirror a `SkyTable` (`trino_core::sky_table`): what each
+roughness gathers around each height, baked once on the CPU, eight a frame in one small texture
+(`renderer/sky.rs`), read once per pixel. `LinearLight::cone` picks the curve a spot fades by, and
+`Renderer::set_translucent_shadows` lets translucent draws take the shadows opaque ones do
+([ADR 0089](adr/0089-reflected-sky-table.md)).
 
 ### Linear blending (issue #238)
 
@@ -352,16 +366,17 @@ through a copy of it where no such view exists (WebGL2). The pipelines are twins
 ones whose fragments decode their color (`renderer/blend.rs`). There, opaque pixels, the clear
 and the MSAA resolve stay encoded. Under the post stack, asking for `scene` instead makes the
 whole float scene
-hold linear light from its clear to the composite: one pass of twins, no copy, and the shadow
-map, occlusion and atmosphere read the scene and write their sum into a second target
-(`SceneTargets::turn`). `trino_core::lit::{over, add}` are the reference. Details in [ADR 0068](adr/0068-linear-blending.md).
+hold linear light from its clear to the composite: one pass of twins, no copy. The occlusion
+multiplies it where it lies; the shadow map and the atmosphere read the scene and write their sum
+into a second target (`SceneTargets::turn`). `trino_core::lit::{over, add}` are the reference. Details in [ADR 0068](adr/0068-linear-blending.md).
 
 ### Post-processing per tier (issue #64)
 
 `Renderer::set_post` (cleared at `begin_frame`, a no-op by default) asks for exposure, a
 tonemap (none, Reinhard, ACES, AgX, Khronos PBR Neutral), bloom, a grading LUT, vignette and grain. On the
 `PostTier::Full` tier (the PC's native profile, the Web) the 3D up to the frame's last 3D
-draw goes into an `Rgba16Float` scene target with an HDR twin of every scene pipeline;
+draw goes into an `Rgba16Float` scene target (`Rg11b10Ufloat` by choice, `PostSettings::precision`,
+[ADR 0090](adr/0090-cost-of-a-linear-frame.md)) with an HDR twin of every scene pipeline;
 bloom (a dual-filter chain) and one composite write the picture the HUD draws on. On the
 `Baked` tier (N64, 3DS, the PC's console profiles) nothing runs at frame time: the bake
 grades the colors of the assets that name a LUT (`grading`) and a scene's environment
@@ -396,6 +411,10 @@ and the 3DS, four on the New 3DS, the PC and the Web) and hands back an `AnimRef
 backends still need no animation code. `PoseCache` keeps the per-joint work of
 transitions and additive clips across frames
 ([ADR 0039](adr/0039-animation-layers-2d-blend-inertialization.md)).
+
+`Renderer::push_joint_pose` is the other table, for a pose no clip describes: the game's own
+joint matrices, on the PC and the Web. The answer is an `AnimRef` too
+([ADR 0078](adr/0078-joint-poses.md)).
 
 For crowds, `GraphTables` decodes a graph once (or is exported as static Rust), and a
 `GraphInstance<L, I, E>` sized by the game plays it: a Solid Eleven player's instance is
@@ -480,8 +499,9 @@ and both screens, held to the Azahar golden by `n3ds_parity`.
 
 ## Audio (issue #53)
 
-One mono WAV master per sound bakes to what each platform's hardware plays best
-([ADR 0021](adr/0021-audio-pipeline.md)): VADPCM on the N64 (the RSP decodes it in
+One WAV master per sound bakes to what each platform's hardware plays best
+([ADR 0021](adr/0021-audio-pipeline.md)), mono but for music on the PC and the Web, which
+keeps a stereo master's sides ([ADR 0074](adr/0074-stereo-music.md)): VADPCM on the N64 (the RSP decodes it in
 libdragon's mixer), DSP-ADPCM on the 3DS (the DSP decodes it, free of CPU), Ogg Vorbis on
 the PC and the Web (lewton, pure Rust, also in the wasm). The encoders are the engine's
 own (`asset_pipeline::audio`), and one `encode()` serves every bake, `cargo xtask audio`

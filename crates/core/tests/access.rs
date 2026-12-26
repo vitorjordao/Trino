@@ -14,10 +14,11 @@ use trino_core::ui::{
     UiStrings,
 };
 use trino_core::{
-    AccessBlob, AccessData, AccessSettings, Audio, AudioStats, BlobId, Bus, Button, CameraFx, Caps,
-    CaptionPlace, CaptionStyle, Captions, Color, CvdMode, DuckRule, FlashMonitor, FontId,
-    HoldToggle, InputState, MusicId, Rect, Renderer, Screen, ScreenFlash, SoundId, SoundParams,
-    SpriteId, SpriteParams, TextParams, Ui, UiEnv, UiScreen, Vec2, Vec3, VoiceId, asset_id,
+    AccessBlob, AccessData, AccessSettings, Audio, AudioFeatures, AudioStats, BlobId, Bus,
+    BusFilter, Button, CameraFx, Caps, CaptionPlace, CaptionStyle, Captions, Color, CvdMode,
+    DuckRule, FlashMonitor, FontId, HoldToggle, InputState, MusicId, Rect, Renderer, Screen,
+    ScreenFlash, SoundId, SoundParams, SpriteId, SpriteParams, TextParams, Ui, UiEnv, UiScreen,
+    Vec2, Vec3, VoiceId, asset_id,
 };
 
 // ------------------------------------------------------------- the blob ----
@@ -1007,6 +1008,18 @@ fn an_outline_is_a_larger_unlit_copy_behind_the_object() {
     };
     assert_eq!(copy.shading, Shading::Unlit);
     assert_eq!(copy.emissive, OUTLINE_COLOR);
+    assert_eq!(copy.anim, None);
+    // A posed object's ring is in its pose.
+    let anim = Some(trino_core::AnimRef::new(trino_core::ClipId(7), 0.4));
+    let posed = ModelParams { anim, ..params };
+    let mut p = Recorder::new();
+    p.add_mesh(cube, bounded_cube());
+    p.set_camera(&camera);
+    let material = Material::VertexLit;
+    draw_outlined(&mut p, &camera, cube, &at, material, &posed, Some(&ring));
+    for call in &p.calls {
+        assert!(matches!(call, Call::Model { params, .. } if params.anim == anim));
+    }
     let (ring_tris, object_tris) = on.tris.split_at(*emitted);
     assert!(ring_tris.iter().all(|t| t.colors == [OUTLINE_COLOR; 3]));
 
@@ -1032,5 +1045,223 @@ fn an_outline_is_a_larger_unlit_copy_behind_the_object() {
     let (rlo, rhi) = bounds(ring_tris);
     for grow in [lo.x - rlo.x, lo.y - rlo.y, rhi.x - hi.x, rhi.y - hi.y] {
         assert!((1.0..=6.0).contains(&grow), "grew {grow} px");
+    }
+}
+
+/// A backend that has every control, saying which one was called.
+#[derive(Default)]
+struct Controls {
+    calls: Vec<&'static str>,
+}
+
+impl Audio for Controls {
+    fn play_sound(&mut self, _: SoundId) {}
+    fn play_music(&mut self, _: MusicId, _: bool) {}
+    fn stop_music(&mut self) {}
+    fn set_master_volume(&mut self, _: f32) {}
+    fn audio_features(&self) -> AudioFeatures {
+        AudioFeatures::ALL
+    }
+    fn set_voice_pitch(&mut self, _: VoiceId, _: f32) {
+        self.calls.push("set_voice_pitch");
+    }
+    fn voice_position(&self, _: VoiceId) -> Option<f64> {
+        Some(1.5)
+    }
+    fn audio_clock(&self) -> Option<f64> {
+        Some(3.5)
+    }
+    fn schedule_voice(&mut self, _: SoundId, _: &SoundParams, _: bool, at: f64) -> Option<VoiceId> {
+        self.calls.push("schedule_voice");
+        at.is_finite().then_some(VoiceId(8))
+    }
+    fn schedule_music_crossfade(&mut self, _: &[MusicId], _: bool, _: f64, _: u32, _: bool) {
+        self.calls.push("schedule_music_crossfade");
+    }
+    fn cancel_music_change(&mut self) {
+        self.calls.push("cancel_music_change");
+    }
+    fn set_voice_position(&mut self, _: VoiceId, _: f64) -> bool {
+        self.calls.push("set_voice_position");
+        true
+    }
+    fn pause_music(&mut self) {
+        self.calls.push("pause_music");
+    }
+    fn resume_music(&mut self) {
+        self.calls.push("resume_music");
+    }
+    fn music_paused(&self) -> bool {
+        true
+    }
+    fn music_position(&self) -> Option<f32> {
+        Some(2.5)
+    }
+    fn crossfade_music(&mut self, _: MusicId, _: bool, _: u32, _: bool) {
+        self.calls.push("crossfade_music");
+    }
+    fn play_music_layers(&mut self, _: &[MusicId], _: bool) {
+        self.calls.push("play_music_layers");
+    }
+    fn crossfade_music_layers(&mut self, _: &[MusicId], _: bool, _: u32) {
+        self.calls.push("crossfade_music_layers");
+    }
+    fn set_music_layer(&mut self, _: usize, _: f32, _: u32) {
+        self.calls.push("set_music_layer");
+    }
+    fn music_layer(&self, _: usize) -> Option<f32> {
+        Some(0.5)
+    }
+    fn set_music_pan(&mut self, _: f32) {
+        self.calls.push("set_music_pan");
+    }
+    fn music_pan(&self) -> f32 {
+        0.25
+    }
+    fn play_music_voice(&mut self, _: MusicId, p: &SoundParams, _: bool) -> Option<VoiceId> {
+        self.calls.push("play_music_voice");
+        (p.volume > 0.0).then_some(VoiceId(9))
+    }
+    fn set_music_width(&mut self, _: f32) {
+        self.calls.push("set_music_width");
+    }
+    fn music_width(&self) -> f32 {
+        0.75
+    }
+    fn pause_bus(&mut self, _: Bus) {
+        self.calls.push("pause_bus");
+    }
+    fn resume_bus(&mut self, _: Bus) {
+        self.calls.push("resume_bus");
+    }
+    fn bus_paused(&self, _: Bus) -> bool {
+        true
+    }
+    fn set_bus_filter(&mut self, _: Bus, _: Option<BusFilter>) {
+        self.calls.push("set_bus_filter");
+    }
+    fn bus_filter(&self, _: Bus) -> Option<BusFilter> {
+        Some(BusFilter::LowPass { cutoff_hz: 800.0 })
+    }
+}
+
+/// With captions on, the controls still reach the backend: a wrapper that
+/// misses one takes the trait's default, and a crossfade cuts.
+#[test]
+fn the_caption_wrapper_forwards_the_controls() {
+    let mut caps = Captions::new();
+    let mut spy = Controls::default();
+    let (v, m) = (VoiceId(7), MusicId::from_path("music/x"));
+    let mut a = caps.wrap(&mut spy);
+    assert_eq!(a.audio_features(), AudioFeatures::ALL);
+    a.set_voice_pitch(v, 2.0);
+    assert_eq!(a.voice_position(v), Some(1.5));
+    assert!(a.set_voice_position(v, 1.0));
+    assert_eq!(a.audio_clock(), Some(3.5));
+    let whistle = SoundId::from_path("sounds/whistle");
+    assert_eq!(
+        a.schedule_voice(whistle, &SoundParams::DEFAULT, false, 4.0),
+        Some(VoiceId(8))
+    );
+    a.schedule_music_layers(&[m], true, 4.0);
+    a.schedule_music_crossfade(&[m], true, 4.0, 100, true);
+    a.cancel_music_change();
+    a.pause_music();
+    a.resume_music();
+    assert!(a.music_paused());
+    assert_eq!(a.music_position(), Some(2.5));
+    a.crossfade_music(m, true, 100, true);
+    a.play_music_layers(&[m], true);
+    a.crossfade_music_layers(&[m], true, 100);
+    a.set_music_layer(1, 1.0, 100);
+    assert_eq!(a.music_layer(1), Some(0.5));
+    a.set_music_pan(0.5);
+    assert_eq!(a.music_pan(), 0.25);
+    let voice = a.play_music_voice(m, &SoundParams::DEFAULT, false);
+    assert_eq!(voice, Some(VoiceId(9)));
+    a.set_music_width(0.5);
+    assert_eq!(a.music_width(), 0.75);
+    a.pause_bus(Bus::Sfx);
+    a.resume_bus(Bus::Sfx);
+    assert!(a.bus_paused(Bus::Sfx));
+    a.set_bus_filter(Bus::Sfx, None);
+    assert!(a.bus_filter(Bus::Sfx).is_some());
+    let want = [
+        "set_voice_pitch",
+        "set_voice_position",
+        "schedule_voice",
+        "schedule_music_crossfade",
+        "schedule_music_crossfade",
+        "cancel_music_change",
+        "pause_music",
+        "resume_music",
+        "crossfade_music",
+        "play_music_layers",
+        "crossfade_music_layers",
+        "set_music_layer",
+        "set_music_pan",
+        "play_music_voice",
+        "set_music_width",
+        "pause_bus",
+        "resume_bus",
+        "set_bus_filter",
+    ];
+    assert_eq!(spy.calls, want);
+}
+
+/// What starts shows its caption, by any of the ways music and voices start;
+/// what the backend refuses shows none (ADR 0076).
+#[test]
+fn only_what_starts_is_captioned() {
+    let data: &'static AccessData<'static> = Box::leak(Box::new(
+        AccessData::parse(Box::leak(sample().into_boxed_slice())).unwrap(),
+    ));
+    let whistle = SoundId::from_path("sounds/whistle");
+    let m = MusicId(whistle.0);
+    type Start = fn(&mut dyn Audio, SoundId, MusicId);
+    let starts: [(Start, bool); 9] = [
+        (|a, _, m| a.crossfade_music(m, true, 100, false), true),
+        (|a, _, m| a.play_music_layers(&[m], true), true),
+        (|a, _, m| a.crossfade_music_layers(&[m], true, 100), true),
+        (|a, _, m| a.schedule_music_layers(&[m], true, 4.0), true),
+        (
+            |a, _, m| a.schedule_music_layers(&[m], true, f64::INFINITY),
+            false,
+        ),
+        (
+            |a, s, _| {
+                a.schedule_voice(s, &SoundParams::DEFAULT, false, 4.0);
+            },
+            true,
+        ),
+        (
+            |a, s, _| {
+                a.schedule_voice(s, &SoundParams::DEFAULT, false, f64::INFINITY);
+            },
+            false,
+        ),
+        (
+            |a, _, m| {
+                a.play_music_voice(m, &SoundParams::DEFAULT, false);
+            },
+            true,
+        ),
+        (
+            |a, _, m| {
+                let silent = SoundParams {
+                    volume: 0.0,
+                    ..SoundParams::DEFAULT
+                };
+                a.play_music_voice(m, &silent, false);
+            },
+            false,
+        ),
+    ];
+    for (i, (start, shown)) in starts.into_iter().enumerate() {
+        let mut caps = Captions::new();
+        caps.configure(Some(data), &settings(CaptionMode::All));
+        let mut spy = Controls::default();
+        start(&mut caps.wrap(&mut spy), whistle, m);
+        assert_eq!(caps.len(), shown as usize, "way {i}");
     }
 }

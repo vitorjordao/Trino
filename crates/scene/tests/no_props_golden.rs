@@ -32,6 +32,10 @@ const RUST: &str = "every_component.rs.txt";
 const EMPTY_PROPS: &str = "\n// Typed game data of the nodes (`props`): none in this scene.\n\
     pub static PROPS: trino_core::PropsSection<'static> = trino_core::PropsSection::EMPTY;\n";
 
+/// And when none of its nodes carries a light.
+const NO_LIGHTS: &str = "\n// The nodes' lights: offer them to a `LightPicker` every frame.\n\
+    pub static LIGHTS: trino_core::SceneLights = trino_core::SceneLights::List(&[\n]);\n";
+
 fn golden_path(name: &str) -> std::path::PathBuf {
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
@@ -78,6 +82,9 @@ fn a_scene_without_props_bakes_as_it_did_before() {
         )
         .replace("            submesh: 0,\n", "")
         .replace("        surfaces: None,\n", "")
+        // Issue #176 (ADR 0088): no light on any node, an empty table.
+        .replace("        light: 0,\n", "")
+        .replace(NO_LIGHTS, "")
         .replace(
             "node_access, SubmeshSurface, node_surfaces,",
             "node_access,",

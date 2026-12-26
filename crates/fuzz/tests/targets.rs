@@ -83,17 +83,21 @@ fn every_binary_format_has_a_target() {
         .collect();
     let mut magics = BTreeSet::new();
     let mut files = Vec::new();
-    for d in ["crates/core/src", "crates/platform-web/src"] {
+    for d in [
+        "crates/core/src",
+        "crates/platform-web/src",
+        "crates/asset-pipeline/src",
+    ] {
         collect_rs(&root.join(d), &mut files);
     }
     for f in files {
         let text = std::fs::read_to_string(&f).unwrap();
         for line in text.lines() {
             let l = line.trim();
-            // `pub const X_MAGIC: &[u8; 4] = b"ABCD";` / `MAGIC: [u8; 4] = *b"ABCD"`.
+            // `pub const X_MAGIC: &[u8; 4] = b"ABCD";` / `MAGIC: [u8; 4] = *b"ABCD"`,
+            // whatever its name.
             if l.starts_with("pub const")
-                && l.contains("MAGIC")
-                && l.contains("[u8; 4]")
+                && l.contains("[u8; 4] =")
                 && let Some(i) = l.find("b\"")
             {
                 magics.insert(l[i + 2..i + 6].to_string());
@@ -109,6 +113,19 @@ fn every_binary_format_has_a_target() {
         missing.is_empty(),
         "formats without a fuzz target (crates/fuzz/src/lib.rs TARGETS): {missing:?}"
     );
+}
+
+/// A package's sprite of blocks alone is among the committed seeds, whole:
+/// the mutations start from a file the loader takes.
+#[test]
+fn a_block_sprite_is_a_seed_of_the_pc_loader() {
+    use trino_asset_pipeline::texture::bc::BLOCKS;
+    let seeds = trino_fuzz::seeds("pc_asset");
+    let mut files = seeds.iter().filter_map(|s| s.strip_prefix(&[0]));
+    let file = files.find(|f| f.starts_with(BLOCKS));
+    let file = file.expect("no TBCS seed in fuzz/seeds/pc_asset");
+    let read = trino_asset_pipeline::parse_baked("sprite", file.to_vec()).unwrap();
+    assert!(read.sprites[0].compressed.is_some() && read.sprites[0].mipmaps);
 }
 
 fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {

@@ -75,3 +75,19 @@ with `host.step`, time them with `host.measure` + `host.report_frames`
 (`trino.toml` › `n64_max_frame_us` gates the N64 average), dump golden frames
 with `host.dump_framebuffer` (`n64_goldens` / `n3ds_goldens`, blessed with
 `--bless`). See the engine's `AGENTS.md` and `.agents/skills/`.
+
+## Golden frames
+
+A PC test can compare a frame with a PNG committed in `tests/golden/pc/`:
+`trino_runner_pc::golden` (a dev-dependency feature of `pc/`) with a `Headless` run, which
+needs no window. The blank template starts with one,
+`pc/tests/golden.rs`; the engine's `docs/COOKBOOK.md` has it whole.
+
+```
+cargo test -p {{name}}-pc                   # compare; no GPU: skipped (TRINO_REQUIRE_GPU=1 fails)
+TRINO_BLESS=1 cargo test -p {{name}}-pc     # write the PNGs again: look at them, then commit
+cargo trino test pc                      # every test, and [test] pc_goldens in trino.toml
+```
+
+A failure names the distance and its limit and leaves the new picture and the difference
+in `tests/golden/pc/actual/`.

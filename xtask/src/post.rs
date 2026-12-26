@@ -524,6 +524,16 @@ pub fn shot(
             l.0
         ));
     }
+    // The scene's lights this platform picks from the camera (issue #176).
+    let mut lamps = trino_core::LightPicker::new();
+    let (w, h) = r.internal_size();
+    let screen = trino_core::Vec2::new(w as f32, h as f32);
+    lamps.pick(
+        &trino_core::LightView::new(&camera, screen),
+        r.caps(),
+        f32::INFINITY,
+        resolved.light_sources(resolved.visible_cells(&camera, screen)),
+    );
     for _ in 0..3 {
         let c = env.clear;
         r.begin_frame(Color::rgb(c[0], c[1], c[2]));
@@ -535,6 +545,7 @@ pub fn shot(
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
         r.set_post(resolved.post.as_ref());
+        lamps.apply(&mut r);
         stats.glows = 0;
         for item in &resolved.items {
             if let Some(id) = item.model_from(camera.eye) {

@@ -29,6 +29,7 @@ use crate::post::{decode, encode, pow};
 pub use crate::reflection::Reflection;
 use crate::reflection::head_on;
 use crate::render3d::{Fog, Light};
+pub use crate::sky_table::{SkyId, SkyTable};
 use crate::surface::EmissiveStrength;
 
 /// Which of a frame's translucent draws blend in linear light
@@ -101,6 +102,44 @@ pub enum LocalFalloff {
     InverseSquare,
 }
 
+/// How a spot fades between its two angles under a [`LinearLight`], by `t`:
+/// how far the cosine is from the outer angle's (0) to the inner one's (1).
+/// The base light's spots keep their smoothstep.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ConeFade {
+    /// The falloff's own: [`Smooth`](Self::Smooth) with
+    /// [`LocalFalloff::Smooth`], [`Squared`](Self::Squared) with
+    /// [`LocalFalloff::InverseSquare`].
+    #[default]
+    Falloff,
+    /// An S, `t²·(3 − 2t)`: half the light halfway, flat at both ends.
+    Smooth,
+    /// The linear ramp squared, `t²`: a quarter of the light halfway, with a
+    /// crease at the inner angle.
+    Squared,
+}
+
+impl ConeFade {
+    /// [`Smooth`](Self::Smooth) or [`Squared`](Self::Squared): what lamps
+    /// that fade by `falloff` draw.
+    pub fn resolve(self, falloff: LocalFalloff) -> ConeFade {
+        match (self, falloff) {
+            (ConeFade::Falloff, LocalFalloff::Smooth) => ConeFade::Smooth,
+            (ConeFade::Falloff, LocalFalloff::InverseSquare) => ConeFade::Squared,
+            _ => self,
+        }
+    }
+
+    /// The cone factor at `t`, under lamps that fade by `falloff`.
+    pub fn at(self, t: f32, falloff: LocalFalloff) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self.resolve(falloff) {
+            ConeFade::Squared => t * t,
+            _ => t * t * (3.0 - 2.0 * t),
+        }
+    }
+}
+
 /// The nearest distance [`LocalFalloff::InverseSquare`] grows to, world
 /// units.
 pub const MIN_DISTANCE: f32 = 0.01;
@@ -123,17 +162,6 @@ impl LocalFalloff {
                 let w = 1.0 - s * s;
                 w * w / d2.max(MIN_DISTANCE * MIN_DISTANCE)
             }
-        }
-    }
-
-    /// The cone factor for the cosine `c` between a spot's axis and the
-    /// direction to the lit point (`cos_outer` and `inv_range` from
-    /// [`spot_cone`]).
-    pub fn cone(self, c: f32, cos_outer: f32, inv_range: f32) -> f32 {
-        let t = ((c - cos_outer) * inv_range).clamp(0.0, 1.0);
-        match self {
-            LocalFalloff::Smooth => t * t * (3.0 - 2.0 * t),
-            LocalFalloff::InverseSquare => t * t,
         }
     }
 }
@@ -322,6 +350,8 @@ pub struct LinearLight {
     pub ambient: Ambient,
     /// How the local lights fade.
     pub falloff: LocalFalloff,
+    /// How the spots among them fade toward their outer angle.
+    pub cone: ConeFade,
     /// The share of the light a surface scatters: multiplies the ambient's,
     /// the sun's and the lamps' diffuse (not the highlights nor the
     /// emissive). 1 = all of it; 0.96 is a dielectric that mirrors 4 %.
@@ -330,6 +360,17 @@ pub struct LinearLight {
     pub shadow_strength: f32,
     /// What the surfaces mirror of their surroundings. Off by default.
     pub reflection: Reflection,
+    /// A sky for them to mirror in the place of the reflection's three
+    /// colors ([`crate::Renderer::push_sky`], issue #299, ADR 0089), by its
+    /// strength: with the reflection off nothing is mirrored. The colors
+    /// stay what is drawn when it names no table of the frame.
+    pub sky_table: SkyId,
+    /// How far a metal's highlights go from the engine's own lobe (0, the
+    /// default) to the metal's (1): the GGX one of the glTF specification,
+    /// as bright as the color it mirrors head-on ([`metal_highlight`]). A
+    /// partial metal takes its share of each; a surface of `metal` 0 never
+    /// changes (issue #247, ADR 0083).
+    pub metal_shine: f32,
 }
 
 impl LinearLight {
@@ -338,9 +379,12 @@ impl LinearLight {
         sun: Vec3::ONE,
         ambient: Ambient::Flat(Vec3::ZERO),
         falloff: LocalFalloff::Smooth,
+        cone: ConeFade::Falloff,
         diffuse: 1.0,
         shadow_strength: 1.0,
         reflection: Reflection::OFF,
+        sky_table: SkyId::NONE,
+        metal_shine: 0.0,
     };
 
     /// `light`'s own colors decoded to linear light: the ambient color
@@ -372,6 +416,7 @@ impl LinearLight {
     pub fn finite(&self) -> LinearLight {
         let f = |v: f32| if v.is_finite() { v } else { 0.0 };
         let v3 = |v: Vec3| Vec3::new(f(v.x), f(v.y), f(v.z));
+        let reflection = self.reflection.finite();
         LinearLight {
             sun: v3(self.sun),
             ambient: match self.ambient {
@@ -388,9 +433,16 @@ impl LinearLight {
                 Ambient::Sh(sh) => Ambient::Sh(AmbientSh { c: sh.c.map(v3) }),
             },
             falloff: self.falloff,
+            cone: self.cone,
             diffuse: f(self.diffuse),
             shadow_strength: f(self.shadow_strength),
-            reflection: self.reflection.finite(),
+            sky_table: if reflection.is_on() {
+                self.sky_table
+            } else {
+                SkyId::NONE
+            },
+            reflection,
+            metal_shine: f(self.metal_shine).clamp(0.0, 1.0),
         }
     }
 }
@@ -449,6 +501,29 @@ pub struct LinearScene<'a> {
 /// The light leaving `s` toward the eye, linear and unbounded; `visible`:
 /// how much of the sun reaches it (1 without shadows).
 pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec3 {
+    shade_linear_lamps(s, scene, visible, &|_| 1.0)
+}
+
+/// [`shade_linear`] with the shadows of the local lights: `lamp_visible(i)`
+/// is how much of `scene.locals[i]` reaches the point
+/// ([`crate::lamp_shadow::LampMap::visibility`]).
+pub fn shade_linear_lamps(
+    s: &LinearSurface,
+    scene: &LinearScene,
+    visible: f32,
+    lamp_visible: &dyn Fn(usize) -> f32,
+) -> Vec3 {
+    shade_linear_sky(s, scene, visible, lamp_visible, None)
+}
+
+/// [`shade_linear_lamps`] with the table [`LinearLight::sky_table`] names.
+pub fn shade_linear_sky(
+    s: &LinearSurface,
+    scene: &LinearScene,
+    visible: f32,
+    lamp_visible: &dyn Fn(usize) -> f32,
+    sky: Option<&SkyTable>,
+) -> Vec3 {
     let l = scene.linear;
     let n = s.normal;
     if n.dot(n) < 1e-8 {
@@ -465,10 +540,16 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
     let keep = 1.0 - s.metal;
     let mut diffuse = l.ambient.eval(n) * l.reflection.ambient_kept(s.metal) + sun * (ndl * keep);
     let mut shine = Vec3::ZERO;
+    // The share of the highlights that is the metal's own.
+    let own = s.metal * l.metal_shine;
+    let mut metals = Vec3::ZERO;
     if gloss > 0.0 && ndl > 0.0 {
         shine = sun * specular(n, to_sun, v, gloss);
     }
-    for light in scene.locals {
+    if own > 0.0 {
+        metals = sun * metal_highlight(n, to_sun, v, gloss);
+    }
+    for (i, light) in scene.locals.iter().enumerate() {
         let to = light.pos - s.pos;
         let d2 = to.dot(to);
         if d2 <= 0.0 {
@@ -486,24 +567,59 @@ pub fn shade_linear(s: &LinearSurface, scene: &LinearScene, visible: f32) -> Vec
         } = light.kind
         {
             let (co, inv) = spot_cone(inner, outer);
-            k *= l.falloff.cone(-dir.dot(axis.normalized()), co, inv);
+            k *= l
+                .cone
+                .at((-dir.dot(axis.normalized()) - co) * inv, l.falloff);
         }
-        let c = linear(light.color) * k;
+        let c = linear(light.color) * (k * lamp_visible(i));
         let ndl = n.dot(dir).max(0.0);
         diffuse += c * (ndl * keep);
         if gloss > 0.0 && ndl > 0.0 {
             shine += c * specular(n, dir, v, gloss);
         }
+        if own > 0.0 {
+            metals += c * metal_highlight(n, dir, v, gloss);
+        }
     }
-    let color = Vec3::ONE + (s.albedo - Vec3::ONE) * s.metal;
-    let lit =
-        mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + mul(shine, color) + s.emissive;
+    let mut highlights = mul(shine, Vec3::ONE + (s.albedo - Vec3::ONE) * s.metal);
+    if own > 0.0 {
+        highlights = highlights * (1.0 - own) + mul(metals, head_on(s.albedo, s.metal)) * own;
+    }
+    let lit = mul(s.albedo, diffuse) * (l.diffuse * (1.0 - 0.4 * wet)) + highlights + s.emissive;
     if !l.reflection.is_on() {
         return lit;
     }
-    lit + l
-        .reflection
-        .mirrored(n, v, gloss, head_on(s.albedo, s.metal))
+    let f0 = head_on(s.albedo, s.metal);
+    lit + (l.reflection).mirrored_by(sky, n, v, gloss, f0, s.metal)
+}
+
+/// The brightest [`metal_highlight`]: a polished metal's is a point far
+/// brighter than any screen, and past this a strong light's would leave the
+/// 16-bit floats the post stack draws into.
+pub const BRIGHTEST_HIGHLIGHT: f32 = 1024.0;
+
+/// The lobe [`LinearLight::metal_shine`] gives a metal: `D · V · (n·l)` of
+/// the glTF 2.0 specification (appendix B: the GGX distribution and Smith's
+/// masking, α = (1 − gloss)²), a white surface that faces the light being 1.
+/// Its color is [`head_on`]: Schlick's rim is left out, a few percent of a
+/// metal's.
+pub fn metal_highlight(n: Vec3, l: Vec3, v: Vec3, gloss: f32) -> f32 {
+    let nl = n.dot(l).max(0.0);
+    if nl <= 0.0 {
+        return 0.0;
+    }
+    let nv = n.dot(v).max(0.0);
+    // 1 − (n·h)², which a sharp lobe reads near 0, where the subtraction
+    // has no digits left.
+    let across = n.cross((l + v).normalized());
+    let far = across.dot(across).min(1.0);
+    // A sharper lobe than this is under the cap anyway.
+    let r = (1.0 - gloss).max(0.05);
+    let a2 = (r * r) * (r * r);
+    let d = far + (1.0 - far) * a2;
+    let mask = |c: f32| sqrt(c * c * (1.0 - a2) + a2);
+    let vis = 0.5 * nl / (nv * mask(nl) + nl * mask(nv));
+    (a2 / (d * d) * vis).min(BRIGHTEST_HIGHLIGHT)
 }
 
 /// `c` under `fog` at view depth `z`, mixed in linear light.
@@ -542,6 +658,12 @@ pub struct ShadowLookup {
     pub taps: u32,
     /// [`crate::ShadowSettings::distance`].
     pub distance: f32,
+    /// Under a normal bias, whose points stay where they are: the map depth
+    /// a surface at 45° to the sun gains across the whole map
+    /// ([`crate::shadow::ShadowMapFit::across`]). The compares reach that
+    /// much deeper over their own width, or a slope would shadow itself.
+    /// 0: `offset` takes the point off its surface instead.
+    pub across: f32,
 }
 
 impl ShadowLookup {
@@ -562,7 +684,23 @@ impl ShadowLookup {
             spacing: (1.0 + softness as f32 / 255.0 * 1.5) / size.max(1) as f32,
             taps,
             distance,
+            across: 0.0,
         }
+    }
+
+    /// The map depth a surface of normal `n` gains toward the sun from the
+    /// point to the farthest texel its compares read, less what the light
+    /// pass's slope bias already gives.
+    fn rise(&self, n: Vec3, ndl: f32) -> f32 {
+        if self.across <= 0.0 {
+            return 0.0;
+        }
+        let texel = 1.0 / self.size.max(1) as f32;
+        let reach = (self.taps as f32 - 1.0) * 0.5 * self.spacing + texel;
+        let m = &self.matrix.m;
+        let along = |r: [f32; 4]| Vec3::new(r[0], r[1], r[2]).dot(n).abs();
+        let (x, y) = (along(m[0]), along(m[1]));
+        self.across * (reach * (x + y) - 1.5 * texel * x.max(y)) / ndl.max(0.01)
     }
 
     /// How much of the sun reaches the point `pos` of unit normal `n` at
@@ -589,7 +727,7 @@ impl ShadowLookup {
         if edge >= 1.0 || m.z >= 1.0 {
             return 1.0;
         }
-        let reference = m.z - self.bias;
+        let reference = m.z - self.bias - self.rise(n, ndl);
         let (u, v) = (m.x * 0.5 + 0.5, 0.5 - m.y * 0.5);
         let half = (self.taps as f32 - 1.0) * 0.5;
         let mut lit = 0.0;
@@ -597,7 +735,8 @@ impl ShadowLookup {
             for i in 0..self.taps {
                 let du = (i as f32 - half) * self.spacing;
                 let dv = (j as f32 - half) * self.spacing;
-                lit += self.compare(u + du, v + dv, reference, depth);
+                let s = self.size as f32;
+                lit += bilinear_compare((u + du) * s, (v + dv) * s, self.size, reference, depth);
             }
         }
         let blocked = 1.0 - lit / (self.taps * self.taps) as f32;
@@ -605,26 +744,32 @@ impl ShadowLookup {
             * (1.0 - smoothstep(0.9, 1.0, edge));
         1.0 - strength.clamp(0.0, 1.0) * blocked * fade
     }
+}
 
-    /// One bilinear compare: the share of the four texels around the UV
-    /// that are not in front of `reference`.
-    fn compare(&self, u: f32, v: f32, reference: f32, depth: &dyn Fn(i32, i32) -> f32) -> f32 {
-        let s = self.size as f32;
-        let (x, y) = (u * s - 0.5, v * s - 0.5);
-        let floor = |v: f32| {
-            let i = v as i32;
-            if (i as f32) > v { i - 1 } else { i }
-        };
-        let (x0, y0) = (floor(x), floor(y));
-        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
-        let top = self.size as i32 - 1;
-        let lit = |x: i32, y: i32| {
-            let d = depth(x.clamp(0, top), y.clamp(0, top));
-            if reference <= d { 1.0 } else { 0.0 }
-        };
-        let row = |y| lit(x0, y) * (1.0 - fx) + lit(x0 + 1, y) * fx;
-        row(y0) * (1.0 - fy) + row(y0 + 1) * fy
-    }
+/// One bilinear compare of a depth map of `size` texels a side: the share
+/// of the four texels around (`x`, `y`), in texels, that are not in front
+/// of `reference`.
+pub(crate) fn bilinear_compare(
+    x: f32,
+    y: f32,
+    size: u32,
+    reference: f32,
+    depth: &dyn Fn(i32, i32) -> f32,
+) -> f32 {
+    let (x, y) = (x - 0.5, y - 0.5);
+    let floor = |v: f32| {
+        let i = v as i32;
+        if (i as f32) > v { i - 1 } else { i }
+    };
+    let (x0, y0) = (floor(x), floor(y));
+    let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+    let top = size as i32 - 1;
+    let lit = |x: i32, y: i32| {
+        let d = depth(x.clamp(0, top), y.clamp(0, top));
+        if reference <= d { 1.0 } else { 0.0 }
+    };
+    let row = |y| lit(x0, y) * (1.0 - fx) + lit(x0 + 1, y) * fx;
+    row(y0) * (1.0 - fy) + row(y0 + 1) * fy
 }
 
 /// A color's RGB in linear light.
@@ -663,6 +808,16 @@ pub fn over(dst: Color, src: Color) -> Color {
 pub fn add(dst: Color, src: Color) -> Color {
     let a = src.a as f32 / 255.0;
     display(linear(dst) + linear(src) * a)
+}
+
+/// `src` multiplied over `dst` in linear light: `dst · (src·a + 1 − a)`
+/// ([`crate::Blend::Multiply`] under [`LinearBlend`], issue #222, ADR 0085).
+/// White or zero alpha leaves `dst` unchanged; full-alpha black yields black.
+pub fn multiply(dst: Color, src: Color) -> Color {
+    let a = src.a as f32 / 255.0;
+    let one = 1.0 - a;
+    let by = linear(src) * a + Vec3::new(one, one, one);
+    display(mul(linear(dst), by))
 }
 
 /// A premultiplied source over `dst` in linear light: `src + dst·(1 − a)`,

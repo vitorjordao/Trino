@@ -88,6 +88,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TPFX"]),
     },
     Target {
+        name: "ttun",
+        formats: &["TTUN"],
+        run: c::ttun,
+        max_len: 4096,
+        seeds: Seeds::Magic(&[b"TTUN"]),
+    },
+    Target {
         name: "timp",
         formats: &["TIMP"],
         run: c::timp,
@@ -222,7 +229,7 @@ pub const TARGETS: &[Target] = &[
     },
     Target {
         name: "save_frame",
-        formats: &["save frame", "save slots", "TS", "T2"],
+        formats: &["save frame", "save slots", "TS", "T2", "T3"],
         run: c::save_frame,
         max_len: 4096,
         seeds: Seeds::Committed,
@@ -322,7 +329,13 @@ pub const TARGETS: &[Target] = &[
     #[cfg(feature = "host")]
     Target {
         name: "ron",
-        formats: &["material RON", "ui RON", "i18n RON", "achievements RON"],
+        formats: &[
+            "material RON",
+            "ui RON",
+            "i18n RON",
+            "achievements RON",
+            "tuning RON",
+        ],
         run: host_targets::ron,
         max_len: 1 << 15,
         seeds: Seeds::Files(&[
@@ -345,7 +358,7 @@ pub const TARGETS: &[Target] = &[
     #[cfg(feature = "host")]
     Target {
         name: "pc_asset",
-        formats: &["TSPR", "TSPM", "TSPD", "TBCN", "TSND", "PC asset"],
+        formats: &["TSPR", "TSPM", "TSPD", "TBCN", "TBCS", "TSND", "PC asset"],
         run: host_targets::pc_asset,
         max_len: 1 << 16,
         seeds: Seeds::Committed,

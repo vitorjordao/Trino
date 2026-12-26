@@ -11,6 +11,7 @@
 //! | an emissive strength or a metal on some draw | v13: v12's layout |
 //! | a decal, a clamped or a scrolling texture on some draw | v14: v12's layout |
 //! | a stylized liquid on some node, with or without the rest | v15: v12's layout |
+//! | a light on some node, with or without the rest | v16: v12's layout plus the lights pointer |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -21,8 +22,9 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION,
+    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -168,6 +170,7 @@ fn data_table_len(blob: &[u8]) -> usize {
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
             TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
+            TSCN_LIGHTS_VERSION => 24,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -270,10 +273,10 @@ fn each_version_loads_and_the_next_is_refused() {
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_LIQUID_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_LIGHTS_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_LIQUID_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_LIGHTS_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }
@@ -330,4 +333,45 @@ fn materials_make_it_v12_and_keep_everything_else_of_the_lower_rungs() {
     // The view a streamed scene is read through checks it too.
     let view = TscnView::parse(&blob).unwrap();
     view.validate_surfaces().unwrap();
+}
+
+/// A light changes nothing of what was there: the same physics and props,
+/// the same nodes but for the word of the one that carries it, eight bytes of
+/// environment and its section more.
+#[test]
+fn a_light_makes_it_v16_and_leaves_the_rest() {
+    use trino_core::scene::{TSCN_ACCESS_BYTES, TSCN_NODE_BYTES, TSCN_PHYSICS_BYTES};
+    for rung in [
+        straight(),
+        turned(),
+        with_props(turned()),
+        with_materials(turned()),
+    ] {
+        let before = bake(&rung);
+        assert!(version(&before) < TSCN_LIGHTS_VERSION);
+        let mut lit = rung.clone();
+        lit.entities[1].light = Some(trino_scene::LightComponent::default());
+        let blob = bake(&lit);
+        assert_eq!(version(&blob), TSCN_LIGHTS_VERSION);
+        assert_eq!(physics_bytes(&blob), physics_bytes(&before));
+        let nodes = |b: &[u8]| {
+            let end = b.len() - data_table_len(b);
+            b[end - rung.entities.len() * TSCN_NODE_BYTES..end].to_vec()
+        };
+        // (But for the word of the second one that names it.)
+        let mut named = nodes(&before);
+        let word = 2 * TSCN_NODE_BYTES - TSCN_ACCESS_BYTES - TSCN_PHYSICS_BYTES - 2;
+        assert_eq!(named[word..word + 2], [0, 0]);
+        named[word] = 1;
+        assert!(nodes(&blob) == named);
+        let read = |b: &[u8]| BakedScene::parse(b.to_vec().leak()).unwrap();
+        let (a, b) = (read(&before), read(&blob));
+        assert_eq!(a.props_section().is_empty(), b.props_section().is_empty());
+        b.validate_lights().unwrap();
+        b.validate_surfaces().unwrap();
+        for (i, (x, y)) in a.nodes().zip(b.nodes()).enumerate() {
+            assert_eq!(y.light, (i == 1) as u16);
+            assert_eq!((x.name, x.matrix, x.model), (y.name, y.matrix, y.model));
+        }
+    }
 }

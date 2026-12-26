@@ -24,3 +24,8 @@ trino-game-api = { workspace = true }
 # (`TRINO_3DS_ENTITY_LAYOUT=1`: never run in Azahar by CI). The PC (xtask's
 # tests) and the Web host turn it on.
 entity-layout = []
+# The `scene lights` step on the N64: 14 KB with the picker it links, more
+# than the base console's self-test heap has to spare, so its ROM has it only
+# on request (`TRINO_N64_SCENE_LIGHTS=1 cargo xtask test n64 --expansion-pak
+# on`). Every other target always runs it.
+scene-lights = []

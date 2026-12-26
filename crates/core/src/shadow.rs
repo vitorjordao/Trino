@@ -108,6 +108,16 @@ pub struct ShadowSettings {
     /// default) keeps ADR 0025's: a blob fades over `4 × its radius + 1`
     /// m, the map never; planar shadows never fade with height.
     pub fade_distance: f32,
+    /// How far the casters of the [`ShadowTier::Map`] tier are pulled in
+    /// along their own normals, in texels of the map, where the light only
+    /// grazes them ([`caster_pull`]): a post casts a shadow narrower than
+    /// itself, a wall face-on to the light one of its own width. What is
+    /// thinner than the pull turns inside out. The engine's other guard
+    /// against a surface shadowing itself, looking a texel off the
+    /// receiver's normal, is off then: a slope is let gain as much depth as
+    /// the filter reaches along it instead. 0 (the default) keeps the casters
+    /// whole and that guard on. The other tiers and the lamps' maps ignore it.
+    pub normal_bias: f32,
 }
 
 impl ShadowSettings {
@@ -119,7 +129,12 @@ impl ShadowSettings {
         color: Color::rgba(0, 0, 0, 140),
         soft_growth: 0.0,
         fade_distance: 0.0,
+        normal_bias: 0.0,
     };
+
+    /// Largest [`normal_bias`](Self::normal_bias)
+    /// [`clamped`](Self::clamped) keeps.
+    pub const MAX_NORMAL_BIAS: f32 = 16.0;
 
     /// Largest [`soft_growth`](Self::soft_growth) [`clamped`](Self::clamped)
     /// keeps.
@@ -129,7 +144,8 @@ impl ShadowSettings {
     /// 256..=4096, a distance of 1 to 1000 m (NaN takes the default), a
     /// `soft_growth` of 0 to [`MAX_SOFT_GROWTH`](Self::MAX_SOFT_GROWTH)
     /// and a `fade_distance` of 0 or more (NaN and negatives take 0, the
-    /// old look; infinity never fades).
+    /// old look; infinity never fades), a `normal_bias` of 0 to
+    /// [`MAX_NORMAL_BIAS`](Self::MAX_NORMAL_BIAS).
     pub fn clamped(&self) -> ShadowSettings {
         let d = ShadowSettings::DEFAULT;
         let map_size = match self.map_size {
@@ -147,6 +163,11 @@ impl ShadowSettings {
         } else {
             0.0
         };
+        let normal_bias = if self.normal_bias > 0.0 {
+            self.normal_bias.min(Self::MAX_NORMAL_BIAS)
+        } else {
+            0.0
+        };
         ShadowSettings {
             map_size,
             distance: if self.distance.is_nan() {
@@ -156,6 +177,7 @@ impl ShadowSettings {
             },
             soft_growth,
             fade_distance,
+            normal_bias,
             ..*self
         }
     }
@@ -725,6 +747,34 @@ pub struct ShadowMapFit {
     pub depth: f32,
     /// The box's half width, world units.
     pub radius: f32,
+}
+
+impl ShadowMapFit {
+    /// What turns a surface's slope into the map depth it gains per unit of
+    /// map UV: times a row of [`matrix`](Self::matrix) along its normal,
+    /// over the normal's share toward the light.
+    pub fn across(&self) -> f32 {
+        2.0 * self.radius * self.radius / self.depth
+    }
+}
+
+/// How far a caster's vertex of unit normal `n` moves on its way into the
+/// sun's map ([`ShadowSettings::normal_bias`]): inwards along it by `reach`
+/// (the bias times the texel's world size) times `1 - n·l`, `to_light` (`l`)
+/// the unit direction to the sun. Nothing for a face square to the light,
+/// all of `reach` from the edge the light grazes on. A vertex without a
+/// normal stays.
+///
+/// The map then holds what the light sees of a caster: the faces of a
+/// one-sided draw that turn away from it ([`faces_light`]) are left out.
+pub fn caster_pull(n: Vec3, to_light: Vec3, reach: f32) -> Vec3 {
+    n * (-reach * (1.0 - n.dot(to_light).max(0.0)))
+}
+
+/// Whether a caster's triangle with these vertex normals looks at the light
+/// (one without normals counts as looking).
+pub fn faces_light(normals: [Vec3; 3], to_light: Vec3) -> bool {
+    (normals[0] + normals[1] + normals[2]).dot(to_light) >= 0.0
 }
 
 /// The orthographic box from `light` (the direction it travels) over the
@@ -1401,6 +1451,36 @@ mod tests {
         let legacy = blob(old, 1.3).unwrap();
         let rise = (1.3f32 - 0.25) / (4.0 * 0.4 + 1.0);
         assert_eq!(legacy.color.a, (140.0 * (1.0 - rise) + 0.5) as u8);
+    }
+
+    /// The pull into the map: none on a face square to the light, all of the
+    /// reach from the grazed edge on, inwards; checked before it is used.
+    #[test]
+    fn casters_are_pulled_where_the_light_grazes_them() {
+        let l = Vec3::new(0.0, 1.0, 0.0);
+        let near = |a: Vec3, b: Vec3| (a - b).dot(a - b) < 1e-12;
+        assert!(near(caster_pull(l, l, 2.0), Vec3::ZERO));
+        let side = Vec3::new(1.0, 0.0, 0.0);
+        assert!(near(caster_pull(side, l, 2.0), side * -2.0));
+        let slope = Vec3::new(0.8, 0.6, 0.0);
+        assert!(near(caster_pull(slope, l, 2.0), slope * -0.8));
+        let under = Vec3::new(0.8, -0.6, 0.0);
+        assert!(near(caster_pull(under, l, 2.0), under * -2.0));
+        assert!(near(caster_pull(Vec3::ZERO, l, 2.0), Vec3::ZERO));
+
+        assert!(faces_light([l, side, side], l) && faces_light([Vec3::ZERO; 3], l));
+        assert!(!faces_light([under, side, side], l));
+
+        let bias = |normal_bias: f32| {
+            let s = ShadowSettings {
+                normal_bias,
+                ..ShadowSettings::DEFAULT
+            };
+            s.clamped().normal_bias
+        };
+        assert_eq!(ShadowSettings::DEFAULT.normal_bias, 0.0);
+        assert_eq!([bias(-1.0), bias(f32::NAN), bias(2.5)], [0.0, 0.0, 2.5]);
+        assert_eq!(bias(f32::INFINITY), ShadowSettings::MAX_NORMAL_BIAS);
     }
 
     #[test]

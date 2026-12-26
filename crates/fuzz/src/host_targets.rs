@@ -117,6 +117,7 @@ pub fn tsn2_decode(data: &[u8]) {
         trino_platform_pc::audio::decode_blob_limit(
             blob.codec,
             blob.sample_rate,
+            blob.channels as usize,
             blob.payload,
             TSN2_DECODE_SAMPLES,
         )
@@ -207,6 +208,12 @@ pub fn ron(data: &[u8]) {
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
+    if let Ok(d) = s::tuning::TuningDef::from_ron(t) {
+        let blob = d.to_blob();
+        let opened = trino_core::tuning::TuningReader::open(&blob, d.schema());
+        assert_eq!(opened.expect("a written TTUN opens").0, d.version);
+        keep(d.to_rust("table", t, "a.ron", "a.ron").is_ok());
+    }
     keep(s::i18n::parse_csv(t).map(|r| r.len()));
 }
 
@@ -281,7 +288,11 @@ pub fn pc_asset(data: &[u8]) {
     let kind = KINDS[k as usize % KINDS.len()];
     if let Ok(a) = trino_asset_pipeline::parse_baked(kind, rest.to_vec()) {
         for s in &a.sprites {
-            assert_eq!(s.rgba.len() as u64, s.width as u64 * s.height as u64 * 4);
+            // Blocks alone (issue #309) or a master: pixels either way.
+            assert_eq!(
+                s.pc_pixels().len() as u64,
+                s.width as u64 * s.height as u64 * 4
+            );
         }
         for m in &a.models {
             assert!(trino_core::render3d::Mesh::from_tmdl(&m.tmdl).is_ok());

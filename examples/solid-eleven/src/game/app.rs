@@ -1597,8 +1597,9 @@ impl SolidElevenGame {
             // Versioned (issue #121): an untagged save is version 0, which
             // `migrate_save` brings forward.
             if let Ok(l) = trino_core::save::load_game(self, platform, &mut buf, SAVE_FORMAT) {
-                if l.from > SAVE_FORMAT {
+                if l.from > SAVE_FORMAT || l.status == trino_core::SaveStatus::UnsupportedVersion {
                     self.save_blocked = true;
+                    platform.log("solid-eleven: the save is from a newer version: not saving\n");
                     self.save_notice(S::SaveNewer, false);
                 } else {
                     if let Some((career, settings)) = Career::load(&buf[..l.len]) {

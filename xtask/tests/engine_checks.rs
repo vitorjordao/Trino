@@ -230,6 +230,57 @@ fn the_linear_light_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `lamp shadow` step: the native profile blocks a marked lamp on both
+/// T&L paths; the console profiles have no such maps.
+#[test]
+fn the_lamp_shadow_step_probes_the_native_profile_only() {
+    use castle64::selftest::{DynamicProbe, lamp_shadow};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = if profile == SimProfile::Native {
+            DynamicProbe::Probed
+        } else {
+            DynamicProbe::NoneHere
+        };
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(lamp_shadow(&mut renderer), Ok(want), "GPU path {gpu}");
+        }
+    }
+}
+
+/// The `linear sky` step (issue #299, ADR 0089): the native profile shows
+/// what the core works out on both T&L paths, and its picture is the golden;
+/// the console profiles have no such tier.
+#[test]
+fn the_linear_sky_step_probes_the_native_profile_only() {
+    use castle64::linear_sky::{linear_sky, linear_sky_frame};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(linear_sky(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                linear_sky_frame(&mut renderer);
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("linear_sky", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
 /// The `linear blend` step: the native profile shows the numbers worked out
 /// by hand on both T&L paths; the console profiles have no such tier.
 #[test]
@@ -248,6 +299,29 @@ fn the_linear_blend_step_probes_the_native_profile_only() {
         for gpu in [true, false] {
             renderer.set_hw_tnl(gpu);
             assert_eq!(linear_blend(&mut renderer), Ok(want), "GPU path {gpu}");
+        }
+    }
+}
+
+/// The `any scale`, `draw order`, `draw modes` and `runtime textures` steps
+/// (issue #222): their pixels are read on the native profile, on both T&L paths. The console
+/// profiles, which `engine_checks` runs on, ignore what they draw with.
+#[test]
+fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
+    use castle64::selftest::{any_scale, draw_modes, draw_order, runtime_textures};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let want = Ok(profile == SimProfile::Native);
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            let what = format!("{profile:?}, GPU path {gpu}");
+            assert_eq!(any_scale(&mut renderer), want, "any scale, {what}");
+            assert_eq!(draw_order(&mut renderer), want, "draw order, {what}");
+            assert_eq!(draw_modes(&mut renderer), want, "draw modes, {what}");
+            assert_eq!(runtime_textures(&mut renderer), want, "textures, {what}");
         }
     }
 }
@@ -1399,6 +1473,27 @@ fn the_liquid_probes_pass_on_the_pc_and_the_web_profile() {
                 castle64::selftest::liquid(&mut renderer),
                 Ok(true),
                 "{profile:?}, gpu {hw}"
+            );
+        }
+    }
+}
+
+/// The `draw 2d` step where the sprite filter is on (issue #249): the
+/// console profiles above leave it out, and with it the turned cards.
+#[test]
+fn the_draw_2d_step_probes_the_sprite_filter_where_it_is_on() {
+    for profile in [SimProfile::Native, SimProfile::Web] {
+        let save_dir = tempfile::tempdir().unwrap();
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        assert!(trino_core::Renderer::caps(&renderer).sprite_filter);
+        for (w, h) in [(640, 480), (480, 272), (1280, 720)] {
+            renderer.set_internal_size(w, h);
+            assert_eq!(
+                castle64::selftest::draw_2d(&mut renderer),
+                Ok(true),
+                "{profile:?} at {w}x{h}"
             );
         }
     }

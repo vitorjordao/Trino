@@ -68,6 +68,42 @@ front of it, and `world_to_screen_visible` for on-picture only. [ADR 0059](adr/0
 side by side with ImageMagick. The real console frames, from ares and Azahar, are in the
 [README](../README.md#one-scene-three-machines).*
 
+A draw takes any matrix. One that stretches unevenly, shears or mirrors is lit and culled as
+the mesh baked that way on the PC and the Web (`Caps::any_scale`,
+[ADR 0081](adr/0081-any-scale-and-mirror.md)). The N64 and the 3DS light a stretched curve by
+the matrix and show a mirrored model's inside: bake those at their size. A game that rewound
+mirrored triangles by hand keeps that for the consoles alone ([CHANGELOG](../CHANGELOG.md)).
+
+Translucent draws sort by distance. On the PC and the Web a game can say otherwise
+(`Caps::draw_order`, [ADR 0082](adr/0082-blend-and-order.md)): `ModelParams::with_order` puts a
+draw under or over the others of its batch (a 2D draw, any `set_camera` and a `set_linear_blend`
+that changes the scene end one), and `DrawFlags::BLEND` makes one blend at full alpha.
+`set_dynamic_mesh_limit` raises the 256 `draw_mesh` calls a frame, and `dropped_meshes` says
+which ones drew nothing.
+
+Three more modes there (`Caps::draw_modes`, [ADR 0085](adr/0085-cutoff-back-faces-multiply.md)):
+`set_alpha_cutoff` picks the alpha a leaf is cut at, in the picture and in its mapped shadow (the
+sun's, or a marked lamp's); `set_back_faces` draws only the faces that turn away, for an outline by
+an inverted hull, mirrored or not; and `Blend::Multiply` darkens or tints what is behind, fading to
+nothing in fog. The consoles cut at one half, draw front faces and take a multiply as an ordinary
+blend.
+
+A frame in linear light can cost half its color memory
+([ADR 0090](adr/0090-cost-of-a-linear-frame.md)): `PostSettings::precision` at `Bits32` draws the
+post stack's scene and its bloom in 32 bits a pixel where the adapter can, with coarser steps.
+Opaque draws go from near to far, and `with_order` puts a sky or a sea after them.
+
+Under `linear_light` surfaces can mirror a sky of any shape by height, thin bright horizon included
+(`SkyTable`, `push_sky`), a spot fades by the curve the game picks (`LinearLight::cone`), and glass
+or smoke can take the shadows that fall on it (`set_translucent_shadows`): PC and Web,
+[ADR 0089](adr/0089-reflected-sky-table.md).
+
+A game can write its own textures while it runs, on the PC and the Web
+([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.
+`write_texture` takes a handle, the pixels and a version; the same version uploads nothing, a new
+one shows in the same frame, and the handle goes wherever a sprite's does. The consoles refuse it
+(`Caps::max_runtime_textures`).
+
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#rendering), ADRs
 [0003](adr/0003-software-tnl-3d.md) (software T&L), [0007](adr/0007-n64-rsp-tnl.md) and
 [0018](adr/0018-n64-rsp-coverage-and-water.md) (N64 RSP),
@@ -131,9 +167,15 @@ with joint masks, clip events and root motion, and returns an `AnimRef` every ba
 already draws.
 
 **You touch:** `ModelParams::anim` (`AnimRef`), `trino_core::anim::{AnimGraphInstance,
-GraphBlob, GraphTables, GraphInstance}`, `Renderer::push_pose`; manifest keys `events`,
+GraphBlob, GraphTables, GraphInstance}`, `Renderer::{push_pose, push_joint_pose}`; manifest keys `events`,
 `root_motion`, `anim_compression`, `ik`, `joint_bounds`; `Renderer::marker_world`,
 `joint_world`, `joint_bounds`; `cargo xtask model inspect`, `anim check|simulate`.
+
+**A pose from code.** On the PC and the Web a game that has its own animator gives the
+joints' matrices and the renderer does the rest:
+`params.anim = renderer.push_joint_pose(model, &joints, None)`, once a frame, for any draw of
+that model. The model needs a skeleton, not clips.
+[ADR 0078](adr/0078-joint-poses.md).
 
 **Markers and joint boxes.** A glTF empty (a hand socket, a hinge, a pin) bakes as a named
 marker on the joint it follows, so a thrown object starts at the hand:
@@ -171,7 +213,9 @@ same files, and a running editor or scene player reloads them. An entity's `plat
 block swaps its model, material or scale per target, or leaves it out. An entity can also
 carry typed game data, `props` (a kind and fields, with references to other entities),
 baked next to the nodes and read without allocation with `BakedScene::props(node)`
-(ADR 0053). A model baked with `submeshes = true` keeps one range per glTF material (up to
+(ADR 0053); `assets/props.schema.ron` gives each field a type, a range, a unit and a gizmo in
+the editor (ADR 0092). A prefab instance can move a part, change one key of its props, its
+shadow or its collider and still follow its prefab. A model baked with `submeshes = true` keeps one range per glTF material (up to
 8, a texture each) and an entity gives each range a material with `materials: [..]`
 (ADR 0059).
 
@@ -186,6 +230,7 @@ baked next to the nodes and read without allocation with `BakedScene::props(node
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
 [0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md),
+[0092](adr/0092-props-schema-and-instance-overrides.md),
 [0055](adr/0059-tmdl-submeshes.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
@@ -230,7 +275,7 @@ Read more: [ARCHITECTURE.md](ARCHITECTURE.md#physics-issue-66-adr-0035),
 
 ## Audio
 
-One mono WAV master per sound bakes to the codec each platform's hardware plays best;
+One WAV master per sound bakes to the codec each platform's hardware plays best;
 music streams everywhere. Mixing (master × bus × duck) is core arithmetic, so every
 backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 `play_music`, `set_bus_volume`; `assets/audio.toml` is the project's mix.
@@ -241,7 +286,9 @@ backend mixes alike. `Audio::play_sound`, `play_sound_with` (positional voices),
 | Streaming | worker thread + lock-free ring | 8192-sample chunks ≤ 1 s ahead | wav64 from the cartridge | RomFS chunks, an audio thread on the worker core |
 | Bus filters | low-pass, high-pass, band-pass | the same, as `BiquadFilterNode`s | none | none |
 | `pause_bus` | yes | yes | no | yes |
-| Music pan | yes | yes | yes | yes |
+| Stereo music (`[music.*]`) | yes | yes | averaged to mono | averaged to mono |
+| A stereo track as a voice (`play_music_voice`), the music's width (`set_music_width`) | yes | yes | no | no |
+| Music pan | yes (a stereo track: balance) | the same | yes | yes |
 | Pitch range | 0.25..=4 | 0.25..=4 | 0.5..=2 (at most 44.1 kHz) | 0.5..=2 |
 
 `Audio::audio_features()` says which of these a backend does. A `.ogg` master ships as it is on the
@@ -377,6 +424,7 @@ best it can afford.
 | | PC / Web | N64 | 3DS |
 |---|---|---|---|
 | `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
+| Lights in scenes (the `light` component, `LightPicker`) | the best 8 from the camera, 2 of them with a shadow | the best 2, when the game calls the picker | the best 4 |
 | `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
 | Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
 | `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |
@@ -386,7 +434,7 @@ best it can afford.
 *The same three features on three tiers, from the PC's native, N64 and 3DS profiles
 (goldens `lights_*`, `water_*` and `shadows_*` in [`tests/golden/pc`](../tests/golden/pc)).*
 
-Read more: ADRs [0010](adr/0010-local-lights-per-tier.md),
+Read more: ADRs [0010](adr/0010-local-lights-per-tier.md), [0088](adr/0088-scene-lights.md),
 [0025](adr/0025-shadows-per-tier.md), [0014](adr/0014-ambient-occlusion-per-tier.md),
 [0015](adr/0015-water-surfaces-per-tier.md), [0011](adr/0011-texture-filter-and-detail.md)
 (texture filter and detail layer).
@@ -421,7 +469,8 @@ hashed with `Rng::hash_into`): the cookbook has the recipes for a fixed-step loo
 and sequences as data, and checkpoints as a copy of plain state. Rotations (`Quat`, `EulerOrder`), the scalar helpers a port
 needs (`scalar::lerp`, `smooth_damp`, `move_towards`…), keyframe `Curve`s authored as
 `*.curve.ron`, and color `Gradient`s are in the core; a particle effect reads them through
-`ParticleLook`.
+`ParticleLook`. The balance is a typed table (`[tuning.*]`, [ADR 0087](adr/0087-tuning-tables.md)): RON
+checked by line, constants on every target, changed in the running game on the PC.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
@@ -450,18 +499,21 @@ skills [`profiling`](../.agents/skills/profiling/SKILL.md),
 ## Robustness
 
 Every parser has a fuzz target (37 of them, `crates/fuzz`): `cargo test` replays the seeds
-and every crash reproducer on each PR, libFuzzer with ASan runs nightly with Miri. Saves
-live in two slots with sequence numbers and checksums (the N64 EEPROM's halves, `.a`/`.b`
-files, two `localStorage` keys), so a cut write falls back to the other slot;
+and every crash reproducer on each PR, libFuzzer with ASan runs nightly with Miri. Saves live in two slots with sequence numbers and checksums (the N64 EEPROM's halves,
+`.a`/`.b` files, two `localStorage` keys), so a cut write falls back to the other slot;
 `Platform::save_status` says what the read found, and `Game::migrate_save` brings old
-versions forward.
+versions forward. On the PC and the Web, saves past 64 KB use the versioned `"T3"` slot
+header up to the full 1 MiB capacity, and when both slots are unreadable one copy is kept
+aside (`<save>.corrupted` / `<key>.corrupted`, reported by `Platform::save_corrupted_backup`)
+before the next write replaces them (ADR 0079).
 
 | Save medium (`Caps::save_bytes`) | PC | Web | N64 | 3DS |
 |---|---|---|---|---|
-| | file, 1 MB | `localStorage`, 1 MB | 16 Kbit EEPROM, 2048 bytes | SD card, 64 KB |
+| | file, 1 MiB (`T2`/`T3`) | `localStorage`, 1 MiB (`T2`/`T3`) | 16 Kbit EEPROM, 2048 bytes (2032 B usable) | SD card, 64 KB (65 520 B usable) |
 
 Read more: [ARCHITECTURE.md](ARCHITECTURE.md#robustness-fuzzing-and-saves-issue-68-adr-0037),
-[ADR 0037](adr/0037-robustness-fuzzing-and-save-recovery.md); skill
+[ADR 0037](adr/0037-robustness-fuzzing-and-save-recovery.md),
+[ADR 0079](adr/0079-save-capacity-and-backup.md); skill
 [`robustness`](../.agents/skills/robustness/SKILL.md).
 
 ## Fingers, focus and mobile
@@ -506,6 +558,7 @@ decide whether to show the entry; the calls themselves are safe everywhere.
 | `display_density` | the window's scale factor | `devicePixelRatio`, read every frame | 1 | 1 |
 | `request_quit` | ends the run after the frame | no-op (`can_quit` is false: a page can't close its tab) | no-op | no-op |
 | `open_url` | the default browser, through the OS launcher with no shell | a new tab, only on a click, key or tap (`NeedsGesture` otherwise) | `Unsupported` | `Unsupported` |
+| `set_cursor` (`Caps::cursor_control`) | `Normal`, `Hidden`, `Locked` (`Locked`→`Confined` on X11; clamped virtual pointer from `DeviceEvent::MouseMotion`, real OS pointer restored on unlock; unbounded 360° delta in #285); restored on focus loss and panic | CSS `cursor` + Pointer Lock (clamped virtual pointer, external locks left alone); restored on `blur`/hidden/Escape/panic | no-op (`false`) | no-op (`false`) |
 
 **The last call** (issue #221): `Game::closing(platform)` runs before the game ends, to write
 what changed since the last `save_write`.

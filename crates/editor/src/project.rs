@@ -683,7 +683,7 @@ fn n64_tmem(manifest: Option<&Manifest>, logical: &str, width: u32, height: u32)
 /// Renders small model/material previews with the real renderer (offscreen,
 /// read back once per asset change) for the Assets panel.
 pub struct Thumbnailer {
-    renderer: PcRenderer,
+    renderer: Box<PcRenderer>,
     sphere: ModelId,
 }
 
@@ -691,7 +691,7 @@ pub const THUMB: u32 = 88;
 
 impl Thumbnailer {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let mut renderer = PcRenderer::with_device(device, queue, SimProfile::Native);
+        let mut renderer = Box::new(PcRenderer::with_device(device, queue, SimProfile::Native));
         renderer.set_internal_size(THUMB, THUMB);
         let sphere = ModelId(trino_core::asset_id("__editor/sphere"));
         let prim = Primitive {
@@ -711,7 +711,7 @@ impl Thumbnailer {
         radius: f32,
         params: &ModelParams,
     ) -> egui::ColorImage {
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;
@@ -795,7 +795,7 @@ impl Thumbnailer {
         );
         let d = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
         let radius = (d.dot(d).sqrt() * 0.5).max(0.05);
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;

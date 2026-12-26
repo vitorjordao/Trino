@@ -40,6 +40,8 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
     let mut slot = vec![0u8; 256];
     let n = save::encode_slot(5, b"slot file save", &mut slot).unwrap();
     put("save_frame", "slot-file", slot[..n].to_vec());
+    let n3 = save::encode_slot_v3(6, b"slot file v3 save", &mut slot).unwrap();
+    put("save_frame", "slot-file-v3", slot[..n3].to_vec());
 
     // The save compressor.
     let mut lz = save::Lz::default();
@@ -109,6 +111,27 @@ pub fn generated() -> Vec<(&'static str, String, Vec<u8>)> {
             .to_vec(),
     );
 
+    // A tuning table: one round of the target's fields (issue #184).
+    let mut fields = 2u32.to_le_bytes().to_vec();
+    fields.extend("hi".bytes());
+    fields.extend(2.5f32.to_le_bytes());
+    fields.extend((-3i32).to_le_bytes());
+    fields.push(1);
+    for v in [1.0f32, 2.0, 3.0, 4.0, 5.0] {
+        fields.extend(v.to_le_bytes());
+    }
+    fields.extend([9, 8, 7, 255]);
+    for v in [0.1f32, 0.2, 0.3] {
+        fields.extend(v.to_le_bytes());
+    }
+    let mut table = trino_core::tuning::TTUN_MAGIC.to_vec();
+    for word in [trino_core::tuning::TTUN_FORMAT, 0x1234_5678, 3] {
+        table.extend(word.to_le_bytes());
+    }
+    table.extend((fields.len() as u32).to_le_bytes());
+    table.extend(fields);
+    put("ttun", "table", table);
+
     // A trace packet.
     let mut ring = trino_core::trace::TraceRing::<64>::default();
     ring.zone("frame", 0, 10, 200);
@@ -139,6 +162,29 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         "zeros".to_string(),
         trino_asset_pipeline::lz4::compress(&[0u8; 2000]),
     ));
+    // A sprite as its BC blocks alone (issue #309), which only a package's bake
+    // writes: the PC loader's kind byte, then a mipmapped `TBCS` file.
+    {
+        use trino_asset_pipeline::{BcFormat, texture::bc};
+        use trino_core::{SpriteAlpha, mip::MipAlpha};
+        let rgba: Vec<u8> = (0..16 * 16u32)
+            .flat_map(|i| [(i * 3) as u8, i as u8, 90, if i % 4 < 2 { 0 } else { 255 }])
+            .collect();
+        let format = BcFormat::Bc3;
+        let blocks = format.encode_chain(16, 16, &rgba, MipAlpha::Opacity);
+        let file = bc::BlockSprite {
+            width: 16,
+            height: 16,
+            format,
+            traits: bc::Traits {
+                chain: Some(MipAlpha::Opacity),
+                alpha: SpriteAlpha::Cutout,
+            },
+            blocks: &blocks,
+        }
+        .write();
+        out.push(("pc_asset", "blocks".to_string(), [&[0], &file[..]].concat()));
+    }
     // The props section (issue #174), as the scene writer writes it: none,
     // one of every type, and lists (two nodes, a reference between them).
     {
@@ -212,6 +258,7 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         codec: a::Codec::auto(trino_asset_pipeline::Platform::N3ds),
         auto: true,
         quality: 6.0,
+        stereo: false,
         sample_rate: None,
         stream: false,
         looped: true,

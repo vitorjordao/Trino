@@ -102,6 +102,11 @@ csvexport/build/tracy-csvexport run.tracy                    # zone names, count
   `zone!(trace::track::AUDIO, "mix")` on another track; `trace::counter("name", v)`;
   `trace::frame_mark(n)` (the renderers already mark frames at `begin_frame`).
 - Names are `&'static str` literals (interned, ≤ 128 per ring).
+- The PC's GPU zones are a list (`renderer/gpu_zones.rs::ZONES`, asserted in debug): a new pass
+  adds its name there and calls the `Mark` it is handed where it starts. What a linear frame costs
+  by zone, the base way and the new one in turns: `cargo test --release -p trino-platform-pc
+  --features trino-core/trace --test linear_frame -- --ignored --nocapture` (`TRINO_POWER=low` for
+  the integrated GPU, `TRINO_BENCH_SIZE`, `TRINO_BENCH_FRAMES`).
 - Put zones at stage boundaries and per draw call, **never inside the T&L** (the N64
   I-cache: `build n64` fails if `tessellate_joints::<false, false, false>` passes 16 KB or a build
   without `--trace` links the recorder).

@@ -1,0 +1,225 @@
+# Changelog
+
+What a game has to change when it moves to a newer engine, what behaves differently without a change
+on the project's side (and how to keep the old one), and what it gains. Newest first. The decisions
+behind each entry are in [docs/adr](docs/adr/), the notes of each release in `docs/releases/`.
+
+## Unreleased
+
+### Has to change
+
+- **Mirrored models: triangles inside out, winding, negative scale** (PC and Web,
+  [ADR 0081](docs/adr/0081-any-scale-and-mirror.md)). A draw whose matrix has a negative
+  determinant (a scale negative on one axis, or on all three) is now rewound by the engine where
+  `Caps::any_scale` is true: the PC's native profile and the Web. A game that reversed the
+  triangles itself is wound twice there, and shows its inside. On the N64, the 3DS and the PC's
+  console profiles nothing changed: there the game **still** has to do it.
+
+  Look in the game's code for:
+  - two indices swapped (`swap(1, 2)`, `[a, c, b]`) when a determinant or a scale is negative;
+  - a second, reversed copy of a mesh picked for the mirrored side;
+  - `double_sided: true` set only to hide the fault.
+
+  One condition keeps one code for every target:
+
+  ```rust
+  // `m` mirrors, and this target draws it as it is wound.
+  let by_hand = m.mirrors() && !r.caps().any_scale;
+  let model = if by_hand { DOOR_REVERSED } else { DOOR };
+  r.draw_model_matrix(model, &m, Material::VertexLit, &params);
+  ```
+
+  Vertices the game mirrors itself and draws with a plain matrix are not affected: keep reversing
+  those everywhere.
+- **Export scenes to code again** (`cargo xtask scene export`): `SceneNode` has a new field, `light`,
+  that code exported before doesn't write, and every module now has `LIGHTS`. `Entity` has the field
+  too: build one with `..Entity::EMPTY`. Scene files (now v11) and prefabs (v9) from before load as
+  they did, and baked scenes without a light are the same bytes.
+- **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
+  `Renderer::set_dynamic_mesh_limit`, 256 unless asked
+  (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
+- **`LinearLight` has two more fields, `cone` and `sky_table`, and `LinearPasses` one, `sky_table`**
+  (ADR 0089). A literal that names every field ends in `..LinearLight::DEFAULT` now
+  (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
+  `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
+  `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
+- **`ShadowSettings` has one more field, `normal_bias`, and `PrecompileRequest` one, `linear_blend`.** A
+  literal that names every field ends in `..ShadowSettings::DEFAULT` or `..PrecompileRequest::EVERYTHING`
+  now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
+  doesn't change.
+
+### Changed
+
+- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
+  what was edited, and an entity that moves in the list takes its comments along. A file of an older
+  version changes its number in place. Comments a save can't keep are listed in the Console.
+- **A number box that is clicked and left changes nothing** in the editor: it used to store the value
+  again, inside its range and rounded to the decimals shown.
+- **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
+  `scene check` and the bake do.
+- **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
+  #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
+  baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
+  keeps its file's size). To keep a track as it was,
+  mono and at its old size, add `mono = true` to its entry in `assets/manifest.toml`. Sound effects,
+  the N64 and the 3DS bake the same bytes as before.
+- **On the PC, a sound that loads whole is kept in 16 bits** (ADR 0077, GitHub #269): half the
+  memory. Its samples move by at most half a 16-bit step per voice, under hearing; the bytes are not
+  the old ones, so a test that compares the mix bit for bit needs a new reference. Streams, the Web
+  and the consoles don't change. Samples handed over with `upload_sound` or `upload_music` stay as
+  they were given.
+- **On the PC, a one-shot asked for while there is no output device is not born** (ADR 0075, GitHub
+  #269): `play_sound`, `play_sound_with`, and `play_voice` without a loop, which answers a voice that
+  has already ended. Before, they waited and came out all at once, or never. Loops and music still
+  start and wait. A test that counts voices on a machine without a sound card (a CI runner) uses
+  `PcAudio::new_offline`.
+- **On the PC, a lost output device is opened again** (ADR 0075), and the sound goes on from where it
+  was. Before, the game stayed silent until it was started again. This needs cpal 0.18.2.
+- **With captions on, the music controls reach the backend** (ADR 0075 §4): a crossfade fades and
+  `pause_music` pauses. Before, `Captions::wrap` cut the first and ignored the second. The N64 keeps
+  the old way.
+- **A library of the bake replaced through `paths` is always seen** (ADR 0064, GitHub #250) when the
+  key is in a cargo configuration file: also one below a published library, and with the engine as a
+  git dependency. Before, an edit to such a library kept the old assets until `--full`. A project
+  without the key bakes as before.
+- **A mouse click shorter than a frame reaches the game** (PC and Web, ADR 0045 §4, GitHub #291):
+  its button is down for one frame, where it was pressed, and up in the next, where it was let go.
+  Before, it was lost. Several between two frames are one, and a lost focus cancels one the game
+  hasn't seen. A pad button tapped between two frames of the PC reads down once too (the browsers
+  give a pad's state only, so there it is still lost). Longer clicks read as before.
+- **A shadow caster with vertices and no triangle no longer panics** under a lamp marked with
+  `set_light_shadows` (PC and Web): it casts nothing.
+- **On the Web a model's vertices go to the GPU with its first draw**, not as it loads
+  ([ADR 0091](docs/adr/0091-web-memory.md), GitHub #287): what a level loads and does not show takes no
+  video memory. Pictures don't change; a frame that shows many new models takes longer. A game with a
+  loading screen can call `trino_core::preload_model(r, model)` behind it.
+- **On the Web a group's bundle leaves memory once the group is up**, and a lost WebGL2 context comes
+  back: both read the file again through the browser's cache when they need it. A group loaded again
+  therefore takes some frames, and a page that drives several frames inside one browser task never
+  sees it ready; `WebConfig::keep_bundles = true` keeps the old way. What the game and the player had
+  set on the renderer comes back with it; the picture of a render target does not, until it is drawn
+  again (the ADR's §2).
+- **A marked lamp's shadow costs an integrated GPU much less** (PC and Web, ADR 0084, GitHub #265): the
+  same picture, with half the shader's registers.
+- **A package holds each texture once** ([ADR 0093](docs/adr/0093-package-sizes.md), GitHub #309). A
+  group's bundle on the Web has the KTX2 file and no longer the raw pixels beside it; a PC package has
+  the BC blocks and no longer the RGBA8 master (`[pc] profile = "3ds"` has the master and no blocks).
+  Nothing to do, and the pictures don't change: a browser or an adapter without compressed textures
+  decodes what is there, as before. A tool of the project that reads a PC package's
+  sprites finds `LoadedSprite::rgba` empty for blocks alone (`pc_pixels()` decodes them), and a
+  `LoadedSprite` written field by field has a new one, `alpha`. `BakeOptions` has a new one, `blocks`.
+  On the Web, publish `trino.wasm` and the group files (`.tbnd`) together: a page left open from before
+  has to be reloaded, or it misses textures of the groups it loads from then on.
+- **The occlusion over a linear scene moves by up to 4/255** (PC and Web, `LinearBlend::scene`
+  with a post stack, [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md) §5): most on dark colors under
+  a strong occlusion. It darkens the light where it lies. Every other frame keeps its bytes.
+- **The opaque draws of a batch go from near to far** (PC and Web, ADR 0090 §6): the picture is the
+  same and less of it is shaded twice. A frame may take a few more draw calls. Of two opaque
+  surfaces at exactly the same depth, which one shows may now change as the camera walks (a flicker):
+  give the one that should show `DrawFlags::DECAL` or `with_order(1)`.
+  `with_order` now counts among opaque draws too: a sky or a sea at a high order is drawn last.
+- **The trace's GPU zones `ao`, `post` and `shadow map` are now their parts** (ADR 0090 §8): `ao raw`,
+  `ao blur`, `ao apply`; `bloom`, `speed blur`, `composite`; `sun map`, `lamp maps`, `shadow apply`. A
+  script that reads the old names has to change.
+- **A `Renderer::precompile` made while another runs waits behind it** (PC and Web, ADR 0031, ADR 0090
+  §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
+  queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
+  `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
+
+### New
+
+- **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
+  textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
+- **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has
+  a `cause` (`"memory"`, `"context-lost"`) for the page to translate; the starter page does, and a
+  project's own page made before can copy it. `WebConfig::{mesh_upload_budget, release_meshes, keep_bundles,
+  idle_targets}`, `PcRenderer::{video_memory, video_memory_peak}` and `__trino.info.vram`.
+- **The linear blend's pipelines at the load** (PC and Web, ADR 0031, GitHub #307):
+  `PrecompileRequest::with_linear_blend(blend)`, for a game that calls `set_linear_blend`. Without it its
+  first frame, the first one after a change of antialiasing and the first one with a marked lamp build
+  them.
+- **`ShadowSettings::normal_bias`** (PC and Web, the sun's map, ADR 0025 §13, GitHub #308): casters
+  pulled in along their normals where the sun grazes them, in texels, for art made under such shadows.
+  0, the default, changes nothing. A sloping floor doesn't shadow itself under a soft edge either. Also in
+  scenes and the Inspector.
+- **Typed tuning tables** ([ADR 0087](docs/adr/0087-tuning-tables.md), GitHub #184): `[tuning.<name>]`
+  in the manifest names a RON file that declares its types and its tables. `cargo xtask tuning export`
+  writes it as `const` Rust (`build`, `run` and `watch` do it first), and a file edited without it
+  stops the compiler at its line. `tuning check` names wrong types, unknown and missing fields;
+  `tuning diff <rev>` prints the change as a Markdown table. With `live = true` a running PC game
+  takes a saved file through `trino_core::tuning::Live`; the N64, the 3DS and the Web use the
+  constants.
+- **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
+  GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
+  a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is
+  unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
+  toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
+  first returns `None` and the second does nothing.
+- **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
+  [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
+  field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,
+  the Scene view draws them, and `scene check`, the bake and the export refuse what doesn't fit. Without
+  the file nothing changes. An instance can move a part (`transform`), and give it its own `shadow` and
+  `collider` (or none). Scenes are v11 and prefabs v9; the baked formats are the same.
+- **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
+  [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
+  only where `caps().linear_light` (it is slow, and the consoles read no table), and
+  `light.sky_table = r.push_sky(&table)` each frame. Where the sky has a thin bright horizon, a
+  polished metal goes from 29/255 off to 0.2. The three colors stay the short form, unchanged. Ask
+  for the shaders at the load with `LinearPasses::with_sky_table`; they draw the frames without a table
+  too.
+- **`LinearLight::cone`** (also `cone:` in a scene's `linear_light`): how a spot fades toward its
+  outer angle, `Smooth` (an S) or `Squared` (the ramp squared), whatever the lamps' falloff. The
+  default is what each falloff did.
+- **`Renderer::set_translucent_shadows`**: the translucent draws after it take the sun's and the
+  marked lamps' shadows under the linear light. Off by default; they still cast none by it.
+- **A post stack in half the memory, by choice** (PC and Web, GitHub #300,
+  [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
+  ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in
+  linear light, on GPUs short of memory bandwidth. The picture has coarser steps and is about 1/255 darker.
+  A game that warms its pipelines asks with `PrecompileRequest::with_precision`; on the Web it also says
+  so in the new `WebConfig::precompile`, which the page builds from its first frame. 64 bits stay the
+  default, byte for byte. The editor's views draw it too.
+- **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
+  decals still take three a triangle.
+- **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
+  `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
+  GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`
+  in the file. A target evaluates 8 of them (the PC and the Web), 4 (the 3DS) or 2 (the N64), so a game
+  keeps a `trino_core::LightPicker` and each frame calls
+  `picker.pick(&LightView::new(&camera, screen), r.caps(), dt, world.light_sources(LIGHTS, u64::MAX))`
+  and `picker.apply(r)`: the same lights from frame to frame, faded when one takes another's place.
+  `apply` replaces the lights the game set itself (the module docs of `trino_core::scene_light` add
+  both), and a cut of the camera calls `picker.clear()`. A game that sets its lights itself and calls no
+  picker changes nothing. `cargo xtask scene budget` names the ones each
+  platform draws.
+- **Golden frames in a game's own tests** (GitHub #202,
+  [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
+  `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a
+  frame of a `Headless` run with `tests/golden/pc/<name>.png` within a tolerance;
+  `TRINO_BLESS=1` writes the PNG again. `trino.toml` takes `[test] pc_goldens`, and `cargo
+  trino test pc` fails when no test compares a listed one. New blank projects start with such
+  a test. `trino_runner_pc::headless` now also exports `SimProfile`, `PlayersInput`,
+  `InputState`, `Button` and `HwTier`.
+- Draws under a matrix that stretches unevenly or shears are lit as the mesh baked that way, on the
+  PC and the Web ([ADR 0081](docs/adr/0081-any-scale-and-mirror.md)).
+- `DrawFlags::BLEND`, `ModelParams::with_order`, `Renderer::set_dynamic_mesh_limit` and
+  `dropped_meshes` ([ADR 0082](docs/adr/0082-blend-and-order.md)). An order holds inside one batch;
+  the ADR lists what ends one.
+- `Renderer::set_alpha_cutoff`, `Renderer::set_back_faces` and `Blend::Multiply`, on the PC and the
+  Web ([ADR 0085](docs/adr/0085-cutoff-back-faces-multiply.md)): a cutoff per draw that the shadow
+  maps follow (the sun's and the marked lamps'), the back faces alone for an outline, a product with
+  what is behind. The consoles ignore the first two and draw the third as `Blend::Alpha`: ask
+  `Caps::draw_modes`. A `match` on `Blend` with no `_` arm needs one for `Multiply`.
+- `Renderer::write_texture`, `destroy_texture` and `texture_version`, on the PC and the Web
+  ([ADR 0086](docs/adr/0086-runtime-textures.md)): a texture the game writes while it runs, used
+  wherever a `SpriteId` goes, uploaded only when its version changes. The consoles refuse
+  (`Caps::max_runtime_textures` 0). A `Caps` or a `FrameStats` written field by field has two more.
+- Poses given as joint matrices, `Renderer::push_joint_pose`
+  ([ADR 0078](docs/adr/0078-joint-poses.md)).
+- Shadows of the lamps a game marks, `Renderer::set_light_shadows`, on the PC and the Web under
+  `set_linear_light` ([ADR 0084](docs/adr/0084-shadows-of-marked-lamps.md)).
+- `PrecompileRequest::with_linear(LinearPasses)`: the linear light's pipelines, and the marked
+  lamps', built at the load instead of in the first frame that needs them. Ask for it where the game
+  loads if it marks a lamp in mid-play. A `PrecompileRequest` written field by field needs
+  `linear: None`.

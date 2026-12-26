@@ -52,6 +52,9 @@ pub struct Entity {
     /// A halo at its position ([`crate::post::Glow`], issue #64): the
     /// consoles' bloom, drawn with it.
     pub glow: Option<crate::post::Glow>,
+    /// The light it carries, as its node's ([`SceneNode::light`]; 0 = none):
+    /// it follows `matrix` ([`EntityStore::light_sources`]).
+    pub light: u16,
     /// Game-defined payload.
     pub user: u32,
 }
@@ -70,6 +73,7 @@ impl Entity {
         cell: crate::vis::NO_CELL,
         visible: true,
         glow: None,
+        light: 0,
         user: 0,
     };
 
@@ -86,6 +90,7 @@ impl Entity {
             lod: node.lod,
             sound: node.sound,
             glow: node.glow,
+            light: node.light,
             cell: node.cell,
             visible: true,
             user: 0,
@@ -396,6 +401,27 @@ impl<const N: usize> EntityStore<N> {
         })
     }
 
+    /// The lights visible entities carry, out of their scene's `lights`, where
+    /// the entities are now: what a [`LightPicker`](crate::LightPicker) chooses
+    /// from (`cells`: the mask of [`crate::vis::Cells::visible`], `u64::MAX`
+    /// without cells). One store holds the lights of one scene.
+    pub fn light_sources(
+        &self,
+        lights: crate::SceneLights,
+        cells: u64,
+    ) -> impl Iterator<Item = crate::LightSource> + '_ {
+        let lit = self.iter().filter(|(_, e)| e.light != 0 && e.visible);
+        lit.filter_map(move |(id, e)| {
+            let l = lights.of(e.light)?;
+            Some(crate::LightSource {
+                id: id.index as u32 | (id.generation as u32) << 16,
+                light: l.at(&e.matrix),
+                shadow: l.shadow,
+                hidden: !crate::vis::in_view(e.cell, cells),
+            })
+        })
+    }
+
     /// Visible **trigger** entities whose collider overlaps `query`.
     pub fn triggers_overlapping<'a>(
         &'a self,
@@ -477,6 +503,7 @@ mod tests {
             character: None,
             access: None,
             surfaces: None,
+            light: 0,
         }
     }
 

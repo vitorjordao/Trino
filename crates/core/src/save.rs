@@ -761,6 +761,469 @@ pub fn slot_files_fault(
     Ok(hit)
 }
 
+// -------------------------------------------------- host slot files (T3)
+//
+// The PC and the Web promise 1 MiB of save data (`Caps::{PC,WEB}.save_bytes`),
+// which does not fit in `"T2"`'s `u16` length fields (issue #221). The
+// consoles (N64 EEPROM ≤ 2 KB, 3DS SD ≤ 64 KB) never call anything in this
+// section, so neither their on-disk format nor their linked code changes a
+// byte.
+//
+// `"T3"` keeps the same 16-byte header size (`SLOT_HEADER`):
+//   0..2   magic `"T3"`
+//   2..4   `seq: u16` (LE, same wrapping sequence space as `"T2"`)
+//   4..8   `len: u32` (LE, exact payload length in bytes)
+//   8..12  `fnv1a: u32` (LE, over `h[2..8]`, `h[12..16]` and `data`)
+//   12     `flags: u8` (`FLAG_SUM_HEADER` = 4)
+//   13     `version: u8` (`SLOT_V3_VERSION` = 1; unknown versions refused)
+//   14..16 reserved `[0, 0]`
+//
+// Writes up to `u16::MAX` bytes keep `"T2"` (byte-identical to older builds);
+// larger saves write `"T3"`. Reads accept `"T3"` (version 1), `"T2"` and the
+// pre-slot legacy file. When no slot is intact and at least one holds damaged
+// bytes (`SaveStatus::Corrupted`), `write_host_slot_files` preserves one copy
+// of the damaged slot through `HostSlotStore::keep_corrupted` before replacing
+// the slots.
+
+const MAGIC3: [u8; 2] = *b"T3";
+/// Version byte of the `"T3"` slot-file header. Any other value is refused as
+/// [`HostSlotError::UnsupportedVersion`].
+pub const SLOT_V3_VERSION: u8 = 1;
+
+/// Why a host slot file (`"T2"` or `"T3"`) is not a readable save.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum HostSlotError {
+    /// Shorter than a header, or neither `"T2"` nor `"T3"`.
+    Foreign,
+    /// A `"T3"` header whose format version this build does not know.
+    UnsupportedVersion { seq: u16, version: u8 },
+    /// A header whose data is missing, longer, or fails its checksum (the
+    /// sequence number it claims, for the recovery status).
+    Damaged(u16),
+}
+
+/// Extension of [`SlotStore`] for hosts (PC, Web) that keep one copy of a
+/// damaged or future-version save aside before overwriting it (issue #221,
+/// ADR 0079).
+pub trait HostSlotStore: SlotStore {
+    /// Keep one copy of the damaged slot `bytes` aside, replacing any earlier
+    /// copy (never a growing history).
+    fn keep_corrupted(&mut self, bytes: &[u8]) -> Result<(), SaveError>;
+
+    /// Copy slot `slot` aside into the single `.corrupted` backup. The default
+    /// reads up to `scratch.len()` bytes via [`SlotStore::read_slot`]; file
+    /// stores override this to preserve the whole file regardless of
+    /// `scratch.len()`.
+    fn copy_corrupted_slot(&mut self, slot: u8, scratch: &mut [u8]) -> Result<(), SaveError> {
+        if let Some(len) = self.read_slot(slot, scratch)? {
+            let keep = len.min(scratch.len());
+            if keep > 0 {
+                self.keep_corrupted(&scratch[..keep])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Read any existing `.corrupted` backup into `buf`, returning its full
+    /// byte length (`Ok(None)` when no backup exists). Used before
+    /// [`drop_corrupted`](Self::drop_corrupted) so the backup can be restored
+    /// if the retried save also fails. Default: `Ok(None)`.
+    fn read_corrupted(&mut self, _buf: &mut [u8]) -> Result<Option<usize>, SaveError> {
+        Ok(None)
+    }
+
+    /// Remove any `.corrupted` backup copy when storage is too tight to hold
+    /// both new slots and the backup. Returns `true` if a backup existed and
+    /// was removed (signaling that retrying the slot write may now fit). The
+    /// default is a no-op returning `false`.
+    fn drop_corrupted(&mut self) -> bool {
+        false
+    }
+}
+
+/// Outcome of [`write_host_slot_files`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct HostWrite {
+    pub read: SlotRead,
+    /// True when the `.corrupted` backup could not be written (or had to be
+    /// dropped to free quota for the new save). The save itself succeeded; the
+    /// host should log a warning.
+    pub backup_failed: bool,
+}
+
+fn slot_v3_header(seq: u16, data: &[u8]) -> Option<[u8; SLOT_HEADER]> {
+    let len = u32::try_from(data.len()).ok()?;
+    let mut h = [0u8; SLOT_HEADER];
+    h[0..2].copy_from_slice(&MAGIC3);
+    h[2..4].copy_from_slice(&seq.to_le_bytes());
+    h[4..8].copy_from_slice(&len.to_le_bytes());
+    h[12] = FLAG_SUM_HEADER;
+    h[13] = SLOT_V3_VERSION;
+    let sum = slot_sum(&h, data);
+    h[8..12].copy_from_slice(&sum.to_le_bytes());
+    Some(h)
+}
+
+/// Write a `"T3"` (32-bit length, versioned) slot file of `data` with
+/// sequence number `seq` into `out`; its length, or `None` when `out` is
+/// short or `data` exceeds `u32::MAX`.
+pub fn encode_slot_v3(seq: u16, data: &[u8], out: &mut [u8]) -> Option<usize> {
+    let header = slot_v3_header(seq, data)?;
+    let len = SLOT_HEADER.checked_add(data.len())?;
+    let out = out.get_mut(..len)?;
+    out[..SLOT_HEADER].copy_from_slice(&header);
+    out[SLOT_HEADER..].copy_from_slice(data);
+    Some(len)
+}
+
+/// Write a host slot file of `data`: `"T2"` while `data.len() <= u16::MAX`
+/// (unchanged for small saves), `"T3"` above it.
+pub fn encode_host_slot(seq: u16, data: &[u8], out: &mut [u8]) -> Option<usize> {
+    if data.len() <= u16::MAX as usize {
+        encode_slot(seq, data, out)
+    } else {
+        encode_slot_v3(seq, data, out)
+    }
+}
+
+/// Check a host slot file's bytes (`"T2"` or `"T3"`).
+pub fn parse_host_slot(bytes: &[u8]) -> Result<SlotView<'_>, HostSlotError> {
+    if bytes.len() < SLOT_HEADER {
+        return Err(HostSlotError::Foreign);
+    }
+    if bytes[0..2] == MAGIC2 {
+        return parse_slot(bytes).map_err(|e| match e {
+            SlotError::Foreign => HostSlotError::Foreign,
+            SlotError::Damaged(seq) => HostSlotError::Damaged(seq),
+        });
+    }
+    if bytes[0..2] != MAGIC3 {
+        return Err(HostSlotError::Foreign);
+    }
+    let seq = u16::from_le_bytes([bytes[2], bytes[3]]);
+    let version = bytes[13];
+    if version != SLOT_V3_VERSION {
+        return Err(HostSlotError::UnsupportedVersion { seq, version });
+    }
+    let len = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]) as usize;
+    let sum = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]);
+    let data = &bytes[SLOT_HEADER..];
+    let mut h = [0u8; SLOT_HEADER];
+    h.copy_from_slice(&bytes[..SLOT_HEADER]);
+    if len != data.len() || h[12] != FLAG_SUM_HEADER || h[14..16] != [0, 0] {
+        return Err(HostSlotError::Damaged(seq));
+    }
+    if slot_sum(&h, data) != sum {
+        return Err(HostSlotError::Damaged(seq));
+    }
+    Ok(SlotView { seq, data })
+}
+
+/// What one host slot file holds.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum HostProbeKind {
+    Valid(u16),
+    Blank,
+    Damaged(Option<u16>),
+    UnsupportedVersion(u16),
+}
+
+impl HostProbeKind {
+    fn damaged_seq(self) -> Option<Option<u16>> {
+        match self {
+            HostProbeKind::Valid(_) | HostProbeKind::Blank => None,
+            HostProbeKind::Damaged(seq) => Some(seq),
+            HostProbeKind::UnsupportedVersion(seq) => Some(Some(seq)),
+        }
+    }
+}
+
+/// Probe result of one host slot file plus its byte length on disk (0 when
+/// missing or empty).
+fn probe_host_file(
+    store: &mut dyn SlotStore,
+    slot: u8,
+    buf: &mut [u8],
+) -> Result<(HostProbeKind, usize), SaveError> {
+    let Some(len) = store.read_slot(slot, buf)? else {
+        return Ok((HostProbeKind::Blank, 0));
+    };
+    if len > buf.len() {
+        return Ok((HostProbeKind::Damaged(None), len));
+    }
+    let kind = match parse_host_slot(&buf[..len]) {
+        Ok(v) => HostProbeKind::Valid(v.seq),
+        Err(HostSlotError::Foreign) if len == 0 => HostProbeKind::Blank,
+        Err(HostSlotError::Foreign) => HostProbeKind::Damaged(None),
+        Err(HostSlotError::Damaged(seq)) => HostProbeKind::Damaged(Some(seq)),
+        Err(HostSlotError::UnsupportedVersion { seq, .. }) => {
+            HostProbeKind::UnsupportedVersion(seq)
+        }
+    };
+    Ok((kind, len))
+}
+
+/// Read the newest intact save of a host `store` (`"T2"`, `"T3"` or legacy)
+/// into `out`. `scratch` must hold [`slot_file_len`] of the platform's
+/// capacity.
+pub fn read_host_slot_files(
+    store: &mut dyn SlotStore,
+    out: &mut [u8],
+    scratch: &mut [u8],
+) -> Result<SlotRead, SaveError> {
+    let (r, _) = read_host_slots_inner(store, out, scratch)?;
+    Ok(r)
+}
+
+fn read_host_slots_inner(
+    store: &mut dyn SlotStore,
+    out: &mut [u8],
+    scratch: &mut [u8],
+) -> Result<(SlotRead, [(HostProbeKind, usize); 2]), SaveError> {
+    let a = probe_host_file(store, 0, scratch)?;
+    let b = probe_host_file(store, 1, scratch)?;
+    let pick = match (a.0, b.0) {
+        (HostProbeKind::Valid(sa), HostProbeKind::Valid(sb)) => {
+            Some(if newer(sb, sa) { 1 } else { 0 })
+        }
+        (HostProbeKind::Valid(_), _) => Some(0),
+        (_, HostProbeKind::Valid(_)) => Some(1),
+        _ => None,
+    };
+    let any_unsupported = matches!(a.0, HostProbeKind::UnsupportedVersion(_))
+        || matches!(b.0, HostProbeKind::UnsupportedVersion(_));
+    let damaged = [a.0.damaged_seq(), b.0.damaged_seq()];
+    let Some(slot) = pick else {
+        let mut legacy = store.read_legacy(scratch)?;
+        if legacy.is_some_and(|l| l > scratch.len()) {
+            legacy = None;
+        }
+        let (len, base_status) = match legacy {
+            Some(l) => {
+                let k = l.min(out.len());
+                out[..k].copy_from_slice(&scratch[..k]);
+                (l, status_of(Some((0, true)), damaged))
+            }
+            None => (0, status_of(None, damaged)),
+        };
+        let status = if any_unsupported {
+            SaveStatus::UnsupportedVersion
+        } else {
+            base_status
+        };
+        let next_seq = damaged
+            .iter()
+            .flatten()
+            .flatten()
+            .copied()
+            .reduce(|m, s| if newer(s, m) { s } else { m })
+            .unwrap_or(0)
+            .wrapping_add(1);
+        return Ok((
+            SlotRead {
+                len,
+                status,
+                slot: None,
+                seq: 0,
+                next_slot: 0,
+                next_seq,
+            },
+            [a, b],
+        ));
+    };
+    let n = store
+        .read_slot(slot, scratch)?
+        .unwrap_or(0)
+        .min(scratch.len());
+    let v = parse_host_slot(&scratch[..n]).map_err(|_| SaveError::Io)?;
+    let k = v.data.len().min(out.len());
+    out[..k].copy_from_slice(&v.data[..k]);
+    let status = if any_unsupported {
+        SaveStatus::UnsupportedVersion
+    } else {
+        status_of(Some((v.seq, false)), damaged)
+    };
+    let mut next_seq = v.seq.wrapping_add(1);
+    for d in damaged.into_iter().flatten().flatten() {
+        let past = d.wrapping_add(1);
+        if !newer(next_seq, d) && newer(past, v.seq) {
+            next_seq = past;
+        }
+    }
+    Ok((
+        SlotRead {
+            len: v.data.len(),
+            status,
+            slot: Some(slot),
+            seq: v.seq,
+            next_slot: 1 - slot,
+            next_seq,
+        },
+        [a, b],
+    ))
+}
+
+/// Which unreadable slot to preserve aside when neither slot is intact:
+/// prefer an unsupported future version (newest `seq`), then a damaged slot
+/// with a claimed `seq` (newest), then the larger non-empty file (slot A on a
+/// tie).
+fn pick_damaged_slot(probes: [(HostProbeKind, usize); 2]) -> Option<u8> {
+    let [(ka, la), (kb, lb)] = probes;
+    match (ka, kb) {
+        (HostProbeKind::UnsupportedVersion(sa), HostProbeKind::UnsupportedVersion(sb)) => {
+            Some(if newer(sb, sa) { 1 } else { 0 })
+        }
+        (HostProbeKind::UnsupportedVersion(_), _) => Some(0),
+        (_, HostProbeKind::UnsupportedVersion(_)) => Some(1),
+        (HostProbeKind::Damaged(Some(sa)), HostProbeKind::Damaged(Some(sb))) => {
+            Some(if newer(sb, sa) { 1 } else { 0 })
+        }
+        (HostProbeKind::Damaged(Some(_)), _) => Some(0),
+        (_, HostProbeKind::Damaged(Some(_))) => Some(1),
+        (HostProbeKind::Damaged(None), HostProbeKind::Damaged(None)) => {
+            Some(if lb > la { 1 } else { 0 })
+        }
+        (HostProbeKind::Damaged(None), _) if la > 0 => Some(0),
+        (_, HostProbeKind::Damaged(None)) if lb > 0 => Some(1),
+        _ => None,
+    }
+}
+
+fn write_slot_or_drop_backup(
+    store: &mut dyn HostSlotStore,
+    slot: u8,
+    bytes: &[u8],
+    scratch: &mut [u8],
+    backup_failed: &mut bool,
+) -> Result<(), SaveError> {
+    match store.write_slot(slot, bytes) {
+        Ok(()) => Ok(()),
+        Err(SaveError::Io) => {
+            // Keep the `.corrupted` copy in memory before dropping it so if the
+            // retried save also fails we can restore the copy unchanged (N2).
+            let Ok(Some(saved_len)) = store.read_corrupted(scratch) else {
+                return Err(SaveError::Io);
+            };
+            if saved_len > scratch.len() || !store.drop_corrupted() {
+                return Err(SaveError::Io);
+            }
+            match store.write_slot(slot, bytes) {
+                Ok(()) => {
+                    *backup_failed = true;
+                    Ok(())
+                }
+                Err(e) => {
+                    let _ = store.keep_corrupted(&scratch[..saved_len]);
+                    Err(e)
+                }
+            }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Write `data` as the next save of a host `store`: uses `"T2"` up to
+/// `u16::MAX` and `"T3"` above it.
+///
+/// Keeping a `.corrupted` backup is **best effort**: it runs before replacing
+/// unreadable slots (both when no slot is intact — including when a pre-slot
+/// legacy save is present — and when the slot being overwritten holds a
+/// future `"T3"` version), but if writing the backup fails, or if the new save
+/// needs its quota, the backup yields and the save still succeeds with
+/// [`HostWrite::backup_failed`] set.
+pub fn write_host_slot_files(
+    store: &mut dyn HostSlotStore,
+    data: &[u8],
+    scratch: &mut [u8],
+    file: &mut [u8],
+) -> Result<HostWrite, SaveError> {
+    let mut none: [u8; 0] = [];
+    let (r, probes) = read_host_slots_inner(store, &mut none, scratch)?;
+    let n = encode_host_slot(r.next_seq, data, file).ok_or(SaveError::TooLarge {
+        len: data.len(),
+        capacity: file.len().saturating_sub(SLOT_HEADER),
+    })?;
+    let mut backup_failed = false;
+    let repair_both = r.slot.is_none() && pick_damaged_slot(probes).is_some();
+    let backup_slot = if repair_both {
+        pick_damaged_slot(probes)
+    } else if matches!(
+        probes[r.next_slot as usize].0,
+        HostProbeKind::UnsupportedVersion(_)
+    ) {
+        Some(r.next_slot)
+    } else {
+        None
+    };
+    if let Some(slot_to_keep) = backup_slot
+        && store.copy_corrupted_slot(slot_to_keep, scratch).is_err()
+    {
+        backup_failed = true;
+    }
+    write_slot_or_drop_backup(store, r.next_slot, &file[..n], scratch, &mut backup_failed)?;
+    if repair_both {
+        write_slot_or_drop_backup(
+            store,
+            1 - r.next_slot,
+            &file[..n],
+            scratch,
+            &mut backup_failed,
+        )?;
+    }
+    Ok(HostWrite {
+        read: SlotRead {
+            len: data.len(),
+            status: SaveStatus::Ok,
+            slot: Some(r.next_slot),
+            seq: r.next_seq,
+            next_slot: 1 - r.next_slot,
+            next_seq: r.next_seq.wrapping_add(1),
+        },
+        backup_failed,
+    })
+}
+
+/// Apply `fault` to a host `store`'s slot files (`"T2"` or `"T3"`).
+pub fn host_slot_files_fault(
+    store: &mut dyn SlotStore,
+    fault: SaveFault,
+    scratch: &mut [u8],
+) -> Result<bool, SaveError> {
+    let mut none: [u8; 0] = [];
+    let r = read_host_slot_files(store, &mut none, scratch)?;
+    let slots: &[u8] = match (fault, r.slot) {
+        (SaveFault::FlipAll, _) => &[0, 1],
+        (_, Some(0)) => &[0],
+        (_, Some(_)) => &[1],
+        (_, None) => &[],
+    };
+    let mut hit = false;
+    for &slot in slots {
+        let Some(n) = store.read_slot(slot, scratch)? else {
+            continue;
+        };
+        let n = n.min(scratch.len());
+        if parse_host_slot(&scratch[..n]).is_err() {
+            continue;
+        }
+        let bytes = &mut scratch[..n];
+        let body = n - SLOT_HEADER;
+        match fault {
+            SaveFault::TearNewest => {
+                let keep = SLOT_HEADER + body / 2;
+                store.write_slot(slot, &bytes[..keep])?;
+            }
+            _ => {
+                let at = if body > 0 { SLOT_HEADER + body / 2 } else { 2 };
+                bytes[at] ^= 0x10;
+                store.write_slot(slot, bytes)?;
+            }
+        }
+        hit = true;
+    }
+    Ok(hit)
+}
+
 // --------------------------------------------------------- versioned saves
 
 /// The tag in front of a versioned save ([`write_versioned`]): `"SV"` and a
@@ -811,8 +1274,11 @@ pub struct Loaded {
 /// tag checked, older versions handed to `migrate(from, buf, len)` (which
 /// rewrites `buf[..len]` in place as the current version and returns its
 /// new length, `None` when it can't: the game starts from defaults). A save
-/// from a newer version than `current` loads nothing (an older build must
-/// not overwrite it unknowingly: check `from` before saving).
+/// from a newer version than `current` — or a host slot file from an unknown
+/// future `"T3"` container version (`SaveStatus::UnsupportedVersion`) —
+/// loads nothing and reports `from > current` (`u16::MAX` for an unsupported
+/// container), so even a game that only checks `l.from > SAVE_VERSION` blocks
+/// saving and never overwrites it unknowingly.
 /// [`Game::migrate_save`](crate::Game::migrate_save) is the hook games give.
 pub fn load_versioned(
     platform: &mut dyn crate::Platform,
@@ -822,6 +1288,14 @@ pub fn load_versioned(
 ) -> Result<Loaded, SaveError> {
     let n = platform.save_read(buf)?.min(buf.len());
     let status = platform.save_status();
+    if status == SaveStatus::UnsupportedVersion {
+        return Ok(Loaded {
+            len: 0,
+            from: u16::MAX,
+            status,
+            migrated: false,
+        });
+    }
     if n == 0 {
         return Ok(Loaded {
             len: 0,

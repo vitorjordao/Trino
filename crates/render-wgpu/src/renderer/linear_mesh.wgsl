@@ -14,7 +14,11 @@ fn vs_mesh_linear(v: MeshIn, inst: InstIn) -> LinOut {
     out.base = vec4<f32>(m.raw, m.out.color.a);
     out.tint = vec4<f32>(
         vec3<f32>(unpack(inst.misc.x).rgb) / 255.0,
-        lin_gloss_detail(f32((flags >> 8u) & 255u) / 255.0, m.out.params.y),
+        lin_gloss_detail(
+            f32((flags >> 8u) & 255u) / 255.0,
+            m.out.params.y,
+            inst.palette.w >> 24u,
+        ),
     );
     // `LitDraw::flags`: the set's low bits at 16 and its high ones at 28,
     // the light mask at 19, whether it receives at 27; as `glow` wants them.

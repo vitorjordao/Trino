@@ -101,6 +101,24 @@ reports go to the player's data folder — `%APPDATA%\<Title>`, `~/Library/Appli
 Support/<Title>`, `$XDG_DATA_HOME/<Title>` (`~/.local/share/<Title>`). `TRINO_SAVE_DIR`
 overrides it.
 
+- **No build-machine paths:** `package pc` and `build web --release` (`package web`)
+  remap the user home, Cargo home, Rustup/toolchain sysroot, `CARGO_TARGET_DIR`, engine
+  checkout and project root with `--remap-path-prefix` (passed via Cargo's `--config`
+  so `.cargo/config.toml` rustflags are merged by Cargo itself, or appended to
+  `CARGO_ENCODED_RUSTFLAGS` when `RUSTFLAGS`/`CARGO_ENCODED_RUSTFLAGS` is in the
+  environment; spaces and Windows paths are preserved). Both commands then scan the
+  produced executable or `trino.wasm` and fail with the leaked path list if any remain.
+  **Upgrading an existing project:** in `pc/src/main.rs`, replace
+  `std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..")` with
+  `trino_runner_pc::project_root!()` (omitted when `TRINO_PACKAGED=1`). Development
+  `cargo build` and `cargo test` caches are untouched.
+- **Only what the target reads:** `package pc` bakes PC assets with
+  `BakeOptions::for_pc_package` (omitting 3DS texture previews, console-graded model
+  twins, N64 TMEM metadata and duplicate loose copies of grouped assets unless `[pc]
+  profile` explicitly selects `n64` or `3ds`) and audits the packaged asset folder for
+  both PC and Web. Overriding a native package at runtime with `TRINO_SIM=n64` or `3ds`
+  logs a warning that console previews are not included.
+
 `--smoke` copies the result outside the repository, runs it for 30 frames (writing the
 last frame to `dist/<stem>-smoke.png`), then runs it again with `TRINO_CRASH_AFTER=3`
 and checks that the deliberate panic left a crash report and its input tail (`crash-*.trec`, #67) in the save folder.
@@ -200,6 +218,15 @@ static host take. The page is the project's own when `[web] template` names one
 - **The sizes:** every file as it is and deflated, biggest first; `--json` has them in
   `files`, with `zip_bytes`, `bytes` and `wasm_opt`. With `--json` (any `package` target)
   stdout is the report alone; what the build and its tools say goes to stderr.
+- **What weighs:** one line per kind of asset (textures by format, music, sounds, models,
+  each kind of blob) and the program, adding up to the files in the zip; `kinds` in `--json`. The files
+  of `[web] files` count in the program, whatever their names. `package pc`
+  prints the same of its zip. An asset inside a pack or a bundle has a share of that file
+  ([ADR 0093](adr/0093-package-sizes.md) §3).
+- **Each texture ships once**, as KTX2; `package web` refuses a bundle with its raw pixels
+  beside it. A browser that samples no compressed format decodes the KTX2 file.
+- **Publish the whole folder at once**, `trino.wasm` with the `.tbnd` files of the groups. A tab opened
+  before that runs the old module and asks for new groups: it has to be reloaded.
 - **`--itch`** prints the `butler push … <target>:html5 --userversion <version>` line for
   `[itch] target`. It never runs it: uploading is yours to do. On the game's itch.io page
   mark the `html5` upload as played in the browser.

@@ -172,6 +172,7 @@ fn streamed_vorbis_loops_without_a_gap() {
             bus: Bus::Music,
             looped: true,
             stream,
+            channels: 1,
             sample_rate: rate,
             frames: len as u32,
             payload: &ogg,

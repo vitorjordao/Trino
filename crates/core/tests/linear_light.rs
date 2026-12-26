@@ -2,8 +2,8 @@
 //! ADR 0067) against sums done by hand.
 
 use trino_core::lit::{
-    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, ShadowLookup,
-    display, emission, fog_linear, linear, shade_linear,
+    Ambient, AmbientSh, ConeFade, LinearLight, LinearScene, LinearSurface, LocalFalloff,
+    ShadowLookup, display, emission, fog_linear, linear, shade_linear,
 };
 use trino_core::shadow::map_fit;
 use trino_core::{Camera3, Color, EmissiveStrength, Fog, Light, LocalLight, Vec3};
@@ -123,8 +123,8 @@ fn inverse_square_gives_its_intensity_at_one_unit_and_zero_at_the_radius() {
         assert_eq!(LocalFalloff::Smooth.distance(d2, 2.0), l.falloff(d2));
     }
     // Half way between the cosines: 1/2 smooth, 1/4 squared.
-    assert!((LocalFalloff::Smooth.cone(0.75, 0.5, 2.0) - 0.5).abs() < 1e-6);
-    assert!((f.cone(0.75, 0.5, 2.0) - 0.25).abs() < 1e-6);
+    assert!((ConeFade::Falloff.at(0.5, LocalFalloff::Smooth) - 0.5).abs() < 1e-6);
+    assert!((ConeFade::Falloff.at(0.5, f) - 0.25).abs() < 1e-6);
 }
 
 #[test]
@@ -272,6 +272,75 @@ fn the_lookup_filters_the_edge_and_fades_with_distance() {
     assert_eq!(at(-0.5, 20.0, 1.0), 1.0);
     // Turned away from the sun: the diffuse term is already 0.
     assert_eq!(look.visibility(Vec3::ZERO, DOWN, UP, 5.0, 1.0, &half), 1.0);
+}
+
+/// Under a normal bias a point asks the map where it is: a plane alone in it,
+/// drawn as the light pass draws it, never finds itself, whatever the filter
+/// and the slope, and still finds what stands before it.
+#[test]
+fn a_slope_gains_the_depth_its_filter_reaches() {
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 2.0, -5.0),
+        ..Camera3::DEFAULT
+    };
+    const SIZE: u32 = 1024;
+    let sun = Vec3::new(0.3, -0.8, 0.5);
+    let sun = sun * (1.0 / sun.dot(sun).sqrt());
+    let fit = map_fit(&cam, 1.0, sun, 20.0, SIZE as u16, &[]).unwrap();
+    let row = |i: usize| {
+        let r = fit.matrix.m[i];
+        Vec3::new(r[0], r[1], r[2])
+    };
+    // The map's axes in the world, its rows without their scale.
+    let (x, y) = (row(0) * fit.radius, row(1) * fit.radius);
+    let to_light = sun * -1.0;
+    let mut without = 0;
+    for tilt in [0.0f32, 45.0, 60.0, 75.0] {
+        for turn in [0.0f32, 27.0, 45.0, 200.0] {
+            let ((ts, tc), (s, c)) = (turn.to_radians().sin_cos(), tilt.to_radians().sin_cos());
+            let n = to_light * c + (x * tc + y * ts) * s;
+            // The plane's depth in the middle of a texel, and the bias of
+            // the light pass: 1.5 times what the depth gains by a texel.
+            let origin = fit.matrix.transform_point(Vec3::ZERO);
+            let per = |a: Vec3| n.dot(a) / n.dot(to_light) * fit.texel / fit.depth;
+            let (dx, dy) = (per(x), per(y));
+            let plane = |i: i32, j: i32, front: f32| {
+                let at = |k: i32| k as f32 + 0.5 - SIZE as f32 / 2.0;
+                let half = SIZE as f32 / 2.0;
+                let (u, v) = (at(i) - origin.x * half, at(j) + origin.y * half);
+                origin.z + dx * u - dy * v + 1.5 * dx.abs().max(dy.abs()) - front
+            };
+            for taps in [2, 3, 4] {
+                for softness in [0, 160, 255] {
+                    let whole = ShadowLookup::new(&fit, SIZE, softness, taps, 20.0);
+                    let look = ShadowLookup {
+                        offset: 0.0,
+                        across: fit.across(),
+                        ..whole
+                    };
+                    let bare = ShadowLookup {
+                        across: 0.0,
+                        ..look
+                    };
+                    let see = |l: &ShadowLookup, front: f32| {
+                        l.visibility(Vec3::ZERO, n, to_light, 5.0, 1.0, &|i, j| {
+                            plane(i, j, front)
+                        })
+                    };
+                    let name = format!("{tilt} turned {turn}, {taps} taps, softness {softness}");
+                    assert_eq!(see(&look, 0.0), 1.0, "{name}");
+                    let blocker = 1.5 * fit.texel / fit.depth
+                        + 2.0 * (dx.abs() + dy.abs()) * (taps as f32 * 2.5 + 2.0);
+                    assert_eq!(see(&look, blocker), 0.0, "{name}: a caster in front");
+                    without += u32::from(see(&bare, 0.0) < 1.0);
+                }
+            }
+        }
+    }
+    assert!(
+        without > 20,
+        "the slope alone would shadow itself: {without}"
+    );
 }
 
 /// A mesh without normals takes the ambient's average alone: no sun, no

@@ -32,6 +32,7 @@ mod n64;
 mod net;
 mod package;
 mod particles;
+mod pc_goldens;
 mod perf;
 mod perf_cmd;
 mod physics;
@@ -51,6 +52,7 @@ mod standalone;
 mod texture;
 mod threads;
 mod trace;
+mod tuning;
 mod ui;
 mod ui_render;
 mod unity;
@@ -281,6 +283,12 @@ commands:
   particles inspect <name> [--seconds S] [--seed N] [--json]
                        particle effects as text: validate, and simulate each
                        platform's cap (peak tris, N64 time, position hash)
+  tuning check | export
+                       balance tables ([tuning.*], *.tuning.ron): types, unknown
+                       and missing fields by file and line; write their
+                       constants (build, run and watch do it first)
+  tuning diff <rev> [<rev>]
+                       the values that changed, as a Markdown table for a PR
   impostor check [name..] | list [--json]
                        spot missing or stale impostors (model changed)
   texture inspect <sprites/x|fonts/x> [--platform pc|n64|3ds] [--json]
@@ -525,6 +533,16 @@ fn main() -> ExitCode {
         eprintln!("xtask: {e}");
         return ExitCode::FAILURE;
     }
+    // The constants of the tuning tables (issue #184) before what compiles
+    // them. Not before a test: a test doesn't change the project.
+    if matches!(
+        args.first().map(String::as_str),
+        Some("build" | "run" | "watch")
+    ) && let Err(e) = tuning::refresh(&project.root)
+    {
+        eprintln!("{e}");
+        return ExitCode::FAILURE;
+    }
     // The Web's options (`build|run|test web`).
     let web_build = web::BuildOptions {
         release: web::take_flag(&mut args, "--release"),
@@ -719,6 +737,10 @@ fn main() -> ExitCode {
         (Some("curve"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             curve::run(&rest)
+        }
+        (Some("tuning"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            tuning::run(&project.root, &rest)
         }
         (Some("particles"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
@@ -1042,14 +1064,33 @@ fn build_pc_with(
 /// `test` / `test pc`: the workspace suite (the project's own workspace
 /// when one is selected).
 fn test_pc(project: &project::Project, bless: bool) -> ExitCode {
-    let envs: &[(&str, &str)] = if bless { &[("TRINO_BLESS", "1")] } else { &[] };
+    let mut envs = Vec::new();
+    if bless {
+        envs.push((trino_golden::BLESS_ENV, "1"));
+    }
+    // `[test] pc_goldens`: every one must have been compared.
+    let log = match pc_goldens::Log::begin(project) {
+        Ok(log) => log,
+        Err(e) => {
+            eprintln!("[pc] TEST FAIL: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let log_path = log.as_ref().map(|l| l.path().to_string_lossy());
+    if let Some(path) = &log_path {
+        envs.push((trino_golden::LOG_ENV, path.as_ref()));
+    }
     let manifest = project.root.join("Cargo.toml");
     let manifest = manifest.to_string_lossy();
     let mut cmd = vec!["test", "--workspace"];
     if !project.is_engine {
         cmd.extend(["--manifest-path", manifest.as_ref()]);
     }
-    cargo(&cmd, envs)
+    let code = cargo(&cmd, &envs);
+    match log {
+        Some(log) if code == ExitCode::SUCCESS => log.finish(),
+        _ => code,
+    }
 }
 
 /// `editor [<dir>]`: the editor's project launcher, or the project at
@@ -1196,6 +1237,10 @@ fn watch_pc(game: &str, trace: bool) -> ExitCode {
             // Drain queued events, then rebuild once.
             while rx.try_recv().is_ok() {}
             println!("xtask watch: game source changed, rebuilding dylib...");
+            if let Err(e) = tuning::refresh(&root) {
+                eprintln!("xtask watch: {e}\nxtask watch: build failed (fix and save again)");
+                continue;
+            }
             let mut build = Command::new(cargo_bin());
             build.args(["build", "-p", game]).current_dir(&root);
             if trace {

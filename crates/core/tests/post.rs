@@ -42,6 +42,7 @@ fn node(glow: Option<Glow>) -> SceneNode {
         character: None,
         access: None,
         surfaces: None,
+        light: 0,
     }
 }
 

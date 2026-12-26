@@ -24,6 +24,8 @@ solid-eleven = { workspace = true }
 # WebSocket for the Web's WebRTC signalling; issue #67).
 trino-net = { workspace = true }
 tungstenite = "0.30"
+# The goldens' comparison, shared with games' tests (issue #202).
+trino-golden = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 png = { workspace = true }
@@ -62,5 +64,5 @@ castle64 = { workspace = true, features = ["entity-layout"] }
 showcase = { workspace = true }
 solid-eleven = { workspace = true }
 trino-platform-pc = { workspace = true }
-trino-runner-pc = { workspace = true }
+trino-runner-pc = { workspace = true, features = ["golden"] }
 gif = { workspace = true }

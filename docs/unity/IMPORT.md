@@ -49,7 +49,8 @@ The rotation goes from the quaternion to Euler degrees with `R = Rz·Ry·Rx`
 ([MIGRATING.md §3.1](MIGRATING.md#31-coordinates)). When the Y angle is 90 degrees X and Z
 turn about the same axis: Z is written as 0 and X carries the turn, and the report names
 the entity. A negative scale (it mirrors) and a non-uniform scale under a rotated parent
-(it shears) are reported by name.
+(it shears) are reported by name: the PC and the Web draw both right, the N64 and the 3DS
+don't ([ADR 0081](../adr/0081-any-scale-and-mirror.md)), so bake those meshes for a console.
 
 ### The audit
 
@@ -125,8 +126,9 @@ URP Lit, Simple Lit and Unlit map to `material.ron`: base color (`tint`), base m
 (Unlit for Unlit), emission (`emissive` and `emissive_strength`: a linear project's HDR color
 is linear light, so it is encoded first), metallic (`metal`), double sidedness, smoothness
 (`gloss`), blend (opaque, alpha, additive, multiply), filter and a base map clamped on both
-axes (`wrap: Clamp`). What has no equivalent
-(normal, metallic and occlusion maps, alpha clip) is reported. **Another shader** gets a placeholder material and a report line listing the
+axes (`wrap: Clamp`). What a material file can't hold
+(normal, metallic and occlusion maps, an alpha clip's cutoff, multiply) is reported; the last two
+exist in code ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)). **Another shader** gets a placeholder material and a report line listing the
 shader's properties, so you know what to rebuild by hand
 ([MIGRATING.md §3.5](MIGRATING.md#35-materials-and-shaders)).
 

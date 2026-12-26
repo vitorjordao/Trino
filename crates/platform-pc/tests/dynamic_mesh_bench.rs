@@ -1,18 +1,21 @@
 //! What a crowd posed by the game costs the main thread, and what it
 //! allocates (`--ignored --nocapture`, release): characters of 3 000
 //! vertices whose vertices the game writes every frame
-//! ([`Renderer::draw_mesh`]). A file of its own: it counts every allocation
-//! of the process.
+//! ([`Renderer::draw_mesh`]), and the same skin by its joints' matrices
+//! ([`Renderer::push_joint_pose`]). A file of its own: it counts every
+//! allocation of the process.
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
-use trino_core::render3d::Camera3;
+use trino_asset_pipeline::SkinBudget;
+use trino_asset_pipeline::rig::{Binding, chain};
+use trino_core::render3d::{Camera3, Mesh, POSE_JOINTS};
 use trino_core::shadow::ShadowCast;
 use trino_core::{
-    Color, DynVertex, DynamicMesh, Mat34, ModelParams, Renderer, ShadowSettings, Vec2, Vec3,
-    smooth_normals,
+    AnimRef, ClipId, Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams,
+    Renderer, ShadowSettings, Vec2, Vec3, smooth_normals,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -179,6 +182,84 @@ fn crowd_cost() {
                     r.draw_mesh(&DynamicMesh::new(&v, &i), &place(k), &p);
                 }
             });
+        }
+    }
+}
+
+/// The same skin, 64 joints and four weights, posed by the game: every
+/// vertex moved on the CPU and drawn as a dynamic mesh, against the joints'
+/// matrices, with the box worked out and given.
+#[test]
+#[ignore]
+fn skinned_crowd_cost() {
+    let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) else {
+        eprintln!("skipping: no adapter");
+        return;
+    };
+    r.set_internal_size(480, 270);
+    let mut data = chain(64, RINGS + 1, SIDES, 1.8, Binding::Four, 30);
+    data.budget = Some(SkinBudget::WIDE);
+    let blob = data.encode().unwrap();
+    let model = ModelId(1);
+    r.upload_mesh(model, blob.clone());
+    let mesh = Mesh::from_tmdl(&blob).unwrap();
+    let index: Vec<_> = (0..mesh.index_count).map(|i| mesh.index(i)).collect();
+    eprintln!(
+        "{CROWD} characters of {} vertices, {} triangles, {} joints",
+        mesh.vertex_count,
+        index.len() / 3,
+        mesh.joint_count()
+    );
+    // One pose per character, worked out beforehand: both ways need it.
+    let pose = |k: usize, skin: bool| {
+        let anim = Some(AnimRef::new(ClipId::from_name("sway"), k as f32 * 0.05));
+        let mut m = [Mat34::IDENTITY; POSE_JOINTS];
+        let n = if skin {
+            mesh.pose(anim, &mut m)
+        } else {
+            mesh.pose_world(anim, &mut m)
+        };
+        m[..n].to_vec()
+    };
+    let skins: Vec<_> = (0..CROWD).map(|k| pose(k, true)).collect();
+    let joints: Vec<_> = (0..CROWD).map(|k| pose(k, false)).collect();
+    let around = Some((Vec3::new(-2.0, -1.0, -2.0), Vec3::new(2.0, 3.0, 2.0)));
+    let mut moved = vec![DynVertex::new(Vec3::ZERO, Vec3::ZERO, Color::WHITE); mesh.vertex_count];
+    for gpu in [true, false] {
+        r.set_hw_tnl(gpu);
+        let path = if gpu { "GPU" } else { "CPU" };
+        for shadows in [false, true] {
+            let shadow = if shadows {
+                ShadowCast::Mesh
+            } else {
+                ShadowCast::None
+            };
+            let p = ModelParams {
+                shadow,
+                ..ModelParams::DEFAULT
+            };
+            let end = if shadows { ", shadow" } else { "" };
+            let name = format!("CPU skin + draw_mesh, {path}{end}");
+            measure(&mut r, &name, shadows, &mut |r| {
+                for (k, m) in skins.iter().enumerate() {
+                    for (i, v) in moved.iter_mut().enumerate() {
+                        let n = mesh.posed_normal(i, m, m.len());
+                        *v = DynVertex::new(mesh.posed_position(i, m, m.len()), n, mesh.color(i));
+                    }
+                    r.draw_mesh(&DynamicMesh::new(&moved, &index), &place(k), &p);
+                }
+            });
+            for (what, bounds) in [("joints", None), ("joints + box", around)] {
+                let name = format!("{what}, {path}{end}");
+                measure(&mut r, &name, shadows, &mut |r| {
+                    for (k, m) in joints.iter().enumerate() {
+                        let anim = r.push_joint_pose(model, m, bounds);
+                        assert!(anim.is_some());
+                        let p = ModelParams { anim, ..p };
+                        r.draw_model_matrix(model, &place(k), Material::VertexLit, &p);
+                    }
+                });
+            }
         }
     }
 }

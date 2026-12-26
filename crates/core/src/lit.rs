@@ -29,6 +29,7 @@ use crate::post::{decode, encode, pow};
 pub use crate::reflection::Reflection;
 use crate::reflection::head_on;
 use crate::render3d::{Fog, Light};
+pub use crate::sky_table::{SkyId, SkyTable};
 use crate::surface::EmissiveStrength;
 
 /// Which of a frame's translucent draws blend in linear light
@@ -101,6 +102,44 @@ pub enum LocalFalloff {
     InverseSquare,
 }
 
+/// How a spot fades between its two angles under a [`LinearLight`], by `t`:
+/// how far the cosine is from the outer angle's (0) to the inner one's (1).
+/// The base light's spots keep their smoothstep.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+pub enum ConeFade {
+    /// The falloff's own: [`Smooth`](Self::Smooth) with
+    /// [`LocalFalloff::Smooth`], [`Squared`](Self::Squared) with
+    /// [`LocalFalloff::InverseSquare`].
+    #[default]
+    Falloff,
+    /// An S, `t²·(3 − 2t)`: half the light halfway, flat at both ends.
+    Smooth,
+    /// The linear ramp squared, `t²`: a quarter of the light halfway, with a
+    /// crease at the inner angle.
+    Squared,
+}
+
+impl ConeFade {
+    /// [`Smooth`](Self::Smooth) or [`Squared`](Self::Squared): what lamps
+    /// that fade by `falloff` draw.
+    pub fn resolve(self, falloff: LocalFalloff) -> ConeFade {
+        match (self, falloff) {
+            (ConeFade::Falloff, LocalFalloff::Smooth) => ConeFade::Smooth,
+            (ConeFade::Falloff, LocalFalloff::InverseSquare) => ConeFade::Squared,
+            _ => self,
+        }
+    }
+
+    /// The cone factor at `t`, under lamps that fade by `falloff`.
+    pub fn at(self, t: f32, falloff: LocalFalloff) -> f32 {
+        let t = t.clamp(0.0, 1.0);
+        match self.resolve(falloff) {
+            ConeFade::Squared => t * t,
+            _ => t * t * (3.0 - 2.0 * t),
+        }
+    }
+}
+
 /// The nearest distance [`LocalFalloff::InverseSquare`] grows to, world
 /// units.
 pub const MIN_DISTANCE: f32 = 0.01;
@@ -123,17 +162,6 @@ impl LocalFalloff {
                 let w = 1.0 - s * s;
                 w * w / d2.max(MIN_DISTANCE * MIN_DISTANCE)
             }
-        }
-    }
-
-    /// The cone factor for the cosine `c` between a spot's axis and the
-    /// direction to the lit point (`cos_outer` and `inv_range` from
-    /// [`spot_cone`]).
-    pub fn cone(self, c: f32, cos_outer: f32, inv_range: f32) -> f32 {
-        let t = ((c - cos_outer) * inv_range).clamp(0.0, 1.0);
-        match self {
-            LocalFalloff::Smooth => t * t * (3.0 - 2.0 * t),
-            LocalFalloff::InverseSquare => t * t,
         }
     }
 }
@@ -322,6 +350,8 @@ pub struct LinearLight {
     pub ambient: Ambient,
     /// How the local lights fade.
     pub falloff: LocalFalloff,
+    /// How the spots among them fade toward their outer angle.
+    pub cone: ConeFade,
     /// The share of the light a surface scatters: multiplies the ambient's,
     /// the sun's and the lamps' diffuse (not the highlights nor the
     /// emissive). 1 = all of it; 0.96 is a dielectric that mirrors 4 %.
@@ -330,6 +360,11 @@ pub struct LinearLight {
     pub shadow_strength: f32,
     /// What the surfaces mirror of their surroundings. Off by default.
     pub reflection: Reflection,
+    /// A sky for them to mirror in the place of the reflection's three
+    /// colors ([`crate::Renderer::push_sky`], issue #299, ADR 0089), by its
+    /// strength: with the reflection off nothing is mirrored. The colors
+    /// stay what is drawn when it names no table of the frame.
+    pub sky_table: SkyId,
     /// How far a metal's highlights go from the engine's own lobe (0, the
     /// default) to the metal's (1): the GGX one of the glTF specification,
     /// as bright as the color it mirrors head-on ([`metal_highlight`]). A
@@ -344,9 +379,11 @@ impl LinearLight {
         sun: Vec3::ONE,
         ambient: Ambient::Flat(Vec3::ZERO),
         falloff: LocalFalloff::Smooth,
+        cone: ConeFade::Falloff,
         diffuse: 1.0,
         shadow_strength: 1.0,
         reflection: Reflection::OFF,
+        sky_table: SkyId::NONE,
         metal_shine: 0.0,
     };
 
@@ -379,6 +416,7 @@ impl LinearLight {
     pub fn finite(&self) -> LinearLight {
         let f = |v: f32| if v.is_finite() { v } else { 0.0 };
         let v3 = |v: Vec3| Vec3::new(f(v.x), f(v.y), f(v.z));
+        let reflection = self.reflection.finite();
         LinearLight {
             sun: v3(self.sun),
             ambient: match self.ambient {
@@ -395,9 +433,15 @@ impl LinearLight {
                 Ambient::Sh(sh) => Ambient::Sh(AmbientSh { c: sh.c.map(v3) }),
             },
             falloff: self.falloff,
+            cone: self.cone,
             diffuse: f(self.diffuse),
             shadow_strength: f(self.shadow_strength),
-            reflection: self.reflection.finite(),
+            sky_table: if reflection.is_on() {
+                self.sky_table
+            } else {
+                SkyId::NONE
+            },
+            reflection,
             metal_shine: f(self.metal_shine).clamp(0.0, 1.0),
         }
     }
@@ -469,6 +513,17 @@ pub fn shade_linear_lamps(
     visible: f32,
     lamp_visible: &dyn Fn(usize) -> f32,
 ) -> Vec3 {
+    shade_linear_sky(s, scene, visible, lamp_visible, None)
+}
+
+/// [`shade_linear_lamps`] with the table [`LinearLight::sky_table`] names.
+pub fn shade_linear_sky(
+    s: &LinearSurface,
+    scene: &LinearScene,
+    visible: f32,
+    lamp_visible: &dyn Fn(usize) -> f32,
+    sky: Option<&SkyTable>,
+) -> Vec3 {
     let l = scene.linear;
     let n = s.normal;
     if n.dot(n) < 1e-8 {
@@ -512,7 +567,9 @@ pub fn shade_linear_lamps(
         } = light.kind
         {
             let (co, inv) = spot_cone(inner, outer);
-            k *= l.falloff.cone(-dir.dot(axis.normalized()), co, inv);
+            k *= l
+                .cone
+                .at((-dir.dot(axis.normalized()) - co) * inv, l.falloff);
         }
         let c = linear(light.color) * (k * lamp_visible(i));
         let ndl = n.dot(dir).max(0.0);
@@ -532,9 +589,8 @@ pub fn shade_linear_lamps(
     if !l.reflection.is_on() {
         return lit;
     }
-    lit + l
-        .reflection
-        .mirrored(n, v, gloss, head_on(s.albedo, s.metal), s.metal)
+    let f0 = head_on(s.albedo, s.metal);
+    lit + (l.reflection).mirrored_by(sky, n, v, gloss, f0, s.metal)
 }
 
 /// The brightest [`metal_highlight`]: a polished metal's is a point far

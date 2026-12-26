@@ -575,6 +575,10 @@ pub struct LinearLightDef {
     /// How local lights fade with distance.
     #[serde(default)]
     pub falloff: LocalFalloffDef,
+    /// How the spots among them fade toward their outer angle. Not written
+    /// while it is the falloff's own.
+    #[serde(default, skip_serializing_if = "ConeFadeDef::is_falloff")]
+    pub cone: ConeFadeDef,
     /// Multiplies every surface's diffuse color (a dielectric that keeps
     /// 4 % for its reflection: 0.96).
     #[serde(default = "one")]
@@ -672,6 +676,24 @@ pub enum LocalFalloffDef {
     InverseSquare,
 }
 
+/// [`trino_core::lit::ConeFade`] in files.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ConeFadeDef {
+    /// `Smooth`'s an S, `InverseSquare`'s the ramp squared.
+    #[default]
+    Falloff,
+    /// An S between the two angles.
+    Smooth,
+    /// The linear ramp between them, squared.
+    Squared,
+}
+
+impl ConeFadeDef {
+    fn is_falloff(&self) -> bool {
+        *self == ConeFadeDef::Falloff
+    }
+}
+
 impl Default for LinearLightDef {
     fn default() -> Self {
         LinearLightDef {
@@ -679,6 +701,7 @@ impl Default for LinearLightDef {
             sun: None,
             ambient: LinearAmbientDef::Light,
             falloff: LocalFalloffDef::Smooth,
+            cone: ConeFadeDef::Falloff,
             diffuse: 1.0,
             shadow_strength: 1.0,
             reflection: 0.0,
@@ -725,9 +748,15 @@ impl LinearLightDef {
                 LocalFalloffDef::Smooth => lit::LocalFalloff::Smooth,
                 LocalFalloffDef::InverseSquare => lit::LocalFalloff::InverseSquare,
             },
+            cone: match self.cone {
+                ConeFadeDef::Falloff => lit::ConeFade::Falloff,
+                ConeFadeDef::Smooth => lit::ConeFade::Smooth,
+                ConeFadeDef::Squared => lit::ConeFade::Squared,
+            },
             diffuse: positive(self.diffuse),
             shadow_strength: positive(self.shadow_strength).min(1.0),
             reflection: lit::Reflection::OFF,
+            sky_table: lit::SkyId::NONE,
             metal_shine: positive(self.metal_shine).min(1.0),
         };
         let strength = positive(self.reflection);

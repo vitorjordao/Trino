@@ -237,6 +237,9 @@ See `scenes/interior.scene.ron` for a working portal example.
 - To match a picture made elsewhere (ADR 0083): `grazing: 1.0` (under a `reflection`) strengthens
   the rim of faces seen edge-on, `metal_shine: 1.0` gives metals the glTF model's highlights
   (GGX), at any gloss; both are 0 by default.
+- `cone: Smooth` (an S) or `cone: Squared` (the ramp squared) picks how spots fade toward their
+  outer angle (ADR 0089); left out, each `falloff` keeps its own. A sky that three colors can't
+  hold is a `SkyTable`, baked and pushed by the game's code, not a scene field.
 - Codegen writes `LINEAR_LIGHT`; TSCN carries none.
 
 ### Post-processing and glow (issue #64, ADR 0033)

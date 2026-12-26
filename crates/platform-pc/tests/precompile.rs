@@ -10,6 +10,7 @@
 //! or foreign one. GPU-gated like the goldens.
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
+use trino_core::lit::{LinearLight, Reflection, SkyId, SkyTable};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
 use trino_core::{
     AmbientOcclusion, Atmosphere, Blend, Color, CvdMode, DynVertex, DynamicMesh, LinearPasses,
@@ -501,6 +502,76 @@ fn passes_for_the_precision_not_in_use_are_put_aside() {
     assert_eq!(r.float_passes(ScenePrecision::Bits32), OVER_SCENE);
     assert_eq!(frame_with(&mut r, true, half), 0);
     assert_eq!(frame_with(&mut r, true, wide), 0);
+}
+
+/// The linear tier's passes for a sky by table (ADR 0089) go with the scene's
+/// precision like its others, and a frame without a table draws with them
+/// while the request for them still waits its turn.
+#[test]
+fn the_sky_tables_passes_follow_the_precision() {
+    let _g = gpu();
+    let Some(mut r) = headless() else { return };
+    if !r.post_packed() {
+        return;
+    }
+    let table = SkyTable::bake(&|h| Vec3::ONE * (h * 0.5 + 0.5));
+    let sky = LinearPasses::default().with_sky_table();
+    let draw = |r: &mut PcRenderer, precision, tabled: bool| {
+        r.begin_frame(Color::BLACK);
+        r.set_post(Some(&PostSettings {
+            precision,
+            ..PostSettings::FILMIC
+        }));
+        let sky_table = if tabled {
+            r.push_sky(&table)
+        } else {
+            SkyId::NONE
+        };
+        r.set_camera(&Camera3::DEFAULT);
+        r.set_light(&DEFAULT_LIGHT);
+        r.set_linear_light(Some(&LinearLight {
+            reflection: Reflection {
+                strength: 1.0,
+                ..Reflection::OFF
+            },
+            sky_table,
+            ..LinearLight::from_light(&DEFAULT_LIGHT)
+        }));
+        let params = ModelParams {
+            gloss: 200,
+            metal: 255,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model(CRATE, &Transform3::default(), Material::VertexLit, &params);
+        r.end_frame();
+        r.pipeline_counts().last_frame
+    };
+    let (wide, half) = (ScenePrecision::Bits64, ScenePrecision::Bits32);
+    for all in [WIDE, HALF] {
+        r.precompile(&all.with_linear(sky).blocking());
+    }
+    // (`last_frame` counts from the frame before: the requests' own.)
+    load(&mut r);
+    r.begin_frame(Color::BLACK);
+    r.end_frame();
+    for precision in [half, wide, half, wide] {
+        for tabled in [true, false] {
+            assert_eq!(draw(&mut r, precision, tabled), 0, "{precision:?} {tabled}");
+        }
+    }
+    // A menu while the request waits behind the page's.
+    let Some(mut r) = headless() else { return };
+    r.set_precompile_threads(1);
+    let hold = r.hold_precompile();
+    r.precompile(&WIDE);
+    wait_in_flight(&r);
+    r.precompile(&WIDE.with_linear(sky));
+    hold.release();
+    draw(&mut r, wide, false);
+    while !r.precompile_status().is_done() {
+        draw(&mut r, wide, false);
+    }
+    assert_eq!(draw(&mut r, wide, true), 0);
 }
 
 #[test]

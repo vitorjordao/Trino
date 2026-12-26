@@ -34,6 +34,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`trino_render_wgpu`'s `MAX_DYNAMIC_DRAWS` is gone.** The limit is a setting now:
   `Renderer::set_dynamic_mesh_limit`, 256 unless asked
   (`trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME`).
+- **`LinearLight` has two more fields, `cone` and `sky_table`, and `LinearPasses` one, `sky_table`**
+  (ADR 0089). A literal that names every field ends in `..LinearLight::DEFAULT` now
+  (`..LinearPasses::default()`). A scene exported as Rust with a `linear_light` is written again with
+  `cargo xtask scene export`. The picture doesn't change. `LocalFalloff::cone` is gone:
+  `ConeFade::Falloff.at(t, falloff)`, `t` from the outer angle's cosine (0) to the inner one's (1).
 
 ### Changed
 
@@ -93,6 +98,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **A sky of any shape for surfaces to mirror** (PC and Web, under `set_linear_light`, GitHub #299,
+  [ADR 0089](docs/adr/0089-reflected-sky-table.md)): `SkyTable::bake(&|height| color)` once,
+  only where `caps().linear_light` (it is slow, and the consoles read no table), and
+  `light.sky_table = r.push_sky(&table)` each frame. Where the sky has a thin bright horizon, a
+  polished metal goes from 29/255 off to 0.2. The three colors stay the short form, unchanged. Ask
+  for the shaders at the load with `LinearPasses::with_sky_table`; they draw the frames without a table
+  too.
+- **`LinearLight::cone`** (also `cone:` in a scene's `linear_light`): how a spot fades toward its
+  outer angle, `Smooth` (an S) or `Squared` (the ramp squared), whatever the lamps' falloff. The
+  default is what each falloff did.
+- **`Renderer::set_translucent_shadows`**: the translucent draws after it take the sun's and the
+  marked lamps' shadows under the linear light. Off by default; they still cast none by it.
 - **A post stack in half the memory, by choice** (PC and Web, GitHub #300,
   [ADR 0090](docs/adr/0090-cost-of-a-linear-frame.md)): `PostSettings { precision:
   ScenePrecision::Bits32, .. }`, or `post: (precision: Bits32)` in a scene, for games whose scene is in

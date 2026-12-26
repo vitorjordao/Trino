@@ -79,6 +79,8 @@ pub struct LinearPasses {
     pub reflection: bool,
     /// Some light has `Reflection::grazing` or `LinearLight::metal_shine`.
     pub measured: bool,
+    /// Some light has a [`crate::lit::LinearLight::sky_table`].
+    pub sky_table: bool,
     /// Some lamp is marked ([`crate::Renderer::set_light_shadows`]).
     pub lamp_shadows: bool,
 }
@@ -89,7 +91,17 @@ impl LinearPasses {
         LinearPasses {
             reflection: light.reflection.is_on(),
             measured: light.reflection.grazing > 0.0 || light.metal_shine > 0.0,
+            // (Tables live a frame: at the load no light has one yet.)
+            sky_table: light.sky_table.is_some(),
             lamp_shadows: false,
+        }
+    }
+
+    /// The game pushes a sky ([`crate::Renderer::push_sky`]).
+    pub const fn with_sky_table(self) -> LinearPasses {
+        LinearPasses {
+            sky_table: true,
+            ..self
         }
     }
 

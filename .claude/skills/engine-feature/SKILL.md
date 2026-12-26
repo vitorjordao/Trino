@@ -193,6 +193,10 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
   an export whose value is not the default. Compare pixels with the core's reference, on
   both T&L paths (`crates/platform-pc/tests/linear_light.rs`). Break each path once: a scene
   with one state a frame lets all four through.
+- **A small table replaces a fit only after its spacing is measured** (ADR 0089): the same 32
+  columns gave 59/255 spaced evenly and 3.5 spaced by the cube. Sample the reference on the CPU in
+  the test, try sizes there, and write the losers in the ADR. Measure the fit it replaces at its
+  best (least squares), or the gain is made up. State the case it doesn't close too.
 - **Something kept between frames (a lamp's shadow map: ADR 0084) is compared by all it was drawn
   from**, bit for bit: the mesh's revision, the matrix, the pose. Test every way it goes stale (moved,
   posed, rewritten, gone, in and out of reach, a parameter no matrix holds, a mesh loaded again)

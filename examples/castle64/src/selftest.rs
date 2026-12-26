@@ -96,6 +96,10 @@ pub fn engine_checks(
         if runtime_textures(renderer)? {
             platform.log("TRINO_STEP:runtime textures probed\n");
         }
+        platform.log("TRINO_STEP:linear sky\n");
+        if crate::linear_sky::linear_sky(renderer)? {
+            platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {

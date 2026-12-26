@@ -252,6 +252,35 @@ fn the_lamp_shadow_step_probes_the_native_profile_only() {
     }
 }
 
+/// The `linear sky` step (issue #299, ADR 0089): the native profile shows
+/// what the core works out on both T&L paths, and its picture is the golden;
+/// the console profiles have no such tier.
+#[test]
+fn the_linear_sky_step_probes_the_native_profile_only() {
+    use castle64::linear_sky::{linear_sky, linear_sky_frame};
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let native = profile == SimProfile::Native;
+        for gpu in [true, false] {
+            renderer.set_hw_tnl(gpu);
+            assert_eq!(linear_sky(&mut renderer), Ok(native), "GPU path {gpu}");
+            if native {
+                renderer.set_internal_size(640, 480);
+                linear_sky_frame(&mut renderer);
+                let (w, h) = renderer.internal_size();
+                let img = renderer.read_offscreen();
+                let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
+                trino_golden::Goldens::new(root, "pc")
+                    .check("linear_sky", &(w, h, img))
+                    .unwrap_or_else(|e| panic!("GPU path {gpu}: {e}"));
+            }
+        }
+    }
+}
+
 /// The `linear blend` step: the native profile shows the numbers worked out
 /// by hand on both T&L paths; the console profiles have no such tier.
 #[test]

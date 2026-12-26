@@ -193,11 +193,12 @@ fn the_order_of_opaque_draws_changes_no_pixel() {
     }
 }
 
-/// Two sheets one unit apart, facing the camera: what shows is the near one,
-/// its center lies `s / 2` behind it.
-fn slab(c: Color) -> Vec<u8> {
+/// Two sheets facing the camera, `deep` apart: what shows is the near one, at
+/// its origin, and its center lies `deep / 2` behind. (The depth is in the
+/// vertices: a matrix that scaled it would round the fronts apart.)
+fn slab(c: Color, deep: f32) -> Vec<u8> {
     let (mut v, mut i) = (Vec::new(), Vec::new());
-    for z in [0.5, -0.5] {
+    for z in [0.0, deep] {
         let (points, indices) = sheet(1, false, 0.0, c);
         let first = v.len() as u16;
         v.extend(points.into_iter().map(|p| DynVertex {
@@ -209,8 +210,9 @@ fn slab(c: Color) -> Vec<u8> {
     blob(&(v, i))
 }
 
-const RED: ModelId = ModelId(0x3121);
-const BLUE: ModelId = ModelId(0x3122);
+/// One meter deep, and six.
+const RED: [ModelId; 2] = [ModelId(0x3121), ModelId(0x3122)];
+const BLUE: [ModelId; 2] = [ModelId(0x3123), ModelId(0x3124)];
 
 /// The color in the middle of a picture of `draws` over black, from the
 /// origin toward +Z.
@@ -224,15 +226,15 @@ fn middle(r: &mut PcRenderer, draws: impl FnOnce(&mut PcRenderer)) -> &'static s
     draws(r);
     r.end_frame();
     let (shot, w) = (r.read_offscreen(), 160);
-    let mut row = shot.as_chunks::<4>().0[45 * w + 60..45 * w + 100].iter();
+    let mut row = shot.as_chunks::<4>().0[45 * w + 70..45 * w + 90].iter();
     let first = *row.next().unwrap();
     assert!(
         row.all(|p| *p == first),
         "one surface over the whole middle"
     );
     match first {
-        [200.., 0, 0, _] => "red",
-        [0, 0, 200.., _] => "blue",
+        [200..=255, 0, 0, _] => "red",
+        [0, 0, 200..=255, _] => "blue",
         p => panic!("{p:?}"),
     }
 }
@@ -247,19 +249,21 @@ const LATE: ModelParams = ModelParams {
     ..PLAIN
 };
 
-/// A slab of depth `deep` with its front at `z`.
-fn front(z: f32, deep: f32) -> Mat34 {
+/// A slab with its front at `z`.
+fn front(z: f32) -> Mat34 {
     Mat34::from_rotation_scale_translation(
         Vec3::ZERO,
-        Vec3::new(20.0, 20.0, deep),
-        Vec3::new(0.0, 0.0, z + deep / 2.0),
+        Vec3::new(20.0, 20.0, 1.0),
+        Vec3::new(0.0, 0.0, z),
     )
 }
 
 fn slabs() -> Option<PcRenderer> {
     let mut r = renderer((160, 90), 1)?;
-    r.upload_mesh(RED, slab(Color::rgb(255, 0, 0)));
-    r.upload_mesh(BLUE, slab(Color::rgb(0, 0, 255)));
+    for (ids, color) in [(RED, Color::rgb(255, 0, 0)), (BLUE, Color::rgb(0, 0, 255))] {
+        r.upload_mesh(ids[0], slab(color, 1.0));
+        r.upload_mesh(ids[1], slab(color, 6.0));
+    }
     Some(r)
 }
 
@@ -276,8 +280,8 @@ fn surfaces_at_one_depth_need_a_decal_or_an_order() {
     let mut pair = |red: ModelParams, z: f32, bands: bool| {
         r.set_opaque_bands(bands);
         let seen = middle(&mut r, |r| {
-            r.draw_model_matrix(RED, &front(z, 1.0), Material::VertexLit, &red);
-            r.draw_model_matrix(BLUE, &front(z, 6.0), Material::VertexLit, &PLAIN);
+            r.draw_model_matrix(RED[0], &front(z), Material::VertexLit, &red);
+            r.draw_model_matrix(BLUE[1], &front(z), Material::VertexLit, &PLAIN);
         });
         assert_eq!(r.stats().tnl.pc_gpu_draws, 2);
         seen
@@ -305,13 +309,13 @@ fn opaque_draws_go_from_near_to_far() {
     // is asked for first.
     for (near, far, want) in [(RED, BLUE, "blue"), (BLUE, RED, "red")] {
         for swap in [false, true] {
-            let mut draws = [(near, 1.0), (far, 6.0)];
+            let mut draws = [near[0], far[1]];
             if swap {
                 draws.reverse();
             }
             let seen = middle(&mut r, |r| {
-                for (model, deep) in draws {
-                    r.draw_model_matrix(model, &front(7.0, deep), Material::VertexLit, &PLAIN);
+                for model in draws {
+                    r.draw_model_matrix(model, &front(7.0), Material::VertexLit, &PLAIN);
                 }
             });
             assert_eq!(seen, want, "{want} is farther, swapped {swap}");
@@ -325,7 +329,7 @@ fn opaque_draws_go_from_near_to_far() {
         Vec3::new(2.0, 0.0, 3.0),
     );
     let near = Instance::new(aside);
-    let far = Instance::new(front(40.0, 1.0));
+    let far = Instance::new(front(40.0));
     for (copies, want) in [
         (vec![far], "red"),
         (vec![far, near], "blue"),
@@ -333,8 +337,8 @@ fn opaque_draws_go_from_near_to_far() {
     ] {
         let n = copies.len();
         let seen = middle(&mut r, |r| {
-            r.draw_model_instances(RED, &copies, &LATE);
-            r.draw_model_matrix(BLUE, &front(40.0, 1.0), Material::VertexLit, &PLAIN);
+            r.draw_model_instances(RED[0], &copies, &LATE);
+            r.draw_model_matrix(BLUE[0], &front(40.0), Material::VertexLit, &PLAIN);
         });
         assert_eq!(seen, want, "{n} copies");
         assert_eq!(r.frame_times().draw_calls, 2, "{n} copies in one call");

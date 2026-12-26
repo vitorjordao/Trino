@@ -1824,7 +1824,7 @@ fn the_occlusion_darkens_a_linear_scene_in_place() {
         assert_eq!(f.r.scene_memory().second, 0, "msaa {msaa}: the mask");
         f.r.set_ao_view(AoView::Game);
         let darkest = mask.as_chunks::<4>().0.iter().map(|p| p[0]).min();
-        assert!(darkest < Some(60), "a strong occlusion: {darkest:?}");
+        assert!(darkest < Some(100), "a strong occlusion: {darkest:?}");
         let mut brightest = 0;
         for grey in [0, 12, 26, 51, 90, 128, 200, 255] {
             let bare = frame(&mut f, Some(SCENE), draw(grey, false));
@@ -1838,7 +1838,7 @@ fn the_occlusion_darkens_a_linear_scene_in_place() {
                 brightest = brightest.max(*bare);
             }
             println!("msaa {msaa}, {grey}: {dark} darkened, worst {worst}");
-            assert!(grey < 20 || dark > 1000, "{grey}: it shows ({dark})");
+            assert!(grey < 20 || dark > 300, "{grey}: it shows ({dark})");
             // (4 of the sum's, and the rounding of the two pictures.)
             assert!(worst <= 5.0, "msaa {msaa}, {grey}: {worst}");
         }

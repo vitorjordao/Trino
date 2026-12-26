@@ -1539,6 +1539,21 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
     }
     let s = h.state();
     assert_eq!((s.drag, s.slider, s.whole), (8.0, 0.5, 4));
+    // The arrow keys step inside the range too, and stop at its ends.
+    let drag = h.get_all_by_role(Role::SpinButton).next().unwrap();
+    drag.click();
+    h.run();
+    for (key, steps, want) in [
+        (Key::ArrowUp, 2, 8.0),
+        (Key::ArrowDown, 1, 7.0),
+        (Key::ArrowDown, 12, 0.5),
+    ] {
+        for _ in 0..steps {
+            h.key_press(key);
+            h.run();
+        }
+        assert_eq!(h.state().drag, want, "{steps} x {key:?}");
+    }
 }
 
 /// Every number of the editor goes through `theme`'s widgets, which don't

@@ -564,7 +564,12 @@ pub fn color_rgb(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> bool {
 }
 
 /// A number to drag or type in ([`drag`]).
-pub struct Drag<'a>(egui::DragValue<'a>);
+pub struct Drag<'a> {
+    inner: egui::DragValue<'a>,
+    /// What an edit is held to: egui holds what is dragged and typed to its
+    /// own range, but neither the arrow keys nor a screen reader's steps.
+    limits: std::rc::Rc<std::cell::Cell<(f64, f64)>>,
+}
 
 /// A track with its number ([`slider`], [`view_slider`]).
 pub struct Slider<'a>(egui::Slider<'a>);
@@ -579,22 +584,36 @@ macro_rules! forward {
 }
 
 impl Drag<'_> {
-    pub fn prefix(self, text: impl ToString) -> Self {
-        Self(self.0.prefix(text.to_string()))
+    pub fn prefix(mut self, text: impl ToString) -> Self {
+        self.inner = self.inner.prefix(text.to_string());
+        self
     }
 
-    pub fn suffix(self, text: impl ToString) -> Self {
-        Self(self.0.suffix(text.to_string()))
+    pub fn suffix(mut self, text: impl ToString) -> Self {
+        self.inner = self.inner.suffix(text.to_string());
+        self
     }
 
-    forward!(
-        speed(v: impl Into<f64>),
-        min_decimals(n: usize),
-        max_decimals(n: usize),
-    );
+    pub fn speed(mut self, v: impl Into<f64>) -> Self {
+        self.inner = self.inner.speed(v);
+        self
+    }
 
-    pub fn range<N: egui::emath::Numeric>(self, range: std::ops::RangeInclusive<N>) -> Self {
-        Self(self.0.range(range))
+    pub fn min_decimals(mut self, n: usize) -> Self {
+        self.inner = self.inner.min_decimals(n);
+        self
+    }
+
+    pub fn max_decimals(mut self, n: usize) -> Self {
+        self.inner = self.inner.max_decimals(n);
+        self
+    }
+
+    pub fn range<N: egui::emath::Numeric>(mut self, range: std::ops::RangeInclusive<N>) -> Self {
+        let (a, b) = (range.start().to_f64(), range.end().to_f64());
+        self.limits.set((a.min(b), a.max(b)));
+        self.inner = self.inner.range(range);
+        self
     }
 }
 
@@ -640,7 +659,7 @@ fn forget_text(ui: &egui::Ui, id: egui::Id) {
 impl egui::Widget for Drag<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         forget_text(ui, ui.next_auto_id());
-        ui.add(self.0)
+        ui.add(self.inner)
     }
 }
 
@@ -678,9 +697,27 @@ pub fn view_slider<N: egui::emath::Numeric>(
 }
 
 /// A drag value bound straight to scene or material data: like [`slider`],
-/// it never rewrites a value just by showing it, or by taking the focus.
+/// it never rewrites a value just by showing it, or by taking the focus; an
+/// edit is held to the range, however it is made.
 pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> Drag<'_> {
-    Drag(egui::DragValue::new(value).clamp_existing_to_range(false))
+    let limits = std::rc::Rc::new(std::cell::Cell::new((f64::NEG_INFINITY, f64::INFINITY)));
+    let held = limits.clone();
+    // (egui sets a value only when an edit changed it.)
+    let inner = egui::DragValue::from_get_set(move |edit| {
+        if let Some(v) = edit {
+            let (lo, hi) = held.get();
+            *value = N::from_f64(v.max(lo).min(hi));
+        }
+        value.to_f64()
+    })
+    .clamp_existing_to_range(false);
+    let drag = Drag { inner, limits };
+    if N::INTEGRAL {
+        // As `DragValue::new` has it.
+        drag.max_decimals(0).range(N::MIN..=N::MAX).speed(0.25)
+    } else {
+        drag
+    }
 }
 
 /// Lerp two colors (animations).

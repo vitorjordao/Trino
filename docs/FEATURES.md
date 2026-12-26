@@ -88,6 +88,16 @@ an inverted hull, mirrored or not; and `Blend::Multiply` darkens or tints what i
 nothing in fog. The consoles cut at one half, draw front faces and take a multiply as an ordinary
 blend.
 
+A frame in linear light can cost half its color memory
+([ADR 0090](adr/0090-cost-of-a-linear-frame.md)): `PostSettings::precision` at `Bits32` draws the
+post stack's scene and its bloom in 32 bits a pixel where the adapter can, with coarser steps.
+Opaque draws go from near to far, and `with_order` puts a sky or a sea after them.
+
+Under `linear_light` surfaces can mirror a sky of any shape by height, thin bright horizon included
+(`SkyTable`, `push_sky`), a spot fades by the curve the game picks (`LinearLight::cone`), and glass
+or smoke can take the shadows that fall on it (`set_translucent_shadows`): PC and Web,
+[ADR 0089](adr/0089-reflected-sky-table.md).
+
 A game can write its own textures while it runs, on the PC and the Web
 ([ADR 0086](adr/0086-runtime-textures.md)): a canvas, a player's emblem, a minimap.
 `write_texture` takes a handle, the pixels and a version; the same version uploads nothing, a new
@@ -459,7 +469,8 @@ hashed with `Rng::hash_into`): the cookbook has the recipes for a fixed-step loo
 and sequences as data, and checkpoints as a copy of plain state. Rotations (`Quat`, `EulerOrder`), the scalar helpers a port
 needs (`scalar::lerp`, `smooth_damp`, `move_towards`…), keyframe `Curve`s authored as
 `*.curve.ron`, and color `Gradient`s are in the core; a particle effect reads them through
-`ParticleLook`.
+`ParticleLook`. The balance is a typed table (`[tuning.*]`, [ADR 0087](adr/0087-tuning-tables.md)): RON
+checked by line, constants on every target, changed in the running game on the PC.
 
 | | PC | Web | N64 | 3DS |
 |---|---|---|---|---|

@@ -96,6 +96,10 @@ pub fn engine_checks(
         if runtime_textures(renderer)? {
             platform.log("TRINO_STEP:runtime textures probed\n");
         }
+        platform.log("TRINO_STEP:linear sky\n");
+        if crate::linear_sky::linear_sky(renderer)? {
+            platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
+        }
     }
     platform.log("TRINO_STEP:ui layout\n");
     if ui_layout(renderer, platform)? {
@@ -662,8 +666,10 @@ pub fn shader_precompile(
         }
     }
     let done = renderer.precompile_status();
-    if done.done != done.total || done.total != start.total {
-        return Err("shader precompile: the plan changed while it ran");
+    // (`total` may move: a request behind the page's own, or the second turn
+    // of this one, counts as one job until it starts.)
+    if done.done != done.total || (done.total == 0) != (start.total == 0) {
+        return Err("shader precompile: it ended with work left");
     }
     if done.total > 0 && done.threads == 0 {
         return Err("shader precompile: work without a worker");
@@ -3153,8 +3159,76 @@ pub const AUDIO_STREAM_FRAMES: u32 = 60;
 pub const AUDIO_STREAM_MIN_SAMPLES: u32 = 4_000;
 /// Frames a ramp gets to settle (attack and release are 50 ms).
 const AUDIO_DUCK_FRAMES: u32 = 15;
-/// Frames a one-shot gets to finish before decoding counts as stalled.
+/// Frames a one-shot gets to finish before decoding counts as stalled, where
+/// the backend has no clock (the consoles).
 const AUDIO_SOUND_TIMEOUT: u32 = 120;
+/// The same on the audio clock, in seconds, where it has one.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_SOUND_SECONDS: f64 = 2.0;
+/// Frames the audio clock may stand still before the output counts as gone
+/// (half a minute).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const AUDIO_STILL_FRAMES: u32 = 1_800;
+
+/// Whether a sound that still plays should have ended by now, asked once a
+/// frame from the one after it started. Counted on the audio clock where there
+/// is one: a page's frames go on while its output makes no sound, and a sound
+/// nobody plays can't end (issue #302).
+#[derive(Clone, Copy, Default)]
+struct SoundWait {
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    start: f64,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    last: f64,
+    frames: u32,
+}
+
+impl SoundWait {
+    /// For a sound started now.
+    fn new(audio: &dyn trino_core::Audio) -> Self {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let start = audio.audio_clock().unwrap_or(0.0);
+        SoundWait {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            start,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            last: start,
+            frames: 0,
+        }
+    }
+
+    /// One frame more: `late` for a sound that had `times` a beep's time,
+    /// another error for an output that stands still.
+    fn frame(
+        &mut self,
+        audio: &dyn trino_core::Audio,
+        times: u32,
+        late: &'static str,
+    ) -> Result<(), &'static str> {
+        self.frames += 1;
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(t) = audio.audio_clock() {
+            if t > self.last {
+                (self.last, self.frames) = (t, 0);
+            }
+            return if t - self.start > times as f64 * AUDIO_SOUND_SECONDS {
+                Err(late)
+            } else if self.frames > AUDIO_STILL_FRAMES {
+                Err("audio: the output stands still (its clock doesn't move)")
+            } else {
+                Ok(())
+            };
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        let _ = audio;
+        if self.frames > times * AUDIO_SOUND_TIMEOUT {
+            return Err(late);
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum CodecPhase {
@@ -3178,6 +3252,7 @@ pub struct AudioCodecs {
     phase: CodecPhase,
     frames: u32,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     volumes: [f32; trino_core::Bus::COUNT],
     base: trino_core::AudioStats,
     /// The stats after the stream played (what the runners log).
@@ -3199,6 +3274,7 @@ impl AudioCodecs {
             phase: CodecPhase::Start,
             frames: 0,
             voice: None,
+            wait: SoundWait::default(),
             volumes: [1.0; trino_core::Bus::COUNT],
             base: trino_core::AudioStats::default(),
             streamed: trino_core::AudioStats::default(),
@@ -3246,10 +3322,12 @@ impl AudioCodecs {
                         self.start_sound(audio, i + 1)?;
                     } else {
                         audio.play_music(AUDIO_OPUS, false);
+                        self.wait = SoundWait::new(audio);
                         self.enter(CodecPhase::Opus);
                     }
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: a sound never finished (decoding stalled)");
+                } else {
+                    let late = "audio codecs: a sound never finished (decoding stalled)";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Opus => {
@@ -3261,8 +3339,9 @@ impl AudioCodecs {
                     audio.play_music(AUDIO_STREAM, false);
                     self.base = audio.audio_stats();
                     self.enter(CodecPhase::Stream);
-                } else if self.frames > AUDIO_SOUND_TIMEOUT {
-                    return Err("audio codecs: the Opus/codec track never finished");
+                } else {
+                    let late = "audio codecs: the Opus/codec track never finished";
+                    self.wait.frame(audio, 1, late)?;
                 }
             }
             CodecPhase::Stream => {
@@ -3344,6 +3423,7 @@ impl AudioCodecs {
             return Err(what);
         }
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.enter(CodecPhase::Sound(i));
         Ok(())
     }
@@ -3437,6 +3517,7 @@ pub struct AudioControl {
     frames: u32,
     features: trino_core::AudioFeatures,
     voice: Option<trino_core::VoiceId>,
+    wait: SoundWait,
     started: u32,
     /// Position and stream samples when a music check began.
     held: f32,
@@ -3461,6 +3542,7 @@ impl AudioControl {
             frames: 0,
             features: trino_core::AudioFeatures::NONE,
             voice: None,
+            wait: SoundWait::default(),
             started: 0,
             held: 0.0,
             streamed: 0,
@@ -3512,8 +3594,9 @@ impl AudioControl {
                         }
                         self.after_pitch(audio, now_us)?;
                     }
-                } else if self.frames > 4 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a pitched sound never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 4, "audio control: a pitched sound never finished")?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -3533,8 +3616,12 @@ impl AudioControl {
                         }
                         self.bus_or_music(audio, now_us)?;
                     }
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a wide-pitched sound never finished");
+                } else {
+                    self.wait.frame(
+                        audio,
+                        8,
+                        "audio control: a wide-pitched sound never finished",
+                    )?;
                 }
             }
             #[cfg(not(target_os = "none"))]
@@ -3562,6 +3649,7 @@ impl AudioControl {
                         return Err("audio control: the bus didn't resume");
                     }
                     self.started = now_us;
+                    self.wait = SoundWait::new(audio);
                     self.enter(ControlPhase::BusResumed);
                 }
             }
@@ -3574,8 +3662,9 @@ impl AudioControl {
                         return Err("audio control: a held voice didn't go on from where it was");
                     }
                     self.music(audio)?;
-                } else if self.frames > 8 * AUDIO_SOUND_TIMEOUT {
-                    return Err("audio control: a resumed voice never finished");
+                } else {
+                    self.wait
+                        .frame(audio, 8, "audio control: a resumed voice never finished")?;
                 }
             }
             ControlPhase::Play => {
@@ -3673,6 +3762,7 @@ impl AudioControl {
             .play_voice(AUDIO_PITCH_SOUND, &params, false)
             .ok_or("audio control: no voice for the pitched sound")?;
         self.voice = Some(v);
+        self.wait = SoundWait::new(audio);
         self.started = now_us;
         self.enter(phase);
         Ok(())
@@ -4705,26 +4795,134 @@ pub fn linear_blend(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'stati
     if !renderer.caps().linear_blend {
         return Ok(DynamicProbe::NoneHere);
     }
-    for post in [false, true] {
+    for post in LINEAR_BLEND_FRAMES {
         linear_blend_frame(renderer, post);
-        if !check_linear_blend(|x, y| renderer.read_pixel(x, y))? {
+        if !check_linear_blend(post, |x, y| renderer.read_pixel(x, y))? {
             return Ok(DynamicProbe::Skipped);
         }
     }
+    planar_once_frame(renderer);
+    let size = (renderer.caps().screen_width, renderer.caps().screen_height);
+    check_planar_once((size.0 as u32, size.1 as u32), |x, y| {
+        renderer.read_pixel(x, y)
+    })?;
     Ok(DynamicProbe::Probed)
 }
 
-/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
-/// 1/255; `false` where `read` gives none.
+/// The step's frames: without a post stack, and through one whose scene has
+/// 64 bits a pixel, then 32 (`ScenePrecision`, ADR 0090).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn check_linear_blend(
+pub const LINEAR_BLEND_FRAMES: [Option<trino_core::ScenePrecision>; 3] = [
+    None,
+    Some(trino_core::ScenePrecision::Bits64),
+    Some(trino_core::ScenePrecision::Bits32),
+];
+
+/// Two planar shadows, one over the other, in a scene of 32 bits a pixel:
+/// it has no alpha to mark who darkened a pixel, and the overlap is still
+/// as dark as one shadow (ADR 0090).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn planar_once_frame(renderer: &mut dyn Renderer) {
+    use trino_core::{DynVertex, DynamicMesh, ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
+    renderer.begin_frame(Color::BLACK);
+    renderer.set_post(Some(&trino_core::PostSettings {
+        precision: trino_core::ScenePrecision::Bits32,
+        ..trino_core::PostSettings::DEFAULT
+    }));
+    renderer.set_camera(&PLANAR_ONCE_CAMERA);
+    renderer.set_light(&trino_core::Light {
+        dir: Vec3::new(0.0, -0.7, -0.7),
+        ..DEFAULT_LIGHT
+    });
+    renderer.set_shadows(Some(&ShadowSettings {
+        tier_max: ShadowTier::Planar,
+        color: Color::rgba(0, 0, 0, 128),
+        ..ShadowSettings::DEFAULT
+    }));
+    renderer.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    let flat = |half: f32| {
+        [(-half, -half), (half, -half), (half, half), (-half, half)].map(|(x, z)| {
+            DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE)
+        })
+    };
+    let (floor, tile) = (flat(4.0), flat(0.5));
+    let params = |shadow| ModelParams {
+        shadow,
+        ..flat_gray(200, trino_core::Blend::Alpha)
+    };
+    let mut quad = |v: &[DynVertex], at: Vec3, shadow| {
+        let at = Transform3 {
+            position: at,
+            ..Transform3::default()
+        };
+        let mesh = DynamicMesh::new(v, &[0, 1, 2, 0, 2, 3]);
+        let params = ModelParams {
+            double_sided: true,
+            ..params(shadow)
+        };
+        renderer.draw_mesh(&mesh, &at.matrix(), &params);
+    };
+    quad(&floor, Vec3::ZERO, ShadowCast::None);
+    for x in [-0.25, 0.25] {
+        quad(&tile, Vec3::new(x, 0.5, 1.0), ShadowCast::Mesh);
+    }
+    renderer.end_frame();
+}
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const PLANAR_ONCE_CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -4.0),
+    target: Vec3::ZERO,
+    ..Camera3::DEFAULT
+};
+
+/// [`planar_once_frame`]'s pixels: the floor by itself, under one shadow and
+/// under both. `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_planar_once(
+    size: (u32, u32),
     mut read: impl FnMut(u32, u32) -> Option<Color>,
 ) -> Result<bool, &'static str> {
+    let mut seen = [0u8; 3];
+    for (seen, x) in seen.iter_mut().zip([1.5, 0.5, 0.0]) {
+        let screen = Vec2::new(size.0 as f32, size.1 as f32);
+        let at = PLANAR_ONCE_CAMERA.world_to_screen(Vec3::new(x, 0.0, 0.25), screen);
+        let at = at.ok_or("planar shadows: a probe is off the picture")?;
+        let Some(c) = read(at.x as u32, at.y as u32) else {
+            return Ok(false);
+        };
+        *seen = c.g;
+    }
+    let [lit, one, both] = seen;
+    if lit < 190 {
+        return Err("planar shadows: the floor is not lit beside them");
+    }
+    if !(80..=125).contains(&one) {
+        return Err("planar shadows: one shadow doesn't darken the floor by half");
+    }
+    if one.abs_diff(both) > 3 {
+        return Err("planar shadows: the overlap is not as dark as one shadow");
+    }
+    Ok(true)
+}
+
+/// [`linear_blend_frame`]'s pixels against [`LINEAR_BLEND_PROBES`], within
+/// 1/255 (3 for a scene of 32 bits, whose writes are cut to 5 or 6 bits and
+/// an exponent); `false` where `read` gives none.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_linear_blend(
+    post: Option<trino_core::ScenePrecision>,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    let by = match post {
+        Some(trino_core::ScenePrecision::Bits32) => 3,
+        _ => 1,
+    };
     for (x, y, want, why) in LINEAR_BLEND_PROBES {
         let Some(got) = read(x, y) else {
             return Ok(false);
         };
-        let far = |a: u8, b: u8| a.abs_diff(b) > 1;
+        let far = |a: u8, b: u8| a.abs_diff(b) > by;
         if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
             return Err(why);
         }
@@ -4767,7 +4965,7 @@ pub const LINEAR_BLEND_PROBES: [(u32, u32, Color, &str); 4] = [
 /// `post`: through a post stack that changes nothing, whose scene then holds
 /// linear light; the numbers are the same.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
+pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: Option<trino_core::ScenePrecision>) {
     use trino_core::lit::LinearBlend;
     use trino_core::{Blend, DynVertex, DynamicMesh};
     let caps = *renderer.caps();
@@ -4779,7 +4977,11 @@ pub fn linear_blend_frame(renderer: &mut dyn Renderer, post: bool) {
         ..Camera3::DEFAULT
     };
     renderer.begin_frame(Color::rgb(22, 22, 46));
-    renderer.set_post(post.then_some(&trino_core::PostSettings::DEFAULT));
+    let post = post.map(|precision| trino_core::PostSettings {
+        precision,
+        ..trino_core::PostSettings::DEFAULT
+    });
+    renderer.set_post(post.as_ref());
     renderer.set_camera(&camera);
     renderer.set_linear_blend(Some(&LinearBlend::ALL));
     // Screen pixels to the plane 2 m ahead, by the engine's own projection.

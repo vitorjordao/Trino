@@ -2,8 +2,8 @@
 //! ADR 0067) against sums done by hand.
 
 use trino_core::lit::{
-    Ambient, AmbientSh, LinearLight, LinearScene, LinearSurface, LocalFalloff, ShadowLookup,
-    display, emission, fog_linear, linear, shade_linear,
+    Ambient, AmbientSh, ConeFade, LinearLight, LinearScene, LinearSurface, LocalFalloff,
+    ShadowLookup, display, emission, fog_linear, linear, shade_linear,
 };
 use trino_core::shadow::map_fit;
 use trino_core::{Camera3, Color, EmissiveStrength, Fog, Light, LocalLight, Vec3};
@@ -123,8 +123,8 @@ fn inverse_square_gives_its_intensity_at_one_unit_and_zero_at_the_radius() {
         assert_eq!(LocalFalloff::Smooth.distance(d2, 2.0), l.falloff(d2));
     }
     // Half way between the cosines: 1/2 smooth, 1/4 squared.
-    assert!((LocalFalloff::Smooth.cone(0.75, 0.5, 2.0) - 0.5).abs() < 1e-6);
-    assert!((f.cone(0.75, 0.5, 2.0) - 0.25).abs() < 1e-6);
+    assert!((ConeFade::Falloff.at(0.5, LocalFalloff::Smooth) - 0.5).abs() < 1e-6);
+    assert!((ConeFade::Falloff.at(0.5, f) - 0.25).abs() < 1e-6);
 }
 
 #[test]

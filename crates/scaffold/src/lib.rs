@@ -426,6 +426,14 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
             copy_tree(&from, &dest.join(dir), &mut |_, b| b)?;
         }
     }
+    // The engine's tuning tables (issue #184) belong to an example that
+    // isn't copied: their generated Rust has no place in the project.
+    let manifest = dest.join("assets/manifest.toml");
+    write(&manifest, &without_tuning(&read(&manifest)?))?;
+    let tables = dest.join("assets/shared/tuning");
+    if tables.is_dir() {
+        std::fs::remove_dir_all(&tables).map_err(|e| format!("{}: {e}", tables.display()))?;
+    }
     // The engine's string tables are its self-test's (issue #59): the
     // project keeps the starter's, which its `ui/` screens read.
     let i18n = dest.join("assets/i18n");
@@ -461,6 +469,20 @@ fn copy_demo(engine: &Path, dest: &Path, demo: Demo, names: &Names) -> Result<()
         }
     }
     Ok(())
+}
+
+/// A manifest's text without its `[tuning.*]` entries.
+fn without_tuning(manifest: &str) -> String {
+    let mut inside = false;
+    manifest
+        .split_inclusive('\n')
+        .filter(|line| {
+            if line.starts_with('[') {
+                inside = line.starts_with("[tuning.");
+            }
+            !inside
+        })
+        .collect()
 }
 
 /// The engine font's manifest entry, for a demo manifest that lacks it.
@@ -789,6 +811,9 @@ mod tests {
             manifest.contains("[models.c64_boar]"),
             "the engine's manifest"
         );
+        // Without the tuning table of an example that isn't copied.
+        assert!(!manifest.contains("tuning"), "{manifest}");
+        assert!(!c64.join("assets/shared/tuning").exists());
         // The starter's string table, not the engine's self-test ones.
         let en = std::fs::read_to_string(c64.join("assets/i18n/en-US.ron")).unwrap();
         assert!(en.contains("\"title.play\""), "{en}");

@@ -144,11 +144,14 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0084](adr/0084-shadows-of-marked-lamps.md) | Shadow maps for one or two local lights the game marks (`set_light_shadows`), under the linear-light tier on the PC and the Web: six faces a point light, one a narrow spot, drawn again only when what they show changed |
 | [0085](adr/0085-cutoff-back-faces-multiply.md) | An alpha cutoff per draw that the shadow map follows, the back faces alone for inverted hulls, `Blend::Multiply` with a fog that fades to white; the PC and the Web (`Caps::draw_modes`) |
 | [0086](adr/0086-runtime-textures.md) | Textures a game writes while it runs (`Renderer::write_texture`): one call a frame with a version, shown the same frame, ceilings and refusals that say why, a destroy that waits for the frame; the PC and the Web (`Caps::max_runtime_textures`) |
+| [0087](adr/0087-tuning-tables.md) | Typed tuning tables (`[tuning.*]`): a RON file with its own types becomes `const` Rust, a build that stops at the line when they differ, `tuning check`, `export` and `diff`, live on the PC and the constants everywhere else |
 | [0088](adr/0088-scene-lights.md) | Point and spot lights as a component of scene entities (scene v10, TSCN v16 only where used), and `LightPicker`: which of them a frame gets on each target, steady from frame to frame, with faded handovers |
 | [0092](adr/0092-props-schema-and-instance-overrides.md) | A project's schema for `props` (type, default, range, unit, gizmo), the Inspector and the Scene view that follow it, saves that change only the lines that changed, and what a prefab instance overrides (scene v11, prefab v9) |
 | [0064](adr/0064-bake-record.md) | The bake record: a development run bakes only the assets something changed for, by content hash; `--full` / `TRINO_BAKE=full` |
 | [0065](adr/0065-emissive-strength-and-metal.md) | Emissive strength and metal: an emissive past white for the bloom and highlights of the surface's color, two bytes a draw, PC and Web; the consoles draw what they drew |
 | [0066](adr/0066-texture-scroll-decals-and-wrap.md) | Scrolling textures, decals and clamped textures on every target: one integer offset for all paths, a decal moved by the target's depth steps and the triangle's slope, wrap as a property of the draw |
+| [0089](adr/0089-reflected-sky-table.md) | Under the linear-light tier, a reflected sky as a table by height and gloss (`SkyTable`, `push_sky`), the curve a spot's cone fades by (`LinearLight::cone`), and translucent draws that receive shadows (`set_translucent_shadows`) |
+| [0090](adr/0090-cost-of-a-linear-frame.md) | What a frame in linear light costs on the PC and the Web: a post stack in 32 bits by choice, the occlusion darkening in place, opaque draws near to far, a dynamic vertex uploaded once, warm-ups that queue |
 
 ## Plans and history
 

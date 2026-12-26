@@ -6,14 +6,14 @@
 
 use std::collections::HashMap;
 
-use trino_core::lit::{LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
+use trino_core::lit::{ConeFade, LinearLight, LocalFalloff, ShadowLookup, lamp_intensity, linear};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{Color, LightList, LightShadow, MAX_LOCAL_LIGHTS, Vec3};
 
 use super::batch::TexKey;
 use super::blend::module;
 use super::lights::{GpuLight, SetKey};
-use super::{gpu_tnl, lamp_map, shadow_map};
+use super::{gpu_tnl, lamp_map, shadow_map, sky};
 
 /// The bind group's slot in each module (`LINEAR_GROUP`).
 const TRI_GROUP: u32 = 2;
@@ -31,21 +31,28 @@ pub(crate) enum Terms {
     /// Those, `Reflection::grazing` and `LinearLight::metal_shine` (ADR
     /// 0083).
     Measured,
+    /// All of it, and a sky mirrored by table (ADR 0089).
+    Tabled,
 }
 
 impl Terms {
-    pub const COUNT: usize = 3;
+    pub const COUNT: usize = 4;
     /// What a game says its frames ask for.
-    pub fn asked(reflection: bool, measured: bool) -> Terms {
-        match (reflection, measured) {
-            (_, true) => Terms::Measured,
-            (true, false) => Terms::Mirrors,
-            _ => Terms::Plain,
+    pub fn asked(passes: &trino_core::LinearPasses) -> Terms {
+        if passes.sky_table {
+            Terms::Tabled
+        } else if passes.measured {
+            Terms::Measured
+        } else if passes.reflection {
+            Terms::Mirrors
+        } else {
+            Terms::Plain
         }
     }
 
     #[cfg(test)]
-    pub const ALL: [Terms; Terms::COUNT] = [Terms::Plain, Terms::Mirrors, Terms::Measured];
+    pub const ALL: [Terms; Terms::COUNT] =
+        [Terms::Plain, Terms::Mirrors, Terms::Measured, Terms::Tabled];
 }
 
 /// The shared shading for a module whose lights' slot is `group`.
@@ -54,7 +61,8 @@ fn shading(group: u32, terms: Terms) -> String {
         .replace("LINEAR_GROUP", &group.to_string())
         .replace("SUNMAP", "texture_depth_2d")
         .replace("MIRRORS", &(terms >= Terms::Mirrors).to_string())
-        .replace("MEASURED", &(terms == Terms::Measured).to_string())
+        .replace("MEASURED", &(terms >= Terms::Measured).to_string())
+        .replace("TABLED", &(terms == Terms::Tabled).to_string())
 }
 
 /// The CPU path's module. The scene's other entry points come along; on
@@ -169,6 +177,7 @@ impl LinearKey {
         let mut lights = base.lights;
         for (g, local) in lights.iter_mut().zip(self.base.locals.as_slice()) {
             g.color_spot = v4(linear(local.color) * local.intensity, g.color_spot[3]);
+            g.cone[2] = (l.cone.resolve(l.falloff) == ConeFade::Squared) as u32 as f32;
         }
         let (sh, up, down) = l.ambient.terms();
         let fog = self.base.light.fog;
@@ -176,7 +185,11 @@ impl LinearKey {
         let mirror = [m.horizon, m.sky - m.horizon, m.ground - m.horizon]
             .map(|c| c * m.strength)
             .map(|c| [c.x, c.y, c.z]);
-        let mirror: [f32; 9] = core::array::from_fn(|i| mirror[i / 3][i % 3]);
+        let mut mirror: [f32; 9] = core::array::from_fn(|i| mirror[i / 3][i % 3]);
+        if let Some(slot) = l.sky_table.slot() {
+            lights[0].cone[3] = slot as f32 + 1.0;
+            mirror[0] = m.strength;
+        }
         LinearSet {
             to_sun: v4(
                 -self.base.light.dir.normalized(),
@@ -245,6 +258,7 @@ impl LinearSets {
     /// can.
     pub fn terms(&self) -> Terms {
         let of = |k: &LinearKey| match &k.linear {
+            l if l.sky_table.is_some() => Terms::Tabled,
             l if measured(l) > 0.0 => Terms::Measured,
             l if l.reflection.is_on() => Terms::Mirrors,
             _ => Terms::Plain,
@@ -358,15 +372,16 @@ pub(crate) struct Variant {
 }
 
 impl Variant {
-    const COUNT: usize = Terms::COUNT * 8;
+    pub(super) const COUNT: usize = Terms::COUNT * 8;
 
-    fn slot(self) -> usize {
+    pub(super) fn slot(self) -> usize {
         self.terms as usize * 8 + self.lamps as usize * 4 + self.hdr as usize * 2 + self.ms as usize
     }
 
-    pub fn format(self) -> wgpu::TextureFormat {
+    /// `float`: the post stack's scene's.
+    pub fn format(self, float: wgpu::TextureFormat) -> wgpu::TextureFormat {
         if self.hdr {
-            super::post::HDR_FORMAT
+            float
         } else {
             super::OFFSCREEN_FORMAT
         }
@@ -403,8 +418,14 @@ pub(super) struct LinearGpu {
     lamps: Option<lamp_map::LampPass>,
     lamp_params: wgpu::Buffer,
     lamp_view: wgpu::TextureView,
+    /// The sky tables (one texel until a frame has one), their view and how
+    /// they are read.
+    skies: (wgpu::Texture, wgpu::TextureView, wgpu::Sampler),
     /// This frame's modules and pipelines are the lamps' ([`lamps_on`]).
     pub shadowed: bool,
+    /// This frame's rung: what its sets ask for, or a richer one that was
+    /// ready (`PcRenderer::linear_variant`).
+    pub terms: Terms,
     source: LinearSource,
     /// The modules without and with the lamps' shadows, then by [`Terms`].
     /// Built with their first pipelines.
@@ -427,9 +448,9 @@ fn bind(
     bgl: &wgpu::BindGroupLayout,
     sets: &wgpu::Buffer,
     params: &wgpu::Buffer,
-    map: &wgpu::TextureView,
-    compare: &wgpu::Sampler,
+    sun: (&wgpu::TextureView, &wgpu::Sampler),
     lamps: (&wgpu::Buffer, &wgpu::TextureView),
+    skies: &(wgpu::Texture, wgpu::TextureView, wgpu::Sampler),
 ) -> wgpu::BindGroup {
     let entry = |binding, resource| wgpu::BindGroupEntry { binding, resource };
     device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -445,10 +466,12 @@ fn bind(
                 }),
             ),
             entry(1, params.as_entire_binding()),
-            entry(2, wgpu::BindingResource::TextureView(map)),
-            entry(3, wgpu::BindingResource::Sampler(compare)),
+            entry(2, wgpu::BindingResource::TextureView(sun.0)),
+            entry(3, wgpu::BindingResource::Sampler(sun.1)),
             entry(4, lamps.0.as_entire_binding()),
             entry(5, wgpu::BindingResource::TextureView(lamps.1)),
+            entry(6, wgpu::BindingResource::TextureView(&skies.1)),
+            entry(7, wgpu::BindingResource::Sampler(&skies.2)),
         ],
     })
 }
@@ -576,6 +599,22 @@ impl LinearGpu {
                     },
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 7,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let sets = uniform_buffer(device, "trino-linear-sets", BLOCK_STRIDE);
@@ -585,14 +624,25 @@ impl LinearGpu {
         let empty = shadow_map::map_texture(device, 1);
         let lamp_params = uniform_buffer(device, "trino-linear-lamp-maps", lamp_map::PARAMS_BYTES);
         let lamp_view = lamp_map::array_view(&lamp_map::array(device, 1, 2));
+        let texture = sky::texture(device, false);
+        let skies = (
+            texture.create_view(&Default::default()),
+            device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("trino-sky-tables"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                ..Default::default()
+            }),
+        );
+        let skies = (texture, skies.0, skies.1);
         let bg = bind(
             device,
             &bgl,
             &sets,
             &params,
-            &empty,
-            &compare,
+            (&empty, &compare),
             (&lamp_params, &lamp_view),
+            &skies,
         );
         let layout = |label, groups: &[Option<&wgpu::BindGroupLayout>]| {
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -627,7 +677,9 @@ impl LinearGpu {
             lamps: None,
             lamp_params,
             lamp_view,
+            skies,
             shadowed: false,
+            terms: Terms::Plain,
             pipes: Default::default(),
         }
     }
@@ -637,13 +689,13 @@ impl LinearGpu {
     }
 
     /// Build the pipelines of `v` if they are missing.
-    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant) {
+    pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant, float: wgpu::TextureFormat) {
         if self.pipes(v).is_some() {
             return;
         }
         let shaders = self.shaders[v.lamps as usize][v.terms as usize]
             .get_or_insert_with(|| self.source.shaders(device, v.terms, v.lamps));
-        let built = (self.source).build(device, shaders, v.format(), v.samples());
+        let built = (self.source).build(device, shaders, v.format(float), v.samples());
         self.pipes[v.slot()] = Some(built);
     }
 
@@ -651,6 +703,29 @@ impl LinearGpu {
     /// was faster.
     pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
         self.pipes[v.slot()].get_or_insert(pipes);
+    }
+
+    /// Swap the float scenes' pipelines with `parked` ones, of the other
+    /// precision.
+    pub(super) fn swap_hdr(&mut self, parked: &mut Vec<Option<LinearPipes>>) {
+        parked.resize_with(Variant::COUNT, || None);
+        for (slot, other) in self
+            .pipes
+            .iter_mut()
+            .zip(parked)
+            .enumerate()
+            .filter_map(|(i, p)| {
+                // (`Variant::slot`'s HDR bit.)
+                (i & 2 != 0).then_some(p)
+            })
+        {
+            std::mem::swap(slot, other);
+        }
+    }
+
+    /// The pipelines at `slot` are built, and are a float scene's.
+    pub(super) fn built_over_float(&self, slot: usize) -> bool {
+        slot & 2 != 0 && self.pipes.get(slot).is_some_and(Option::is_some)
     }
 
     pub(super) fn has_lamp_pass(&self) -> bool {
@@ -686,8 +761,9 @@ impl LinearGpu {
 
     /// Write the frame's sets and, with a map, draw its casters
     /// from the sun (`debug`: the shadow's debug view, in this color); bring
-    /// the maps of `lamps` up to date. Before the scene's pass. Returns the
-    /// bytes uploaded and the faces of lamp maps drawn.
+    /// the maps of `lamps` and the tables of `skies` up to date. Before the
+    /// scene's pass. Returns the bytes uploaded and the faces of lamp maps
+    /// drawn.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn encode(
         &mut self,
@@ -698,8 +774,19 @@ impl LinearGpu {
         map: Option<(&shadow_map::MapUniform, shadow_map::Casters<'_>)>,
         debug: Option<Color>,
         lamps: Option<LampFrame<'_>>,
+        zone: super::gpu_zones::Mark<'_>,
+        skies: &mut sky::Skies,
     ) -> (u32, u32) {
         let mut rebind = false;
+        let mut uploaded = 0;
+        if sets.terms() == Terms::Tabled {
+            if self.skies.0.width() < sky::WIDTH {
+                self.skies.0 = sky::texture(device, true);
+                self.skies.1 = self.skies.0.create_view(&Default::default());
+                rebind = true;
+            }
+            uploaded += skies.upload(queue, &self.skies.0);
+        }
         if sets.blocks() > self.blocks {
             self.blocks = sets.blocks().next_power_of_two().min(MAX_BLOCKS);
             let size = self.blocks as u64 * BLOCK_STRIDE;
@@ -716,8 +803,9 @@ impl LinearGpu {
             0,
             bytemuck::cast_slice(&sun_map(look.as_ref(), debug)),
         );
-        let mut uploaded = bytes.len() as u32 + SUN_MAP_BYTES as u32;
+        uploaded += bytes.len() as u32 + SUN_MAP_BYTES as u32;
         if let Some((p, casters)) = map {
+            zone(encoder, "sun map");
             let (n, fresh) =
                 self.light
                     .encode(device, queue, encoder, casters, &p.fit.matrix, p.map_size);
@@ -729,6 +817,7 @@ impl LinearGpu {
         }
         let mut faces = 0;
         if let Some(l) = lamps {
+            zone(encoder, "lamp maps");
             queue.write_buffer(
                 &self.lamp_params,
                 0,
@@ -752,9 +841,9 @@ impl LinearGpu {
                 &self.bgl,
                 &self.sets,
                 &self.params,
-                &self.map,
-                &self.compare,
+                (&self.map, &self.compare),
                 (&self.lamp_params, &self.lamp_view),
+                &self.skies,
             );
         }
         (uploaded, faces)
@@ -765,7 +854,7 @@ impl LinearGpu {
 mod tests {
     use super::*;
     use trino_core::LocalLight;
-    use trino_core::lit::{Ambient, Reflection};
+    use trino_core::lit::{Ambient, Reflection, SkyId, SkyTable};
     use trino_core::render3d::DEFAULT_LIGHT;
 
     fn key(linear: LinearLight) -> LinearKey {
@@ -786,6 +875,7 @@ mod tests {
         let s = key(LinearLight {
             sun: Vec3::new(3.0, 2.0, 1.0),
             falloff: LocalFalloff::InverseSquare,
+            cone: ConeFade::Falloff,
             diffuse: 0.96,
             shadow_strength: 0.5,
             ambient: Ambient::Trilight {
@@ -800,6 +890,7 @@ mod tests {
                 strength: 2.0,
                 grazing: 1.0,
             },
+            sky_table: SkyId::NONE,
             metal_shine: 0.5,
         })
         .gpu();
@@ -823,6 +914,20 @@ mod tests {
         // encoded 0.74 the base tier's set holds.
         assert!((s.lights[0].color_spot[0] - 2.0115).abs() < 1e-3);
         assert_eq!(s.lights[0].color_spot[1..], [0.0, 4.0, 0.0]);
+        // The cone's curve, and no table; then one, under the strength.
+        assert_eq!(s.lights[0].cone[2..], [1.0, 0.0]);
+        assert_eq!(off.lights[0].cone[2..], [0.0, 0.0]);
+        let table = key(LinearLight {
+            reflection: Reflection {
+                sky: Vec3::ONE * 9.0,
+                strength: 3.0,
+                ..Reflection::OFF
+            },
+            sky_table: SkyId::new(6, 1),
+            ..LinearLight::DEFAULT
+        })
+        .gpu();
+        assert_eq!((table.lights[0].cone[3], table.sh[0][3]), (7.0, 3.0));
     }
 
     #[test]
@@ -887,6 +992,20 @@ mod tests {
             assert_eq!(lights[0].color_spot[0], 1.0);
             assert_eq!(lights[1].color_spot, [0.0; 4]);
             assert!(k == k, "{bad} never shares a set");
+        }
+    }
+
+    /// The shader writes the texture's size down.
+    #[test]
+    fn the_sky_tables_match_the_shader() {
+        let source = include_str!("linear.wgsl");
+        let [w, h] = [SkyTable::HEIGHTS, SkyTable::ROUGHNESSES];
+        for text in [
+            format!("(t * 0.5 + 0.5) * {}.0 + 0.5", w - 1),
+            format!("k * {h}.0 + pow(r, 2.0 / 3.0) * {}.0 + 0.5", h - 1),
+            format!("vec2<f32>({}.0, {}.0)", sky::WIDTH, sky::HEIGHT),
+        ] {
+            assert!(source.contains(&text), "{text}");
         }
     }
 

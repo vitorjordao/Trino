@@ -57,7 +57,7 @@ code translates, and how far the result is from the original.
 | Rigidbody player | A character controller (a box), or your own mover over shape casts | **Today** |
 | Rigidbody dynamics, joints, cloth | None | Simulate the few you need in the game |
 | Coroutines | Timers and sequences in your state | **A recipe** ([step 4.5](#45-coroutines), the cookbook) |
-| ScriptableObjects | RON or blob assets the game reads | **By hand**; typed tables are **not yet** ([#184](https://github.com/vitorjordao/Trino/issues/184)) |
+| ScriptableObjects | Typed tables, [`[tuning.*]`](../ASSETS.md#tuning-tables): RON written as Rust constants, live on the PC | **By hand** (the RON); a table's types are checked |
 | uGUI built in scenes | `ui/*.ui.ron` screens | **By hand** |
 | uGUI built from code, animated | Draw calls from your game | **Today**; `draw_text_fx` (per letter, outline), `set_scissor` and `draw_triangles_2d` on the PC and the Web ([ADR 0062](../adr/0062-2d-text-scissor-triangles.md)), ask `Caps`; the consoles draw the plain text, unclipped |
 | TextMeshPro / dynamic fonts | Bitmap fonts baked at one size | **Today**; scalable fonts are **not yet** ([#195](https://github.com/vitorjordao/Trino/issues/195)) |
@@ -363,6 +363,9 @@ This is where a URP game differs most, so measure it first.
   `surroundings: Gradient(..)`. A material's smoothness is its `gloss`, its metallic its
   `metal`; the importer writes both. Add `grazing: 1.0` and `metal_shine: 1.0` for rims and
   metal highlights closer to the source's (ADR 0083).
+  A skybox with a thin bright horizon doesn't fit three colors: write it as a function of the
+  height, bake a `SkyTable` from it at the load, where `caps().linear_light`, and push it every
+  frame (ADR 0089).
   There are no cube maps and no reflection probes.
 - **Ambient.** Unity's gradient ambient has three colors; `linear_light`'s
   `ambient: Trilight(..)` takes them (the base `light` has two, sky and ground). Unity
@@ -370,7 +373,10 @@ This is where a URP game differs most, so measure it first.
   (light a white sphere with the ambient alone and read a few normals) and pass the
   coefficients as `Sh` when `Trilight`'s gradient isn't close enough.
 - **Lamps.** `falloff: InverseSquare` under `linear_light` is a windowed `1/d²`; the
-  default is the engine's `(1 − d²/r²)²`.
+  default is the engine's `(1 − d²/r²)²`. `cone: Smooth` or `cone: Squared` picks how a spot fades
+  toward its outer angle (ADR 0089); by default each falloff has its own.
+- **Transparent surfaces that receive shadows.** Call `set_translucent_shadows(true)` around them,
+  under `linear_light` (ADR 0089); by default they take the full sun.
 - **Point and spot lights** are the `light` component (GameObject › Light, ADR 0088). A frame gets
   8 on the PC and the Web, 4 on the 3DS and 2 on the N64, whatever the scene has: keep a
   `LightPicker` and call `pick` and `apply` each frame. Unity's angles are the whole cone's;
@@ -470,7 +476,7 @@ props: Some((
 | `Color` (floats, often HDR above 1) | `Color`, **lossy**: clamp each channel to 0..1 and round it to 8 bits, so an HDR intensity is lost. Keep it as an `F32` next to the `Color` when the game needs it |
 | a clip, texture, mesh or sound reference | `Asset("path/without/extension")` (a path the manifest declares: `scene check` refuses any other) |
 | a **prefab** reference | **Not** an `Asset`: prefabs are flattened at the bake and the game has no handle to instantiate one. Use an `Entity` that points at a part of the scene made from that prefab, or a `Text`/`I32` key into a table in the game that spawns it |
-| a ScriptableObject reference | No equivalent: use an `I32` or `Text` key into a table in the game's code (data tables, [#184](https://github.com/vitorjordao/Trino/issues/184)) |
+| a ScriptableObject reference | No equivalent: use an `I32` or `Text` key into a table (step 4.6) |
 | a `GameObject`, `Transform` or component reference in the same scene | `Entity("path/from/the/scene/root")` |
 | `List<T>` / `T[]` of the above | the plural: `F32s`, `Vec3s`, `Entities`, ... |
 
@@ -669,13 +675,15 @@ which is what a respawn becomes when the cursor is data.
 
 ### 4.6 ScriptableObjects
 
-Convert each `.asset` to a RON file and generate Rust constants from it. Derive field
-names one to one (`_fallSpeed` becomes `fall_speed`) and make the converter fail on a
-field with no destination. Carry the asset's version; refuse an old one instead of
-porting its upgrade code. The proof is a field-by-field diff against the YAML.
+Each ScriptableObject class becomes a type of a tuning table and each `.asset` a table of
+it ([`[tuning.*]`](../ASSETS.md#tuning-tables)): the engine writes the Rust constants,
+checks every field by line, prints a `diff` for the pull request, and the PC changes the
+values while the game runs, as the Inspector did in Play mode (and here they stay).
 
-A manifest kind for typed tables, with a `diff` for pull requests and live tuning on the
-PC, is [#184](https://github.com/vitorjordao/Trino/issues/184).
+The conversion from `.asset` to RON is yours. Derive field names one to one
+(`_fallSpeed` becomes `fall_speed`) and make the converter fail on a field with no
+destination. Carry the asset's version into the table's `version`; refuse an old one
+instead of porting its upgrade code. The proof is a field-by-field diff against the YAML.
 
 ### 4.7 Physics and the player
 

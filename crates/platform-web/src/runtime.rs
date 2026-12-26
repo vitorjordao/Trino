@@ -73,6 +73,13 @@ pub struct WebConfig {
     /// `RunConfig::max_dt`). A hidden tab gets no frames: the first one back
     /// lasts this long. `Platform::frame_seconds` is the uncut time.
     pub max_dt: f32,
+    /// The pipelines the page builds ahead, one pass a frame from the first
+    /// one: `EVERYTHING` by default, the post stack's for a 64-bit scene. A
+    /// game under `PostSettings::precision: Bits32` says so here
+    /// (`EVERYTHING.with_precision(ScenePrecision::Bits32)`), or its first
+    /// frames build theirs at once; its linear tier too (`with_linear`).
+    /// `None`: only what the game asks for (`Renderer::precompile`).
+    pub precompile: Option<trino_core::PrecompileRequest>,
 }
 
 impl WebConfig {
@@ -115,6 +122,7 @@ impl WebConfig {
             unix: query.get("unix").and_then(|v| v.trim().parse().ok()),
             keep_input: !deterministic,
             max_dt: trino_core::frame_time::MAX_DT,
+            precompile: Some(trino_core::PrecompileRequest::EVERYTHING),
         }
     }
 }
@@ -303,7 +311,9 @@ impl WebHost {
         renderer.set_msaa(config.msaa);
         // The lazily built pipelines, one per frame from the first one
         // (issue #101: no threads here, a WebGL2 link stalls the page).
-        renderer.precompile(&trino_core::PrecompileRequest::EVERYTHING);
+        if let Some(request) = &config.precompile {
+            renderer.precompile(request);
+        }
         crate::js::trino_info("adapter", &renderer.adapter_info());
         crate::js::log(&format!(
             "TRINO_WEB: adapter=\"{}\" profile={:?} canvas={}x{} dpr={dpr} msaa={}",

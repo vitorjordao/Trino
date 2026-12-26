@@ -82,6 +82,7 @@ pub mod scene;
 pub mod scene_light;
 pub mod services;
 pub mod shadow;
+pub mod sky_table;
 pub mod snapshot;
 pub mod stereo;
 pub mod surface;
@@ -92,6 +93,7 @@ pub mod tilemap;
 pub mod touch;
 pub mod trace;
 mod trig;
+pub mod tuning;
 pub mod ui;
 pub mod url;
 pub mod version;
@@ -160,8 +162,8 @@ pub use players::{
     PlayerSetup, PlayersInput, PlayersRequest, Seats, first_seat,
 };
 pub use post::{
-    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, SpeedBlur, Tonemap,
-    draw_glow,
+    Bloom, Glow, GlowMode, Lut, LutError, LutId, PostSettings, PostTier, ScenePrecision, SpeedBlur,
+    Tonemap, draw_glow,
 };
 pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
 pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};

@@ -151,9 +151,13 @@ total, so any hitch shows) and `PcRenderer::pipeline_counts`.
     `TRINO_PRECOMPILE=background|blocking|off` chooses.
   - `Blocking` prints `TRINO_PRECOMPILE: N passes in M ms on T threads`.
 - `apps/pc` does the same.
-- The Web host starts it after creating the renderer, at one pass per frame.
+- The Web host starts it after creating the renderer, at one pass per frame:
+  `WebConfig::precompile`, `EVERYTHING` unless the page's crate says another request
+  (or `None`).
 - A game can call `precompile` itself: at a loading screen, or after its options page
-  changes a preset.
+  changes a preset. A request made while another runs waits behind it and empties no queue
+  in the frame that asks; one that names the scene's other precision drops the queued passes
+  of the precision it leaves (ADR 0090 §4).
 
 ## Measurements
 

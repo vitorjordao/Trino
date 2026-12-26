@@ -148,14 +148,16 @@ pub fn to_rust_graded(
                 ),
                 _ => String::new(),
             },
-            // Every field, or the rest at its default (clippy refuses a
-            // rest that is empty).
-            match (l.metal_shine, l.reflection.is_on()) {
-                (0.0, _) => "    ..LinearLight::DEFAULT\n".into(),
-                (s, true) => format!("    metal_shine: {},\n", f(s)),
-                (s, false) => {
-                    format!("    metal_shine: {},\n    ..LinearLight::DEFAULT\n", f(s))
+            // The rest at its default: a sky table is the game's to push.
+            {
+                let mut rest = String::new();
+                if l.cone != trino_core::lit::ConeFade::Falloff {
+                    rest += &format!("    cone: trino_core::lit::ConeFade::{:?},\n", l.cone);
                 }
+                if l.metal_shine != 0.0 {
+                    rest += &format!("    metal_shine: {},\n", f(l.metal_shine));
+                }
+                rest + "    ..LinearLight::DEFAULT\n"
             }
         ),
         None => "None".into(),
@@ -221,7 +223,7 @@ pub fn to_rust_graded(
     // every frame (the PC and the Web run it; the consoles ignore it).
     let post = match env.core_post() {
         Some(p) => format!(
-            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n}})",
+            "Some(PostSettings {{\n    exposure: {},\n    tonemap: Tonemap::{:?},\n    bloom: {},\n    grading: {},\n    grading_to: {},\n    grading_mix: {},\n    vignette: {},\n    grain: {},\n    precision: trino_core::ScenePrecision::{:?},\n}})",
             f(p.exposure),
             p.tonemap,
             match p.bloom {
@@ -243,7 +245,8 @@ pub fn to_rust_graded(
             },
             f(p.grading_mix),
             f(p.vignette),
-            f(p.grain)
+            f(p.grain),
+            p.precision
         ),
         None => "None".into(),
     };

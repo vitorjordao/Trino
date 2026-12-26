@@ -20,6 +20,7 @@ exists? [FEATURES.md](FEATURES.md).
 [fixed step](#run-a-simulation-at-a-fixed-step) · [timers and sequences](#timers-and-sequences-as-data-what-a-coroutine-becomes) ·
 [checkpoints](#a-checkpoint-is-a-copy-of-plain-state) ·
 [a curve and a gradient](#shape-a-value-over-time-with-a-curve-and-a-gradient) ·
+[balance tables](#tune-the-balance-of-a-running-game) ·
 [a trail, a line or a rope](#draw-a-trail-a-line-or-a-rope) ·
 [the Web build's page](#give-the-web-build-its-own-page) ·
 [golden frames](#compare-a-frame-with-a-committed-picture)
@@ -74,6 +75,7 @@ exists? [FEATURES.md](FEATURES.md).
 | a level as data you change without a rebuild | `[scenes.*]` in the manifest → `BakedScene::parse` | the bake runs on every platform; live reload on the PC |
 | a level compiled into the game (no parser) | `cargo xtask scene export` → `&[SceneNode]` | `no_std` data, checked for drift by `scene_codegen` |
 | a value that changes over a life or a level (a spark's size, a light's flicker, an ease) | a `Curve` of `CurveKey`s, authored as `*.curve.ron` and exported with `cargo xtask curve export` | keyframes with tangents, a step, and a wrap before and after; plain `f32` math, the same bits on every target |
+| the balance: speeds, prices, odds, waves | a `[tuning.*]` table, read as constants or through `Live<T>` | typed RON, checked by line, `tuning diff` for the review; the PC changes it while the game runs |
 | a color that changes over a life | a `Gradient` (color keys, alpha keys) | blended or stepped, `Color` bytes out; drives `ParticleSystem::draw_with` through a `ParticleLook` |
 | a body that walks, jumps, climbs steps | `CharacterController<f32>` (or `<Fx>` for lockstep sims) | deterministic on every target; `move_aabb` with its options off |
 | a ray, an overlap, a sweep | `StaticWorld` / `World` queries with a layer mask | grid queries equal to a scan, same bits everywhere |
@@ -1071,6 +1073,32 @@ you wrote by hand (the RON path runs it for you). A `ParticleLook` with `None` f
 leaves that side to the emitter's linear `size` and `color` ranges, so an effect baked
 before curves existed draws as it did. Rotations come with the same promise: see
 [Quaternion and scalar helpers](unity/MIGRATING.md) for the Unity names.
+
+### Tune the balance of a running game
+
+Speeds, prices and odds go in a `[tuning.*]` table
+([ASSETS.md](ASSETS.md#tuning-tables)): a RON file that `cargo xtask tuning export` writes as
+constants. The platformer includes them and keeps a `Live` copy in its state:
+
+<!-- snippet: examples/platformer/src/lib.rs#cookbook-tuning-include -->
+```rust
+/// The balance (`assets/shared/tuning/platformer.tuning.ron`): constants, and
+/// on the PC a table that follows the file while the game runs (ADR 0087).
+pub mod tuning {
+    include!("tuning_gen.rs");
+}
+```
+
+<!-- snippet: examples/platformer/src/lib.rs#cookbook-tuning-refresh -->
+```rust
+self.tuning.refresh(platform);
+self.update(input, audio, dt);
+```
+
+`self.tuning.hero.speed` is then the file's value. With `live = true` in the manifest, run the
+game on the PC as you always do in development and save the RON file: the next frame uses it, and no
+compiler runs. On the N64, the 3DS and the Web `Live` is empty and the same expression is the
+constant. For a value nobody tunes live, read `tuning::Platformer::BAKED.hero.speed`.
 
 ### Draw a trail, a line or a rope
 

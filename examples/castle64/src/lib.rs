@@ -33,6 +33,8 @@ pub mod curves_gen;
 pub mod entity_layout;
 pub mod graph_crowd;
 mod levels;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub mod linear_sky;
 pub mod perf;
 pub mod progress;
 pub mod selftest;

@@ -227,7 +227,7 @@ pub struct Stats {
 pub struct Viewport {
     pub kind: ViewKind,
     render_state: RenderState,
-    renderer: PcRenderer,
+    renderer: Box<PcRenderer>,
     texture: egui::TextureId,
     pub profile: SimProfile,
     /// Game view: the console's hardware tier (issue #54, ADR 0020) — the
@@ -343,7 +343,7 @@ impl Viewport {
     pub fn new(render_state: RenderState, kind: ViewKind, profile: SimProfile) -> Self {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
-        let mut renderer = PcRenderer::with_device(device, queue, profile);
+        let mut renderer = Box::new(PcRenderer::with_device(device, queue, profile));
         if kind == ViewKind::Scene {
             renderer.set_n64_look(false);
         }
@@ -441,7 +441,7 @@ impl Viewport {
         if profile != self.profile {
             let device = wgpu::Device::clone(&self.render_state.device);
             let queue = wgpu::Queue::clone(&self.render_state.queue);
-            self.renderer = PcRenderer::with_device(device, queue, profile);
+            *self.renderer = PcRenderer::with_device(device, queue, profile);
             self.renderer.upload_mesh(self.grid, grid_tmdl());
             project.upload_all(&mut self.renderer);
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));
@@ -627,7 +627,7 @@ impl Viewport {
             ViewKind::Game => self.stereo_for(input.scene),
             ViewKind::Scene => None,
         };
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         r.begin_frame(Color::rgb(clear[0], clear[1], clear[2]));
         // Stereo before any draw (the 3DS profile records the top screen
         // and replays it per eye; every other profile ignores it).
@@ -727,7 +727,7 @@ impl Viewport {
             ViewKind::Scene => u64::MAX,
         };
         let (w, h) = self.renderer.internal_size();
-        let r = &mut self.renderer;
+        let r = &mut *self.renderer;
         // The scene's lights (issue #176): the ones the previewed target
         // picks from this camera, the same picture whatever was drawn before.
         let lit = {
@@ -983,7 +983,7 @@ impl Viewport {
             // recording takes it.
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
             use trino_core::Game as _;
-            session.game.render(&mut self.renderer);
+            session.game.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
                 tris: self.renderer.stats().tris as usize,

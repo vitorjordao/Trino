@@ -732,6 +732,49 @@ how far one moves colors.
   PC's console profiles draw. Unlit colors match the PC's run-time grading exactly;
   lit ones differ by the order (graded before the light).
 
+## Tuning tables
+
+`[tuning.<name>]` (issue #184, [ADR 0087](adr/0087-tuning-tables.md)) is a game's balance as text: a
+RON file that declares its types and the tables that use them, written as Rust constants. This is the
+platformer's:
+
+```ron
+(
+    version: 1,
+    types: (
+        Walker: (speed: F32, jump: F32),
+        Pickup: (reach: F32),
+    ),
+    tables: (
+        hero: Walker(speed: 100, jump: 250),
+        coin: Pickup(reach: 5),
+        flag: Pickup(reach: 7),
+    ),
+)
+```
+
+```toml
+[tuning.platformer]
+file = "tuning/platformer.tuning.ron"           # under assets/shared/
+rust = "examples/platformer/src/tuning_gen.rs"  # from the project's root, committed
+live = true                                     # the PC follows the file while the game runs
+```
+
+- **Fields** are `Bool`, `I32`, `F32`, `Text`, `Vec2`, `Vec3`, `Color` (three or four bytes), a type of
+  the file, or `List(<field>, <count>)`, an array. Every field is there in every table.
+- **In the game:** `pub mod tuning { include!("tuning_gen.rs"); }`, then `Platformer::BAKED.hero.speed`
+  (a constant), or a `Live<Platformer>` in the state for the PC to change. The
+  [cookbook](COOKBOOK.md#tune-the-balance-of-a-running-game) has the code.
+- **Commands:** `cargo xtask tuning check` names each unknown field, missing field and wrong type as
+  `file:line:column`; `tuning export` writes the Rust (`build`, `run` and `watch` do it first); `tuning
+  diff <rev> [<rev>]` prints what changed as a Markdown table for a pull request.
+- **A stale file doesn't compile:** after an edit, a plain `cargo build` stops with the RON file and
+  the line until the export runs. Comments and spacing may change freely.
+- **Targets:** the N64, the 3DS and the Web have the constants and no blob. The PC bakes a `TTUN` blob
+  for a `live` table; one written for other fields is refused with a `TRINO_TUNING:` line, and the
+  game keeps its values.
+- **No per-platform override:** a file of the table's name under `assets/<platform>/` is an error.
+
 ## UI screens
 
 A screen is a RON file in the project's `ui/` folder (ADR 0024); the bake turns it into the

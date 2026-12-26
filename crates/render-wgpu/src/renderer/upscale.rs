@@ -78,6 +78,11 @@ impl SceneTargets {
         }
     }
 
+    /// Bytes of one color of it.
+    pub fn color_bytes(&self) -> u64 {
+        u64::from(self.extent.0) * u64::from(self.extent.1) * super::post::texel(self.format)
+    }
+
     /// Swap the color with a second one of its size, for an effect that
     /// computes each pixel from the color it covers: (what it reads, what
     /// it writes and is the color from here on). The second one is made on

@@ -37,6 +37,10 @@ ADR 0019 is the design; `docs/PLATFORMS.md` › Web the user guide.
   `fetch` in `__fetches` and checks the second one's `cache: "reload"`), and later
   soaks load/unload over animation frames: WebGL2 frees GPU objects
   only once the event loop turns.
+- The page's warm-up is `WebConfig::precompile` (`EVERYTHING` unless told, one pass a
+  frame). A game drawn with `ScenePrecision::Bits32` gives
+  `Some(PrecompileRequest::EVERYTHING.with_precision(..))` there, or it builds 64-bit passes
+  it never draws with.
 - Input, clock, rumble, images (ADR 0045): the keyboard's bindings are
   `keys::WebBindings` (the PC's key table and labels), rebound by `KeyRequest`s the
   runtime applies before each poll and stored in `localStorage` `trino-input:<save>`
@@ -283,6 +287,13 @@ What the `web` job needs, all found the hard way (reproduce with Docker:
   Desktop's host network is not WSL's localhost).
 - Self-test checks that count frames need steady frames: the first frames after the
   GPU-heavy steps are slow (the `audio codecs` step waits for 10 steady frames).
+- **The audio clock can stand still under a context that says `running`** (#302): Chromium parks
+  its output after 30 s of silence, and the next sound waits for the output to come back: 10 ms
+  on a desktop, 2 s on CI's PulseAudio null sink. `ended` then comes late but on time by
+  `currentTime`. On CI it takes about 35 s of silence (up to 32 s the output woke at once), so
+  only the slowest runs failed at `audio codecs`.
+  A deadline for a sound counts `Audio::audio_clock()`, not frames (`SoundWait` in castle64's
+  self-test). To see it, log `currentTime` beside `performance.now()`.
 - Never `pkill -f` a pattern that also appears in your own shell command: it kills that
   shell.
 

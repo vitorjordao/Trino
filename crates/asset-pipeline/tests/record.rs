@@ -71,6 +71,15 @@ file = "luts/warm.png"
 [scenes.main]
 file = "scenes/main.scene.ron"
 
+[tuning.enemies]
+file = "tuning/enemies.tuning.ron"
+rust = "game/enemies.rs"
+live = true
+
+[tuning.shop]
+file = "tuning/shop.tuning.ron"
+rust = "game/shop.rs"
+
 [groups.level]
 "#;
 
@@ -206,6 +215,9 @@ impl Project {
         p.put("assets/manifest.toml", MANIFEST);
         p.put("trino.toml", "[project]\nname = \"recorded\"\n");
         p.put("assets/anim/walker.anim.ron", &graph(0.2));
+        for name in ["enemies", "shop"] {
+            p.put(&tuning_file(name), &tuning(1.0));
+        }
         write_scene(&p.path("scenes/main.scene.ron"), 0.0);
         p
     }
@@ -305,6 +317,14 @@ impl Project {
     }
 }
 
+fn tuning_file(name: &str) -> String {
+    format!("assets/shared/tuning/{name}.tuning.ron")
+}
+
+fn tuning(speed: f32) -> String {
+    format!("(version: 1, types: (T: (speed: F32)), tables: (a: T(speed: {speed:?})))")
+}
+
 fn graph(blend: f32) -> String {
     format!(
         r#"AnimGraph(model: "models/strider", params: {{"moving": Bool(false)}},
@@ -386,8 +406,14 @@ const ALL: [&str; 15] = [
     "sprites/a",
 ];
 
-fn all() -> Vec<&'static str> {
-    ALL.iter().copied().chain(["sprites/b"]).collect()
+fn all(platform: Platform) -> Vec<&'static str> {
+    // The PC alone bakes a tuning table, and only a `live` one.
+    let live = (platform == Platform::Pc).then_some("tuning/enemies");
+    ALL.iter()
+        .copied()
+        .chain(["sprites/b"])
+        .chain(live)
+        .collect()
 }
 
 /// Every kind of edit, one after the other, on `platform`.
@@ -395,7 +421,7 @@ fn edits(platform: Platform) {
     let p = Project::new(platform);
     let (pc, web) = (platform == Platform::Pc, platform == Platform::Web);
     let shared = p.assets().join("shared");
-    p.check("no record", &all());
+    p.check("no record", &all(platform));
     p.check("nothing changed", &[]);
 
     write_png(&shared.join("sprites/a.png"), 16, 16, [1, 2, 3, 255]);
@@ -424,6 +450,16 @@ fn edits(platform: Platform) {
             &["sprites/b"]
         },
     );
+
+    // A table a running PC game follows; the consoles and the Web have its
+    // constants, and so does a table that isn't live.
+    let live: &[&str] = if pc { &["tuning/enemies"] } else { &[] };
+    p.put(&tuning_file("enemies"), &tuning(2.0));
+    p.check("a tuning value", live);
+    p.put(&tuning_file("enemies"), &(tuning(2.0) + " // why"));
+    p.check("a tuning comment", live);
+    p.put(&tuning_file("shop"), &tuning(2.0));
+    p.check("a table that isn't live", &[]);
 
     // Shared inputs.
     write_grid(&shared.join("fonts/grid.png"), 1);
@@ -540,12 +576,12 @@ fn every_edit_bakes_what_depends_on_it_3ds() {
 #[test]
 fn a_missing_damaged_or_foreign_record_means_a_full_bake() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let record = record_path(&p.out());
     let text = std::fs::read_to_string(&record).unwrap();
 
     std::fs::remove_file(&record).unwrap();
-    p.check("the record is gone", &all());
+    p.check("the record is gone", &all(Platform::Pc));
     for (what, damaged) in [
         ("empty", String::new()),
         ("cut short", text[..text.len() / 2].to_string()),
@@ -556,19 +592,19 @@ fn a_missing_damaged_or_foreign_record_means_a_full_bake() {
         ("another file", "something else\n".to_string()),
     ] {
         std::fs::write(&record, damaged).unwrap();
-        p.check(what, &all());
+        p.check(what, &all(Platform::Pc));
     }
     std::fs::write(&record, [0xff, 0xfe, 0]).unwrap();
-    p.check("not text", &all());
+    p.check("not text", &all(Platform::Pc));
 
     // The same folder baked for another platform.
     let web = bake_recorded(&p.assets(), Platform::Web, &p.out(), 4, BakeMode::Changed).unwrap();
     assert_eq!(
         web.rebaked.len(),
-        all().len(),
+        all(Platform::Web).len(),
         "the PC's record is not the Web's"
     );
-    p.check("back to the PC", &all());
+    p.check("back to the PC", &all(Platform::Pc));
 }
 
 /// The record's promise: a new engine never keeps an old engine's bake. The
@@ -576,7 +612,7 @@ fn a_missing_damaged_or_foreign_record_means_a_full_bake() {
 #[test]
 fn another_versions_record_means_a_full_bake() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     // Rewritten and otherwise untouched, a record still holds.
     rewrite_record(&p, |_| {});
     p.check("the same record", &[]);
@@ -601,7 +637,7 @@ fn another_versions_record_means_a_full_bake() {
         let other = if tool.ends_with('0') { "1" } else { "0" };
         t["tool"] = format!("{}{other}", &tool[..tool.len() - 1]).into();
     });
-    p.check("another version's", &all());
+    p.check("another version's", &all(Platform::Pc));
 }
 
 /// A graph is read, then its file is hashed; a save in between leaves the
@@ -609,7 +645,7 @@ fn another_versions_record_means_a_full_bake() {
 #[test]
 fn a_graph_saved_while_it_was_read_bakes_again() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let unit = |t: &toml::Table| t["units"]["anim/walker"].clone();
     let mut old = None;
     rewrite_record(&p, |t| old = Some(unit(t)));
@@ -630,9 +666,9 @@ fn a_graph_saved_while_it_was_read_bakes_again() {
 #[test]
 fn a_full_bake_ignores_the_record_and_renews_it() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let report = p.bake(BakeMode::Full);
-    assert_eq!(report.rebaked.len(), all().len());
+    assert_eq!(report.rebaked.len(), all(Platform::Pc).len());
     assert!(report.changed_ids().is_empty(), "the same bytes");
     p.check("its record is current", &[]);
 }
@@ -650,7 +686,7 @@ fn an_edit_that_keeps_the_size_and_the_time_is_seen() {
         f.set_modified(old).unwrap();
     };
     set("one");
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     set("two");
     p.check("same size, same time", &["blobs/raw"]);
     // Another file moved over it, as an archive or a sync leaves one.
@@ -682,7 +718,7 @@ fn files_that_change_places_are_seen() {
             .unwrap();
         f.set_modified(old).unwrap();
     }
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let swap = |a: &Path, b: &Path| {
         let aside = p.path("aside");
         std::fs::rename(a, &aside).unwrap();
@@ -720,17 +756,20 @@ fn files_that_change_places_are_seen() {
     std::fs::remove_file(&record).unwrap();
     std::fs::create_dir(&record).unwrap();
     for _ in 0..2 {
-        assert_eq!(p.bake(BakeMode::Changed).rebaked.len(), all().len());
+        assert_eq!(
+            p.bake(BakeMode::Changed).rebaked.len(),
+            all(Platform::Pc).len()
+        );
         p.same_as_clean("a folder for a record");
     }
     std::fs::remove_dir(&record).unwrap();
-    p.check("the record can be written again", &all());
+    p.check("the record can be written again", &all(Platform::Pc));
 }
 
 #[test]
 fn a_failed_bake_keeps_what_it_did_and_the_fix_bakes_alone() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let shared = p.assets().join("shared");
     let good = std::fs::read(shared.join("sprites/a.png")).unwrap();
     std::fs::write(shared.join("sprites/a.png"), b"\x89PNG broken").unwrap();
@@ -770,7 +809,7 @@ fn a_model_whose_files_cannot_be_told_bakes_every_time() {
 #[test]
 fn a_plain_bake_in_between_is_never_taken_for_the_recorded_one() {
     let p = Project::new(Platform::Pc);
-    p.check("no record", &all());
+    p.check("no record", &all(Platform::Pc));
     let shared = p.assets().join("shared/sprites/a.png");
     let good = std::fs::read(&shared).unwrap();
     write_png(&shared, 16, 16, [4, 5, 6, 255]);

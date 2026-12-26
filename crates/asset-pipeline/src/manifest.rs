@@ -171,6 +171,11 @@ pub struct Manifest {
     /// Logical paths are `luts/<name>`.
     #[serde(default)]
     pub luts: BTreeMap<String, BlobDecl>,
+    /// Tuning tables (issue #184, `crate::tuning`): RON files written as
+    /// Rust constants and, with `live = true`, baked for the PC to
+    /// `tuning/<name>` blobs a running game follows.
+    #[serde(default)]
+    pub tuning: BTreeMap<String, crate::tuning::TuningDecl>,
     /// Asset groups (issue #56, `crate::groups`): `[groups.level1]` with an
     /// optional per-platform `compression`. `boot` needs no table.
     #[serde(default)]
@@ -631,6 +636,20 @@ impl Manifest {
                         path.display()
                     ));
                 }
+            }
+        }
+        let mut rust = std::collections::BTreeMap::new();
+        for (name, decl) in &manifest.tuning {
+            decl.check(name)
+                .map_err(|e| format!("{}: `tuning/{name}`: {e}", path.display()))?;
+            // As paths: `a//b.rs` is `a/b.rs`.
+            if let Some(other) = rust.insert(Path::new(&decl.rust), name) {
+                return Err(format!(
+                    "{}: `tuning/{other}` and `tuning/{name}` have the same rust `{}`: each \
+                     table is written to a file of its own",
+                    path.display(),
+                    decl.rust
+                ));
             }
         }
         manifest

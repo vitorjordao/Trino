@@ -173,6 +173,8 @@ pub(super) struct MapPass {
     /// The depth's kind ([`wgsl`]), and the composite over a scene of
     /// linear light, built with the first one.
     kind: (bool, bool),
+    /// The scene color it writes.
+    format: wgpu::TextureFormat,
     over: Option<super::blend::Over>,
 }
 
@@ -770,6 +772,7 @@ impl MapPass {
             group: None,
             kind: (multisampled, webgl2),
             over: None,
+            format: color_format,
         }
     }
 
@@ -794,7 +797,9 @@ impl MapPass {
         color: &wgpu::TextureView,
         under: Option<&wgpu::TextureView>,
         params: &MapUniform,
+        zone: super::gpu_zones::Mark<'_>,
     ) -> u32 {
+        zone(encoder, "sun map");
         let (mut uploaded, fresh) = self.light.encode(
             device,
             queue,
@@ -849,12 +854,19 @@ impl MapPass {
         let p = params.bytes();
         queue.write_buffer(&self.params, 0, &p);
         uploaded += p.len() as u32;
+        zone(encoder, "shadow apply");
         if let Some(from) = under {
             let over = self.over.get_or_insert_with(|| {
                 let source = over_wgsl(self.kind.0, self.kind.1);
                 let label = "trino-shadow-map (linear scene)";
                 let shader = super::blend::module(device, label, source);
-                super::blend::Over::new(device, &shader, "fs_over_shadow_map", &self.bgl)
+                super::blend::Over::new(
+                    device,
+                    &shader,
+                    "fs_over_shadow_map",
+                    &self.bgl,
+                    self.format,
+                )
             });
             let group = self.group.as_ref().expect("made above");
             over.encode(device, encoder, group, (from, color), params.size);

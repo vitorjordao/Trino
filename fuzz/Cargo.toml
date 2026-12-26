@@ -51,6 +51,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ttun"
+path = "fuzz_targets/ttun.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "timp"
 path = "fuzz_targets/timp.rs"
 test = false

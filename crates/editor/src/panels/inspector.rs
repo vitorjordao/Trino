@@ -1450,7 +1450,7 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
         let max = trino_scene::MaterialDef::SCROLL_MAX;
         for v in [&mut def.uv_scroll.0, &mut def.uv_scroll.1] {
             changed |= ui
-                .add(egui::DragValue::new(v).speed(0.01).range(-max..=max))
+                .add(theme::drag(v).speed(0.01).range(-max..=max))
                 .on_hover_text(
                     "Repeats of the texture per second along u and v (belts, \
                      waterfalls). The game's clock for it is set_water's.",
@@ -1769,7 +1769,7 @@ pub fn liquid_editor(
                 theme::prop(ui, &label, |ui| {
                     changed |= ui
                         .add(
-                            egui::DragValue::new(v)
+                            theme::drag(v)
                                 .speed(0.01)
                                 .range(lo..=hi)
                                 // A hand-written value stays until it is dragged.

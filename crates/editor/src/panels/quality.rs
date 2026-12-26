@@ -230,7 +230,7 @@ fn cell(ui: &mut egui::Ui, row: Row, q: &mut QualitySettings, name: &str) -> boo
         // read as a change (and a write) every frame.
         let mut x = (*v * 100.0).round() / 100.0;
         let r = ui.add(
-            egui::DragValue::new(&mut x)
+            theme::drag(&mut x)
                 .range(range)
                 .speed(0.01)
                 .max_decimals(2)

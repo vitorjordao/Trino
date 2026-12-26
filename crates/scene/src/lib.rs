@@ -49,6 +49,7 @@ pub mod resolve;
 pub mod schema;
 pub mod services;
 mod splice;
+pub use splice::lost_comments;
 pub mod steam;
 pub mod tuning;
 pub mod ui;
@@ -1865,12 +1866,16 @@ impl Scene {
         to_ron_pretty(self)
     }
 
-    /// The scene as text, changing in `disk` (its file's text) only the
-    /// values that differ: comments and layout stay, and an edited field is
-    /// one line of a diff. [`to_ron`](Self::to_ron) when `disk` is not a
-    /// scene of this version, or it doesn't come out as this scene.
+    /// The scene as text, changing in `disk` (its file's text) only what
+    /// differs: comments and layout stay, and an edited field is one line of
+    /// a diff. A file from before this version gets its number changed too.
+    /// [`to_ron`](Self::to_ron) when `disk` is not a scene (or a v1 one), or
+    /// it doesn't come out as this scene. [`lost_comments`] says what the
+    /// result left behind.
     pub fn to_ron_over(&self, disk: &str) -> String {
-        rewrite(disk, SCENE_VERSION, self, Scene::from_ron, Scene::to_ron)
+        // (v1 has other fields: nothing of its text can stay.)
+        let versions = 2..=SCENE_VERSION;
+        rewrite(disk, versions, self, Scene::from_ron, Scene::to_ron)
     }
 
     /// Every asset the scene names, by logical path (`models/boar`,
@@ -2080,16 +2085,24 @@ pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
 /// `new` as text over the text it came from: see [`Scene::to_ron_over`].
 pub(crate) fn rewrite<T: PartialEq>(
     disk: &str,
-    version: u32,
+    versions: std::ops::RangeInclusive<u32>,
     new: &T,
     read: fn(&str) -> Result<T, String>,
     write: fn(&T) -> String,
 ) -> String {
     let after = write(new);
-    let current = ron::from_str::<VersionOnly>(disk).is_ok_and(|v| v.version == version);
-    let over = current.then(|| splice::over(disk, &write(&read(disk).ok()?), &after));
-    let over = over.flatten().filter(|t| read(t).as_ref() == Ok(new));
-    over.unwrap_or(after)
+    let over = || {
+        let version = ron::from_str::<VersionOnly>(disk).ok()?.version;
+        if !versions.contains(&version) {
+            return None;
+        }
+        // (The first field: what the file says, for it to be a difference.)
+        let current = format!("version: {}", versions.end());
+        let before = write(&read(disk).ok()?);
+        let before = before.replacen(&current, &format!("version: {version}"), 1);
+        splice::over(disk, &before, &after).filter(|t| read(t).as_ref() == Ok(new))
+    };
+    over().unwrap_or(after)
 }
 
 pub(crate) fn write_text(path: &std::path::Path, text: &str) -> Result<(), String> {

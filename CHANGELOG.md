@@ -46,8 +46,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
-- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only the values
-  that were edited. A file of an older version is still written whole.
+- **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
+  what was edited, and an entity that moves in the list takes its comments along. A file of an older
+  version changes its number in place. Comments a save can't keep are listed in the Console.
+- **A number box that is clicked and left changes nothing** in the editor: it used to store the value
+  again, inside its range and rounded to the decimals shown.
+- **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
+  `scene check` and the bake do.
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is

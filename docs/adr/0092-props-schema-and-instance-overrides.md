@@ -29,7 +29,7 @@ drop its collider, was unpacked and stopped following its prefab.
 - **A field's type is its default's.** The value notation is the one scenes use, so there is no second
   list of type names to keep equal to the first.
 - `min` and `max` bound a number, each part of a vector and each element of a list. An `f32` is compared
-  with the limits as `f32`s: 0.1 typed in a scene is the schema's 0.1.
+  with the limits as `f32`s: 0.1 typed in a scene is the schema's 0.1. An `i32`'s limits are whole.
 - `kinds` is a list and not a map: a kind declared twice is an error, where a map would keep one.
 - Without the file nothing changes: the first entity of a kind defines its types (ADR 0053 §4), and the
   Inspector has no Props section.
@@ -37,7 +37,8 @@ drop its collider, was unpacked and stopped following its prefab.
 ### 2. What is an error
 
 An unknown kind, an unknown key, another type and a number out of range are `Resolved::props_errors`,
-so `scene check`, the bake and `scene export` refuse the same things (ADR 0053's one rule). Each
+so `scene check`, the bake and `scene export` refuse the same things (ADR 0053's one rule), a schema that
+doesn't parse included. Each
 message has the entity's name path. `scene check` also reads what a bake never meets: hidden entities,
 and every prefab, used or not.
 
@@ -48,9 +49,11 @@ opened, and a ROM pay for fields nobody wrote. `default` is what the editor writ
 ### 3. The Inspector shows, and changes only what is touched
 
 A value the schema refuses is shown as the file has it, with the reason under it. No widget clamps a
-value by drawing it (`theme::slider`, `theme::drag`), and a key or a kind the schema lacks is text with
-a Remove button. The rule comes from the lamps' cone (ADR 0088), whose first Inspector sorted its two
-angles by showing them.
+value by drawing it (`theme::slider`, `theme::drag`), or by taking the focus and losing it: egui's number
+box stores the text it showed once more when it is left, held to the range and rounded, so these widgets
+drop that text (each edit was stored as it was typed). Every number of the editor uses them. A key or a
+kind the schema lacks is text with a Remove button. The rule comes from the lamps' cone (ADR 0088), whose
+first Inspector sorted its two angles by showing them.
 
 ### 4. Gizmos are lengths in the world
 
@@ -61,10 +64,25 @@ a game that reads `sight: 4.0` compares metres, whatever size its model is drawn
 ### 5. Saving changes the lines that changed
 
 The editor wrote a file whole: comments and layout went with the first save. `Scene::to_ron_over` (and
-`Prefab::to_ron_over`) finds, in the text on disk, each value that differs, and replaces it alone. The
-result is parsed and compared with the document; if it is not the same content, or the file is of an
-older version, the whole canonical text is written, as before. An entity added or removed rewrites the
-list it is in.
+`Prefab::to_ron_over`, for every way the editor writes a prefab) writes in the text on disk only what
+differs:
+
+- **A value** is replaced where it stands. **A field the file left out** is inserted after the one it
+  follows in the canonical order (so a changed `environment` the file did not have is one block more, with
+  all its fields), and one that is no longer written goes.
+- **An item of a list goes with its text**: the comments right above it, inside it and on the rest of its
+  line. Entities are matched by `name`, props by `key`, overrides by `target`, and other items by what
+  they hold, else by place. An item with another name at the same place is a rename only when nothing
+  else in it changed; otherwise it is a new one. A comment lost can be written again, and one over the
+  wrong entity misleads.
+- A comment with an empty line under it is a heading: it stays when the item below it goes.
+- **A file of an older version** (scenes from v2, prefabs from v1) changes its number in place: since
+  then versions only added fields. Text that is new ends its lines as the file does.
+- The result is parsed and compared with the document. If it is not the same content, or the file is a
+  v1 scene or doesn't parse, the whole canonical text is written.
+- **What could not be kept is said**: a save compares the comments before and after
+  (`lost_comments`), lists the missing ones in the Console and shows a toast. That is also what happens
+  to the comments of an entity deleted, moved to another parent, or renamed and edited in one save.
 
 ### 6. What an instance overrides
 
@@ -80,6 +98,8 @@ overrides: [
 
 - What `transform` leaves out follows the prefab, so moving a part in an instance does not freeze its
   turn.
+- **A target that names several parts** (siblings of one name) changes the first. `scene check` warns and
+  still passes: the file is valid, and does something.
 - `shadow` and a replaced collider are whole components: their fields depend on each other.
 - **A stale override is reported** by `scene check` and in the Inspector, where it can be removed: a part
   that is gone, a key it lost, a collider to remove that is not there.

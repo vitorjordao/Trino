@@ -170,6 +170,10 @@ fn a_schema_with_a_mistake_is_refused() {
         ),
         (one(r#"(key: "a", default: I32(1), rnage: 1)"#), "rnage"),
         (
+            one(r#"(key: "a", default: I32(1), min: 0.5)"#),
+            "`a` is i32: min and max must be whole",
+        ),
+        (
             r#"(version: 1, kinds: [(kind: "k"), (kind: "k")])"#.into(),
             "declared twice",
         ),
@@ -252,12 +256,10 @@ fn an_edit_with_no_line_of_its_own_still_saves() {
     assert!(out.starts_with("// The yard"), "{out}");
 }
 
-/// An older file, or one that doesn't parse, is written whole.
+/// A file that doesn't parse is written whole.
 #[test]
-fn an_older_or_broken_file_is_written_whole() {
+fn a_broken_file_is_written_whole() {
     let s = Scene::from_ron(HAND_WRITTEN).unwrap();
-    let old = HAND_WRITTEN.replace("version: 11", "version: 9");
-    assert_eq!(s.to_ron_over(&old), s.to_ron());
     assert_eq!(s.to_ron_over("(version: 11, name: "), s.to_ron());
     assert_eq!(s.to_ron_over(""), s.to_ron());
 }

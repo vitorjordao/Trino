@@ -422,7 +422,7 @@ pub fn vec3_row(
             changed |= ui
                 .add_sized(
                     [w, 22.0],
-                    egui::DragValue::new(&mut v[i])
+                    drag(&mut v[i])
                         .speed(speed)
                         .suffix(suffix)
                         .max_decimals(decimals),
@@ -563,23 +563,109 @@ pub fn color_rgb(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> bool {
     changed
 }
 
-/// A slider bound straight to scene or material data. egui's default
-/// (`SliderClamping::Always`) writes `clamp(value)` back every frame it is
-/// shown, so a value the engine accepts but the slider's range doesn't
-/// (a 15 degree FOV, an AO radius of 0.02) was altered, and the document
-/// marked dirty, by merely looking at it. `Edits` clamps only what the user
-/// types or drags; the data is read, never rewritten, until then.
+/// A number to drag or type in ([`drag`]).
+pub struct Drag<'a>(egui::DragValue<'a>);
+
+/// A track with its number ([`slider`], [`view_slider`]).
+pub struct Slider<'a>(egui::Slider<'a>);
+
+/// Builder methods passed on to egui's widget.
+macro_rules! forward {
+    ($($name:ident($arg:ident: $ty:ty)),* $(,)?) => {
+        $(pub fn $name(self, $arg: $ty) -> Self {
+            Self(self.0.$name($arg))
+        })*
+    };
+}
+
+impl Drag<'_> {
+    forward!(
+        speed(v: impl Into<f64>),
+        prefix(text: impl ToString),
+        suffix(text: impl ToString),
+        min_decimals(n: usize),
+        max_decimals(n: usize),
+    );
+
+    pub fn range<N: egui::emath::Numeric>(self, range: std::ops::RangeInclusive<N>) -> Self {
+        Self(self.0.range(range))
+    }
+}
+
+impl<'a> Slider<'a> {
+    forward!(
+        suffix(text: impl ToString),
+        max_decimals(n: usize),
+        step_by(step: f64),
+        logarithmic(on: bool),
+        show_value(on: bool),
+        trailing_fill(on: bool),
+    );
+
+    pub fn custom_formatter(
+        self,
+        f: impl Fn(f64, std::ops::RangeInclusive<usize>) -> String + 'a,
+    ) -> Self {
+        Self(self.0.custom_formatter(f))
+    }
+}
+
+/// Forget the text of the number box `id` when it lost the focus.
+///
+/// Each edit was stored as it was typed. What egui keeps is the text the box
+/// showed, and it stores that once more when the focus leaves, inside the
+/// range and with the decimals shown: a click and a Tab, with nothing typed,
+/// would change the value.
+fn forget_text(ui: &egui::Ui, id: egui::Id) {
+    if ui.memory(|m| m.lost_focus(id)) {
+        ui.data_mut(|d| d.remove::<String>(id));
+    }
+}
+
+impl egui::Widget for Drag<'_> {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        forget_text(ui, ui.next_auto_id());
+        ui.add(self.0)
+    }
+}
+
+impl egui::Widget for Slider<'_> {
+    fn ui(self, ui: &mut egui::Ui) -> egui::Response {
+        // The number box is inside: its id is known once it has the focus.
+        let number = ui.next_auto_id().with("number box");
+        if let Some(id) = ui.data(|d| d.get_temp::<egui::Id>(number)) {
+            forget_text(ui, id);
+        }
+        let r = ui.add(self.0);
+        if r.has_focus() {
+            ui.data_mut(|d| d.insert_temp(number, r.id));
+        }
+        r
+    }
+}
+
+/// A slider bound straight to scene or material data: showing it never
+/// changes the value, even one outside `range`; only an edit is held to it.
 pub fn slider<N: egui::emath::Numeric>(
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
-) -> egui::Slider<'_> {
-    egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits)
+) -> Slider<'_> {
+    Slider(egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits))
+}
+
+/// A slider over the editor's own state (a frame, a zoom): it keeps the value
+/// inside `range`, whose ends may move.
+pub fn view_slider<N: egui::emath::Numeric>(
+    value: &mut N,
+    range: std::ops::RangeInclusive<N>,
+) -> Slider<'_> {
+    Slider(egui::Slider::new(value, range))
 }
 
 /// A drag value bound straight to scene or material data: like [`slider`],
-/// it never rewrites a value outside its `.range()` just by showing it.
-pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> egui::DragValue<'_> {
-    egui::DragValue::new(value).clamp_existing_to_range(false)
+/// it never rewrites a value just by showing it, or by taking the focus.
+pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> Drag<'_> {
+    Drag(egui::DragValue::new(value).clamp_existing_to_range(false))
 }
 
 /// Lerp two colors (animations).

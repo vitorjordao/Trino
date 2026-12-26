@@ -543,14 +543,86 @@ fn scene_check_holds_every_props_to_the_schema() {
         assert!(err.contains(&want), "{want}: {err}");
     }
     assert!(!err.contains("yard/good"), "{err}");
-    // A schema that doesn't parse is a problem of its own.
+    // A schema that doesn't parse is a problem of its own, and an export has
+    // nothing to hold the props to.
     std::fs::write(&schema, "(version: 1, kinds: [(").unwrap();
     let (ok, err) = check();
     assert!(!ok && err.contains("props.schema.ron"), "{err}");
+    std::fs::write(
+        tmp.path().join("scenes/fine.scene.ron"),
+        r#"(version: 11, name: "fine", entities: [(name: "a")])"#,
+    )
+    .unwrap();
+    let export = || {
+        let o = xtask(&[
+            "scene",
+            "export",
+            "--project",
+            p,
+            "scenes/fine.scene.ron",
+            "fine.rs",
+        ]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = export();
+    assert!(!ok && err.contains("props.schema.ron"), "{err}");
+    assert!(!tmp.path().join("fine.rs").exists());
     std::fs::remove_file(&schema).unwrap();
     let (_, err) = check();
     assert!(
         !err.contains("schema") && !err.contains("yard/far: "),
         "{err}"
     );
+}
+
+/// What an instance gives a part is held to the schema, hidden or not, once;
+/// a target that names two parts is a warning and nothing more (issue #175).
+#[test]
+fn scene_check_reads_what_instances_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scene = |sight: &str| {
+        format!(
+            r#"(version: 11, name: "a", entities: [
+                (name: "on", prefab: Some((path: "prefabs/post", overrides: [
+                    (target: "eye", props: [(key: "sight", value: F32({sight}))])]))),
+                (name: "off", visible: false, children: [
+                    (name: "in", prefab: Some((path: "prefabs/post", overrides: [
+                        (target: "eye", props: [(key: "sight", value: F32({sight}))])])))]),
+                (name: "twins", prefab: Some((path: "prefabs/post", overrides: [
+                    (target: "leg", visible: Some(false))]))),
+            ])"#
+        )
+    };
+    props_project(tmp.path(), &[("a.scene.ron", &scene("12.0"))]);
+    std::fs::remove_file(tmp.path().join("prefabs/spawner.prefab.ron")).unwrap();
+    std::fs::write(
+        tmp.path().join("prefabs/post.prefab.ron"),
+        r#"(version: 9, root: (name: "post", children: [
+            (name: "eye", props: Some((kind: "patrol", fields: [(key: "sight", value: F32(4.0))]))),
+            (name: "leg"), (name: "leg"),
+        ]))"#,
+    )
+    .unwrap();
+    std::fs::write(
+        tmp.path().join("assets/props.schema.ron"),
+        r#"(version: 1, kinds: [(kind: "patrol", fields: [
+            (key: "sight", default: F32(4.0), max: 8.0)])])"#,
+    )
+    .unwrap();
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for at in ["on/post/eye", "off/in/post/eye"] {
+        let want = format!("{at}: props `sight` is 12, out of");
+        assert_eq!(err.matches(&want).count(), 1, "{want}: {err}");
+    }
+    std::fs::write(tmp.path().join("scenes/a.scene.ron"), scene("6.0")).unwrap();
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+    let said = "twins: the override of `leg` changes the first of 2 parts named `leg`";
+    assert!(err.contains("warning: ") && err.contains(said), "{err}");
 }

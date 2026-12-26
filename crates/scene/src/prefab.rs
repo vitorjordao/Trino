@@ -8,6 +8,8 @@
 //! the tree into the scene for one-off edits ("make instances real").
 //! Prefabs may instance other prefabs; cycles are rejected at resolve time.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::anim::{bare, bare_ser};
@@ -119,7 +121,8 @@ impl Prefab {
 
     /// The prefab as text over its file's text (`Scene::to_ron_over`).
     pub fn to_ron_over(&self, disk: &str) -> String {
-        crate::rewrite(disk, PREFAB_VERSION, self, Prefab::from_ron, Prefab::to_ron)
+        let versions = 1..=PREFAB_VERSION;
+        crate::rewrite(disk, versions, self, Prefab::from_ron, Prefab::to_ron)
     }
 
     pub fn load(path: &std::path::Path) -> Result<Prefab, String> {
@@ -331,6 +334,48 @@ impl Override {
             }
         }
         out
+    }
+}
+
+/// The overrides of the instances in `e` and below it whose target names more
+/// than one part: they change the first, and the others can't be reached.
+/// Each message has the entity's name path (`parent` is what comes before).
+pub fn ambiguous_overrides(
+    e: &Entity,
+    parent: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let name = if parent.is_empty() {
+        e.name.clone()
+    } else {
+        format!("{parent}/{}", e.name)
+    };
+    if let Some(inst) = &e.prefab
+        && let Some(prefab) = prefabs.get(&inst.path)
+    {
+        for o in &inst.overrides {
+            let mut at = &prefab.root;
+            for part in o.target.split('/').filter(|s| !s.is_empty()) {
+                let mut same = at.children.iter().filter(|c| c.name == part);
+                let Some(first) = same.next() else { break };
+                let others = same.count();
+                if others > 0 {
+                    out.push(format!(
+                        "{name}: the override of `{}` changes the first of {} parts named \
+                         `{part}` in `{}`: give each its own name",
+                        o.target,
+                        others + 1,
+                        inst.path
+                    ));
+                    break;
+                }
+                at = first;
+            }
+        }
+    }
+    for c in &e.children {
+        ambiguous_overrides(c, &name, prefabs, out);
     }
 }
 

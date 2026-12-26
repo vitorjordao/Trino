@@ -5739,11 +5739,12 @@ fn props_project(
         std::fs::write(to.join("scenes/showcase.scene.ron"), PROPS_SCENE).unwrap();
         std::fs::write(
             to.join("prefabs/turret.prefab.ron"),
-            r#"(version: 9, root: (name: "turret", children: [(name: "barrel",
+            r#"(version: 8, // the turret
+                root: (name: "turret", children: [(name: "barrel", // turns
                 transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
                 collider: Some((shape: Box(size: (1.0, 1.0, 1.0)))),
                 props: Some((kind: "patrol", fields: [
-                    (key: "speed", value: F32(1.1)),
+                    (key: "speed", value: F32(1.1)), // slow
                     (key: "sight", value: F32(4.0)),
                 ])))]))"#,
         )
@@ -5831,6 +5832,12 @@ fn props_are_edited_from_the_schema_one_line_at_a_time() {
         h.run_steps(4);
     }
     assert_eq!(scene(&h), loaded, "only shown");
+    // Through every number box and out again.
+    for _ in 0..40 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    assert_eq!(scene(&h), loaded, "only looked at");
     assert!(!h.state().doc.dirty());
     // (By the accessibility action: the toast of the bake that refused this
     // scene may lie over the buttons.)
@@ -5987,6 +5994,78 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     assert!(said.is_some());
     tap(&mut h, "Remove the override of muzzle");
     assert_eq!(overrides(&h), first);
+    leave_temp_project(&repo);
+}
+
+/// What somebody wrote around an entity goes where it goes, in the scene and
+/// in the prefab that takes an instance's changes; what a save can't keep is
+/// said (issue #175).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_keeps_the_comments_or_says_which_it_lost() {
+    use crate::app::Cmd;
+    let Some((mut h, _tmp, repo)) = props_project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let read = |f: &str| std::fs::read_to_string(f).unwrap();
+    let scene = || read("scenes/showcase.scene.ron");
+    let run = |h: &mut Harness<'static, App>, cmd: Cmd| {
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(4);
+    };
+    let lost = |h: &Harness<'static, App>| -> Vec<String> {
+        let entries = h.state().log.entries.iter();
+        entries
+            .filter_map(|e| Some(e.text.split_once("comment not kept: ")?.1.to_string()))
+            .collect()
+    };
+    // Dropped on "move to the root": the last one now.
+    let from = find(&h.state().doc.scene, "odd");
+    run(&mut h, Cmd::Reparent { from, to: None });
+    run(&mut h, Cmd::Save);
+    let text = scene();
+    let names: Vec<&str> = h
+        .state()
+        .doc
+        .scene
+        .entities
+        .iter()
+        .map(|e| e.name.as_str())
+        .collect();
+    assert_eq!(names, ["guard", "exit", "post", "odd"]);
+    let said =
+        "// Typed wrong: too far, a key the schema lacks, another type.\n        (name: \"odd\"";
+    assert!(text.contains(said), "{text}");
+    assert_eq!(text.lines().count(), PROPS_SCENE.lines().count());
+    assert_eq!(lost(&h), [""; 0]);
+
+    // An instance's changes, applied to a prefab of an older version.
+    let post = find(&h.state().doc.scene, "post");
+    let turret = "prefabs/turret.prefab.ron";
+    run(&mut h, Cmd::ApplyOverrides(post));
+    let text = read(turret);
+    assert!(text.starts_with("(version: 9, // the turret\n"), "{text}");
+    assert!(text.contains(r#"value: F32(2.0)), // slow"#), "{text}");
+    assert!(text.contains("// turns"), "{text}");
+    // And its parts edited in place.
+    let parts = |h: &mut Harness<'static, App>, visible| {
+        let lib = &mut h.state_mut().lib;
+        let p = lib.prefabs.get_mut("prefabs/turret").unwrap();
+        p.root.children[0].visible = visible;
+    };
+    parts(&mut h, false);
+    run(&mut h, Cmd::SavePrefab("prefabs/turret".into()));
+    let text = read(turret);
+    assert!(text.contains("visible: false"), "{text}");
+    assert_eq!(text.matches("//").count(), 3, "{text}");
+    assert_eq!(lost(&h), [""; 0]);
+
+    // A comment inside what goes, goes: said.
+    let at = find(&h.state().doc.scene, "guard");
+    h.state_mut().doc.scene.entities.remove(at[0]);
+    run(&mut h, Cmd::Save);
+    assert_eq!(lost(&h), ["// brisk"]);
+    assert!(scene().contains(said));
     leave_temp_project(&repo);
 }
 

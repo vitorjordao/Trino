@@ -11,18 +11,22 @@
 //!   `Asset` prop naming no asset the manifest declares, and a `props` kind
 //!   whose key has another type in another scene (issue #174). With
 //!   `assets/props.schema.ron` every `props`, in scenes and prefabs, hidden
-//!   entities included, is held to it (issue #175).
+//!   entities included, is held to it (issue #175), and what an instance
+//!   gives a part too. An override whose target names several parts is a
+//!   warning, and the exit code stays 0.
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
 //!   scene as `no_std` Rust data (`trino_core::SceneNode`) for console
 //!   games, with that platform's variants applied (default `pc`; a hardware
 //!   tier, `n64_expanded` / `n3ds_new`, applies its own over its console's).
 //!   Other warnings are printed and the file is written; a `props` error on
 //!   that platform (a broken reference, a wrong type, ...) fails it with the
-//!   message `scene check` prints, as the bake does.
+//!   message `scene check` prints, as the bake does, and so does a prefab, a
+//!   material or a props schema that doesn't load.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use trino_scene::prefab::ambiguous_overrides;
 use trino_scene::{Library, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
@@ -165,10 +169,20 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
             None
         }
     };
+    // Said and not refused: the file does something, on the first part.
+    let mut notes = Vec::new();
+    let mut note = |e: &trino_scene::Entity, file: &Path| {
+        let mut out = Vec::new();
+        ambiguous_overrides(e, "", &lib.prefabs, &mut out);
+        notes.extend(out.into_iter().map(|n| format!("{}: {n}", file.display())));
+    };
+    for (logical, prefab) in &lib.prefabs {
+        note(&prefab.root, &Library::prefab_file(root, logical));
+    }
     if let Some(s) = &lib.props_schema {
         for (logical, prefab) in &lib.prefabs {
             let mut out = Vec::new();
-            s.check_tree(&prefab.root, "", &mut out);
+            s.check_tree(&prefab.root, "", &lib.prefabs, &mut out);
             let file = Library::prefab_file(root, logical);
             problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
         }
@@ -234,12 +248,15 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                             .map(|w| format!("{}: {w}", path.display())),
                     );
                 }
+                for e in &scene.entities {
+                    note(e, path);
+                }
                 // `resolve` holds what it draws to the schema; an entity
                 // that is hidden is still a file's mistake.
                 let mut hidden = Vec::new();
                 if let Some(s) = &lib.props_schema {
                     for e in &scene.entities {
-                        s.check_tree(e, "", &mut hidden);
+                        s.check_tree(e, "", &lib.prefabs, &mut hidden);
                     }
                 }
                 hidden.retain(|w| !r.warnings.contains(w));
@@ -289,6 +306,9 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
         lib.prefabs.len(),
         scenes.len()
     );
+    for n in &notes {
+        eprintln!("warning: {n}");
+    }
     if problems.is_empty() {
         ExitCode::SUCCESS
     } else {
@@ -308,6 +328,15 @@ fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool)
         }
     };
     let lib = load_library(root);
+    // A file of the library that doesn't load fails the export as it fails
+    // `scene check` and the bake: without the schema, any props would do.
+    if !lib.errors.is_empty() {
+        for e in &lib.errors {
+            eprintln!("error: {e}");
+        }
+        eprintln!("xtask: not written: {} library error(s)", lib.errors.len());
+        return ExitCode::FAILURE;
+    }
     // `--bake-grading` (issue #64): a console's export grades the scene's
     // colors through its `post.grading`, as its TSCN bake does.
     let lut = match grade.then(|| export_grading(root, &scene, target)) {

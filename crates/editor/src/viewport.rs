@@ -2003,7 +2003,7 @@ impl Viewport {
                         }
                         let mut pos = r.pos;
                         let slider = ui.add(
-                            egui::Slider::new(&mut pos, 0..=total)
+                            theme::view_slider(&mut pos, 0..=total)
                                 .show_value(false)
                                 .trailing_fill(true),
                         );
@@ -2413,9 +2413,7 @@ impl Viewport {
             let r = ui
                 .add_sized(
                     [56.0, 18.0],
-                    egui::Slider::new(&mut k, 0.0..=1.0)
-                        .show_value(false)
-                        .clamping(egui::SliderClamping::Always),
+                    theme::view_slider(&mut k, 0.0..=1.0).show_value(false),
                 )
                 .on_hover_text(format!("The 3D slider: {:.0} %", k * 100.0));
             crate::panels::audio::name_slider(&r, "Game view 3D slider");

@@ -630,9 +630,10 @@ since #122.
     Without it: as before, and no Props section in the Inspector.
   - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
-  - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk value by value
-    (`scene/src/splice.rs`), checked by parsing it again; else the whole canonical text.
-  - Tests: `crates/scene/tests/{props_schema,instance_overrides}.rs`, `ui_tests.rs`.
+  - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
+    (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
+    whole canonical text. `lost_comments` is what the editor then says it lost.
+  - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -2304,6 +2305,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **egui's `DragValue` (a slider's number too) stores its shown text again when the focus leaves**, clamped
+  and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
+  `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a
+  value "only shown" also tabs through it.
+- **A list edited as text is matched by name, never by index** (ADR 0092 §5): reordered entities swapped
+  their values under comments that stayed. When in doubt an item is new, and the lost comment is said.
 - **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a
   field an older engine doesn't know, and a moved part would be drawn in the prefab's place with no
   error. Its golden for "old files bake the same" is written by the code from before the change.

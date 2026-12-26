@@ -1442,3 +1442,113 @@ fn clicking_the_color_slot_already_chosen_keeps_its_color() {
         "re-picking Color did not reset it to white"
     );
 }
+
+/// A number box that takes the focus and gives it up, with nothing typed,
+/// leaves the value as it is: outside the range, or with more decimals than
+/// it shows (issue #175). With something typed, the value is held to the
+/// range as ever.
+#[test]
+fn a_number_box_changes_nothing_until_something_is_typed() {
+    use crate::theme;
+    use eframe::egui::{self, Key, Modifiers};
+    struct State {
+        drag: f32,
+        slider: f32,
+        fine: [f32; 3],
+        whole: i32,
+        view: f32,
+    }
+    let ui = |ui: &mut egui::Ui, s: &mut State| {
+        let _ = ui.button("before");
+        ui.add(theme::drag(&mut s.drag).range(0.5..=8.0).suffix(" m"));
+        ui.add(theme::slider(&mut s.slider, 0.5..=8.0));
+        theme::vec3_row(ui, "fine", &mut s.fine, 0.05, "");
+        ui.add(theme::drag(&mut s.whole).range(0..=5));
+        ui.add(theme::view_slider(&mut s.view, 0.0..=1.0));
+        let _ = ui.button("after");
+    };
+    let start = || State {
+        drag: 12.0,
+        slider: 12.0,
+        fine: [0.123_456_7, 1.000_012, -7.654_321],
+        whole: 9,
+        view: 0.123_456_7,
+    };
+    let all = |s: &State| {
+        let [x, y, z] = s.fine;
+        [s.drag, s.slider, x, y, z, s.whole as f32, s.view].map(f32::to_bits)
+    };
+    let mut h = Harness::new_ui_state(ui, start());
+    h.run();
+    assert_eq!(all(h.state()), all(&start()), "shown");
+    // All the way through and back, by Tab. (The boxes and the two tracks.)
+    let mut boxes = 0;
+    for back in [Modifiers::NONE, Modifiers::SHIFT] {
+        for _ in 0..12 {
+            h.key_press_modifiers(back, Key::Tab);
+            h.run();
+            boxes += usize::from(h.query_by_role(Role::TextInput).is_some());
+            assert_eq!(all(h.state()), all(&start()), "after a Tab");
+        }
+    }
+    assert!(boxes >= 14, "{boxes} number boxes took the focus");
+    // Clicked, and left for the button above, below, or with Enter.
+    let count = h.get_all_by_role(Role::SpinButton).count();
+    assert_eq!(count, 7);
+    for i in 0..count {
+        for leave in ["before", "after", ""] {
+            let boxes: Vec<_> = h.get_all_by_role(Role::SpinButton).collect();
+            boxes[i].click();
+            drop(boxes);
+            h.run();
+            assert!(h.query_by_role(Role::TextInput).is_some(), "box {i}");
+            if leave.is_empty() {
+                h.key_press(Key::Enter);
+            } else {
+                h.get_by_label(leave).focus();
+            }
+            h.run();
+            assert_eq!(all(h.state()), all(&start()), "box {i}, to {leave:?}");
+        }
+    }
+    // Typed: stored, inside the range.
+    for (i, typed) in [(0, "30"), (1, "0.1"), (5, "4")] {
+        let boxes: Vec<_> = h.get_all_by_role(Role::SpinButton).collect();
+        boxes[i].click();
+        drop(boxes);
+        h.run();
+        h.event(egui::Event::Text(typed.into()));
+        h.run();
+        h.get_by_label("before").focus();
+        h.run();
+    }
+    let s = h.state();
+    assert_eq!((s.drag, s.slider, s.whole), (8.0, 0.5, 4));
+}
+
+/// Every number of the editor goes through `theme`'s widgets, which don't
+/// rewrite a value that is only looked at.
+#[test]
+fn no_number_box_goes_around_the_theme() {
+    fn walk(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let path = e.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if !path.ends_with("theme.rs") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                for w in ["DragValue", "Slider"] {
+                    if text.contains(&format!("egui::{w}::new(")) {
+                        out.push(format!("{}: egui::{w}", path.display()));
+                    }
+                }
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(
+        &std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+        &mut out,
+    );
+    assert_eq!(out, [""; 0], "use theme::drag, slider or view_slider");
+}

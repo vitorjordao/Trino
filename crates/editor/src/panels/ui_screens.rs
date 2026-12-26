@@ -766,7 +766,7 @@ fn num<N: egui::emath::Numeric>(
     v: &mut N,
     range: std::ops::RangeInclusive<N>,
 ) {
-    let r = ui.add(egui::DragValue::new(v).range(range).speed(0.25));
+    let r = ui.add(theme::drag(v).range(range).speed(0.25));
     named(&r, egui::WidgetType::DragValue, name);
 }
 

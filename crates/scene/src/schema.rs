@@ -21,12 +21,14 @@
 //! default is what the editor writes for a new field, not a value the bake
 //! fills in.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
 
 use crate::anim::{bare, bare_ser};
+use crate::prefab::{Prefab, find_by_name_path_ref};
 use crate::props::PropType;
 use crate::{Entity, PropField, PropValue, PropsComponent};
 
@@ -287,6 +289,10 @@ impl PropsSchema {
                     || matches!(limits, [Some(a), Some(b)] if a > b)
                 {
                     out.push(format!("{at}: min and max are not a range"));
+                } else if ty.kind == PropKind::I32
+                    && limits.iter().flatten().any(|l| l.fract() != 0.0)
+                {
+                    out.push(format!("{at} is {}: min and max must be whole", ty.label()));
                 } else if let Some(p) = f.range_problem(&f.default) {
                     out.push(format!("{at}: its default is {p}"));
                 }
@@ -319,8 +325,15 @@ impl PropsSchema {
 
     /// [`check`](Self::check) over `e` and everything below it, hidden or
     /// not, each message with the entity's name path (`parent` is what comes
-    /// before it). Prefab instances are not expanded.
-    pub fn check_tree(&self, e: &Entity, parent: &str, out: &mut Vec<String>) {
+    /// before it). A prefab instance is not expanded: what it gives the parts
+    /// of its prefab (from `prefabs`) is checked, the prefab on its own.
+    pub fn check_tree(
+        &self,
+        e: &Entity,
+        parent: &str,
+        prefabs: &BTreeMap<String, Prefab>,
+        out: &mut Vec<String>,
+    ) {
         let name = if parent.is_empty() {
             e.name.clone()
         } else {
@@ -328,8 +341,24 @@ impl PropsSchema {
         };
         let own = e.props.iter().flat_map(|p| self.check(p));
         out.extend(own.map(|p| format!("{name}: {p}")));
+        if let Some(inst) = &e.prefab
+            && let Some(prefab) = prefabs.get(&inst.path)
+        {
+            for o in &inst.overrides {
+                let part = find_by_name_path_ref(&prefab.root, &o.target);
+                let kind = part.and_then(|p| self.kind(&p.props.as_ref()?.kind));
+                let Some(kind) = kind else { continue };
+                // The part's name path, as `resolve` gives it.
+                let mut at = format!("{name}/{}", prefab.root.name);
+                for below in o.target.split('/').filter(|s| !s.is_empty()) {
+                    at = format!("{at}/{below}");
+                }
+                let wrong = o.props.iter().filter_map(|f| kind.check(f));
+                out.extend(wrong.map(|p| format!("{at}: {p}")));
+            }
+        }
         for c in &e.children {
-            self.check_tree(c, &name, out);
+            self.check_tree(c, &name, prefabs, out);
         }
     }
 }

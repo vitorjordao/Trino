@@ -326,6 +326,13 @@ holds a bus too, the N64 does neither, and `audio_features()` says which: a game
 `filters(&kind)` and `bus_pause` and does without (ADR 0061). `set_music_pan` places the music in the
 stereo field on every target.
 
+On the PC and the Web a stereo track has two more calls
+([ADR 0074 §8](adr/0074-stereo-music.md)). `play_music_voice(music, &params, looped)` plays a
+`[music.*]` asset as a voice: a stereo stinger at your volume that ducks nothing, for a game that
+ducks its own music (`play_stinger` always takes the music to 0.3). `set_music_width(0..=1)` narrows
+the music: 1 is the file, 0 its average on both sides, on every layer and through a crossfade. The
+consoles do neither: ask `audio_features().music_voice` and fall back to `play_stinger`.
+
 The player's own volumes come from the game (`Audio::set_bus_volume`/`set_bus_muted`, e.g.
 an options menu): the PC keeps them per game in `target/save/<save_name>.audio`; console games
 that want them across power cycles store `BusSettings::to_bytes()` (4 bytes) in their save.

@@ -72,6 +72,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A stereo stinger without the engine's duck, and the music's width** (PC and Web, ADR 0074 §8,
+  GitHub #297). `Audio::play_music_voice(music, &params, looped)` plays a `[music.*]` asset as a voice:
+  a volume, the bus, the hold and the rest of the voice calls, and no duck. `play_stinger` is
+  unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
+  toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
+  first returns `None` and the second does nothing.
 - **Golden frames in a game's own tests** (GitHub #202,
   [the recipe](docs/COOKBOOK.md#compare-a-frame-with-a-committed-picture)):
   `trino_runner_pc::golden`, behind the feature `golden` for `[dev-dependencies]`, compares a

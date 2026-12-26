@@ -760,7 +760,10 @@ since #122.
     averaged.
   - A pan is a balance: a side only turns down. On the Web a stereo playback takes
     `Place::Balance`, never a `StereoPannerNode` (its stereo rule adds a side into the other).
-  - Tests: `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
+  - `play_music_voice(music, &params, looped)` (#297): a `[music.*]` asset as a voice, a stereo stinger
+    with a volume and no duck. `set_music_width(0..=1)`: 1 the file, 0 its average; layers and
+    crossfades too. PC and Web (`AudioFeatures::{music_voice, music_width}`), ADR 0074 §8.
+  - Tests: `crates/platform-pc/tests/audio_width.rs`, `crates/{platform-pc,asset-pipeline}/tests/audio_stereo.rs`,
     `crates/platform-pc/tests/audio_stereo_memory.rs`, the browsers' `stereo music` step.
 - **The output device comes back, voice positions, fading layers (2026-12-25, ADR 0075, GitHub
   #269):**

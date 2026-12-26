@@ -523,6 +523,20 @@ impl Audio for Captioned<'_> {
     }
 
     #[cfg(not(target_os = "none"))]
+    fn play_music_voice(
+        &mut self,
+        music: MusicId,
+        params: &SoundParams,
+        looped: bool,
+    ) -> Option<VoiceId> {
+        let v = self.inner.play_music_voice(music, params, looped);
+        if v.is_some() {
+            self.captions.on_sound(music.0, Some(params.pan));
+        }
+        v
+    }
+
+    #[cfg(not(target_os = "none"))]
     fn cancel_music_change(&mut self) {
         self.inner.cancel_music_change();
     }
@@ -584,6 +598,16 @@ impl Audio for Captioned<'_> {
     #[cfg(not(target_os = "none"))]
     fn music_pan(&self) -> f32 {
         self.inner.music_pan()
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn set_music_width(&mut self, width: f32) {
+        self.inner.set_music_width(width);
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn music_width(&self) -> f32 {
+        self.inner.music_width()
     }
 
     #[cfg(not(target_os = "none"))]

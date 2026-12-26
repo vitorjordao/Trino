@@ -332,6 +332,13 @@ fn music_control_degrades_to_the_basics() {
     dyn_a.resume_bus(Bus::Sfx);
     dyn_a.set_music_pan(0.7);
     assert_eq!(dyn_a.music_pan(), 0.0);
+    // Nor narrows, and a music asset is no voice (#297).
+    dyn_a.set_music_width(0.2);
+    assert_eq!(dyn_a.music_width(), 1.0);
+    assert_eq!(
+        dyn_a.play_music_voice(theme, &SoundParams::DEFAULT, false),
+        None
+    );
     // No clock: what is scheduled plays at once (#269).
     assert_eq!(dyn_a.audio_clock(), None);
     dyn_a.play_music(drums, true);

@@ -32,7 +32,8 @@
 //! **Stereo tracks** (ADR 0074): a two-channel music track or stinger goes
 //! source → gain → a channel splitter → a gain per side → a merger → its bus
 //! ([`Place::Balance`]) instead of through the panner, whose stereo rule adds
-//! the side it turns down into the other.
+//! the side it turns down into the other. Two more gains, 0 at width 1, carry
+//! each side into the other for [`Audio::set_music_width`].
 //!
 //! **Autoplay:** every browser (Safari strictest) creates the context
 //! suspended until the user interacts with the page. Playback requests
@@ -359,22 +360,24 @@ enum Play {
 pub enum Place {
     /// A mono sound: the browser's equal-power panner.
     Pan(StereoPannerNode),
-    /// A stereo track: a gain per side, so a pan is a balance.
+    /// A stereo track: per output side, the gain of its own side (so a pan
+    /// is a balance) and of the other one (0 at width 1).
     Balance {
-        left: GainNode,
-        right: GainNode,
+        sides: [(GainNode, GainNode); 2],
         out: ChannelMergerNode,
     },
 }
 
 impl Place {
-    /// The nodes for `channels` channels after `input`, at `pan`, into `bus`.
+    /// The nodes for `channels` channels after `input`, at `pan` and (stereo)
+    /// `width`, into `bus`.
     pub fn new(
         ctx: &BaseAudioContext,
         input: &AudioNode,
         bus: &AudioNode,
         channels: usize,
         pan: f32,
+        width: f32,
     ) -> Option<Place> {
         if channels < 2 {
             let node = ctx.create_stereo_panner().ok()?;
@@ -386,22 +389,27 @@ impl Place {
         let split = ctx.create_channel_splitter_with_number_of_outputs(2).ok()?;
         let out = ctx.create_channel_merger_with_number_of_inputs(2).ok()?;
         input.connect_with_audio_node(&split).ok()?;
-        let (l, r) = sound::balance(pan);
-        let side = |c: u32, gain: f32| {
+        // Side `from` of the track into side `to` of the output.
+        let carry = |from: u32, to: u32, gain: f32| {
             let node = ctx.create_gain().ok()?;
             node.gain().set_value(gain);
-            split.connect_with_audio_node_and_output(&node, c).ok()?;
-            node.connect_with_audio_node_and_output_and_input(&out, 0, c)
+            split.connect_with_audio_node_and_output(&node, from).ok()?;
+            node.connect_with_audio_node_and_output_and_input(&out, 0, to)
                 .ok()?;
             Some(node)
         };
-        let (left, right) = (side(0, l)?, side(1, r)?);
+        let [l, r] = sound::sides(pan, width);
+        let sides = [
+            (carry(0, 0, l.0)?, carry(1, 0, l.1)?),
+            (carry(1, 1, r.0)?, carry(0, 1, r.1)?),
+        ];
         out.connect_with_audio_node(bus).ok()?;
-        Some(Place::Balance { left, right, out })
+        Some(Place::Balance { sides, out })
     }
 
-    /// Move to `pan`, at once or (from time `glide`) without a step.
-    fn set(&self, pan: f32, glide: Option<f64>) {
+    /// Move to `pan` and `width`, at once or (from time `glide`) without a
+    /// step.
+    fn set(&self, pan: f32, width: f32, glide: Option<f64>) {
         let set = |p: web_sys::AudioParam, v: f32| match glide {
             Some(at) => {
                 let _ = p.set_target_at_time(v, at, GAIN_GLIDE);
@@ -410,10 +418,11 @@ impl Place {
         };
         match self {
             Place::Pan(node) => set(node.pan(), pan.clamp(-1.0, 1.0)),
-            Place::Balance { left, right, .. } => {
-                let (l, r) = sound::balance(pan);
-                set(left.gain(), l);
-                set(right.gain(), r);
+            Place::Balance { sides, .. } => {
+                for ((own, other), gains) in sides.iter().zip(sound::sides(pan, width)) {
+                    set(own.gain(), gains.0);
+                    set(other.gain(), gains.1);
+                }
             }
         }
     }
@@ -676,6 +685,8 @@ pub struct WebAudio {
     filter_set: [Option<BusFilter>; Bus::COUNT],
     /// The music's pan ([`Audio::set_music_pan`]): new tracks start there.
     music_pan: f32,
+    /// And its width ([`Audio::set_music_width`]).
+    music_width: f32,
     counters: StreamCounters,
     /// The page clock at the last [`WebAudio::poll`].
     last_poll: Option<f64>,
@@ -738,6 +749,7 @@ impl WebAudio {
             filters: (0..Bus::COUNT).map(|_| None).collect(),
             filter_set: [None; Bus::COUNT],
             music_pan: 0.0,
+            music_width: 1.0,
             counters: StreamCounters::default(),
             last_poll: None,
         }
@@ -997,7 +1009,7 @@ impl WebAudio {
         }
         let gain = ctx.create_gain().ok()?;
         gain.gain().set_value(params.volume.max(0.0));
-        let place = Place::new(ctx, &gain, bus_node, clip.channels, params.pan)?;
+        let place = Place::new(ctx, &gain, bus_node, clip.channels, params.pan, how.width)?;
         let level_node = if how.level_node {
             let n = ctx.create_gain().ok()?;
             n.gain().set_value(how.level);
@@ -1179,6 +1191,21 @@ impl WebAudio {
         }
     }
 
+    /// The music glides to its pan and width, a crossfade's old tracks too.
+    fn place_tracks(&self) {
+        let Some(ctx) = &self.ctx else { return };
+        let at = ctx.current_time();
+        let all = self
+            .tracks
+            .iter()
+            .chain(self.leaving.iter().map(|(p, _)| p));
+        for p in all {
+            if let Some((_, place)) = &p.nodes {
+                place.set(self.music_pan, self.music_width, Some(at));
+            }
+        }
+    }
+
     /// Stop the music (every layer and any track still fading out).
     fn stop_tracks(&mut self) {
         for t in self.tracks.iter_mut() {
@@ -1285,10 +1312,11 @@ impl WebAudio {
         self.apply_track_duck();
     }
 
-    /// A steerable voice, started as `how` says.
+    /// A steerable voice over sound `id`, or over a track (`music`).
     fn play_voice_from(
         &mut self,
-        sound: SoundId,
+        music: bool,
+        id: u32,
         params: &SoundParams,
         looped: bool,
         how: Start,
@@ -1298,8 +1326,9 @@ impl WebAudio {
         if self.active() >= MAX_VOICES {
             return None;
         }
-        let bus = params.bus.unwrap_or(self.sounds.get(&sound.0)?.bus);
-        let p = self.start_at(false, sound.0, Kind::Sfx, bus, params, looped, how)?;
+        let clips = if music { &self.music } else { &self.sounds };
+        let bus = params.bus.unwrap_or(clips.get(&id)?.bus);
+        let p = self.start_at(music, id, Kind::Sfx, bus, params, looped, how)?;
         self.next_voice = self.next_voice.wrapping_add(1).max(1);
         self.voices.insert(self.next_voice, p);
         Some(VoiceId(self.next_voice))
@@ -1322,6 +1351,7 @@ impl WebAudio {
             when,
             level,
             level_node: true,
+            width: self.music_width,
         };
         let params = SoundParams {
             pan: self.music_pan,
@@ -1494,6 +1524,8 @@ struct Start {
     /// The level gain's value, and whether it has one (music).
     level: f32,
     level_node: bool,
+    /// How far apart a stereo track's sides are (1: as they are).
+    width: f32,
 }
 
 impl Start {
@@ -1502,6 +1534,7 @@ impl Start {
         when: None,
         level: 1.0,
         level_node: false,
+        width: 1.0,
     };
 }
 
@@ -1529,7 +1562,7 @@ fn set_rate(p: &mut Playback, rate: f32, clock: f64) {
 /// gains; Web Audio's panner is equal-power, close enough by ear).
 fn set_params(gain: &GainNode, place: &Place, params: &SoundParams) {
     gain.gain().set_value(params.volume.max(0.0));
-    place.set(params.pan, None);
+    place.set(params.pan, 1.0, None);
 }
 
 /// A source node's `AudioScheduledSourceNode` side (`start`, `stop`,
@@ -1578,7 +1611,7 @@ impl Audio for WebAudio {
         params: &SoundParams,
         looped: bool,
     ) -> Option<VoiceId> {
-        self.play_voice_from(sound, params, looped, Start::NOW)
+        self.play_voice_from(false, sound.0, params, looped, Start::NOW)
     }
 
     fn audio_clock(&self) -> Option<f64> {
@@ -1599,7 +1632,16 @@ impl Audio for WebAudio {
             when: Some(self.time_from(at)),
             ..Start::NOW
         };
-        self.play_voice_from(sound, params, looped, how)
+        self.play_voice_from(false, sound.0, params, looped, how)
+    }
+
+    fn play_music_voice(
+        &mut self,
+        music: MusicId,
+        params: &SoundParams,
+        looped: bool,
+    ) -> Option<VoiceId> {
+        self.play_voice_from(true, music.0, params, looped, Start::NOW)
     }
 
     fn set_voice(&mut self, voice: VoiceId, params: &SoundParams) {
@@ -1866,21 +1908,27 @@ impl Audio for WebAudio {
             pan.clamp(-1.0, 1.0)
         };
         self.music_pan = pan;
-        let Some(ctx) = &self.ctx else { return };
-        let at = ctx.current_time();
-        let all = self
-            .tracks
-            .iter()
-            .chain(self.leaving.iter().map(|(p, _)| p));
-        for p in all {
-            if let Some((_, place)) = &p.nodes {
-                place.set(pan, Some(at));
-            }
-        }
+        self.place_tracks();
     }
 
     fn music_pan(&self) -> f32 {
         self.music_pan
+    }
+
+    fn set_music_width(&mut self, width: f32) {
+        let width = if width.is_nan() {
+            1.0
+        } else {
+            width.clamp(0.0, 1.0)
+        };
+        if width != self.music_width {
+            self.music_width = width;
+            self.place_tracks();
+        }
+    }
+
+    fn music_width(&self) -> f32 {
+        self.music_width
     }
 
     fn pause_bus(&mut self, bus: Bus) {

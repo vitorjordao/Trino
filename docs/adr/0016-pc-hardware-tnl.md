@@ -432,6 +432,9 @@ stays too. So does a draw whose copy's mesh has no room in the frame's upload bu
 - **The picture:** where a draw moves, the order is the same and the arithmetic is the GPU path's
   (§6's tolerance): over eight screens in five looks (fog with MSAA, a lamp,
   linear light, linear blending) no channel is off by more than 1/255, and most frames are equal byte for byte.
+  The same bound holds for multiplying draws, a baked mesh of 288 triangles, a render target, draws
+  cut by the picture's edges and by the near plane, and sheets 12 m a side in fog: the CPU path
+  divides their triangles by depth, but the pieces take the colors between the fogged corners.
 - **What still stays:** meshes that cross themselves (foliage of crossed cards, a double-sided bottle),
   draws through each other or at one depth over one another (a sheet of lines laid in the plane of
   another sheet), and big dynamic meshes.

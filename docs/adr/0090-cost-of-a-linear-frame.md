@@ -122,10 +122,20 @@ about. At 1920 x 1080:
 | GPU frame, 1x | 0.725 ms | 0.708 | 0.687 | 0.714 | 0.660 |
 | GPU frame, 4x MSAA | 1.295 ms | 1.251 | 1.260 | 1.284 | 1.210 |
 
-The bytes are what this decision is about. **The times are a sign only:** they are of a discrete GPU
-(Radeon RX 7800 XT) with bandwidth to spare, and say that nothing got slower. The integrated GPUs
-the issue is about are still to be measured, with the command in the `profiling` skill. The old
-occlusion is no longer in the build, so the table leaves its gain out: every column has the new one.
+Those times are of a discrete GPU (Radeon RX 7800 XT) with bandwidth to spare. On an integrated one
+(Radeon Graphics, Renoir, sharing the laptop's memory), alone on the machine, the same run:
+
+| ms, median | Before | 32 bits | Near to far | Shared vertices | All |
+|---|---|---|---|---|---|
+| GPU frame, 1x | 7.84 | 6.69 | 7.40 | 7.64 | **6.26** (-20%) |
+| scene | 2.95 | 2.75 | 2.51 | 2.73 | 2.27 |
+| atmosphere, bloom, composite | 2.44 | 1.58 | 2.44 | 2.42 | 1.61 |
+| GPU frame, 4x MSAA | 21.59 | 19.93 | 21.03 | 20.44 | **18.16** (-16%) |
+| scene | 8.97 | 7.81 | 8.21 | 8.50 | 6.83 |
+
+The old occlusion is no longer in the build, so both tables leave its gain out: every column has the
+new one. Under 4x MSAA the occlusion's two reads of the multisampled depth cost 7.9 ms there, five
+times what they cost at 1x (1.6 ms); nothing here changes that.
 
 ## Not done
 

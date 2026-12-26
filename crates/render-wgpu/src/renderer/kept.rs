@@ -89,8 +89,13 @@ pub(super) struct KeptMeshes {
     made: u32,
     frame: u64,
     doomed: bool,
+    /// The keys that got other content this frame: the streams not written
+    /// again go with it.
+    changed_keys: Vec<u32>,
     /// The sum of their [`Entry::blob`].
     blobs: u64,
+    /// The most they may take since the GPU had no room.
+    cut: Option<u64>,
     /// How many were said to have changed under their version.
     changed: u32,
 }
@@ -132,9 +137,17 @@ impl PcRenderer {
     }
 
     /// What they take, on the GPU and beside it: up to
-    /// [`MemoryPolicy::kept_meshes`](super::MemoryPolicy::kept_meshes).
+    /// [`MemoryPolicy::kept_meshes`](super::MemoryPolicy::kept_meshes), and
+    /// less after [`forget_gpu_meshes`](Self::forget_gpu_meshes).
     pub fn kept_mesh_bytes(&self) -> u64 {
         self.kept.blobs + self.gpu.as_ref().map_or(0, |g| g.kept_bytes())
+    }
+
+    /// How many times the renderer walked its whole table of GPU streams to
+    /// drop some: for tests, as letting go of kept meshes must not.
+    #[doc(hidden)]
+    pub fn mesh_table_sweeps(&self) -> u64 {
+        self.gpu.as_ref().map_or(0, |g| g.sweeps())
     }
 
     /// How many meshes strict mode found with other data under an old version
@@ -145,7 +158,25 @@ impl PcRenderer {
     }
 
     fn kept_room(&self) -> u64 {
-        (self.memory.policy.kept_meshes).saturating_sub(self.kept_mesh_bytes())
+        let most = self.memory.policy.kept_meshes;
+        let most = self.kept.cut.map_or(most, |cut| cut.min(most));
+        most.saturating_sub(self.kept_mesh_bytes())
+    }
+
+    /// The GPU had no room: from the first such time that finds meshes held,
+    /// they may take half of what they took then, and never more again in this
+    /// renderer. Their blobs go too, so that what is held fits under that.
+    pub(super) fn cut_kept_room(&mut self) {
+        let held = self.kept_mesh_bytes();
+        if held == 0 || self.kept.cut.is_some() {
+            return;
+        }
+        self.kept.cut = Some(held / 2);
+        for e in self.kept.held.values_mut() {
+            self.meshes.remove(&e.key);
+            e.blob = 0;
+        }
+        self.kept.blobs = 0;
     }
 
     /// The `mesh` as it is held, for a draw of it now. `None`: draw it
@@ -166,9 +197,10 @@ impl PcRenderer {
                 e.digest = None;
                 kept.changed += 1;
                 eprintln!(
-                    "strict mode: the kept mesh {} has other data under its version {}: the old \
-                     mesh is drawn. Give other data another version, also after a level starts \
-                     over (DynamicMesh::kept).",
+                    "strict mode: the kept mesh {} has other data under its version {}: what is \
+                     held of the old one is drawn, and this data only where nothing is (past \
+                     MemoryPolicy::kept_meshes, or a copy let go of). Give other data another \
+                     version, also after a level starts over (DynamicMesh::kept).",
                     id.id, id.version
                 );
             }
@@ -180,7 +212,14 @@ impl PcRenderer {
         }
         let key = match kept.held.get(&id.id) {
             Some(e) if e.drawn == frame => return None,
-            Some(e) => e.key,
+            Some(e) => {
+                // (The old streams' room is the new content's from here on.)
+                if let Some(gpu) = &mut self.gpu {
+                    gpu.unwrite_kept(e.key);
+                }
+                kept.changed_keys.push(e.key);
+                e.key
+            }
             None if kept.held.len() >= MOST => return None,
             None => kept.free.pop().unwrap_or_else(|| {
                 kept.made += 1;
@@ -259,7 +298,6 @@ impl PcRenderer {
             let (at, data) = ((key, held.rev), (mesh, good));
             match gpu.keep_dynamic(&self.device, &self.queue, at, data, &params, room) {
                 gpu_tnl::Kept::Sent(bytes) => self.times.dynamic_bytes += bytes as u32,
-                // (Its draw is recorded, and no stream is ever under slot 0.)
                 gpu_tnl::Kept::Invalid => drawn = false,
                 gpu_tnl::Kept::Full => {
                     let (k, slot) = self.dynamic_slot();
@@ -322,6 +360,11 @@ impl PcRenderer {
         let kept = &mut self.kept;
         kept.frame += 1;
         let now = kept.frame;
+        for key in kept.changed_keys.drain(..) {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.drop_unwritten(key);
+            }
+        }
         if !std::mem::take(&mut kept.doomed) && !now.is_multiple_of(TIDY) {
             return;
         }
@@ -339,7 +382,7 @@ impl PcRenderer {
             self.mesh_revs.remove(&key);
             self.shapes.forget(gpu_tnl::mesh_key(key, 0));
             if let Some(gpu) = &mut self.gpu {
-                gpu.forget_mesh(key);
+                gpu.forget_kept(key);
             }
         }
         self.kept.free.extend(gone);

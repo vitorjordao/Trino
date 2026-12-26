@@ -115,8 +115,8 @@ pub(super) struct Memory {
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
-    /// This GPU refused something: nothing is kept only to be sent less often,
-    /// or it would come back and be refused again.
+    /// This GPU refused something: no still caster is kept to be sent less
+    /// often, or it would come back and be refused again.
     pub refused: bool,
     /// Bytes of mesh a frame's draws may send up before the others wait.
     pub mesh_budget: Option<u32>,
@@ -699,10 +699,12 @@ impl PcRenderer {
     }
 
     /// Any mesh or frame buffer may be the refused one: each goes up again
-    /// when it is next drawn. The triangles of the sun's still casters don't
-    /// come back while this renderer lives: they are sent each frame.
+    /// when it is next drawn. Kept meshes come back up to half of what they
+    /// took the first time; the triangles of the sun's still casters don't
+    /// while this renderer lives: they are sent each frame.
     pub fn forget_gpu_meshes(&mut self) {
         self.memory.refused = true;
+        self.cut_kept_room();
         self.forget_frame_buffers();
         self.memory.kept.up.clear();
         if let Some(g) = &mut self.gpu {

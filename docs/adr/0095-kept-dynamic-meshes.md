@@ -30,8 +30,8 @@ that needs what the mesh has not left yet (mirrored, flat, a decal, a shadow, th
 checked then, and a mesh that can't be drawn is refused with `DropReason::Invalid`, as any other.
 
 - **Versions don't start over with a level.** With the old counts, uvs and texture under an old version,
-  the old mesh is drawn. Count on, or let go of every id first: an id let go of is free from that call on,
-  in the same frame too.
+  what the renderer holds of the old mesh is drawn. Count on, or let go of every id first: an id let
+  go of is free from that call on, in the same frame too.
 - **Strict mode compares:** it keeps a digest of what each mesh was made from and says once, on stderr,
   that one came with other data under its version (`PcRenderer::kept_meshes_changed` counts them).
 
@@ -63,6 +63,9 @@ profiles read `draw_mesh` as before.
   its size; one that grows gets room to grow.
 - **CPU path and shadows:** the TMDL blob, made the first time something reads vertices on the CPU. A
   kept mesh casts as a model does, so the shadow maps see that it stood still.
+- **A mesh that changes every frame should not be kept:** `kept` with a new version each time costs
+  more than the plain mesh, with a blob made every frame when it casts a shadow or its texture
+  blends, and its shape worked out up to 4 096 triangles instead of 64.
 - **Two versions of one id in a frame:** the frame's draws read the buffers after the last write, so
   the second version is drawn as an ordinary dynamic mesh that frame.
 - **At most 16 384 meshes, and `MemoryPolicy::kept_meshes` bytes** of buffers and blobs together:
@@ -73,6 +76,8 @@ profiles read `draw_mesh` as before.
   refuses memory (ADR 0091), and do not go over to the renderer that takes a lost one's place: the
   game's next draw fills it. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
   a second copy.
+- After the first refusal that finds meshes held, they may take only half of what they took then,
+  for as long as that renderer lasts: what filled the memory is not all put back.
 
 ## Consequences
 

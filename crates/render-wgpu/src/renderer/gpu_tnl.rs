@@ -519,6 +519,7 @@ pub enum Kept {
 const KEPT_SHARED: u8 = 1;
 const KEPT_SHARED_MIRRORED: u8 = 2;
 const KEPT_CORNERS: u8 = 3;
+const KEPT_SLOTS: [u8; 3] = [KEPT_SHARED, KEPT_SHARED_MIRRORED, KEPT_CORNERS];
 
 /// Which of a batch's passes a draw belongs to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -723,6 +724,8 @@ pub struct GpuTnl {
     meshes: HashMap<u64, GpuMesh>,
     /// The sum of their [`GpuMesh::held`].
     kept_bytes: u64,
+    /// See [`GpuTnl::sweeps`].
+    sweeps: u64,
     /// Vertex buffers created for meshes so far (uploads, and a dynamic
     /// mesh growing past its buffer): a mesh rewritten every frame in
     /// place adds none.
@@ -960,6 +963,7 @@ impl GpuTnl {
             hdr_pipelines: [None, None],
             meshes: HashMap::new(),
             kept_bytes: 0,
+            sweeps: 0,
             bands: true,
             buffers_created: 0,
             ctx_stride,
@@ -1124,6 +1128,9 @@ impl GpuTnl {
         if have.is_none_or(|m| m.rev != rev) {
             // (The same words under an old version may be other data.)
             if !good() {
+                // Left under slot 0, it would go with the next draw of the
+                // mesh to the stream that one is given.
+                while self.pending.pop_if(|d| d.model == recorded).is_some() {}
                 return Kept::Invalid;
             }
             let old = have.map_or(0, |m| m.held);
@@ -1156,12 +1163,53 @@ impl GpuTnl {
         }
     }
 
+    /// Drop the streams of the kept mesh `key`. They are only ever under its
+    /// three slots, so a scene's worth of them goes without a walk of the
+    /// whole table for each.
+    pub fn forget_kept(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            if let Some(m) = self.meshes.remove(&mesh_key(key, slot)) {
+                self.kept_bytes -= m.held;
+            }
+        }
+    }
+
+    /// The kept mesh `key` has other content: what its streams hold is no
+    /// mesh's and counts no more. Their buffers stay for the ones written
+    /// again, until [`GpuTnl::drop_unwritten`].
+    pub fn unwrite_kept(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            if let Some(m) = self.meshes.get_mut(&mesh_key(key, slot)) {
+                self.kept_bytes -= m.held;
+                (m.held, m.rev) = (0, 0);
+            }
+        }
+    }
+
+    /// Drop the streams of the kept mesh `key` that hold no writing.
+    pub fn drop_unwritten(&mut self, key: u32) {
+        for slot in KEPT_SLOTS {
+            let at = mesh_key(key, slot);
+            if self.meshes.get(&at).is_some_and(|m| m.rev == 0)
+                && let Some(m) = self.meshes.remove(&at)
+            {
+                self.kept_bytes -= m.held;
+            }
+        }
+    }
+
+    /// How many times the whole table of streams was walked to drop some.
+    pub fn sweeps(&self) -> u64 {
+        self.sweeps
+    }
+
     /// What the buffers of the kept meshes take.
     pub fn kept_bytes(&self) -> u64 {
         self.kept_bytes
     }
 
     fn count_kept(&mut self) {
+        self.sweeps += 1;
         self.kept_bytes = self.meshes.values().map(|m| m.held).sum();
     }
 

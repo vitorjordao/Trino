@@ -482,8 +482,24 @@ fn a_kept_mesh_comes_back_and_is_counted() {
     let held = r.video_memory().meshes - before;
     assert_eq!(held, u64::from(sent - FLOOR), "counted, as big as it is");
 
+    // Refused: no more than half comes back, whatever the policy says, and the
+    // rest is sent with each draw. A second refusal cuts no further.
+    let half = r.kept_mesh_bytes() / 2;
     r.forget_gpu_meshes();
-    assert_eq!(same_again(&mut r, "after a refusal"), sent);
+    for (what, policy) in [
+        ("after a refusal", MemoryPolicy::SAVE),
+        ("after a second one", MemoryPolicy::KEEP),
+    ] {
+        r.set_memory_policy(policy);
+        for _ in 0..3 {
+            let got = frame(&mut r, look, |r| all(r, &made, Some(1)));
+            same(&want, &got, what);
+        }
+        assert!(r.frame_times().dynamic_bytes > FLOOR, "{what}");
+        let now = r.kept_mesh_bytes();
+        assert!(now <= half && now > half / 2, "{what}: {now} of {half}");
+        r.forget_gpu_meshes();
+    }
 
     let Some(mut next) = headless() else {
         return;
@@ -711,6 +727,17 @@ fn a_broken_mesh_under_a_known_version_is_refused() {
         ("a texture that blends", plain, pane, false, true),
         ("the CPU path", plain, p, false, false),
     ];
+    // The first refusal cuts the room of kept meshes to half of what is held:
+    // it comes with plenty held, so that each case's mesh still has its stream.
+    let big = sheet(100, 0.0, Color::WHITE);
+    let big = DynamicMesh::new(&big.0, &big.1);
+    frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&big.kept(u64::MAX, 1), &plain, &p)
+    });
+    r.forget_gpu_meshes();
+    frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&DynamicMesh::new(&[], &[]).kept(u64::MAX, 0), &plain, &p)
+    });
     let mut id = 0;
     for look in [looks()[0], looks()[2]] {
         dress(&mut r, look);
@@ -971,4 +998,112 @@ fn a_blob_shadow_makes_no_copy() {
             assert_eq!(r.mesh_copies() > bare, copies, "{shadow:?}");
         }
     }
+}
+
+/// A scene's worth of meshes let go of in one frame goes without a walk of the
+/// whole table of streams for each of them.
+#[test]
+fn many_meshes_go_without_a_walk_of_the_table_each() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    r.set_internal_size(32, 18);
+    let (v, i) = sheet(3, 0.0, Color::WHITE);
+    let mesh = DynamicMesh::new(&v, &i);
+    let m = at(0.0, 1.0, 0.0, Vec3::new(1.0, 1.0, 1.0));
+    let draw = |r: &mut PcRenderer, mesh: &DynamicMesh<'_>| {
+        for k in 0..100 {
+            r.draw_mesh(&mesh.kept(k, 1), &m, &ModelParams::DEFAULT);
+        }
+    };
+    frame(&mut r, PLAIN, |r| draw(r, &mesh));
+    assert_eq!(r.kept_meshes(), 100);
+    assert!(r.kept_mesh_bytes() > 0);
+    let before = r.mesh_table_sweeps();
+    frame(&mut r, PLAIN, |r| draw(r, &DynamicMesh::new(&[], &[])));
+    assert_eq!((r.kept_meshes(), r.kept_mesh_bytes()), (0, 0));
+    assert_eq!(r.mesh_table_sweeps(), before);
+}
+
+/// A new version takes the room of all the old one's streams, the ones it is
+/// not drawn with too, and writes again into the buffer of the one it is.
+#[test]
+fn a_new_version_lets_go_of_the_old_streams() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    r.set_internal_size(32, 18);
+    let small = sheet(8, 0.0, Color::WHITE);
+    let same_size = sheet(8, 2.0, Color::WHITE);
+    let bigger = sheet(12, 2.0, Color::WHITE);
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let plain = at(0.0, 1.0, 0.0, one);
+    let mirrored = at(0.0, 1.0, 0.0, Vec3::new(-1.0, 1.0, 1.0));
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let show = |r: &mut PcRenderer, (v, i): &Vertices, ways: &[(Mat34, ModelParams)], version| {
+        frame(r, PLAIN, |r| {
+            for (m, p) in ways {
+                r.draw_mesh(&DynamicMesh::new(v, i).kept(1, version), m, p);
+            }
+        });
+    };
+    let normal = [(plain, p)];
+    let all_three = [(plain, p), (mirrored, p), (plain, flat)];
+    show(&mut r, &small, &normal, 1);
+    let one_stream = r.kept_mesh_bytes();
+    show(&mut r, &small, &all_three, 1);
+    assert!(r.kept_mesh_bytes() > 3 * one_stream);
+    let buffers = r.mesh_buffers_created();
+    show(&mut r, &same_size, &normal, 2);
+    assert_eq!(r.kept_mesh_bytes(), one_stream);
+    assert_eq!(r.mesh_buffers_created(), buffers, "its buffer again");
+
+    // At the limit, a bigger version fits in the room of the old streams, none
+    // of which it can write into.
+    show(&mut r, &small, &[(mirrored, p), (plain, flat)], 3);
+    r.set_memory_policy(MemoryPolicy {
+        kept_meshes: r.kept_mesh_bytes(),
+        ..MemoryPolicy::KEEP
+    });
+    for _ in 0..2 {
+        show(&mut r, &bigger, &normal, 4);
+    }
+    assert_eq!(r.frame_times().dynamic_bytes, FLOOR, "not kept");
+}
+
+/// A refused draw is not drawn: the next draw of the same id, which gives its
+/// own draw a stream, does not take it along.
+#[test]
+fn a_refused_draw_does_not_ride_on_the_next_one() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else {
+        return;
+    };
+    let made = sheet(8, 0.0, Color::WHITE);
+    let broken = &rubbish(std::slice::from_ref(&made))[0];
+    let one = Vec3::new(1.0, 1.0, 1.0);
+    let (left, right) = (at(-1.0, 1.0, 0.0, one), at(1.0, 1.0, 0.0, one));
+    let p = ModelParams::DEFAULT;
+    let flat = ModelParams {
+        shading: Shading::Flat,
+        ..p
+    };
+    let good = DynamicMesh::new(&made.0, &made.1);
+    let bad = DynamicMesh::new(&broken.0, &broken.1);
+    dress(&mut r, PLAIN);
+    frame(&mut r, PLAIN, |r| r.draw_mesh(&good.kept(1, 1), &right, &p));
+    let want = frame(&mut r, PLAIN, |r| r.draw_mesh(&good, &right, &p));
+    let got = frame(&mut r, PLAIN, |r| {
+        r.draw_mesh(&bad.kept(1, 1), &left, &flat);
+        r.draw_mesh(&bad.kept(1, 1), &right, &p);
+    });
+    let s = r.stats();
+    assert_eq!((s.dynamic_meshes, s.dynamic_rejected), (2, 1));
+    same(&want, &got, "the refused one shows");
 }

@@ -1166,18 +1166,15 @@ fn a_warmed_first_tabled_frame_builds_nothing() {
 /// build nothing, single-sampled or not, under the post stack or not, marked
 /// or not, and draw a cold renderer's picture. So does one that comes while
 /// the request still runs.
+///
+/// One renderer at a time: the three together hold some 1,290 pipelines, and
+/// the GPU of a virtual Mac (`Apple Paravirtual device`, CI's) refuses the
+/// next with about 1,200 alive.
 #[test]
 fn a_frame_without_a_table_takes_the_tables_modules() {
     use trino_core::lit::{Reflection, SkyTable};
     use trino_core::{LinearPasses, PrecompileRequest};
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let (Some(mut cold), Some(mut warm), Some(mut busy)) = (
-        headless(SimProfile::Native),
-        headless(SimProfile::Native),
-        headless(SimProfile::Native),
-    ) else {
-        return;
-    };
     let mirrors = LinearLight {
         reflection: Reflection {
             sky: Vec3::new(0.2, 0.4, 0.9),
@@ -1195,18 +1192,11 @@ fn a_frame_without_a_table_takes_the_tables_modules() {
         .with_lamp_shadows();
     let request = PrecompileRequest::EVERYTHING.with_linear(passes);
     // An id that is another frame's by the time it is drawn with.
-    warm.begin_frame(Color::BLACK);
-    let sky_table = warm.push_sky(&SkyTable::bake(&|_| Vec3::ONE));
-    warm.end_frame();
-    let s = warm.precompile(&request.blocking());
-    assert!(s.is_done() && s.total > 0, "{s:?}");
-    for r in [&mut cold, &mut warm] {
+    let old_id = |r: &mut PcRenderer| {
         r.begin_frame(Color::BLACK);
+        let id = r.push_sky(&SkyTable::bake(&|_| Vec3::ONE));
         r.end_frame();
-    }
-    let stale = LinearLight {
-        sky_table,
-        ..measured
+        id
     };
     let mut slabs = room();
     for s in &mut slabs {
@@ -1226,34 +1216,68 @@ fn a_frame_without_a_table_takes_the_tables_modules() {
         r.end_frame();
         (r.read_offscreen(), r.frame_times().pipelines)
     };
-    let mut built = 0;
-    for msaa in [false, true] {
-        cold.set_msaa(msaa);
-        warm.set_msaa(msaa);
-        for post in [false, true] {
-            for marks in [&mark[..], &[]] {
-                for (name, linear) in [
-                    ("plain", DIM),
-                    ("mirrors", mirrors),
-                    ("measured", measured),
-                    ("an old id", stale),
-                ] {
-                    let (want, n) = shot(&mut cold, linear, marks, post);
-                    built += n;
-                    let (got, n) = shot(&mut warm, linear, marks, post);
-                    let what = format!("{name}, msaa {msaa}, post {post}, {} marks", marks.len());
-                    assert_eq!(n, 0, "{what}: pipelines built in the frame");
-                    let off = want.iter().zip(&got).map(|(a, b)| a.abs_diff(*b)).max();
-                    // (Another module: its sums may round apart.)
-                    assert!(off <= Some(1), "{what}: {off:?} apart");
+    // Every frame of one renderer: what it is, its picture, what it built.
+    let all = |r: &mut PcRenderer, sky_table| {
+        r.begin_frame(Color::BLACK);
+        r.end_frame();
+        let stale = LinearLight {
+            sky_table,
+            ..measured
+        };
+        let mut out = Vec::new();
+        for msaa in [false, true] {
+            r.set_msaa(msaa);
+            for post in [false, true] {
+                for marks in [&mark[..], &[]] {
+                    for (name, linear) in [
+                        ("plain", DIM),
+                        ("mirrors", mirrors),
+                        ("measured", measured),
+                        ("an old id", stale),
+                    ] {
+                        let (picture, n) = shot(r, linear, marks, post);
+                        let what =
+                            format!("{name}, msaa {msaa}, post {post}, {} marks", marks.len());
+                        out.push((what, picture, n));
+                    }
                 }
             }
         }
-    }
+        out
+    };
+    let Some(mut cold) = headless(SimProfile::Native) else {
+        return;
+    };
+    let id = old_id(&mut cold);
+    let wants = all(&mut cold, id);
+    drop(cold);
+    let built: u32 = wants.iter().map(|w| w.2).sum();
     assert!(built > 0, "a cold renderer builds them in its frames");
+
+    let Some(mut warm) = headless(SimProfile::Native) else {
+        return;
+    };
+    let id = old_id(&mut warm);
+    let s = warm.precompile(&request.blocking());
+    assert!(s.is_done() && s.total > 0, "{s:?}");
+    let gots = all(&mut warm, id);
+    assert_eq!(gots.len(), wants.len());
+    for ((what, got, n), (_, want, _)) in gots.iter().zip(&wants) {
+        assert_eq!(*n, 0, "{what}: pipelines built in the frame");
+        let off = want.iter().zip(got).map(|(a, b)| a.abs_diff(*b)).max();
+        // (Another module: its sums may round apart.)
+        assert!(off <= Some(1), "{what}: {off:?} apart");
+    }
+    let plain = PrecompileRequest::EVERYTHING.with_linear(LinearPasses::default());
+    let missing = warm.precompile(&plain).total;
+    assert!(missing > 0);
+    drop(warm);
 
     // While the request runs the frame takes the job it needs from it; the
     // plain rung is never built.
+    let Some(mut busy) = headless(SimProfile::Native) else {
+        return;
+    };
     assert!(busy.precompile(&request).total > 0);
     shot(&mut busy, DIM, &[], false);
     while !busy.precompile_status().is_done() {
@@ -1262,10 +1286,8 @@ fn a_frame_without_a_table_takes_the_tables_modules() {
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert_eq!(busy.precompile(&request).total, 0, "all of it is there");
-    let plain = PrecompileRequest::EVERYTHING.with_linear(LinearPasses::default());
-    let missing = [&mut warm, &mut busy].map(|r| r.precompile(&plain).total);
-    assert!(missing[0] > 0);
-    assert_eq!(missing[0], missing[1], "the frame built a plain one");
+    let left = busy.precompile(&plain).total;
+    assert_eq!(missing, left, "the frame built a plain one");
 }
 
 /// What the first marked frame of a room costs the CPU, cold and after the

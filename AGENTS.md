@@ -3738,3 +3738,6 @@ cargo test --workspace
   dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.
+- **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
+  of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
+  included. A test compares with pictures drawn, and a renderer dropped, before the second one.

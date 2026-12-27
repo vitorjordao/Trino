@@ -4,6 +4,11 @@
 //! not, without building a pipeline in one, and gets a cold renderer's
 //! picture; a request made while another runs goes behind it. GPU-gated like
 //! the goldens.
+//!
+//! One warmed renderer is alive at a time: each holds some 650 pipelines (990
+//! with both precisions), and the GPU of a virtual Mac (`Apple Paravirtual
+//! device`, CI's) refuses the next with about 1,200 of them alive. So the
+//! renderer to compare with draws its pictures first, and goes ([`cold`]).
 
 use trino_core::lit::{LinearBlend, LinearLight};
 use trino_core::water::Water;
@@ -206,6 +211,20 @@ fn kinds(blends: &[Option<LinearBlend>]) -> Vec<Kind> {
     out
 }
 
+/// What a renderer that was asked for nothing draws, and how many pipelines
+/// it built in those frames. It is gone on return: see the top of the file.
+fn cold(kinds: &[Kind], copies: bool) -> Option<(Vec<Vec<u8>>, u32)> {
+    let mut r = headless()?;
+    r.set_linear_blend_copies(copies);
+    let mut built = 0;
+    let pictures = kinds.iter().map(|&k| {
+        let (picture, n) = frame(&mut r, k);
+        built += n;
+        picture
+    });
+    Some((pictures.collect(), built))
+}
+
 fn request(blend: LinearBlend) -> PrecompileRequest {
     PrecompileRequest::EVERYTHING
         .with_linear(LinearPasses::of(&LinearLight::DEFAULT).with_lamp_shadows())
@@ -216,29 +235,26 @@ fn request(blend: LinearBlend) -> PrecompileRequest {
 /// a cold renderer's.
 fn warmed(blend: LinearBlend, blends: &[Option<LinearBlend>], copies: bool) {
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let (Some(mut cold), Some(mut warm)) = (headless(), headless()) else {
+    let kinds = kinds(blends);
+    let Some((wants, built)) = cold(&kinds, copies) else {
         return;
     };
-    for r in [&mut cold, &mut warm] {
-        r.set_linear_blend_copies(copies);
-    }
+    assert!(
+        built > 40,
+        "a cold renderer builds them in its frames: {built}"
+    );
+    let Some(mut warm) = headless() else { return };
+    warm.set_linear_blend_copies(copies);
     let s = warm.precompile(&request(blend).blocking());
     assert!(s.is_done() && s.total > 0, "{s:?}");
     assert_eq!(warm.precompile(&request(blend)).total, 0, "nothing left");
     warm.begin_frame(Color::BLACK);
     warm.end_frame();
-    let mut built = 0;
-    for k in kinds(blends) {
-        let (want, n) = frame(&mut cold, k);
-        built += n;
+    for (k, want) in kinds.into_iter().zip(wants) {
         let (got, n) = frame(&mut warm, k);
         assert_eq!(n, 0, "{k:?}: pipelines built in the frame");
         assert!(got == want, "{k:?}: another picture");
     }
-    assert!(
-        built > 40,
-        "a cold renderer builds them in its frames: {built}"
-    );
 }
 
 #[test]
@@ -334,24 +350,29 @@ fn a_blocking_request_ends_the_one_before_it() {
     let first = r.precompile(&PrecompileRequest::EVERYTHING);
     let both = r.precompile(&request(SCENE).blocking());
     assert!(both.is_done() && both.total > first.total, "{both:?}");
+    // (Done says a worker that died is waited for no more: all is there.)
+    assert_eq!(r.precompile(&request(SCENE)).total, 0);
+    drop(r);
     // One with nothing of its own waits too.
     let Some(mut r) = headless() else { return };
     r.precompile(&request(SCENE));
     assert!(r.precompile(&request(SCENE).blocking()).is_done());
     assert_eq!(r.precompile_in_flight(), 0);
+    assert_eq!(r.precompile(&request(SCENE)).total, 0);
 }
 
 /// A frame drawn while the queue runs takes what it needs from it.
 #[test]
 fn frames_during_the_queue_draw_the_same() {
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let (Some(mut cold), Some(mut busy)) = (headless(), headless()) else {
+    let kinds = kinds(&[Some(LinearBlend::ALL)]);
+    let Some((wants, _)) = cold(&kinds, false) else {
         return;
     };
+    let Some(mut busy) = headless() else { return };
     busy.precompile(&PrecompileRequest::CURRENT);
     busy.precompile(&request(LinearBlend::ALL));
-    for k in kinds(&[Some(LinearBlend::ALL)]) {
-        let want = frame(&mut cold, k).0;
+    for (k, want) in kinds.into_iter().zip(wants) {
         assert!(frame(&mut busy, k).0 == want, "{k:?}: another picture");
     }
 }
@@ -362,10 +383,16 @@ fn frames_during_the_queue_draw_the_same() {
 #[test]
 fn the_blend_follows_a_precision_changed_in_the_queue() {
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let (Some(mut cold), Some(mut r)) = (headless(), headless()) else {
+    let blend = LinearBlend::ALL;
+    let of = |half: bool| -> Vec<Kind> {
+        let kinds = kinds(&[Some(blend), None]);
+        kinds.into_iter().map(|k| Kind { half, ..k }).collect()
+    };
+    let (Some((wides, _)), Some((halves, _))) = (cold(&of(false), false), cold(&of(true), false))
+    else {
         return;
     };
-    let blend = LinearBlend::ALL;
+    let Some(mut r) = headless() else { return };
     let (wide, half) = (ScenePrecision::Bits64, ScenePrecision::Bits32);
     r.set_precompile_threads(2);
     // Held as the first request's jobs, then as the second's.
@@ -390,12 +417,11 @@ fn the_blend_follows_a_precision_changed_in_the_queue() {
         // (What the request itself built counts in the frame after it.)
         r.begin_frame(Color::BLACK);
         r.end_frame();
-        for mut k in kinds(&[Some(blend), None]) {
-            k.half = last == half;
-            let (want, _) = frame(&mut cold, k);
+        let wants = if last == half { &halves } else { &wides };
+        for (k, want) in of(last == half).into_iter().zip(wants) {
             let (got, n) = frame(&mut r, k);
             assert_eq!(n, 0, "{k:?}: pipelines built in the frame");
-            assert!(got == want, "{k:?}: another picture");
+            assert!(got == *want, "{k:?}: another picture");
         }
     }
 }
@@ -405,9 +431,11 @@ fn the_blend_follows_a_precision_changed_in_the_queue() {
 #[test]
 fn a_worker_that_panics_holds_nobody_up() {
     let _gpu = GPU.lock().unwrap_or_else(|e| e.into_inner());
-    let (Some(mut cold), Some(mut r)) = (headless(), headless()) else {
+    let kinds = kinds(&[Some(LinearBlend::ALL)]);
+    let Some((wants, _)) = cold(&kinds, false) else {
         return;
     };
+    let Some(mut r) = headless() else { return };
     r.set_precompile_threads(4);
     let gate = r.hold_precompile();
     r.precompile(&request(LinearBlend::ALL));
@@ -422,8 +450,8 @@ fn a_worker_that_panics_holds_nobody_up() {
         std::thread::sleep(std::time::Duration::from_millis(50));
         gate.crash();
     });
-    for k in kinds(&[Some(LinearBlend::ALL)]) {
-        assert!(frame(&mut r, k).0 == frame(&mut cold, k).0, "{k:?}");
+    for (k, want) in kinds.into_iter().zip(wants) {
+        assert!(frame(&mut r, k).0 == want, "{k:?}");
     }
     crash.join().unwrap();
     let s = r.precompile(&request(LinearBlend::ALL).blocking());

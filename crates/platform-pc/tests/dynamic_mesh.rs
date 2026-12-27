@@ -6,7 +6,11 @@
 //! creates no GPU buffer in steady state; broken meshes and the console
 //! profiles draw nothing, counted. GPU-gated like the goldens.
 
+mod apart;
+
 use std::path::{Path, PathBuf};
+
+use apart::{Apart, METAL_EDGE_PIXELS};
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, Mesh};
@@ -75,76 +79,6 @@ fn prim(shape: Shape, color: [u8; 4], segments: u32) -> Vec<u8> {
     .unwrap()
 }
 
-/// Pixels of a 480 × 270 frame that may go to the other side of an edge on
-/// Metal (0.05 %; CI's Mac: 89 bytes, some 30 pixels).
-const METAL_EDGE_PIXELS: usize = 64;
-
-/// How far two pictures of one size are apart.
-struct Apart {
-    bytes: usize,
-    pixels: usize,
-    worst: u8,
-    /// The pixels no edge explains, `(x, y, want, got)`: further from `want`
-    /// than `want` changes, in that channel, over the pixel and its eight
-    /// neighbors (1/255 is rounding).
-    inside: Vec<(usize, usize, [u8; 4], [u8; 4])>,
-}
-
-impl Apart {
-    fn of(want: &[u8], got: &[u8], width: usize) -> Apart {
-        assert_eq!(want.len(), got.len());
-        let (want, got) = (want.as_chunks::<4>().0, got.as_chunks::<4>().0);
-        let height = want.len() / width;
-        let mut apart = Apart {
-            bytes: 0,
-            pixels: 0,
-            worst: 0,
-            inside: Vec::new(),
-        };
-        for (i, (a, b)) in want.iter().zip(got).enumerate() {
-            if a == b {
-                continue;
-            }
-            let (x, y) = (i % width, i / width);
-            let mut edge = true;
-            for c in 0..4 {
-                let off = a[c].abs_diff(b[c]);
-                let near = (y.saturating_sub(1)..=(y + 1).min(height - 1)).flat_map(|v| {
-                    (x.saturating_sub(1)..=(x + 1).min(width - 1)).map(move |u| v * width + u)
-                });
-                let (lo, hi) = near.fold((255, 0), |(lo, hi), k| {
-                    (want[k][c].min(lo), want[k][c].max(hi))
-                });
-                edge &= off <= (hi - lo).max(1);
-                apart.bytes += usize::from(off > 0);
-                apart.worst = apart.worst.max(off);
-            }
-            apart.pixels += 1;
-            if !edge {
-                apart.inside.push((x, y, *a, *b));
-            }
-        }
-        apart
-    }
-}
-
-impl std::fmt::Display for Apart {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(
-            f,
-            "{} pixels ({} bytes) differ, by up to {}/255, {} of them on no edge",
-            self.pixels,
-            self.bytes,
-            self.worst,
-            self.inside.len()
-        )?;
-        for (x, y, want, got) in self.inside.iter().take(8) {
-            write!(f, "; ({x}, {y}) {want:?} -> {got:?}")?;
-        }
-        Ok(())
-    }
-}
-
 /// The rule Metal is held to, on every machine: a pixel that takes its
 /// neighbor's color over an edge passes, one that changes inside a surface,
 /// or by more than the edge, does not.
@@ -158,15 +92,15 @@ fn a_difference_counts_as_an_edge_only_beside_one() {
         let mut got = want.clone();
         got[(y * 6 + x) * 4] = red;
         let a = Apart::of(&want, &got, 6);
-        (a.pixels, a.bytes, a.worst, a.inside.len())
+        (a.pixels, a.bytes, a.worst, a.inside.len(), a.far)
     };
-    assert_eq!(with(0, 0, 40), (0, 0, 0, 0));
-    assert_eq!(with(2, 3, 90), (1, 1, 50, 0));
-    assert_eq!(with(3, 5, 75), (1, 1, 15, 0));
-    assert_eq!(with(3, 0, 141), (1, 1, 51, 1));
-    assert_eq!(with(1, 3, 41), (1, 1, 1, 0));
-    assert_eq!(with(1, 3, 42), (1, 1, 2, 1));
-    assert_eq!(with(5, 5, 75), (1, 1, 15, 1));
+    assert_eq!(with(0, 0, 40), (0, 0, 0, 0, 0));
+    assert_eq!(with(2, 3, 90), (1, 1, 50, 0, 1));
+    assert_eq!(with(3, 5, 75), (1, 1, 15, 0, 1));
+    assert_eq!(with(3, 0, 141), (1, 1, 51, 1, 1));
+    assert_eq!(with(1, 3, 41), (1, 1, 1, 0, 0));
+    assert_eq!(with(1, 3, 42), (1, 1, 2, 1, 1));
+    assert_eq!(with(5, 5, 75), (1, 1, 15, 1, 1));
 }
 
 /// A baked blob's vertices and indices, as a game would write them.

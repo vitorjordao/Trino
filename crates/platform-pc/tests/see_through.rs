@@ -3,6 +3,9 @@
 //! with the batch's other translucent work, shows; on the CPU path, the very
 //! same frame as before, where one does. GPU-gated like the goldens.
 
+mod apart;
+
+use apart::Apart;
 use trino_asset_pipeline::rig::{Binding, chain};
 use trino_core::lit::{LinearBlend, LinearLight};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, PcGpuReject};
@@ -264,16 +267,8 @@ fn screens_that_stand_apart_go_to_the_gpu() {
                 r.read_offscreen()
             })
             .expect("the native profile has the GPU path");
-            let worst = (d.gpu.iter().zip(&d.cpu))
-                .map(|(a, b)| a.abs_diff(*b))
-                .max();
-            eprintln!("{look:?}, backwards {backwards}: {d}, worst {worst:?}");
             d.assert_within("screens");
-            // A moved draw is the same frame: no channel more than 1/255 off.
-            assert!(
-                worst <= Some(1),
-                "{look:?}, backwards {backwards}: {worst:?}"
-            );
+            same_frame(&r, &d.cpu, &d.gpu, 480, &format!("{look:?}, {backwards}"));
             assert_eq!(d.gpu_draws, 9, "{look:?}: with the wall");
             r.set_hw_tnl(true);
             frame(&mut r, look, &scene);
@@ -462,9 +457,7 @@ fn a_full_upload_budget_leaves_the_draw_to_the_cpu() {
     frame(&mut r, Look::default(), &scene);
     assert_eq!(r.frame_times().mesh_uploads, 1);
     assert_eq!(stayed(&r), 0);
-    let second = r.read_offscreen();
-    let worst = first.iter().zip(&second).map(|(a, b)| a.abs_diff(*b)).max();
-    assert!(worst <= Some(1), "{worst:?}");
+    same_frame(&r, &first, &r.read_offscreen(), 480, "with room");
 }
 
 /// A skinned or swelling copy may show outside its sphere, so it is taken to
@@ -534,23 +527,26 @@ fn a_copy_that_leaves_its_sphere_is_anywhere_on_the_picture() {
     }
 }
 
-/// The worst channel between the two paths' frames of `scene`, after
+/// A moved draw is the same frame: no channel more than 1/255 off, but for a
+/// few pixels that go to the other side of an edge ([`Apart`]).
+fn same_frame(r: &PcRenderer, cpu: &[u8], gpu: &[u8], width: usize, what: &str) {
+    let apart = Apart::of(cpu, gpu, width);
+    eprintln!("{what}: {apart}");
+    assert!(apart.same_but_edges(&r.adapter_info()), "{what}: {apart}");
+}
+
+/// Hold the two paths' frames of `scene` to [`same_frame`], after
 /// checking that nothing of it stayed on the CPU path.
-fn moved_worst(r: &mut PcRenderer, name: &str, look: Look, scene: &dyn Fn(&mut PcRenderer)) -> u8 {
+fn moved_same(r: &mut PcRenderer, name: &str, look: Look, scene: &dyn Fn(&mut PcRenderer)) {
     let d = tnl_oracle::compare(r, |r| {
         frame(r, look, scene);
         r.read_offscreen()
     })
     .unwrap();
-    let worst = (d.gpu.iter().zip(&d.cpu))
-        .map(|(a, b)| a.abs_diff(*b))
-        .max()
-        .unwrap();
-    eprintln!("{name}, {look:?}: {d}, worst {worst}");
+    same_frame(r, &d.cpu, &d.gpu, 480, &format!("{name}, {look:?}"));
     r.set_hw_tnl(true);
     frame(r, look, scene);
     assert_eq!(stayed(r), 0, "{name}, {look:?}");
-    worst
 }
 
 /// The same frame where a moved draw multiplies, is a baked mesh of many
@@ -619,9 +615,8 @@ fn other_moved_draws_are_the_same_frame() {
         for look in looks {
             frame(&mut r, look, &|_| {});
             let wall = r.read_offscreen();
-            let worst = moved_worst(&mut r, name, look, scene);
+            moved_same(&mut r, name, look, scene);
             assert!(wall != r.read_offscreen(), "{name}: in view");
-            assert!(worst <= 1, "{name}, {look:?}: {worst}");
         }
     }
 }
@@ -657,9 +652,7 @@ fn a_moved_draw_in_a_target_is_the_same_picture() {
         });
         scene(r);
         r.end_frame();
-        let mut both = r.read_target(&target).unwrap();
-        both.extend(r.read_offscreen());
-        both
+        (r.read_target(&target).unwrap(), r.read_offscreen())
     };
     r.set_hw_tnl(true);
     let gpu = shot(&mut r);
@@ -667,9 +660,8 @@ fn a_moved_draw_in_a_target_is_the_same_picture() {
     assert_eq!(r.stats().tnl.pc_gpu_draws, 4);
     r.set_hw_tnl(false);
     let cpu = shot(&mut r);
-    let worst = gpu.iter().zip(&cpu).map(|(a, b)| a.abs_diff(*b)).max();
-    eprintln!("target and screen: worst {worst:?}");
-    assert!(worst <= Some(1), "{worst:?}");
+    same_frame(&r, &cpu.0, &gpu.0, 320, "the target");
+    same_frame(&r, &cpu.1, &gpu.1, 480, "the screen");
 }
 
 /// A sheet much bigger than the CPU path's split: it divides a triangle that
@@ -707,8 +699,7 @@ fn a_big_sheet_in_fog() {
                     draw(r, &screen(n), m, &lines());
                 };
                 let name = format!("{what}, {n} quads a side, fog {near} to {far}");
-                let worst = moved_worst(&mut r, &name, fog, &scene);
-                assert!(worst <= 1, "{name}: {worst}");
+                moved_same(&mut r, &name, fog, &scene);
             }
         }
     }

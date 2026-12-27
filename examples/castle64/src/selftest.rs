@@ -96,6 +96,10 @@ pub fn engine_checks(
         if runtime_textures(renderer)? {
             platform.log("TRINO_STEP:runtime textures probed\n");
         }
+        platform.log("TRINO_STEP:kept meshes\n");
+        if kept_meshes(renderer)? {
+            platform.log("TRINO_STEP:kept meshes probed a mesh at rest and a new version\n");
+        }
         platform.log("TRINO_STEP:linear sky\n");
         if crate::linear_sky::linear_sky(renderer)? {
             platform.log("TRINO_STEP:linear sky probed a table, a horizon, a cone and a pane\n");
@@ -1419,6 +1423,81 @@ pub fn check_draw_order(
     // veil; without the order the ink, nearer, covers it.
     if got.r.abs_diff(108) > 3 || got.g.abs_diff(28) > 3 || got.b.abs_diff(19) > 3 {
         return Err("draw order: the far veil isn't over the near ink");
+    }
+    Ok(true)
+}
+
+/// The `kept meshes` step (ADR 0095): a mesh sent once is drawn from what the
+/// renderer holds, until its version changes.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn kept_meshes(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    if caps.max_dynamic_vertices == 0 {
+        return Ok(false);
+    }
+    let size = (caps.screen_width.into(), caps.screen_height.into());
+    let mut read = true;
+    for moment in 0..KEPT_MESH_COLORS.len() {
+        kept_meshes_frame(renderer, moment);
+        read &= check_kept_meshes(&caps, size, moment, |x, y| renderer.read_pixel(x, y))?;
+    }
+    Ok(read)
+}
+
+/// What each moment of the `kept meshes` step shows.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const KEPT_MESH_COLORS: [Color; 2] = [Color::rgb(230, 120, 30), Color::rgb(30, 90, 220)];
+
+/// One moment of the `kept meshes` step, for a caller that reads it back
+/// itself: a sheet under a new version, then two frames that name the same
+/// version over vertices of another color, which nobody may read.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn kept_meshes_frame(renderer: &mut dyn Renderer, moment: usize) {
+    use trino_core::{DynVertex, DynamicMesh, Mat34, Shading};
+    let n = Vec3::new(0.0, 0.0, -1.0);
+    let params = ModelParams {
+        shading: Shading::Unlit,
+        ..ModelParams::DEFAULT
+    };
+    for color in [KEPT_MESH_COLORS[moment], Color::WHITE, Color::WHITE] {
+        renderer.begin_frame(Color::BLACK);
+        renderer.set_camera(&trino_core::render3d::Camera3 {
+            eye: Vec3::new(0.0, 0.0, -4.0),
+            target: Vec3::ZERO,
+            fov_y: core::f32::consts::FRAC_PI_2,
+            ..trino_core::render3d::Camera3::DEFAULT
+        });
+        let v = [(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)]
+            .map(|(x, y)| DynVertex::new(Vec3::new(x, y, 0.0), n, color));
+        let mesh = DynamicMesh::new(&v, &[0, 1, 2, 0, 2, 3]).kept(0x7e57, moment as u64);
+        renderer.draw_mesh(&mesh, &Mat34::IDENTITY, &params);
+        renderer.end_frame();
+    }
+}
+
+/// The middle pixel of a [`kept_meshes_frame`] drawn at `size`, `read` giving
+/// it: `Ok(false)` where it can't, or the target draws no dynamic mesh.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_kept_meshes(
+    caps: &trino_core::Caps,
+    size: (u32, u32),
+    moment: usize,
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<bool, &'static str> {
+    if caps.max_dynamic_vertices == 0 {
+        return Ok(false);
+    }
+    let Some(got) = read(size.0 / 2, size.1 / 2) else {
+        return Ok(false);
+    };
+    let want = KEPT_MESH_COLORS[moment];
+    let far = |a: u8, b: u8| a.abs_diff(b) > 2;
+    if far(got.r, want.r) || far(got.g, want.g) || far(got.b, want.b) {
+        return Err(if moment == 0 {
+            "kept meshes: a mesh at rest isn't drawn from what was sent"
+        } else {
+            "kept meshes: a new version isn't drawn"
+        });
     }
     Ok(true)
 }

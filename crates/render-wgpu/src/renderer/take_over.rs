@@ -129,6 +129,7 @@ impl PcRenderer {
             mesh_rev: _,
             sprite_rev: _,
             sampling_rev: _,
+            shapes: _,
             lamp_own: _,
             // The frame's.
             tri2d_verts: _,
@@ -138,7 +139,11 @@ impl PcRenderer {
             translucent_shadows: _,
             layer_phases: _,
             dyn_used: _,
+            dyn_kept: _,
+            dyn_drawing: _,
             dyn_calls: _,
+            both: _,
+            dyn_shape: _,
             dyn_dropped: _,
             commands: _,
             frame_stats: _,
@@ -171,7 +176,7 @@ impl PcRenderer {
             map_casters: _,
             joint_poses: _,
             map_own: _,
-            map_tris: _,
+            sun_casters: _,
             map_cuts: _,
             cast_surfaces: _,
             lamp_marks: _,
@@ -213,6 +218,7 @@ impl PcRenderer {
             meshes,
             dyn_slots,
             dyn_limit,
+            kept,
             fonts,
             last_stats,
             last_pc_gpu_off,
@@ -276,7 +282,9 @@ impl PcRenderer {
 
         // A dynamic mesh's slot is the frame's, and a mesh without its
         // vertices is nothing to draw from.
-        let slots: Vec<u32> = dyn_slots.iter().map(|s| s.0).collect();
+        // (A kept one comes back with the game's next draw of it.)
+        let slots = dyn_slots.iter().map(|s| s.0).chain(kept.keys());
+        let slots: std::collections::HashSet<u32> = slots.collect();
         for (id, mesh) in take(meshes) {
             if slots.contains(&id) {
                 continue;
@@ -331,10 +339,12 @@ impl PcRenderer {
 
         // The quality as it was, dynamic resolution where it had got to.
         self.quality.refresh_hz = quality.refresh_hz;
-        self.set_msaa(*msaa > 1);
         if let Some(q) = quality.applied {
             self.apply_quality(&q);
         }
+        // (After the preset, which has one of its own: a host may have chosen
+        // another since.)
+        self.set_msaa(*msaa > 1);
         self.dynres = dynres.take();
         self.quality = *quality;
         self.rebuild_scene_targets(false);
@@ -357,6 +367,8 @@ impl PcRenderer {
             stale: _,
             // The old device's.
             errors: _,
+            // (The new GPU memory may have the room.)
+            refused: _,
             mesh_budget,
             mesh_burst,
             peak,

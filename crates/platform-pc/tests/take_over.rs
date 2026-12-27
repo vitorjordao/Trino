@@ -243,8 +243,9 @@ fn the_hosts_and_the_players_settings_come_along() {
     old.set_shadow_view(ShadowView::Off);
     old.set_mipmaps(false);
     old.set_hw_tnl(false);
-    old.set_tnl_threads(3);
-    old.set_precompile_threads(2);
+    // (The defaults follow the machine's cores.)
+    old.set_tnl_threads(if new.tnl_threads() == 2 { 3 } else { 2 });
+    old.set_precompile_threads(if new.precompile_threads() == 2 { 3 } else { 2 });
     old.set_safe_area(Some(insets));
     old.set_stereo_slider(0.25);
     old.set_vi_dedither(false);
@@ -292,6 +293,30 @@ fn the_hosts_and_the_players_settings_come_along() {
     }
     new.take_over(old);
     assert_eq!(of(&new), want);
+}
+
+/// Antialiasing a host chose apart from the preset stays as it chose, on or
+/// off, and the preset still says its own.
+#[test]
+fn msaa_chosen_after_the_preset_comes_along() {
+    let _g = gpu();
+    for (preset, chosen) in [(4, false), (1, true)] {
+        let (Some(mut old), Some(mut new)) =
+            (headless(SimProfile::Native), headless(SimProfile::Native))
+        else {
+            return;
+        };
+        old.apply_quality(&QualitySettings {
+            msaa: preset,
+            ..QualitySettings::HIGH
+        });
+        let of_the_preset = old.msaa();
+        old.set_msaa(chosen);
+        let want = (old.msaa(), old.quality());
+        assert_ne!(want.0, of_the_preset, "chosen as the preset has it");
+        new.take_over(old);
+        assert_eq!((new.msaa(), new.quality()), want);
+    }
 }
 
 /// A console's profile has settings of its own.

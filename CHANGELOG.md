@@ -48,8 +48,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
   doesn't change.
 
+- **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
+  `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
+
 ### Changed
 
+- **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
+  [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
+  that nothing else translucent stands among. The order is the one it was; a channel may differ by the
+  GPU path's rounding. What stays on the CPU path is still counted as `TextureAlpha`.
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
@@ -128,9 +135,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   §4, GitHub #307) instead of finishing it in that frame, and one for the other precision takes the
   queued passes of the first off. `PrecompileMode::Blocking` still returns with everything built.
   `precompile_status` covers every request, and its `total` may grow when a waiting one is planned.
+- **A caster that stays still costs the sun's shadow map no vertex work and no upload** (PC and Web,
+  [ADR 0025](docs/adr/0025-shadows-per-tier.md) §14, GitHub #308), with or without a `normal_bias`. The picture
+  doesn't change. The video memory for it is in `VideoMemory::buffers` and bounded by a new field,
+  `MemoryPolicy::shadow_casters` (64 MB; 16 MB on the Web): a policy that names every field ends in
+  `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
 ### New
 
+- **A dynamic mesh that did not change is sent once** (PC and Web,
+  [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
+  `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:
+  under the same version the mesh is not compared nor sent again, and the data must stay valid and the
+  same, for it may have to be read again. Don't start versions over with a level (strict mode warns). An
+  empty mesh under the id lets go of it; `MemoryPolicy::kept_meshes` is the most that is held.
+  The consoles and their profiles ignore it.
 - **`package web` and `package pc` say what each kind of asset weighs in the zip** (GitHub #309):
   textures by format, music, sounds, models, each kind of blob and the program; `kinds` in `--json`.
 - **A page on a GPU without room draws smaller, or says so** (GitHub #287): `trino-loading` `failed` has

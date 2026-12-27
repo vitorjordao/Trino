@@ -24,7 +24,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import zlib from "node:zlib";
-import { memoryCheck, releaseCheck, textureLossCheck } from "./memory.mjs";
+import { memoryCheck, packsCheck, releaseCheck, textureLossCheck } from "./memory.mjs";
 
 const args = process.argv.slice(2);
 const opt = (name, dflt) => {
@@ -933,7 +933,7 @@ for (const run of plan) {
           await memoryCheck(browser, at, { webgl2: run.backend === "webgl2", ceiling }),
           await releaseCheck(browser, at),
         ];
-        if (run.backend === "webgl2") checks.push(await textureLossCheck(browser, at));
+        if (run.backend === "webgl2") checks.push(await textureLossCheck(browser, at), await packsCheck(browser, at));
         r.memory = Object.assign({}, ...checks.map((c) => c.out));
         console.log(`[web-test] ${run.name}: castle64 asks for ${r.memory.peak} bytes of video memory at most (ceiling ${ceiling})`);
         extra.push(...checks.flatMap((c) => c.bad).map((b) => `memory: ${b}`));

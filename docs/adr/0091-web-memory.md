@@ -23,14 +23,16 @@ The host asks once after it made targets, and once after each group's assets wen
 frame that allocated nothing. After a refusal it lets go of every target, waits some animation frames
 (a browser frees a GL object between two of its tasks, not inside one), and makes smaller ones, down a
 fixed ladder (`platform-web/src/memory.rs::Ladder`): the 3D's own targets first, then the canvas; the
-shadow maps shrink with either. The refused meshes and frame buffers are made again.
+shadow maps shrink with either. The refused meshes and frame buffers are made again; the triangles
+of the sun's still casters (ADR 0025 §14) are not, until another renderer takes over.
 
 With no step left, the page gets `trino-loading` `failed` with `cause: "memory"`, a word it translates.
 
 The gate is before anything draws: a frame between two sets of targets would draw into ones that are
 gone. `sync_size` does not keep a size whose targets were refused. The frame that was refused runs on to
 its end, so between a refusal and the smaller targets nothing makes any (`Guard::may_retarget`), and what
-that frame uploads again counts as refused with the rest.
+that frame uploads again counts as refused with the rest. A pack's load that hears of a refusal puts back
+the packs that came as bytes before it too: the browser doesn't say whose texture it was.
 
 ### 2. A lost context is called one, and comes back
 
@@ -38,7 +40,7 @@ that frame uploads again counts as refused with the rest.
 fills it and goes on with the game's state. What has to be uploaded again is read again: the pack and
 the bundles through `fetch` with `cache: "force-cache"`, so from the browser's HTTP cache when it kept
 them and from the server when it did not. No copy stays in the page for that day, except of a pack
-the page handed over as bytes (`load_pack_bytes`), which has no address to ask again. Ten seconds without
+the page handed over as bytes (`load_pack_bytes`), which has no address to ask again. An address whose pack did not load is not kept. Ten seconds without
 the event, or three losses in a row, and the page is told `cause: "context-lost"`. The ten seconds are
 the page's own frames: a hidden tab, whose frames stop, does not use them up.
 

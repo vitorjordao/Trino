@@ -154,6 +154,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0090](adr/0090-cost-of-a-linear-frame.md) | What a frame in linear light costs on the PC and the Web: a post stack in 32 bits by choice, the occlusion darkening in place, opaque draws near to far, a dynamic vertex uploaded once, warm-ups that queue |
 | [0091](adr/0091-web-memory.md) | The memory a page holds: a refused allocation is seen and answered with a smaller picture or a message, a lost context comes back, a mesh goes to the GPU with its first draw, no copy nor target without a user |
 | [0093](adr/0093-package-sizes.md) | A package holds one form of each texture: KTX2 on the Web, BC blocks on the PC; what a browser or an adapter without them gets; what each kind of asset weighs in the zip |
+| [0095](adr/0095-kept-dynamic-meshes.md) | A dynamic mesh the game names with an id and a version stays on the GPU: it is not compared nor sent again until the version changes; the PC and the Web |
 
 ## Plans and history
 

@@ -11,8 +11,6 @@
 //! and is rebuilt after a resize ([`MapPass::invalidate`]) or a new map
 //! size.
 
-use std::collections::HashMap;
-
 use trino_core::math3d::Mat34;
 use trino_core::{Color, ShadowSetting};
 
@@ -286,14 +284,12 @@ pub(super) struct CutShadowVert {
     pub cutoff: f32,
 }
 
-/// A frame's casters, three world vertices per triangle.
-#[derive(Clone, Copy)]
-pub(super) struct Casters<'a> {
-    /// The solid ones.
-    pub verts: &'a [[f32; 3]],
-    /// The ones their textures cut, and each texture's run of them.
-    pub cut: &'a [CutShadowVert],
-    pub runs: &'a [(&'a wgpu::BindGroup, std::ops::Range<u32>)],
+/// What the light pass draws, three world vertices per triangle.
+pub(super) struct Draws<'a> {
+    /// Runs of the solid ones (`[f32; 3]`).
+    pub solid: Vec<(&'a wgpu::Buffer, std::ops::Range<u32>)>,
+    /// Runs of the ones their textures cut ([`CutShadowVert`]).
+    pub cut: Vec<(&'a wgpu::BindGroup, &'a wgpu::Buffer, std::ops::Range<u32>)>,
 }
 
 /// A part of a caster its texture cuts (`Renderer::set_alpha_cutoff`).
@@ -305,6 +301,21 @@ pub(super) struct CasterCut {
     pub shift: [f32; 2],
     /// [`cut_at`].
     pub cutoff: f32,
+}
+
+impl CasterCut {
+    /// What its triangles come from (the texture as it is sampled, not its
+    /// pixels).
+    pub fn state(&self) -> [u32; 5] {
+        let t = &self.texture;
+        [
+            self.submesh as u32 | (t.wrap as u32) << 8 | (t.filter as u32) << 16,
+            t.id,
+            self.shift[0].to_bits(),
+            self.shift[1].to_bits(),
+            self.cutoff.to_bits(),
+        ]
+    }
 }
 
 /// World triangles of casters, the sun's map's and the lamps'.
@@ -343,14 +354,13 @@ impl CasterTris {
         }
     }
 
-    /// The runs with the groups of their textures.
-    pub fn grouped<'a>(
-        &self,
-        groups: &'a HashMap<TexKey, wgpu::BindGroup>,
-    ) -> Vec<(&'a wgpu::BindGroup, std::ops::Range<u32>)> {
-        (self.runs.iter())
-            .filter_map(|(t, r)| Some((groups.get(t)?, r.clone())))
-            .collect()
+    /// Append `other`'s.
+    pub fn append(&mut self, other: &CasterTris) {
+        let base = self.cut.len() as u32;
+        self.solid.extend_from_slice(&other.solid);
+        self.cut.extend_from_slice(&other.cut);
+        let runs = other.runs.iter();
+        (self.runs).extend(runs.map(|(t, r)| (*t, r.start + base..r.end + base)));
     }
 }
 
@@ -394,10 +404,6 @@ pub(super) struct LightPass {
     cutout_pipeline: wgpu::RenderPipeline,
     /// The map and its size.
     map: Option<(u32, wgpu::TextureView)>,
-    verts: wgpu::Buffer,
-    vert_capacity: u64,
-    cut_verts: wgpu::Buffer,
-    cut_vert_capacity: u64,
 }
 
 impl LightPass {
@@ -541,20 +547,6 @@ impl LightPass {
             pipeline: light,
             cutout_pipeline,
             map: None,
-            verts: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-casters"),
-                size: 4096,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            vert_capacity: 4096,
-            cut_verts: device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-cut-casters"),
-                size: 1024,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }),
-            cut_vert_capacity: 1024,
         }
     }
 
@@ -571,42 +563,15 @@ impl LightPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        casters: Casters<'_>,
+        casters: &Draws<'_>,
         matrix: &Mat34,
         size: u32,
     ) -> (u32, bool) {
-        let Casters { verts, cut, runs } = casters;
         let fresh = self.map.as_ref().is_none_or(|(s, _)| *s != size);
         if fresh {
             self.map = Some((size, map_texture(device, size)));
         }
         let (_, map) = self.map.as_ref().expect("made above");
-        let bytes: &[u8] = bytemuck::cast_slice(verts);
-        if bytes.len() as u64 > self.vert_capacity {
-            self.vert_capacity = (bytes.len() as u64).next_power_of_two();
-            self.verts = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-casters"),
-                size: self.vert_capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-        if !bytes.is_empty() {
-            queue.write_buffer(&self.verts, 0, bytes);
-        }
-        let cut_bytes: &[u8] = bytemuck::cast_slice(cut);
-        if cut_bytes.len() as u64 > self.cut_vert_capacity {
-            self.cut_vert_capacity = (cut_bytes.len() as u64).next_power_of_two();
-            self.cut_verts = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("trino-shadow-cut-casters"),
-                size: self.cut_vert_capacity,
-                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            });
-        }
-        if !cut_bytes.is_empty() {
-            queue.write_buffer(&self.cut_verts, 0, cut_bytes);
-        }
         let mut rows = [0u8; 48];
         for (i, v) in matrix.m.iter().flatten().enumerate() {
             rows[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
@@ -628,23 +593,24 @@ impl LightPass {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if !verts.is_empty() {
+            pass.set_bind_group(0, &self.group, &[]);
+            if !casters.solid.is_empty() {
                 pass.set_pipeline(&self.pipeline);
-                pass.set_bind_group(0, &self.group, &[]);
-                pass.set_vertex_buffer(0, self.verts.slice(..bytes.len() as u64));
-                pass.draw(0..verts.len() as u32, 0..1);
             }
-            if !cut.is_empty() {
+            for (verts, run) in &casters.solid {
+                pass.set_vertex_buffer(0, verts.slice(..));
+                pass.draw(run.clone(), 0..1);
+            }
+            if !casters.cut.is_empty() {
                 pass.set_pipeline(&self.cutout_pipeline);
-                pass.set_bind_group(0, &self.group, &[]);
-                pass.set_vertex_buffer(0, self.cut_verts.slice(..cut_bytes.len() as u64));
-                for (texture, range) in runs {
-                    pass.set_bind_group(1, *texture, &[]);
-                    pass.draw(range.clone(), 0..1);
-                }
+            }
+            for (texture, verts, run) in &casters.cut {
+                pass.set_bind_group(1, *texture, &[]);
+                pass.set_vertex_buffer(0, verts.slice(..));
+                pass.draw(run.clone(), 0..1);
             }
         }
-        ((bytes.len() + cut_bytes.len() + rows.len()) as u32, fresh)
+        (rows.len() as u32, fresh)
     }
 }
 
@@ -860,7 +826,7 @@ impl MapPass {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
-        casters: Casters<'_>,
+        casters: &Draws<'_>,
         depth: &wgpu::TextureView,
         color: &wgpu::TextureView,
         under: Option<&wgpu::TextureView>,

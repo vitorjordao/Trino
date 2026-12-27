@@ -2,6 +2,7 @@
 // (issue #287), and a GPU with little memory: `countGpu` is an init script.
 //
 //   await context.addInitScript(countGpu, { limit: 64 << 20 });
+//   // or `{ once: "texture 256x256 0x8058" }`: the first of that name alone
 //   await page.evaluate(() => globalThis.__gpu)  // { bytes, peak, denied, .. }
 //
 // With `limit`, an allocation that would pass it is refused as a driver does:
@@ -12,6 +13,7 @@
 export function countGpu(options) {
   // (JSON has no Infinity: a script's argument arrives as null.)
   const limit = (options || {}).limit ?? Infinity;
+  let once = (options || {}).once;
   const gpu = (globalThis.__gpu = {
     limit,
     bytes: 0,
@@ -53,7 +55,9 @@ export function countGpu(options) {
   // May `o` hold `bytes`? Counted when it may.
   const hold = (o, kind, bytes, what) => {
     free(o);
-    if (gpu.bytes + bytes > gpu.limit) {
+    const chosen = once === what;
+    if (chosen) once = undefined;
+    if (chosen || gpu.bytes + bytes > gpu.limit) {
       gpu.denied++;
       gpu.last_denied = what;
       empty.set(id(o), what);
@@ -541,6 +545,65 @@ export async function textureLossCheck(browser, url, init) {
   return { bad, out };
 }
 
+/// Packs a page loads in other ways than one by its address (WebGL2).
+export async function packsCheck(browser, url) {
+  const bad = [];
+  const out = {};
+  const lines = [];
+  const open = async (query, options) => {
+    const context = await browser.newContext({ viewport: { width: 640, height: 480 }, deviceScaleFactor: 1 });
+    await context.addInitScript(countGpu, options);
+    const page = await context.newPage();
+    page.on("console", (m) => lines.push(m.text()));
+    await page.goto(`${url}&${query}`);
+    await page.waitForFunction(() => ["ready", "failed"].includes(((globalThis.__trino || {}).loading || {}).phase), null, { timeout: 120000, polling: 50 });
+    await frames(page, 10);
+    return page;
+  };
+  const pictures = (page) => page.evaluate(() => globalThis.__gpu.pictures());
+
+  // A texture of a pack that came as bytes is refused, and the next pack's load
+  // is the first to hear of it: what was refused goes up again, whose it was.
+  let page = await open("pack=bytes", {});
+  const area = (p) => Number(/ (\d+)x/.exec(p)[1]) * Number(/x(\d+)/.exec(p.slice(8))[1]);
+  const alone = (await pictures(page)).filter((p) => p.startsWith("texture "));
+  const big = alone.reduce((a, b) => (area(b) > area(a) ? b : a));
+  await page.context().close();
+  page = await open("pack=two", { once: big.split(":")[0] });
+  let [g, t, now] = [await gpu(page), await told(page), await pictures(page)];
+  const gone = alone.filter((p) => !now.includes(p));
+  out.two_packs = { refused: big.split(":")[0], denied: g.denied, phase: t.phase, textures: [alone.length, now.length], gone: gone.length, empty: g.empty };
+  if (g.denied !== 1) bad.push(`two packs: ${g.denied} allocations refused, not 1: the check proves nothing`);
+  if (now.length <= alone.length) bad.push("two packs: the second brought no texture: the check proves nothing");
+  if (t.phase !== "ready") bad.push(`two packs: ${t.phase}: ${t.error}`);
+  if (g.empty.length) bad.push(`two packs: still empty: ${g.empty}`);
+  if (gone.length) bad.push(`two packs: ${gone.length} textures of the first are not there: ${gone.slice(0, 3)}`);
+  await page.context().close();
+
+  // An address without a pack, and then the right one: a lost context reads
+  // again only what had loaded.
+  page = await open("pack=again", {});
+  const before = await colors(page);
+  await page.evaluate(() => {
+    const canvas = document.querySelector("canvas");
+    const ext = canvas.getContext("webgl2").getExtension("WEBGL_lose_context");
+    canvas.addEventListener("webglcontextlost", () => setTimeout(() => ext.restoreContext(), 0), { once: true });
+    ext.loseContext();
+  });
+  await page
+    .waitForFunction(() => globalThis.__trino.info.context === "restored" || globalThis.__trino.loading.phase === "failed", null, { timeout: 60000, polling: 50 })
+    .catch(() => bad.push("a second address: the game did not come back"));
+  await frames(page, 10);
+  t = await told(page);
+  const after = await colors(page);
+  out.second_address = { phase: t.phase, colors: [before, after] };
+  if (t.phase !== "ready") bad.push(`a second address, after a lost context: ${t.phase}: ${t.error}`);
+  else if (after < before / 3) bad.push(`a second address, after a lost context: ${after} colors, ${before} before`);
+  if (lines.some((l) => /panicked/.test(l))) bad.push(lines.find((l) => /panicked/.test(l)));
+  await page.context().close();
+  return { bad, out };
+}
+
 /// The page lets go of its copy of the meshes the GPU holds (`?release_meshes`)
 /// and the game goes on.
 export async function releaseCheck(browser, url) {
@@ -598,7 +661,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop()
   const address = `${url}${url.includes("?") ? "&" : "?"}backend=${backend}`;
   const r = await memoryCheck(browser, address, { webgl2: backend === "webgl2" });
   const more = [await releaseCheck(browser, address)];
-  if (backend === "webgl2") more.push(await textureLossCheck(browser, address));
+  if (backend === "webgl2") more.push(await textureLossCheck(browser, address), await packsCheck(browser, address));
   for (const m of more) {
     r.bad.push(...m.bad);
     Object.assign(r.out, m.out);

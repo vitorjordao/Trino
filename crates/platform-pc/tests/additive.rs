@@ -481,7 +481,8 @@ fn the_gpu_path_draws_additive_models_like_the_cpu_path() {
 }
 
 /// A texture whose alpha blends keeps its own reason (`TextureAlpha`),
-/// whatever the draw's blend.
+/// whatever the draw's blend, where its place among others shows; a glow
+/// alone has none (ADR 0016 §15).
 #[test]
 fn an_additive_draw_keeps_its_other_reasons() {
     let _g = gpu();
@@ -490,15 +491,18 @@ fn an_additive_draw_keeps_its_other_reasons() {
     };
     upload_more(&mut r);
     r.upload_sprite(CHECKER, 1, 1, &[255, 255, 255, 128]);
-    begin(&mut r);
-    r.draw_model_matrix(
-        TILE,
-        &at(0.0, 0.0, 0.0),
-        Material::VertexLit,
-        &params(Blend::Add),
-    );
-    r.end_frame();
-    assert_eq!(r.pc_gpu_rejects()[PcGpuReject::TextureAlpha.index()], 1);
+    let mut stay = |blends: &[Blend]| {
+        begin(&mut r);
+        for blend in blends {
+            let at = at(0.0, 0.0, 0.0);
+            r.draw_model_matrix(TILE, &at, Material::VertexLit, &params(*blend));
+        }
+        r.end_frame();
+        r.pc_gpu_rejects()[PcGpuReject::TextureAlpha.index()]
+    };
+    assert_eq!(stay(&[Blend::Add]), 0);
+    assert_eq!(stay(&[Blend::Add, Blend::Add]), 0);
+    assert_eq!(stay(&[Blend::Add, Blend::Alpha]), 2);
 }
 
 /// Where a spark stands among translucent draws is its depth's business:

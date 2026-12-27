@@ -41,6 +41,15 @@ pub struct MemoryPolicy {
     /// them back ([`PcRenderer::take_wanted_meshes`]), and they stay from then
     /// on. `None`: always kept.
     pub release_meshes: Option<u32>,
+    /// The most bytes the triangles of still casters may take on the GPU for
+    /// the sun's shadow map, once for all of them (ADR 0025 §14). A caster
+    /// past it is sent again every frame, as one that moves is; so is every one
+    /// once the GPU refused something ([`PcRenderer::forget_gpu_meshes`]).
+    pub shadow_casters: u64,
+    /// The most bytes, on the GPU and beside it, of the meshes a game has kept
+    /// ([`DynamicMesh::kept`](trino_core::DynamicMesh::kept)). What doesn't fit
+    /// is sent with each draw, as a mesh that isn't kept: no picture tells.
+    pub kept_meshes: u64,
 }
 
 /// When the GPU T&L gets a mesh's vertices.
@@ -61,6 +70,8 @@ impl MemoryPolicy {
         idle_frames: None,
         idle_targets: None,
         release_meshes: None,
+        shadow_casters: 64 << 20,
+        kept_meshes: 256 << 20,
     };
     pub const SAVE: MemoryPolicy = MemoryPolicy {
         release_first: true,
@@ -68,6 +79,8 @@ impl MemoryPolicy {
         idle_frames: Some(600),
         idle_targets: None,
         release_meshes: None,
+        shadow_casters: 16 << 20,
+        kept_meshes: 128 << 20,
     };
 }
 
@@ -82,7 +95,8 @@ pub struct VideoMemory {
     pub textures: u64,
     /// Meshes resident for the GPU T&L.
     pub meshes: u64,
-    /// The frame's vertex and instance buffers.
+    /// The frame's vertex and instance buffers, and the triangles of the
+    /// sun's casters.
     pub buffers: u64,
 }
 
@@ -101,6 +115,9 @@ pub(super) struct Memory {
     /// The targets are gone or refused: make them again at any size.
     pub stale: bool,
     pub errors: Arc<Errors>,
+    /// This GPU refused something: no still caster is kept to be sent less
+    /// often, or it would come back and be refused again.
+    pub refused: bool,
     /// Bytes of mesh a frame's draws may send up before the others wait.
     pub mesh_budget: Option<u32>,
     /// The frame that sent the most: bytes, meshes, microseconds.
@@ -185,6 +202,7 @@ impl Memory {
             maps: 1.0,
             stale: false,
             errors: Arc::default(),
+            refused: false,
             mesh_budget: None,
             mesh_burst: (0, 0, 0),
             peak: VideoMemory::default(),
@@ -195,12 +213,28 @@ impl Memory {
 }
 
 impl Memory {
+    /// The most bytes of still casters to keep.
+    pub fn shadow_casters(&self) -> u64 {
+        if self.refused {
+            0
+        } else {
+            self.policy.shadow_casters
+        }
+    }
+
+    /// Whether `bytes` of mesh still fit in the frame's budget, for a draw
+    /// that need not wait when they don't ([`Memory::admits`] for one that
+    /// does).
+    pub fn has_room(&self, bytes: u32, times: &PcFrameTimes) -> bool {
+        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
+        !self.mesh_budget.is_some_and(full)
+    }
+
     /// Whether a mesh of `bytes` may go up for a draw of this frame; else the
     /// draw waits, and is counted. The first of a frame always may, whatever
     /// its size.
     pub fn admits(&self, bytes: u32, times: &mut PcFrameTimes) -> bool {
-        let full = |b| times.mesh_uploads > 0 && times.mesh_upload_bytes.saturating_add(bytes) > b;
-        if self.mesh_budget.is_some_and(full) {
+        if !self.has_room(bytes, times) {
             times.meshes_waiting += 1;
             return false;
         }
@@ -305,7 +339,8 @@ impl PcRenderer {
             meshes: self.resident_mesh_bytes(),
             buffers: self.instance_capacity
                 + self.tri_capacity
-                + self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+                + self.tri2d_buf.as_ref().map_or(0, |b| b.size())
+                + self.sun_casters.bytes(),
         }
     }
 
@@ -319,6 +354,7 @@ impl PcRenderer {
             self.instance_capacity,
             self.tri_capacity,
             self.tri2d_buf.as_ref().map_or(0, |b| b.size()),
+            self.sun_casters.bytes(),
         ];
         let mix = |h: u64, v: u64| (h ^ v).wrapping_mul(0x100_0000_01b3).rotate_left(23);
         buffers.into_iter().fold(textures, mix)
@@ -434,6 +470,7 @@ impl PcRenderer {
     fn forget_frame_buffers(&mut self) {
         (self.instance_capacity, self.tri_capacity) = (0, 0);
         self.tri2d_buf = None;
+        self.sun_casters.clear();
     }
 
     fn poll_gpu(&self) {
@@ -662,8 +699,12 @@ impl PcRenderer {
     }
 
     /// Any mesh or frame buffer may be the refused one: each goes up again
-    /// when it is next drawn.
+    /// when it is next drawn. Kept meshes come back up to half of what they
+    /// took the first time; the triangles of the sun's still casters don't
+    /// while this renderer lives: they are sent each frame.
     pub fn forget_gpu_meshes(&mut self) {
+        self.memory.refused = true;
+        self.cut_kept_room();
         self.forget_frame_buffers();
         self.memory.kept.up.clear();
         if let Some(g) = &mut self.gpu {

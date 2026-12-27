@@ -591,6 +591,19 @@ since #122.
   the PC's console profiles (counted in `FrameStats::dynamic_rejected`). Tests:
   `crates/core/tests/dynamic_mesh.rs`, `crates/platform-pc/tests/dynamic_mesh.rs`
   (byte for byte the baked model's frame on both paths), the `dynamic mesh` step.
+- **Kept dynamic meshes (2026-12-26, ADR 0095):** `mesh.kept(id, version)` on a `draw_mesh` call that
+  comes every frame with the data: under the version it was last drawn with, the mesh is not compared
+  nor sent again (PC native and Web; ignored elsewhere). The data stays valid and the same under a
+  version: a first mirrored, flat or shadowed draw, or a GPU that lost it, reads it again (checked then).
+  Versions don't start over with a level; strict mode warns of other data under an old one. Released by
+  an empty mesh under the id (free from that call on) or 600 frames without a draw. Held up to
+  `MemoryPolicy::kept_meshes` bytes; past them, sent like any other. `renderer/kept.rs`,
+  `GpuTnl::keep_dynamic` (up to three streams, each marked with its `rev`). Tests: `crates/platform-pc/tests/kept_mesh.rs`, the `kept meshes` step.
+- **Textures that blend on the GPU path (2026-12-26, ADR 0016 §15):** a draw rejected for `TextureAlpha`
+  alone is recorded on both paths when its triangles never cover one another (`see_through::Shape`), and
+  the batch's flush keeps the GPU's copy where nothing else that blends has a place among its triangles'
+  (`Reach::meets`, `PcRenderer::settle_both`); else the CPU job, the same frame as before. Tests:
+  `crates/platform-pc/tests/see_through.rs`.
 - **Poses from code (2026-12-25, ADR 0078, issue #179 item 2):** `params.anim =
   r.push_joint_pose(model, &joints, bounds)` draws a skinned model in the pose the game gives,
   one model-space matrix per joint (what `pose_joints` returns; the engine applies the inverse
@@ -1319,6 +1332,11 @@ since #122.
     caster its shadow is narrower than itself (`shadow::caster_pull`), and the receiver's own offset
     is off: `lit::ShadowLookup::rise` lets a slope gain the depth the filter reaches instead (the
     core, `linear.wgsl` and `shadow_map.wgsl`: change all three). Also in scenes and the Inspector. Tests: `crates/platform-pc/tests/caster_bias.rs`.
+  - **Still casters stay on the GPU (2026-12-26, #308, ADR 0025 §14):** `renderer/sun_casters.rs` keeps the
+    world triangles of a caster whose state (`shadow_map_frame`) was the same for 8 frames in a row; one that
+    moves, in steps longer than a frame too, goes in the frame's own buffer. Bounded by `MemoryPolicy::shadow_casters` (0 keeps none: the
+    tests' reference); `PcFrameTimes::{caster_bytes, caster_draws}`. Tests: `crates/platform-pc/tests/sun_casters.rs`;
+    the measurement is `sun_casters_bench` (ignored, release).
 - **Accessibility (2026-10-19, ADR 0027, GitHub #60, `docs/ACCESSIBILITY.md`):** the
   player's settings and what honors them on every target.
   - **Core (`trino_core::access`, `no_std`):** `AccessSettings` (`cvd`, `text_scale`
@@ -2619,6 +2637,14 @@ cargo test --workspace
 - **A mesh laid out by `MeshLayout::without_vertices` has none to read** (ADR 0042 §5). A new
   reader of a draw's vertices on the CPU (a shadow, a decal, a pick) must take them from the
   `DynamicMesh` inside `draw_mesh`, or have the blob written there first; it panics otherwise.
+- **What is kept on the GPU carries the mark of what it holds** (ADR 0095): whatever drops a stream (no
+  room, a lost context, `forget_mesh`) then needs no list of who to tell, the next draw finds no mark and
+  sends. It also reads the game's data again then, so that data is checked where it is written from, not
+  only where it came in. A test of "nothing is sent" hands over data that would break the picture if it were read, and
+  counts bytes, never time.
+- **What a batch's order decides is known at its flush, not at the draw** (ADR 0016 §15): a new kind of
+  work that blends (a job, a copy, triangles sent straight) must be among the `others` of `settle_both`,
+  or a see-through draw goes to the GPU past it and one covers the other in the wrong order.
 - **A place that builds a mesh to pose attaches both tables** (ADR 0078): `with_poses` +
   `with_pose_cache`, then `self.joint_poses.pose(mesh, model, anim)` (after `with_submesh`), or
   that path draws the bind pose of a model posed from code.
@@ -3677,6 +3703,9 @@ cargo test --workspace
   (7/255 in a penumbra, ADR 0067).
 - **A kept shadow map hides a caster's change** (ADR 0084): test it against a renderer that never kept
   one, and count the faces drawn; the same picture proves nothing when nothing moved.
+- **Whatever new input a sun caster's triangles get joins its state in `shadow_map_frame`** (ADR 0025 §14),
+  or a kept caster shows the old one; add it alone to `a_kept_caster_knows_what_it_was_made_from`. What is read as the
+  map is drawn (a texture's pixels) stays out, or a still caster is sent again for nothing.
 - **A full table of per-draw states must refuse, never hand out its last entry** (ADR 0067
   §7): the ninth sun of a frame lit its object with the eighth's light *and camera*, and no
   test had more than two. Test a table at its size, one past it, and past its last block; and
@@ -3738,3 +3767,6 @@ cargo test --workspace
   dropped the wait itself, and only the compiler's warning said so.
 - **A biased shadow caster leaves out the faces turned from the light** (ADR 0025 §13): whole, they cast
   the width the lit side lost.
+- **Two fully warmed renderers at once are too many for a virtual Mac's GPU** (CI's): with about 1,200
+  of the engine's pipelines alive it refuses the next ("Compilation failed"), one it took before
+  included. A test compares with pictures drawn, and a renderer dropped, before the second one.

@@ -21,6 +21,7 @@ mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
 mod joints;
+mod kept;
 mod lamp_map;
 mod layers;
 mod lights;
@@ -35,10 +36,12 @@ mod precompile;
 #[doc(hidden)]
 pub use precompile::Hold as PrecompileHold;
 mod runtime_textures;
+mod see_through;
 mod shadow;
 mod shadow_map;
 mod sky;
 mod stereo;
+mod sun_casters;
 mod take_over;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
@@ -117,7 +120,8 @@ struct SpriteEntry {
     alpha: bool,
     /// Its alpha is a mask ([`SpriteAlpha::Cutout`]): the GPU path draws
     /// it with the cutout pipelines. A blending texture that isn't keeps
-    /// its models on the CPU path (`PcGpuReject::TextureAlpha`).
+    /// its models on the CPU path where their triangles' order shows
+    /// (`PcGpuReject::TextureAlpha`, [`see_through`]).
     cutout: bool,
     /// The count of all pixel writes at its last one: what a kept lamp map
     /// knows its holes by.
@@ -333,6 +337,11 @@ pub struct PcFrameTimes {
     /// Shadow map passes run (0 or 1: the light pass and its composite,
     /// the frame's 3D, once).
     pub shadow_maps: u32,
+    /// Bytes of casters' triangles sent for the sun's map: those that moved,
+    /// and those that came to rest (a still caster sends none, ADR 0025 §14).
+    /// The draws of the map.
+    pub caster_bytes: u32,
+    pub caster_draws: u32,
     /// Faces of the marked lamps' shadow maps drawn
     /// (`Renderer::set_light_shadows`: 6 for a point light, 1 for a narrow
     /// spot); 0 while what they show stays as it was.
@@ -713,8 +722,20 @@ pub struct PcRenderer {
     /// in use, and how many this frame used.
     dyn_slots: Vec<(u32, Vec<u8>)>,
     dyn_used: usize,
-    /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`).
+    /// How many a frame draws (`Renderer::set_dynamic_mesh_limit`), and how
+    /// many of this one's took no slot: they are in `kept`.
     dyn_limit: usize,
+    dyn_kept: usize,
+    /// The meshes held from frame to frame (`DynamicMesh::kept`).
+    kept: kept::KeptMeshes,
+    /// `draw_mesh` is in a model's draw: the stream is its own to write.
+    dyn_drawing: bool,
+    /// The batch's draws recorded on both paths, for the flush to settle.
+    both: Vec<see_through::Both>,
+    /// What is known of the shape of the meshes drawn so, by their writing;
+    /// and of the dynamic one being drawn.
+    shapes: see_through::Shapes,
+    dyn_shape: Option<Option<std::sync::Arc<see_through::Shape>>>,
     /// The frame's `draw_mesh` calls, and those that drew nothing.
     dyn_calls: u32,
     dyn_dropped: Vec<DroppedMesh>,
@@ -834,8 +855,8 @@ pub struct PcRenderer {
     joint_poses: joints::JointPoses,
     /// The mapped dynamic meshes.
     map_own: OwnMeshes,
-    /// The mapped casters' triangles in the world.
-    map_tris: shadow_map::CasterTris,
+    /// The mapped casters' triangles in the world, on the GPU.
+    sun_casters: sun_casters::SunCasters,
     /// The parts of the casters, the sun's and the lamps', that their textures
     /// cut (`set_alpha_cutoff`).
     map_cuts: Vec<shadow_map::CasterCut>,
@@ -3334,6 +3355,12 @@ impl PcRenderer {
             dyn_slots: Vec::new(),
             dyn_used: 0,
             dyn_limit: trino_core::dynamic_mesh::DEFAULT_MESHES_PER_FRAME as usize,
+            dyn_kept: 0,
+            kept: Default::default(),
+            dyn_drawing: false,
+            both: Vec::new(),
+            shapes: Default::default(),
+            dyn_shape: None,
             dyn_calls: 0,
             dyn_dropped: Vec::new(),
             fonts: HashMap::new(),
@@ -3397,7 +3424,7 @@ impl PcRenderer {
             mesh_revs: HashMap::new(),
             mesh_rev: 0,
             map_own: Default::default(),
-            map_tris: Default::default(),
+            sun_casters: Default::default(),
             map_cuts: Vec::new(),
             sprite_rev: 0,
             sampling_rev: 0,
@@ -3719,12 +3746,18 @@ impl PcRenderer {
     /// `meshes`, for what reads vertices on the CPU. Nothing allocates once
     /// a slot has held a mesh this big.
     fn write_dynamic_blob(&mut self, k: usize, mesh: &DynamicMesh<'_>) -> bool {
+        self.retire_dynamic(k);
+        let (key, spare) = &mut self.dyn_slots[k];
+        let (key, blob) = (*key, std::mem::take(spare));
+        self.write_blob(key, blob, mesh)
+    }
+
+    /// The checked `mesh` as the TMDL blob of `key` in `meshes`, in the memory
+    /// of `blob`.
+    fn write_blob(&mut self, key: u32, mut blob: Vec<u8>, mesh: &DynamicMesh<'_>) -> bool {
         let Some(len) = mesh.tmdl_len() else {
             return false;
         };
-        self.retire_dynamic(k);
-        let (key, spare) = &mut self.dyn_slots[k];
-        let (key, mut blob) = (*key, std::mem::take(spare));
         blob.clear();
         blob.resize(len, 0);
         let layout = mesh
@@ -3737,6 +3770,57 @@ impl PcRenderer {
         };
         self.meshes.insert(key, (blob, layout));
         true
+    }
+
+    /// Draw the dynamic mesh `key` stands for as a baked model's draw: every
+    /// path (GPU or CPU, translucent, water, lit) and the stereo recording.
+    /// The parameters it was drawn with, whether the GPU path took it, and
+    /// where its jobs start if the CPU's did; both, for the flush to settle.
+    fn draw_as_model(
+        &mut self,
+        key: u32,
+        matrix: &Mat34,
+        params: &ModelParams,
+    ) -> (ModelParams, bool, Option<usize>) {
+        let params = ModelParams {
+            anim: None,
+            shadow: trino_core::shadow::ShadowCast::None,
+            ..*params
+        };
+        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
+        let jobs = self.cpu_jobs.len();
+        self.dyn_drawing = true;
+        self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
+        self.dyn_drawing = false;
+        let both = self.both.last().is_some_and(|b| b.job >= jobs);
+        let on_gpu = both || self.frame_stats.tnl.pc_gpu_draws != gpu_draws;
+        (
+            params,
+            on_gpu,
+            (self.cpu_jobs.len() != jobs).then_some(jobs),
+        )
+    }
+
+    /// Take back the CPU's jobs from the `jobs`th on, and with them what was
+    /// recorded on both paths.
+    fn undo_jobs(&mut self, jobs: usize) {
+        self.cpu_jobs.truncate(jobs);
+        while let Some(b) = self.both.pop_if(|b| b.job >= jobs) {
+            if let Some(gpu) = &mut self.gpu {
+                gpu.settle(b.draw, None);
+            }
+        }
+    }
+
+    /// Whether the texture of a draw of `mesh` blends: its vertices are read
+    /// on the CPU ([`see_through`]).
+    fn texture_blends(&self, mesh: &DynamicMesh<'_>, params: &ModelParams) -> bool {
+        let own = mesh.texture.filter(|_| mesh.uvs);
+        params.water.is_none()
+            && self.alpha_cutoff.is_none()
+            && (params.texture.or(own))
+                .and_then(|t| self.sprites.get(&t.0))
+                .is_some_and(|e| e.alpha && !e.cutout)
     }
 
     /// Take slot `k` out of `meshes`, keeping its blob's memory.
@@ -6460,6 +6544,7 @@ impl PcRenderer {
             return;
         }
         trino_core::zone!("batch");
+        self.settle_both();
         self.run_cpu_jobs();
         let t0 = Instant::now();
         if self.gpu.as_ref().is_some_and(|g| g.has_opaque()) {
@@ -6541,6 +6626,91 @@ impl PcRenderer {
                 water,
             });
         }
+    }
+
+    /// The batch is whole: each draw recorded on both paths keeps one of
+    /// them, the GPU's where the picture is the CPU path's
+    /// ([`see_through`]).
+    fn settle_both(&mut self) {
+        let both = std::mem::take(&mut self.both);
+        if both.is_empty() {
+            return;
+        }
+        let Some(gpu) = &mut self.gpu else { return };
+        // (One camera a batch: any of its contexts has it.)
+        let ctx = self.job_ctxs[self.cpu_jobs[both[0].job].ctx as usize];
+        let screen = ctx.screen();
+        let mut others: Vec<see_through::Other> = gpu
+            .sorted_reach(&ctx)
+            .filter(|(i, _)| both.binary_search_by_key(i, |b| b.draw).is_err())
+            .map(|(_, r)| r)
+            .collect();
+        for (i, job) in self.cpu_jobs.iter().enumerate() {
+            if both.binary_search_by_key(&i, |b| b.job).is_ok() {
+                continue;
+            }
+            let order = gpu_tnl::order_rank(&job.params);
+            let adds = job.params.blend == trino_core::Blend::Add;
+            let mut push = |reach| others.push(see_through::Other { reach, adds });
+            match &job.kind {
+                cpu_tnl::JobKind::Water { .. } => {}
+                cpu_tnl::JobKind::Ready(tris) => {
+                    let size = (screen.x, screen.y);
+                    push(see_through::Reach::of_tris(order, tris, size));
+                }
+                _ => {
+                    let Some((data, layout)) = self.meshes.get(&job.model) else {
+                        continue;
+                    };
+                    let mesh = Mesh::from_layout(data, layout);
+                    let clear = |t: TexKey| self.sprites.get(&t.id).is_some_and(|e| e.alpha);
+                    let whole = gpu_tnl::MeshPass::of(&mesh, &job.params)
+                        == gpu_tnl::MeshPass::Opaque
+                        && (job.cutoff.is_some() || !job.texture.is_some_and(clear));
+                    if !whole {
+                        // (A pose, or a swell, takes it out of its sphere.)
+                        let still = mesh.joint_count() == 0 && job.swell.is_none();
+                        let (c, r) = gpu_tnl::placed_sphere(&mesh, &job.matrix);
+                        let c = ctx.view_point(c);
+                        let r = if still { r } else { f32::INFINITY };
+                        push(see_through::Reach::of_sphere(&ctx, order, c, r));
+                    }
+                }
+            }
+        }
+        let mut gone = vec![false; self.cpu_jobs.len()];
+        for (b, on_gpu) in both.iter().zip(see_through::settle(&both, &others)) {
+            gpu.settle(b.draw, on_gpu.then_some(b.reach.far));
+            gone[b.job] = on_gpu;
+            if on_gpu {
+                self.frame_stats.tnl.pc_gpu_draws += 1;
+                self.frame_stats.tnl.pc_gpu_tris += b.tris;
+                self.draw_report.gpu(b.model, 1, b.tris);
+            } else {
+                let why = PcGpuReject::TextureAlpha;
+                self.pc_gpu_off[why.index()] += 1;
+                self.draw_report.cpu(b.model, 1, 1, b.tris, why);
+            }
+        }
+        let mut gone = gone.into_iter();
+        self.cpu_jobs.retain(|_| !gone.next().unwrap_or(false));
+    }
+
+    /// The shape of a dynamic mesh whose texture blends, when it is small
+    /// enough to look at every frame.
+    fn dynamic_shape(
+        &self,
+        mesh: &DynamicMesh<'_>,
+        params: &ModelParams,
+    ) -> Option<std::sync::Arc<see_through::Shape>> {
+        let own = mesh.texture.filter(|_| mesh.uvs);
+        let entry = self.sprites.get(&params.texture.or(own)?.0)?;
+        let tris = mesh.indices.as_chunks::<3>().0;
+        if !entry.alpha || tris.len() > see_through::FEW || !self.gpu_tnl_active() {
+            return None;
+        }
+        let at = |i: u16| mesh.vertices[i as usize].position;
+        see_through::Shape::of(tris.iter().map(|t| t.map(at))).map(Into::into)
     }
 
     /// Tessellate the batch's CPU jobs (over the workers when there is
@@ -7123,8 +7293,8 @@ impl PcRenderer {
         cuts.then_some(first)
     }
 
-    /// The Map tier's frame: the casters' world triangles into `map_tris`
-    /// (posed, every triangle of each caster over the box) and the
+    /// The Map tier's frame: the triangles of the casters over the box
+    /// into `sun_casters` (posed, whole; a still one's are there) and the
     /// composite's parameters for a `size` picture (its focal length set by
     /// the caller). `None` without a mapped caster.
     fn shadow_map_frame(&mut self, size: (u32, u32)) -> Option<shadow_map::MapUniform> {
@@ -7144,9 +7314,12 @@ impl PcRenderer {
             map_size as u16,
             &spheres,
         )?;
-        let mut tris = std::mem::take(&mut self.map_tris);
+        let mut sun = std::mem::take(&mut self.sun_casters);
         let mut world = std::mem::take(&mut self.map_world);
-        tris.clear();
+        let mut state = Vec::new();
+        let limit = self.memory.shadow_casters();
+        let held = sun.bytes();
+        sun.begin();
         let mut joints = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
         let pull = (s.normal_bias > 0.0).then(|| Pull {
             to_light: (self.light.dir * -1.0).normalized(),
@@ -7168,7 +7341,8 @@ impl PcRenderer {
             }
             let cuts = &self.map_cuts[c.cuts.clone()];
             if let Some(own) = &c.own {
-                own_triangles(&self.map_own, own, cuts, &mut tris, pull);
+                // (Written by the game each frame: nothing says it is the same.)
+                own_triangles(&self.map_own, own, cuts, sun.loose(), pull);
                 continue;
             }
             let Some((tmdl, layout)) = self.meshes.get(&c.model) else {
@@ -7180,14 +7354,33 @@ impl PcRenderer {
             let mesh = self.joint_poses.pose(mesh, c.model, c.anim);
             let n = mesh.pose(c.anim, &mut joints);
             let joints = &joints[..n];
-            world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, &mut tris, pull);
+            // All that its triangles come from. (Not the texture's pixels: the
+            // map is drawn through them each frame.)
+            state.clear();
+            let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
+            geometry_state(&mut state, c.model, rev, &c.matrix, joints);
+            state.push(cuts.len() as u32);
+            state.extend(cuts.iter().flat_map(shadow_map::CasterCut::state));
+            if let Some((p, both)) = pull {
+                let l = p.to_light;
+                state.extend([l.x, l.y, l.z, p.reach].map(f32::to_bits));
+                state.push(both as u32);
+            }
+            sun.add(&state, limit, |out| {
+                world_triangles(&mesh, joints, &c.matrix, cuts, &mut world, out, pull)
+            });
         }
         self.map_world = world;
+        let sent = sun.finish(&self.device, &self.queue);
+        self.times.caster_bytes += sent;
+        self.times.upload_bytes += sent;
+        self.memory.grown |= sun.bytes() != held;
         // (Their groups are made here, where the renderer is free.)
-        for (texture, _) in &tris.runs {
+        for texture in sun.textures() {
             self.tex3d_group(*texture);
         }
-        self.map_tris = tris;
+        self.times.caster_draws += sun.draw_count() as u32;
+        self.sun_casters = sun;
         let fog = self.light.fog;
         Some(shadow_map::MapUniform {
             size,
@@ -7253,27 +7446,16 @@ impl PcRenderer {
                 vec![c.model, rev as u32, (rev >> 32) as u32, u32::MAX]
             } else {
                 let rev = self.mesh_revs.get(&c.model).copied().unwrap_or(0);
-                let mut s = vec![c.model, rev as u32, (rev >> 32) as u32, n as u32];
-                for m in core::iter::once(&c.matrix).chain(&joints[..n]) {
-                    s.extend(m.m.iter().flatten().map(|v| v.to_bits()));
-                }
+                let mut s = Vec::new();
+                geometry_state(&mut s, c.model, rev, &c.matrix, &joints[..n]);
                 s
             };
             // Its holes: another picture in the texture is another caster.
             state.push(c.cuts.len() as u32);
             for cut in &self.map_cuts[c.cuts.clone()] {
-                let t = &cut.texture;
-                let rev = self.sprites.get(&t.id).map_or(0, |e| e.rev);
-                state.extend([
-                    cut.submesh as u32 | (t.wrap as u32) << 8 | (t.filter as u32) << 16,
-                    t.id,
-                    rev as u32,
-                    (rev >> 32) as u32,
-                    self.sampling_rev,
-                    cut.shift[0].to_bits(),
-                    cut.shift[1].to_bits(),
-                    cut.cutoff.to_bits(),
-                ]);
+                let rev = self.sprites.get(&cut.texture.id).map_or(0, |e| e.rev);
+                state.extend(cut.state());
+                state.extend([rev as u32, (rev >> 32) as u32, self.sampling_rev]);
             }
             casters.push(lamp_map::Caster {
                 sphere: c.sphere,
@@ -7851,7 +8033,7 @@ impl PcRenderer {
         // The atmosphere (ADR 0048) runs at the split too, after the AO.
         let atmos = if second { None } else { self.frame_atmos(ao) };
         let scaled = !second && self.scene.is_some();
-        // The Map tier's casters (their world triangles into `map_tris`)
+        // The Map tier's casters (their world triangles into `sun_casters`)
         // and the box over the view: its passes run at the split too,
         // before the AO.
         let map = if second {
@@ -8007,12 +8189,7 @@ impl PcRenderer {
                 emit: &mut emit,
                 textures: &self.tex3d,
             });
-            let runs = self.map_tris.grouped(&self.tex3d);
-            let casters = shadow_map::Casters {
-                verts: &self.map_tris.solid,
-                cut: &self.map_tris.cut,
-                runs: &runs,
-            };
+            let casters = self.sun_casters.draws(&self.tex3d);
             // (Nothing is encoded yet: the first map's zone is the frame's
             // first.)
             let mut maps = 0;
@@ -8021,7 +8198,7 @@ impl PcRenderer {
                 &self.queue,
                 &mut encoder,
                 &self.linear_sets,
-                linear_map.as_ref().map(|m| (m, casters)),
+                linear_map.as_ref().map(|m| (m, &casters)),
                 debug,
                 lamps,
                 &mut |e, label| {
@@ -8190,17 +8367,12 @@ impl PcRenderer {
                     scene_depth,
                 ),
             };
-            let runs = self.map_tris.grouped(&self.tex3d);
-            let casters = shadow_map::Casters {
-                verts: &self.map_tris.solid,
-                cut: &self.map_tris.cut,
-                runs: &runs,
-            };
+            let casters = self.sun_casters.draws(&self.tex3d);
             self.times.upload_bytes += pass.encode(
                 &self.device,
                 &self.queue,
                 &mut encoder,
-                casters,
+                &casters,
                 depth,
                 color,
                 under,
@@ -9897,8 +10069,10 @@ impl Renderer for PcRenderer {
         self.pc_gpu_off = [0; PcGpuReject::COUNT];
         self.times = PcFrameTimes::default();
         self.cpu_jobs.clear();
+        self.both.clear();
         self.job_ctxs.clear();
         self.dyn_used = 0;
+        self.dyn_kept = 0;
         self.dyn_calls = 0;
         self.dyn_dropped.clear();
         if let Some(gpu) = &mut self.gpu {
@@ -10546,7 +10720,7 @@ impl Renderer for PcRenderer {
             self.frame_stats.not_loaded += 1;
             return;
         };
-        let has_vertices = layout.has_vertices();
+        let has_vertices = layout.has_vertices() && !self.dyn_drawing;
         let gpu_key = gpu_tnl::mesh_key(model.0, layout.submesh_slot(params.submesh));
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_submesh(params.submesh)
@@ -10901,9 +11075,57 @@ impl Renderer for PcRenderer {
             let cutoff = self.cut_of(texture, params, pass);
             let cutout = cutoff.is_some() || sprite.is_some_and(|e| e.cutout);
             let alpha = sprite.is_some_and(|e| e.alpha) && !cutout;
-            let decided =
-                pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, self.gpu_tnl_active());
-            if decided.is_ok() {
+            let active = self.gpu_tnl_active();
+            let decided = pc_gpu_decide((&ctx, &mesh, matrix, params), alpha, active);
+            // One whose texture blends may still go there, if its order among
+            // the batch's others doesn't show: the flush knows.
+            let mut both = None;
+            if active
+                && decided == Err(PcGpuReject::TextureAlpha)
+                && mesh.joint_count() == 0
+                && liquid.is_none()
+            {
+                let rev = self.mesh_revs.get(&model.0).copied().unwrap_or(0);
+                let shape = match &self.dyn_shape {
+                    Some(s) => s.clone(),
+                    None if layout.has_vertices() => self.shapes.of(gpu_key, rev, &mesh),
+                    None => None,
+                };
+                let adds = params.blend == trino_core::Blend::Add;
+                let order = gpu_tnl::order_rank(params);
+                let reach = match shape.filter(|s| s.flat || !params.double_sided) {
+                    Some(s) => Some(see_through::Reach::of_shape(&ctx, order, &s, matrix)),
+                    // (Its own triangles add up in any order.)
+                    None if adds && (layout.has_vertices() || self.dyn_shape.is_some()) => {
+                        let (c, r) = gpu_tnl::placed_sphere(&mesh, matrix);
+                        let c = ctx.view_point(c);
+                        Some(see_through::Reach::of_sphere(&ctx, order, c, r))
+                    }
+                    None => None,
+                };
+                // A copy whose mesh has no room to go up this frame leaves
+                // the draw to the CPU's job, which needs none: it must not
+                // wait as a draw with only the GPU path does.
+                let reach = reach.filter(|_| {
+                    !has_vertices
+                        || self.gpu.as_ref().is_some_and(|g| g.has_mesh(gpu_key))
+                        || (self.memory).has_room(gpu_tnl::stream_bytes(&mesh), &self.times)
+                });
+                both = reach.map(|reach| see_through::Both {
+                    reach,
+                    adds,
+                    job: self.cpu_jobs.len(),
+                    draw: 0,
+                    model: model.0,
+                    tris: (mesh.index_count / 3) as u32,
+                });
+            }
+            if decided.is_ok() || both.is_some() {
+                // (Its texture's alpha is an opacity here.)
+                let drawn = match pass {
+                    gpu_tnl::MeshPass::Opaque if both.is_some() => gpu_tnl::MeshPass::Blend,
+                    p => p,
+                };
                 let detail = detail_scale(&self.sprites, texture, params);
                 // Shaded per pixel on the GPU too: the lit pipelines read
                 // the same light set and mask the CPU path's lit job would.
@@ -10913,7 +11135,7 @@ impl Renderer for PcRenderer {
                     gloss: params.gloss,
                     receives,
                 });
-                self.times.lit_draws += lit as u32;
+                self.times.lit_draws += (lit && both.is_none()) as u32;
                 let inst = gpu_tnl::instance(
                     &ctx,
                     &mesh,
@@ -10927,7 +11149,7 @@ impl Renderer for PcRenderer {
                 let inst = gpu_tnl::whole_instance(inst, whole);
                 let inst = gpu_tnl::swelling_instance(inst, swell.is_some());
                 let inst = gpu_tnl::scrolled_instance(inst, offset);
-                let inst = moded_instance(inst, pass, linear.is_some(), cutout, cutoff);
+                let inst = moded_instance(inst, drawn, linear.is_some(), cutout, cutoff);
                 let _pipes = pipes::scope(&self.pipe_entry);
                 let gpu = self.gpu.get_or_insert_with(|| {
                     new_gpu_tnl(
@@ -10966,21 +11188,26 @@ impl Renderer for PcRenderer {
                         linear: linear.map(|s| s.block),
                         cutout,
                         back_faces: self.back_faces,
-                        pass,
+                        pass: drawn,
                     },
                     &[inst],
                 );
-                self.frame_stats.tnl.pc_gpu_draws += 1;
-                self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
-                self.draw_report
-                    .gpu(model.0, 1, (mesh.index_count / 3) as u32);
-                return;
+                match &mut both {
+                    Some(b) => b.draw = gpu.recorded() - 1,
+                    None => {
+                        self.frame_stats.tnl.pc_gpu_draws += 1;
+                        self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
+                        self.draw_report
+                            .gpu(model.0, 1, (mesh.index_count / 3) as u32);
+                        return;
+                    }
+                }
             }
             if !self.memory.kept.read(model.0) {
                 self.times.meshes_waiting += 1;
                 return;
             }
-            if let Err(r) = decided {
+            if let Err(r) = decided.or_else(|r| both.map_or(Err(r), |_| Ok(()))) {
                 self.pc_gpu_off[r.index()] += 1;
                 self.draw_report
                     .cpu(model.0, 1, 1, (mesh.index_count / 3) as u32, r);
@@ -11027,6 +11254,7 @@ impl Renderer for PcRenderer {
                 back_faces: self.back_faces,
                 cutoff,
             });
+            self.both.extend(both);
             return;
         }
         let t0 = Instant::now();
@@ -11114,15 +11342,26 @@ impl Renderer for PcRenderer {
             return;
         }
         let finite = matrix.m.iter().flatten().all(|v| v.is_finite());
-        if !finite || mesh.check(max).is_err() {
+        // (A kept mesh was checked when it came, and is again if it has to be
+        // read.)
+        let known = self.kept.knows(mesh);
+        if !finite || !known && mesh.check(max).is_err() {
             self.drop_mesh(call, mesh, DropReason::Invalid);
             return;
         }
         if mesh.is_empty() {
+            if let Some(k) = mesh.keep {
+                self.kept.release(k.id);
+            }
             return;
         }
-        if self.dyn_used >= self.dyn_limit {
+        if self.dyn_used + self.dyn_kept >= self.dyn_limit {
             self.drop_mesh(call, mesh, DropReason::Limit);
+            return;
+        }
+        if let Some(held) = self.keep_mesh(mesh)
+            && self.draw_kept((held, known), call, mesh, matrix, params)
+        {
             return;
         }
         let (k, key) = self.dynamic_slot();
@@ -11148,27 +11387,18 @@ impl Renderer for PcRenderer {
         if params.shadow.casts() {
             self.cast_dynamic_shadow(key, mesh, matrix, params);
         }
-        // A baked model's draw from here on: every path (GPU or CPU,
-        // translucent, water, lit) and the stereo recording.
-        let params = ModelParams {
-            anim: None,
-            shadow: trino_core::shadow::ShadowCast::None,
-            ..*params
-        };
-        let gpu_draws = self.frame_stats.tnl.pc_gpu_draws;
-        let jobs = self.cpu_jobs.len();
-        self.draw_model_matrix(ModelId(key), matrix, Material::VertexLit, &params);
-        if self.frame_stats.tnl.pc_gpu_draws != gpu_draws
-            && let Some(gpu) = &mut self.gpu
-        {
+        self.dyn_shape = Some(self.dynamic_shape(mesh, params));
+        let (params, on_gpu, on_cpu) = self.draw_as_model(key, matrix, params);
+        self.dyn_shape = None;
+        if on_gpu && let Some(gpu) = &mut self.gpu {
             let at = gpu_tnl::mesh_key(key, 0);
             let bytes = gpu.write_dynamic(&self.device, &self.queue, at, mesh, &params);
             self.times.dynamic_bytes += bytes as u32;
         }
         let whole = (self.meshes.get(&key)).is_some_and(|(_, l)| l.has_vertices());
-        if self.cpu_jobs.len() != jobs {
+        if let Some(jobs) = on_cpu {
             if !whole && !self.write_dynamic_blob(k, mesh) {
-                self.cpu_jobs.truncate(jobs);
+                self.undo_jobs(jobs);
                 self.frame_stats.dynamic_meshes -= 1;
                 self.drop_mesh(call, mesh, DropReason::Invalid);
             }
@@ -11718,9 +11948,11 @@ impl Renderer for PcRenderer {
         self.times.pipelines = built.wrapping_sub(self.pipes_at_begin);
         self.pipes_at_begin = built;
         self.last_times = self.times;
+        self.sun_casters.age();
         self.note_memory();
         self.free_idle_targets();
         self.release_read_meshes();
+        self.age_kept_meshes();
     }
 
     fn draw_text(&mut self, font: FontId, pos: Vec2, text: &str, params: &TextParams) {
@@ -11932,6 +12164,15 @@ struct MapCaster {
     cuts: std::ops::Range<usize>,
     /// Drawn double-sided: the light sees the faces that turn away from it.
     both: bool,
+}
+
+/// What the world triangles of a caster of `model` come from, but for its
+/// holes: the mesh as last written, where it is and how it is posed.
+fn geometry_state(out: &mut Vec<u32>, model: u32, rev: u64, matrix: &Mat34, joints: &[Mat34]) {
+    out.extend([model, rev as u32, (rev >> 32) as u32, joints.len() as u32]);
+    for m in core::iter::once(matrix).chain(joints) {
+        out.extend(m.m.iter().flatten().map(|v| v.to_bits()));
+    }
 }
 
 /// The parts `mesh` is drawn in, as [`ModelParams::submesh`] names them: its

@@ -6,7 +6,11 @@
 //! creates no GPU buffer in steady state; broken meshes and the console
 //! profiles draw nothing, counted. GPU-gated like the goldens.
 
+mod apart;
+
 use std::path::{Path, PathBuf};
+
+use apart::{Apart, METAL_EDGE_PIXELS};
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Fog, Mesh};
@@ -73,6 +77,30 @@ fn prim(shape: Shape, color: [u8; 4], segments: u32) -> Vec<u8> {
     .build()
     .encode()
     .unwrap()
+}
+
+/// The rule Metal is held to, on every machine: a pixel that takes its
+/// neighbor's color over an edge passes, one that changes inside a surface,
+/// or by more than the edge, does not.
+#[test]
+fn a_difference_counts_as_an_edge_only_beside_one() {
+    // Columns 0..3 dark, 3..6 light.
+    let want: Vec<u8> = (0..36)
+        .flat_map(|i| [if i % 6 < 3 { 40 } else { 90 }, 50, 60, 255])
+        .collect();
+    let with = |x: usize, y: usize, red: u8| {
+        let mut got = want.clone();
+        got[(y * 6 + x) * 4] = red;
+        let a = Apart::of(&want, &got, 6);
+        (a.pixels, a.bytes, a.worst, a.inside.len(), a.far)
+    };
+    assert_eq!(with(0, 0, 40), (0, 0, 0, 0, 0));
+    assert_eq!(with(2, 3, 90), (1, 1, 50, 0, 1));
+    assert_eq!(with(3, 5, 75), (1, 1, 15, 0, 1));
+    assert_eq!(with(3, 0, 141), (1, 1, 51, 1, 1));
+    assert_eq!(with(1, 3, 41), (1, 1, 1, 0, 0));
+    assert_eq!(with(1, 3, 42), (1, 1, 2, 1, 1));
+    assert_eq!(with(5, 5, 75), (1, 1, 15, 1, 1));
 }
 
 /// A baked blob's vertices and indices, as a game would write them.
@@ -361,16 +389,23 @@ fn a_dynamic_mesh_draws_the_pixels_of_the_baked_model() {
                 "{name}: on the GPU path, but the see-through texture's"
             );
         }
-        let off = want.iter().zip(&got).map(|(a, b)| a.abs_diff(*b));
-        let (differ, worst) = (off.clone().filter(|d| *d > 0).count(), off.max().unwrap());
-        // (Metal: a dynamic mesh sends each vertex once, by indices, the
-        // baked one each corner, and CI's Mac rounded 89 bytes apart.)
-        let metal = r.adapter_info().contains("(Metal)");
-        println!("{name}: {differ} bytes differ, by up to {worst}/255");
-        assert!(
-            worst <= u8::from(metal && gpu_path),
-            "{name}: {differ} bytes differ from the baked models' frame, by up to {worst}/255"
-        );
+        let apart = Apart::of(&want, &got, w as usize);
+        println!("{name}: {apart}");
+        // Metal: a dynamic mesh sends each vertex once, by indices, the baked
+        // one each corner, and CI's Mac gives a few pixels of a triangle's
+        // edge to its neighbor. Everywhere else, the same bytes.
+        if gpu_path && r.adapter_info().contains("(Metal)") {
+            assert!(
+                apart.pixels <= METAL_EDGE_PIXELS && apart.inside.is_empty(),
+                "{name}: at most {METAL_EDGE_PIXELS} pixels may differ from the baked models' \
+                 frame, each on an edge: {apart}"
+            );
+        } else {
+            assert_eq!(
+                apart.bytes, 0,
+                "{name}: not the baked models' frame: {apart}"
+            );
+        }
         assert!(
             want.chunks(4).any(|p| p[2] > 180 && p[0] < 120),
             "{name}: nothing blue drawn"

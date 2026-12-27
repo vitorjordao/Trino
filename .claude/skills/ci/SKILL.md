@@ -170,6 +170,13 @@ not in the repo. Rebuild them from the job definitions when needed.
 - **One red test job can hide another failure:** `cargo test --workspace` stops at the
   first failing test binary, so a fixed Windows failure showed the next one only in
   the following run. Read the job's log to its end before calling the fix complete.
+- **`new_render_pipeline_state … "Compilation failed"` on macOS** (2026-12-26) is no shader the
+  compiler refuses: the runner's virtual GPU (`Apple Paravirtual device`) keeps about 1,200 of the
+  engine's pipelines alive in a process and refuses the next in 1–2 ms, one it took before included.
+  Waiting and fewer threads change nothing; dropping a renderer does. A renderer after
+  `precompile(EVERYTHING)` holds 300–650 (990 with both precisions of the linear blend): a test
+  keeps one alive at a time and compares with pictures drawn before
+  (`precompile_blend.rs::cold`). Not known: whether a physical Mac has such a ceiling.
 - **Flaky tests:** look for tests that mutate the cwd or the environment, running
   in parallel (`engine-feature` › Tests).
 - **A test binary that exits with an odd code on Windows** (`exit code: 2173`, no

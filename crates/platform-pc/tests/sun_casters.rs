@@ -35,7 +35,10 @@ fn gpu() -> std::sync::MutexGuard<'static, ()> {
 }
 
 fn bake(v: &[DynVertex], i: &[u16]) -> Vec<u8> {
-    let mesh = DynamicMesh::new(v, i).textured(HOLES[0]);
+    blob(&DynamicMesh::new(v, i).textured(HOLES[0]))
+}
+
+fn blob(mesh: &DynamicMesh) -> Vec<u8> {
     let mut blob = vec![0; mesh.tmdl_len().unwrap()];
     mesh.write_tmdl(&mut blob).unwrap();
     blob
@@ -91,7 +94,7 @@ fn pair() -> Vec<u8> {
 }
 
 /// A sheet `size` a side lying at `y`, its normal up.
-fn sheet(size: f32, y: f32) -> Vec<u8> {
+fn sheet(size: f32, y: f32) -> ([DynVertex; 4], [u16; 6]) {
     let v = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)].map(|(a, b)| DynVertex {
         uv: Vec2::new(a, b),
         ..DynVertex::new(
@@ -100,7 +103,7 @@ fn sheet(size: f32, y: f32) -> Vec<u8> {
             Color::WHITE,
         )
     });
-    bake(&v, &[0, 1, 2, 0, 2, 3])
+    (v, [0, 1, 2, 0, 2, 3])
 }
 
 /// Bytes the tube, the rig and the sheet send, whole and pulled in.
@@ -139,10 +142,14 @@ fn renderer(shadow_casters: u64) -> Option<PcRenderer> {
 }
 
 fn load(r: &mut PcRenderer) {
-    r.upload_mesh(FLOOR, sheet(24.0, 0.0));
+    // (Without holes: the CPU T&L writes no depth for a texture that blends,
+    // and what has none takes no mapped shadow.)
+    let (v, i) = sheet(24.0, 0.0);
+    r.upload_mesh(FLOOR, blob(&DynamicMesh::new(&v, &i)));
     let (v, i) = tube(0.3, 24);
     r.upload_mesh(POST, bake(&v, &i));
-    r.upload_mesh(LEAF, sheet(1.6, 1.2));
+    let (v, i) = sheet(1.6, 1.2);
+    r.upload_mesh(LEAF, bake(&v, &i));
     r.upload_mesh(PAIR, pair());
     r.upload_mesh(
         RIG,
@@ -186,7 +193,8 @@ const WORLD: World = World {
     holes: HOLES[0],
     scroll: 0.25,
     clock: 1.5,
-    cutoff: Some(0.5),
+    // (Not a half: there a bilinear edge is where the point one is.)
+    cutoff: Some(0.3),
     clamp: false,
     part: 1,
     filter: TexFilter::Point,
@@ -572,6 +580,8 @@ fn what_is_kept_is_counted_and_let_go() {
     let Some(mut r) = renderer(limit) else {
         return;
     };
+    // The CPU T&L's triangles are in the same count.
+    r.set_hw_tnl(true);
     let (v, i) = tube(0.2, 1000);
     r.upload_mesh(POST, bake(&v, &i));
     let shot = |r: &mut PcRenderer, posts: u32| {

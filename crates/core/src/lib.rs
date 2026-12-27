@@ -60,6 +60,7 @@ pub mod netpad;
 pub mod options;
 pub mod pad;
 pub mod particles;
+pub mod path;
 pub mod perf;
 pub mod physics;
 pub mod platform;

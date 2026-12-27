@@ -5894,6 +5894,254 @@ fn props_are_edited_from_the_schema_one_line_at_a_time() {
     leave_temp_project(&repo);
 }
 
+/// Issue #325: several blocks on an entity, added, moved, switched off and
+/// removed, each undone on its own; and an instance that changes the second
+/// block of a kind of its part.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn blocks_are_added_moved_and_switched_off() {
+    use crate::app::Cmd;
+    use trino_scene::{BlockOverride, PropField, PropValue};
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, to| {
+        std::fs::write(
+            to.join("assets/props.schema.ron"),
+            r#"(version: 1, kinds: [
+                (kind: "mover", fields: [(key: "speed", default: F32(1.0))]),
+                (kind: "door", fields: [(key: "width", default: F32(2.0))]),
+            ])"#,
+        )
+        .unwrap();
+        std::fs::write(
+            to.join("scenes/showcase.scene.ron"),
+            r#"(version: 11, name: "s", entities: [
+                (name: "a", props: Some((kind: "door", fields: [(key: "width", value: F32(3.0))]))),
+                (name: "post", prefab: Some((path: "prefabs/post"))),
+            ])"#,
+        )
+        .unwrap();
+        std::fs::write(
+            to.join("prefabs/post.prefab.ron"),
+            r#"(version: 11, root: (name: "post", blocks: [
+                (kind: "door", fields: [(key: "width", value: F32(1.0))]),
+                (kind: "door", fields: [(key: "width", value: F32(5.0))]),
+            ]))"#,
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    let entity = |h: &Harness<'static, App>, name: &str| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, name)).unwrap().clone()
+    };
+    let shown = |h: &Harness<'static, App>| -> Vec<String> {
+        let e = entity(h, "a");
+        let one = |b: &trino_scene::PropsComponent| match b.enabled {
+            true => b.kind.clone(),
+            false => format!("{} off", b.kind),
+        };
+        e.blocks().map(one).collect()
+    };
+    let press = |h: &mut Harness<'static, App>, label: &str| {
+        h.get_by_label(label).click_accesskit();
+        h.run_steps(4);
+    };
+    let add = |h: &mut Harness<'static, App>, kind: &str| {
+        click(h, "Add component");
+        let nodes: Vec<_> = h.get_all_by_label_contains("  Props").collect();
+        nodes.last().unwrap().click_accesskit();
+        drop(nodes);
+        h.run_steps(4);
+        press(h, kind);
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let mut steps = vec![shown(&h)];
+    add(&mut h, "mover");
+    steps.push(shown(&h));
+    add(&mut h, "door");
+    steps.push(shown(&h));
+    press(&mut h, "Move door #2 up");
+    steps.push(shown(&h));
+    press(&mut h, "Enable mover");
+    steps.push(shown(&h));
+    press(&mut h, "Remove door");
+    steps.push(shown(&h));
+    assert_eq!(
+        steps,
+        [
+            vec!["door"],
+            vec!["door", "mover"],
+            vec!["door", "mover", "door"],
+            vec!["door", "door", "mover"],
+            vec!["door", "door", "mover off"],
+            vec!["door", "mover off"],
+        ]
+    );
+    // The one that stayed is the one that was added.
+    let width = |h: &Harness<'static, App>| {
+        let e = entity(h, "a");
+        e.block("door", 0).unwrap().get("width").cloned()
+    };
+    assert_eq!(width(&h), Some(PropValue::F32(2.0)));
+    set_value(&mut h, "Prop width", 4.0);
+    assert_eq!(width(&h), Some(PropValue::F32(4.0)));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let saved = trino_scene::Scene::load(std::path::Path::new("scenes/showcase.scene.ron"));
+    assert_eq!(saved.unwrap().entities, h.state().doc.scene.entities);
+    h.get_by_label("Enable mover").scroll_to_me();
+    h.run_steps(4);
+    crate::layout_audit::assert_clean(&mut h, size, true, "two blocks");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    while let Some(want) = steps.pop() {
+        assert_eq!(shown(&h), want, "undone one by one");
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+
+    // The second `door` of the prefab's root, in this instance.
+    let at = find(&h.state().doc.scene, "post");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let more = h.get_by_label("More");
+    more.scroll_to_me();
+    more.click_accesskit();
+    h.run_steps(8);
+    press(&mut h, "Own door #2 width");
+    set_value(&mut h, "Prop width", 7.0);
+    press(&mut h, "Own door #2 enabled");
+    press(&mut h, "Enable door #2 here");
+    let blocks = |h: &Harness<'static, App>| {
+        let inst = entity(h, "post").prefab.unwrap();
+        inst.overrides
+            .into_iter()
+            .flat_map(|o| o.blocks)
+            .collect::<Vec<_>>()
+    };
+    let want = BlockOverride {
+        kind: "door".into(),
+        nth: 1,
+        enabled: Some(false),
+        fields: vec![PropField::new("width", PropValue::F32(7.0))],
+    };
+    assert_eq!(blocks(&h), [want]);
+    let drawn: Vec<_> = h
+        .state()
+        .resolved
+        .items
+        .iter()
+        .flat_map(|i| i.blocks())
+        .cloned()
+        .collect();
+    let own: Vec<_> = drawn
+        .iter()
+        .map(|b| (b.enabled, b.get("width").cloned()))
+        .collect();
+    assert_eq!(
+        own[1..],
+        [
+            (true, Some(PropValue::F32(1.0))),
+            (false, Some(PropValue::F32(7.0)))
+        ]
+    );
+    crate::layout_audit::assert_clean(&mut h, size, true, "an instance's blocks");
+    press(&mut h, "Own door #2 width");
+    press(&mut h, "Own door #2 enabled");
+    assert_eq!(blocks(&h), [], "nothing of its own left");
+    leave_temp_project(&repo);
+}
+
+/// A project with over a hundred kinds and a scene of many entities (issue
+/// #325): the menu, a block's kind and a reference are found by typing, and
+/// only the rows in view are there.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_long_list_of_kinds_or_entities_is_searched() {
+    use crate::app::Cmd;
+    use trino_scene::PropValue;
+    let size = egui::vec2(1280.0, 800.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, to| {
+        let kinds: String = (0..135)
+            .map(|i| {
+                format!(
+                    r#"(kind: "Kind {i}", help: "The {i}", fields: [(key: "to", default: Entity(""))]),"#
+                )
+            })
+            .collect();
+        let schema = format!("(version: 1, kinds: [{kinds}])");
+        std::fs::write(to.join("assets/props.schema.ron"), schema).unwrap();
+        let more: String = (0..300)
+            .map(|i| format!(r#"(name: "stone {i}", collider: Some((shape: Auto))),"#))
+            .collect();
+        let scene = format!(r#"(version: 11, name: "s", entities: [(name: "a"), {more}])"#);
+        std::fs::write(to.join("scenes/showcase.scene.ron"), scene).unwrap();
+    }) else {
+        return;
+    };
+    let a = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, "a")).unwrap().clone()
+    };
+    let search = |h: &mut Harness<'static, App>, text: &str| {
+        h.get_by_label("Search options").click();
+        h.run_steps(3);
+        h.get_by_label("Search options").type_text(text);
+        h.run_steps(3);
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    click(&mut h, "Add component");
+    h.get_by_label_contains("  Props").click_accesskit();
+    h.run_steps(4);
+    assert!(h.query_by_label("Kind 0").is_some());
+    assert!(
+        h.query_by_label("Kind 134").is_none(),
+        "laid out by the row"
+    );
+    // A click in the search box closes nothing; a word anywhere, any case.
+    search(&mut h, "134 kind");
+    crate::layout_audit::assert_clean(&mut h, size, true, "the menu of many kinds");
+    assert!(h.query_by_label("Kind 0").is_none());
+    h.get_by_label("Kind 134").click_accesskit();
+    h.run_steps(4);
+    let kinds = |h: &Harness<'static, App>| -> Vec<String> {
+        a(h).blocks().map(|b| b.kind.clone()).collect()
+    };
+    assert_eq!(kinds(&h), ["Kind 134"]);
+    assert!(h.query_by_label("Search options").is_none(), "closed");
+
+    h.get_by_label("Props kind").click_accesskit();
+    h.run_steps(4);
+    search(&mut h, "77");
+    h.get_by_label("Kind 77").click_accesskit();
+    h.run_steps(4);
+    assert_eq!(kinds(&h), ["Kind 77"]);
+
+    h.get_by_label("Prop to").click_accesskit();
+    h.run_steps(4);
+    search(&mut h, "nothing like it");
+    assert!(h.query_by_label("Nothing with that name").is_some());
+    h.get_by_label("(none)").click_accesskit();
+    h.run_steps(4);
+    h.get_by_label("Prop to").click_accesskit();
+    h.run_steps(4);
+    // (The list opens without the words of before.)
+    search(&mut h, "stone 299");
+    // (The Hierarchy, on the left, has a row with the name.)
+    let right = h.query_all_by_label("stone 299");
+    let right = right.max_by(|a, b| a.rect().min.x.total_cmp(&b.rect().min.x));
+    right.unwrap().click_accesskit();
+    h.run_steps(4);
+    let to = a(&h).block("Kind 77", 0).unwrap().get("to").cloned();
+    assert_eq!(to, Some(PropValue::Entity("stone 299".into())));
+    leave_temp_project(&repo);
+}
+
 /// Issue #175: one instance's own value of a key and its own place of a
 /// child, undone one by one; an override that points at nothing is said and
 /// can be taken out.

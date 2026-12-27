@@ -833,15 +833,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
 
     // Props (issue #175): only a project with a schema has the section.
-    let mut remove_props = false;
-    if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
-        let title = format!("Props ({})", p.kind);
-        theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            remove_props = props::component(ui, p, schema, &prop_choices)
-        });
-    }
-    if remove_props {
-        e.props = None;
+    if let Some(schema) = &schema {
+        props::blocks(ui, e, schema, &prop_choices);
     }
 
     // Sound source.
@@ -1090,16 +1083,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
-                if let (None, Some(schema)) = (&e.props, &schema)
+                if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
+                    && let Some(new) = props::kinds_menu(ui, schema)
                 {
-                    ui.menu_button(format!("{}  Props", icon::LIST_BULLETS), |ui| {
-                        for k in &schema.kinds {
-                            if ui.button(&k.kind).on_hover_text(&k.help).clicked() {
-                                e.props = Some(k.new_props());
-                            }
-                        }
-                    });
+                    let mut blocks: Vec<_> = e.blocks().cloned().collect();
+                    blocks.push(new);
+                    e.set_blocks(blocks);
                 }
                 if e.model.is_some()
                     && e.outline.is_none()

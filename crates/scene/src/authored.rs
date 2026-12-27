@@ -4,7 +4,7 @@
 //! and nothing of an entity that is hidden. [`authored`] keeps what the file
 //! says instead: **every** entity, hidden ones and what is under them too,
 //! with its parent and its own `transform` (the exact position, rotation and
-//! scale, bit for bit), and every prefab instance replaced by its parts with
+//! scale, `quat` bit for bit), and every prefab instance replaced by its parts with
 //! the instance's overrides applied.
 //!
 //! ```
@@ -14,7 +14,13 @@
 //! let all = authored(&scene, &Library::default());
 //! for e in &all.entities {
 //!     let t = &e.entity.transform;
-//!     let _ = (&e.name, e.parent, e.entity.visible, t.pos, t.rotation(), t.scale);
+//!     // `quat` has the file's bits; `t.rotation()` is the same turn scaled to
+//!     // length 1, and the angles' when there is no `quat`.
+//!     let q = t.quat.unwrap_or_else(|| {
+//!         let q = t.rotation();
+//!         [q.x, q.y, q.z, q.w]
+//!     });
+//!     let _ = (&e.name, e.parent, e.entity.visible, t.pos, q, t.scale);
 //! }
 //! assert!(all.problems.is_empty());
 //! ```

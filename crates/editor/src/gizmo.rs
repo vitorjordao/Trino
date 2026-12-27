@@ -1075,13 +1075,13 @@ impl Drag {
             Handle::Ring(k) => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
                 if deg != 0.0 {
-                    t.set_rot(rotate_euler(self.start.rot, &self.parent, k, deg));
+                    t.set_rot(rotate_euler(self.start.angles(), &self.parent, k, deg));
                 }
             }
             Handle::ViewRing => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
                 if deg != 0.0 {
-                    let (start, axis) = (self.start.rot, self.view_axis);
+                    let (start, axis) = (self.start.angles(), self.view_axis);
                     t.set_rot(rotate_euler_axis(start, &self.parent, axis, deg));
                 }
             }
@@ -2382,6 +2382,19 @@ mod tests {
         let bits = |t: Transform| t.quat.unwrap().map(f32::to_bits);
         assert_eq!(bits(drag.update(&proj, start, true)), bits(local));
         assert_eq!(bits(drag.update(&proj, start, false)), bits(local));
+
+        // `rot` says another rotation than the one drawn: the drag goes on
+        // from what is seen.
+        let drag = Drag {
+            start: Transform {
+                quat: Some([0.0, 0.0, 0.70710677, 0.7071068]),
+                ..local
+            },
+            ..drag
+        };
+        let t = drag.update(&proj, o + Vec2::new(39.95, 2.0), false);
+        let seen = drag.start.rotation().angle(t.rotation()).to_degrees();
+        assert!(seen > 1.0 && seen < 5.0, "{seen}: {t:?}");
 
         // Ground-plane move from a camera looking down.
         let cam = Camera3 {

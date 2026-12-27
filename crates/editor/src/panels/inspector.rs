@@ -229,7 +229,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         |ui| {
             let t = &mut e.transform;
             theme::vec3_row(ui, "Position", &mut t.pos, 0.05, "");
-            rotation_row(ui, t);
+            rotation_row(ui, "Rotation", t, path);
             theme::vec3_row(ui, "Scale", &mut t.scale, 0.01, "");
             ui.horizontal(|ui| {
                 ui.add_space(64.0);
@@ -1180,22 +1180,56 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 }
 
 /// The angles of `t`, and under them the exact rotation when it has one
-/// (issue #327): the angles are edited, and the exact one follows.
-fn rotation_row(ui: &mut egui::Ui, t: &mut trino_scene::Transform) {
+/// (issue #327): the angles are edited, and the exact one follows. Angles that
+/// come back to where these edits began (90 typed over as 9, then 90 again)
+/// have the exact rotation they had there. `whose` tells one entity's row
+/// from another's.
+pub(super) fn rotation_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    t: &mut trino_scene::Transform,
+    whose: impl egui::AsIdSalt,
+) {
+    type Turn = ([u32; 3], Option<[u32; 4]>);
+    let turn = |t: &trino_scene::Transform| -> Turn {
+        (t.rot.map(f32::to_bits), t.quat.map(|q| q.map(f32::to_bits)))
+    };
+    let id = ui.id().with(("rotation-from", whose));
+    // (Where the edits began, what the last of them left.)
+    let kept = ui.data(|d| d.get_temp::<(Turn, Turn)>(id));
+    let from = match kept {
+        Some((from, last)) if last == turn(t) => from,
+        _ => turn(t),
+    };
+    let had = t.rot;
     let mut rot = t.rot;
-    theme::vec3_row(ui, "Rotation", &mut rot, 0.5, "°");
+    theme::vec3_row(ui, label, &mut rot, 0.5, "°");
     t.set_rot(rot);
+    if rot != had && from.0 == turn(t).0 {
+        let back = trino_scene::Transform {
+            quat: from.1.map(|q| q.map(f32::from_bits)),
+            ..*t
+        };
+        // (Not one that never was the angles' own.)
+        if back.quat_problem().is_none() && back.rotation_mismatch().is_none() {
+            *t = back;
+        }
+    }
+    if t.quat.is_some() {
+        ui.data_mut(|d| d.insert_temp(id, (from, turn(t))));
+    }
     exact_rotation(ui, t);
 }
 
 /// What the file has beside the angles, and what is wrong with it.
-pub(super) fn exact_rotation(ui: &mut egui::Ui, t: &trino_scene::Transform) {
+fn exact_rotation(ui: &mut egui::Ui, t: &trino_scene::Transform) {
     let Some([x, y, z, w]) = t.quat else { return };
     theme::prop(ui, "", |ui| {
         let text = RichText::new("Exact rotation").size(11.5);
         ui.label(text.color(c::TEXT_FAINT)).on_hover_text(format!(
-            "quat: ({x:?}, {y:?}, {z:?}, {w:?})\nThe rotation the game gets, bit for bit. \
-             Turning the entity works it out again from the angles."
+            "quat: ({x:?}, {y:?}, {z:?}, {w:?})\nThe entity's rotation, these bits as they \
+             are in the file (it is drawn with them scaled to length 1). Turning the \
+             entity works it out again from the angles."
         ));
     });
     let wrong = t.quat_problem().map(String::from);
@@ -1223,7 +1257,7 @@ fn part_source_editor(
         .show(ui, |ui| {
             let before = e.transform;
             theme::vec3_row(ui, "Position", &mut e.transform.pos, 0.05, "");
-            rotation_row(ui, &mut e.transform);
+            rotation_row(ui, "Rotation", &mut e.transform, target);
             theme::vec3_row(ui, "Scale", &mut e.transform.scale, 0.01, "");
             changed |= e.transform != before;
             if let Some(m) = &mut e.model {

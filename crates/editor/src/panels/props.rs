@@ -414,13 +414,10 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
     if t.rot.is_some() || t.quat.is_some() {
         let shown = t.over(*base);
         let mut now = shown;
-        let mut rot = now.rot;
-        theme::vec3_row(ui, "rotation", &mut rot, 0.5, "\u{b0}");
-        now.set_rot(rot);
+        super::inspector::rotation_row(ui, "rotation", &mut now, &o.target);
         if now != shown {
             t.set_rotation(&now);
         }
-        crate::panels::inspector::exact_rotation(ui, &now);
     }
     place(ui, &mut t.scale, "Own scale", base.scale, 0.01);
     // Props by key: the ones the part has.

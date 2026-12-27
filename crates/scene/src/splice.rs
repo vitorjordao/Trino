@@ -83,6 +83,13 @@ impl Parser<'_> {
 
     fn word(&mut self) -> &str {
         let from = self.at;
+        // `r#None`: how `ron` writes a name that is a word of its own, as
+        // the variant `None` of an enum.
+        let b = &self.text.as_bytes()[from..];
+        let raw = |c: &u8| c.is_ascii_alphabetic() || *c == b'_';
+        if b.starts_with(b"r#") && b.get(2).is_some_and(raw) {
+            self.at += 2;
+        }
         while self
             .peek()
             .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.'))
@@ -209,6 +216,11 @@ impl Parser<'_> {
 pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
     let mut p = Parser { text, at: 0 };
     p.skip()?;
+    // `#![enable(implicit_some)]`, any number of them.
+    while text[p.at..].starts_with("#!") {
+        p.at += text[p.at..].find(']')? + 1;
+        p.skip()?;
+    }
     p.word();
     p.skip()?;
     if p.peek()? != b'(' {

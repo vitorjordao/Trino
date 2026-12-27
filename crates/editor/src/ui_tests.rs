@@ -5961,6 +5961,24 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     tap(&mut h, "Own shadow");
     want.shadow = Some(Default::default());
     assert_eq!(overrides(&h), [want]);
+    // An exact rotation of its own: turned away and back, it is the one that
+    // was there, to the bit (issue #327).
+    let given = [-0.0f32, 1.4142135, 1e-40, 1.4142137];
+    let mut turned = overrides(&h);
+    turned[0].transform.rot = Some([0.0, 90.0, 0.0]);
+    turned[0].transform.quat = Some(given);
+    let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+    e.prefab.as_mut().unwrap().overrides = turned;
+    h.run_steps(4);
+    let bits = |h: &Harness<'static, App>| {
+        let t = overrides(h)[0].transform.clone();
+        (t.rot, t.quat.map(|q| q.map(f32::to_bits)))
+    };
+    let was = bits(&h);
+    set_value(&mut h, "rotation Y", 9.0);
+    assert_ne!(bits(&h).1, was.1);
+    set_value(&mut h, "rotation Y", 90.0);
+    assert_eq!(bits(&h), was);
     for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 1000.0)] {
         h.set_size(size);
         h.run_steps(6);
@@ -6125,6 +6143,19 @@ fn an_exact_rotation_follows_the_angles_and_keeps_its_bits() {
     assert_eq!(bits(door(&h)), bits(given));
     h.state_mut().cmds.push(Cmd::Redo);
     h.run_steps(3);
+    assert_eq!(door(&h), turned);
+
+    // "90" typed over as "9", then "90": the angles are back where the edits
+    // began, and so are the bits; going on from there works them out again.
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    let before = h.state().doc.scene.clone();
+    set_value(&mut h, "Rotation Y", 9.0);
+    assert_ne!(bits(door(&h)), bits(given));
+    set_value(&mut h, "Rotation Y", 90.0);
+    assert_eq!((door(&h).rot, bits(door(&h))), (given.rot, bits(given)));
+    assert_eq!(h.state().doc.scene, before, "nothing changed in the end");
+    set_value(&mut h, "Rotation Y", 30.0);
     assert_eq!(door(&h), turned);
     leave_temp_project(&repo);
 }

@@ -1359,6 +1359,8 @@ impl Transform {
     }
 
     /// Its rotation as a unit quaternion: the exact one, else the angles'.
+    /// Scaling to length 1 may change the last bit of an exact one: the bits
+    /// the file has are in `quat`.
     pub fn rotation(&self) -> trino_core::Quat {
         self.exact_rotation()
             .unwrap_or_else(|| trino_core::Quat::from_euler_degrees(self.rot))
@@ -1375,6 +1377,19 @@ impl Transform {
     pub fn quat_problem(&self) -> Option<&'static str> {
         (self.quat.is_some() && self.exact_rotation().is_none())
             .then_some("its `quat` is not a rotation (zero, or not finite): `rot` is used")
+    }
+
+    /// The angles to go on turning from, degrees: `rot`, or the exact
+    /// rotation's own when `rot` is another one's, so that a turn starts
+    /// where the entity is drawn.
+    pub fn angles(&self) -> [f32; 3] {
+        match (self.rotation_mismatch(), self.exact_rotation()) {
+            (Some(_), Some(q)) => {
+                let e = q.to_euler(trino_core::EulerOrder::Xyz);
+                [e.x, e.y, e.z].map(f32::to_degrees)
+            }
+            _ => self.rot,
+        }
     }
 
     /// `rot` and `quat` are two rotations, in words.
@@ -2229,6 +2244,43 @@ pub fn rotation_mismatches(
     }
 }
 
+/// The `quat`s at `e` and below it that are no rotation
+/// ([`Transform::quat_problem`]), hidden entities and what an instance gives
+/// a part of its prefab included, each message with the name path
+/// [`resolve()`] has for it (`parent` is what comes before it).
+pub fn rotation_errors(
+    e: &Entity,
+    parent: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let name = match parent {
+        "" => e.name.clone(),
+        _ => format!("{parent}/{}", e.name),
+    };
+    let own = e.transform.quat_problem();
+    out.extend(own.map(|p| format!("{name}: {p}")));
+    for (inst, prefab) in e
+        .prefab
+        .iter()
+        .filter_map(|i| Some((i, prefabs.get(&i.path)?)))
+    {
+        for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
+            let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
+            let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
+            let Some(p) = wrong else { continue };
+            let mut at = format!("{name}/{}", prefab.root.name);
+            for below in o.target.split('/').filter(|s| !s.is_empty()) {
+                at = format!("{at}/{below}");
+            }
+            out.push(format!("{at}: {p}"));
+        }
+    }
+    for c in &e.children {
+        rotation_errors(c, &name, prefabs, out);
+    }
+}
+
 /// Does `e`, or anything below it, have an exact rotation?
 pub(crate) fn uses_quat(e: &Entity) -> bool {
     let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
@@ -2271,7 +2323,8 @@ struct VersionOnly {
     version: u32,
 }
 
-/// The version a file says it has. It is the first field, and is read alone:
+/// The version a file says it has. It is the first field, and is read alone
+/// (what comes before it, comments and `#![enable(..)]`, is passed over):
 /// `ron` takes a time that grows with the square of the file to pass over the
 /// numbers of fields nobody asked for (two minutes for 10,000 entities).
 fn version_of(text: &str) -> Result<u32, ron::error::SpannedError> {
@@ -2352,6 +2405,14 @@ mod tests {
     /// The version read alone is the one `ron` reads.
     #[test]
     fn the_version_is_read_from_the_first_field_or_wherever_it_is() {
+        // Read alone, an extension line before it or not.
+        for text in [
+            "(version: 12, name: \"a\")",
+            "// c\n#![enable(implicit_some)]\n#![enable(unwrap_newtypes)] /* d */ (version: 12)",
+        ] {
+            let first = splice::first_field(text);
+            assert_eq!(first, Some(("version".into(), "12".into())), "{text}");
+        }
         for (text, want) in [
             ("(version: 11, name: \"a\")", 11),
             (

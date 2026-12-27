@@ -144,6 +144,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `MemoryPolicy::shadow_casters` (64 MB; 16 MB on the Web): a policy that names every field ends in
   `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
+- **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
+  written whole, like any scene with a `r#None` in it.
+
 ### New
 
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):

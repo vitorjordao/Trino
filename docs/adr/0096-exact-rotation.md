@@ -20,11 +20,13 @@ transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 90.0, 0.0),
 ```
 
 - **When it is there it is the rotation**, and `rot` is what people read. Its bits are the file's:
-  nothing normalizes it, and a save that did not touch the entity keeps its text.
+  nothing normalizes it, and a save that did not touch the entity keeps its text. Code that needs
+  them reads `quat`: `Transform::rotation()` is scaled to length 1.
 - The matrix comes from the quaternion scaled to length 1 (in 64 bits), so one of another length
   turns and does not scale. No sine nor cosine is taken.
-- One that is no rotation (zero, not finite) is an error of `scene check`; what shows the scene
-  anyway goes by the angles.
+- One that is no rotation (zero, not finite) is an error of `scene check`, wherever it is: a hidden
+  entity, what an instance gives a part, a prefab nobody placed. What shows the scene anyway goes by
+  the angles.
 - `f32`s in RON are written with the digits that give them back: positions and scales were exact
   already. A test holds every kind of `f32` to that, signed zeros and subnormals included.
 
@@ -36,7 +38,10 @@ and a project that reads quaternions would have to convert the angles itself, ea
 - **One function does it**, `Quat::from_euler_degrees` in `trino-core`: the same bits on every target,
   for the editor, an importer or a project's bake. It uses the core's accurate sine and cosine.
 - `Transform::set_rot` is how code turns an entity. Angles equal to those it has change nothing, so a
-  drag that comes back to where it began keeps the original bits.
+  drag that comes back to where it began keeps the original bits. The Inspector does the same across
+  the frames of an edit: 90 typed over as 9 and then 90 again is the rotation that was there.
+- A drag of the gizmo turns from the rotation that is **drawn** (`Transform::angles`), also when `rot`
+  says another.
 - An entity **without** a quaternion gets none: a project that never had them sees no new field.
 - "Reset" in the Inspector gives an entity that had one the identity.
 
@@ -72,7 +77,7 @@ applies a platform's variants.
 
 `Scene::from_ron` read the version first by parsing the whole file into a struct with that one field, and `ron`
 passes over the numbers of unknown fields in a time that grows with the square of the text. The
-version is the first field, and is now read alone.
+version is the first field, and is now read alone, past any comments and `#![enable(..)]` before it.
 
 ## Measured
 

@@ -660,4 +660,47 @@ fn scene_check_reads_the_exact_rotations() {
         !ok && said.contains("error: ") && said.contains(want),
         "{said}"
     );
+
+    // What an instance gives a part, shown or hidden (once each), a hidden
+    // part, and the root of a prefab nobody placed.
+    const NONE: &str = "pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                        quat: (0.0, 0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+    std::fs::create_dir_all(dir.path().join("prefabs")).unwrap();
+    let prefab = |name: &str, body: &str| {
+        let file = dir.path().join(format!("prefabs/{name}.prefab.ron"));
+        std::fs::write(file, format!("(version: 10, root: ({body}))")).unwrap();
+    };
+    prefab("lamp", r#"name: "lamp", children: [(name: "bulb")]"#);
+    let body = |shown: bool| {
+        format!(
+            r#"(version: 12, name: "r", entities: [(name: "l", visible: {shown}, prefab: Some((
+                path: "prefabs/lamp", overrides: [(target: "bulb",
+                    transform: (quat: (0.0, 0.0, 0.0, 0.0)))])))])"#
+        )
+    };
+    let check = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["scene", "check"])
+            .current_dir(root())
+            .env("TRINO_PROJECT", dir.path())
+            .output()
+            .expect("spawn xtask");
+        (o.status.success(), text(&o.stderr))
+    };
+    for shown in [true, false] {
+        write(&dir.path().join("scenes"), "r.scene.ron", &body(shown));
+        let (ok, said) = check();
+        let hits = said.matches("l/lamp/bulb: its `quat` is not a rotation");
+        assert_eq!((ok, hits.count()), (false, 1), "shown {shown}: {said}");
+    }
+    std::fs::remove_file(dir.path().join("scenes/r.scene.ron")).unwrap();
+    prefab(
+        "post",
+        &format!(r#"name: "post", children: [(name: "cap", visible: false, transform: ({NONE}))]"#),
+    );
+    prefab("root", &format!(r#"name: "alone", transform: ({NONE})"#));
+    let (ok, said) = check();
+    for want in ["post/cap: its `quat`", "alone: its `quat`"] {
+        assert!(!ok && said.contains(want), "{want}: {said}");
+    }
 }

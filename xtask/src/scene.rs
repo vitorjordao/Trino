@@ -28,7 +28,9 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trino_scene::prefab::ambiguous_overrides;
-use trino_scene::{Library, Scene, Target, codegen, resolve_for, rotation_mismatches};
+use trino_scene::{
+    Library, Scene, Target, codegen, resolve_for, rotation_errors, rotation_mismatches,
+};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
                      cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
@@ -181,6 +183,12 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     for (logical, prefab) in &lib.prefabs {
         note(&prefab.root, &Library::prefab_file(root, logical));
     }
+    for (logical, prefab) in &lib.prefabs {
+        let mut out = Vec::new();
+        rotation_errors(&prefab.root, "", &lib.prefabs, &mut out);
+        let file = Library::prefab_file(root, logical);
+        problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
+    }
     if let Some(s) = &lib.props_schema {
         for (logical, prefab) in &lib.prefabs {
             let mut out = Vec::new();
@@ -253,16 +261,17 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                 for e in &scene.entities {
                     note(e, path);
                 }
-                scene.walk(|at, e| {
-                    let Some(p) = e.transform.quat_problem() else {
-                        return;
-                    };
-                    let w = format!("{}: {p}", scene.draw_name(at).unwrap_or_default());
-                    // (What it draws has said so.)
-                    if !r.warnings.contains(&w) {
-                        problems.push(format!("{}: {w}", path.display()));
-                    }
-                });
+                // `resolve` has said so of what it draws.
+                let mut wrong = Vec::new();
+                for e in &scene.entities {
+                    rotation_errors(e, "", &lib.prefabs, &mut wrong);
+                }
+                wrong.retain(|w| !r.warnings.contains(w));
+                problems.extend(
+                    wrong
+                        .into_iter()
+                        .map(|w| format!("{}: {w}", path.display())),
+                );
                 // `resolve` holds what it draws to the schema; an entity
                 // that is hidden is still a file's mistake.
                 let mut hidden = Vec::new();

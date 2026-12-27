@@ -176,7 +176,9 @@ not in the repo. Rebuild them from the job definitions when needed.
   Waiting and fewer threads change nothing; dropping a renderer does. A renderer after
   `precompile(EVERYTHING)` holds 300–650 (990 with both precisions of the linear blend): a test
   keeps one alive at a time and compares with pictures drawn before
-  (`precompile_blend.rs::cold`). Not known: whether a physical Mac has such a ceiling.
+  (`precompile_blend.rs::cold`). Not known: what runs out (4,000 tiny
+  pipelines, or 1,900 of 400 operations, are all taken), and whether a physical Mac has such a
+  ceiling.
 - **Flaky tests:** look for tests that mutate the cwd or the environment, running
   in parallel (`engine-feature` › Tests).
 - **A test binary that exits with an odd code on Windows** (`exit code: 2173`, no

@@ -647,6 +647,11 @@ since #122.
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
     whole canonical text. `lost_comments` is what the editor then says it lost.
   - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
+- **Several blocks of props (2026-12-27, ADR 0097, issue #325):** one block is `Entity::props`, several
+  are `Entity::blocks` (scene v13, prefab v11): read `Entity::blocks()` / `DrawItem::blocks()`, never
+  `props` alone; write `set_blocks`. TSCN v17 only for a node with several or a disabled one: an entry per
+  block in the props section, the disabled flag in the top bit of the kind's length. `BlockOverride` names
+  a block by (kind, nth from 0). Tests: `crates/scene/tests/blocks.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that

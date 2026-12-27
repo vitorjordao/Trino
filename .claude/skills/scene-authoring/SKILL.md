@@ -348,6 +348,11 @@ props: Some((
   scene of the project.
 - **Prefab overrides:** `(target: "bulb", props: [(key: "rate", value: F32(9.0))])`: a value of
   an existing key, same type.
+- **Several blocks** (scene v13, prefab v11, TSCN v17, ADR 0097): `blocks: [(kind: "mover", fields: [..]),
+  (kind: "trigger", enabled: false), (kind: "trigger", fields: [..])]` **instead of** `props`, in the order
+  the game reads them. Override of one: `(target: "bell", blocks: [(kind: "trigger", nth: 1, fields:
+  [(key: "n", value: I32(3))])])`, `nth` from 0. Read `baked.blocks(node)`, `block(node, "trigger", 1)`,
+  `block.enabled()`. Messages name one as `post [trigger #2]` (the second).
 - **Baked:** a scene with props bakes as TSCN v11 (the writer picks the lowest version that holds the
   scene: turned boxes alone are v10, neither is the v9 blob it always was). `scene export` writes `PROPS_BYTES` and `PROPS` (a `PropsSection`) beside `NODES`,
   the same bytes. Read with `BakedScene::props(node)` / `PROPS.props(node)`:

@@ -51,6 +51,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`trino_scene::Transform` and `TransformOverride` have one more field, `quat`** (ADR 0096). Only a
   tool of the project that builds scenes in Rust sees it: end a literal in `..Default::default()`, and
   turn an entity with `Transform::set_rot`.
+- **`trino_scene::PropsComponent` and `NodeProps` have one more field, `enabled`, and `Entity` one,
+  `blocks`** (ADR 0097). Only a tool of the project that builds scenes in Rust sees it: use
+  `PropsComponent::new(kind)`, and read `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -191,6 +194,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **Several blocks of props on an entity** (GitHub #325, [ADR 0097](docs/adr/0097-several-blocks.md)):
+  `blocks: [..]` in order, a kind more than once, each `enabled` or not; `BakedScene::blocks(node)`,
+  `block(node, kind, nth)` and `Props::enabled()` read them, the Inspector adds, moves, switches off and
+  removes them (its long lists of kinds, entities and assets have a search box), and an instance changes
+  one by kind and occurrence. A scene with one block per entity
+  keeps its text and its bytes. The Unity importer keeps every class of an object that becomes props, and
+  a component that is off is a block with `enabled: false`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

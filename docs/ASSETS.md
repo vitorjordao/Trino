@@ -610,6 +610,12 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **Several blocks of props** (`blocks`, scene v13, prefab v11, TSCN v17,
+  [ADR 0097](adr/0097-several-blocks.md)): `blocks: [(kind: "mover", fields: [..]), (kind: "trigger",
+  enabled: false), (kind: "trigger", fields: [..])]` on an entity that has more than one; one block stays
+  `props`. The order is kept, a kind may repeat and `enabled` is only a value the game reads. An instance
+  changes one with `blocks: [(kind: "trigger", nth: 1, enabled: false, fields: [..])]` in its override
+  (`nth` from 0). A scene with at most one block per node, all enabled, bakes as before.
 - **What props hold** (`assets/props.schema.ron`, optional,
   [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
   fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A

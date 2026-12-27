@@ -324,7 +324,7 @@ fn indent(text: &str, at: usize) -> &str {
 fn id<'a>(text: &'a str, item: &Item) -> Option<&'a str> {
     let fields = &item.node.group.as_ref()?.items;
     let named = |k: &&str| fields.iter().find(|f| f.key.as_deref() == Some(*k));
-    let f = ["name", "key", "target"].iter().find_map(named)?;
+    let f = ["name", "key", "target", "kind"].iter().find_map(named)?;
     Some(&text[f.node.start..f.node.end])
 }
 

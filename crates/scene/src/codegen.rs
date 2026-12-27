@@ -602,10 +602,11 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
             .collect();
         let _ = writeln!(
             out,
-            "// node {} \"{}\" kind \"{}\": {}",
+            "// node {} \"{}\" kind \"{}\"{}: {}",
             n.node,
             esc(at).replace('\n', " "),
             esc(&n.kind).replace('\n', " "),
+            if n.enabled { "" } else { " (disabled)" },
             fields.join(", ").replace('\n', " ")
         );
     }

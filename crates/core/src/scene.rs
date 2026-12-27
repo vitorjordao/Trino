@@ -799,6 +799,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a decal, a clamped or a scrolling texture on some draw (with or without the rest) | v14 ([`TSCN_TEXTURE_VERSION`]) |
 /// | a stylized liquid on some node (with or without the rest) | v15 ([`TSCN_LIQUID_VERSION`]) |
 /// | a light on some node (with or without the rest) | v16 ([`TSCN_LIGHTS_VERSION`]) |
+/// | several blocks of props on a node, or a disabled one (with or without the rest) | v17 ([`TSCN_BLOCKS_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -836,7 +837,13 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// and a node names its own in two bytes of its glow that were reserved.
 /// `parse` does not look at it either ([`BakedScene::validate_lights`]).
 ///
-/// Readers take v8 to v16; an older reader refuses what is above its version.
+/// v17 (issue #325, ADR 0097): some node has several blocks of props, or one
+/// that is disabled. v16's layout, the three pointers there (length 0 for the
+/// section the scene has not); what is new is an entry of the props section
+/// with the node of the one before it, and the top bit of its kind's length,
+/// which a v16 reader would call damaged.
+///
+/// Readers take v8 to v17; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -858,6 +865,9 @@ pub const TSCN_LIQUID_VERSION: u16 = 15;
 /// The version of a scene where some node carries a light (see
 /// [`TSCN_VERSION`]).
 pub const TSCN_LIGHTS_VERSION: u16 = 16;
+/// The version of a scene where some node has several blocks of props, or a
+/// disabled one (see [`TSCN_VERSION`]).
+pub const TSCN_BLOCKS_VERSION: u16 = 17;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1026,9 +1036,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // without the physics section's pointer, a v10 one is a v11 without
     // the props section's, a v11 one is a v12 without the surfaces
     // section's, and a v12 one is a v13, a v14 or a v15 whose materials are
-    // the defaults, and a v15 one is a v16 without the lights section's.
+    // the defaults, a v15 one is a v16 without the lights section's, and a
+    // v16 one is a v17 with a block of props per node.
     let env = match version {
-        TSCN_LIGHTS_VERSION => TSCN_ENV_V16_BYTES,
+        TSCN_LIGHTS_VERSION | TSCN_BLOCKS_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
@@ -1274,9 +1285,20 @@ impl<'a> TscnView<'a> {
         tscn_props_section(self.bytes, self.env, self.strings, self.node_count)
     }
 
-    /// Node `i`'s props, `None` when it has none.
+    /// Node `i`'s props (its first block), `None` when it has none.
     pub fn props(&self, i: usize) -> Option<crate::props::Props<'a>> {
         self.props_section().props(i)
+    }
+
+    /// Every block of props of node `i`, in the order of the file
+    /// ([`crate::props::PropsSection::blocks`]).
+    pub fn blocks(&self, i: usize) -> impl Iterator<Item = crate::props::Props<'a>> + use<'a> {
+        self.props_section().blocks(i)
+    }
+
+    /// Node `i`'s `nth` block (from 0) of `kind`.
+    pub fn block(&self, i: usize, kind: &str, nth: usize) -> Option<crate::props::Props<'a>> {
+        self.props_section().block(i, kind, nth)
     }
 
     /// [`BakedScene::validate_props`].
@@ -1390,6 +1412,17 @@ impl BakedScene {
     /// node has none. No allocation: a reader over the blob.
     pub fn props(&self, i: usize) -> Option<crate::props::Props<'static>> {
         self.props_section().props(i)
+    }
+
+    /// Every block of props of node `i`, in the order of the file
+    /// ([`crate::props::PropsSection::blocks`]).
+    pub fn blocks(&self, i: usize) -> impl Iterator<Item = crate::props::Props<'static>> + use<> {
+        self.props_section().blocks(i)
+    }
+
+    /// Node `i`'s `nth` block (from 0) of `kind`.
+    pub fn block(&self, i: usize, kind: &str, nth: usize) -> Option<crate::props::Props<'static>> {
+        self.props_section().block(i, kind, nth)
     }
 
     /// Whether the surfaces section (v12) is whole: every count, node index

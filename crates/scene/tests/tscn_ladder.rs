@@ -22,9 +22,9 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION,
-    TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
+    TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -170,7 +170,7 @@ fn data_table_len(blob: &[u8]) -> usize {
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
             TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
-            TSCN_LIGHTS_VERSION => 24,
+            TSCN_LIGHTS_VERSION | TSCN_BLOCKS_VERSION => 24,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -273,10 +273,10 @@ fn each_version_loads_and_the_next_is_refused() {
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_LIGHTS_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_BLOCKS_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_LIGHTS_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_BLOCKS_VERSION + 1)
         );
         assert!(BakedScene::parse(Box::leak(blob.into_boxed_slice())).is_ok());
     }

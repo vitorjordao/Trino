@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use crate::anim::{bare, bare_ser};
 use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 
-/// v10: an exact rotation beside the angles (`transform.quat`, issue #327,
+/// v11: several blocks of props on an entity, and what an instance changes in
+/// each (`blocks`, issue #325, ADR 0097). v10: an exact rotation beside the angles (`transform.quat`, issue #327,
 /// ADR 0096). v9: what a nested instance can change in a part grows (issue #175, ADR
 /// 0092). v8: a `light` on an entity (issue #176, ADR 0088). v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
 /// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
@@ -26,7 +27,7 @@ use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 /// per-platform variants (`platforms`, see [`crate::platform`]). Files of every
 /// version load unchanged, and are written with the lowest one that holds
 /// them, from [`PREFAB_BASE_VERSION`] up, as scenes are.
-pub const PREFAB_VERSION: u32 = 10;
+pub const PREFAB_VERSION: u32 = 11;
 
 /// The version of a prefab that uses nothing a later one added.
 pub const PREFAB_BASE_VERSION: u32 = 9;
@@ -69,12 +70,14 @@ impl Prefab {
         }
         fn walk(e: &Entity, path: &str, root: &str, out: &mut Vec<String>) {
             let mut fields: Vec<(&str, &crate::PropField)> = Vec::new();
-            if let Some(p) = &e.props {
+            for p in e.blocks() {
                 fields.extend(p.fields.iter().map(|f| ("", f)));
             }
             if let Some(inst) = &e.prefab {
                 for o in &inst.overrides {
-                    fields.extend(o.props.iter().map(|f| (o.target.as_str(), f)));
+                    let blocks = o.blocks.iter().flat_map(|b| &b.fields);
+                    let all = o.props.iter().chain(blocks);
+                    fields.extend(all.map(|f| (o.target.as_str(), f)));
                 }
             }
             for (target, f) in fields {
@@ -122,9 +125,12 @@ impl Prefab {
 
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
-        match crate::uses_quat(&self.root) {
-            true => 10,
-            false => PREFAB_BASE_VERSION,
+        if crate::uses_blocks(&self.root) {
+            11
+        } else if crate::uses_quat(&self.root) {
+            10
+        } else {
+            PREFAB_BASE_VERSION
         }
     }
 
@@ -183,6 +189,10 @@ pub struct Override {
     /// must exist there with the same type, or `scene check` says so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::PropField>,
+    /// What the instance changes in a part with several blocks, block by
+    /// block (issue #325, ADR 0097). (`props` is the part's first block.)
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<BlockOverride>,
     /// Where the part is in this instance; what is left out follows the
     /// prefab.
     #[serde(default, skip_serializing_if = "TransformOverride::is_empty")]
@@ -193,6 +203,51 @@ pub struct Override {
     /// Another collider for the part, or none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider: Option<ColliderOverride>,
+}
+
+/// What an instance changes in one block of a part, named by its kind and
+/// which of that kind it is: `(kind: "trigger", nth: 1, enabled: false)` is
+/// the second `trigger`.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+#[serde(deny_unknown_fields)]
+pub struct BlockOverride {
+    pub kind: String,
+    /// From 0, among the part's blocks of this kind.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub nth: usize,
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub enabled: Option<bool>,
+    /// Each key must be in the block, with the same type.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<crate::PropField>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+impl BlockOverride {
+    /// Does it change nothing?
+    pub fn is_empty(&self) -> bool {
+        self.enabled.is_none() && self.fields.is_empty()
+    }
+}
+
+/// Take the values of `fields` for the keys `block` has with the same type
+/// (another type or a new key is left out, and reported by
+/// [`Override::props_problems`]).
+fn set_fields(block: &mut crate::PropsComponent, fields: &[crate::PropField]) {
+    for f in fields {
+        let mut slots = block.fields.iter_mut();
+        if let Some(slot) = slots.find(|x| x.key == f.key && x.value.ty() == f.value.ty()) {
+            slot.value = f.value.clone();
+        }
+    }
 }
 
 /// The place of a prefab's part in one instance (`transform: (pos: (0.0,
@@ -304,19 +359,32 @@ impl Override {
             Some(ColliderOverride::Remove) => entity.collider = None,
             None => {}
         }
-        // A key the target has, with the same type: a different type or a
-        // new key is left out here, and reported by `props_problems`.
-        if let Some(props) = entity.props.as_mut() {
-            for f in &self.props {
-                if let Some(slot) = props
-                    .fields
-                    .iter_mut()
-                    .find(|x| x.key == f.key && x.value.ty() == f.value.ty())
-                {
-                    slot.value = f.value.clone();
-                }
+        if let Some(first) = entity.blocks_mut().next() {
+            set_fields(first, &self.props);
+        }
+        for o in &self.blocks {
+            let mut same = entity.blocks_mut().filter(|p| p.kind == o.kind);
+            if let Some(block) = same.nth(o.nth) {
+                set_fields(block, &o.fields);
+                block.enabled = o.enabled.unwrap_or(block.enabled);
             }
         }
+    }
+
+    /// The fields it gives a block of its target: the `nth` of `kind`,
+    /// `first` when that is the part's first block.
+    pub fn fields_of<'a>(
+        &'a self,
+        first: bool,
+        kind: &'a str,
+        nth: usize,
+    ) -> impl Iterator<Item = &'a crate::PropField> {
+        let named = self
+            .blocks
+            .iter()
+            .filter(move |b| b.kind == kind && b.nth == nth);
+        let props = self.props.iter().filter(move |_| first);
+        props.chain(named.flat_map(|b| &b.fields))
     }
 
     /// Everything wrong with it against the prefab, its target aside.
@@ -342,35 +410,58 @@ impl Override {
     /// targets in the prefab (`target` as in [`find_by_name_path_ref`]): no
     /// props there, a key the prefab does not have, a different type.
     pub fn props_problems(&self, prefab_root: &Entity) -> Vec<String> {
-        if self.props.is_empty() {
+        if self.props.is_empty() && self.blocks.is_empty() {
             return Vec::new();
         }
         let Some(target) = find_by_name_path_ref(prefab_root, &self.target) else {
             return Vec::new(); // a stale target: reported on its own
         };
-        let Some(base) = target.props.as_ref() else {
-            return vec![format!(
+        let mut out = Vec::new();
+        let mut check = |base: &crate::PropsComponent, fields: &[crate::PropField], of: &str| {
+            for f in fields {
+                match base.get(&f.key) {
+                    None => out.push(format!(
+                        "override of `{}` sets the prop `{}`{of}, which the prefab does not have",
+                        self.target, f.key
+                    )),
+                    Some(v) if v.ty() != f.value.ty() => out.push(format!(
+                        "override of `{}` sets the prop `{}`{of} as {}, but it is {} in the prefab",
+                        self.target,
+                        f.key,
+                        f.value.ty().label(),
+                        v.ty().label()
+                    )),
+                    Some(_) => {}
+                }
+            }
+        };
+        let mut missing = Vec::new();
+        match target.blocks().next() {
+            Some(first) => check(first, &self.props, ""),
+            None if self.props.is_empty() => {}
+            None => missing.push(format!(
                 "override of `{}` sets props, but it has none in the prefab",
                 self.target
-            )];
-        };
-        let mut out = Vec::new();
-        for f in &self.props {
-            match base.get(&f.key) {
-                None => out.push(format!(
-                    "override of `{}` sets the prop `{}`, which the prefab does not have",
-                    self.target, f.key
+            )),
+        }
+        for (i, o) in self.blocks.iter().enumerate() {
+            let label = crate::props::block_label(&o.kind, o.nth);
+            match target.block(&o.kind, o.nth) {
+                Some(block) => check(block, &o.fields, &format!(" of its block `{label}`")),
+                None => missing.push(format!(
+                    "override of `{}` changes its block `{label}`, which the prefab does not have",
+                    self.target
                 )),
-                Some(v) if v.ty() != f.value.ty() => out.push(format!(
-                    "override of `{}` sets the prop `{}` as {}, but it is {} in the prefab",
-                    self.target,
-                    f.key,
-                    f.value.ty().label(),
-                    v.ty().label()
-                )),
-                Some(_) => {}
+            }
+            let twice = |p: &BlockOverride| (&p.kind, p.nth) == (&o.kind, o.nth);
+            if self.blocks[..i].iter().any(twice) {
+                missing.push(format!(
+                    "override of `{}` changes its block `{label}` twice",
+                    self.target
+                ));
             }
         }
+        out.extend(missing);
         out
     }
 }

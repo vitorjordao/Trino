@@ -627,6 +627,64 @@ fn scene_check_reads_what_instances_change() {
     assert!(err.contains("warning: ") && err.contains(said), "{err}");
 }
 
+/// Every check of `props` holds for each block of an entity with several, and
+/// says which (issue #325): the manifest, the kinds of two scenes, the
+/// schema, an instance's change, hidden entities too.
+#[test]
+fn scene_check_names_the_block() {
+    let tmp = tempfile::tempdir().unwrap();
+    let blocks = |v: &str| {
+        format!(
+            r#"blocks: [(kind: "sfx", fields: [(key: "play", value: Asset("sounds/pop"))]),
+                (kind: "warp", fields: [(key: "lift", value: F32(0.5))]),
+                (kind: "warp", enabled: false, fields: [{v}])]"#
+        )
+    };
+    let bad = r#"(key: "lift", value: I32(1)), (key: "cue", value: Asset("sounds/popp"))"#;
+    let a = format!(
+        r#"(version: 13, name: "a", entities: [(name: "pad", {})])"#,
+        blocks("")
+    );
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "pad2", {}),
+            (name: "s-1", prefab: Some((path: "prefabs/spawner", overrides: [
+                (target: "nozzle", blocks: [(kind: "coin", nth: 1, enabled: false)])])))])"#,
+        blocks(bad)
+    );
+    props_project(tmp.path(), &[("a.scene.ron", &a), ("b.scene.ron", &b)]);
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for want in [
+        "b.scene.ron: pad2 [warp #2]: props `lift` is i32, but `pad [warp]` in ",
+        "pad2 [warp #2]: props `cue` names the asset `sounds/popp`",
+        "s-1: override of `nozzle` changes its block `coin #2`, which the prefab does not have",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+    // With a schema, in what is hidden too.
+    std::fs::write(
+        tmp.path().join("assets/props.schema.ron"),
+        r#"(version: 1, kinds: [(kind: "sfx", fields: [(key: "play", default: Asset(""))]),
+            (kind: "warp", fields: [(key: "lift", default: F32(0.5), max: 1.0)]),
+            (kind: "spawner", fields: [(key: "what", default: Asset(""))])])"#,
+    )
+    .unwrap();
+    let far = r#"(key: "lift", value: F32(2.0))"#;
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "off", visible: false, {})])"#,
+        blocks(far)
+    );
+    std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    let (ok, err) = check();
+    let want = "off [warp #2]: props `lift` is 2, out of the schema's range";
+    assert!(!ok && err.matches(want).count() == 1, "{err}");
+}
+
 /// Two rotations in one transform are a warning, a `quat` that is none is an
 /// error, hidden entities included (issue #327).
 #[test]

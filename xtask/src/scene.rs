@@ -197,14 +197,9 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
             problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
         }
     }
-    // (kind, key) -> (type, scene, entity): a kind's keys have one type in
-    // the whole project, not only in one scene (the reader's `get_f32` would
-    // see `None` in the other scene). A key the project's schema has is held
-    // to the schema instead.
-    let mut kinds: std::collections::BTreeMap<
-        (String, String),
-        (trino_scene::PropType, String, String),
-    > = Default::default();
+    // (A kind's keys have one type in the whole project, not only in one
+    // scene.)
+    let mut kinds = trino_scene::props::KindTypes::default();
     let scenes: Vec<PathBuf> = if files.is_empty() {
         let mut v: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
             .map(|d| {
@@ -288,33 +283,8 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                 );
                 let here = path.display().to_string();
                 for item in &r.items {
-                    let Some(p) = &item.props else { continue };
-                    for f in &p.fields {
-                        let declared = lib.props_schema.as_ref();
-                        if declared.is_some_and(|s| s.declares(&p.kind, &f.key)) {
-                            continue;
-                        }
-                        let ty = f.value.ty();
-                        let key = (p.kind.clone(), f.key.clone());
-                        match kinds.get(&key) {
-                            Some((t, scene, entity)) if *t != ty && *scene != here => {
-                                problems.push(format!(
-                                    "{here}: {}: props `{}` is {}, but `{entity}` in {scene} has \
-                                     it as {} in kind `{}` (a kind's key has one type in the \
-                                     project)",
-                                    item.name,
-                                    f.key,
-                                    ty.label(),
-                                    t.label(),
-                                    p.kind
-                                ));
-                            }
-                            Some(_) => {}
-                            None => {
-                                kinds.insert(key, (ty, here.clone(), item.name.clone()));
-                            }
-                        }
-                    }
+                    let wrong = kinds.check(&here, item, lib.props_schema.as_ref());
+                    problems.extend(wrong.into_iter().map(|w| format!("{here}: {w}")));
                 }
                 println!("ok  {} ({} draw items)", path.display(), r.items.len());
             }

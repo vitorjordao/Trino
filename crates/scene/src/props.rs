@@ -17,6 +17,23 @@
 //! )),
 //! ```
 //!
+//! ## Several blocks
+//!
+//! An entity may have several (issue #325, ADR 0097), in order, a kind more
+//! than once, each on or off:
+//!
+//! ```ron
+//! blocks: [
+//!     (kind: "mover", fields: [(key: "speed", value: F32(1.5))]),
+//!     (kind: "trigger", enabled: false),
+//!     (kind: "trigger", fields: [(key: "opens", value: Entity("gate"))]),
+//! ],
+//! ```
+//!
+//! One block is written as `props`, as it always was, and several as
+//! `blocks`; a file with both has `props` first. [`crate::Entity::blocks`]
+//! reads them whichever way they were written.
+//!
 //! ## Entity references
 //!
 //! `Entity("...")` is a name path, resolved at bake time to the node's index
@@ -51,23 +68,64 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
 use trino_core::props::{
-    NO_NODE, PROP_LIST, PROPS_ENTRY_BYTES, PROPS_FIELD_BYTES, PROPS_HEADER, PROPS_MAX_FIELDS,
-    PROPS_MAX_NAME,
+    NO_NODE, PROP_LIST, PROPS_DISABLED, PROPS_ENTRY_BYTES, PROPS_FIELD_BYTES, PROPS_HEADER,
+    PROPS_MAX_FIELDS, PROPS_MAX_NAME,
 };
 
 /// Longest key or kind, in bytes (the format's limit).
 pub const MAX_NAME_BYTES: usize = PROPS_MAX_NAME;
-/// Most fields one entity may have (the format's limit).
+/// Most fields one block may have (the format's limit).
 pub const MAX_FIELDS: usize = PROPS_MAX_FIELDS;
 
-/// An entity's props: what the game switches on (`kind`) and its fields.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
+/// A block of an entity's props: what the game switches on (`kind`) and its
+/// fields.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct PropsComponent {
     /// `"patrol"`, `"door"`: what the game switches on. Required.
     pub kind: String,
+    /// `false` is baked like the rest and reads as such
+    /// (`Props::enabled`): what it means is the game's.
+    #[serde(default = "crate::yes", skip_serializing_if = "crate::is_true")]
+    pub enabled: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub fields: Vec<PropField>,
+}
+
+impl Default for PropsComponent {
+    fn default() -> Self {
+        PropsComponent::new("")
+    }
+}
+
+/// `door` for the only block of its kind or the first, `door #2` for the
+/// second: how messages and tools name a block.
+pub fn block_label(kind: &str, nth: usize) -> String {
+    match nth {
+        0 => kind.to_string(),
+        n => format!("{kind} #{}", n + 1),
+    }
+}
+
+/// Where a message about a block is: the entity, and the block when it has
+/// several (`post`, `post [door #2]`).
+pub fn at_block(entity: &str, many: bool, kind: &str, nth: usize) -> String {
+    match many {
+        true => format!("{entity} [{}]", block_label(kind, nth)),
+        false => entity.to_string(),
+    }
+}
+
+/// `blocks` with which of its kind each one is, from 0.
+pub fn numbered<'a>(
+    blocks: impl Iterator<Item = &'a PropsComponent>,
+) -> impl Iterator<Item = (usize, &'a PropsComponent)> {
+    let mut seen: BTreeMap<&str, usize> = BTreeMap::new();
+    blocks.map(move |p| {
+        let n = seen.entry(p.kind.as_str()).or_default();
+        *n += 1;
+        (*n - 1, p)
+    })
 }
 
 /// One field: a key and a typed value. `R` is how an entity reference is
@@ -224,6 +282,7 @@ impl PropsComponent {
     pub fn new(kind: impl Into<String>) -> Self {
         PropsComponent {
             kind: kind.into(),
+            enabled: true,
             fields: Vec::new(),
         }
     }
@@ -252,7 +311,7 @@ impl PropsComponent {
         }
         if self.fields.len() > MAX_FIELDS {
             out.push(format!(
-                "props has {} fields, more than the {MAX_FIELDS} an entity may have",
+                "props has {} fields, more than the {MAX_FIELDS} a block may have",
                 self.fields.len()
             ));
         }
@@ -284,14 +343,65 @@ impl PropsComponent {
     }
 }
 
-/// One node's props after the bake resolved its references: the node's
+/// The type each key of each kind has, over the scenes of a project: a kind's
+/// key has one, or the reader's `get_f32` would see `None` in the other scene.
+/// (One scene is held to it by [`crate::resolve`].)
+#[derive(Clone, Debug, Default)]
+pub struct KindTypes {
+    /// (kind, key) -> (type, file, where in it).
+    seen: BTreeMap<(String, String), (PropType, String, String)>,
+}
+
+impl KindTypes {
+    /// What of `item`, of the scene `file`, another file has with another
+    /// type. A key the project's schema has is held to the schema instead.
+    pub fn check(
+        &mut self,
+        file: &str,
+        item: &crate::DrawItem,
+        schema: Option<&crate::schema::PropsSchema>,
+    ) -> Vec<String> {
+        let mut out = Vec::new();
+        for (at, p) in item.blocks_at() {
+            for f in &p.fields {
+                if schema.is_some_and(|s| s.declares(&p.kind, &f.key)) {
+                    continue;
+                }
+                let ty = f.value.ty();
+                let key = (p.kind.clone(), f.key.clone());
+                let first = || (ty, file.to_string(), at.clone());
+                let (known, scene, entity) = self.seen.entry(key).or_insert_with(first);
+                if *known != ty && scene != file {
+                    out.push(format!(
+                        "{at}: props `{}` is {}, but `{entity}` in {scene} has it as {} in kind \
+                         `{}` (a kind's key has one type in the project)",
+                        f.key,
+                        ty.label(),
+                        known.label(),
+                        p.kind
+                    ));
+                }
+            }
+        }
+        out
+    }
+}
+
+/// One block of a node after the bake resolved its references: the node's
 /// index in the exported list and entity fields as node indices
 /// ([`NO_NODE`] when unset).
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeProps {
     pub node: u32,
     pub kind: String,
+    pub enabled: bool,
     pub fields: Vec<PropField<u32>>,
+}
+
+/// Does the props section of these need a TSCN v17: several blocks on a node,
+/// or a disabled one ([`trino_core::scene::TSCN_BLOCKS_VERSION`])?
+pub fn needs_blocks(nodes: &[NodeProps]) -> bool {
+    nodes.iter().any(|n| !n.enabled) || nodes.windows(2).any(|w| w[0].node == w[1].node)
 }
 
 /// Why a section cannot be written.
@@ -300,14 +410,14 @@ fn too_big(what: &str) -> String {
 }
 
 /// The props section's bytes ([`trino_core::props`]) for `nodes`, ascending
-/// by node. Strings are written once. Deterministic.
+/// by node, a node's blocks in their order. Strings are written once. Deterministic.
 ///
 /// It writes only what `PropsSection::parse` accepts, and that is what keeps
 /// the validator linear (ADR 0053 §7): the pool is whole strings appended
 /// one after another (valid UTF-8 as a whole), each list's words are
 /// appended when its field is written (lists follow one another in field
 /// order and never overlap), unused payload words are zero, and it refuses
-/// an empty or too long kind or key, a key twice in one node, more than
+/// an empty or too long kind or key, a key twice in one block, more than
 /// [`MAX_FIELDS`] fields and a non-finite float (all of them `scene check`
 /// errors first).
 pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
@@ -328,7 +438,7 @@ pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
     };
     let mut prev: Option<u32> = None;
     for n in nodes {
-        if prev.is_some_and(|p| n.node <= p) || n.node == NO_NODE {
+        if prev.is_some_and(|p| n.node < p) || n.node == NO_NODE {
             return Err("props entries must ascend by node".into());
         }
         prev = Some(n.node);
@@ -370,7 +480,7 @@ pub fn write_section(nodes: &[NodeProps]) -> Result<Vec<u8>, String> {
         entries.push([
             n.node,
             ko,
-            kl,
+            if n.enabled { kl } else { kl | PROPS_DISABLED },
             u32::try_from(fields.len()).map_err(|_| too_big("the fields"))?,
             u32::try_from(n.fields.len()).map_err(|_| too_big("the fields"))?,
         ]);

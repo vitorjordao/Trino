@@ -192,6 +192,7 @@ impl KindSchema {
     pub fn new_props(&self) -> PropsComponent {
         PropsComponent {
             kind: self.kind.clone(),
+            enabled: true,
             fields: self
                 .fields
                 .iter()
@@ -339,22 +340,34 @@ impl PropsSchema {
         } else {
             format!("{parent}/{}", e.name)
         };
-        let own = e.props.iter().flat_map(|p| self.check(p));
-        out.extend(own.map(|p| format!("{name}: {p}")));
+        let many = e.blocks().count() > 1;
+        for (nth, block) in crate::props::numbered(e.blocks()) {
+            let at = crate::props::at_block(&name, many, &block.kind, nth);
+            out.extend(self.check(block).into_iter().map(|p| format!("{at}: {p}")));
+        }
         if let Some(inst) = &e.prefab
             && let Some(prefab) = prefabs.get(&inst.path)
         {
             for o in &inst.overrides {
-                let part = find_by_name_path_ref(&prefab.root, &o.target);
-                let kind = part.and_then(|p| self.kind(&p.props.as_ref()?.kind));
-                let Some(kind) = kind else { continue };
+                let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
+                    continue;
+                };
                 // The part's name path, as `resolve` gives it.
                 let mut at = format!("{name}/{}", prefab.root.name);
                 for below in o.target.split('/').filter(|s| !s.is_empty()) {
                     at = format!("{at}/{below}");
                 }
-                let wrong = o.props.iter().filter_map(|f| kind.check(f));
-                out.extend(wrong.map(|p| format!("{at}: {p}")));
+                let many = part.blocks().count() > 1;
+                for (nth, block) in crate::props::numbered(part.blocks()) {
+                    let Some(kind) = self.kind(&block.kind) else {
+                        continue;
+                    };
+                    let at = crate::props::at_block(&at, many, &block.kind, nth);
+                    let first = part.blocks().next().is_some_and(|f| std::ptr::eq(f, block));
+                    let wrong = o.fields_of(first, &block.kind, nth);
+                    let wrong = wrong.filter_map(|f| kind.check(f));
+                    out.extend(wrong.map(|p| format!("{at}: {p}")));
+                }
             }
         }
         for c in &e.children {

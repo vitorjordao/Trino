@@ -485,6 +485,10 @@ fn a_kept_mesh_comes_back_and_is_counted() {
     // Refused: no more than half comes back, whatever the policy says, and the
     // rest is sent with each draw. A second refusal cuts no further.
     let half = r.kept_mesh_bytes() / 2;
+    r.set_memory_policy(MemoryPolicy {
+        kept_meshes: 2 * half,
+        ..MemoryPolicy::SAVE
+    });
     r.forget_gpu_meshes();
     for (what, policy) in [
         ("after a refusal", MemoryPolicy::SAVE),
@@ -508,9 +512,12 @@ fn a_kept_mesh_comes_back_and_is_counted() {
     textures(&mut next);
     assert_eq!(next.kept_meshes(), 0);
     assert_eq!(next.mesh_copies(), 0, "no copy without an owner");
-    // (Taking over applies the quality, and so its own antialiasing.)
-    dress(&mut next, look);
     assert_eq!(same_again(&mut next, "in another renderer"), sent);
+
+    // Little is held when the GPU refuses: all of it may come back.
+    assert!(next.kept_mesh_bytes() < MemoryPolicy::SAVE.kept_meshes / 32);
+    next.forget_gpu_meshes();
+    assert_eq!(same_again(&mut next, "refused with little held"), sent);
 }
 
 /// An empty mesh lets go of its id once the frame is drawn, and so does not

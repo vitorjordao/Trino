@@ -167,9 +167,9 @@ not in the repo. Rebuild them from the job definitions when needed.
   as a host name: "hostname contains invalid characters"; `trino-install`'s
   `resolve_url`, `xtask/tests/install_cli.rs`). Use `std::path::absolute` plus
   normalization (see `xtask/src/standalone.rs`).
-- **One red test job can hide another failure:** `cargo test --workspace` stops at the
-  first failing test binary, so a fixed Windows failure showed the next one only in
-  the following run. Read the job's log to its end before calling the fix complete.
+- **One red test job can hide another failure:** on Linux `cargo test --workspace` stops at the
+  first failing test binary, so the next failure only shows in the following run. (Windows and
+  macOS run with `--no-fail-fast`.) Read the job's log to its end before calling the fix complete.
 - **`new_render_pipeline_state … "Compilation failed"` on macOS** (2026-12-26) is no shader the
   compiler refuses: the runner's virtual GPU (`Apple Paravirtual device`) keeps about 1,200 of the
   engine's pipelines alive in a process and refuses the next in 1–2 ms, one it took before included.

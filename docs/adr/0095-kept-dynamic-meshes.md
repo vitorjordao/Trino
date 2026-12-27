@@ -77,7 +77,9 @@ profiles read `draw_mesh` as before.
   game's next draw fills it. `WebConfig::release_meshes` leaves their blobs alone, for no file holds
   a second copy.
 - After the first refusal that finds meshes held, they may take only half of what they took then,
-  for as long as that renderer lasts: what filled the memory is not all put back.
+  for as long as that renderer lasts: what filled the memory is not all put back. Never less than a
+  32nd of the policy (8 MiB on the PC, 4 in a page): what little is held when a window's targets are
+  refused is not what there was no room for.
 
 ## Consequences
 

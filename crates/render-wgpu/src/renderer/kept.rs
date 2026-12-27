@@ -165,13 +165,15 @@ impl PcRenderer {
 
     /// The GPU had no room: from the first such time that finds meshes held,
     /// they may take half of what they took then, and never more again in this
-    /// renderer. Their blobs go too, so that what is held fits under that.
+    /// renderer. Not less than a 32nd of the policy, though: little may be held
+    /// when the refusal comes, and that is not what there was no room for.
+    /// Their blobs go too, so that what is held fits under that.
     pub(super) fn cut_kept_room(&mut self) {
         let held = self.kept_mesh_bytes();
         if held == 0 || self.kept.cut.is_some() {
             return;
         }
-        self.kept.cut = Some(held / 2);
+        self.kept.cut = Some((held / 2).max(self.memory.policy.kept_meshes / 32));
         for e in self.kept.held.values_mut() {
             self.meshes.remove(&e.key);
             e.blob = 0;

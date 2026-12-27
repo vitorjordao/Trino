@@ -205,6 +205,24 @@ impl Parser<'_> {
     }
 }
 
+/// The first field of a file, `name: word`, without reading the rest.
+pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
+    let mut p = Parser { text, at: 0 };
+    p.skip()?;
+    p.word();
+    p.skip()?;
+    if p.peek()? != b'(' {
+        return None;
+    }
+    p.at += 1;
+    p.skip()?;
+    let key = p.field()?;
+    p.skip()?;
+    let value = p.word().to_string();
+    p.skip()?;
+    matches!(p.peek()?, b',' | b')').then_some((key, value))
+}
+
 fn parse(text: &str) -> Option<Node> {
     let mut p = Parser { text, at: 0 };
     let node = p.value(0)?;

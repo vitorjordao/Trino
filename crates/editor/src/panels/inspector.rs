@@ -229,7 +229,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         |ui| {
             let t = &mut e.transform;
             theme::vec3_row(ui, "Position", &mut t.pos, 0.05, "");
-            theme::vec3_row(ui, "Rotation", &mut t.rot, 0.5, "°");
+            rotation_row(ui, t);
             theme::vec3_row(ui, "Scale", &mut t.scale, 0.01, "");
             ui.horizontal(|ui| {
                 ui.add_space(64.0);
@@ -237,7 +237,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .small_button(format!("{} Reset", icon::ARROW_COUNTER_CLOCKWISE))
                     .clicked()
                 {
-                    *t = trino_scene::Transform::default();
+                    // (An entity with an exact rotation keeps having one.)
+                    *t = trino_scene::Transform {
+                        quat: t.quat.map(|_| [0.0, 0.0, 0.0, 1.0]),
+                        ..Default::default()
+                    };
                 }
                 if ui
                     .small_button("Uniform scale")
@@ -1175,6 +1179,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         });
 }
 
+/// The angles of `t`, and under them the exact rotation when it has one
+/// (issue #327): the angles are edited, and the exact one follows.
+fn rotation_row(ui: &mut egui::Ui, t: &mut trino_scene::Transform) {
+    let mut rot = t.rot;
+    theme::vec3_row(ui, "Rotation", &mut rot, 0.5, "°");
+    t.set_rot(rot);
+    exact_rotation(ui, t);
+}
+
+/// What the file has beside the angles, and what is wrong with it.
+pub(super) fn exact_rotation(ui: &mut egui::Ui, t: &trino_scene::Transform) {
+    let Some([x, y, z, w]) = t.quat else { return };
+    theme::prop(ui, "", |ui| {
+        let text = RichText::new("Exact rotation").size(11.5);
+        ui.label(text.color(c::TEXT_FAINT)).on_hover_text(format!(
+            "quat: ({x:?}, {y:?}, {z:?}, {w:?})\nThe rotation the game gets, bit for bit. \
+             Turning the entity works it out again from the angles."
+        ));
+    });
+    let wrong = t.quat_problem().map(String::from);
+    if let Some(p) = wrong.or_else(|| t.rotation_mismatch()) {
+        props::warn(ui, &p);
+    }
+}
+
 /// The prefab's own parts (in-place editing): transform and material per
 /// part, recursively. Returns true when something changed.
 fn part_source_editor(
@@ -1194,7 +1223,7 @@ fn part_source_editor(
         .show(ui, |ui| {
             let before = e.transform;
             theme::vec3_row(ui, "Position", &mut e.transform.pos, 0.05, "");
-            theme::vec3_row(ui, "Rotation", &mut e.transform.rot, 0.5, "°");
+            rotation_row(ui, &mut e.transform);
             theme::vec3_row(ui, "Scale", &mut e.transform.scale, 0.01, "");
             changed |= e.transform != before;
             if let Some(m) = &mut e.model {

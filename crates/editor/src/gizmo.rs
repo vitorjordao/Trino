@@ -1074,11 +1074,16 @@ impl Drag {
             }
             Handle::Ring(k) => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
-                t.rot = rotate_euler(self.start.rot, &self.parent, k, deg);
+                if deg != 0.0 {
+                    t.set_rot(rotate_euler(self.start.rot, &self.parent, k, deg));
+                }
             }
             Handle::ViewRing => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
-                t.rot = rotate_euler_axis(self.start.rot, &self.parent, self.view_axis, deg);
+                if deg != 0.0 {
+                    let (start, axis) = (self.start.rot, self.view_axis);
+                    t.set_rot(rotate_euler_axis(start, &self.parent, axis, deg));
+                }
             }
         }
         t
@@ -2355,6 +2360,28 @@ mod tests {
         assert_eq!(t.rot[0], 0.0);
         assert_eq!(t.rot[1], 0.0);
         assert_eq!(t.rot[2].abs(), 90.0, "{:?}", t.rot);
+        assert_eq!(
+            t.quat, None,
+            "an entity without an exact rotation gets none"
+        );
+
+        // With an exact rotation (issue #327): the drag works it out from the
+        // angles, and back at the start it is the file's, to the bit.
+        let local = Transform {
+            quat: Some([-0.0, 1.0e-20, 0.0, 2.0]),
+            ..local
+        };
+        let drag = Drag {
+            start: local,
+            ..drag
+        };
+        let t = drag.update(&proj, o + Vec2::new(0.0, 40.0), true);
+        let q = trino_core::Quat::from_euler_degrees(t.rot);
+        assert_eq!(t.quat, Some([q.x, q.y, q.z, q.w]));
+        assert_eq!(t.rotation_mismatch(), None);
+        let bits = |t: Transform| t.quat.unwrap().map(f32::to_bits);
+        assert_eq!(bits(drag.update(&proj, start, true)), bits(local));
+        assert_eq!(bits(drag.update(&proj, start, false)), bits(local));
 
         // Ground-plane move from a camera looking down.
         let cam = Camera3 {

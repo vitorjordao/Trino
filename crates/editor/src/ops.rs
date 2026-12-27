@@ -61,7 +61,9 @@ pub fn set_world_pose(scene: &mut Scene, path: &[usize], p: Vec3, world_deg: [f3
     }
     match scene.get_mut(path) {
         Some(e) => {
-            e.transform.rot = crate::gizmo::local_rotation(&parent, world_deg, e.transform.rot);
+            let now = e.transform.rot;
+            let rot = crate::gizmo::local_rotation(&parent, world_deg, now);
+            e.transform.set_rot(rot);
             true
         }
         None => false,

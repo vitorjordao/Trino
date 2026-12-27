@@ -647,6 +647,12 @@ since #122.
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
     whole canonical text. `lost_comments` is what the editor then says it lost.
   - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
+- **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
+  is the rotation when present, `rot` is for people; `set_rot` changes both through
+  `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that
+  holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
+  `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
+  Tests: `crates/scene/tests/exact_rotation.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

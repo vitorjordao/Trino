@@ -12,8 +12,9 @@
 //!   whose key has another type in another scene (issue #174). With
 //!   `assets/props.schema.ron` every `props`, in scenes and prefabs, hidden
 //!   entities included, is held to it (issue #175), and what an instance
-//!   gives a part too. An override whose target names several parts is a
-//!   warning, and the exit code stays 0.
+//!   gives a part too. An override whose target names several parts, and a
+//!   transform whose `rot` and `quat` are two rotations (issue #327), are
+//!   warnings, and the exit code stays 0.
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
 //!   scene as `no_std` Rust data (`trino_core::SceneNode`) for console
 //!   games, with that platform's variants applied (default `pc`; a hardware
@@ -27,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trino_scene::prefab::ambiguous_overrides;
-use trino_scene::{Library, Scene, Target, codegen, resolve_for};
+use trino_scene::{Library, Scene, Target, codegen, resolve_for, rotation_mismatches};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
                      cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
@@ -174,6 +175,7 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     let mut note = |e: &trino_scene::Entity, file: &Path| {
         let mut out = Vec::new();
         ambiguous_overrides(e, "", &lib.prefabs, &mut out);
+        rotation_mismatches(e, "", &lib.prefabs, &mut out);
         notes.extend(out.into_iter().map(|n| format!("{}: {n}", file.display())));
     };
     for (logical, prefab) in &lib.prefabs {
@@ -251,6 +253,16 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                 for e in &scene.entities {
                     note(e, path);
                 }
+                scene.walk(|at, e| {
+                    let Some(p) = e.transform.quat_problem() else {
+                        return;
+                    };
+                    let w = format!("{}: {p}", scene.draw_name(at).unwrap_or_default());
+                    // (What it draws has said so.)
+                    if !r.warnings.contains(&w) {
+                        problems.push(format!("{}: {w}", path.display()));
+                    }
+                });
                 // `resolve` holds what it draws to the schema; an entity
                 // that is hidden is still a file's mistake.
                 let mut hidden = Vec::new();

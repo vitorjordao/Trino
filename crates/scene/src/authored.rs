@@ -1,0 +1,151 @@
+//! A scene as it was authored, for a project's own bake (issue #327).
+//!
+//! [`crate::resolve`] flattens a scene into what is drawn: world matrices,
+//! and nothing of an entity that is hidden. [`authored`] keeps what the file
+//! says instead: **every** entity, hidden ones and what is under them too,
+//! with its parent and its own `transform` (the exact position, rotation and
+//! scale, bit for bit), and every prefab instance replaced by its parts with
+//! the instance's overrides applied.
+//!
+//! ```
+//! # use trino_scene::{Library, Scene, authored};
+//! # let text = "(version: 11, name: \"s\", entities: [(name: \"a\", visible: false)])";
+//! let scene = Scene::from_ron(text).unwrap();
+//! let all = authored(&scene, &Library::default());
+//! for e in &all.entities {
+//!     let t = &e.entity.transform;
+//!     let _ = (&e.name, e.parent, e.entity.visible, t.pos, t.rotation(), t.scale);
+//! }
+//! assert!(all.problems.is_empty());
+//! ```
+
+use std::borrow::Cow;
+
+use crate::resolve::MAX_PREFAB_DEPTH;
+use crate::{Entity, Library, Scene};
+
+/// One entity of a scene or part of a prefab instance.
+#[derive(Clone, Debug)]
+pub struct AuthoredEntity<'a> {
+    /// Its name path from the scene root, as [`crate::DrawItem::name`] has
+    /// it: a prefab's parts go on from the instance (`lamp-1/lamp/bulb`).
+    pub name: String,
+    /// What it hangs from, an index of [`Authored::entities`]: always before
+    /// it. A prefab's root hangs from the instance.
+    pub parent: Option<usize>,
+    /// The root of the innermost prefab instance it is a part of: what `./x`
+    /// is relative to in its references.
+    pub prefab_root: Option<usize>,
+    /// The scene entity it comes from, as an index path ([`Scene::get`]): its
+    /// own, or the instance's.
+    pub owner: Vec<usize>,
+    /// Are it and everything above it visible? ([`Entity::visible`] is its
+    /// own flag.)
+    pub shown: bool,
+    /// The entity, with the instance's overrides. What is under it are
+    /// entries of their own: go by `parent`, not by its `children`.
+    pub entity: Cow<'a, Entity>,
+}
+
+/// What [`authored`] returns.
+#[derive(Clone, Debug, Default)]
+pub struct Authored<'a> {
+    /// Depth first, in the order of the file; an instance's parts come before
+    /// its own children. Leaving out what is hidden, the order of
+    /// [`crate::Resolved::items`].
+    pub entities: Vec<AuthoredEntity<'a>>,
+    /// Instances that could not be expanded (an unknown prefab, a cycle) and
+    /// overrides of parts that are gone.
+    pub problems: Vec<String>,
+}
+
+/// Every entity of `scene` as the file has it: see the module's docs.
+/// Platform variants are not applied; they are in the entity (`platforms`).
+pub fn authored<'a>(scene: &'a Scene, lib: &Library) -> Authored<'a> {
+    let mut w = Walk {
+        lib,
+        out: Authored::default(),
+        stack: Vec::new(),
+    };
+    for (i, e) in scene.entities.iter().enumerate() {
+        w.scene_entity(e, None, &mut vec![i]);
+    }
+    w.out
+}
+
+struct Walk<'a, 'l> {
+    lib: &'l Library,
+    out: Authored<'a>,
+    /// The prefabs being expanded.
+    stack: Vec<String>,
+}
+
+impl<'a> Walk<'a, '_> {
+    fn push(
+        &mut self,
+        entity: Cow<'a, Entity>,
+        parent: Option<usize>,
+        prefab_root: Option<usize>,
+        owner: &[usize],
+    ) -> usize {
+        let up = parent.map(|p| &self.out.entities[p]);
+        let name = match up {
+            Some(p) => format!("{}/{}", p.name, entity.name),
+            None => entity.name.clone(),
+        };
+        let shown = entity.visible && up.is_none_or(|p| p.shown);
+        self.out.entities.push(AuthoredEntity {
+            name,
+            parent,
+            prefab_root,
+            owner: owner.to_vec(),
+            shown,
+            entity,
+        });
+        self.out.entities.len() - 1
+    }
+
+    fn scene_entity(&mut self, e: &'a Entity, parent: Option<usize>, at: &mut Vec<usize>) {
+        let here = self.push(Cow::Borrowed(e), parent, None, at);
+        self.instance(here, at);
+        for (i, c) in e.children.iter().enumerate() {
+            at.push(i);
+            self.scene_entity(c, Some(here), at);
+            at.pop();
+        }
+    }
+
+    /// The parts of the prefab that the entity `here` instances, if any.
+    fn instance(&mut self, here: usize, owner: &[usize]) {
+        let Some(inst) = self.out.entities[here].entity.prefab.clone() else {
+            return;
+        };
+        let name = &self.out.entities[here].name;
+        if self.stack.contains(&inst.path) || self.stack.len() >= MAX_PREFAB_DEPTH {
+            let problem = format!("{name}: prefab cycle through `{}`", inst.path);
+            return self.out.problems.push(problem);
+        }
+        match self.lib.expand(&inst) {
+            Ok((root, stale)) => {
+                let gone = stale
+                    .iter()
+                    .map(|s| format!("{name}: override target `{s}` not found in `{}`", inst.path));
+                self.out.problems.extend(gone);
+                self.stack.push(inst.path);
+                self.part(root, here, None, owner);
+                self.stack.pop();
+            }
+            Err(e) => self.out.problems.push(format!("{name}: {e}")),
+        }
+    }
+
+    fn part(&mut self, mut e: Entity, parent: usize, root: Option<usize>, owner: &[usize]) {
+        let children = std::mem::take(&mut e.children);
+        let root = root.unwrap_or(self.out.entities.len());
+        let here = self.push(Cow::Owned(e), Some(parent), Some(root), owner);
+        self.instance(here, owner);
+        for c in children {
+            self.part(c, here, Some(root), owner);
+        }
+    }
+}

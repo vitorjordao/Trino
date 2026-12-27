@@ -157,3 +157,105 @@ fn a_save_bakes_and_reports_only_its_own_asset() {
     );
     assert_eq!(bake().rebaked, [""; 0], "the watcher left its record");
 }
+
+/// The editor and the game it runs watch one project and bake into one
+/// folder: whoever bakes second finds nothing to write, and is told all the
+/// same. Before, the running game reloaded or not by who came first.
+#[test]
+fn two_watchers_of_one_folder_both_hear_of_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    write_png(&assets.join("shared/a.png"), 4, 4, [9, 0, 0, 255]);
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n[sprites.a]\nfile = \"a.png\"\n",
+    )
+    .unwrap();
+    bake_all(&assets, Platform::Pc, &out).unwrap();
+    let start = || {
+        let (tx, rx) = mpsc::channel();
+        watch(assets.clone(), Platform::Pc, out.clone(), move |ids| {
+            let _ = tx.send(ids);
+        })
+        .map(|g| (g, rx))
+    };
+    let (Ok(one), Ok(two)) = (start(), start()) else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    let a = asset_id("sprites/a");
+    for shade in 1..=3 {
+        write_png(&assets.join("shared/a.png"), 4, 4, [0, shade, 0, 255]);
+        assert_eq!(wait_for(&one.1, a), vec![a]);
+        assert_eq!(wait_for(&two.1, a), vec![a]);
+        // Settled: nobody is told twice of one save.
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(one.1.try_iter().count() + two.1.try_iter().count(), 0);
+    }
+}
+
+/// What a game that reads its own files is told: every file of the project
+/// that changed, by its path from the project's folder, whether the bake
+/// reads it, fails on it or knows nothing of it.
+#[test]
+fn every_changed_file_is_named_from_the_projects_folder() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let assets = root.join("assets");
+    for d in ["scenes/world", "prefabs", "levels", "other"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    write_png(&assets.join("shared/a.png"), 1, 1, [9, 0, 0, 255]);
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n[sprites.a]\nfile = \"a.png\"\n",
+    )
+    .unwrap();
+    let out = root.join("target/out");
+    bake_all(&assets, Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let also = ["levels".into(), "nowhere".into()];
+    let guard = watch_project(assets.clone(), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    let told = |file: &str| -> Changed {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while let Ok(c) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if c.files.iter().any(|f| f == file) {
+                return c;
+            }
+        }
+        panic!("never told of {file}");
+    };
+    // No manifest entry bakes a scene here: still told.
+    std::fs::write(root.join("scenes/world/b.scene.ron"), "(").unwrap();
+    assert_eq!(told("scenes/world/b.scene.ron").ids, [0u32; 0]);
+    std::fs::write(root.join("levels/one.bin"), [1, 2]).unwrap();
+    assert_eq!(told("levels/one.bin").ids, [0u32; 0]);
+    // A master that no longer decodes fails the bake, and is told.
+    std::fs::write(assets.join("shared/a.png"), b"\x89PNG trunc").unwrap();
+    assert_eq!(told("assets/shared/a.png").ids, [0u32; 0]);
+    write_png(&assets.join("shared/a.png"), 1, 1, [0, 9, 0, 255]);
+    let mended = loop {
+        let c = told("assets/shared/a.png");
+        if !c.ids.is_empty() {
+            break c;
+        }
+    };
+    assert_eq!(mended.ids, [asset_id("sprites/a")]);
+    // An editor's half-written copy, and a folder nobody asked about.
+    std::fs::write(root.join("levels/.one.bin.swp"), "x").unwrap();
+    std::fs::write(root.join("levels/one.bin.tmp"), "x").unwrap();
+    std::fs::write(root.join("other/c.txt"), "x").unwrap();
+    std::fs::write(root.join("levels/last.bin"), "x").unwrap();
+    let last = told("levels/last.bin");
+    assert_eq!(last.files, ["levels/last.bin"]);
+    std::fs::remove_file(root.join("levels/last.bin")).unwrap();
+    told("levels/last.bin");
+}

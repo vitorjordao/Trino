@@ -81,6 +81,20 @@ pub fn record_path(out_dir: &Path) -> PathBuf {
     out_dir.with_file_name(name)
 }
 
+/// Wait for this program's turn at the baked folder; dropping it ends the
+/// turn. The editor and the game it runs rebake one folder on the same save:
+/// one after the other, the second finds the work done; at once, one could
+/// read a file the other had only begun to write. The system lets the lock
+/// go with the program that held it. `None` where there is no locking: the
+/// bake goes on without.
+pub(crate) fn turn(out_dir: &Path) -> Option<std::fs::File> {
+    let path = record_path(out_dir).with_extension("trino-lock");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let file = std::fs::File::create(path).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 const HEADER: &str = "trino bake record v1";
 
 /// How long a file must have been still before its size and times are

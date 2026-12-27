@@ -251,6 +251,7 @@ pub fn bake_recorded(
     threads: u32,
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
+    let _turn = crate::record::turn(out_dir);
     let session = Session::open(assets_root, platform, out_dir, mode);
     let result = bake_in(
         &session,

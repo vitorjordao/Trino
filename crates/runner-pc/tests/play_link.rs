@@ -1,0 +1,397 @@
+//! The play link end to end in the runner (ADR 0100): a child process (this
+//! test binary again, `PLAY_LINK_CHILD` set) runs a small game headless, as
+//! the editor starts one, and prints what the link tells it. The parent
+//! plays the editor: the variables, the control file, the saves on disk.
+//! GPU-gated (`TRINO_REQUIRE_GPU=1` fails instead of skipping).
+
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use trino_core::{
+    Audio, BakedScene, BlobId, Color, Game, InputState, Platform, Renderer, StartPoint, Vec3,
+};
+use trino_platform_pc::play_link::{self, CONTROLS_LINE, Control, PlayRequest};
+
+/// Prints all the link says. `TAKES_CLOCK`: it takes Pause and Step too.
+#[derive(Default)]
+struct Told {
+    updates: u32,
+    time: f32,
+    scene: Option<BlobId>,
+}
+
+impl Told {
+    /// Where the scene's `lamp` is, as baked now.
+    fn lamp(&self, platform: &dyn Platform) -> String {
+        let Some(bytes) = self.scene.and_then(|id| platform.blob(id)) else {
+            return "none".into();
+        };
+        let scene = BakedScene::parse(bytes).unwrap();
+        let p = scene
+            .nodes()
+            .find(|n| n.name == "lamp")
+            .map(|n| n.position());
+        p.map_or("gone".into(), |p| format!("{},{},{}", p.x, p.y, p.z))
+    }
+}
+
+impl Game for Told {
+    fn update(&mut self, _: &InputState, _: &mut dyn Audio, _: f32) {}
+
+    fn update_with(
+        &mut self,
+        platform: &mut dyn Platform,
+        _: &InputState,
+        _: &mut dyn Audio,
+        dt: f32,
+    ) {
+        self.updates += 1;
+        let Some(link) = platform.play_link() else {
+            if self.updates == 1 {
+                println!("NO LINK");
+            }
+            return;
+        };
+        if std::env::var_os("ASKS_NOTHING").is_some() {
+            return;
+        }
+        let mut say = Vec::new();
+        if self.updates == 1 {
+            say.push(match link.start() {
+                Some(s) => {
+                    self.scene = Some(BlobId::from_path(s.scene));
+                    let at = s.at.map(|a| {
+                        let p = a.pos;
+                        format!("{},{},{} yaw {:.1}", p.x, p.y, p.z, a.yaw.to_degrees())
+                    });
+                    format!("START {} {} {at:?} {:?}", s.scene, s.file, s.entity)
+                }
+                None => "START none".into(),
+            });
+        }
+        while let Some(file) = link.next_change() {
+            say.push(format!("CHANGED {file}"));
+        }
+        if std::env::var_os("TAKES_CLOCK").is_some() {
+            match link.clock(dt) {
+                Some(dt) => self.time += dt,
+                None if self.updates.is_multiple_of(10) => {
+                    say.push(format!("HELD at {:.4}", self.time));
+                }
+                None => {}
+            }
+        }
+        if !say.is_empty() {
+            say.push(format!("LAMP {}", self.lamp(platform)));
+        }
+        for line in say {
+            println!("{line}");
+        }
+    }
+
+    fn render(&mut self, r: &mut dyn Renderer) {
+        r.begin_frame(Color::rgb(0, 0, 0));
+        r.end_frame();
+    }
+}
+
+/// The game's process. Not a test of its own.
+#[test]
+#[ignore = "the child of the tests below"]
+fn child() {
+    let Some(root) = std::env::var_os("PLAY_LINK_CHILD") else {
+        return;
+    };
+    let mut config = trino_runner_pc::RunConfig::new("told", PathBuf::from(root));
+    config.watch = vec!["levels".into(), "not-there".into()];
+    trino_runner_pc::run(config, |_| Told::default());
+}
+
+struct Run {
+    child: Child,
+    lines: Receiver<String>,
+    seen: Vec<String>,
+}
+
+impl Run {
+    fn start(root: &Path, vars: &[(&str, String)]) -> Run {
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args(["child", "--exact", "--ignored", "--nocapture"])
+            .env("PLAY_LINK_CHILD", root)
+            .env("TRINO_HEADLESS", "1")
+            .env("TRINO_SMOKE_FRAMES", "150")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped());
+        for v in play_link::VARS {
+            cmd.env_remove(v);
+        }
+        cmd.envs(vars.iter().map(|(k, v)| (k, v)));
+        let mut child = cmd.spawn().unwrap();
+        let (tx, lines) = channel();
+        let out = child.stdout.take().unwrap();
+        std::thread::spawn(move || {
+            for line in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx.send(line);
+            }
+        });
+        Run {
+            child,
+            lines,
+            seen: Vec::new(),
+        }
+    }
+
+    /// The first line from here on that `wanted` takes.
+    fn wait(&mut self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+        let end = Instant::now() + Duration::from_secs(120);
+        while let Ok(line) = self
+            .lines
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            self.seen.push(line.clone());
+            if wanted(&line) {
+                return line;
+            }
+        }
+        panic!("never {what}; the game said {:#?}", self.seen);
+    }
+
+    /// Everything to its end; `None` without a GPU.
+    fn finish(mut self) -> Option<Vec<String>> {
+        let end = Instant::now() + Duration::from_secs(120);
+        while let Ok(line) = self
+            .lines
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+        {
+            self.seen.push(line);
+        }
+        let _ = self.child.wait();
+        if gpu_missing(&self.seen) {
+            return None;
+        }
+        Some(std::mem::take(&mut self.seen))
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn gpu_missing(lines: &[String]) -> bool {
+    let missing = lines
+        .iter()
+        .any(|l| l.contains("TRINO_HEADLESS_ERROR") && l.contains("adapter"));
+    if missing {
+        assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{lines:?}");
+        eprintln!("skipping: no GPU");
+    }
+    missing
+}
+
+/// A project with no assets, two scenes and a folder of the game's own; the
+/// manifest lists only `listed`.
+fn project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for d in ["assets", "scenes", "levels"] {
+        std::fs::create_dir_all(dir.path().join(d)).unwrap();
+    }
+    std::fs::write(
+        dir.path().join("assets/manifest.toml"),
+        "version = 1\n[scenes.main]\nfile = \"scenes/listed.scene.ron\"\n",
+    )
+    .unwrap();
+    lamp(dir.path(), "listed", 1.0);
+    lamp(dir.path(), "loose", 2.0);
+    std::fs::write(dir.path().join("levels/one.txt"), "###\n").unwrap();
+    dir
+}
+
+fn lamp(root: &Path, scene: &str, x: f32) {
+    std::fs::write(
+        root.join(format!("scenes/{scene}.scene.ron")),
+        format!(
+            "(version: 2, name: \"{scene}\", entities: [(name: \"lamp\", \
+             transform: (pos: ({x:?}, 0.0, 0.0)))])"
+        ),
+    )
+    .unwrap();
+}
+
+fn request(scene: &str, file: &str) -> Vec<(&'static str, String)> {
+    PlayRequest {
+        scene: scene.into(),
+        file: file.into(),
+        at: Some(StartPoint {
+            pos: Vec3::new(1.5, 0.0, -3.0),
+            yaw: std::f32::consts::FRAC_PI_2,
+        }),
+        entity: Some("town/lamp".into()),
+    }
+    .vars()
+}
+
+/// The scene, the point and the entity reach the game, and the scene's baked
+/// bytes are there whether the manifest lists it or not. A scene that can't
+/// be baked, or a file of the game's own format, is still named.
+#[test]
+fn the_game_is_told_what_to_open() {
+    let dir = project();
+    std::fs::write(dir.path().join("scenes/torn.scene.ron"), "(version: 2, na").unwrap();
+    for (scene, file, lamp) in [
+        ("scenes/main", "scenes/listed.scene.ron", "1,0,0"),
+        ("scenes/loose", "scenes/loose.scene.ron", "2,0,0"),
+        ("scenes/torn", "scenes/torn.scene.ron", "none"),
+        ("levels/one.txt", "levels/one.txt", "none"),
+    ] {
+        let Some(said) = Run::start(dir.path(), &request(scene, file)).finish() else {
+            return;
+        };
+        let start = format!("START {scene} {file} Some(\"1.5,0,-3 yaw 90.0\") Some(\"town/lamp\")");
+        assert!(said.contains(&start), "{start}: {said:#?}");
+        assert!(said.contains(&format!("LAMP {lamp}")), "{said:#?}");
+        assert!(
+            said.iter()
+                .any(|l| l.starts_with("TRINO_RUN_OK frames=150"))
+        );
+    }
+}
+
+/// A run nobody asks anything of has no link, headless; a recorded or a
+/// replayed one has none whatever it is asked.
+#[test]
+fn a_plain_or_a_recorded_run_has_no_link() {
+    let dir = project();
+    let Some(said) = Run::start(dir.path(), &[]).finish() else {
+        return;
+    };
+    assert!(said.contains(&"NO LINK".to_string()), "{said:#?}");
+    let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
+    vars.push((
+        "TRINO_RECORD",
+        dir.path().join("a.trec").display().to_string(),
+    ));
+    let said = Run::start(dir.path(), &vars).finish().unwrap();
+    assert!(said.contains(&"NO LINK".to_string()), "{said:#?}");
+}
+
+/// A game that asks nothing runs its frames to the end under a pause, says
+/// nothing of controls, and the run says once that it did not ask.
+#[test]
+fn a_game_that_asks_nothing_plays_as_it_did() {
+    let dir = project();
+    let control = dir.path().join("control.txt");
+    Control {
+        paused: true,
+        steps: 0,
+    }
+    .write(&control)
+    .unwrap();
+    let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
+    vars.push((play_link::CONTROL, control.display().to_string()));
+    vars.push(("ASKS_NOTHING", "1".into()));
+    let Some(said) = Run::start(dir.path(), &vars).finish() else {
+        return;
+    };
+    assert!(
+        said.iter()
+            .any(|l| l.starts_with("TRINO_RUN_OK frames=150"))
+    );
+    assert!(!said.iter().any(|l| l == CONTROLS_LINE), "{said:#?}");
+    let hint = said
+        .iter()
+        .filter(|l| l.contains("does not ask which scene"));
+    assert_eq!(hint.count(), 1, "{said:#?}");
+}
+
+/// Pause holds the game's time, each Step adds a sixtieth, and letting go
+/// runs on; the editor learns from one line that the game takes them. Frames
+/// last what they would in a window.
+#[test]
+fn pause_and_step_reach_a_game_that_takes_them() {
+    let dir = project();
+    let control = dir.path().join("control.txt");
+    let set = |paused, steps| Control { paused, steps }.write(&control).unwrap();
+    set(true, 0);
+    let mut run = Run::start(
+        dir.path(),
+        &[
+            (play_link::CONTROL, control.display().to_string()),
+            ("TAKES_CLOCK", "1".into()),
+            ("TRINO_SMOKE_FRAMES", "100000".into()),
+        ],
+    );
+    let line = run.wait("ran", |l| {
+        l == CONTROLS_LINE || l.contains("HEADLESS_ERROR")
+    });
+    if gpu_missing(&[line]) {
+        return;
+    }
+    assert!(
+        run.seen.contains(&"START none".to_string()),
+        "{:#?}",
+        run.seen
+    );
+    let held = |l: &str| l.starts_with("HELD at ");
+    for _ in 0..3 {
+        assert_eq!(run.wait("held", held), "HELD at 0.0000");
+    }
+    set(true, 2);
+    run.wait("stepped", |l| l == "HELD at 0.0333");
+    let t = Instant::now();
+    for _ in 0..3 {
+        assert_eq!(run.wait("held", held), "HELD at 0.0333");
+    }
+    // Three times ten frames at 60 a second (whatever was read already).
+    assert!(
+        t.elapsed() > Duration::from_millis(250),
+        "{:?}",
+        t.elapsed()
+    );
+    set(false, 2);
+    std::thread::sleep(Duration::from_millis(300));
+    set(true, 2);
+    let after = run.wait("held again", held);
+    let at: f32 = after["HELD at ".len()..].parse().unwrap();
+    assert!(at > 0.1, "it ran on: {after}");
+}
+
+/// A saved scene, prefab, asset or file of the game's own is told once, with
+/// the new bytes already there, and the open scene is baked again though no
+/// manifest lists it.
+#[cfg(feature = "watch")]
+#[test]
+fn a_file_saved_while_it_runs_is_told_with_its_new_bytes() {
+    let dir = project();
+    let root = dir.path();
+    let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
+    vars.push((
+        play_link::CONTROL,
+        root.join("no-control").display().to_string(),
+    ));
+    vars.push(("TRINO_SMOKE_FRAMES", "100000".into()));
+    let mut run = Run::start(root, &vars);
+    let line = run.wait("started", |l| {
+        l.starts_with("LAMP") || l.contains("HEADLESS_ERROR")
+    });
+    if gpu_missing(&[line]) {
+        return;
+    }
+    lamp(root, "loose", 7.0);
+    run.wait("told", |l| l == "CHANGED scenes/loose.scene.ron");
+    assert_eq!(run.wait("baked", |l| l.starts_with("LAMP")), "LAMP 7,0,0");
+    // A half-written scene is told too, and the last good one stays.
+    std::fs::write(root.join("scenes/loose.scene.ron"), "(version: 2, na").unwrap();
+    run.wait("told", |l| l == "CHANGED scenes/loose.scene.ron");
+    assert_eq!(run.wait("kept", |l| l.starts_with("LAMP")), "LAMP 7,0,0");
+    lamp(root, "loose", 8.0);
+    run.wait("mended", |l| l == "LAMP 8,0,0");
+    // The game's own folder.
+    std::fs::write(root.join("levels/one.txt"), "#.#\n").unwrap();
+    run.wait("its own level", |l| l == "CHANGED levels/one.txt");
+}

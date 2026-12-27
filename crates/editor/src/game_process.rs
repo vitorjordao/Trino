@@ -34,6 +34,10 @@ pub struct GameProcess {
     /// How the line that ends the build starts: cargo's `Running`, or what
     /// [`GameProcess::ready_at`] named.
     ready: &'static str,
+    /// A line for the editor, not for the Console, and whether it came
+    /// ([`GameProcess::listen_for`]).
+    signal: Option<&'static str>,
+    pub heard: bool,
     first_error: Option<String>,
     last: Option<String>,
     /// It ended (reaped): its status and when, while the last lines are
@@ -77,7 +81,7 @@ fn pump(stream: impl Read + Send + 'static, tx: Sender<String>) {
 }
 
 /// A line of cargo's or rustc's that says what went wrong.
-fn is_error(line: &str) -> bool {
+pub fn is_error(line: &str) -> bool {
     let line = line.trim_start();
     line.starts_with("error") || line.contains("panicked at")
 }
@@ -173,6 +177,8 @@ impl GameProcess {
             lines,
             building: true,
             ready: "Running `",
+            signal: None,
+            heard: false,
             first_error: None,
             last: None,
             ended: None,
@@ -190,9 +196,20 @@ impl GameProcess {
         self
     }
 
+    /// Watch for the line `signal`: it sets [`heard`](Self::heard) and is
+    /// not shown. (Looked for before a flood of lines is cut.)
+    pub fn listen_for(mut self, signal: &'static str) -> GameProcess {
+        self.signal = Some(signal);
+        self
+    }
+
     fn take(&mut self, line: String, polled: &mut Polled) {
         let line = plain(line);
         let text = line.trim();
+        if self.signal == Some(text) {
+            self.heard = true;
+            return;
+        }
         // `cargo run` says `Running` once the build is done.
         if self.building && text.starts_with(self.ready) {
             self.building = false;

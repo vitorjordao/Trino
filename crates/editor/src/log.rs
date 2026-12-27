@@ -54,12 +54,24 @@ pub enum Action {
     /// Bake the assets again (a damaged baked file is rewritten from its
     /// master) and reload them. Names the asset that failed.
     Rebake { logical: String },
+    /// Run this command after each save, from now on (`trino.toml`'s
+    /// `[editor] after_save`, ADR 0100). It carries the command the entry
+    /// showed: that one is allowed, whatever the file says by then.
+    AllowAfterSave { command: Vec<String> },
 }
 
 impl Action {
     pub fn label(&self) -> &'static str {
         match self {
             Action::Rebake { .. } => "Re-bake",
+            Action::AllowAfterSave { .. } => "Allow",
+        }
+    }
+
+    fn glyph(&self) -> &'static str {
+        match self {
+            Action::Rebake { .. } => icon::ARROWS_CLOCKWISE,
+            Action::AllowAfterSave { .. } => icon::CHECK,
         }
     }
 }
@@ -321,12 +333,8 @@ impl Log {
                                 if let Some(a) = &e.action
                                     && ui
                                         .add(egui::Button::new(
-                                            RichText::new(format!(
-                                                "{} {}",
-                                                icon::ARROWS_CLOCKWISE,
-                                                a.label()
-                                            ))
-                                            .color(c::ACCENT),
+                                            RichText::new(format!("{} {}", a.glyph(), a.label()))
+                                                .color(c::ACCENT),
                                         ))
                                         .clicked()
                                 {

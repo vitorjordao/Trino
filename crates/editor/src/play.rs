@@ -229,6 +229,10 @@ pub struct PlaySession {
     pub players: PlayersSim,
     pub recording: Option<Recording>,
     pub replay: Option<ReplayView>,
+    /// Pause and Step (a replay has its own, the scrubber's:
+    /// [`PlaySession::paused`]).
+    held: bool,
+    due: u32,
     /// The scene's name (recordings carry it: `scene/<name>`).
     pub scene_name: String,
 }
@@ -292,6 +296,8 @@ impl PlaySession {
             players: PlayersSim::from_env(),
             recording: None,
             replay: None,
+            held: false,
+            due: 0,
             scene_name: scene.name.clone(),
         })
     }
@@ -303,6 +309,30 @@ impl PlaySession {
         self.last = now;
         self.frames += 1;
         dt
+    }
+
+    pub fn paused(&self) -> bool {
+        self.replay.as_ref().map_or(self.held, |r| !r.playing)
+    }
+
+    /// Hold the game as it is, or let it go on.
+    pub fn set_paused(&mut self, on: bool) {
+        match &mut self.replay {
+            Some(r) => r.playing = !on,
+            None => (self.held, self.due) = (on, 0),
+        }
+    }
+
+    /// One frame more (a sixtieth of a second, or the replay's next), held
+    /// before and after it.
+    pub fn step_once(&mut self) {
+        if !self.paused() {
+            self.set_paused(true);
+        }
+        match self.replay.as_ref().map(|r| r.pos + 1) {
+            Some(next) => self.seek(next),
+            None => self.due += 1,
+        }
     }
 
     /// The name a recording of this scene carries (`scene/<name>`).
@@ -327,6 +357,14 @@ impl PlaySession {
             }
             return;
         }
+        let dt = match (self.held, self.due) {
+            (false, _) => dt,
+            (true, 0) => return,
+            (true, _) => {
+                self.due -= 1;
+                trino_core::play_link::STEP_SECONDS
+            }
+        };
         let players = self.players.poll(down, self.frames);
         Self::advance(&mut self.game, &mut self.platform, &players, dt);
         if let Some(rec) = &mut self.recording {

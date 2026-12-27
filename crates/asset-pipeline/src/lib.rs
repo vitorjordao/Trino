@@ -27,6 +27,7 @@ pub mod ao;
 pub mod audio;
 pub mod bake;
 pub mod collision;
+pub mod editor_config;
 pub mod font;
 pub mod groups;
 pub mod i18n;

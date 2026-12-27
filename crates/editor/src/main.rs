@@ -37,6 +37,7 @@
 //! view's eye there, looking at the game camera's target.
 
 mod access;
+mod after_save;
 mod anim_graph_panel;
 mod anim_panel;
 mod app;
@@ -59,6 +60,7 @@ mod pacing;
 mod palette;
 mod panels;
 mod play;
+mod play_game;
 mod preview;
 mod profiler;
 mod project;
@@ -77,6 +79,8 @@ mod ui_tests_anim;
 mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_shell;
 mod unity;

@@ -6,12 +6,14 @@
 //! handle IDs and decide how to swap content in (the PC app re-uploads
 //! textures/sounds under the same IDs).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
 use notify_debouncer_full::{DebounceEventResult, new_debouncer};
 
+use crate::bake::{BakeReport, BakedEntry};
 use crate::manifest::Platform;
 use crate::stamp::bake_changed_and_stamp;
 
@@ -24,6 +26,110 @@ pub fn watch(
     out_dir: PathBuf,
     on_change: impl Fn(Vec<u32>) + Send + 'static,
 ) -> Result<impl Sized, String> {
+    watch_project(assets_root, platform, out_dir, &[], move |changed| {
+        if !changed.ids.is_empty() {
+            on_change(changed.ids);
+        }
+    })
+}
+
+/// What changed on disk ([`watch_project`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Changed {
+    /// The handles whose baked bytes changed.
+    pub ids: Vec<u32>,
+    /// The files that did, from the project's folder with `/` between
+    /// folders (`scenes/harbor.scene.ron`), each once, in the order they
+    /// were touched; one that is gone too.
+    pub files: Vec<String>,
+}
+
+/// The baked files as this watcher last saw them, by size and time (a bake
+/// writes a file only when its bytes change). The report of a rebake says
+/// what *that* bake wrote, and a game and the editor watch the same folder:
+/// whoever bakes second writes nothing, and has to reload all the same.
+struct Seen {
+    out: PathBuf,
+    files: HashMap<String, Option<(u64, SystemTime)>>,
+}
+
+impl Seen {
+    fn new(out: &Path) -> Seen {
+        let files = std::fs::read_dir(out)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|f| f.file_name().to_string_lossy().into_owned())
+            .map(|name| (name.clone(), Self::stat(out, &name)))
+            .collect();
+        Seen {
+            out: out.to_path_buf(),
+            files,
+        }
+    }
+
+    fn stat(out: &Path, name: &str) -> Option<(u64, SystemTime)> {
+        let m = std::fs::metadata(out.join(name)).ok()?;
+        Some((m.len(), m.modified().ok()?))
+    }
+
+    /// The handles whose files are not what they were at the last call.
+    fn changed(&mut self, report: &BakeReport) -> Vec<u32> {
+        let files = |e: &BakedEntry| {
+            [
+                Some(&e.file),
+                e.preview_3ds.as_ref(),
+                e.compressed.as_ref(),
+                e.ktx2.as_ref(),
+                e.graded.as_ref(),
+            ]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect::<Vec<String>>()
+        };
+        // (All read before any is replaced: two entries may share a file.)
+        let mut now = HashMap::new();
+        let mut ids = Vec::new();
+        for e in &report.entries {
+            let mut changed = e.changed;
+            for f in files(e) {
+                let stat = Self::stat(&self.out, &f);
+                changed |= self.files.get(&f) != Some(&stat);
+                now.insert(f, stat);
+            }
+            if changed {
+                ids.push(e.id);
+            }
+        }
+        self.files.extend(now);
+        ids
+    }
+}
+
+/// The name of a file no game reads: hidden, an editor's backup, the first
+/// half of a write-and-rename.
+fn passing(name: &str) -> bool {
+    name.starts_with('.')
+        || name.ends_with('~')
+        || [".tmp", ".part", ".swp", ".bak"]
+            .iter()
+            .any(|end| name.ends_with(end))
+}
+
+/// [`watch`] that also says which files changed, whether or not the bake
+/// reads them (ADR 0100): the assets, `scenes/`, `prefabs/`, `ui/`, and the
+/// project's folders in `also` (`levels`, written by a bake of its own; one
+/// that does not exist yet is left out). `on_change` runs after the rebake,
+/// and also when the bake failed or had nothing to do: a game that reads the
+/// file itself wants to know all the same.
+pub fn watch_project<F: Fn(Changed) + Send + 'static>(
+    assets_root: PathBuf,
+    platform: Platform,
+    out_dir: PathBuf,
+    also: &[PathBuf],
+    on_change: F,
+) -> Result<impl Sized + use<F>, String> {
     // Rebakes run later on the watcher thread: resolve relative paths now,
     // or a rebake after the process changes directory (the editor's
     // launcher opening another project) bakes the wrong project.
@@ -36,6 +142,19 @@ pub fn watch(
     // Baked scenes ([scenes.*]) also depend on scenes/ and prefabs/ (next
     // to assets/) and on materials.
     let project = abs_root.parent().map(Path::to_path_buf);
+    let also: Vec<PathBuf> = also
+        .iter()
+        .filter_map(|d| {
+            let d = abs_root.parent()?.join(d);
+            d.canonicalize().ok().filter(|d| d.is_dir())
+        })
+        .collect();
+    let bakes = [
+        abs_root.clone(),
+        abs_root.with_file_name("scenes"),
+        abs_root.with_file_name("prefabs"),
+        abs_root.with_file_name(crate::ui::UI_DIR),
+    ];
     let has_scenes = {
         let root = assets_root.clone();
         move || {
@@ -45,42 +164,63 @@ pub fn watch(
         }
     };
 
+    let also_watched = also.clone();
+    let mut seen = Seen::new(&out_dir);
     let mut debouncer = new_debouncer(
         Duration::from_millis(150),
         None,
         move |result: DebounceEventResult| match result {
-            // Only real changes rebake. Reading a master emits inotify
-            // *access* events — reacting to those made every bake trigger the
-            // next one (a full rebake every ~150 ms, forever, while idle).
-            // `assets/materials/` holds scene-layer RON, not bake inputs.
-            Ok(events)
-                if events.iter().any(|e| {
-                    !matches!(e.event.kind, EventKind::Access(_))
-                        && e.event.paths.iter().any(|p| {
-                            let scene_input = p.starts_with(&materials_dir)
-                                || project.as_ref().is_some_and(|r| {
-                                    p.starts_with(r.join("scenes"))
-                                        || p.starts_with(r.join("prefabs"))
-                                });
-                            !scene_input || has_scenes()
-                        })
-                }) =>
-            {
-                // The stamp follows every rebake, so the next start of a tool
-                // that asks (`bake_if_stale`) finds the baked folder current.
-                match bake_changed_and_stamp(&assets_root, platform, &out_dir) {
-                    Ok(report) => {
-                        let changed = report.changed_ids();
-                        if !changed.is_empty() {
-                            on_change(changed);
-                        }
+            Ok(events) => {
+                // Only real changes count. Reading a master emits inotify
+                // *access* events — reacting to those made every bake trigger
+                // the next one (a full rebake every ~150 ms, forever, while
+                // idle).
+                let paths: Vec<&PathBuf> = events
+                    .iter()
+                    .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
+                    .flat_map(|e| &e.event.paths)
+                    .collect();
+                // `assets/materials/` holds scene-layer RON, not bake inputs.
+                let mut ids = Vec::new();
+                if paths.iter().any(|p| {
+                    let scene_input = p.starts_with(&materials_dir)
+                        || project.as_ref().is_some_and(|r| {
+                            p.starts_with(r.join("scenes")) || p.starts_with(r.join("prefabs"))
+                        });
+                    // (A folder of the game's own is not the bake's to read.)
+                    let own = also.iter().any(|d| p.starts_with(d))
+                        && !bakes.iter().any(|d| p.starts_with(d));
+                    !own && (!scene_input || has_scenes())
+                }) {
+                    // The stamp follows every rebake, so the next start of a
+                    // tool that asks (`bake_if_stale`) finds the baked folder
+                    // current.
+                    match bake_changed_and_stamp(&assets_root, platform, &out_dir) {
+                        Ok(report) => ids = seen.changed(&report),
+                        // A half-saved file can fail a bake; report and keep
+                        // watching — the next save usually fixes it.
+                        Err(e) => eprintln!("trino-assets: rebake failed:\n{e}"),
                     }
-                    // A half-saved file can fail a bake; report and keep
-                    // watching — the next save usually fixes it.
-                    Err(e) => eprintln!("trino-assets: rebake failed:\n{e}"),
+                }
+                let mut files: Vec<String> = Vec::new();
+                for p in paths {
+                    let Some(rel) = project.as_ref().and_then(|r| p.strip_prefix(r).ok()) else {
+                        continue;
+                    };
+                    let name = rel.file_name().unwrap_or_default().to_string_lossy();
+                    if passing(&name) || p.is_dir() {
+                        continue;
+                    }
+                    let rel: Vec<_> = rel.iter().map(|c| c.to_string_lossy()).collect();
+                    let rel = rel.join("/");
+                    if !files.contains(&rel) {
+                        files.push(rel);
+                    }
+                }
+                if !ids.is_empty() || !files.is_empty() {
+                    on_change(Changed { ids, files });
                 }
             }
-            Ok(_) => {}
             Err(errors) => {
                 for e in errors {
                     eprintln!("trino-assets: watch error: {e}");
@@ -102,6 +242,12 @@ pub fn watch(
                     .map_err(|e| format!("failed to watch {}: {e}", d.display()))?;
             }
         }
+    }
+
+    for d in &also_watched {
+        debouncer
+            .watch(d, RecursiveMode::Recursive)
+            .map_err(|e| format!("failed to watch {}: {e}", d.display()))?;
     }
 
     Ok(debouncer)

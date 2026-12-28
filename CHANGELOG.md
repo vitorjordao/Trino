@@ -83,6 +83,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
+- **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
+  open, three and a half to save and a fifth of a second for each frame of a drag; now it opens in a
+  tenth of a second, saves in a third, and a frame of a drag of one entity takes 4 ms (20 to 38 ms when
+  the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
+  of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
+  what is selected is drawn over the others.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
@@ -175,6 +181,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
+  while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
+  change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is
+  `resolve_for` in the memory of the last one. `Resolved::under` and `under_from` are the items of an
+  entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
+  compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
+  that are compared, in a build with debug assertions.
 - **Shape tool in the editor's Scene view** (T; GitHub #331, [ADR 0102](docs/adr/0102-shape-tool.md)): dots that
   change the size, the radius and the offset of a collider, the reach and the cones of a light, the props with a
   gizmo, and the way the scene's sun shines (with nothing selected). They take the magnet's steps and land on

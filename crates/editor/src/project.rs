@@ -5,7 +5,7 @@
 //! the same files an AI agent or a human edits — and lets the hot-reload
 //! watchers pick the change up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -59,7 +59,7 @@ pub struct ModelAsset {
     /// Manifest key (`crate` for `models/crate`).
     pub name: String,
     pub id: u32,
-    pub tmdl: Vec<u8>,
+    pub tmdl: std::sync::Arc<Vec<u8>>,
     pub verts: usize,
     pub tris: usize,
     pub joints: usize,
@@ -102,7 +102,7 @@ impl ModelAsset {
     pub fn tmdl_for(&self, r: &PcRenderer) -> Vec<u8> {
         match (r.profile(), &self.graded) {
             (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g.clone(),
-            _ => self.tmdl.clone(),
+            _ => self.tmdl.to_vec(),
         }
     }
 
@@ -128,6 +128,8 @@ pub struct Project {
     pub load_errors: Vec<pipeline::AssetError>,
     pub sprites: BTreeMap<String, SpriteAsset>,
     pub models: BTreeMap<String, ModelAsset>,
+    /// Each model's logical path by its handle.
+    model_ids: HashMap<u32, String>,
     pub sounds: Vec<String>,
     pub music: Vec<String>,
     /// Font glyph tables by logical path (`fonts/x` -> (id, TFNT)); the
@@ -159,6 +161,7 @@ impl Project {
             root,
             sprites: BTreeMap::new(),
             models: BTreeMap::new(),
+            model_ids: HashMap::new(),
             sounds: Vec::new(),
             music: Vec::new(),
             fonts: BTreeMap::new(),
@@ -364,8 +367,9 @@ impl Project {
                 root_motion: opts.root_motion,
                 events: opts.events,
                 thumb: None,
-                tmdl: m.tmdl,
+                tmdl: m.tmdl.into(),
             };
+            self.model_ids.insert(m.id, m.logical.clone());
             self.models.insert(m.logical, asset);
         }
         for f in assets.fonts {
@@ -519,7 +523,15 @@ impl Project {
     }
 
     pub fn model_by_id(&self, id: ModelId) -> Option<&ModelAsset> {
-        self.models.values().find(|m| m.id == id.0)
+        let is = |m: &&ModelAsset| m.id == id.0;
+        let known = self.model_ids.get(&id.0).and_then(|l| self.models.get(l));
+        // (One put in `models` by somebody else is found all the same.)
+        known.filter(is).or_else(|| self.models.values().find(is))
+    }
+
+    /// The box of a model by its handle.
+    pub fn bounds_of(&self, id: ModelId) -> Option<trino_scene::ModelBounds> {
+        self.model_by_id(id).map(|m| (m.min, m.max))
     }
 
     // ------------------------------------------------------ file ops ----
@@ -767,7 +779,7 @@ impl Thumbnailer {
     }
 
     pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
-        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.clone());
+        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
         self.render(ModelId(m.id), c, m.radius.max(0.01), &ModelParams::DEFAULT)
     }
@@ -817,7 +829,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
-            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.clone());
+            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
             return egui::ColorImage::new(
@@ -979,6 +991,14 @@ mod tests {
         // Free names.
         assert_eq!(project.unique_model_name("tree"), "tree");
         assert_eq!(project.unique_model_name("block"), "block-2");
+
+        // One put there by hand, or whose handle is another now.
+        let mut other = project.models.remove("models/cube").unwrap();
+        let was = std::mem::replace(&mut other.id, 1);
+        other.name = "other".into();
+        project.models.insert("models/other".into(), other);
+        assert_eq!(project.model_by_id(ModelId(1)).unwrap().name, "other");
+        assert!(project.model_by_id(ModelId(was)).is_none());
     }
 
     #[test]

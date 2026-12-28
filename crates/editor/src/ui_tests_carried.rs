@@ -366,10 +366,14 @@ fn the_selected_camera_has_a_picture() {
     let back = at(&h, Vec3::new(3.0, 1.0, 7.5));
     assert!(!is_crate(&small, back), "past its far");
     let path = find(&h.state().doc.scene, "camera");
-    let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
-    e.camera.as_mut().unwrap().far = None;
-    h.run_steps(3);
-    assert!(is_crate(&picture(&h).unwrap().0, back), "it follows edits");
+    // (Three in a row: a picture left as it was shows in one of them.)
+    for far in [None, Some(9.0), None] {
+        let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
+        e.camera.as_mut().unwrap().far = far;
+        h.run_steps(3);
+        let seen = is_crate(&picture(&h).unwrap().0, back);
+        assert_eq!(seen, far.is_none(), "it follows edits");
+    }
 
     // In a window of another size it is another picture, and that is shown.
     let shown = |h: &Harness<'static, App>| h.state().scene_view.camera_texture().unwrap();

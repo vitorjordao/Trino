@@ -147,8 +147,11 @@ pub struct ViewInput<'a> {
     /// The project's quality presets (the Game view's preset picker).
     pub quality: Option<&'a trino_core::PresetTable>,
     /// The asset memory plans per console tier (the HUD's assets RAM line,
-    /// issue #56).
-    pub memory: Option<&'a [trino_asset_pipeline::memory::MemoryPlan]>,
+    /// issue #56), and the document, for the groups its files ask for.
+    pub memory: Option<(
+        &'a [trino_asset_pipeline::memory::MemoryPlan],
+        &'a crate::doc::Doc,
+    )>,
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
@@ -2050,7 +2053,7 @@ impl Viewport {
                 input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
-                input.memory.map(|m| (m, input.scene)),
+                input.memory,
                 collision,
             );
             if let Some(lines) = lines {
@@ -2149,7 +2152,10 @@ impl Viewport {
         budgets: Option<(&crate::budget::Budgets, crate::budget::Ships)>,
         tmem: Option<&std::collections::BTreeMap<u32, Option<u32>>>,
         audio: Option<&crate::audio::Totals>,
-        memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &Scene)>,
+        memory: Option<(
+            &[trino_asset_pipeline::memory::MemoryPlan],
+            &crate::doc::Doc,
+        )>,
         collision: Option<(String, crate::budget::Level)>,
     ) -> Option<Rect> {
         let ships = budgets.map_or(crate::budget::Ships::ALL, |b| b.1);
@@ -2198,11 +2204,11 @@ impl Viewport {
             SimProfile::N3ds => Some(trino_asset_pipeline::Platform::N3ds),
             _ => None,
         };
-        let assets_ram = memory.zip(console).and_then(|((plans, scene), console)| {
+        let assets_ram = memory.zip(console).and_then(|((plans, doc), console)| {
             let plan = plans
                 .iter()
                 .find(|p| p.platform == console && p.tier == self.tier)?;
-            let groups = trino_asset_pipeline::groups::scene_groups(scene);
+            let groups = doc.groups();
             let refs: Vec<&str> = groups.iter().map(String::as_str).collect();
             let (line, level) = crate::budget::assets_ram_line(target.label(), plan, &refs);
             let color = match level {

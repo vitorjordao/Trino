@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use trino_core::AnimRef;
 use trino_scene::{
-    DrawItem, Library, Resolved, Target, resolve_environment, resolve_into, resolve_part,
+    DrawItem, Library, Resolved, Target, resolve_environment, resolve_part, resolve_without_into,
 };
 
 use crate::doc::Doc;
@@ -70,8 +70,8 @@ impl Kept {
         self.of.map_or((0, 0, 0), |of| of.0)
     }
 
-    /// Make `out` what `resolve_for(doc.scene, lib, time, target)` gives,
-    /// resolving what changed since the last time.
+    /// Make `out` what `resolve_for(doc.scene, lib, time, target)` gives, less
+    /// the parts put away, resolving what changed since the last time.
     pub fn refresh(
         &mut self,
         out: &mut Resolved,
@@ -88,7 +88,8 @@ impl Kept {
         }
         #[cfg(test)]
         if doc.entities() <= CHECKED {
-            let all = trino_scene::resolve_for(&doc.scene, lib, time, target);
+            let mut all = Resolved::default();
+            resolve_without_into(&mut all, &doc.scene, lib, time, target, &doc.away());
             assert!(*out == all, "stale after {work:?}: {out:#?}, not {all:#?}");
         }
         work
@@ -121,7 +122,7 @@ impl Kept {
         {
             return Work::Parts(parts);
         }
-        resolve_into(out, &doc.scene, lib, 1.0, target);
+        resolve_without_into(out, &doc.scene, lib, 1.0, target, &doc.away());
         self.playing = plays(out, 0..out.items.len());
         Work::All
     }

@@ -13,13 +13,14 @@
 //! The comparisons look only where something was handed out for writing, and
 //! a step holds only what differs ([`crate::changes`], issue #329).
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Patch, Places, Tracked, diff, new_rev};
+use crate::parts::{Files, Written, changed};
 
 const MAX_UNDO: usize = 200;
 /// More than a frame ever makes.
@@ -87,6 +88,12 @@ pub struct Doc {
     pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
     pub disk_text: Arc<str>,
+    /// The parts of a level in several files ([`crate::parts`]).
+    pub files: Files,
+    /// The names of the parts put away: neither drawn nor listed.
+    pub away: BTreeSet<String>,
+    /// The part new roots go in, by name; empty for the document's own file.
+    pub active: String,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -113,6 +120,9 @@ impl Doc {
             extra: Vec::new(),
             edits: 0,
             disk_text: disk_text.into(),
+            files: Files::default(),
+            away: BTreeSet::new(),
+            active: String::new(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -176,6 +186,15 @@ impl Doc {
         self.check();
     }
 
+    /// The scene is the same and what is shown of it is not: a new revision.
+    pub(crate) fn seen_otherwise(&mut self) {
+        if self.log.len() == MAX_LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.rev, Places::everywhere()));
+        self.rev = new_rev();
+    }
+
     /// Every test that edits a document asks whether what was noted is what
     /// a comparison of everything says.
     #[cfg(test)]
@@ -186,6 +205,19 @@ impl Doc {
                 assert_eq!(mark.differs, mark.scene != self.scene);
             }
         }
+    }
+
+    /// The scene its files have.
+    pub(crate) fn saved_scene(&self) -> &Scene {
+        &self.saved.scene
+    }
+
+    /// `saved` is what its files have, whatever is here.
+    pub(crate) fn compare_with(&mut self, saved: &Scene) {
+        self.sync();
+        self.saved = Mark::new(saved);
+        self.saved.places = Places::everywhere();
+        self.saved.differs = self.saved.places.differ(&self.scene, saved);
     }
 
     /// Does the scene differ from `mark`, edits not synced yet included?
@@ -251,15 +283,15 @@ impl Doc {
         self.extra = paths;
     }
 
-    /// Drop selections that no longer point at an entity.
-    fn prune_selection(&mut self) {
-        if let Some(sel) = &self.selected
-            && self.scene.get(sel).is_none()
-        {
+    /// Drop selections that no longer point at an entity that is shown.
+    pub(crate) fn prune_selection(&mut self) {
+        let gone = |p: &Vec<usize>| self.scene.get(p).is_none() || self.is_away(p);
+        if self.selected.as_ref().is_some_and(gone) {
             self.selected = None;
         }
-        let scene = &self.scene;
-        self.extra.retain(|p| scene.get(p).is_some());
+        let mut extra = std::mem::take(&mut self.extra);
+        extra.retain(|p| !(self.scene.get(p).is_none() || self.is_away(p)));
+        self.extra = extra;
     }
 
     pub fn is_prefab(&self) -> bool {
@@ -277,8 +309,9 @@ impl Doc {
         self.differs(&self.saved)
     }
 
-    /// The text a save writes. What didn't change since the file was read
-    /// keeps its lines: its comments and layout too.
+    /// The text a save writes in the document's own file. What didn't change
+    /// since the file was read keeps its lines: its comments and layout too.
+    #[cfg(test)]
     pub fn to_text(&self) -> String {
         text_of(&self.kind, &self.scene, &self.disk_text)
     }
@@ -293,19 +326,37 @@ impl Doc {
         self.prune_selection();
     }
 
-    /// Write to disk; returns the comments of the file the new text lacks.
-    pub fn save(&mut self) -> Result<Vec<String>, String> {
-        let text = self.to_text();
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    /// Write to disk the files that changed ([`changed`]).
+    pub fn save(&mut self) -> Result<Vec<Written>, String> {
+        let (files, disk) = (self.files.clone(), self.disk_text.clone());
+        let texts = changed(&self.kind, &self.path, &self.scene, &disk, &files);
+        let texts: Vec<_> = texts
+            .into_iter()
+            .map(|c| {
+                let lost = trino_scene::lost_comments(c.was, &c.text);
+                (c.file, c.part, c.text, lost)
+            })
+            .collect();
+        let mut written = Vec::with_capacity(texts.len());
+        for (file, part, text, lost) in texts {
+            if let Some(parent) = file.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            }
+            std::fs::write(&file, &text)
+                .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
+            let text: Arc<str> = text.into();
+            match part {
+                Some(name) => {
+                    let part = Arc::make_mut(&mut self.files).get_mut(name);
+                    part.expect("one of them").text = text.to_string();
+                }
+                None => self.disk_text = text.clone(),
+            }
+            written.push(Written { file, text, lost });
         }
-        std::fs::write(&self.path, &text)
-            .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
-        let lost = trino_scene::lost_comments(&self.disk_text, &text);
-        self.disk_text = text.into();
         self.sync();
         let _ = self.saved.catch_up(self.scene.take_touched().1);
-        Ok(lost)
+        Ok(written)
     }
 
     /// Replace content from disk (external edit), as an undoable step.
@@ -385,8 +436,10 @@ impl Doc {
     /// back leads here.
     fn go(&mut self, (patch, selected): Step) -> Step {
         self.edits += 1;
+        let listed = self.scene.parts.clone();
         let back = (self.scene.apply(patch), self.selected.take());
         self.sync();
+        self.listed_again(&listed);
         let _ = self.committed.catch_up(self.scene.take_touched().1);
         self.selected = selected;
         self.extra.clear();

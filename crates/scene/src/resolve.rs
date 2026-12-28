@@ -435,6 +435,8 @@ struct Ctx<'a> {
     /// Name path of the prefab instance's root the entities being visited
     /// belong to (what `./x` in a prop reference is relative to).
     scope: Option<String>,
+    /// The names of the roots that are left out ([`resolve_without_into`]).
+    away: Vec<String>,
 }
 
 impl<'a> Ctx<'a> {
@@ -449,6 +451,7 @@ impl<'a> Ctx<'a> {
             cells: Vec::new(),
             portals: Vec::new(),
             scope: None,
+            away: Vec::new(),
         }
     }
 }
@@ -498,11 +501,30 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
 /// [`resolve_for`] into what `out` was, whatever it was: a large scene's
 /// items are megabytes, and their room is used again.
 pub fn resolve_into(out: &mut Resolved, scene: &Scene, lib: &Library, time: f32, target: Target) {
+    resolve_without_into(out, scene, lib, time, target, &[]);
+}
+
+/// [`resolve_into`] without the roots of the parts `away`, as
+/// [`Entity::part`] numbers them: a level some of whose files an editor has
+/// put away (issue #337). What names an entity of theirs is unset, and no
+/// warning.
+pub fn resolve_without_into(
+    out: &mut Resolved,
+    scene: &Scene,
+    lib: &Library,
+    time: f32,
+    target: Target,
+    away: &[u16],
+) {
     let mut ctx = Ctx::new(lib, time, target);
     ctx.out = settings(scene);
     ctx.out.items = std::mem::take(&mut out.items);
     ctx.out.items.clear();
     for (i, e) in scene.entities.iter().enumerate() {
+        if away.contains(&e.part) {
+            ctx.away.push(e.name.clone());
+            continue;
+        }
         let root = Parent2D::ROOT;
         visit(&mut ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
     }
@@ -673,11 +695,15 @@ fn link_portals(ctx: &mut Ctx) {
             }
             (fa, _) => {
                 let missing = if fa.is_none() { a } else { b };
+                item.vis = None;
+                // (It may be in what is away.)
+                if !ctx.away.is_empty() {
+                    continue;
+                }
                 ctx.out.warnings.push(format!(
                     "{}: portal names unknown cell `{missing}` — portal ignored",
                     item.name
                 ));
-                item.vis = None;
                 let owner = item.owner.clone();
                 ctx.out.warn_of(&owner);
             }
@@ -733,23 +759,26 @@ fn link_props(ctx: &mut Ctx) {
         })
         .collect();
     let items = &ctx.out.items;
-    // The item and the node an entity's name path is, or why there is none.
-    let find = |target: &str| -> Result<(usize, u32), String> {
+    let away = &ctx.away;
+    // The item and the node an entity's name path is, or why there is none
+    // (no reason: it is in a part that is away).
+    let find = |target: &str| -> Result<(usize, u32), Option<String>> {
         match by_name.get(target).map_or(&[][..], |v| v) {
-            [] => Err(format!(
+            [] if away.iter().any(|a| Some(&**a) == target.split('/').next()) => Err(None),
+            [] => Err(Some(format!(
                 "`{target}`, which is not in the scene \
                  (a typo, or the entity is hidden or left out on this platform)"
-            )),
+            ))),
             [one] => match node_of[*one] {
                 Some(n) => Ok((*one, n)),
-                None => Err(format!(
+                None => Err(Some(format!(
                     "`{target}`, which is not a scene node (a sprite-only entity)"
-                )),
+                ))),
             },
-            many => Err(format!(
+            many => Err(Some(format!(
                 "`{target}`, but {} entities have that name",
                 many.len()
-            )),
+            ))),
         }
     };
     let project = ctx.lib.props_schema.as_ref();
@@ -805,13 +834,18 @@ fn link_props(ctx: &mut Ctx) {
                                 all.position(same)
                                     .map(|i| first_entry[item] + i as u32)
                                     .ok_or_else(|| {
-                                        format!("`{}`, which has no block `{block}`", r.entity)
+                                        Some(format!(
+                                            "`{}`, which has no block `{block}`",
+                                            r.entity
+                                        ))
                                     })
                             })
                         }
                     };
                     found.unwrap_or_else(|why| {
-                        problems.push(format!("{at}: props `{key}` refers to {why}"));
+                        if let Some(why) = why {
+                            problems.push(format!("{at}: props `{key}` refers to {why}"));
+                        }
                         NO_NODE
                     })
                 };

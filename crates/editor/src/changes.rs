@@ -343,6 +343,7 @@ pub fn copied(to: &Scene, places: &Places, entities: usize) -> Option<Patch> {
             requires: to.requires.clone(),
             environment: to.environment.clone(),
             version: to.version,
+            parts: to.parts.clone(),
         })));
     }
     for path in paths {

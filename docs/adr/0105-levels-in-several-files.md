@@ -60,6 +60,23 @@ A console that wants to load a level in pieces declares each piece as a scene of
 indices, cells and the physics grid would cross them. A piece baked alone may not refer to another piece,
 since the other may not be loaded, and the bake says so.
 
+### 5. The editor opens the level, and saves the files that changed
+
+- **One document.** Opening the level's file opens its parts: one scene, one selection, one undo. The
+  Hierarchy has a row for each file over its roots. Two documents side by side would need an undo that
+  crosses them, and moving an entity from one to the other is the most common thing to do with two files.
+- **A save writes the files whose text is another now**, the parts first and the level's own last, so that it
+  never lists a part with no file. `Doc::unsaved` names them, in the question on closing too.
+- **A file changed outside is read alone**: the edits of the others stay, unsaved. A part with edits of its own is
+  left as it is, like a scene. A copy kept for after a crash is of one file as well.
+- **The file picked in its row takes what is created**; a child is in its parent's. Entities change file by
+  the row's menu or by a drop on the file's row, and one undo brings them back.
+- **Put away** (the eye of a file's row) takes a part out of the views, the picking and the selection, to work
+  on the rest. It stays in memory: its edits are saved with the others, and Play and the export have
+  it. Unloading it for real would save nothing that ADR 0099 did not, and would leave edits with no place to be.
+- **A part that does not open says why** in its row, and nothing writes its file. **Removing a part** from
+  the list keeps its file, and is refused while it has edits its file lacks.
+
 ## Not done
 
 - A part placed somewhere else than where it was made, or twice: that is a prefab.

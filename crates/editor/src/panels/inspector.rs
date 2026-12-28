@@ -3174,6 +3174,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
         .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation)
         .and_then(|p| p.as_ref().ok())
         .cloned();
+    let all = app.doc.groups();
     let scene = &mut app.doc.scene;
     let open_memory = theme::component(
         ui,
@@ -3211,7 +3212,6 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
                         .color(c::WARN),
                 );
             }
-            let all = trino_asset_pipeline::groups::scene_groups(scene);
             let refs: Vec<&str> = all.iter().map(String::as_str).collect();
             if let Some(plans) = &plans {
                 ui.horizontal_wrapped(|ui| {

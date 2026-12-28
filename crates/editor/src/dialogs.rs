@@ -33,6 +33,10 @@ pub enum Dialog {
     NewScene {
         name: String,
     },
+    /// Another file of the open level (issue #337).
+    NewPart {
+        name: String,
+    },
     /// File › Save As: the open scene under a new name.
     SaveSceneAs {
         name: String,
@@ -158,6 +162,12 @@ impl Dialog {
         }
     }
 
+    pub fn new_part() -> Self {
+        Dialog::NewPart {
+            name: String::new(),
+        }
+    }
+
     /// Save As, starting from the scene's own name made a valid file name.
     pub fn save_scene_as(scene: &str) -> Self {
         let name: String = scene
@@ -191,6 +201,7 @@ impl Dialog {
             Dialog::NewMaterial { .. } => format!("{}  New material", icon::PALETTE),
             Dialog::MakePrefab { .. } => format!("{}  Create prefab", icon::PACKAGE),
             Dialog::NewScene { .. } => format!("{}  New scene", icon::FILE_PLUS),
+            Dialog::NewPart { .. } => format!("{}  Add a file to the level", icon::FILE_PLUS),
             Dialog::SaveSceneAs { .. } => format!("{}  Save scene as", icon::FLOPPY_DISK_BACK),
             Dialog::Export { .. } => format!("{}  Export scene to game code", icon::CODE),
             Dialog::Array { .. } => format!("{}  Array", icon::DOTS_THREE),
@@ -212,7 +223,13 @@ impl Dialog {
                 _ => None,
             };
             let lib = &app.lib;
+            let part = matches!(self, Dialog::NewPart { .. });
             let named = |s: &str| match folders {
+                // (Its own line says what is wrong with it.)
+                None if part => match app.doc.part_problem(s) {
+                    Some(_) => Named::Unfinished,
+                    None => Named::Good,
+                },
                 Some(root) => Named::of(s, root, lib.materials.keys().chain(lib.prefabs.keys())),
                 None if s.is_empty() => Named::Unfinished,
                 None if trino_asset_pipeline::manifest::edit::valid_name(s) => Named::Good,
@@ -289,6 +306,20 @@ impl Dialog {
                     ui.label(RichText::new(format!("scenes/{name}.scene.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)
                 }
+                Dialog::NewPart { name } => {
+                    ui.label(RichText::new("The level and its files are edited together and bake as one scene; a save writes only the files that changed.").size(12.0).color(c::TEXT_WEAK));
+                    name_field(ui, name, "garden");
+                    let file = trino_scene::level::part_file(&app.doc.path, name);
+                    ui.label(RichText::new(file.display().to_string()).monospace().size(11.0).color(c::TEXT_FAINT));
+                    let problem = app.doc.part_problem(name).filter(|_| !name.is_empty());
+                    let (text, color) = match problem {
+                        Some(why) => (why, c::ERROR),
+                        None if !name.is_empty() && app.project.root.join(&file).is_file() => ("This scene is there: it joins the level with what it has.".into(), c::TEXT_WEAK),
+                        None => (String::new(), c::TEXT_WEAK),
+                    };
+                    ui.label(RichText::new(text).size(11.5).color(color));
+                    valid(name)
+                }
                 Dialog::SaveSceneAs { name } => {
                     ui.label(RichText::new("Writes the scene to a new file and goes on editing that one; the old file stays as it was last saved.").size(12.0).color(c::TEXT_WEAK));
                     name_field(ui, name, "level-2");
@@ -320,6 +351,7 @@ impl Dialog {
             ui.add_space(10.0);
             let verb = match self {
                 Dialog::SaveSceneAs { .. } => "Save",
+                Dialog::NewPart { .. } => "Add",
                 _ => "Create",
             };
             ui.horizontal(|ui| {
@@ -352,6 +384,7 @@ impl Dialog {
             }
             Dialog::MakePrefab { path, name } => Cmd::MakePrefab(path.clone(), name.clone()),
             Dialog::NewScene { name } => Cmd::NewScene(name.clone()),
+            Dialog::NewPart { name } => Cmd::AddPart(name.clone()),
             Dialog::SaveSceneAs { name } => Cmd::SaveSceneAs(name.clone()),
             Dialog::Export { out } => Cmd::Export(PathBuf::from(out.trim())),
             Dialog::Array { count, step } => Cmd::ArrayCopies {

@@ -345,7 +345,7 @@ fn a_scripted_or_closed_editor_leaves_no_copy() {
 
 /// An editor that keeps its edits (a test's is a scripted one, which does
 /// not).
-fn start(size: egui::Vec2) -> Ui {
+pub(crate) fn start(size: egui::Vec2) -> Ui {
     start_every(size, "0.01")
 }
 

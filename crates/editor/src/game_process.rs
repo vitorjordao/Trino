@@ -28,6 +28,13 @@ const LINE_BYTES: usize = 16 << 10;
 /// with the pipes, which something it started may still hold open.
 const LAST_WORDS: Duration = Duration::from_millis(500);
 
+/// What an ended command left running may still be passing its last lines on
+/// (`exec > >(tee bake.log)`): it is ended ([`GameProcess::leaves_nothing`])
+/// once nothing came for this long, or at [`QUIETS`] times this if it never
+/// stops printing.
+const QUIET: Duration = Duration::from_secs(1);
+const QUIETS: u32 = 10;
+
 pub struct GameProcess {
     child: Child,
     /// What the toolbar and the toasts call it (`bongo-cooked`, `the scene
@@ -49,6 +56,12 @@ pub struct GameProcess {
     /// What it left running is ended with it
     /// ([`GameProcess::leaves_nothing`]).
     leaves_nothing: bool,
+    /// When it was seen to have ended, before it is reaped, and how long
+    /// what it left may be quiet: [`QUIET`].
+    over: Option<Instant>,
+    quiet: Duration,
+    /// Something still held the pipes when they were given up.
+    cut: bool,
     /// It ended (reaped): its status and when, while the last lines are
     /// still read.
     ended: Option<(ExitStatus, Instant)>,
@@ -66,6 +79,9 @@ pub struct Exit {
     pub ok: bool,
     /// `exit status: 101`, and the line that says why when it failed.
     pub summary: String,
+    /// Something it started still held its output, and was not waited for
+    /// any longer: its last lines may be missing.
+    pub cut: bool,
 }
 
 /// What a [`GameProcess::poll`] saw.
@@ -90,10 +106,13 @@ struct Queue {
     last: Option<String>,
     /// How the lines start that the editor waits for.
     wanted: [&'static str; 2],
+    /// When the newest line came.
+    newest: Option<Instant>,
 }
 
 impl Queue {
     fn push(&mut self, line: String) {
+        self.newest = Some(Instant::now());
         let room = |times: usize| {
             self.lines.len() < QUEUE_LINES * times && self.bytes < QUEUE_BYTES * times
         };
@@ -286,6 +305,9 @@ impl GameProcess {
             first_error: None,
             last: None,
             leaves_nothing: false,
+            over: None,
+            quiet: QUIET,
+            cut: false,
             ended: None,
             last_words: LAST_WORDS,
             window: (Instant::now(), 0),
@@ -312,7 +334,8 @@ impl GameProcess {
 
     /// What it started and left running ends when it does, not only when it
     /// is stopped (a tool run at every save must not leave a helper behind
-    /// each time; a game may have opened the person's browser). A program
+    /// each time; a game may have opened the person's browser). What still
+    /// passes its last lines on is waited for, a moment. A program
     /// that left the process group (a daemon does) is not found, and
     /// Windows has no group: there only [`GameProcess::stop`] ends a tree.
     pub fn leaves_nothing(mut self) -> GameProcess {
@@ -320,12 +343,24 @@ impl GameProcess {
         self
     }
 
-    /// Its status, once it has ended.
-    fn reap(&mut self) -> Option<ExitStatus> {
+    /// Its status, once it has ended and, asked to leave nothing, what it
+    /// left has said its last lines (`open`: the pipes are) or had its time.
+    /// Until then it is not reaped: its id, and its group's, stay its own.
+    #[cfg_attr(not(unix), allow(unused_variables))]
+    fn reap(&mut self, open: bool) -> Option<ExitStatus> {
         #[cfg(unix)]
         if self.leaves_nothing {
             match has_ended(&self.child) {
-                Some(true) => kill_group(&self.child),
+                Some(true) => {
+                    let over = *self.over.get_or_insert_with(Instant::now);
+                    let heard = lock(&self.queue).newest.map_or(over, |at| at.max(over));
+                    if open && heard.elapsed() < self.quiet && over.elapsed() < self.quiet * QUIETS
+                    {
+                        return None;
+                    }
+                    self.cut = open;
+                    kill_group(&self.child);
+                }
                 Some(false) => return None,
                 None => {}
             }
@@ -366,21 +401,23 @@ impl GameProcess {
             polled.skipped = std::mem::take(&mut self.hidden);
             self.window = (Instant::now(), 0);
         }
-        // Ended? Ask first, so the lines read below include its last ones.
+        // The readers end with the pipes (each holds the queue until then).
+        // Asked first, and then whether it ended, so the lines read below
+        // include its last ones.
+        let open = Arc::strong_count(&self.queue) > 1;
         if self.ended.is_none()
-            && let Some(status) = self.reap()
+            && let Some(status) = self.reap(open)
         {
             self.ended = Some((status, Instant::now()));
         }
-        // The readers end with the pipes (each holds the queue until then).
-        let open = Arc::strong_count(&self.queue) > 1;
         let queue = {
             let mut queue = lock(&self.queue);
-            let wanted = queue.wanted;
+            let (wanted, newest) = (queue.wanted, queue.newest);
             std::mem::replace(
                 &mut *queue,
                 Queue {
                     wanted,
+                    newest,
                     ..Queue::default()
                 },
             )
@@ -405,6 +442,7 @@ impl GameProcess {
                     Some(why) => format!("{status}: {why}"),
                     None => status.to_string(),
                 },
+                cut: self.cut || open,
             });
         }
         polled
@@ -493,7 +531,8 @@ mod tests {
             exit,
             Exit {
                 ok: true,
-                summary: "exit status: 0".into()
+                summary: "exit status: 0".into(),
+                cut: false,
             }
         );
         // A tool that builds on after cargo started it names its own line.
@@ -695,6 +734,100 @@ mod tests {
         assert!(queue.bytes <= QUEUE_BYTES + LINE_BYTES && queue.left_out > 0);
     }
 
+    /// A script whose output goes through a program of its own ends before
+    /// that one has passed the last lines on: they come, with the reason of
+    /// the failure, before what the script left is ended.
+    #[test]
+    fn what_a_command_still_says_through_a_helper_is_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let says = "for i in 1 2 3 4 5; do echo line $i; done\n\
+                    echo 'error: the level has no exit'\nexit 4\n";
+        let slow = "mkfifo pipe\n\
+                    while IFS= read -r l; do sleep 0.05; echo \"$l\"; done < pipe &\n\
+                    exec > pipe 2>&1\n";
+        let tee = "exec > >(tee bake.log) 2>&1\n";
+        let runs = std::iter::once(("sh", slow)).chain([("bash", tee); 40]);
+        for (shell, through) in runs {
+            let mut cmd = Command::new(shell);
+            cmd.args(["-c", &format!("{through}{says}")])
+                .current_dir(dir.path());
+            let mut p = GameProcess::spawn(cmd, "x").unwrap().leaves_nothing();
+            p.quiet = PATIENT;
+            let mut lines = Vec::new();
+            let started = Instant::now();
+            let exit = loop {
+                assert!(started.elapsed() < PATIENT * 2, "never reported");
+                let polled = p.poll();
+                lines.extend(polled.lines);
+                if let Some(exit) = polled.exit {
+                    break exit;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            };
+            assert_eq!(lines.len(), 6, "{shell}: {lines:?}");
+            assert_eq!(exit.summary, "exit status: 4: error: the level has no exit");
+            assert!(!exit.cut);
+        }
+    }
+
+    /// A program that ends right after a lot of output: the end comes when all
+    /// of it was read, never with lines still on their way.
+    #[test]
+    fn the_end_comes_after_the_last_line() {
+        for _ in 0..40 {
+            let script = "yes line | head -n 9000; echo 'the reason'; exit 3";
+            let mut p = GameProcess::spawn(sh(script), "x").unwrap();
+            p.last_words = PATIENT;
+            let started = Instant::now();
+            let exit = loop {
+                assert!(started.elapsed() < PATIENT * 2, "never reported");
+                if let Some(exit) = p.poll().exit {
+                    break exit;
+                }
+            };
+            let queue = lock(&p.queue);
+            assert_eq!((queue.lines.len(), queue.left_out), (0, 0));
+            assert_eq!(exit.summary, "exit status: 3: the reason");
+        }
+    }
+
+    /// What a command left that never stops printing is not waited for for
+    /// ever, and the end says that lines may be missing.
+    #[test]
+    fn a_helper_that_never_stops_printing_does_not_hold_the_end() {
+        let mut p = GameProcess::spawn(
+            sh("(while :; do echo on; sleep 0.02; done) & echo $!; exit 0"),
+            "x",
+        )
+        .unwrap()
+        .leaves_nothing();
+        p.quiet = Duration::from_millis(200);
+        let (lines, exit, _) = finish(p);
+        assert!(exit.ok && exit.cut);
+        let helper = lines.iter().find(|l| *l != "on").unwrap();
+        let gone = Instant::now();
+        while alive(helper) {
+            assert!(gone.elapsed() < Duration::from_secs(10), "it lives on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The last line there was no room for is the last word only while none
+    /// was kept after it.
+    #[test]
+    fn a_line_left_out_is_not_the_last_word_after_one_that_was_kept() {
+        let mut queue = Queue {
+            wanted: ["ready"; 2],
+            ..Queue::default()
+        };
+        for i in 0..=QUEUE_LINES {
+            queue.push(format!("line {i}"));
+        }
+        assert_eq!(queue.last, Some(format!("line {QUEUE_LINES}")));
+        queue.push("ready: go".into());
+        assert_eq!((queue.last, queue.left_out), (None, 1));
+    }
+
     /// A command asked to leave nothing ends with what it started, its last
     /// lines read; one that is not leaves it be.
     #[test]
@@ -716,7 +849,9 @@ mod tests {
                 exit = polled.exit;
                 std::thread::sleep(Duration::from_millis(5));
             }
-            assert_eq!(exit.unwrap().summary, "exit status: 3: bye");
+            let exit = exit.unwrap();
+            assert_eq!(exit.summary, "exit status: 3: bye");
+            assert!(exit.cut, "the helper held the output");
             let gone = Instant::now();
             while leaves_nothing && alive(&lines[0]) {
                 assert!(gone.elapsed() < Duration::from_secs(10), "it lives on");

@@ -937,20 +937,34 @@ impl Library {
             instance.map(|was| put_at(scene, path, was));
             return Err(why);
         }
-        // (An instance in the scene, or in another prefab, that is like any has
-        // the same to say.)
-        let roots = self
-            .with_one_of(&logical)
-            .map(|p| &*self.prefabs[p].root.name);
-        let below: BTreeSet<String> = roots.map(|root| format!("/{root}")).collect();
-        let all: HashSet<&Told> = now.iter().flatten().collect();
-        let is_known = |(on, m): &Told| {
-            let ups = below.iter().flat_map(|b| m.match_indices(&**b));
-            let mut ups = ups.map(|(at, _)| &m[..at]).filter(|up| *up != ANY);
-            ups.any(|up| all.contains(&(*on, m.replace(&format!("{up}/"), &format!("{ANY}/")))))
-        };
-        let new = now.iter().flatten().filter(|m| !is_known(m));
-        let all = once(new.cloned()).into_iter();
+        // (An instance in the scene, or in another prefab, that is like any of
+        // its prefab has the same to say: once is enough.)
+        let with: Vec<&str> = self.with_one_of(&logical).collect();
+        let said = with.iter().zip(&now);
+        let said: HashMap<&str, HashSet<&Told>> =
+            said.map(|(p, all)| (*p, all.iter().collect())).collect();
+        let mut new = Vec::new();
+        for (i, all) in now.iter().enumerate().filter(|(_, all)| !all.is_empty()) {
+            let any = with.get(i).map(|p| any_instance(p));
+            let all_of_it = authored(any.as_ref().unwrap_or(scene), self);
+            let mut instances: HashMap<&str, Vec<&str>> = HashMap::new();
+            for e in &all_of_it.entities {
+                if let Some(i) = &e.entity.prefab {
+                    instances.entry(&e.name).or_default().push(&i.path);
+                }
+            }
+            let is_known = |(on, m): &Told| {
+                let mut ups = m.match_indices('/').map(|(at, _)| &m[..at]);
+                ups.any(|up| {
+                    let short = (*on, m.replace(&format!("{up}/"), &format!("{ANY}/")));
+                    let says = |p: &&str| said.get(p).is_some_and(|all| all.contains(&short));
+                    let of = instances.get(up).filter(|_| up != ANY);
+                    of.is_some_and(|of| of.iter().all(says))
+                })
+            };
+            new.extend(all.iter().filter(|m| !is_known(m)).cloned());
+        }
+        let all = once(new).into_iter();
         let all = all.map(|(m, these)| {
             let m = m
                 .replace(&format!("{ANY}/"), "")

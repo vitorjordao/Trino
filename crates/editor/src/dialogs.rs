@@ -322,6 +322,9 @@ impl Dialog {
                 }
                 Dialog::SaveSceneAs { name } => {
                     ui.label(RichText::new("Writes the scene to a new file and goes on editing that one; the old file stays as it was last saved.").size(12.0).color(c::TEXT_WEAK));
+                    if !app.doc.scene.parts.is_empty() {
+                        ui.label(RichText::new("The two levels list the same parts: edits in those are saved in their files, for the old level too.").size(12.0).color(c::WARN));
+                    }
                     name_field(ui, name, "level-2");
                     ui.label(RichText::new(format!("scenes/{name}.scene.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)

@@ -2851,9 +2851,7 @@ impl App {
                     return Err(format!("`{name}` is not a valid scene name"));
                 }
                 let path = crate::scenes::path_for(&name);
-                if path.exists() || self.scene_is_open(&path) {
-                    return Err(format!("{} already exists", path.display()));
-                }
+                self.is_free(&path)?;
                 // A prefab open for editing goes back to its scene first
                 // (saved), so the scene it was parked over is not lost.
                 if self.doc.is_prefab() {
@@ -2881,9 +2879,7 @@ impl App {
                     return Err(format!("`{name}` is not a valid scene name"));
                 }
                 let path = crate::scenes::path_for(&name);
-                if path.exists() || self.scene_is_open(&path) {
-                    return Err(format!("{} already exists", path.display()));
-                }
+                self.is_free(&path)?;
                 if !self.doc.scene.parts.is_empty() && self.doc.path.parent() != path.parent() {
                     return Err(format!(
                         "the parts of this level are files beside {}: a copy in another folder \
@@ -3195,6 +3191,25 @@ impl App {
         (self.doc.path == path && !self.doc.is_prefab())
             || self.parked.as_ref().is_some_and(|d| d.path == path)
             || self.open_docs.iter().any(|d| d.path == path)
+    }
+
+    /// Can a new scene be written at `path`? Not over a file, nor over one an
+    /// open level lists and has not written yet.
+    fn is_free(&self, path: &Path) -> Result<(), String> {
+        if path.exists() || self.scene_is_open(path) {
+            return Err(format!("{} already exists", path.display()));
+        }
+        let mut docs = std::iter::once(&self.doc)
+            .chain(&self.parked)
+            .chain(&self.open_docs);
+        match docs.find(|d| d.holds(path)) {
+            Some(d) => Err(format!(
+                "{} is a part of {}, not saved yet",
+                path.display(),
+                d.path.display()
+            )),
+            None => Ok(()),
+        }
     }
 
     /// Bring `doc` to front: the scene that was there stays open in its

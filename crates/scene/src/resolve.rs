@@ -45,6 +45,10 @@ pub struct DrawItem {
     pub glow: Option<trino_core::Glow>,
     /// Its light in its own space (`light`, issue #176).
     pub light: Option<trino_core::SceneLight>,
+    /// Its particle effect (`particles`, issue #339).
+    pub particles: Option<crate::ParticlesComponent>,
+    /// The camera it is (`camera`, issue #339), at `matrix`.
+    pub camera: Option<trino_core::SceneCamera>,
     /// Its character body (`character`, issue #66).
     pub character: Option<trino_core::physics::Character>,
     /// The animation graph it plays (`anim_graph`, issue #65): a player
@@ -146,6 +150,8 @@ impl DrawItem {
             || self.vis.is_some()
             || self.glow.is_some()
             || self.light.is_some()
+            || self.particles.is_some()
+            || self.camera.is_some()
             || self.props.is_some()
     }
 
@@ -1035,6 +1041,7 @@ fn visit(
     for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
+    ctx.out.warnings.extend(crate::carried_problems(e, &name));
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -1056,6 +1063,8 @@ fn visit(
         receiver,
         glow: e.glow.as_ref().map(|g| g.core()),
         light: e.light.as_ref().map(|l| l.core()),
+        particles: e.particles.clone(),
+        camera: e.camera.map(|c| c.core(0)),
         character: e.character.as_ref().map(|c| c.to_core()),
         anim_graph,
         from_prefab,

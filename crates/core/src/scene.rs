@@ -801,6 +801,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a light on some node (with or without the rest) | v16 ([`TSCN_LIGHTS_VERSION`]) |
 /// | several blocks of props on a node, or a disabled one (with or without the rest) | v17 ([`TSCN_BLOCKS_VERSION`]) |
 /// | an enumeration, flags, a structure, a reference to a block or a curve in the props (with or without the rest) | v18 ([`TSCN_TYPES_VERSION`]) |
+/// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -847,7 +848,15 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// v18 (issue #326, ADR 0098): some block of props has a field of a type from
 /// `PropKind::Enum` up. v17's layout: a v17 reader would call the tag damaged.
 ///
-/// Readers take v8 to v18; an older reader refuses what is above its version.
+/// v19 (issue #339, ADR 0107): some node carries a particle effect or a camera.
+/// The environment ends with where their two sections are (8 bytes each, after
+/// the lights section's; length 0 for the one the scene has not): `u32 count`,
+/// then `count` records of [`crate::scene_table::SCENE_EFFECT_BYTES`] or
+/// [`crate::scene_table::SCENE_CAMERA_BYTES`], ascending by node, one per node.
+/// The nodes do not change. `parse` does not look at them
+/// ([`BakedScene::validate_tables`]).
+///
+/// Readers take v8 to v19; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -875,6 +884,9 @@ pub const TSCN_BLOCKS_VERSION: u16 = 17;
 /// The version of a scene whose props have a type from `PropKind::Enum` up
 /// (see [`TSCN_VERSION`]).
 pub const TSCN_TYPES_VERSION: u16 = 18;
+/// The version of a scene where some node carries a particle effect or a
+/// camera (see [`TSCN_VERSION`]).
+pub const TSCN_TABLES_VERSION: u16 = 19;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -889,6 +901,12 @@ pub const TSCN_ENV_SURFACES_BYTES: usize = 8;
 pub const TSCN_ENV_V16_BYTES: usize = TSCN_ENV_V12_BYTES + TSCN_ENV_LIGHTS_BYTES;
 /// The lights section's (offset, length) at the end of a v16 environment.
 pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
+/// The environment of a v19 blob: a v16 one and the pointers of the effects
+/// section and the cameras section.
+pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
+/// The effects section's and the cameras section's (offset, length) at the end
+/// of a v19 environment.
+pub const TSCN_ENV_TABLES_BYTES: usize = 16;
 /// The environment of a v8 blob (read by the migration in `parse`).
 pub const TSCN_ENV_V8_BYTES: usize = 68 + TSCN_ENV_SHADOW_BYTES;
 /// The physics section's (offset, length) at the end of the environment (v9+).
@@ -952,6 +970,9 @@ pub enum SceneError {
     /// The lights section (v16): [`BakedScene::validate_lights`] found it
     /// damaged.
     BadLights,
+    /// The effects section or the cameras section (v19):
+    /// [`BakedScene::validate_tables`] found it damaged.
+    BadTables,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -1045,8 +1066,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // section's, and a v12 one is a v13, a v14 or a v15 whose materials are
     // the defaults, a v15 one is a v16 without the lights section's, and a
     // v16 one is a v17 with a block of props per node, and a v17 one a v18
-    // with the first nine types.
+    // with the first nine types, and a v18 one a v19 without the effects
+    // section's pointer and the cameras section's.
     let env = match version {
+        TSCN_TABLES_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
@@ -1237,6 +1260,46 @@ fn tscn_lights(bytes: &[u8], env: usize, strings: usize) -> &[u8] {
         .unwrap_or(&[])
 }
 
+/// The bytes of the effects section (`which` 0) or of the cameras section (1)
+/// of a blob laid out as `tscn_layout` says (v19): empty without one or when
+/// its pointer leaves the data table.
+fn tscn_table(bytes: &[u8], env: usize, strings: usize, which: usize) -> &[u8] {
+    if env < TSCN_ENV_V19_BYTES {
+        return &[];
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V16_BYTES + which * 8;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    strings
+        .checked_add(off)
+        .and_then(|start| bytes.get(start..start.checked_add(len)?))
+        .unwrap_or(&[])
+}
+
+fn tscn_validate_tables(
+    bytes: &[u8],
+    env: usize,
+    strings: usize,
+    node_count: usize,
+) -> Result<(), SceneError> {
+    if env < TSCN_ENV_V19_BYTES {
+        return Ok(());
+    }
+    let section = |which: usize| {
+        let data = tscn_table(bytes, env, strings, which);
+        let len = rd_u32(bytes, TSCN_HEADER + TSCN_ENV_V16_BYTES + which * 8 + 4);
+        // (A pointer that leaves the blob reads as no section: not whole.)
+        (data.len() == len as usize).then_some(data)
+    };
+    use crate::scene_table::{SceneCamera, SceneEffect, section_is_whole};
+    let effects = section(0).is_some_and(|d| section_is_whole::<SceneEffect>(d, node_count));
+    let cameras = section(1).is_some_and(|d| section_is_whole::<SceneCamera>(d, node_count));
+    if effects && cameras {
+        Ok(())
+    } else {
+        Err(SceneError::BadTables)
+    }
+}
+
 fn tscn_validate_lights(
     bytes: &[u8],
     env: usize,
@@ -1332,6 +1395,11 @@ impl<'a> TscnView<'a> {
     /// [`BakedScene::validate_lights`].
     pub fn validate_lights(&self) -> Result<(), SceneError> {
         tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// [`BakedScene::validate_tables`].
+    pub fn validate_tables(&self) -> Result<(), SceneError> {
+        tscn_validate_tables(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Node `i`'s collider: (cell, collider, world matrix), `None` without
@@ -1468,6 +1536,27 @@ impl BakedScene {
     /// `parse` does not run it.
     pub fn validate_lights(&self) -> Result<(), SceneError> {
         tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
+    }
+
+    /// The particle effects the scene's nodes carry (v19, issue #339, ADR
+    /// 0107). None when the section is damaged.
+    pub fn effects(&self) -> crate::SceneEffects {
+        let bytes: &'static [u8] = self.bytes;
+        crate::scene_table::section_records(tscn_table(bytes, self.env, self.strings, 0))
+    }
+
+    /// The cameras the scene's nodes carry (v19, issue #339, ADR 0107), beside
+    /// the environment's. None when the section is damaged.
+    pub fn cameras(&self) -> crate::SceneCameras {
+        let bytes: &'static [u8] = self.bytes;
+        crate::scene_table::section_records(tscn_table(bytes, self.env, self.strings, 1))
+    }
+
+    /// Whether the effects section and the cameras section (v19) are whole:
+    /// their counts, one record per node in order, numbers a bake writes.
+    /// `parse` does not run it.
+    pub fn validate_tables(&self) -> Result<(), SceneError> {
+        tscn_validate_tables(self.bytes, self.env, self.strings, self.node_count)
     }
 
     /// Raw bytes `offset..offset+len` of the data table.

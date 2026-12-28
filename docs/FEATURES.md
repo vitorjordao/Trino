@@ -428,6 +428,7 @@ best it can afford.
 |---|---|---|---|
 | `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
 | Lights in scenes (the `light` component, `LightPicker`) | the best 8 from the camera, 2 of them with a shadow | the best 2, when the game calls the picker | the best 4 |
+| Effects in scenes (the `particles` component, `EffectPlayer`) | each effect's cap × the quality's | each effect's N64 cap, or off | each effect's 3DS cap |
 | `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
 | Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
 | `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |

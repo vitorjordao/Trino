@@ -30,7 +30,7 @@ const LUT_USAGE: &str = "xtask: usage:\n  \
 const POST_USAGE: &str = "xtask: usage:\n  cargo xtask post check [dir] [--json]";
 pub const SHOT_USAGE: &str = "xtask: usage:\n  \
     cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
-    [--post game|on|off|bloom] [--size WxH] [--out <file.png>] [--json]";
+    [--post game|on|off|bloom] [--camera <entity>] [--size WxH] [--out <file.png>] [--json]";
 
 fn finish(result: Result<bool, String>, json: bool) -> ExitCode {
     match result {
@@ -372,11 +372,13 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
             ),
         };
         let out = crate::web::take_value(&mut args, "--out")?;
+        let camera = crate::web::take_value(&mut args, "--camera")?;
         let [file] = args.as_slice() else {
             return Err(SHOT_USAGE.to_string());
         };
         let path = root.join(file);
-        let (w, h, rgba, stats) = shot(root, &path, family, view, size)?;
+        let from = camera.as_deref();
+        let (w, h, rgba, stats) = shot(root, &path, family, view, size, from)?;
         let stem = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -440,16 +442,22 @@ pub struct ShotStats {
     pub graded_env: bool,
 }
 
+/// How long a scene's effects have played in a shot, seconds: a still picture
+/// of the first instant would show none.
+const EFFECTS_FOR: f32 = 2.0;
+
 /// `file` rendered headless as `family` shows it, with the post stack as
 /// `view` says. The console families draw their bake's graded models and,
 /// for a scene the manifest bakes with `bake_grading`, its graded
-/// environment.
+/// environment. Seen from the scene's camera on the entity `camera` (issue
+/// #339) when one is named, else from the environment's.
 pub fn shot(
     root: &Path,
     file: &Path,
     family: Family,
     view: PostView,
     size: Option<(u32, u32)>,
+    camera: Option<&str>,
 ) -> Result<(u32, u32, Vec<u8>, ShotStats), String> {
     let platform = crate::ui_render::pipeline_platform(family);
     let baked = root
@@ -510,7 +518,23 @@ pub fn shot(
     };
     let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, target);
     let env = &scene.environment;
-    let camera = env.core_camera();
+    let through = match camera {
+        None => None,
+        Some(name) => {
+            let named = resolved.camera(name);
+            Some(named.map_err(|why| format!("--camera {name}: {why}"))?)
+        }
+    };
+    let camera = through.map_or(env.core_camera(), |(item, c)| c.at(&item.matrix));
+    let mut effects = trino_asset_pipeline::particles::EffectPlayback::default();
+    let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
+    for _ in 0..(EFFECTS_FOR * 30.0) as u32 {
+        let seen = (camera.eye, 1.0);
+        let said = effects.step(&defs, &resolved.items, target, seen, 1.0 / 30.0);
+        if let Some(e) = said.into_iter().next() {
+            return Err(e);
+        }
+    }
     let missing: Vec<LutId> = resolved
         .post
         .and_then(|p| p.grading)
@@ -548,6 +572,9 @@ pub fn shot(
         lamps.apply(&mut r);
         stats.glows = 0;
         for item in &resolved.items {
+            if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
+                continue;
+            }
             if let Some(id) = item.model_from(camera.eye) {
                 r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
             }
@@ -556,6 +583,7 @@ pub fn shot(
                 stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
             }
         }
+        effects.draw(&mut r);
         r.end_frame();
     }
     let t = r.frame_times();

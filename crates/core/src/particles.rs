@@ -16,7 +16,7 @@
 use crate::curve::Curve;
 use crate::gradient::Gradient;
 use crate::math::{Color, Rect, Vec2, Vec3};
-use crate::math3d::{cos, sin, sqrt};
+use crate::math3d::{Mat34, cos, sin, sqrt};
 use crate::render::{BillboardParams, Renderer, SpriteId};
 
 /// How a system spawns and evolves particles. `const`-constructible so
@@ -121,6 +121,30 @@ impl<const N: usize> ParticleSystem<N> {
         s.limit = if max < N { max } else { N };
         s.emitting = max > 0;
         s
+    }
+
+    /// Put the system where `matrix` is, as an entity's effect goes with it
+    /// (issue #339): particles are born at its origin and `effect`'s direction
+    /// turns with it. Gravity stays the world's, and the particles already
+    /// alive go on where they were.
+    ///
+    /// Its scale changes nothing, whatever it is: another one on each axis does
+    /// not bend the direction; an axis of 0 stands square to the other two; and
+    /// a mirror (a negative one) does not turn it over. A matrix says that it
+    /// mirrors but not along what: it is read as along X or along Y, the one
+    /// that leaves the entity turned the least, so smoke goes up from one that
+    /// was mirrored and down from one that lies on its head.
+    pub fn place(&mut self, effect: &Effect, matrix: &Mat34) {
+        self.origin = matrix.transform_point(Vec3::ZERO);
+        let own = effect.emitter.direction;
+        let [x, y, z] = matrix.turned_axes();
+        let turned = x * own.x + y * own.y + z * own.z;
+        // (No direction is left of numbers that are none.)
+        self.emitter.direction = if turned.dot(turned) > 1e-12 {
+            turned
+        } else {
+            own
+        };
     }
 
     /// Apply a quality's particle scale to the cap
@@ -414,6 +438,163 @@ impl Effect {
         out[78..80].copy_from_slice(&[0, 0]);
         out[80..84].copy_from_slice(&e.frame_size.x.to_le_bytes());
         out[84..88].copy_from_slice(&e.frame_size.y.to_le_bytes());
+    }
+}
+
+/// An effect offered to an [`EffectPlayer`].
+#[derive(Clone, Copy, Debug)]
+pub struct EffectSource<'a> {
+    /// The same source keeps its id from frame to frame, and no other has it.
+    pub id: u32,
+    pub effect: &'a Effect,
+    /// Where it is ([`ParticleSystem::place`]).
+    pub matrix: Mat34,
+    /// Off, it gives birth to none, and those alive live to their end.
+    pub playing: bool,
+}
+
+/// Plays up to `S` effects of up to `N` particles each: those the nodes of a
+/// scene carry ([`crate::scene_table::SceneEffect`]), or a game's own. Like
+/// [`crate::audio::Ambience`]: offer it every source each frame. One takes a
+/// place when it plays, keeps it while a particle of it lives, and leaves its
+/// particles to finish when it is offered no more.
+///
+/// **More sources than places:** the places are the first `S` that play, in the
+/// order they are offered, so offer the nearest first. One that holds a place
+/// and is offered after `S` others for [`PATIENCE`](Self::PATIENCE) seconds in a
+/// row gives birth to no more; its particles live out, and the first of those
+/// that wait has the place. Nothing vanishes, and two that change places in the
+/// list every frame leave the one that plays as it is. So a source that comes
+/// near starts at most `PATIENCE` and one life of a particle later.
+///
+/// ```ignore
+/// let refused = self.effects.update(dt, quality.particle_scale, sources);
+/// // In render, after `set_camera` and the opaque draws:
+/// self.effects.draw(r);
+/// ```
+///
+/// Presentation, like the systems it holds: nothing of it belongs in a hashed
+/// state. `S * N * 36` bytes and a little more.
+#[derive(Clone, Copy, Debug)]
+pub struct EffectPlayer<const S: usize, const N: usize> {
+    slots: [Option<EffectSlot<N>>; S],
+}
+
+#[derive(Clone, Copy, Debug)]
+struct EffectSlot<const N: usize> {
+    id: u32,
+    system: ParticleSystem<N>,
+    offered: bool,
+    /// Seconds in a row that `S` others which play came before it.
+    behind: f32,
+}
+
+impl<const S: usize, const N: usize> Default for EffectPlayer<S, N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const S: usize, const N: usize> EffectPlayer<S, N> {
+    /// How long a source goes on in its place once `S` others are offered
+    /// before it, seconds.
+    pub const PATIENCE: f32 = 0.5;
+
+    pub const fn new() -> Self {
+        EffectPlayer {
+            slots: [const { None }; S],
+        }
+    }
+
+    /// Advance by `dt` with this frame's `sources`, the ones that matter most
+    /// first; `scale` is the quality's ([`ParticleSystem::scale_limit`]). An
+    /// effect that this platform turned off (`max` 0) plays nothing. How many
+    /// sources have no place yet.
+    pub fn update<'a>(
+        &mut self,
+        dt: f32,
+        scale: f32,
+        sources: impl IntoIterator<Item = EffectSource<'a>>,
+    ) -> usize {
+        for s in self.slots.iter_mut().flatten() {
+            s.offered = false;
+        }
+        let mut refused = 0;
+        // Those that play, so far.
+        let mut wanting = 0;
+        for source in sources {
+            if source.effect.max == 0 {
+                continue;
+            }
+            let first = wanting < S;
+            wanting += source.playing as usize;
+            let held = self.held(source.id);
+            let at = match held {
+                None if !source.playing => continue,
+                None => self.slots.iter().position(Option::is_none),
+                held => held,
+            };
+            let Some(at) = at else {
+                refused += 1;
+                continue;
+            };
+            let slot = self.slots[at].get_or_insert_with(|| EffectSlot {
+                id: source.id,
+                // (Two of the same effect do not beat as one.)
+                system: ParticleSystem::from_effect(source.effect, source.id.wrapping_add(1)),
+                offered: true,
+                behind: 0.0,
+            });
+            slot.offered = true;
+            slot.behind = if first { 0.0 } else { slot.behind + dt };
+            slot.system.emitter = source.effect.emitter;
+            slot.system.limit = (source.effect.max as usize).min(N);
+            slot.system.scale_limit(scale);
+            slot.system.place(source.effect, &source.matrix);
+            slot.system.emitting = source.playing && slot.behind < Self::PATIENCE;
+        }
+        for place in &mut self.slots {
+            let Some(s) = place else { continue };
+            s.system.emitting &= s.offered;
+            s.system.update(dt);
+            if !s.system.emitting && s.system.is_empty() {
+                *place = None;
+            }
+        }
+        refused
+    }
+
+    fn held(&self, id: u32) -> Option<usize> {
+        let mine = |s: &Option<EffectSlot<N>>| s.as_ref().is_some_and(|s| s.id == id);
+        self.slots.iter().position(mine)
+    }
+
+    /// Draw every particle (after `set_camera`).
+    pub fn draw(&self, renderer: &mut dyn Renderer) {
+        for s in self.slots.iter().flatten() {
+            s.system.draw(renderer);
+        }
+    }
+
+    /// The system source `id` plays in: to [`ParticleSystem::burst`] it, or to
+    /// count it.
+    pub fn system_mut(&mut self, id: u32) -> Option<&mut ParticleSystem<N>> {
+        let at = self.held(id)?;
+        self.slots[at].as_mut().map(|s| &mut s.system)
+    }
+
+    /// Particles alive.
+    pub fn len(&self) -> usize {
+        self.slots.iter().flatten().map(|s| s.system.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Every particle gone at once: another level, a cut.
+    pub fn clear(&mut self) {
+        self.slots = [const { None }; S];
     }
 }
 

@@ -29,7 +29,7 @@
 //!   `groups/boot.tbnd`): the PC's and the Web's boot files stay as they
 //!   were, with no ROM to fit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 use trino_core::bundle::{self, Codec, Entry, EntryKind, FLAG_EXTERNAL};
@@ -332,9 +332,46 @@ pub fn props_asset_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -
     out
 }
 
+/// Entities that play an effect the manifest does not declare (issue #339):
+/// nothing would show there. An effect is the same on every platform, so this
+/// goes by what the file says: whichever platform has the entity, hidden ones
+/// and prefab parts included; each with the entity of the scene it is in.
+pub fn effect_problems(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+) -> Vec<(Vec<usize>, String)> {
+    let known = manifest.logicals();
+    let mut said = HashSet::new();
+    let mut out = Vec::new();
+    for e in trino_scene::authored(scene, lib).entities {
+        let Some(p) = &e.entity.particles else {
+            continue;
+        };
+        // (One that is no effect's path says so itself.)
+        let effect = &p.effect;
+        let Some(name) = effect.strip_prefix("particles/") else {
+            continue;
+        };
+        if known.contains(effect) {
+            continue;
+        }
+        let say = format!(
+            "{}: plays `{effect}`, which the manifest does not declare (`[particles.{name}]` \
+             with its `file`)",
+            e.name
+        );
+        let new = (e.owner, say);
+        if said.insert(new.clone()) {
+            out.push(new);
+        }
+    }
+    out
+}
+
 /// The assets `scene` draws on some platform, each with the cell it sits
-/// in (`NO_CELL` outside every cell): models, LOD levels and sprites as
-/// every target resolves them (prefabs and variants included), the scene's
+/// in (`NO_CELL` outside every cell): models, LOD levels, sprites and
+/// particle effects as every target resolves them (prefabs and variants included), the scene's
 /// sounds, and the assets its entities' `props` name (issue #174: a game
 /// loads what an `Asset` field names, so its group must be loaded too).
 pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
@@ -363,6 +400,9 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
             }
             if let Some(s) = &item.sprite {
                 add(&s.path, item.cell);
+            }
+            if let Some(p) = &item.particles {
+                add(&p.effect, item.cell);
             }
         }
     }
@@ -402,6 +442,11 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
 /// not draw. The RAM those groups take is [`crate::memory::MemoryPlan::check`]'s.
 pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
     let mut out = props_asset_problems(scene, lib, manifest);
+    out.extend(
+        effect_problems(scene, lib, manifest)
+            .into_iter()
+            .map(|p| p.1),
+    );
     let declared = manifest.group_names();
     let cells = resolve_for(scene, lib, 0.0, Target::Pc).cell_groups;
     let mut named: Vec<(String, String)> = scene

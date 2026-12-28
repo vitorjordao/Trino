@@ -1138,6 +1138,17 @@ since #122.
   - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
     (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
     lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
+- **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
+  "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
+  scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.
+  - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
+    cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
+  - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player and `scene shot`
+    (the editor plays none yet). `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
+  - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
+    platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
   (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
   - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },

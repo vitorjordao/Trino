@@ -12,6 +12,10 @@ use crate::panels::hierarchy::PROXY_COLORS;
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 
+/// What a replacement would do, or why it can not, for a prefab and whether
+/// what is different is kept.
+type Report = ((String, bool), Result<Vec<Replaced>, String>);
+
 pub enum Dialog {
     FakeObject {
         name: String,
@@ -43,7 +47,7 @@ pub enum Dialog {
         to: String,
         keep: bool,
         /// What would come of it, as of these choices.
-        report: Option<((String, bool), Result<Vec<Replaced>, String>)>,
+        report: Option<Report>,
     },
     NewScene {
         name: String,

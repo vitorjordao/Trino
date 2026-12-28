@@ -1941,7 +1941,7 @@ impl App {
             Ok(was) => self.lib.insert_prefab(logical, was),
             Err(why) => self.log.toast(
                 Level::Warn,
-                format!("{logical} stays as it is, only the scene went back: {why}"),
+                format!("{logical} stays as it is, only the scene changed: {why}"),
             ),
         }
     }

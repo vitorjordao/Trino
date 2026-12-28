@@ -435,6 +435,12 @@ fn the_scene_view_looks_through_a_camera() {
     }
     let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
     e.camera.as_mut().unwrap().far = Some(9.0);
+    // (The Colliders view shows all there is: there it is picked.)
+    h.state_mut().scene_view.tools.look = crate::tools::Look::Colliders;
+    h.run_steps(3);
+    press_at(&mut h, at_back, 1);
+    assert_eq!(h.state().doc.selected, Some(vec![1]));
+    h.state_mut().scene_view.tools.look = crate::tools::Look::Shaded;
     cmd(&mut h, Cmd::Select(Some(path.clone())));
     let set = |h: &mut Harness<'static, App>, pos, rot| {
         let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
@@ -465,6 +471,7 @@ fn the_scene_view_looks_through_a_camera() {
     });
     h.run_steps(6);
     assert_eq!(through(&h), None);
+    assert_eq!(h.state().doc.followed(), None, "nothing to look for");
     let own = h.state().scene_view.cam.eye() - eye;
     assert!(own.dot(own) > 1e-3 && own.dot(own) < 4.0, "{own:?}");
     assert_eq!(h.state().doc.scene, scene);
@@ -569,6 +576,27 @@ fn the_view_goes_back_to_what_it_was() {
     assert_eq!(front(&h), (false, true));
     look(&mut h, "eye");
     assert_eq!(front(&h), (true, false));
+    // Moved while the Game view is over it, it is the view's own at once: an
+    // entity aligned with it goes where the view goes, not to the camera.
+    cmd(&mut h, Cmd::FocusTab(Tab::Game));
+    let to = vec![0];
+    for c in [
+        Cmd::Select(Some(to.clone())),
+        Cmd::Focus(to),
+        Cmd::AlignWithView,
+    ] {
+        cmd(&mut h, c);
+    }
+    let at = entity(&h, "near").transform.pos;
+    undo(&mut h);
+    cmd(&mut h, Cmd::LookThrough(None));
+    cmd(&mut h, Cmd::FocusTab(Tab::Scene));
+    h.run_steps(20);
+    assert_eq!(through(&h), None);
+    let off = h.state().scene_view.cam.eye() - Vec3::new(at[0], at[1], at[2]);
+    assert!(off.dot(off) < 1e-3, "{off:?}");
+    assert!((at[2] + 4.0).abs() > 0.5, "the camera's place: {at:?}");
+    h.state_mut().scene_view.cam = was;
 
     // Another scene has no part in it, and this one its own view when its
     // tab comes back; a prefab opened from it neither.
@@ -699,6 +727,64 @@ fn the_view_goes_where_its_camera_goes() {
     assert!(said(&h).contains("eye is hidden"), "{}", said(&h));
     undo(&mut h);
 
+    // Deleted, and another like it pasted in the same frame: two edits.
+    look(&mut h, "eye");
+    let mut other = h.state().doc.scene.entities[1].clone();
+    other.transform.pos[0] = 7.0;
+    let last = h.state().doc.scene.entities.len() - 1;
+    let app = h.state_mut();
+    app.cmds.push(Cmd::Delete(vec![2]));
+    app.cmds.push(Cmd::Delete(vec![1]));
+    app.cmds.push(Cmd::Create {
+        parent: None,
+        entity: Box::new(other),
+    });
+    h.run_steps(4);
+    assert_eq!(entity(&h, "eye").transform.pos[0], 7.0);
+    assert_eq!(through(&h), None);
+    // One made in this frame can be looked through in it.
+    let made = Box::new(camera_at("made", [40.0, 1.0, -4.0], None));
+    let app = h.state_mut();
+    app.cmds.push(Cmd::Create {
+        parent: None,
+        entity: made,
+    });
+    app.cmds.push(Cmd::LookThrough(Some((vec![last], 0))));
+    h.run_steps(4);
+    assert_eq!(through(&h), Some(vec![last]), "{}", said(&h));
+    assert!(near(x(&h), 40.0));
+    undo(&mut h);
+    undo(&mut h);
+    assert_eq!(h.state().doc.scene.entities.len(), last + 1);
+
+    // Two equal in all there is, and one of them put elsewhere: the view does
+    // not go on through the other without a word.
+    let app = h.state_mut();
+    app.doc.scene.entities[2] = app.doc.scene.entities[1].clone();
+    h.run_steps(3);
+    look(&mut h, "eye");
+    let to = Some(vec![3]);
+    let from = vec![1];
+    cmd(&mut h, Cmd::Reparent { from, to });
+    assert_eq!(through(&h), None);
+    let why = said(&h);
+    assert!(why.contains("looking through eye") && why.contains("told from another"));
+    undo(&mut h);
+    undo(&mut h);
+
+    // A prefab left while the view is through its camera: the scene has its
+    // own view back, and nothing to say of a camera.
+    let view = |h: &Harness<'static, App>| h.state().scene_view.cam.goal();
+    let (own, said_so) = (view(&h), h.state().log.entries.len());
+    cmd(&mut h, Cmd::EditPrefab("prefabs/rig".into()));
+    look(&mut h, "back");
+    assert_eq!(through(&h), Some(vec![0, 1]));
+    cmd(&mut h, Cmd::ExitPrefab);
+    assert_eq!((through(&h), view(&h)), (None, own));
+    let since = h.state().log.entries.iter().skip(said_so);
+    let since: Vec<_> = since.map(|e| e.text.clone()).collect();
+    assert!(!since.iter().any(|t| t.contains("no longer")), "{since:?}");
+
     // The second camera of the prefab, by its name in the command palette.
     h.key_press_modifiers(Modifiers::COMMAND, egui::Key::K);
     h.run_steps(3);
@@ -781,11 +867,22 @@ fn through_a_camera_the_picture_is_the_games() {
     look(&mut h, "eye");
     assert!(is_crate(&at(&h, near), 0));
     assert_eq!(at(&h, next), empty(&h), "a room it does not see");
+    // ... nor picked.
+    let picked = |h: &mut Harness<'static, App>| {
+        let (w, _) = size(h);
+        let i = seen_at(h, "eye", size(h), Vec3::new(next[0], next[1], next[2])) / 4;
+        let p = Vec2::new((i % w as usize) as f32, (i / w as usize) as f32);
+        press_at(h, scene_proj(h).rect.min + p, 1);
+        h.state().doc.selected.clone()
+    };
+    assert_ne!(picked(&mut h), Some(vec![2, 0]));
     for i in [1, 2] {
         h.state_mut().doc.scene.get_mut(&[i]).unwrap().vis = None;
     }
     h.run_steps(3);
     assert!(is_crate(&at(&h, next), 0));
+    assert_eq!(picked(&mut h), Some(vec![2, 0]));
+    cmd(&mut h, Cmd::Select(None));
     // A glow past its `far` goes out, one before it does not.
     let far = |h: &mut Harness<'static, App>, far: Option<f32>| {
         let e = h.state_mut().doc.scene.get_mut(&[3]).unwrap();
@@ -926,6 +1023,21 @@ fn the_effects_go_by_the_switches_and_the_scene() {
         h.query_by_label_contains("The project has no effect")
             .is_none()
     );
+
+    // A slow one is played on between two births, with nothing in the air.
+    let fast = h.state().particles.clone();
+    let fire = h.state_mut().particles.get_mut("campfire").unwrap();
+    (fire.rate, fire.life) = (0.7, (0.05, 0.05));
+    wait_for(&mut h, "the glow to end", |app| !app.scene_view.flashing());
+    let drawn = h.state().scene_view.stats.renders;
+    let between = (0..20).filter(|_| {
+        h.run_steps(1);
+        alive(&h) == 0
+    });
+    assert!(between.count() > 5);
+    assert_eq!(h.state().scene_view.stats.renders, drawn + 20);
+    h.state_mut().particles = fast;
+    h.run_steps(16);
 
     // The next scene's waits: at once there is nothing in the air.
     assert!(alive(&h) > 10);

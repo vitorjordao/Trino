@@ -2156,6 +2156,8 @@ impl App {
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
         for cmd in cmds {
+            // (One edit at a time: of two, what is followed could be another.)
+            self.doc.sync();
             if let Err(e) = self.run(cmd, ctx) {
                 self.log.toast(Level::Error, e);
             }
@@ -2951,9 +2953,15 @@ impl App {
                     .selected
                     .clone()
                     .ok_or("Align With View needs a selected entity")?;
-                let cam = self.scene_view.cam;
+                let mut cam = self.scene_view.cam;
+                // (Behind another tab it is not drawn: it is where it goes,
+                // and may have left the camera it looked through.)
+                if !self.scene_view.shown(ctx) {
+                    cam.settle();
+                }
+                let through = self.scene_view.through().filter(|t| !t.left(&cam));
                 // (The view's own has no roll; the camera's may.)
-                let (eye, rotation) = match self.scene_view.through() {
+                let (eye, rotation) = match through {
                     Some(t) if t.path == path => {
                         let name = t.name();
                         self.log.info(format!("the view is through {name} already"));

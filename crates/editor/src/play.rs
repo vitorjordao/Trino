@@ -705,10 +705,10 @@ mod tests {
 
     /// A two-player recording of the showcase scene for screenshots and
     /// the docs (`target/recordings/showcase-demo.trec`).
-    /// Counts the billboards a frame draws, and the texts before them.
+    /// Where a frame draws billboards, and whether a text is before them.
     struct Billboards {
         caps: trino_core::Caps,
-        drawn: usize,
+        drawn: Vec<trino_core::Vec3>,
         text_before: bool,
         text: bool,
     }
@@ -740,20 +740,20 @@ mod tests {
         fn draw_billboard(
             &mut self,
             _: trino_core::SpriteId,
-            _: trino_core::Vec3,
+            at: trino_core::Vec3,
             _: &trino_core::BillboardParams,
         ) {
-            self.drawn += 1;
+            self.drawn.push(at);
             self.text_before |= self.text;
         }
         fn end_frame(&mut self) {}
     }
 
     /// The billboards of the frame `s` draws now, all of them under its text.
-    fn drawn(s: &mut PlaySession) -> usize {
+    fn drawn(s: &mut PlaySession) -> Vec<trino_core::Vec3> {
         let mut r = Billboards {
             caps: trino_core::Caps::PC,
-            drawn: 0,
+            drawn: Vec::new(),
             text_before: false,
             text: false,
         };
@@ -783,7 +783,11 @@ mod tests {
             max: Some(8),
             disabled: false,
         });
-        let defs = BTreeMap::from([("fx/jet".to_string(), jet)]);
+        let drip = ParticlesDef {
+            rate: 2.0,
+            ..jet.clone()
+        };
+        let defs = BTreeMap::from([("fx/drip".into(), drip), ("fx/jet".into(), jet)]);
         let session = |scene: &trino_scene::Scene, target| {
             let assets = (&Default::default(), &defs);
             let lib = Default::default();
@@ -805,7 +809,7 @@ mod tests {
         s.game.look.paused = false;
         let all = run(&mut s, 60);
         assert!((58..=62).contains(&all), "two of thirty each: {all}");
-        assert_eq!(drawn(&mut s), all);
+        assert_eq!(drawn(&mut s).len(), all);
         assert_eq!(run(&mut session(&scene, trino_scene::Target::N64), 60), 16);
         s.particle_scale = 0.25;
         assert_eq!(run(&mut s, 60), 20);
@@ -819,6 +823,22 @@ mod tests {
         assert!((29..=31).contains(&left), "{left}");
         s.game.world.get_mut(ids[1]).unwrap().visible = false;
         assert_eq!(run(&mut s, 40), 0);
+
+        // The second effect of the project, on the second entity, and where
+        // that one is once the game has moved it.
+        let mut scene = trino_scene::Scene::new("moved");
+        let mut lift = trino_scene::Entity::new("lift").at([4.0, 0.0, 0.0]);
+        lift.particles = Some(trino_scene::ParticlesComponent::new("particles/fx/jet"));
+        scene.entities = vec![trino_scene::Entity::new("crate"), lift];
+        let mut s = session(&scene, pc);
+        for x in [4.0, 9.0] {
+            let id = s.game.world.iter().nth(1).unwrap().0;
+            s.game.world.get_mut(id).unwrap().matrix.m[0][3] = x;
+            run(&mut s, 40);
+            let at = drawn(&mut s);
+            assert!((29..=31).contains(&at.len()), "{}", at.len());
+            assert!(at.iter().all(|p| (p.x - x).abs() < 0.5), "{x}: {at:?}");
+        }
 
         // The same game with them and without: no recording knows of them.
         let mut bare = scene.clone();

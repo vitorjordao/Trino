@@ -60,9 +60,40 @@ points in the world and samples there, so the lines, the lengths and a game that
 agree. The Inspector shows the length and each segment's under the points, in the world's metres, for a
 part of a prefab instance too.
 
+### 6. The Shape tool changes its points
+
+A path has a dot on each of its points (ADR 0102): of every block that has one, around that block's own
+offset, and of what an instance's overrides give its parts. Each of these is one undo step.
+
+- **A drag moves a point** as it moves any center: by steps or onto the grid, onto a vertex or a surface, held
+  to the field's `min` and `max`. The other points keep their bits, and Esc gives back the file's.
+- **Shift and a press on the line puts a point in**, after the one its segment begins at. A click leaves it
+  there; with the button down it goes with the mouse. It begins on the line, whatever the step: a step is how
+  far a drag goes. The grid is a place, so with it on the new point is on it at once, in the ways its
+  segment goes, unless that is where one of the segment's ends is.
+- **Ctrl + click on a point takes it out**, and so does **Delete** with the mouse on it. A drag with Ctrl is
+  still a drag, with the magnet the other way round. While Delete is held its key repeats go to nobody: the
+  next one would delete the entity.
+- With Shift or Ctrl held, the view says what a click would do, and shows the new point where it would be.
+  A point under the mouse comes before the line that ends in it.
+- What is written is the field's whole list, in the block or the override it was read from.
+
+**Whose keys these are.** Ctrl + click takes a point out in Unity's 2D colliders and in Blender's Curve Pen. To
+add one, Unity's edge collider asked for Shift until 2019 and now takes a plain click in a mode of its own; a
+plain click here selects what is behind the line, so it is Shift. **Delete** goes by the mouse because no point is
+selected: were it the entity's there too, a key meant for a point would take all of it.
+
+A dot in the middle of each segment to drag a new point out of was the alternative. It doubles the dots of a path,
+and it puts the point in the middle, where few are wanted.
+
+The place under the mouse is looked for on the lines the view draws and then on the curve itself, on the
+screen: half way there is not half way in the world. A point put in on a smooth segment is on the curve, which
+then goes through one point more and changes a little near it.
+
 ## Not done
 
-- Moving, inserting and removing points in the Scene view: the rest of issue #338, on the handles of
-  ADR 0102.
-
+- A path with fewer than two points has no line to add to: the first ones come from the Inspector. Nor is a path
+  made longer by a click past its end: add a point to the last segment and drag the last one.
+- Several points moved or deleted at once.
+- A segment with one end behind the camera is not drawn, and takes no point until the view shows it.
 - A direction to look or a bank at each point: a second list of the entity's data.

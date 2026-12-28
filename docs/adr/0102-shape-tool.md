@@ -32,8 +32,8 @@ box select, also where the dot goes nowhere (§3).
 - **Schema gizmos.** `Sphere` and `Box` have the same dots, `Point` is one. The center is there when the
   schema names an offset field *and* the entity has it, in the same block. Each block of an entity
   (ADR 0097) has its own dots, two of a kind too. Of a key written twice in a block only the first has dots:
-  it is the one that is read. A `Path` is not here: its points are added and
-  removed too, which is issue #338.
+  it is the one that is read. A `Path` has one on each point; its points are
+  added and removed too (ADR 0108 §6).
 - **Lights.** A point light has six ends of its reach. A spot has one, and four on each cone, the inner
   ones between the outer, since both may have the same angle.
 - **The sun**, when nothing is selected, which is when the Inspector shows the scene: one dot, always

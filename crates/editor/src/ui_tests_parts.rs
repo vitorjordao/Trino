@@ -8,6 +8,8 @@ use std::path::Path;
 use eframe::egui::{self, Vec2, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
+use trino_platform_pc::SimProfile;
+use trino_scene::Scene;
 
 use crate::app::{App, Cmd, Tab};
 use crate::ui_tests::{
@@ -21,6 +23,8 @@ const WIDE: Vec2 = Vec2::new(1600.0, 1000.0);
 const ISLE: &str = "scenes/isle.scene.ron";
 const NORTH: &str = "scenes/north.scene.ron";
 const SOUTH: &str = "scenes/isle/south.scene.ron";
+/// One that the tests add.
+const CAVES: &str = "scenes/caves.scene.ron";
 
 /// Three files: two crates and a group, each in a file.
 const FILES: [(&str, &str); 3] = [
@@ -56,7 +60,18 @@ fn write_isle(project: &Path) {
 
 /// The editor on the isle, the Hierarchy showing.
 fn isle(size: Vec2) -> Option<(Ui, tempfile::TempDir, std::path::PathBuf)> {
-    let (mut h, tmp, repo) = temp_project_app_with(size, |_, project| write_isle(project))?;
+    isle_with(size, |_| {})
+}
+
+/// The same with files `edit` changed in the project first.
+fn isle_with(
+    size: Vec2,
+    edit: impl Fn(&Path),
+) -> Option<(Ui, tempfile::TempDir, std::path::PathBuf)> {
+    let (mut h, tmp, repo) = temp_project_app_with(size, |_, project| {
+        write_isle(project);
+        edit(project);
+    })?;
     h.state_mut().cmds.push(Cmd::OpenScene(ISLE.into()));
     h.run_steps(4);
     assert_eq!(h.state().doc.path, Path::new(ISLE));
@@ -282,7 +297,7 @@ fn a_file_is_added_to_a_level_and_taken_off() {
     assert_eq!(h.state().doc.scene.parts.len(), 3);
     run(&mut h, Cmd::CreateEmpty(false));
     assert_eq!(whose(&h, "empty"), 3);
-    let caves = Path::new("scenes/caves.scene.ron");
+    let caves = Path::new(CAVES);
     assert!(!caves.exists());
     // Not with edits nobody saved.
     run(&mut h, Cmd::RemovePart(2));
@@ -300,12 +315,80 @@ fn a_file_is_added_to_a_level_and_taken_off() {
     leave_temp_project(&repo);
 }
 
+/// One file in two tabs, as a part of the level and as a scene of its own: a
+/// save in either is seen in the other.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_is_seen_in_the_other_tab_that_has_the_file() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    for (tab, other, old, new) in [(NORTH, ISLE, "bell", "gong"), (ISLE, NORTH, "gong", "horn")] {
+        run(&mut h, Cmd::OpenScene(tab.into()));
+        let path = at(&h, old);
+        h.state_mut().doc.scene.get_mut(&path).unwrap().name = new.into();
+        h.run_steps(3);
+        save(&mut h);
+        run(&mut h, Cmd::OpenScene(other.into()));
+        assert_eq!(h.state().doc.path, Path::new(other));
+        assert!(!at(&h, new).is_empty(), "{new} in {other}");
+        assert!(!h.state().doc.dirty(), "{other} has what its file has");
+    }
+    assert_eq!(changed_on_disk(), [NORTH]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A copy of a level lists the same files, so it goes in the same folder.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_level_is_saved_under_another_name_beside_its_files() {
+    const BAY: &str = "scenes/isle/bay.scene.ron";
+    let bay = r#"(version: 17, name: "bay", parts: ["south"], entities: [])"#;
+    let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
+        std::fs::write(project.join(BAY), bay).unwrap();
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene(BAY.into()));
+    run(&mut h, Cmd::SaveSceneAs("bay-by-night".into()));
+    assert_eq!(h.state().doc.path, Path::new(BAY), "refused");
+    assert_eq!(h.state().doc.scene.name, "bay");
+    let said = h.state().log.entries.back().unwrap().text.clone();
+    assert!(said.contains(&format!("beside {BAY}")), "{said}");
+    assert!(!Path::new("scenes/bay-by-night.scene.ron").exists());
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    run(&mut h, Cmd::SaveSceneAs("isle-by-night".into()));
+    let copy = Path::new("scenes/isle-by-night.scene.ron");
+    assert_eq!(h.state().doc.path, copy);
+    let level = Scene::load(copy).unwrap();
+    let mine = Scene::load(Path::new(ISLE)).unwrap();
+    let names = |s: &Scene| -> Vec<String> { s.entities.iter().map(|e| e.name.clone()).collect() };
+    assert_eq!(names(&level), names(&mine));
+    assert!(changed_on_disk().is_empty());
+    // A file the system refuses leaves the scene as it was, its name too.
+    run(&mut h, Cmd::SaveSceneAs("a".repeat(300)));
+    assert_eq!(h.state().doc.path, copy, "not written");
+    assert_eq!(h.state().doc.scene.name, "isle-by-night");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// The Problems tab has one row for a part's mistake, and a click leads to
 /// the entity in the level, from another scene too.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_problem_in_a_part_leads_to_its_entity() {
-    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+    // Two boats, the mistake in the second: its name alone leads to the first.
+    let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
+        let south = project.join(SOUTH);
+        let text = std::fs::read_to_string(&south).unwrap();
+        let two = text.replace(
+            "    (name: \"boat\",",
+            "    (name: \"boat\"),\n    (name: \"boat\",",
+        );
+        std::fs::write(south, two).unwrap();
+    }) else {
         return;
     };
     let check = |h: &mut Ui| {
@@ -321,9 +404,10 @@ fn a_problem_in_a_part_leads_to_its_entity() {
         all
     };
     check(&mut h);
-    let boat = at(&h, "boat");
+    let boat = vec![at(&h, "boat")[0] + 1];
     assert_eq!(rows(&h).len(), 1, "{:#?}", rows(&h));
-    assert_eq!(rows(&h)[0].entity, Some(boat.clone()));
+    let place = |r: &crate::panels::problems::Row| (r.file.clone(), r.entity.clone());
+    assert_eq!(place(&rows(&h)[0]), (Some(SOUTH.into()), Some(vec![2])));
     run(&mut h, Cmd::FocusTab(Tab::Problems));
     run(&mut h, Cmd::Select(None));
     // (The row, with its icon: the Console has the message too.)
@@ -336,7 +420,7 @@ fn a_problem_in_a_part_leads_to_its_entity() {
     let said = rows(&h);
     assert_eq!(said.len(), 1, "{said:#?}");
     assert_eq!(said[0].file.as_deref(), Some(Path::new(SOUTH)));
-    assert_eq!(said[0].entity, Some(vec![1]));
+    assert_eq!(said[0].entity, Some(vec![2]));
     let row = said[0].clone();
     h.state_mut().go_to_problem(&row);
     h.run_steps(6);
@@ -346,6 +430,73 @@ fn a_problem_in_a_part_leads_to_its_entity() {
         "the level, not the part alone"
     );
     assert_eq!(h.state().doc.selected, Some(boat));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What a part asks for is loaded with the level: the Memory tab, the check of
+/// the groups and the Game view's line say so.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn what_every_file_asks_for_is_counted() {
+    let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
+        let north = project.join(NORTH);
+        let text = std::fs::read_to_string(&north).unwrap();
+        let asks = r#"requires: ["boot", "strider", "night"], entities: ["#;
+        std::fs::write(north, text.replace("entities: [", asks)).unwrap();
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::FocusTab(Tab::Memory));
+    let loads = "isle loads boot + strider + night";
+    assert_eq!(h.query_all_by_label(loads).count(), 1);
+    let app = h.state_mut();
+    let ctx = egui::Context::default();
+    let said = app.groups.scene_problems(&ctx, &app.doc, &app.lib);
+    assert!(
+        said.iter().any(|p| p.contains("names group `night`")),
+        "{said:#?}"
+    );
+
+    // So does the level as code, which is the file's bake.
+    let out = std::env::current_dir().unwrap().join("target/isle.rs");
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    run(&mut h, Cmd::Export(out.clone()));
+    let lib = &h.state().lib;
+    let one = Scene::load(Path::new(ISLE)).unwrap();
+    let code = trino_scene::codegen::to_rust(&one, lib).0;
+    assert!(code.contains("pub const REQUIRES"));
+    assert_eq!(std::fs::read_to_string(out).unwrap(), code);
+
+    // The line over the Game view of an N64.
+    let base = trino_core::HwTier::Base;
+    let app = h.state_mut();
+    app.game_view
+        .set_profile_tier(SimProfile::N64, base, &app.project);
+    run(&mut h, Cmd::FocusTab(Tab::Game));
+    wait_for(&mut h, "the memory plans", |a| {
+        a.groups.ready_plans().is_some()
+    });
+    h.run_steps(3);
+    let plans = h.state().groups.ready_plans().unwrap().to_vec();
+    let n64 = plans
+        .iter()
+        .find(|p| p.platform == trino_asset_pipeline::Platform::N64 && p.tier == base)
+        .unwrap();
+    let line = |groups: &[&str]| crate::budget::assets_ram_line("N64", n64, groups).0;
+    let (own, all) = (line(&["boot"]), line(&["boot", "strider", "night"]));
+    assert_ne!(own, all, "the strider weighs something");
+    let painted: Vec<String> = h
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+            _ => None,
+        })
+        .filter(|t| t.starts_with("N64 assets"))
+        .collect();
+    assert_eq!(painted, [all]);
     drop(h);
     leave_temp_project(&repo);
 }
@@ -420,6 +571,9 @@ fn a_dead_editor_offers_each_file_of_a_level() {
         h.state_mut().doc.scene.get_mut(&path).unwrap().name = new.into();
         h.run_steps(3);
     }
+    // And a new one, which the level's file on disk does not list yet.
+    run(&mut h, Cmd::AddPart("caves".into()));
+    run(&mut h, Cmd::CreateEmpty(false));
     h.state_mut().keep_unsaved();
     h.state().autosave.as_ref().unwrap().wait();
     drop(h);
@@ -428,15 +582,16 @@ fn a_dead_editor_offers_each_file_of_a_level() {
     let left = h.state().left.iter();
     let mut files: Vec<_> = left.map(|l| l.path.clone()).collect();
     files.sort();
-    assert_eq!(files, [Path::new(ISLE), Path::new(NORTH)]);
+    assert_eq!(files, [CAVES, ISLE, NORTH].map(Path::new));
     evidence(&mut h, "level-recover.png");
     press(&mut h, Role::Button, "Recover");
     h.run_steps(4);
     assert_eq!(h.state().doc.path, Path::new(ISLE), "in the level");
     assert_eq!((whose(&h, "arch"), whose(&h, "gong")), (0, 1));
+    assert_eq!(whose(&h, "empty"), 3);
     let mut unsaved = h.state().unsaved();
     unsaved.sort();
-    assert_eq!(unsaved, [ISLE, NORTH]);
+    assert_eq!(unsaved, [CAVES, ISLE, NORTH]);
     assert!(changed_on_disk().is_empty(), "not saved by coming back");
     save(&mut h);
     assert_eq!(changed_on_disk(), [ISLE, NORTH]);

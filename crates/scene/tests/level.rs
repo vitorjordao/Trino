@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 
 use trino_scene::level::{Level, part_file, part_name_problem, places, without_parts};
 use trino_scene::{
-    Entity, Library, Prefab, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
+    Entity, Library, Prefab, Resolved, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
+    resolve_without_into,
 };
 
 fn repo(file: &str) -> PathBuf {
@@ -285,4 +286,40 @@ fn a_tool_goes_through_a_level_once() {
         files.push(part_file(&level, p));
     }
     assert_eq!(without_parts(files), [alone, broken, level]);
+}
+
+/// What names an entity of a part put away has nothing to point at, and that
+/// is no mistake; a name nobody has still is one.
+#[test]
+fn what_names_a_part_put_away_is_no_mistake() {
+    let mut scene = Scene::from_ron(
+        r#"(version: 16, name: "house", entities: [
+            (name: "hall", vis: Some(Cell(size: (4.0, 3.0, 4.0))), children: [(name: "lamp")]),
+            (name: "yard", vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+            (name: "door", vis: Some(Portal(size: (0.4, 3.0, 2.0), a: "hall", b: "yard"))),
+            (name: "switch", props: Some((kind: "switch", fields: [
+                (key: "lights", value: Entity("hall/lamp")),
+                (key: "opens", value: Entity("gate")),
+            ]))),
+        ])"#,
+    )
+    .unwrap();
+    scene.entities[0].part = 1;
+    let lib = Library::default();
+    let warnings = |away: &[u16]| {
+        let mut out = Resolved::default();
+        resolve_without_into(&mut out, &scene, &lib, 0.0, Target::Pc, away);
+        assert_eq!(out.items.iter().any(|i| i.name == "hall"), away.is_empty());
+        out.warnings
+    };
+    let whole = warnings(&[]);
+    assert_eq!(whole.len(), 1, "{whole:#?}");
+    assert!(whole[0].contains("`gate`"), "{whole:#?}");
+    assert_eq!(warnings(&[1]), whole);
+    // With the other away the names are looked for.
+    scene.entities[0].part = 0;
+    scene.entities[1].part = 1;
+    let mut out = Resolved::default();
+    resolve_without_into(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]);
+    assert_eq!(out.warnings, whole);
 }

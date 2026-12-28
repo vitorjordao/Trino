@@ -190,9 +190,14 @@ impl App {
         let live = live.map(|i| {
             let entity = self.resolved.warned(i).map(<[usize]>::to_vec);
             let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
+            // (Of a level in several files, where its own file has it.)
+            let (file, entity) = match entity.map(|p| self.doc.in_file(&p)) {
+                Some((file, at)) => (file, Some(at)),
+                None => (&*self.doc.path, None),
+            };
             Row {
                 level: Level::Error,
-                file: Some(self.doc.path.clone()),
+                file: Some(file.to_path_buf()),
                 entity,
                 name: at.unwrap_or_default(),
                 message: said[i].clone(),

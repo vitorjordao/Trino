@@ -52,6 +52,12 @@ impl Kept {
         self.of = None;
     }
 
+    /// The content `out` was last made from. (What is shown is of this one: an
+    /// edit made while the frame is drawn has another, and is not in it yet.)
+    pub fn content(&self) -> Content {
+        self.of.map_or((0, 0, 0), |of| of.0)
+    }
+
     /// Make `out` what `resolve_for(doc.scene, lib, time, target)` gives,
     /// resolving what changed since the last time.
     pub fn refresh(

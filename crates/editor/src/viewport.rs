@@ -29,6 +29,7 @@ use trino_scene::{DrawItem, Resolved, Scene, Target, Transform};
 
 use crate::gizmo::{self, AxisEvent, Drag, Gizmo, GizmoMode, OrbitCam, Proj, RenderCam};
 use crate::index::{self, Index};
+use crate::overlay::{Frame, Into, Items, Overlay};
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 
@@ -110,6 +111,8 @@ pub struct ViewInput<'a> {
     pub index: &'a Index,
     /// Bumped by the app on any content change.
     pub rev: u64,
+    /// The content `resolved` is of.
+    pub content: crate::kept::Content,
     pub time: f32,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
@@ -249,6 +252,8 @@ pub struct Viewport {
     /// Draw collider wireframes (world boxes — exactly what the physics
     /// uses): green = solid, yellow = trigger.
     pub show_colliders: bool,
+    collider_marks: Overlay<Body>,
+    pin_marks: Overlay<(Vec3, bool)>,
     /// Scene view: the screen-space AO as the scene sets it, forced on
     /// (defaults when the scene has none), off, or the occlusion alone.
     pub ao_view: AoView,
@@ -369,6 +374,8 @@ impl Viewport {
             cam: OrbitCam::default(),
             show_grid: true,
             show_colliders: true,
+            collider_marks: Overlay::default(),
+            pin_marks: Overlay::default(),
             ao_view: AoView::Game,
             ao_rendered: AoView::Game,
             shadow_view: ShadowView::Game,
@@ -567,6 +574,25 @@ impl Viewport {
         let grading = input.scene.environment.post.as_ref()?.grading.as_deref()?;
         let lut = input.project.lut(grading).filter(|_| baked)?;
         Some(input.scene.environment.graded(&lut))
+    }
+
+    /// The marks laid out in the last frame, of items that may have one.
+    #[cfg(test)]
+    pub fn marks_made(&self) -> usize {
+        self.collider_marks.made + self.pin_marks.made
+    }
+
+    /// The entity under the pointer.
+    #[cfg(test)]
+    pub fn hovered(&self) -> Option<&[usize]> {
+        self.hover.as_deref()
+    }
+
+    /// Keep the marks of a scene of more than `over` items as a picture.
+    #[cfg(test)]
+    pub fn keep_marks(&mut self, over: usize) {
+        self.collider_marks.live = over;
+        self.pin_marks.live = over;
     }
 
     /// Internal resolution of this view's renderer.
@@ -1297,8 +1323,19 @@ impl Viewport {
         // ---- overlays -------------------------------------------------------
         // While playing, the Game view shows only the game.
         let playing = self.play.is_some();
+        let of = (input.project.generation, input.physics_cells, self.target());
         if self.kind == ViewKind::Scene && self.show_colliders {
-            colliders(&painter, &proj, input);
+            let frame = Frame::new(&painter, &proj, of);
+            let key = |i: usize| Body::of(input, i);
+            let draw = |p: &egui::Painter, i, _| colliders(p, &proj, input, i);
+            let items = Items {
+                all: input.resolved.items.len(),
+                selected: None,
+                held: input.index.parts(),
+            };
+            let to = (&painter, &self.render_state);
+            let shown = (frame, input.content);
+            self.collider_marks.show(to, shown, items, key, draw);
             vis_volumes(&painter, &proj, input);
         }
         if self.kind == ViewKind::Scene && !playing {
@@ -1337,7 +1374,33 @@ impl Viewport {
             }
         }
         if !playing {
-            markers(&painter, &proj, input, self.hover.as_deref());
+            let frame = Frame::new(&painter, &proj, of);
+            let hover = self.hover.as_deref();
+            let first = |path: &[usize]| input.resolved.under(path).next();
+            let items = Items {
+                all: input.resolved.items.len(),
+                selected: input.selected.and_then(first),
+                held: input.index.parts(),
+            };
+            let key = |i: usize| {
+                let light = input.index.is(i, index::LIGHT);
+                let shown = (input.index.origin(i), light);
+                input.index.is(i, index::PIN).then_some(shown)
+            };
+            let draw = |p: &egui::Painter, i, to| {
+                let hover = hover.filter(|_| to == Into::Frame);
+                markers(p, &proj, input, i, hover)
+            };
+            let to = (&painter, &self.render_state);
+            let shown = (frame, input.content);
+            self.pin_marks.show(to, shown, items, key, draw);
+            if let Some(i) = hover.and_then(first)
+                && input.index.is(i, index::PIN)
+                && self.pin_marks.pictures(i)
+                && let Some(p) = proj.project(input.index.origin(i))
+            {
+                pin_name(&painter, p, &input.resolved.items[i]);
+            }
         }
         if self.kind == ViewKind::Scene
             && let Some(g) = &gizmo
@@ -2608,17 +2671,38 @@ fn outline(
     }
 }
 
+/// What [`colliders`] shows of an item: all it is given, so what is kept of
+/// the last frame is never of less.
+#[derive(PartialEq)]
+struct Body {
+    collider: Option<trino_core::physics::Collider>,
+    character: Option<trino_core::physics::Character>,
+    cell: u8,
+    matrix: trino_core::Mat34,
+}
+
+impl Body {
+    fn of(input: &ViewInput, i: usize) -> Option<Body> {
+        input.index.is(i, index::COLLIDER).then(|| {
+            let item = &input.resolved.items[i];
+            Body {
+                collider: item.collider,
+                character: item.character,
+                cell: item.cell,
+                matrix: item.matrix,
+            }
+        })
+    }
+}
+
 /// Collider gizmos (issue #66), per shape, in what `trino_core::physics`
 /// collides against: solid boxes (and round shapes' boxes, with their
 /// rings), one-way boxes with an up arrow, ramps as their wedge, mesh
 /// colliders as their triangles, triggers filled, character bodies with
 /// their step height.
-fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
+fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput, items: Range<usize>) {
     use trino_core::physics::{BoundsReason, ColliderPath, Shape, SurfaceKind};
-    for (i, item) in input.resolved.items.iter().enumerate() {
-        if !input.index.is(i, index::COLLIDER) {
-            continue;
-        }
+    for item in items.filter_map(|i| Body::of(input, i)) {
         if let Some(ch) = item.character {
             character_gizmo(painter, proj, gizmo::translation(&item.matrix), &ch);
         }
@@ -3355,39 +3439,47 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
 }
 
 /// The pins of the true empties ([`index::PIN`]).
-fn markers(painter: &egui::Painter, proj: &Proj, input: &ViewInput, hover: Option<&[usize]>) {
-    for (i, item) in input.resolved.items.iter().enumerate() {
-        if !input.index.is(i, index::PIN) {
-            continue;
-        }
+fn markers(
+    painter: &egui::Painter,
+    proj: &Proj,
+    input: &ViewInput,
+    items: Range<usize>,
+    hover: Option<&[usize]>,
+) {
+    let pins = [icon::MAP_PIN, icon::LIGHTBULB].map(|i| crate::overlay::glyph(painter, i, 11.0));
+    // What a pin at a point covers.
+    let seen = painter.clip_rect().expand(12.0);
+    for i in items.filter(|i| input.index.is(*i, index::PIN)) {
         let Some(p) = proj.project(input.index.origin(i)) else {
             continue;
         };
+        let item = &input.resolved.items[i];
         let selected = input.selected == Some(item.owner.as_slice());
         let hovered = hover == Some(item.owner.as_slice());
+        // (A name goes further than its pin.)
+        if !(selected || hovered || seen.contains(p)) {
+            continue;
+        }
         let col = if selected { c::ACCENT } else { c::TEXT_WEAK };
         painter.circle(p, 9.0, c::BG0.gamma_multiply(0.8), Stroke::new(1.5, col));
-        painter.text(
-            p,
-            egui::Align2::CENTER_CENTER,
-            if item.light.is_some() {
-                icon::LIGHTBULB
-            } else {
-                icon::MAP_PIN
-            },
-            egui::FontId::proportional(11.0),
-            col,
-        );
+        let pin = &pins[usize::from(input.index.is(i, index::LIGHT))];
+        let at = egui::Align2::CENTER_CENTER.anchor_size(p, pin.size());
+        painter.galley(at.min, pin.clone(), col);
         if selected || hovered {
-            painter.text(
-                p + Vec2::new(13.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                item.name.rsplit('/').next().unwrap_or(&item.name),
-                egui::FontId::proportional(12.0),
-                Color32::from_white_alpha(200),
-            );
+            pin_name(painter, p, item);
         }
     }
+}
+
+/// The name beside the pin of what is selected or under the pointer.
+fn pin_name(painter: &egui::Painter, p: Pos2, item: &DrawItem) {
+    painter.text(
+        p + Vec2::new(13.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        item.name.rsplit('/').next().unwrap_or(&item.name),
+        egui::FontId::proportional(12.0),
+        Color32::from_white_alpha(200),
+    );
 }
 
 /// Bounding sphere of an entity subtree (focus / frame selection).

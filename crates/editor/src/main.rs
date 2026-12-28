@@ -63,6 +63,7 @@ mod localization;
 mod log;
 mod net;
 mod ops;
+mod overlay;
 mod pacing;
 mod palette;
 mod panels;

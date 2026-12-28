@@ -1362,6 +1362,7 @@ impl App {
             selected: self.doc.selected.as_deref(),
             index: &self.index,
             rev: self.rev,
+            content: self.kept.content(),
             time: self.time(),
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
@@ -5927,9 +5928,9 @@ impl egui_dock::TabViewer for TabView<'_> {
                     ViewKind::Scene => (&app.resolved, &mut app.index),
                 };
                 index.select(resolved, app.doc.selected.as_deref(), &app.doc.extra);
-                let index = match kind {
-                    ViewKind::Game if !app.game_is_pc => &app.index_game,
-                    _ => &app.index,
+                let (index, kept) = match kind {
+                    ViewKind::Game if !app.game_is_pc => (&app.index_game, &app.kept_game),
+                    _ => (&app.index, &app.kept),
                 };
                 let input = ViewInput {
                     scene: &app.doc.scene,
@@ -5938,6 +5939,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     selected: app.doc.selected.as_deref(),
                     index,
                     rev: app.rev,
+                    content: kept.content(),
                     time: app.anim_start.elapsed().as_secs_f32(),
                     animate: app.animate,
                     lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),

@@ -873,7 +873,8 @@ impl Viewport {
     /// what it was before.
     pub fn look_through(&mut self, to: Option<Through>) {
         self.rendered = None;
-        let last = self.through.take();
+        // (Moved behind another tab, the view is its own already.)
+        let last = self.through.take().filter(|t| !t.left(&self.cam));
         self.through = match (to, last) {
             (Some(to), Some(last)) => Some(to.instead_of(&last)),
             (Some(to), None) => Some(to),

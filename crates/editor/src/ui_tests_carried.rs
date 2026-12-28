@@ -569,6 +569,28 @@ fn the_view_goes_back_to_what_it_was() {
     assert_eq!(front(&h), (false, true));
     look(&mut h, "eye");
     assert_eq!(front(&h), (true, false));
+    // Moved while the Game view is over it, it is the view's own at once: an
+    // entity aligned with it goes where the view goes, not to the camera.
+    cmd(&mut h, Cmd::FocusTab(Tab::Game));
+    let to = vec![0];
+    for c in [
+        Cmd::Select(Some(to.clone())),
+        Cmd::Focus(to),
+        Cmd::AlignWithView,
+    ] {
+        cmd(&mut h, c);
+    }
+    let at = entity(&h, "near").transform.pos;
+    undo(&mut h);
+    cmd(&mut h, Cmd::LookThrough(None));
+    cmd(&mut h, Cmd::FocusTab(Tab::Scene));
+    h.run_steps(20);
+    assert_eq!(through(&h), None);
+    let off = h.state().scene_view.cam.eye() - Vec3::new(at[0], at[1], at[2]);
+    assert!(off.dot(off) < 1e-3, "{off:?}");
+    assert!((at[2] + 4.0).abs() > 0.5, "the camera's place: {at:?}");
+    h.state_mut().scene_view.cam = was;
+    look(&mut h, "eye");
 
     // Another scene has no part in it, and this one its own view when its
     // tab comes back; a prefab opened from it neither.

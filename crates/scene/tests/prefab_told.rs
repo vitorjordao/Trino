@@ -83,13 +83,24 @@ fn doors(s: &Scene, lib: &Library, on: Target) -> Vec<String> {
     joins.collect()
 }
 
-/// What the door that is an entity of the scene calls its second cell.
+/// What the door of the scene's file calls its second cell.
 fn called(s: &Scene) -> String {
-    let doors = s.entities.iter().find(|e| e.name == "door").unwrap();
-    match &doors.vis {
-        Some(VisComponent::Portal { b, .. }) => b.clone(),
-        other => panic!("{other:?}"),
-    }
+    let mut name = String::new();
+    s.walk(|_, e| {
+        if let Some(VisComponent::Portal { b, .. }) = &e.vis {
+            name = b.clone();
+        }
+    });
+    name
+}
+
+/// `entity`, `x` metres from its parent.
+fn at(x: f32, entity: &str) -> String {
+    let turn = "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+    with(
+        entity,
+        &format!("transform: (pos: ({x:?}, 0.0, 0.0), {turn})"),
+    )
 }
 
 /// A cell that one platform leaves out: a longer name for a door is written
@@ -112,6 +123,11 @@ fn a_door_is_followed_on_every_platform_or_told() {
         // The door is not there where the cell is not.
         (cellar(&["n64"]), with(&door, &hidden_on(&["n64"])), ""),
         (cellar(&consoles), with(&door, &hidden_on(&consoles)), ""),
+        (
+            cellar(&["n64"]),
+            with(&house("porch", &[&door]), &hidden_on(&["n64"])),
+            "",
+        ),
         // It is somewhere where the cell is not.
         (
             cellar(&consoles),
@@ -238,6 +254,31 @@ fn doors_of_one_name_are_not_told_by_their_order() {
     }
 }
 
+/// Of two doors of one name, each is told with the cell that the one in its
+/// place joins now.
+#[test]
+fn doors_of_one_name_are_told_by_their_place() {
+    let new = [
+        at(5.0, &door("yard", "attic")),
+        at(0.0, &door("yard", "loft")),
+    ];
+    let lib = post_and_red(&house("post", &[&new.join(", ")]));
+    let old = [
+        at(0.0, &door("yard", "hall")),
+        at(5.0, &door("yard", "den")),
+    ];
+    let names = ["yard", "hall", "den", "attic", "loft"];
+    let rooms = names.map(|name| cell(name, 1.0)).join(", ");
+    let mut s = scene(&format!("{}, {rooms}", house("a", &[&old.join(", ")])));
+    let done = lib.replace_with(&mut s, &[vec![0]], POST, false).unwrap();
+    let doors = done[0].lost.iter().filter(|l| l.contains("portal"));
+    let said = |was: &str, now: &str| {
+        format!("a: the portal `a/post/door` joined the cell `{was}`, and joins `{now}` now")
+    };
+    let want = [said("hall", "loft"), said("den", "attic")];
+    assert_eq!(doors.collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
+}
+
 /// An instance's own child stays where it is, with its name: a door to it is
 /// called by that name when the new prefab has one like it.
 #[test]
@@ -298,6 +339,31 @@ fn a_door_is_told_with_the_entity_it_is_of() {
     assert_eq!(done[0].lost, NONE);
     let said = "b: the portal `door` joined the cell `b/hall`, and joins `b/post/hall` now";
     assert_eq!(done[1].lost, [said]);
+
+    // One that is in `a` is `a`'s, whichever cell it lost.
+    let a = house("a", &[&rooms(4.0), &door("yard", "b/hall")]);
+    let mut s = scene(&[a, of("b", 6.0), cell("yard", 1.0)].join(", "));
+    let done = lib.replace_with(&mut s, &paths, POST, true).unwrap();
+    let said = "a: the portal `a/door` joined the cell `b/hall`, and joins `b/post/hall` now";
+    assert_eq!(
+        (&done[0].lost[..], done[1].lost.len()),
+        (&[said.to_string()][..], 0)
+    );
+
+    // One between the two is told once, with the first.
+    let text = [of("a", 6.0), of("b", 6.0), door("a/hall", "b/hall")];
+    let mut s = scene(&text.join(", "));
+    let done = lib.replace_with(&mut s, &paths, POST, true).unwrap();
+    assert_eq!((done[0].lost.len(), done[1].lost.len()), (2, 0));
+
+    // One that joins none now is told of the cell that went.
+    let none = post_and_red("(name: \"post\")");
+    let text = [of("a", 4.0), door("yard", "a/hall"), cell("yard", 1.0)];
+    let mut s = scene(&text.join(", "));
+    let done = none.replace_with(&mut s, &[vec![0]], POST, false).unwrap();
+    let doors = done[0].lost.iter().filter(|l| l.contains("portal"));
+    let said = "a: the portal `door` joined the cell `a/hall`, and joins no cell now";
+    assert_eq!(doors.collect::<Vec<_>>(), [said]);
 }
 
 // ---- one change given, and what it breaks
@@ -409,6 +475,16 @@ fn a_part_that_others_name_goes_and_is_told() {
             bakes(&s, &lib);
         }
     }
+    // A name of the same letters, from the root of an instance it adds, is
+    // that one's own.
+    let mut lib = post_and_red(&arm_and_hook("./hook", "tags: []"));
+    lib.insert_prefab("prefabs/small", prefab(&arm_and_hook("", "tags: []")));
+    let small = instance("n", "prefabs/small", &to("./hook"));
+    let all = format!(r#"(target: "hook", removed: true), (target: "", added: [{small}])"#);
+    let mut s = two(POST, &format!("{all}, {}", to("")));
+    s.entities[0].prefab.as_mut().unwrap().overrides.pop();
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    assert_eq!(given.breaks, [said]);
     // On one platform alone, it is said of that one.
     let n64 = with(r#"(name: "hook")"#, &hidden_on(&["n64"]));
     let mut lib = post_and_red(&arm_and_hook("./hook", "tags: []"));
@@ -590,6 +666,17 @@ fn a_change_a_variant_can_not_say_stays() {
     assert_eq!(tree(&s, &lib, 0), before);
     assert_eq!(before.children.len(), 1);
 
+    // Nor is it of one of that name that the variant adds.
+    let mut lib = post_and_red(&house("post", &[arm]));
+    let adds = format!(r#"(target: "", added: [{arm}])"#);
+    lib.insert_prefab(RED, variant(POST, &adds));
+    let all = [r#"(target: "arm", removed: true)"#, &hide("arm/blade")];
+    let mut s = two(RED, &all.join(", "));
+    let before = tree(&s, &lib, 0);
+    lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    assert_eq!(tree(&s, &lib, 0), before);
+    assert!(before.children[0].children[0].visible);
+
     // What would name what stays is no part of a file.
     let named = arm_and_hook("", "tags: []")
         .replace("\"arm\"", "\"base\"")
@@ -653,6 +740,85 @@ fn another_with_the_same_parts_is_not_the_open_one() {
     let left = s.clone();
     lib.close_instance(&mut s, &opened).unwrap_err();
     assert_eq!(s, left);
+}
+
+/// The open one is gone, or not where it was, and who is at its path was there
+/// before, or can not be told from another: refused, and nothing is touched.
+#[test]
+fn who_may_be_another_is_not_the_open_one() {
+    let lib = library();
+    let copy = |name: &str| house(name, &[PARTS]);
+    let moved = |name: &str| at(5.0, &copy(name));
+    let entity = |text: &str| scene(text).entities.remove(0);
+    let inst = instance("a", POST, "");
+    type Work<'a> = &'a dyn Fn(&mut Scene);
+    let cases: [(&str, String, Work); 7] = [
+        (
+            "another, renamed, and one with its old name",
+            moved("b"),
+            &|s| {
+                s.entities.remove(0);
+                s.entities[0].name = "c".into();
+                s.entities.push(Entity::new("b"));
+            },
+        ),
+        (
+            "one made since with no part like its",
+            String::new(),
+            &|s| {
+                let other = house("e", &[&house("post", &["(name: \"mine\")"])]);
+                s.entities = vec![entity(&other)];
+            },
+        ),
+        ("one of two made since", String::new(), &|s| {
+            s.entities = vec![entity(&moved("x")), entity(&moved("y"))];
+        }),
+        (
+            "one made since, and it is beside it",
+            "(name: \"c\")".into(),
+            &|s| {
+                s.entities.remove(1);
+                s.entities[0].name = "c".into();
+                s.entities.insert(0, entity(&moved("b")));
+            },
+        ),
+        ("one that had no parts", "(name: \"b\")".into(), &|s| {
+            s.entities.remove(0);
+            s.entities[0] = entity(&moved("b"));
+        }),
+        (
+            "an instance, unpacked and renamed",
+            instance("b", POST, ""),
+            &|s| {
+                s.entities.remove(0);
+                s.entities[0] = entity(&moved("c"));
+            },
+        ),
+        (
+            "one of its name with no parts",
+            "(name: \"a\")".into(),
+            &|s| {
+                s.entities.remove(0);
+            },
+        ),
+    ];
+    for (who, beside, work) in cases {
+        let mut s = scene(&format!("{inst}, {beside}"));
+        let opened = lib.open_instance(&mut s, &[0]).unwrap();
+        work(&mut s);
+        let left = s.clone();
+        assert!(lib.close_instance(&mut s, &opened).is_err(), "{who}");
+        assert_eq!(s, left, "{who}");
+    }
+    // A copy that was beside it, in its place, keeps nobody from being moved.
+    for name in ["a", "gate"] {
+        let mut s = scene(&format!("{inst}, {}", copy("b")));
+        let opened = lib.open_instance(&mut s, &[0]).unwrap();
+        s.entities[0].name = name.into();
+        s.entities[0].transform.pos[0] = 3.0;
+        lib.close_instance(&mut s, &opened).unwrap();
+        assert!(s.entities[0].prefab.is_some());
+    }
 }
 
 /// One with its name, and parts like its, was beside it. Where only that one
@@ -921,4 +1087,13 @@ fn a_part_gone_in_both_places_is_not_said() {
         assert_eq!(changes(&s, 0), ["arm: lamp"]);
         bakes(&s, &lib);
     }
+    // With nothing else, the edit changed nothing.
+    let mut lib = post_and_red(&house("post", &["(name: \"arm\")", "(name: \"hook\")"]));
+    let mut s = two(POST, "");
+    let opened = lib.open_instance(&mut s, &[0]).unwrap();
+    s.entities[0].children[0].children.pop();
+    lib.insert_prefab(POST, prefab(&house("post", &["(name: \"arm\")"])));
+    let done = lib.close_instance(&mut s, &opened).unwrap();
+    assert_eq!((done.changed, done.notes.len()), (false, 0));
+    assert_eq!(changes(&s, 0), NONE);
 }

@@ -210,11 +210,15 @@ impl<'a> Row<'a> {
         let color = if changed { c::TEXT } else { c::TEXT_WEAK };
         let mut text = egui::text::LayoutJob::default();
         let font = egui::TextStyle::Body.resolve(ui.style());
+        // (The sign takes the place of the bar and of the margins: the longest
+        // label of the narrowest column still fits beside it.)
+        let (gap, margin) = if mixed > 0 { (2.0, 1.0) } else { (0.0, 4.0) };
         if mixed > 0 {
-            let format = egui::TextFormat::simple(font.clone(), c::ACCENT_TEXT);
+            let small = egui::FontId::new(10.0, font.family.clone());
+            let mut format = egui::TextFormat::simple(small, c::ACCENT_TEXT);
+            format.valign = egui::Align::Center;
             text.append(icon::NOT_EQUALS, 0.0, format);
         }
-        let gap = if mixed > 0 { 3.0 } else { 0.0 };
         text.append(
             label.trim_start(),
             gap,
@@ -227,11 +231,11 @@ impl<'a> Row<'a> {
         // its column, to the left.)
         let r = ui
             .scope(|ui| {
-                ui.spacing_mut().button_padding = egui::vec2(4.0, 0.0);
+                ui.spacing_mut().button_padding = egui::vec2(margin, 0.0);
                 ui.add_sized([theme::label_width(ui), 22.0], button)
             })
             .inner;
-        if changed {
+        if changed && mixed == 0 {
             let bar =
                 egui::Rect::from_min_size(r.rect.left_top(), egui::vec2(2.0, r.rect.height()));
             ui.painter()
@@ -312,11 +316,11 @@ impl<'a> Row<'a> {
         if without == 0 {
             return;
         }
-        let text = format!(
-            "{} of the {} selected have it: an edit changes those.",
-            others + 1 - without,
-            others + 1
-        );
+        let (have, all) = (others + 1 - without, others + 1);
+        let text = match have {
+            1 => format!("Of the {all} selected only this one has it."),
+            _ => format!("{have} of the {all} selected have it: an edit changes those."),
+        };
         let text = RichText::new(text).size(11.5).color(c::ACCENT_TEXT);
         ui.add(egui::Label::new(text).wrap());
         let name = format!("Give {} to all", self.path);

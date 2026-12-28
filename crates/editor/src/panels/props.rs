@@ -207,7 +207,12 @@ fn structures(
         {
             l.push(f.new_group());
         }
-        if n > 0 && ui.small_button(format!("Clear {path}")).clicked() {
+        if n > 0 && {
+            let r = ui.small_button("Clear");
+            let name = format!("Clear {path}");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+            r.clicked()
+        } {
             l.clear();
         }
     });

@@ -12,7 +12,7 @@ use crate::app::{App, AssetSel, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::panels::pickers;
 use crate::ui_tests::{
-    assets_label, find, leave_temp_project, set_value, temp_project_app_with, wait_for,
+    assets_label, evidence, find, leave_temp_project, set_value, temp_project_app_with, wait_for,
 };
 use crate::ui_tests_props::each_step_is_one_undo;
 
@@ -338,8 +338,10 @@ fn a_reference_is_searched_dropped_and_followed() {
         &mut [
             ("typed", &mut |h| {
                 press(h, "Prop door");
+                evidence(h, "reference-open.png");
                 h.get_by_label("Search options").type_text("POST yard");
                 h.run_steps(3);
+                evidence(h, "reference-typed.png");
                 h.key_press(egui::Key::Enter);
                 h.run_steps(4);
                 assert_eq!(
@@ -702,14 +704,17 @@ fn an_inspector_of_several_fits() {
         ] {
             select(&mut h, names);
             let what = format!("{names:?} at {size:?}");
+            let picture = |i: usize| format!("multi-{}-{}-{i}.png", size.x, names[0]);
+            evidence(&mut h, &picture(0));
             crate::layout_audit::assert_clean(&mut h, size, true, &what);
-            for at in ["Copy the values of transform", "Add component", "  RON"] {
+            let places = ["Copy the values of transform", "Add component", "  RON"];
+            for (i, at) in places.into_iter().enumerate() {
                 h.get_by_label_contains(at).scroll_to_me();
                 h.run_steps(8);
+                evidence(&mut h, &picture(i + 1));
                 crate::layout_audit::assert_clean(&mut h, size, true, &format!("{what}, {at}"));
             }
         }
-        crate::ui_tests::evidence(&mut h, &format!("multi-{}.png", size.x));
         leave_temp_project(&repo);
     }
 }

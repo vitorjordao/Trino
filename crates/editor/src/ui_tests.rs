@@ -6158,6 +6158,17 @@ fn an_exact_rotation_follows_the_angles_and_keeps_its_bits() {
     assert_eq!(h.state().doc.scene, before, "nothing changed in the end");
     set_value(&mut h, "Rotation Y", 30.0);
     assert_eq!(door(&h), turned);
+
+    // The door goes, and the wall, turned as it was, takes its place in the
+    // list: the bits the door began with are not the wall's.
+    let s = &mut h.state_mut().doc.scene;
+    s.entities.remove(0);
+    s.entities[0].transform = turned;
+    h.run_steps(1);
+    set_value(&mut h, "Rotation Y", 90.0);
+    let wall = h.state().doc.scene.entities[0].transform;
+    let q = trino_core::Quat::from_euler_degrees([0.0, 90.0, 0.0]);
+    assert_eq!(wall.quat, Some([q.x, q.y, q.z, q.w]));
     leave_temp_project(&repo);
 }
 

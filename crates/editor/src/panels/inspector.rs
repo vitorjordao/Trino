@@ -42,7 +42,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 
 // ---------------------------------------------------------------- entity --
 
+/// Where it is kept which entity the Inspector shows: document, path, name.
+const SHOWN: &str = "inspector-shows";
+
 fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
+    let name = app.doc.scene.get(path).map(|e| &e.name);
+    let shown = egui::Id::new((&app.doc.path, path, name));
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(SHOWN), shown));
     let model_names: Vec<(String, bool)> = app
         .project
         .models
@@ -229,7 +235,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         |ui| {
             let t = &mut e.transform;
             theme::vec3_row(ui, "Position", &mut t.pos, 0.05, "");
-            rotation_row(ui, "Rotation", t, path);
+            rotation_row(ui, "Rotation", t, "");
             theme::vec3_row(ui, "Scale", &mut t.scale, 0.01, "");
             ui.horizontal(|ui| {
                 ui.add_space(64.0);
@@ -1182,23 +1188,25 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 /// The angles of `t`, and under them the exact rotation when it has one
 /// (issue #327): the angles are edited, and the exact one follows. Angles that
 /// come back to where these edits began (90 typed over as 9, then 90 again)
-/// have the exact rotation they had there. `whose` tells one entity's row
-/// from another's.
+/// have the exact rotation they had there. `part` is which one of the entity
+/// shown it is of. The edits end when the row is not shown.
 pub(super) fn rotation_row(
     ui: &mut egui::Ui,
     label: &str,
     t: &mut trino_scene::Transform,
-    whose: impl egui::AsIdSalt,
+    part: impl egui::AsIdSalt,
 ) {
     type Turn = ([u32; 3], Option<[u32; 4]>);
+    /// Where the edits began, what the last of them left, and when.
+    type Kept = (Turn, Turn, u64);
     let turn = |t: &trino_scene::Transform| -> Turn {
         (t.rot.map(f32::to_bits), t.quat.map(|q| q.map(f32::to_bits)))
     };
-    let id = ui.id().with(("rotation-from", whose));
-    // (Where the edits began, what the last of them left.)
-    let kept = ui.data(|d| d.get_temp::<(Turn, Turn)>(id));
-    let from = match kept {
-        Some((from, last)) if last == turn(t) => from,
+    let shown = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::new(SHOWN)));
+    let id = ui.id().with(("rotation-from", shown, part));
+    let now = ui.ctx().cumulative_pass_nr();
+    let from = match ui.data(|d| d.get_temp::<Kept>(id)) {
+        Some((from, last, at)) if last == turn(t) && now <= at + 2 => from,
         _ => turn(t),
     };
     let had = t.rot;
@@ -1216,7 +1224,7 @@ pub(super) fn rotation_row(
         }
     }
     if t.quat.is_some() {
-        ui.data_mut(|d| d.insert_temp(id, (from, turn(t))));
+        ui.data_mut(|d| d.insert_temp::<Kept>(id, (from, turn(t), now)));
     }
     exact_rotation(ui, t);
 }

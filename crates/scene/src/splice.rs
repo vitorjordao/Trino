@@ -81,6 +81,17 @@ impl Parser<'_> {
         }
     }
 
+    /// Past what a file may have before its value: comments, and any number
+    /// of `#![enable(implicit_some)]`.
+    fn head(&mut self) -> Option<()> {
+        self.skip()?;
+        while self.text[self.at..].starts_with("#!") {
+            self.at += self.text[self.at..].find(']')? + 1;
+            self.skip()?;
+        }
+        Some(())
+    }
+
     fn word(&mut self) -> &str {
         let from = self.at;
         // `r#None`: how `ron` writes a name that is a word of its own, as
@@ -215,12 +226,7 @@ impl Parser<'_> {
 /// The first field of a file, `name: word`, without reading the rest.
 pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
     let mut p = Parser { text, at: 0 };
-    p.skip()?;
-    // `#![enable(implicit_some)]`, any number of them.
-    while text[p.at..].starts_with("#!") {
-        p.at += text[p.at..].find(']')? + 1;
-        p.skip()?;
-    }
+    p.head()?;
     p.word();
     p.skip()?;
     if p.peek()? != b'(' {
@@ -237,6 +243,7 @@ pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
 
 fn parse(text: &str) -> Option<Node> {
     let mut p = Parser { text, at: 0 };
+    p.head()?;
     let node = p.value(0)?;
     p.skip()?;
     (p.at == text.len()).then_some(node)

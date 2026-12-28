@@ -145,7 +145,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
 - **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
-  written whole, like any scene with a `r#None` in it.
+  written whole, like any scene with a `r#None` in it. So does a file that starts with `#![enable(..)]`.
 
 ### New
 

@@ -289,6 +289,22 @@ fn a_raw_identifier_is_a_word() {
     assert_eq!(out, text.replace("pos: (1.0,", "pos: (2.0,"));
 }
 
+/// A file that says which of RON's extensions it uses keeps saying so, and
+/// its comments.
+#[test]
+fn a_file_with_extensions_saves_in_place() {
+    let text = format!("// by hand\n#![enable(implicit_some)]\n{YARD}").replace(
+        "    entities: [",
+        "    environment: (post: (exposure: 1.5)),\n    entities: [",
+    );
+    let mut s = Scene::from_ron(&text).unwrap();
+    assert!(s.environment.post.is_some());
+    s.entities[1].transform.pos[0] = 2.0;
+    let (out, lost) = save(&s, &text);
+    assert_eq!(lost, [""; 0]);
+    assert_eq!(out, text.replace("pos: (1.0,", "pos: (2.0,"));
+}
+
 /// Every scene the engine has: one entity moved is a few lines changed.
 #[test]
 fn the_engines_own_scenes_save_in_place() {

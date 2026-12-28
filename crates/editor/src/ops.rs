@@ -61,8 +61,10 @@ pub fn set_world_pose(scene: &mut Scene, path: &[usize], p: Vec3, world_deg: [f3
     }
     match scene.get_mut(path) {
         Some(e) => {
-            let now = e.transform.rot;
+            let now = e.transform.angles();
             let rot = crate::gizmo::local_rotation(&parent, world_deg, now);
+            // (`rot` may say another rotation than the one drawn.)
+            e.transform.rot = now;
             e.transform.set_rot(rot);
             true
         }
@@ -289,6 +291,11 @@ mod tests {
         // A root takes the pose as it is; a missing path changes nothing.
         assert!(set_world_pose(&mut s, &[0], want, deg));
         assert_eq!(s.entities[0].transform.rot, deg);
+        // One drawn at another rotation than its angles say, even at these.
+        s.entities[0].transform.quat = Some([0.0, 0.0, 0.0, 1.0]);
+        assert!(set_world_pose(&mut s, &[0], want, deg));
+        let t = s.entities[0].transform;
+        assert_eq!((t.rot, t.rotation_mismatch()), (deg, None));
         assert!(!set_world_pose(&mut s, &[7], want, deg));
         assert!(!set_world_pose(&mut s, &[], want, deg));
     }

@@ -1075,14 +1075,16 @@ impl Drag {
             Handle::Ring(k) => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
                 if deg != 0.0 {
-                    t.set_rot(rotate_euler(self.start.angles(), &self.parent, k, deg));
+                    // (`rot` may say another rotation than the one drawn.)
+                    t.rot = self.start.angles();
+                    t.set_rot(rotate_euler(t.rot, &self.parent, k, deg));
                 }
             }
             Handle::ViewRing => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
                 if deg != 0.0 {
-                    let (start, axis) = (self.start.angles(), self.view_axis);
-                    t.set_rot(rotate_euler_axis(start, &self.parent, axis, deg));
+                    t.rot = self.start.angles();
+                    t.set_rot(rotate_euler_axis(t.rot, &self.parent, self.view_axis, deg));
                 }
             }
         }
@@ -2396,6 +2398,20 @@ mod tests {
         let t = drag.update(&proj, o + Vec2::new(39.95, 2.0), false);
         let seen = drag.start.rotation().angle(t.rotation()).to_degrees();
         assert!(seen > 1.0 && seen < 5.0, "{seen}: {t:?}");
+        // Also when it arrives at what `rot` says.
+        for handle in [Handle::Ring(2), Handle::ViewRing] {
+            let rot = drag.update(&proj, o + Vec2::new(0.0, 40.0), true).rot;
+            let start = Transform { rot, ..drag.start };
+            let drag = Drag {
+                start,
+                handle,
+                ..drag
+            };
+            let t = drag.update(&proj, o + Vec2::new(0.0, 40.0), true);
+            assert_eq!(t.rotation_mismatch(), None, "{t:?}");
+            let turned = start.rotation().angle(t.rotation()).to_degrees();
+            assert!((turned - 90.0).abs() < 0.1, "{turned}: {t:?}");
+        }
 
         // Ground-plane move from a camera looking down.
         let cam = Camera3 {

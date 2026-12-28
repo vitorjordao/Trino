@@ -334,7 +334,7 @@ impl PrefabInstance {
 /// prefab's root.
 fn each_ref(e: &mut Entity, nested: bool, f: &mut dyn FnMut(&mut String, bool)) {
     for field in e.blocks_mut().flat_map(|b| &mut b.fields) {
-        field.value.each_ref_mut(&mut |r| f(r, nested));
+        field.value.each_ref_mut("", &mut |_, r| f(r, nested));
     }
     for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
         each_ref_of(o, true, f);
@@ -347,7 +347,7 @@ fn each_ref(e: &mut Entity, nested: bool, f: &mut dyn FnMut(&mut String, bool)) 
 fn each_ref_of(o: &mut Override, nested: bool, f: &mut dyn FnMut(&mut String, bool)) {
     let blocks = o.blocks.iter_mut().flat_map(|b| &mut b.fields);
     for field in o.props.iter_mut().chain(blocks) {
-        field.value.each_ref_mut(&mut |r| f(r, nested));
+        field.value.each_ref_mut("", &mut |_, r| f(r, nested));
     }
     for a in &mut o.added {
         each_ref(a, nested, f);

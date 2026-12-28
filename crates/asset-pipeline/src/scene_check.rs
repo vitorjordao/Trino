@@ -295,9 +295,7 @@ impl<'a> Checker<'a> {
             &mut |path, name, e| {
                 let mut out = Vec::new();
                 rotation_errors(e, name, &lib.prefabs, &mut out);
-                if let Some(s) = &lib.props_schema {
-                    s.check_entity(e, name, &lib.prefabs, &mut out);
-                }
+                trino_scene::props::entity_problems(e, name, lib, &mut out);
                 if let Some(t) = &lib.tags {
                     tags(t, e, name, &lib.prefabs, &mut out);
                 }

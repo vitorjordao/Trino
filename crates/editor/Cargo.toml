@@ -33,7 +33,7 @@ egui-phosphor = { workspace = true }
 wgpu = { workspace = true }
 notify-debouncer-full = { workspace = true }
 ron = { workspace = true }
-# The side files of unsaved edits (`autosave.rs`).
+# The project's editor settings (`assets/editor.ron`), the side files of unsaved edits.
 serde = { workspace = true }
 png = { workspace = true }
 

@@ -62,7 +62,7 @@ pub fn set_world_pose(scene: &mut Scene, path: &[usize], p: Vec3, world_deg: [f3
     match scene.get_mut(path) {
         Some(e) => {
             let now = e.transform.angles();
-            let rot = crate::gizmo::local_rotation(&parent, world_deg, now);
+            let rot = crate::tools::turn::local_rotation(&parent, world_deg, now);
             // (`rot` may say another rotation than the one drawn.)
             e.transform.rot = now;
             e.transform.set_rot(rot);
@@ -211,10 +211,14 @@ pub fn top_level(paths: &[Vec<usize>]) -> Vec<Vec<usize>> {
     sorted.sort();
     sorted.dedup();
     sorted
-        .iter()
-        .filter(|p| !sorted.iter().any(|q| q.len() < p.len() && p.starts_with(q)))
-        .map(|p| (*p).clone())
-        .collect()
+        .into_iter()
+        .fold(Vec::new(), |mut top: Vec<Vec<usize>>, p| {
+            // (Sorted, what is under an entity comes right after it.)
+            if !top.last().is_some_and(|t| p.starts_with(t)) {
+                top.push(p.clone());
+            }
+            top
+        })
 }
 
 /// Remove several entities (paths may be nested or siblings): deepest and

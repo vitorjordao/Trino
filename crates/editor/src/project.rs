@@ -14,6 +14,7 @@ use trino_asset_pipeline::manifest::edit;
 use trino_asset_pipeline::{Manifest, Primitive};
 use trino_core::{
     Camera3, Color, DEFAULT_LIGHT, Mat34, Material, Mesh, ModelId, ModelParams, Renderer, Vec3,
+    render3d::{POSE_JOINTS, posed_sphere},
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -65,9 +66,14 @@ pub struct ModelAsset {
     /// The joints' names (glTF nodes, TMDL order): what layer masks name.
     pub joint_names: Vec<String>,
     pub clips: Vec<String>,
+    /// What each submesh is called (its glTF material), in the order of
+    /// `ModelComponent::materials`; empty for a model that is one.
+    pub submeshes: Vec<String>,
     /// Bind-pose AABB (model space).
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// What each joint moves (`Mesh::joint_reach`): a bound in any pose.
+    pub reach: Vec<Option<(Vec3, Vec3)>>,
     /// Bounding sphere (covers animation).
     pub center: [f32; 3],
     pub radius: f32,
@@ -102,6 +108,16 @@ impl ModelAsset {
 
     pub fn is_proxy(&self) -> bool {
         self.proxy.is_some()
+    }
+
+    /// A sphere around a model with joints in the pose `anim`, in its own
+    /// space, without posing a vertex. `None` for one that has none.
+    pub fn posed_sphere(&self, anim: Option<trino_core::AnimRef>) -> Option<(Vec3, f32)> {
+        let mesh = Mesh::from_tmdl(&self.tmdl).ok()?;
+        // (Where the joints are: `pose` has the inverse bind in it already.)
+        let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
+        let count = mesh.pose_world(anim, &mut joints);
+        posed_sphere(&self.reach, &joints[..count])
     }
 }
 
@@ -171,6 +187,12 @@ impl Project {
     /// A baked collision mesh by its blob id.
     pub fn collision_mesh(&self, id: u32) -> Option<trino_core::physics::MeshCollider<'_>> {
         trino_core::physics::MeshCollider::parse(self.collision.get(&id)?).ok()
+    }
+
+    /// How many submeshes each model has (`Library::model_submeshes`).
+    pub fn model_submeshes(&self) -> BTreeMap<String, usize> {
+        let count = |m: &ModelAsset| (m.logical.clone(), m.submeshes.len());
+        self.models.values().map(count).collect()
     }
 
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
@@ -302,11 +324,25 @@ impl Project {
                 .bounds()
                 .map(|(c, r)| ([c.x, c.y, c.z], r))
                 .unwrap_or(([0.0; 3], 1.0));
+            let mut reach = vec![None; mesh.joint_count()];
+            mesh.joint_reach(&mut reach);
             let joint_names = match (&src_path, mesh.joint_count() > 0) {
                 (Some(p), true) => pipeline::joint_names(p, &opts).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            let submeshes = match mesh.submesh_count() {
+                0 => Vec::new(),
+                n => {
+                    let names = src_path.as_deref().map(pipeline::material_names);
+                    let names = names.unwrap_or_default();
+                    let of = |i| names.get(mesh.submesh(i)?.material as usize).cloned();
+                    (0..n)
+                        .map(|i| of(i).unwrap_or_else(|| "default".into()))
+                        .collect()
+                }
+            };
             let asset = ModelAsset {
+                submeshes,
                 verts: mesh.vertex_count,
                 tris: mesh.index_count / 3,
                 joints: mesh.joint_count(),
@@ -316,6 +352,7 @@ impl Project {
                 id: m.id,
                 min,
                 max,
+                reach,
                 center,
                 radius,
                 clips,
@@ -809,7 +846,8 @@ impl Thumbnailer {
         r.set_light(&DEFAULT_LIGHT);
         for item in items {
             if let Some((id, _)) = &item.model {
-                r.draw_model_matrix(*id, &item.matrix, Material::VertexLit, &item.params);
+                let access = trino_core::scene::NodeAccess::NONE;
+                item.draw_with(r, *id, &item.matrix, &item.params, &access);
             }
         }
         r.end_frame();

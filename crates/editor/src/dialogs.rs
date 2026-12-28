@@ -47,6 +47,40 @@ pub enum Dialog {
     },
 }
 
+/// The name typed for a new file, which may be in folders.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Named {
+    /// Nothing wrong so far: empty, or a folder with no name after it.
+    Unfinished,
+    Good,
+    Bad,
+}
+
+impl Named {
+    /// `name` under `root` (`materials`), where `known` are the logical paths
+    /// there are. A folder that has files is fine whatever it is called (the
+    /// library reads any); what is new has to be a valid path.
+    pub fn of<'a>(name: &str, root: &str, known: impl Iterator<Item = &'a String>) -> Named {
+        use trino_asset_pipeline::manifest::edit::valid_path;
+        let below = known.filter_map(|k| k.strip_prefix(root)?.strip_prefix('/'));
+        let there = |folder: &str, path: &str| {
+            path.strip_prefix(folder)
+                .is_some_and(|rest| rest.starts_with('/'))
+        };
+        let folder = below
+            .flat_map(|path| name.match_indices('/').map(move |(i, _)| (i, path)))
+            .filter(|(i, path)| there(&name[..*i], path))
+            .map(|(i, _)| i + 1)
+            .max();
+        match &name[folder.unwrap_or(0)..] {
+            "" => Named::Unfinished,
+            new if valid_path(new) => Named::Good,
+            new if new.strip_suffix('/').is_some_and(valid_path) => Named::Unfinished,
+            _ => Named::Bad,
+        }
+    }
+}
+
 pub enum Outcome {
     Keep,
     Close,
@@ -66,8 +100,16 @@ impl Dialog {
         }
     }
 
-    pub fn new_material() -> Self {
-        Self::new_material_from(MaterialDef::default())
+    /// A new material, in `folder` of `assets/materials` (`""` is itself).
+    pub fn new_material(folder: &str) -> Self {
+        Dialog::NewMaterial {
+            name: match folder {
+                "" => String::new(),
+                _ => format!("{folder}/"),
+            },
+            def: MaterialDef::default(),
+            assign: None,
+        }
     }
 
     pub fn new_material_from(def: MaterialDef) -> Self {
@@ -163,7 +205,20 @@ impl Dialog {
             ui.set_width(420.0);
             ui.label(RichText::new(title).heading());
             ui.add_space(8.0);
-            let valid = |s: &str| trino_asset_pipeline::manifest::edit::valid_name(s);
+            // A material's or a prefab's file may be in folders.
+            let folders = match self {
+                Dialog::NewMaterial { .. } => Some("materials"),
+                Dialog::MakePrefab { .. } => Some("prefabs"),
+                _ => None,
+            };
+            let lib = &app.lib;
+            let named = |s: &str| match folders {
+                Some(root) => Named::of(s, root, lib.materials.keys().chain(lib.prefabs.keys())),
+                None if s.is_empty() => Named::Unfinished,
+                None if trino_asset_pipeline::manifest::edit::valid_name(s) => Named::Good,
+                None => Named::Bad,
+            };
+            let valid = |s: &str| named(s) == Named::Good;
             // Enter confirms the dialog from its name (or with no field
             // active). In another field of a dialog that has a name, Enter
             // ends that field's edit: a size typed into a fake object must
@@ -182,8 +237,9 @@ impl Dialog {
                         r.request_focus();
                     }
                 });
-                if !name.is_empty() && !valid(name) {
-                    ui.label(RichText::new("lowercase letters, digits, - and _ only").size(11.5).color(c::ERROR));
+                if named(name) == Named::Bad {
+                    let more = if folders.is_some() { ", / between folders" } else { "" };
+                    ui.label(RichText::new(format!("lowercase letters, digits, - and _ only{more}")).size(11.5).color(c::ERROR));
                 }
             };
             let confirm = match self {
@@ -302,6 +358,47 @@ impl Dialog {
                 count: *count,
                 step: *step,
             },
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_folder_that_is_there_may_have_any_name() {
+        let known = ["materials/Old Props/v1.2/bark", "materials/props/rust"].map(String::from);
+        let of = |name: &str| Named::of(name, "materials", known.iter());
+        for good in [
+            "wood",
+            "new/wood",
+            "props/wood",
+            "Old Props/wood",
+            "Old Props/v1.2/a/b",
+        ] {
+            assert_eq!(of(good), Named::Good, "{good}");
+        }
+        for open in [
+            "",
+            "props/",
+            "Old Props/",
+            "Old Props/v1.2/",
+            "new/",
+            "props/new/",
+        ] {
+            assert_eq!(of(open), Named::Unfinished, "{open}");
+        }
+        // Not a folder of ours, a file and not a folder, and what is new in one.
+        for bad in [
+            "Props/wood",
+            "Old Props",
+            "props/rust.x/wood",
+            "Old Props/Wood",
+            "a//b",
+            "/",
+        ] {
+            assert_eq!(of(bad), Named::Bad, "{bad}");
         }
     }
 }

@@ -3,11 +3,12 @@
 //! values of its block. The Shape tool ([`super::knobs`]) drags the same.
 
 use eframe::egui::Color32;
-use trino_core::path::{Path, PathPoints, PathShape};
+use trino_core::path::{Path, PathShape};
 use trino_core::{Mat34, Vec3};
 use trino_scene::schema::{GizmoShape, PropGizmo};
 use trino_scene::{PropField, PropValue};
 
+use super::points::{Placed, Points};
 use super::volume::{Form, Volume};
 use crate::theme::c;
 
@@ -41,6 +42,16 @@ fn place(p: [f32; 3]) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
 
+/// The space of a point's or a path's numbers: it begins at the offset.
+fn space(gizmo: &PropGizmo, block: &[PropField], entity: &Mat34) -> Mat34 {
+    let mut frame = frame(gizmo, entity);
+    let from = frame.transform_point(place(offset(gizmo, block).unwrap_or_default()));
+    for (row, v) in frame.m.iter_mut().zip([from.x, from.y, from.z]) {
+        row[3] = v;
+    }
+    frame
+}
+
 /// The field as something to drag; `None` for a path, and for a value that
 /// isn't of the gizmo's type. Its numbers are the file's: a ball's or a
 /// box's center is the offset, a point's is the point, its space beginning
@@ -57,10 +68,7 @@ pub fn volume(
         (GizmoShape::Sphere, PropValue::F32(r)) => Form::Ball(*r),
         (GizmoShape::Box, PropValue::Vec3(size)) => Form::Box(*size),
         (GizmoShape::Point, PropValue::Vec3(p)) => {
-            let from = frame.transform_point(place(center));
-            for (row, v) in frame.m.iter_mut().zip([from.x, from.y, from.z]) {
-                row[3] = v;
-            }
+            frame = space(gizmo, block, entity);
             center = *p;
             Form::Place
         }
@@ -73,42 +81,36 @@ pub fn volume(
     })
 }
 
-/// Points in the world.
-pub struct Placed(Vec<Vec3>);
-
-impl PathPoints for Placed {
-    fn count(&self) -> usize {
-        self.0.len()
-    }
-    fn get(&self, i: usize) -> Vec3 {
-        self.0[i]
-    }
-}
-
-/// The path a `Path` gizmo is through `points`, in the world: what the Scene
-/// view draws, the Inspector measures and a game walks (ADR 0108). (The
-/// points are placed and not the curve: under a scale that is not even the
-/// two are different curves.)
-pub fn path(
+/// The points of a `Path` gizmo, closed and smooth as the schema and the
+/// block say.
+pub fn points(
     gizmo: &PropGizmo,
     points: &[[f32; 3]],
     block: &[PropField],
     entity: &Mat34,
-) -> Path<Placed> {
-    let frame = frame(gizmo, entity);
-    let from = place(offset(gizmo, block).unwrap_or_default());
-    let at = |p: &[f32; 3]| frame.transform_point(from + place(*p));
-    let shape = if gizmo.smooth.of(block) {
-        PathShape::Smooth
-    } else {
-        PathShape::Straight
-    };
-    let points = Placed(points.iter().map(at).collect());
-    Path::new(points, shape, gizmo.closed.of(block))
+) -> Points {
+    Points {
+        points: points.to_vec(),
+        shape: if gizmo.smooth.of(block) {
+            PathShape::Smooth
+        } else {
+            PathShape::Straight
+        },
+        closed: gizmo.closed.of(block),
+        space: space(gizmo, block, entity),
+    }
 }
 
-/// The lines a smooth segment is drawn with.
-const CURVE_LINES: usize = 16;
+/// The path through them in the world: what the Scene view draws, the
+/// Inspector measures and a game walks (ADR 0108).
+pub fn path(
+    gizmo: &PropGizmo,
+    values: &[[f32; 3]],
+    block: &[PropField],
+    entity: &Mat34,
+) -> Path<Placed> {
+    points(gizmo, values, block, entity).path()
+}
 
 /// What the Scene view draws for a field.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -126,22 +128,14 @@ pub fn drawn(gizmo: &PropGizmo, value: &PropValue, block: &[PropField], entity: 
         && gizmo.shape == GizmoShape::Path
     {
         let path = path(gizmo, points, block, entity);
-        let steps = match path.shape {
-            PathShape::Straight => 1,
-            PathShape::Smooth => CURVE_LINES,
-        };
-        for segment in 0..path.segments() {
-            let at = |k: usize| path.point(segment, k as f32 / steps as f32);
-            for k in 0..steps {
-                let (Some(a), Some(b)) = (at(k), at(k + 1)) else {
-                    continue;
-                };
-                // (One head a segment, at its end.)
-                if gizmo.arrow && k + 1 == steps {
-                    out.arrows.push([a, b]);
-                } else {
-                    out.lines.push([a, b]);
-                }
+        let mut line = Points::line(&path).peekable();
+        while let Some((segment, [(_, a), (_, b)])) = line.next() {
+            // (One head a segment, at its end.)
+            let last = line.peek().is_none_or(|(next, _)| *next != segment);
+            if gizmo.arrow && last {
+                out.arrows.push([a, b]);
+            } else {
+                out.lines.push([a, b]);
             }
         }
         return out;
@@ -188,6 +182,7 @@ pub fn label<'a>(gizmo: &'a PropGizmo, key: &'a str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
+    use super::super::points::CURVE_LINES;
     use super::*;
     use trino_scene::Transform;
 

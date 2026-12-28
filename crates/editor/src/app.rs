@@ -337,6 +337,14 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("W / E / R", "Move / Rotate / Scale tool"),
             ("T", "Shape tool: colliders, lights, props, the sun"),
             (
+                "Shift + click / drag",
+                "Shape tool, on a path's line: add a point there",
+            ),
+            (
+                "Ctrl + click / Del",
+                "Shape tool, on a path's point: delete the point",
+            ),
+            (
                 "X / Z",
                 "World or local axes / pivot at the active entity or the center",
             ),

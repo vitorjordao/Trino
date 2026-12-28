@@ -334,6 +334,8 @@ pub struct Viewport {
     box_start: Option<Pos2>,
     /// The frame it was last drawn in.
     drawn: u64,
+    /// Delete is held on after it took a point of a path out.
+    deleting: bool,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
     /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
@@ -471,6 +473,7 @@ impl Viewport {
             hover: None,
             box_start: None,
             drawn: 0,
+            deleting: false,
             fly: false,
             hand: false,
             raw_motion: false,
@@ -1339,12 +1342,18 @@ impl Viewport {
         let dots = (shaping && editing && !hand).then(|| {
             // (Asked before: a response asks the same lock as `input`.)
             let starts = response.drag_started_by(egui::PointerButton::Primary);
+            let clicked = response.clicked_by(egui::PointerButton::Primary);
+            let typing = ui.ctx().egui_wants_keyboard_input();
             let pointer = ui.input(|i| Mouse {
                 press,
                 over: mouse,
                 at: i.pointer.interact_pos(),
                 starts: starts && !i.modifiers.alt,
                 down: i.pointer.primary_down(),
+                clicked: clicked && !i.modifiers.alt,
+                adds: i.modifiers.shift && !i.modifiers.alt,
+                removes: i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt,
+                delete: !typing && i.events.iter().any(|e| delete(e, false)),
             });
             let about = self.cam.target;
             let (dots, edit) = self.tools.shape(&proj, input, about, &pointer, &held);
@@ -1352,6 +1361,13 @@ impl Viewport {
             dots
         });
         let on_dot = dots.as_ref().is_some_and(|d| d.on());
+        // Delete with the mouse on a point is the point's. Held a little
+        // longer the key comes again, and it is not the entity's then either.
+        self.deleting &= ui.input(|i| i.key_down(egui::Key::Delete));
+        self.deleting |= dots.as_ref().is_some_and(|d| d.deleted());
+        if self.deleting {
+            ui.input_mut(|i| i.events.retain(|e| !delete(e, false) && !delete(e, true)));
+        }
         if let Some(m) = ui.input(|i| i.pointer.interact_pos())
             && let Some(edits) = self.tools.drag(&proj, input, m, &held)
         {
@@ -2385,11 +2401,7 @@ impl Viewport {
                                 ),
                                 (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate tool (E)"),
                                 (GizmoMode::Scale, icon::CORNERS_OUT, "Scale tool (R)"),
-                                (
-                                    GizmoMode::Shape,
-                                    icon::POLYGON,
-                                    "Shape tool (T): colliders, lights, props, the sun",
-                                ),
+                                (GizmoMode::Shape, icon::POLYGON, SHAPE_TIP),
                             ] {
                                 if theme::toggle_icon(
                                     ui,
@@ -3224,6 +3236,24 @@ fn controller_overlay(
         egui::FontId::proportional(12.0),
         c::TEXT,
     );
+}
+
+/// What the Shape tool's button says; the keys are not to be guessed.
+const SHAPE_TIP: &str = "Shape tool (T): colliders, lights, props, the sun\n\
+    On a path: Shift + click or drag its line to add a point,\n\
+    Ctrl + click a point (or Delete over it) to delete it";
+
+/// Did Delete go down in `e`, or (`again`) come once more as it is held?
+fn delete(e: &egui::Event, again: bool) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Delete,
+            pressed: true,
+            repeat,
+            ..
+        } if *repeat == again
+    )
 }
 
 pub fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {

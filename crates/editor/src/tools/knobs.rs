@@ -4,6 +4,11 @@
 //! Inspector shows the scene. Dragging one writes the number the Inspector
 //! shows.
 //!
+//! A path has a dot on each of its points. **Shift** and a press on its line
+//! put a new one there, which goes with the mouse while the button is down;
+//! **Ctrl + click** on a point takes it out, as in Unity's 2D colliders and
+//! Blender's Curve Pen, and so does **Delete** with the mouse on it.
+//!
 //! A dot is there for a number the file has: an instance's own values, not
 //! its prefab's, and no center for a field without an offset. One on a line
 //! seen end on is faint and stays where it is. Nothing here runs with another
@@ -23,6 +28,7 @@ use trino_scene::{
 
 use super::drag::label;
 use super::handle::{self, Along, PointDrag};
+use super::points::{OnLine, Points};
 use super::snap::Snap;
 use super::targets::{self, Targets};
 use super::volume::{AXES, Form, Limits, Part, Volume, held, tidy};
@@ -153,6 +159,15 @@ enum Kind {
         volume: Volume,
         limits: Limits,
     },
+    Path {
+        /// As of a `Prop`.
+        block: (usize, String),
+        key: String,
+        name: String,
+        color: Color32,
+        points: Points,
+        limits: (f32, f32),
+    },
     Light {
         def: LightComponent,
         lit: LocalLight,
@@ -169,6 +184,8 @@ enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Dot {
     Of(Part),
+    /// A point of a path.
+    At(usize),
     /// How far a light reaches, by its end this way.
     Reach(Vec3),
     /// A spot's cone, where it ends or where it is at its full strength, by
@@ -261,6 +278,19 @@ fn prop(
     // (An override of another type than the prefab's changes nothing.)
     if block.get(&f.key)?.ty() != f.value.ty() {
         return None;
+    }
+    if let (GizmoShape::Path, PropValue::Vec3s(points)) = (g.shape, &f.value) {
+        return Some(Thing {
+            place,
+            kind: Kind::Path {
+                block: (list, block.kind.clone()),
+                key: f.key.clone(),
+                name: prop_gizmo::label(g, &f.key).to_string(),
+                color: prop_gizmo::color(g),
+                points: prop_gizmo::points(g, points, &block.fields, &item.matrix),
+                limits: limits(Some(s), f32::MIN),
+            },
+        });
     }
     let volume = prop_gizmo::volume(g, &f.value, &block.fields, &item.matrix)?;
     let point = g.shape == GizmoShape::Point;
@@ -451,6 +481,10 @@ impl Thing {
                     .map(|p| (Dot::Of(p), volume.at(p)))
                     .collect()
             }
+            Kind::Path { points, .. } => {
+                let all = 0..points.points.len();
+                all.map(|i| (Dot::At(i), points.at(i))).collect()
+            }
             Kind::Light { lit, .. } => {
                 let edge = |angle: f32, dir: Vec3, side: Vec3| {
                     lit.pos + (dir * angle.cos() + side * angle.sin()) * lit.radius
@@ -496,6 +530,7 @@ impl Thing {
             (Dot::Of(p), Kind::Collider { volume, .. } | Kind::Prop { volume, .. }) => {
                 volume.along(p, handle::screen(proj))
             }
+            (Dot::At(_), _) => handle::screen(proj),
             (Dot::Reach(dir), _) => Along::Line(dir),
             (Dot::Cone { side, .. }, Kind::Light { lit, .. }) => {
                 let LightKind::Spot { dir, .. } = lit.kind else {
@@ -558,6 +593,9 @@ impl Thing {
                 let both = both || offset.is_none();
                 *volume = volume.dragged(part, to, snap, both, limits);
             }
+            (Dot::At(i), Kind::Path { points, limits, .. }) => {
+                *points = points.moved(i, to, snap, *limits);
+            }
             (Dot::Reach(dir), Kind::Light { def, lit }) => {
                 // (Its length is near one, not one: seen in a long reach.)
                 let v = turn::v3(dir);
@@ -610,6 +648,28 @@ impl Thing {
         out
     }
 
+    /// The path it is, with a new point at a place on its line, and the
+    /// new one's dot.
+    fn with(&self, on: &OnLine, snap: &Snap) -> Option<(Thing, Dot)> {
+        let mut out = self.clone();
+        let Kind::Path { points, limits, .. } = &mut out.kind else {
+            return None;
+        };
+        let (now, new) = points.with(on, snap, *limits)?;
+        *points = now;
+        Some((out, Dot::At(new)))
+    }
+
+    /// The path it is, without the point of `dot`.
+    fn without(&self, dot: Dot) -> Option<Thing> {
+        let mut out = self.clone();
+        match (dot, &mut out.kind) {
+            (Dot::At(i), Kind::Path { points, .. }) => *points = points.without(i),
+            _ => return None,
+        }
+        Some(out)
+    }
+
     /// Is it the same number of the same place, whatever it is now?
     fn same(&self, other: &Thing) -> bool {
         self.place == other.place
@@ -619,6 +679,14 @@ impl Thing {
                         block: a, key: k, ..
                     },
                     Kind::Prop {
+                        block: b, key: l, ..
+                    },
+                )
+                | (
+                    Kind::Path {
+                        block: a, key: k, ..
+                    },
+                    Kind::Path {
                         block: b, key: l, ..
                     },
                 ) => a == b && k == l,
@@ -633,6 +701,7 @@ impl Thing {
             (Kind::Light { def: a, .. }, Kind::Light { def: b, .. }) => a == b,
             (Kind::Sun { dir: a, .. }, Kind::Sun { dir: b, .. }) => a == b,
             (Kind::Prop { volume: a, .. }, Kind::Prop { volume: b, .. }) => a == b,
+            (Kind::Path { points: a, .. }, Kind::Path { points: b, .. }) => a == b,
             _ => false,
         }
     }
@@ -645,6 +714,12 @@ impl Thing {
             Kind::Collider { def, .. } => Value::Collider(def.clone()),
             Kind::Light { def, .. } => Value::Light(def.clone()),
             Kind::Sun { dir, .. } => Value::Sun(*dir),
+            Kind::Path {
+                block, key, points, ..
+            } => {
+                let points = PropValue::Vec3s(points.points.clone());
+                Value::Props(block.0, vec![(key.clone(), points)])
+            }
             Kind::Prop {
                 block,
                 key,
@@ -678,7 +753,7 @@ impl Thing {
         match &self.kind {
             Kind::Collider { def, .. } if def.trigger => c::TRIGGER,
             Kind::Collider { .. } => c::COLLIDER,
-            Kind::Prop { color, .. } => *color,
+            Kind::Prop { color, .. } | Kind::Path { color, .. } => *color,
             Kind::Light { .. } | Kind::Sun { .. } => c::LIGHT,
         }
     }
@@ -700,6 +775,9 @@ impl Thing {
             }
             (Dot::Of(p), Kind::Collider { volume, .. }) => of(volume, p),
             (Dot::Of(p), Kind::Prop { name, volume, .. }) => format!("{name}: {}", of(volume, p)),
+            (Dot::At(i), Kind::Path { name, points, .. }) => {
+                format!("{name} {i}: {}", place(points.points[i]))
+            }
             (Dot::Reach(_), Kind::Light { def, .. }) => format!("Reach {:.2} m", def.radius),
             (Dot::Cone { outer, .. }, Kind::Light { def, .. }) => match def.kind {
                 LightKindDef::Spot { outer: o, .. } if outer => format!("Cone {o:.1}°"),
@@ -710,6 +788,15 @@ impl Thing {
                 let (a, e) = sun_angles(*dir);
                 format!("Azimuth {a:.1}°  Elevation {e:.1}°")
             }
+            _ => String::new(),
+        }
+    }
+
+    /// Which point of which path a dot is: `stops 2`, as the Inspector counts
+    /// them.
+    fn point(&self, dot: Dot) -> String {
+        match (dot, &self.kind) {
+            (Dot::At(i), Kind::Path { name, .. }) => format!("{name} {i}"),
             _ => String::new(),
         }
     }
@@ -737,7 +824,7 @@ impl Thing {
                 }
             }
             // (The view draws the lines of these for any selection.)
-            Kind::Prop { .. } | Kind::Light { .. } => {}
+            Kind::Prop { .. } | Kind::Path { .. } | Kind::Light { .. } => {}
         }
         for (dot, at) in self.dots() {
             let still = !self.can_go(dot, at, proj);
@@ -823,6 +910,16 @@ fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2) -> Option<Under>
     Some(meant)
 }
 
+/// The path whose line is under the mouse, the nearest, and the place on it.
+fn line_under(things: &[Thing], proj: &Proj, mouse: Pos2) -> Option<(usize, OnLine)> {
+    let on = |(i, t): (usize, &Thing)| match &t.kind {
+        Kind::Path { points, .. } => Some((i, points.under(proj, mouse)?)),
+        _ => None,
+    };
+    let all = things.iter().enumerate().filter_map(on);
+    all.min_by(|a, b| a.1.px.total_cmp(&b.1.px))
+}
+
 /// Where the mouse's ray meets the ball around `at`, on its near side or its
 /// far one; where it is the nearest to the ball when it passes it by.
 fn on_ball(proj: &Proj, mouse: Pos2, at: Vec3, far: f32, front: bool) -> Vec3 {
@@ -874,7 +971,10 @@ pub struct Hold {
     /// Where it is, which a dot does not change: the way the dot goes is
     /// from there.
     frame: Option<Mat34>,
+    /// What the file had.
     was: Thing,
+    /// What the drag goes from: that, or with the point it put in.
+    from: Thing,
     now: Thing,
     dot: Dot,
     grab: Grab,
@@ -887,19 +987,16 @@ pub struct Hold {
 }
 
 impl Hold {
-    /// Take the dot `u` of `thing` with the button that went down at `mouse`.
+    /// Take the dot `dot` of `thing`, which is at `at`, with the button that
+    /// went down at `mouse`.
     fn begin(
         proj: &Proj,
         input: &ViewInput,
         thing: &Thing,
-        u: &Under,
+        (dot, at): (Dot, Vec3),
         mouse: Pos2,
     ) -> Option<Hold> {
-        if !u.goes {
-            return None;
-        }
         let path = input.selected.unwrap_or_default();
-        let (dot, at) = (u.dot, u.at);
         let grab = match &thing.kind {
             Kind::Sun { about, .. } => Grab::Ball {
                 shift: proj.project(at)? - mouse,
@@ -921,6 +1018,7 @@ impl Hold {
             name: input.scene.get(path).map(|e| e.name.clone()),
             frame: ops::world_matrix(input.scene, path),
             was: thing.clone(),
+            from: thing.clone(),
             now: thing.clone(),
             dot,
             grab,
@@ -951,7 +1049,7 @@ impl Hold {
             (_, Some(at)) => Some(at),
             // (Back where it began: the file's bits.)
             _ if mouse == self.start => {
-                self.now = self.was.clone();
+                self.now = self.from.clone();
                 return;
             }
             (Grab::Point(p), None) => p.to(proj, mouse),
@@ -986,7 +1084,7 @@ impl Hold {
         } else {
             held.snap
         };
-        self.now = self.was.dragged(self.dot, to, &snap, held.both);
+        self.now = self.from.dragged(self.dot, to, &snap, held.both);
     }
 
     fn edit(&self) -> Edit {
@@ -1009,6 +1107,14 @@ pub struct Mouse {
     /// A drag begins in this frame.
     pub starts: bool,
     pub down: bool,
+    /// The button went up where it went down.
+    pub clicked: bool,
+    /// On a path's line it puts in a point (Shift), on a point a click takes
+    /// it out (Ctrl).
+    pub adds: bool,
+    pub removes: bool,
+    /// Delete went down.
+    pub delete: bool,
 }
 
 /// What the tool shows this frame.
@@ -1018,9 +1124,21 @@ pub struct Shown {
     /// The dot that a press takes, or the one held.
     hot: Option<(usize, Dot)>,
     on: bool,
+    /// The point that a press puts in: of which path, which of its points
+    /// and where.
+    new: Option<(usize, Dot, Vec3)>,
+    /// A click takes the hot one out.
+    goes: bool,
+    /// Delete took a point out.
+    deleted: bool,
 }
 
 impl Shown {
+    /// Was Delete for a point, and not for the entity?
+    pub fn deleted(&self) -> bool {
+        self.deleted
+    }
+
     /// Is the mouse on a dot, one that goes nowhere too?
     pub fn on(&self) -> bool {
         self.on
@@ -1029,7 +1147,8 @@ impl Shown {
 
 impl Tools {
     /// One frame of the Shape tool: the dots there are, and what a drag on
-    /// one changes. `about` is what the view looks at.
+    /// one changes, or a point put in or taken out. `about` is what the view
+    /// looks at.
     pub fn shape(
         &mut self,
         proj: &Proj,
@@ -1059,6 +1178,7 @@ impl Tools {
         if again.is_some() {
             self.hold = None;
         }
+        let mut done = None;
         if self.hold.is_none()
             && let Some(at) = again.or(mouse.press).or(mouse.over)
         {
@@ -1069,14 +1189,32 @@ impl Tools {
                 shown.hot = Some((u.thing, u.dot));
                 if again.is_some() || (mouse.starts && mouse.press.is_some()) {
                     let thing = &shown.things[u.thing];
-                    self.hold = Hold::begin(proj, input, thing, &u, at);
+                    self.hold = Hold::begin(proj, input, thing, (u.dot, u.at), at);
                     if let Some(h) = &mut self.hold {
                         h.unsaid = u.shared && !said(at);
                     }
                 }
+            } else if !shown.on
+                && mouse.adds
+                && let Some((i, on)) = line_under(&shown.things, proj, at)
+                && let Some((with, dot)) = shown.things[i].with(&on, &held.snap)
+                && let Some((_, new)) = with.dots().into_iter().find(|d| d.0 == dot)
+            {
+                shown.on = true;
+                if mouse.starts && mouse.press.is_some() {
+                    let hold = Hold::begin(proj, input, &with, (dot, new), at);
+                    self.hold = hold.map(|h| Hold {
+                        was: shown.things[i].clone(),
+                        ..h
+                    });
+                } else if mouse.clicked {
+                    done = Some((i, with));
+                } else {
+                    shown.new = Some((i, dot, new));
+                }
             }
         }
-        let edit = match mouse.at {
+        let mut edit = match mouse.at {
             Some(at) => self.held_dot(proj, input, at, held),
             None => None,
         };
@@ -1087,6 +1225,23 @@ impl Tools {
                 shown.hot = Some((i, h.dot));
                 shown.on = true;
             }
+        }
+        if let Some((i, dot @ Dot::At(_))) = shown.hot {
+            shown.goes = mouse.removes && self.hold.is_none();
+            if mouse.delete || (shown.goes && mouse.clicked) {
+                // (One held is let go: its drag and this are one edit.)
+                self.end_dot();
+                done = shown.things[i].without(dot).map(|t| (i, t));
+                (shown.hot, shown.deleted) = (None, mouse.delete);
+            }
+        }
+        if let Some((i, now)) = done {
+            edit = Some(Edit {
+                path: input.selected.unwrap_or_default().to_vec(),
+                place: now.place,
+                value: now.value(Dot::At(0)),
+            });
+            shown.things[i] = now;
         }
         if !mouse.down {
             self.end_dot();
@@ -1108,7 +1263,8 @@ impl Tools {
             hold, shapes, work, ..
         } = self;
         let h = hold.as_mut().filter(|h| !h.unsaid)?;
-        let lands = matches!(h.dot, Dot::Of(_) | Dot::Reach(_)) && mouse != h.start;
+        let lands = matches!(h.dot, Dot::Of(_) | Dot::At(_) | Dot::Reach(_));
+        let lands = lands && mouse != h.start;
         let land = if lands && (held.vertex || held.surface) {
             let project = input.project;
             let targets = h.targets.get_or_insert_with(|| {
@@ -1162,10 +1318,23 @@ impl Tools {
             let hot = shown.hot.filter(|(j, _)| *j == i).map(|(_, d)| d);
             t.draw(painter, proj, hot);
         }
-        let (Some(h), Some(m)) = (&self.hold, mouse) else {
-            return;
-        };
-        label(painter, m + Vec2::new(14.0, 10.0), h.now.text(h.dot));
+        let Some(m) = mouse else { return };
+        let say = |text: String| label(painter, m + Vec2::new(14.0, 10.0), text);
+        // What a click does here, while the key for it is held.
+        if let Some((i, dot, at)) = shown.new {
+            let t = &shown.things[i];
+            handle::draw_dot(painter, proj, at, t.color());
+            say(format!("Add {}", t.point(dot)));
+        }
+        if let Some((i, dot)) = shown.hot.filter(|_| shown.goes) {
+            let t = &shown.things[i];
+            for (_, at) in t.dots().into_iter().filter(|d| d.0 == dot) {
+                handle::draw_dot(painter, proj, at, c::ERROR);
+            }
+            say(format!("Delete {}", t.point(dot)));
+        }
+        let Some(h) = &self.hold else { return };
+        say(h.now.text(h.dot));
         if let Some(at) = h.mark {
             targets::mark(painter, proj, at, None);
         }

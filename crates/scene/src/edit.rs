@@ -51,8 +51,8 @@ struct Beside {
     /// It has a part with the name of the parts' root, or would, unpacked:
     /// it might be taken for the open one.
     alike: bool,
-    /// It is one that has, and the open one's name too.
-    twin: Option<Entity>,
+    /// It, when it is one that has.
+    plain: Option<Entity>,
 }
 
 impl Library {
@@ -174,7 +174,7 @@ impl Library {
             Beside {
                 name: e.name.clone(),
                 alike: has || prefab.is_some_and(|p| p.root.name == tree.name),
-                twin: (has && e.name == entity.name).then(|| e.clone()),
+                plain: has.then(|| e.clone()),
             }
         });
         let beside = others.collect();
@@ -386,29 +386,26 @@ impl Opened {
             *was.entry(&e.name).or_default() += 1;
         }
         let was = |name: &str| was.get(name).copied().unwrap_or(0);
+        let plain = || self.beside.iter().filter_map(|b| b.plain.as_ref());
+        // Is one beside it, whatever its name, more like the open one than it?
+        let rival = |e: &Entity| {
+            let known = || plain().any(|p| p == e);
+            self.has_the_parts(e) && self.has_its_own(e) && !known()
+        };
         let mut sure = true;
         let is_it = match (entity.name == self.closed.name, has_part(entity, root)) {
             (true, true) => {
                 // The ones like it that are not there, or not as they were.
-                let twins = self.beside.iter().filter_map(|b| b.twin.as_ref());
-                let gone: Vec<_> = twins
+                let gone: Vec<_> = plain()
+                    .filter(|twin| twin.name == entity.name)
                     .filter(|twin| {
                         let at = others.iter().position(|e| e == twin);
                         at.map(|at| others.swap_remove(at)).is_none()
                     })
                     .collect();
                 sure = gone.is_empty();
-                let untouched = || {
-                    let mut opened = self.closed.clone();
-                    opened.prefab = None;
-                    opened.children.push(self.tree.clone());
-                    opened == *entity
-                };
-                // (Another beside it, whatever its name, may be more like it.)
-                let mut others = others.iter();
-                (!gone.contains(&entity) || untouched())
-                    && (self.has_its_own(entity)
-                        || !others.any(|e| self.has_the_parts(e) && self.has_its_own(e)))
+                (!gone.contains(&entity) || self.unpacked() == *entity)
+                    && (self.has_its_own(entity) || !others.iter().any(|e| rival(e)))
                     // (Of one that went elsewhere with its parent, that is another's.)
                     && (name == self.name || !self.is_at_home(scene))
             }
@@ -418,10 +415,13 @@ impl Opened {
                 let mut like = self.beside.iter().filter(|b| b.alike);
                 // (With something else of its own, it may be one made since.)
                 sure = self.has_its_own(entity);
-                let new = |e: &Entity| now(&e.name) > was(&e.name);
-                let mut others = others.iter();
-                self.has_the_parts(entity)
-                    && (sure || !others.any(|e| new(e) && self.has_the_parts(e)))
+                let new = |e: &Entity| now(&e.name) > was(&e.name) && self.has_the_parts(e);
+                // One that was beside it, called something else.
+                let other = |e: &Entity| same_but_name(e, entity) && !others.contains(&e);
+                let is_other = plain().any(other) && !same_but_name(&self.unpacked(), entity);
+                !is_other
+                    && self.has_the_parts(entity)
+                    && (sure || !others.iter().any(|e| new(e) || rival(e)))
                     && now(&self.closed.name) <= was(&self.closed.name)
                     && now(&entity.name) >= was(&entity.name)
                     && like.all(|b| now(&b.name) >= was(&b.name))
@@ -444,6 +444,14 @@ impl Opened {
         } else {
             Err(gone())
         }
+    }
+
+    /// The entity as it was once opened.
+    fn unpacked(&self) -> Entity {
+        let mut opened = self.closed.clone();
+        opened.prefab = None;
+        opened.children.push(self.tree.clone());
+        opened
     }
 
     /// Has `entity` the children that were the instance's own, or, when there

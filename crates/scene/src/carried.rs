@@ -197,7 +197,10 @@ pub fn carried_problems(e: &crate::Entity, name: &str) -> Vec<String> {
     all.map(|p| format!("{name}: {p}")).collect()
 }
 
-/// Does the entity, or one under it, carry an effect or a camera?
+/// Does the entity, or one under it or that its instance adds, carry an effect
+/// or a camera?
 pub(crate) fn uses(e: &crate::Entity) -> bool {
-    e.particles.is_some() || e.camera.is_some() || e.children.iter().any(uses)
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    let mut added = overrides.flat_map(|o| &o.added);
+    e.particles.is_some() || e.camera.is_some() || added.any(uses) || e.children.iter().any(uses)
 }

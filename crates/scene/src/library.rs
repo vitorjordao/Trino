@@ -2,7 +2,7 @@
 //! by logical path. The editor keeps one `Library` and reloads entries when
 //! their files change; tools and tests load one with [`Library::load`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::prefab::{Prefab, PrefabInstance, apply_overrides};
@@ -18,10 +18,26 @@ pub const PREFAB_EXT: &str = ".prefab.ron";
 /// [`Library::load`] leaves it empty.
 pub type ModelBounds = ([f32; 3], [f32; 3]);
 
+/// What is known of a prefab that is another one plus overrides (issue #334),
+/// besides its tree.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PrefabVariant {
+    /// It has no tree, and why: its base is missing, or comes from it.
+    pub broken: Option<String>,
+    /// What it changes that is not in its base (any more).
+    pub problems: Vec<String>,
+    /// The same of its base's props: an error for what writes a scene out.
+    pub props: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Library {
     pub materials: BTreeMap<String, MaterialDef>,
+    /// Change them with [`Library::insert_prefab`]: a variant's tree is worked
+    /// out from its base's.
     pub prefabs: BTreeMap<String, Prefab>,
+    /// The prefabs that are variants ([`Library::derive_variants`]).
+    pub variants: BTreeMap<String, PrefabVariant>,
     /// `models/<name>` -> local AABB (see [`ModelBounds`]).
     pub model_bounds: BTreeMap<String, ModelBounds>,
     /// `models/<name>` -> how many submeshes it has (TMDL `SUBM`, issue
@@ -116,6 +132,7 @@ impl Library {
                 Err(e) => lib.errors.push(e),
             }
         }
+        lib.derive_variants();
         lib
     }
 
@@ -155,14 +172,16 @@ impl Library {
         };
         if !file.exists() {
             self.materials.remove(&logical);
-            self.prefabs.remove(&logical);
+            if self.prefabs.remove(&logical).is_some() {
+                self.derive_from(&logical);
+            }
             return Ok(Some(logical));
         }
         if logical.starts_with("materials/") {
             self.materials
                 .insert(logical.clone(), MaterialDef::load(file)?);
         } else {
-            self.prefabs.insert(logical.clone(), Prefab::load(file)?);
+            self.insert_prefab(logical.clone(), Prefab::load(file)?);
         }
         Ok(Some(logical))
     }
@@ -174,60 +193,84 @@ impl Library {
             .prefabs
             .get(&instance.path)
             .ok_or_else(|| format!("unknown prefab `{}`", instance.path))?;
+        if let Some(why) = self.broken(&instance.path) {
+            return Err(format!("prefab `{}`: {why}", instance.path));
+        }
         let mut root = prefab.root.clone();
         let stale = apply_overrides(&mut root, &instance.overrides);
         Ok((root, stale))
+    }
+
+    /// What is wrong with what an instance changes, besides stale targets,
+    /// and with the variants its prefab comes from: what any tool says, and
+    /// what stops one that writes the scene out.
+    pub(crate) fn instance_problems(&self, inst: &PrefabInstance) -> (Vec<String>, Vec<String>) {
+        let (mut said, mut props) = (Vec::new(), Vec::new());
+        if let Some(prefab) = self.prefabs.get(&inst.path) {
+            for o in &inst.overrides {
+                props.extend(o.props_problems(&prefab.root));
+                said.extend(o.part_problems(&prefab.root));
+            }
+        }
+        (said, props)
+    }
+
+    /// The prefab `logical` and, when it is a variant, the ones it comes from,
+    /// one after the other. (The bases of a broken one may go round.)
+    fn lineage<'a>(&'a self, logical: &'a str) -> impl Iterator<Item = (&'a str, &'a Prefab)> {
+        let named = |name: &'a str| Some((name, self.prefabs.get(name)?));
+        std::iter::successors(named(logical), move |(name, prefab)| {
+            let base = prefab.base.as_ref().filter(|_| self.broken(name).is_none());
+            named(&base?.path)
+        })
+    }
+
+    /// The same of the variant `logical` and of the ones it comes from.
+    pub(crate) fn variant_problems(&self, logical: &str) -> (Vec<String>, Vec<String>) {
+        let (mut said, mut props) = (Vec::new(), Vec::new());
+        for (name, _) in self.lineage(logical) {
+            let Some(v) = self.variants.get(name) else {
+                continue;
+            };
+            let named = |p: &String| of_prefab(name, p);
+            said.extend(v.problems.iter().map(named));
+            props.extend(v.props.iter().map(named));
+        }
+        (said, props)
+    }
+
+    /// [`Prefab::absolute_refs`] of the prefab `logical` and of the ones it
+    /// comes from, each with the prefab whose file says it.
+    pub(crate) fn absolute_refs(&self, logical: &str) -> Vec<String> {
+        let all = self.lineage(logical);
+        all.flat_map(|(name, p)| {
+            let refs = p.absolute_refs().into_iter();
+            refs.map(move |r| of_prefab(name, &r))
+        })
+        .collect()
+    }
+
+    /// Everything that [`crate::resolve`] and [`crate::authored`] say of a
+    /// variant wherever there is an instance of it: what is wrong in its own
+    /// file, for a tool that reads that file too.
+    pub fn said_of_variants(&self) -> BTreeSet<String> {
+        let all = self.variants.iter();
+        all.flat_map(|(name, v)| {
+            let both = v.problems.iter().chain(&v.props);
+            both.map(move |p| of_prefab(name, p))
+        })
+        .collect()
     }
 
     /// "Make instance real": replace the prefab link on the entity at
     /// `path` with a copy of the prefab tree (as children, keeping the
     /// entity's own transform and existing children).
     pub fn unpack(&self, scene: &mut Scene, path: &[usize]) -> Result<(), String> {
-        let entity = scene.get_mut(path).ok_or("no entity at that path")?;
-        let instance = entity
-            .prefab
-            .take()
-            .ok_or("entity is not a prefab instance")?;
-        let (root, _) = match self.expand(&instance) {
-            Ok(r) => r,
-            Err(e) => {
-                entity.prefab = Some(instance);
-                return Err(e);
-            }
-        };
-        entity.children.insert(0, root);
-        Ok(())
-    }
-
-    /// Push the per-instance overrides of the instance at `path` into its
-    /// prefab (Unity's *Apply overrides*): the prefab changes for every
-    /// instance, this instance's overrides are cleared. Returns the prefab's
-    /// logical path and new content for the caller to save. Stale overrides
-    /// (targets renamed away, blocks of props a part does not have any more)
-    /// are dropped and reported in the error-free path as part of the
-    /// returned list.
-    pub fn apply_overrides_to_prefab(
-        &mut self,
-        scene: &mut Scene,
-        path: &[usize],
-    ) -> Result<(String, Prefab, Vec<String>), String> {
-        let entity = scene.get_mut(path).ok_or("no entity at that path")?;
-        let instance = entity
-            .prefab
-            .as_mut()
-            .ok_or("entity is not a prefab instance")?;
-        if instance.overrides.is_empty() {
-            return Err("this instance has no overrides to apply".into());
+        let opened = self.open_instance(scene, path)?;
+        if let Some(entity) = scene.get_mut(path) {
+            entity.children[..=opened.at].rotate_right(1); // The parts first.
         }
-        let prefab = self
-            .prefabs
-            .get_mut(&instance.path)
-            .ok_or_else(|| format!("unknown prefab `{}`", instance.path))?;
-        let mut stale = apply_overrides(&mut prefab.root, &instance.overrides);
-        let blocks = instance.overrides.iter();
-        stale.extend(blocks.flat_map(|o| o.stale_blocks(&prefab.root)));
-        instance.overrides.clear();
-        Ok((instance.path.clone(), prefab.clone(), stale))
+        Ok(())
     }
 
     /// Turn the entity at `path` into a new prefab `logical` (returned, for
@@ -250,9 +293,13 @@ impl Library {
         instance.transform = transform;
         instance.prefab = Some(PrefabInstance::new(logical));
         *entity = instance;
-        self.prefabs.insert(logical.to_string(), prefab.clone());
+        self.insert_prefab(logical, prefab.clone());
         Ok(prefab)
     }
+}
+
+fn of_prefab(name: &str, problem: &str) -> String {
+    format!("prefab `{name}`: {problem}")
 }
 
 /// Drop `.` components (Path comparisons treat a leading `./` as real).
@@ -321,15 +368,18 @@ mod tests {
         });
         inst.prefab = Some(pi);
         scene.entities.push(inst);
-        let (logical, prefab, stale) = lib.apply_overrides_to_prefab(&mut scene, &[0]).unwrap();
-        assert_eq!(logical, "prefabs/tree");
-        assert_eq!(stale, vec!["gone".to_string()]);
-        let leaves = &prefab.root.children[0].children[0];
+        let given = lib.apply_overrides_to_prefab(&mut scene, &[0]).unwrap();
+        assert_eq!(given.prefab, "prefabs/tree");
+        assert_eq!(given.stale, vec!["gone".to_string()]);
+        let leaves = &given.content.root.children[0].children[0];
         assert_eq!(
             leaves.model.as_ref().unwrap().tint,
             Some([10, 200, 10, 255])
         );
-        assert_eq!(lib.prefabs["prefabs/tree"], prefab, "library updated");
+        assert_eq!(
+            lib.prefabs["prefabs/tree"], given.content,
+            "library updated"
+        );
         assert!(
             scene.entities[0]
                 .prefab

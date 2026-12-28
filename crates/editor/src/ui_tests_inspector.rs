@@ -185,6 +185,168 @@ fn a_prefab_document_has_no_environment_cards() {
     leave_temp_project(&repo);
 }
 
+/// A variant's file is what it changes: until the editor can open one it is
+/// text, and nothing the editor does puts a whole prefab in its place.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_variant_is_not_opened_and_its_file_stays() {
+    use crate::app::Cmd;
+    use crate::doc::DocKind;
+    const RED: &str = "prefabs/red-lamp.prefab.ron";
+    const LAMP: &str = "prefabs/lamp.prefab.ron";
+    const TEXT: &str = "// The red one.\n(\n    version: 14,\n    base: (\n        path: \
+         \"prefabs/lamp\",\n        overrides: [\n            // hidden\n            (target: \
+         \"bulb\", visible: Some(false)),\n        ],\n    ),\n)\n";
+    let size = egui::vec2(1600.0, 1000.0);
+    let made = temp_project_app_with(size, |_, project| {
+        std::fs::write(project.join(RED), TEXT).unwrap();
+    });
+    let Some((mut h, tmp, repo)) = made else {
+        return;
+    };
+    fn run(h: &mut egui_kittest::Harness<crate::app::App>, cmd: Cmd) -> Vec<String> {
+        let from = h.state().log.entries.len();
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(4);
+        let said = h.state().log.entries.iter().skip(from);
+        said.map(|l| l.text.clone()).collect()
+    }
+    let refused = |said: &[String]| {
+        let it = |l: &String| l.contains("is a variant of `prefabs/lamp`") && l.contains("as text");
+        assert!(said.iter().any(it), "{said:?}");
+    };
+    let read = |file: &str| std::fs::read_to_string(file).unwrap();
+    // From the scene, and from another prefab, which stays open.
+    refused(&run(&mut h, Cmd::EditPrefab("prefabs/red-lamp".into())));
+    assert!(!h.state().doc.is_prefab());
+    run(&mut h, Cmd::EditPrefab("prefabs/tree".into()));
+    refused(&run(&mut h, Cmd::EditPrefab("prefabs/red-lamp".into())));
+    assert_eq!(h.state().doc.title(), "prefabs/tree");
+    run(&mut h, Cmd::ExitPrefab);
+    // Its edits kept by an older editor, as the file and as a whole prefab.
+    let whole = read(LAMP);
+    for text in [TEXT, &whole] {
+        h.state_mut().left = vec![crate::autosave::Left {
+            path: RED.into(),
+            prefab: Some("prefabs/red-lamp".into()),
+            text: text.into(),
+            at: 0,
+            moved_on: false,
+            session: tmp.path().join("session"),
+        }];
+        h.run_steps(4);
+        let from = h.state().log.entries.len();
+        click(&mut h, "Recover");
+        h.run_steps(4);
+        let said = h.state().log.entries.iter().skip(from);
+        let said: Vec<_> = said.map(|l| l.text.clone()).collect();
+        refused(&said);
+        assert!(!h.state().doc.is_prefab());
+    }
+    assert_eq!(read(RED), TEXT);
+
+    // One that becomes a variant while it is open: what the editor shows is
+    // not what the file is, and it is not written.
+    run(&mut h, Cmd::EditPrefab("prefabs/lamp".into()));
+    let variant = TEXT.replace("prefabs/lamp", "prefabs/tree");
+    std::fs::write(LAMP, &variant).unwrap();
+    let is_variant = |s: &[String]| {
+        s.iter()
+            .any(|l| l.contains("is a variant of `prefabs/tree`"))
+    };
+    assert!(is_variant(&run(&mut h, Cmd::Revert)));
+    h.state_mut().doc.scene.entities[0].visible = false;
+    h.run_steps(4);
+    for cmd in [Cmd::ExitPrefab, Cmd::Save, Cmd::Revert] {
+        let said = run(&mut h, cmd);
+        assert!(is_variant(&said), "{said:?}");
+        assert!(h.state().doc.is_prefab());
+    }
+    let logical = "prefabs/lamp".to_string();
+    assert!(crate::app::parse_doc(&DocKind::Prefab { logical }, &variant).is_err());
+    run(&mut h, Cmd::Undo);
+    run(&mut h, Cmd::ExitPrefab);
+    assert!(!h.state().doc.is_prefab());
+    assert_eq!((read(LAMP), read(RED)), (variant, TEXT.to_string()));
+
+    // The changes of an instance go in a variant's file as its own.
+    std::fs::write(LAMP, &whole).unwrap();
+    h.run_steps(12);
+    let mut lamp = trino_scene::Entity::new("red");
+    let mut instance = trino_scene::PrefabInstance::new("prefabs/red-lamp");
+    instance.overrides.push(trino_scene::Override {
+        target: "post".into(),
+        tint: Some([200, 0, 0, 255]),
+        ..Default::default()
+    });
+    lamp.prefab = Some(instance);
+    let at = h.state().doc.scene.entities.len();
+    h.state_mut().doc.scene.entities.push(lamp);
+    h.run_steps(2);
+    run(&mut h, Cmd::ApplyOverrides(vec![at]));
+    let red = read(RED);
+    let file = trino_scene::Prefab::from_ron(&red).unwrap();
+    assert_eq!(file.base.map(|b| b.overrides.len()), Some(2), "{red}");
+    assert!(red.contains("// hidden") && !red.contains("root:"), "{red}");
+
+    // What has no place in one stays, and what breaks by it is told.
+    let parse = |text: &str| trino_scene::Prefab::from_ron(text).unwrap();
+    let arm = r#"(name: "arm", children: [(name: "blade")])"#;
+    let bell = r#"(name: "bell", props: Some((kind: "k", fields: [
+        (key: "to", value: Entity("./foot"))])))"#;
+    let post = format!(
+        r#"(version: 14, root: (name: "post", children: [{arm}, {arm}, {bell}, (name: "foot")]))"#
+    );
+    let one_arm = r#"(version: 14, base: (path: "prefabs/twins", overrides: [
+        (target: "arm", removed: true)]))"#;
+    let lib = &mut h.state_mut().lib;
+    lib.insert_prefab("prefabs/twins", parse(&post));
+    lib.insert_prefab("prefabs/one-arm", parse(one_arm));
+    let hide = |part: &str| trino_scene::Override {
+        target: part.into(),
+        visible: Some(false),
+        ..Default::default()
+    };
+    let instance = h.state_mut().doc.scene.entities[at].prefab.as_mut();
+    *instance.unwrap() = trino_scene::PrefabInstance {
+        path: "prefabs/one-arm".into(),
+        overrides: vec![hide("arm/blade"), hide("foot")],
+    };
+    let said = run(&mut h, Cmd::ApplyOverrides(vec![at]));
+    for want in [
+        "stays on the instance: `arm/blade` can not be changed in `prefabs/one-arm`",
+        "wrong from now on, by this change: post/bell: props `to` refers to `post/foot`",
+    ] {
+        assert!(said.iter().any(|l| l.starts_with(want)), "{said:?}");
+    }
+    let lamp = h.state_mut().doc.scene.entities[at]
+        .prefab
+        .as_mut()
+        .unwrap();
+    assert_eq!(lamp.overrides, [hide("arm/blade")]);
+    *lamp = trino_scene::PrefabInstance::new("prefabs/red-lamp");
+
+    // And the file is one before the editor knows (its library says a whole
+    // prefab still): it stays, and the instance keeps what it changes.
+    let known = trino_scene::Prefab::from_ron(&whole).unwrap();
+    let app = h.state_mut();
+    app.lib.insert_prefab("prefabs/red-lamp", known.clone());
+    let lamp = app.doc.scene.entities[at].prefab.as_mut().unwrap();
+    lamp.overrides.push(trino_scene::Override {
+        target: "post".into(),
+        tint: Some([0, 200, 0, 255]),
+        ..Default::default()
+    });
+    let instance = lamp.clone();
+    refused(&run(&mut h, Cmd::ApplyOverrides(vec![at])));
+    assert_eq!(read(RED), red);
+    let lamp = &h.state().doc.scene.entities[at];
+    assert_eq!(lamp.prefab.as_ref(), Some(&instance));
+    assert_eq!(h.state().lib.prefabs["prefabs/red-lamp"], known);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// The fog's Start and Full edits keep `near >= 0` and `far > near`
 /// (the engine divides by `far - near`).
 #[test]

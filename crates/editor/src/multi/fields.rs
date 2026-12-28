@@ -19,11 +19,11 @@ use std::mem::discriminant;
 use trino_scene::curve::KeyDef;
 use trino_scene::{
     AnimComponent, AnimGraphComponent, BlockOverride, BlockRef, CameraComponent,
-    CharacterComponent, ColliderComponent, ColliderOverride, CurveProp, GlowComponent, GlowModeDef,
-    LampShadowDef, LightComponent, LightKindDef, LodAt, LodDef, LodPlatforms, ModelComponent,
-    OutlineComponent, Override, ParticlesComponent, PlatformVariants, PrefabInstance, PropField,
-    PropValue, RampDirDef, ShadowCastDef, ShadowComponent, ShapeDef, SlotColorDef, SoundComponent,
-    SpriteComponent, Target, Transform, TransformOverride, Variant, VisComponent,
+    CharacterComponent, ColliderComponent, CurveProp, GlowComponent, GlowModeDef, LampShadowDef,
+    LightComponent, LightKindDef, LodAt, LodDef, LodPlatforms, ModelComponent, OutlineComponent,
+    Override, ParticlesComponent, PlatformVariants, PrefabInstance, PropField, PropValue,
+    RampDirDef, ShadowCastDef, ShadowComponent, ShapeDef, SlotColorDef, SoundComponent,
+    SpriteComponent, Swap, Target, Transform, TransformOverride, Variant, VisComponent,
 };
 
 /// Where a field is: its path (`light.radius`, `transform.pos.0`) as a
@@ -1085,6 +1085,10 @@ impl Fields for Override {
             transform,
             shadow,
             collider,
+            model,
+            light,
+            removed,
+            added,
         } = now;
         Fields::write(
             &was.material,
@@ -1130,6 +1134,14 @@ impl Fields for Override {
             at.field("collider"),
             said,
         );
+        Fields::write(&was.model, model, &mut to.model, at.field("model"), said);
+        Fields::write(&was.light, light, &mut to.light, at.field("light"), said);
+        let gone = at.field("removed");
+        Fields::write(&was.removed, removed, &mut to.removed, gone, said);
+        // (Entities, and not values: they are given whole.)
+        if was.added != *added || said.contains(&at.field("added")) {
+            to.added.clone_from(added);
+        }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let Override {
@@ -1142,6 +1154,10 @@ impl Fields for Override {
             transform,
             shadow,
             collider,
+            model,
+            light,
+            removed,
+            added,
         } = a;
         let any = Fields::differ(material, &b.material, at.field("material"), out)
             | Fields::differ(tint, &b.tint, at.field("tint"), out)
@@ -1150,7 +1166,15 @@ impl Fields for Override {
             | Fields::differ(blocks, &b.blocks, at.field("blocks"), out)
             | Fields::differ(transform, &b.transform, at.field("transform"), out)
             | Fields::differ(shadow, &b.shadow, at.field("shadow"), out)
-            | Fields::differ(collider, &b.collider, at.field("collider"), out);
+            | Fields::differ(collider, &b.collider, at.field("collider"), out)
+            | Fields::differ(model, &b.model, at.field("model"), out)
+            | Fields::differ(light, &b.light, at.field("light"), out)
+            | Fields::differ(removed, &b.removed, at.field("removed"), out);
+        let more = *added != b.added;
+        if more {
+            out(at.field("added"));
+        }
+        let any = any || more;
         if any {
             out(at);
         }
@@ -1262,9 +1286,9 @@ impl Fields for Vec<BlockOverride> {
     }
 }
 
-impl Fields for Option<ColliderOverride> {
+impl<T: Fields + Clone> Fields for Option<Swap<T>> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
-        use ColliderOverride::Replace;
+        use Swap::Replace;
         let which = |c: &Self| c.as_ref().map(discriminant);
         let chosen = which(was) != which(now) || said.contains(&at.kind());
         if said.contains(&at) || chosen && which(to) != which(now) {
@@ -1275,7 +1299,7 @@ impl Fields for Option<ColliderOverride> {
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
-        use ColliderOverride::{Remove, Replace};
+        use Swap::{Remove, Replace};
         match (a, b) {
             (None, None) | (Some(Remove), Some(Remove)) => false,
             (Some(Replace(a)), Some(Replace(b))) => Fields::differ(a, b, at, out),

@@ -57,6 +57,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`PropValue`, `PropKind` and `trino_scene::PropValue` have more variants, and `FieldSchema` three more
   fields** (ADR 0098). Only code that matches on every type of props, or builds a schema in Rust, sees it.
+- **`trino_scene::Override` has four more fields, `Prefab` one, `base`, and `ColliderOverride` is an alias of
+  `Swap<ColliderComponent>`** (ADR 0103). Only a tool of the project that builds scenes in Rust sees it: build
+  a prefab with `Prefab::new`, and put it in a library with `Library::insert_prefab`, which works out its
+  variants. `Library::apply_overrides_to_prefab` returns a `Given`, whose `unfit` and `stale` name what is in no
+  file, `kept` what stays on the instance and `breaks` what leads nowhere from now on, and refuses a change that
+  names something outside the instance.
 - **`trino_scene::Entity` and `DrawItem` have two more fields, `particles` and `camera`** (ADR 0107). Only
   a tool that names every field of one of them has to change: end the literal in `..`.
 - **`SceneError` has one more variant, `BadTables`** (ADR 0107): what `BakedScene::validate_tables` says of a
@@ -353,6 +359,20 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   default, byte for byte. The editor's views draw it too.
 - **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
   decals still take three a triangle.
+- **More that a prefab instance can change, and prefab variants** (GitHub #334,
+  [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
+  removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own
+  changes, and follows it. For tools, `trino_scene` lists an instance's changes one at a time, gives one to
+  the prefab and leaves the others, and puts instances in the place of entities, saying what is different.
+  Unpacking an instance keeps the references between its parts: they led nowhere. The editor does not open
+  a variant yet: its file is edited as text.
+  Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone. It
+  also says what it breaks elsewhere: another part that names one hidden or taken out.
+  Baked scenes are what they were, and what baked still bakes. `scene check` finds more: it warns of a material
+  or a tint given to a part without a model, and refuses what a hidden instance removes that is not there.
+  For code that uses `trino_scene`: prefabs go in a `Library` with `insert_prefab`; `Library::variants` says
+  which are variants and what is wrong with them; `Override::stale_blocks` and `Override::collider_problem`
+  are gone, `Override::problems` and `part_problems` say what they did.
 - **Particle effects and cameras in scenes** (GitHub #339,
   [ADR 0107](docs/adr/0107-effects-and-cameras-on-entities.md)): `particles: Some((effect:
   "particles/embers"))` and `camera: Some((fov: 45.0, far: Some(20.0)))` on an entity or a prefab's part.

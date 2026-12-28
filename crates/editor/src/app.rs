@@ -489,11 +489,13 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
-        DocKind::Prefab { logical } => Prefab::from_ron(text).map(|p| {
+        DocKind::Prefab { logical } => {
+            let prefab = Prefab::from_ron(text)?;
+            crate::doc::not_a_variant(logical, &prefab)?;
             let mut s = Scene::new(logical.clone());
-            s.entities.push(p.root);
-            s
-        }),
+            s.entities.push(prefab.root);
+            Ok(s)
+        }
     }
 }
 
@@ -1825,6 +1827,11 @@ impl App {
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
         let disk = std::fs::read_to_string(&file).unwrap_or_default();
+        if prefab.base.is_none()
+            && let Ok(there) = Prefab::from_ron(&disk)
+        {
+            crate::doc::not_a_variant(&file.display().to_string(), &there)?;
+        }
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
         self.after_save.saved(&file);
@@ -2335,13 +2342,37 @@ impl App {
                 }
             }
             Cmd::ApplyOverrides(path) => {
-                let (logical, prefab, stale) = self
+                let entity = self.doc.scene.get(&path).cloned();
+                let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
+                let known = instance.and_then(|i| self.lib.prefabs.get(&i.path));
+                let known = known.cloned();
+                let given = self
                     .lib
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
+                let logical = given.prefab;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.save_prefab_file(file, &prefab)?;
-                for s in stale {
+                if let Err(e) = self.save_prefab_file(file, &given.content) {
+                    // The file does not have them: the instance does, still.
+                    if let (Some(was), Some(e)) = (entity, self.doc.scene.get_mut(&path)) {
+                        *e = was;
+                    }
+                    if let Some(known) = known {
+                        self.lib.insert_prefab(logical, known);
+                    }
+                    return Err(e);
+                }
+                for s in given.stale {
                     self.log.warn(format!("dropped stale override `{s}`"));
+                }
+                for s in given.unfit {
+                    self.log.warn(format!("changed nothing in the prefab: {s}"));
+                }
+                for s in given.kept {
+                    self.log.warn(format!("stays on the instance: {s}"));
+                }
+                for s in given.breaks {
+                    self.log
+                        .warn(format!("wrong from now on, by this change: {s}"));
                 }
                 self.log.toast(
                     Level::Ok,
@@ -2482,21 +2513,23 @@ impl App {
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
             Cmd::Unpack(path) => {
-                self.lib.unpack(&mut self.doc.scene, &path)?;
+                let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
+                if self.doc.is_prefab() {
+                    trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?;
+                } else {
+                    unpack(&mut self.doc.scene)?;
+                }
                 self.collapsed.remove(&path);
                 self.log
                     .toast(Level::Ok, "prefab unpacked (instance made real)");
             }
             Cmd::EditPrefab(logical) => {
+                let known = self.lib.prefabs.get(&logical);
+                crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
-                let prefab = self
-                    .lib
-                    .prefabs
-                    .get(&logical)
-                    .ok_or("unknown prefab")?
-                    .clone();
+                let prefab = self.lib.prefabs[&logical].clone();
                 let path = Library::prefab_file(Path::new(""), &logical);
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
@@ -3347,9 +3380,9 @@ impl App {
         if let DocKind::Prefab { logical } = &self.doc.kind
             && let Some(root) = self.doc.scene.entities.first()
         {
+            // (With the variants that come from it.)
             self.lib
-                .prefabs
-                .insert(logical.clone(), Prefab::new(root.clone()));
+                .insert_prefab(logical.clone(), Prefab::new(root.clone()));
         }
         self.log.toast(
             Level::Ok,

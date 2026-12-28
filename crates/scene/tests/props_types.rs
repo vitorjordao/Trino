@@ -7,7 +7,8 @@ use trino_core::{Curve, PropFields};
 use trino_scene::props::{MAX_STRUCT_DEPTH, NodeProps, write_section};
 use trino_scene::schema::{FieldSchema, KindSchema, PropsSchema};
 use trino_scene::{
-    BlockRef, Library, PropField, PropValue, Scene, authored, bake, codegen, resolve,
+    BlockOverride, BlockRef, CurveProp, Entity, Library, Override, Prefab, PrefabInstance,
+    PropField, PropValue, PropsComponent, Scene, authored, bake, codegen, resolve,
 };
 
 const SCHEMA: &str = r#"(
@@ -245,6 +246,120 @@ fn a_comment_never_goes_to_another_structure() {
     assert_eq!(lost, ["// gate", "// well"]);
 }
 
+/// The same for whatever has a place and no name: a curve's keys, the blocks
+/// of a list, points. The only one that changed keeps its comment; two edits
+/// between two saves can be read in two ways, and both comments are said.
+#[test]
+fn a_comment_never_goes_to_another_element() {
+    let key = |time: f32, value: f32| trino_scene::curve::KeyDef {
+        time,
+        value,
+        in_tangent: Default::default(),
+        out: Default::default(),
+    };
+    let curve = |keys| {
+        PropValue::Curve(CurveProp {
+            keys,
+            ..Default::default()
+        })
+    };
+    let door = |entity: &str, nth| BlockRef {
+        entity: entity.into(),
+        nth,
+    };
+    // As the file has it (`at` is one element), what the one between becomes,
+    // and the list without its first, the second changed and one more.
+    let cases = [
+        (
+            "Curve((keys: [",
+            [
+                "(time: 0.0, value: 1.0)",
+                "(time: 1.0, value: 0.5)",
+                "(time: 2.0, value: 0.0)",
+            ],
+            "]))",
+            curve(vec![key(0.0, 1.0), key(1.0, 9.0), key(2.0, 0.0)]),
+            curve(vec![key(1.0, 9.0), key(2.0, 0.0), key(3.0, 4.0)]),
+        ),
+        (
+            "Blocks([",
+            [
+                r#"(entity: "a")"#,
+                r#"(entity: "b")"#,
+                r#"(entity: "c", nth: 1)"#,
+            ],
+            "])",
+            PropValue::Blocks(vec![door("a", 0), door("b", 3), door("c", 1)]),
+            PropValue::Blocks(vec![door("b", 3), door("c", 1), door("d", 0)]),
+        ),
+        (
+            "Vec3s([",
+            ["(0.0, 0.0, 0.0)", "(1.0, 0.0, 0.0)", "(2.0, 0.0, 0.0)"],
+            "])",
+            PropValue::Vec3s(vec![[0.0; 3], [9.0; 3], [2.0, 0.0, 0.0]]),
+            PropValue::Vec3s(vec![[9.0; 3], [2.0, 0.0, 0.0], [3.0; 3]]),
+        ),
+    ];
+    for (open, [a, b, c], close, one, two) in cases {
+        // (A file has the lowest version that holds it.)
+        let version = if open == "Vec3s([" { 11 } else { 14 };
+        let file = format!(
+            "(\n    version: {version},\n    name: \"f\",\n    entities: [\n        \
+             (name: \"a\", props: Some((kind: \"k\", fields: [(key: \"l\", value: {open}\n            \
+             {a}, // start\n            {b}, // mid\n            {c}, // end\n        \
+             {close})]))),\n    ],\n)\n"
+        );
+        let save = |value: PropValue| {
+            let mut s = Scene::from_ron(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            s.entities[0].props.as_mut().unwrap().fields[0].value = value;
+            let saved = s.to_ron_over(&file);
+            assert_eq!(Scene::from_ron(&saved).unwrap(), s, "{saved}");
+            let lost = trino_scene::lost_comments(&file, &saved);
+            (saved, lost)
+        };
+        let (saved, lost) = save(one);
+        assert_eq!(lost, [""; 0], "{saved}");
+        for (line, was) in saved.lines().zip(file.lines()) {
+            assert!(
+                line == was || was.contains("// mid") && line.contains("// mid"),
+                "{saved}"
+            );
+        }
+        let (saved, lost) = save(two);
+        assert_eq!(lost, ["// start", "// mid"], "{saved}");
+        let end = saved.lines().find(|l| l.contains("// end")).unwrap();
+        assert!(end.contains(c), "{saved}");
+    }
+}
+
+/// One that went and another at the end leave the same number of them: the new
+/// one is not the old one.
+#[test]
+fn a_structure_added_at_the_end_is_not_the_one_that_went() {
+    let file = r#"(
+    version: 14,
+    name: "f",
+    entities: [
+        (name: "a", props: Some((kind: "k", fields: [(key: "stops", value: Structs([
+            [(key: "wait", value: I32(1))], // gate
+            [(key: "wait", value: I32(2))], // well
+        ]))]))),
+    ],
+)
+"#;
+    let mut s = Scene::from_ron(file).unwrap();
+    let fields = &mut s.entities[0].props.as_mut().unwrap().fields;
+    let PropValue::Structs(stops) = &mut fields[0].value else {
+        panic!()
+    };
+    stops.remove(0);
+    stops.push(vec![PropField::new("wait", PropValue::I32(3))]);
+    let saved = s.to_ron_over(file);
+    assert_eq!(Scene::from_ron(&saved).unwrap(), s, "{saved}");
+    assert!(saved.contains("I32(2))], // well"), "{saved}");
+    assert_eq!(trino_scene::lost_comments(file, &saved), ["// gate"]);
+}
+
 /// What `scene check` says of the guard with `field` in place of its own.
 fn said(field: &str, lib: &Library) -> Vec<String> {
     let text = format!(
@@ -347,6 +462,59 @@ fn a_schema_that_makes_no_sense_is_refused() {
         panic!()
     };
     assert_eq!(eye.len(), 2);
+    // (And what the structure's own default says is what a new one has.)
+    let own = r#"(version: 1, kinds: [(kind: "k", fields: [
+        (key: "eye", default: Struct([(key: "range", value: F32(2.5))]), fields: [
+            (key: "range", default: F32(4.0)), (key: "sees", default: I32(7))])])])"#;
+    let own = PropsSchema::from_ron(own).unwrap().kinds[0].new_props();
+    let want = vec![
+        PropField::new("range", PropValue::F32(2.5)),
+        PropField::new("sees", PropValue::I32(7)),
+    ];
+    assert_eq!(own.get("eye"), Some(&PropValue::Struct(want)));
+    let long = "k".repeat(300);
+    let long =
+        format!(r#"(key: "a", default: Structs([]), fields: [(key: "{long}", default: I32(1))])"#);
+    let crowd: Vec<String> = (0..257)
+        .map(|i| format!(r#"(key: "f{i}", default: I32(1))"#))
+        .collect();
+    let crowd = format!(
+        r#"(key: "a", default: Structs([]), fields: [{}])"#,
+        crowd.join(", ")
+    );
+    // What a new one of a list would have wrong, however deep: the list's own
+    // default is empty and hides it.
+    for (field, want) in [
+        (
+            r#"(key: "a", default: Structs([]), fields: [(key: "b", default: Curve((keys: [])))])"#,
+            "`a`: props `a.b`: a curve needs at least one key",
+        ),
+        (
+            r#"(key: "a", default: Structs([]), fields: [(key: "b", default: F32(NaN))])"#,
+            "`a`: props `a.b` is not a finite number",
+        ),
+        (
+            r#"(key: "s", default: Struct([]), fields: [(key: "a", default: Structs([]), fields: [
+                (key: "c", default: Struct([]), fields: [(key: "b", default: F32s([1.0, inf]))])])])"#,
+            "`s`: `a`: props `a.c.b` is not a finite number",
+        ),
+        (
+            long.as_str(),
+            "`a`: props key `kkkkkkkkkkkkkkkk...` is over",
+        ),
+        (
+            crowd.as_str(),
+            "`a`: props `a` has 257 fields, more than the 256",
+        ),
+    ] {
+        let text = format!(r#"(version: 1, kinds: [(kind: "k", fields: [{field}])])"#);
+        let e = PropsSchema::from_ron(&text).expect_err(field);
+        assert_eq!(e.matches(want).count(), 1, "{want}:\n{e}");
+    }
+    // An asset with no default is one to pick, there too.
+    let pick = r#"(version: 1, kinds: [(kind: "k", fields: [
+        (key: "a", default: Structs([]), fields: [(key: "b", default: Asset(""))])])])"#;
+    assert!(PropsSchema::from_ron(pick).is_ok());
     for (field, want) in [
         (
             r#"(key: "a", default: Enum("x"))"#,
@@ -450,6 +618,110 @@ fn the_new_version_is_only_for_the_new_types() {
         nth: 0,
     });
     assert!(write_section(&[node(unset)]).is_ok());
+}
+
+/// A type of issue #326 asks for the new version wherever it is written: a
+/// scene's own entity, what an instance changes, a prefab.
+#[test]
+fn a_new_type_in_an_override_or_a_prefab_asks_for_its_version() {
+    let mode = || PropField::new("mode", PropValue::Enum("run".into()));
+    let speed = || PropField::new("speed", PropValue::F32(1.0));
+    let version = |o: Override| {
+        let mut e = Entity::new("post");
+        let mut inst = PrefabInstance::new("prefabs/post");
+        inst.overrides = vec![o];
+        e.prefab = Some(inst);
+        let mut nest = Entity::new("nest");
+        nest.children.push(e.clone());
+        let prefab = Prefab::new(nest);
+        let mut s = Scene::new("s");
+        s.entities.push(e);
+        assert_eq!(Scene::from_ron(&s.to_ron()).unwrap(), s);
+        assert_eq!(Prefab::from_ron(&prefab.to_ron()).unwrap(), prefab);
+        let written = |text: &str| {
+            let line = text
+                .lines()
+                .find_map(|l| l.trim().strip_prefix("version: "));
+            line.unwrap().trim_end_matches(',').parse::<u32>().unwrap()
+        };
+        assert_eq!(written(&s.to_ron()), s.file_version());
+        assert_eq!(written(&prefab.to_ron()), prefab.file_version());
+        [s.file_version(), prefab.file_version()]
+    };
+    let props = |f: PropField| Override {
+        props: vec![f],
+        ..Override::default()
+    };
+    let block = |f: PropField| Override {
+        blocks: vec![BlockOverride {
+            kind: "guard".into(),
+            nth: 1,
+            fields: vec![f],
+            ..BlockOverride::default()
+        }],
+        ..Override::default()
+    };
+    assert_eq!(version(props(speed())), [11, 9]);
+    assert_eq!(version(block(speed())), [13, 11]);
+    assert_eq!(version(props(mode())), [14, 12]);
+    assert_eq!(version(block(mode())), [14, 12]);
+    let own = |f: PropField| {
+        let mut e = Entity::new("a");
+        e.props = Some(PropsComponent::new("guard"));
+        e.props.as_mut().unwrap().fields.push(f);
+        Prefab::new(e).file_version()
+    };
+    assert_eq!((own(speed()), own(mode())), (9, 12));
+}
+
+/// A reference relative to the prefab, in every type that has one, goes to the
+/// part of its own instance; one that cannot be read says the whole key.
+#[test]
+fn a_relative_reference_is_the_instances_own() {
+    let prefab = r#"(version: 12, root: (name: "house", children: [
+        (name: "door", props: Some((kind: "door"))),
+        (name: "bell", props: Some((kind: "guard", fields: [
+            (key: "opens", value: Block((entity: "./door"))),
+            (key: "shuts", value: Blocks([(entity: ""), (entity: "./door")])),
+            (key: "stops", value: Structs([[], [(key: "then", value: Struct([
+                (key: "who", value: Entity("./door")),
+                (key: "opens", value: Block((entity: "./door"))),
+            ]))]])),
+        ]))),
+    ]))"#;
+    let mut lib = library();
+    lib.prefabs
+        .insert("prefabs/house".into(), Prefab::from_ron(prefab).unwrap());
+    let mut s = Scene::new("s");
+    for name in ["left", "right"] {
+        let mut e = Entity::new(name);
+        e.prefab = Some(PrefabInstance::new("prefabs/house"));
+        s.entities.push(e);
+    }
+    let (blob, warnings) = bake::to_tscn(&s, &lib);
+    assert_eq!(warnings, [""; 0]);
+    let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
+    // (An instance, its prefab's root, the door and the bell: four nodes.)
+    for (bell, door) in [(3, 2), (7, 6)] {
+        let p = baked.props(bell).unwrap();
+        assert_eq!(p.get_block("opens").unwrap().node(), door);
+        let shuts = p.get_list("shuts").unwrap();
+        assert!(shuts.block(0).is_none(), "unset stays so");
+        assert_eq!(shuts.block(1).unwrap().node(), door);
+        let stop = p.get_list("stops").unwrap().fields(1).unwrap();
+        let then = stop.get_struct("then").unwrap();
+        assert_eq!(then.get_ref("who"), Some(door));
+        assert_eq!(then.get_block("opens").unwrap().node(), door);
+    }
+    // Out of a prefab.
+    let field = r#"(key: "stops", value: Structs([[], [(key: "then", value: Struct([(key: "who", value: Entity("./x"))]))]]))"#;
+    assert_eq!(
+        said(field, &lib),
+        [
+            "yard/guard: props `stops[1].then.who` refers to `./x` is relative to a prefab, and \
+          this entity is not in one"
+        ]
+    );
 }
 
 /// A project's own bake has everything without `resolve`: the names as they

@@ -297,9 +297,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
     its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
   - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside
     `scenes/`'s first level. Declare the parts, and not the level, to have a console load it in pieces: each is
-    held to the RAM budget, and the level is not.
+    held to the RAM budget, and the level is not. A part left out of the manifest then is held to none, and a
+    note names it.
+  - A scene that cannot be read or baked no longer ends those two commands: it is one of the problems (`errors` in
+    the JSON of `assets report`), and the other scenes are checked. `cargo xtask physics check` prints why a scene
+    does not load; it only failed.
   - For tools: `scene_check::Problem` has two fields more (`levels`, `shared`), and `anim::scene_problems` and
-    `groups::props_asset_problems` give the entity with each message.
+    `groups::props_asset_problems` give the entity with each message. `memory::plan_of_the_rest` is the memory
+    plan without the scenes that do not bake, with why.
 - **More that a prefab instance can change, and prefab variants** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own

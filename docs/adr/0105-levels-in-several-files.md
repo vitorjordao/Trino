@@ -26,8 +26,12 @@ people working on two ends of a level, and about opening one end of it.
   game is a list. The refused one is still a level: every tool that goes through a project's scenes goes
   through it too, by itself, instead of leaving it out because somebody listed it.
 - **A part is a file, not a spelling.** `a/./b`, a path from the root and a link lead to the same file as
-  `a/b`, and wherever two paths are compared the files they lead to are (`level::real_file`): a level cannot
-  list one part twice under two names, and a part reached through a link is still a part.
+  `a/b`. What asks whether two scene files are one compares the files and not the paths (`level::real_file`):
+  the reader of a level, `scene check`, the list of a project's scenes and the manifest's. A level cannot list
+  one part twice under two names, and a part reached through a link is still a part.
+- **A level is its file and its parts'.** The names in the list are looked for in the folder the level was
+  opened from. So a link beside a level is that level, and a link to it in another folder is a level of its own
+  when that folder has other parts: `scene check` goes through those too.
 - The level's file is written v17 only when it lists parts. The parts keep the version they need.
 
 ### 2. Joined in one place, as if they were one file
@@ -60,9 +64,15 @@ part that no level lists is a scene like any other.
   alone.
 - **A part of several levels** is right in one and wrong in another. Its problems name the levels that have
   them (`(in the level scenes/bay.scene.ron)`), in the terminal and in the editor's Problems tab, and one that
-  all of them have is said once. A part of one level says nothing of it.
-- **A part that is not a scene file's text** is a mistake in that file, said there once however many levels
-  list it. A part that is missing, or may not be one, is a mistake in the list.
+  several have is one line that names them all, not a line for each. An entity with the same mistake twice, in
+  two of its materials for example, has two lines, as in a scene in one file, and both name the same levels. A
+  part of one level says nothing of it.
+- **A part that is not a scene file's text** (it does not parse, or is no text at all) is a mistake in that
+  file, said there once however many levels list it. A part that is missing, or may not be one, is a mistake in
+  the list.
+- **A level that does not parse has its parts still.** What it lists is read from its text, as far as that goes
+  (`level::listed_parts`), so the parts are not taken for scenes of their own, with references that lead nowhere.
+  Until the level is mended they are not checked in it, and its error says so.
 
 Two roots with one name in two parts are fine until something refers to them, and then the reference is
 refused, as in one file: a level has a hundred rocks called `rock`.
@@ -81,7 +91,11 @@ a console's RAM by it:
 - A level whose parts are not declared is loaded whole: its file, with the groups of all its parts.
 - **A level with a declared part, and not declared itself, is loaded in pieces.** Its whole is never in RAM, so it
   is held to no budget as one; each declared piece is, wherever its file is. The check of the groups (does
-  something draw what no group loads) still goes through the level whole.
+  something draw what no group loads) still goes through the level whole, and what is wrong in a declared piece
+  is said of the piece.
+- **One declared part is enough for that.** Nothing says when the parts that are not declared are in RAM, so
+  they are held to no budget, and that may be a line forgotten in the manifest: `assets check` names each of them
+  in a note (`no_budget` in its JSON). A note and not an error: a project may load them with code of its own.
 - A level declared beside its pieces is loaded whole somewhere, and is held to the budget too.
 
 ## Not done

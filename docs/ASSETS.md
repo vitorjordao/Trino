@@ -630,7 +630,7 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   `closed` and `smooth` ([ADR 0108](adr/0108-paths.md)), each `true`, `false` or the key of a `Bool` field of
   the kind: the editor draws and measures it with `trino_core::path`, which a game walks it with, and the
   Shape tool also adds a point (Shift + click or drag its line) and deletes one (Ctrl + click, or Delete
-  over it). `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  over it). A point written twice is a corner in a smooth path. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
   another type and a number out of range; the editor has a field and a gizmo for each. The file is
   not baked, and a default is never filled in. **It can be written by a tool** from the project's own code:
   its format is stable (`version` 1 only gains fields that may be left out), and `trino_scene::schema` says

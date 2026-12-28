@@ -27,7 +27,12 @@ Only `+ - * /`, comparisons and the core's `sqrt`: the same bits on every target
   A test holds the curve to going forward there.
 - **Moving a point changes the two segments on each side of it** and nothing else of the path.
 - An open path begins and ends as if it went on straight. A closed one has no seam.
-- Two points on one place are a segment of length zero, not a division by it.
+- **A point written twice is a corner.** The curve comes to it heading straight from the point before and leaves
+  straight for the next one, with a segment of length zero between. It is how one path has a sharp turn among
+  smooth ones, with no field for it, and the test holds it. (It was first written here that the two are one place;
+  they are not.)
+- Points are less than 1e18 m from each other. The square of much more is past what an `f32` holds, and the curve
+  and the lengths are then not numbers; a check on each call would cost every path for one that nobody makes.
 
 ### 3. A distance is measured, not looked up
 
@@ -47,7 +52,8 @@ segment and `t`, or the lengths of the segments.
 - **`true`, `false` or the key of a `Bool` field of the block.** ADR 0102 writes what is the same for every
   entity in the schema and names a field for what differs. Whether a path is closed is either: all of a
   game's rails may be loops, while its patrols are some of each. So these two take both forms.
-- **A block without the field says no**, whatever the schema's default is: the game reads nothing there.
+- **A block without the field says no**, whatever the schema's default is: the game reads nothing there. Of a key
+  written twice the first counts, as for every other key of a block.
 - They are errors on a gizmo that is not a `Path`, and so is a key that is not a `Bool` field of the kind.
 - The schema is not baked. A game reads its own `Bool` and gives it to `Path::new`; a test bakes a scene,
   walks the path as a game does and finds the lines the Scene view draws. (An entity turned by angles alone,
@@ -55,10 +61,14 @@ segment and `t`, or the lengths of the segments.
 
 ### 5. The editor places the points, then samples
 
-The curve through stretched points is not the stretched curve. With `scaled: true` the editor puts the
-points in the world and samples there, so the lines, the lengths and a game that places its points first
-agree. The Inspector shows the length and each segment's under the points, in the world's metres, for a
-part of a prefab instance too.
+The curve through stretched points is not the stretched curve. The editor puts the points in the world and
+samples there, so the lines, the lengths and a game that places its points first agree. The Inspector shows the
+length and each segment's under the points, in the world's metres, for a part of a prefab instance too.
+
+It measures at the entity's place, with `scaled: true` or not. Without it a path keeps its metres along each axis
+of its entity, but the axes of one that is turned under a stretched parent are not square to each other: 3 m and
+4 m at a right angle in the file are 6.28 m across there, and not 5. A hidden entity is not in the view, and its
+place is worked out from its parents.
 
 ### 6. The Shape tool changes its points
 
@@ -70,12 +80,20 @@ offset, and of what an instance's overrides give its parts. Each of these is one
 - **Shift and a press on the line puts a point in**, after the one its segment begins at. A click leaves it
   there; with the button down it goes with the mouse. It begins on the line, whatever the step: a step is how
   far a drag goes. The grid is a place, so with it on the new point is on it at once, in the ways its
-  segment goes, unless that is where one of the segment's ends is.
+  segment goes, unless that is where one of the segment's ends is, give or take a hundredth of a step (an end
+  that was computed is not on the grid to the last digit).
 - **Ctrl + click on a point takes it out**, and so does **Delete** with the mouse on it. A drag with Ctrl is
   still a drag, with the magnet the other way round. While Delete is held its key repeats go to nobody: the
   next one would delete the entity.
+  Pressed again it does nothing either, until the mouse leaves the place (8 pixels, what grabs a dot: a hand on
+  the keyboard moves it a little) or clicks.
 - With Shift or Ctrl held, the view says what a click would do, and shows the new point where it would be.
-  A point under the mouse comes before the line that ends in it.
+  A dot under the mouse comes before the line that goes through it.
+- **A path's point comes before a center at the same place**, the collider's offset or a `Point`. A path mostly
+  begins where its entity is, and so does a collider with no offset. The center has its number in the Inspector, and
+  its dot back once the point is elsewhere. Ctrl + click and Delete go further: they are for the path's point
+  that the mouse is on, also when another dot is some pixels nearer or held, and so never for the entity there.
+  Of two paths' points at one place it is the first block's.
 - What is written is the field's whole list, in the block or the override it was read from.
 
 **Whose keys these are.** Ctrl + click takes a point out in Unity's 2D colliders and in Blender's Curve Pen. To
@@ -87,7 +105,8 @@ A dot in the middle of each segment to drag a new point out of was the alternati
 and it puts the point in the middle, where few are wanted.
 
 The place under the mouse is looked for on the lines the view draws and then on the curve itself, on the
-screen: half way there is not half way in the world. A point put in on a smooth segment is on the curve, which
+screen: half way there is not half way in the world. (`Path::segment` works a cubic out once for all of its
+places.) A point put in on a smooth segment is on the curve, which
 then goes through one point more and changes a little near it.
 
 ## Not done

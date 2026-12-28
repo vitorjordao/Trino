@@ -66,6 +66,7 @@ box select, also where the dot goes nowhere (§3).
   view along an axis two such dots lie over the center or some pixels from it, so a press there takes the
   offset: a dot that can go comes before one that cannot. The center goes over the plane of the screen; in a
   view along an axis of the world that plane is square to the axis, and the number along it keeps its bits.
+- **A path's point comes before a center at its place** (ADR 0108 §6).
 - **Of dots at one place the way the mouse goes says which** (within 2 pixels: a size of zero, a small thing from
   far away): the one that goes that way, within 32 degrees, else the center. Dots of two things at exactly one
   place are not told apart like this when they go the same way: the first has it.

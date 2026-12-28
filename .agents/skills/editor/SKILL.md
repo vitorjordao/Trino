@@ -318,7 +318,8 @@ Keys worth knowing (F1 lists all):
   sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
   on and stays: turn the view. **A path's points** (ADR 0108 §6, `tools/points.rs`): drag one; Shift + click
   or drag the line adds one there; Ctrl + click a point, or Delete with the mouse on it, deletes it. The view says
-  what a click would do while Shift or Ctrl is held. Another number with a dot is a `Kind` (what it is, `dots`,
+  what a click would do while Shift or Ctrl is held. A path's point comes before a center at its place, and
+  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is, `dots`,
   `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
@@ -326,8 +327,10 @@ Keys worth knowing (F1 lists all):
 - **A test drags at least some 10 pixels**: below egui's threshold a press and a move are a click and no
   drag starts. Look at where the points are on the screen before looking for the fault in the tool.
 - **A key the view takes for itself** (Delete over a path's point) comes again while it is held: take its
-  repeats too (`Viewport::deleting`), or `App::shortcuts` gets the next one and deletes the entity. In a test,
-  `Event::Key` pressed twice without a release is such a repeat.
+  repeats and a second tap too (`Viewport::{deleting, deleted_at}`), or `App::shortcuts` gets the next one and
+  deletes the entity. In a test, `Event::Key` pressed twice without a release is such a repeat. Test a new dot on
+  an **ordinary entity** (a collider with no offset, a path from (0, 0, 0)): a fixture that keeps the dots apart
+  does not see which one is taken.
 - **A new handle** uses `tools/handle.rs` (`PointDrag`: a point
   held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what

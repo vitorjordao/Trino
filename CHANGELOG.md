@@ -66,6 +66,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **Play in the editor asks the project's game to open the open scene**
+  ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
+  the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from
+  its own beginning, as before, and the button repeats the last choice in that project.
+- **A running game reloads what the editor has already baked.** Both bake into `target/assets/pc`; the one
+  that came second found nothing to write and did not reload. Two programs that bake into one folder now
+  also take turns, and a baked file is replaced whole.
+- **A program that prints without end no longer fills the editor's memory** (Play, Run in Browser): the
+  Console counts the lines it does not show. Output that is not UTF-8 is read on: it closed the pipe, and
+  the game died of its next line.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -174,6 +184,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   engine from before them refuses one that has them. For tools in Rust: `trino_scene::schema::PropGizmo` was an
   enum of the four shapes and is a struct with the options; the shapes are `GizmoShape`, in its field `shape`
   (`GizmoShape::Box.into()` is a gizmo without options).
+- **A game can be played from the editor on the open scene** ([PLAY_FROM_EDITOR.md](docs/PLAY_FROM_EDITOR.md),
+  [ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). `Platform::play_link` gives it
+  the scene and the point to start at (the scene's own, the Scene view's focus, the selected entity), each
+  file saved while it runs, and a clock for the editor's Pause (F9) and Step (F10). It is plain data, so a
+  game with levels of its own uses it too; `RunConfig::watch` names their folders. The `showcase` template
+  takes part. `None` on the consoles, the Web and in a package.
+- **`[editor] after_save` in `trino.toml`**: a command of the project's that the editor runs after a scene or
+  prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
+  Allow is pressed there. Play waits for it, and does not start when it fails.
+- **Pause and Step in Play here**, with the same keys.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

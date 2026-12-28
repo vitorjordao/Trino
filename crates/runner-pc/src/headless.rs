@@ -380,6 +380,16 @@ impl<G: Game> Headless<G> {
     /// Set the backends up, load the assets and make the game at the
     /// picture's size.
     pub fn new(cfg: HeadlessConfig, make: impl FnOnce(Vec2) -> G) -> Result<Self, HeadlessError> {
+        Self::with_baked(cfg, || (), make)
+    }
+
+    /// [`new`](Self::new) with `baked` run between the bake and the load:
+    /// where a watcher starts, so nothing saved in between is missed.
+    fn with_baked(
+        cfg: HeadlessConfig,
+        baked: impl FnOnce(),
+        make: impl FnOnce(Vec2) -> G,
+    ) -> Result<Self, HeadlessError> {
         if cfg.fps == 0 || cfg.audio_rate == 0 {
             return Err(HeadlessError::Config(format!(
                 "fps {} and audio rate {} must be above 0",
@@ -412,6 +422,7 @@ impl<G: Game> Headless<G> {
             trino_asset_pipeline::bake_for_run(assets, trino_asset_pipeline::Platform::Pc, out)
                 .map_err(|e| HeadlessError::Assets(format!("bake {}: {e}", assets.display())))?;
         }
+        baked();
         let groups = match cfg.assets.baked_dir() {
             Some(dir) => {
                 crate::upload_assets(dir, &mut renderer, &mut audio, &mut platform, None)
@@ -1221,8 +1232,20 @@ pub const DEFAULT_FRAMES: u64 = 60;
 /// ([`Game::closing`]) at the end, except after a replay. Prints the
 /// `TRINO_TEXTURES:`, `TRINO_AUDIO:` and `TRINO_HEADLESS:` lines and
 /// `TRINO_RUN_OK frames=N`; `Err` on a setup error or a replay that
-/// diverged.
+/// diverged. With any of the `TRINO_PLAY_*` variables the game has the
+/// editor's link too ([`crate::play`]), and with `TRINO_PLAY_CONTROL` its
+/// frames last what they would in a window.
 pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Result<(), String> {
+    run_watching(env, &[], make)
+}
+
+/// [`run_from_env`] that also watches the project's folders in `also`
+/// ([`crate::RunConfig::watch`]).
+pub(crate) fn run_watching<G: Game>(
+    env: EnvRun,
+    also: &[PathBuf],
+    make: impl FnOnce(Vec2) -> G,
+) -> Result<(), String> {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let profile = var("TRINO_SIM")
         .and_then(|v| SimProfile::parse(&v))
@@ -1241,7 +1264,18 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
         cfg = cfg.language(l);
     }
     let t0 = Instant::now();
-    let mut h = Headless::new(cfg, make).map_err(|e| e.to_string())?;
+    let mut play = None;
+    let link = match cfg.assets.clone() {
+        AssetSource::Bake { assets, out } if crate::play::asked() => Some((assets, out)),
+        _ => None,
+    };
+    let baked = || {
+        if let Some((assets, out)) = &link {
+            let root = assets.parent().unwrap_or(Path::new(""));
+            play = Some(crate::play::PlayHost::start(root, out, also));
+        }
+    };
+    let mut h = Headless::with_baked(cfg, baked, make).map_err(|e| e.to_string())?;
     if let Some(a) = var("TRINO_ACCESS") {
         let s = trino_core::AccessSettings::parse_text(trino_core::AccessSettings::DEFAULT, &a);
         h.platform.load_access(s);
@@ -1251,6 +1285,9 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
         trino_platform_pc::replay_host::InputSession::from_env(&env.name, (w as u16, h_px as u16))?;
     session.restore(h.game.as_mut());
     session.start(h.game.as_ref());
+    if let Some(p) = &play {
+        p.offer(&mut h.platform);
+    }
     // The recorder: TRINO_CAPTURE (PNGs), TRINO_CAPTURE_VIDEO, _AUDIO.
     let mut rec = Recorder::new();
     let mut recording = false;
@@ -1303,8 +1340,19 @@ pub fn run_from_env<G: Game>(env: EnvRun, make: impl FnOnce(Vec2) -> G) -> Resul
         let Some((players, dt)) = session.input(&live, dt) else {
             break;
         };
+        if let Some(p) = &mut play {
+            p.pace(Duration::from_secs(1) / fps);
+            p.begin_frame(&mut h.renderer, &mut h.audio, &mut h.platform);
+        }
         h.step_with(&players, dt);
-        session.after(h.game.as_ref(), &players, dt);
+        crate::play::after_update(
+            &mut play,
+            &mut h.platform,
+            &mut session,
+            h.game.as_ref(),
+            &players,
+            dt,
+        );
         for s in h.last_audio() {
             rms_acc.0 += (*s as f64) * (*s as f64);
         }

@@ -64,6 +64,7 @@ pub mod path;
 pub mod perf;
 pub mod physics;
 pub mod platform;
+pub mod play_link;
 pub mod players;
 pub mod post;
 pub mod precompile;
@@ -160,6 +161,7 @@ pub use platform::{
     BindDevice, BlobId, DisplayInfo, DisplaySettings, GamepadStatus, InputInfo, Platform,
     SaveError, SaveFault, SaveStatus,
 };
+pub use play_link::{PlayLink, PlayStart, StartPoint};
 pub use players::{
     DeviceId, DeviceKind, HostedPlayers, InputDevice, Join, JoinEvent, MAX_DEVICES, MAX_PLAYERS,
     PlayerSetup, PlayersInput, PlayersRequest, Seats, first_seat,

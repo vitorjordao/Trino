@@ -13,6 +13,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -111,10 +112,16 @@ fn number(text: &str) -> u64 {
     })
 }
 
-/// All of `text` or none of it: a reader never sees half a file.
+/// All of `text` or none of it: a reader never sees half a file, nor the
+/// next start an empty one after a power cut (it is on the disk before it has
+/// its name, and before anything that names it).
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
-    let wrote = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, path));
+    let wrote = File::create(&new).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        f.sync_all()
+    });
+    let wrote = wrote.and_then(|()| std::fs::rename(&new, path));
     if wrote.is_err() {
         // (On a full disk it has the room the user's own save needs.)
         let _ = std::fs::remove_file(&new);
@@ -695,7 +702,8 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
     if app.doc.path != l.path || app.doc.kind != kind {
         match &l.prefab {
             Some(logical) => app.run(Cmd::EditPrefab(logical.clone()), ctx)?,
-            None if app.project.root.join(&l.path).is_file() => {
+            // (Open already: another dead editor left it too.)
+            None if app.scene_is_open(&l.path) || app.project.root.join(&l.path).is_file() => {
                 app.run(Cmd::OpenScene(l.path.clone()), ctx)?;
             }
             // Never saved, or gone: a document whose first save makes it.

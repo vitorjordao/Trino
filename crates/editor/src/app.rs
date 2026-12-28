@@ -2968,7 +2968,7 @@ impl App {
 
     /// Whether `path` is a scene in front, parked under a prefab or in a
     /// tab.
-    fn scene_is_open(&self, path: &Path) -> bool {
+    pub(crate) fn scene_is_open(&self, path: &Path) -> bool {
         (self.doc.path == path && !self.doc.is_prefab())
             || self.parked.as_ref().is_some_and(|d| d.path == path)
             || self.open_docs.iter().any(|d| d.path == path)

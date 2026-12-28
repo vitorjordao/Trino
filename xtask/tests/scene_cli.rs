@@ -104,6 +104,27 @@ fn project(dir: &Path) {
     .unwrap();
 }
 
+/// With no file named the check reads the scenes in subfolders of `scenes/`:
+/// a mistake in one of them fails it.
+#[test]
+fn scene_check_reads_the_subfolders_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path());
+    let p = tmp.path().to_str().unwrap();
+    let deep = tmp.path().join("scenes/world/one");
+    std::fs::create_dir_all(&deep).unwrap();
+    let fine = "(version: 2, name: \"cave\", entities: [(name: \"marker\")])";
+    std::fs::write(deep.join("cave.scene.ron"), fine).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains(", 2 scene(s)"));
+    let broken = fine.replace("name: \"marker\"", "prefab: Some((path: \"gone\"))");
+    std::fs::write(deep.join("cave.scene.ron"), broken).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(!o.status.success());
+    assert!(text(&o.stderr).contains("cave.scene.ron"));
+}
+
 /// `scene check|export` follow the selected project (`--project`, as every
 /// other command does): they used to read the engine's own `scenes/` and
 /// `assets/` whatever project was selected, so a relative scene path of an

@@ -233,13 +233,14 @@ fn a_problem_says_who_else_finds_it() {
             quat: (0, 0, 0, 0), scale: (1, 1, 1))))"#,
     );
     let r = check(root);
-    let across: Vec<_> = r.problems.iter().filter(|p| p.across).collect();
+    let across: Vec<_> = r.problems.iter().filter(|p| p.across.is_some()).collect();
     assert_eq!(across.len(), 1, "{:#?}", r.problems);
+    assert_eq!(across[0].across, Some(root.join("scenes/a.scene.ron")));
     assert!(across[0].message.starts_with("door: props `to`"));
     let lib = Library::load(root);
     let mut one = Checker::new(root, &lib);
     one.scene_file(&root.join("scenes/b.scene.ron"));
-    assert!(one.report.problems.iter().all(|p| !p.across));
+    assert!(one.report.problems.iter().all(|p| p.across.is_none()));
 
     let prefab = r.problems.iter().filter(|p| {
         let file = p.file.as_ref().unwrap();

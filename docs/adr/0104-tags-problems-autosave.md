@@ -44,8 +44,10 @@ lists: the same rules in the same words, never two versions of them.
 - **Each save runs `scene check` on what was saved**, over the files on disk, on a thread: what the
   command would say. A button checks every scene. A save during a run is checked after it, and what
   was said of the other scenes stays.
-- The rule that a kind's key has one type across scenes needs all of them: only the button sees it, and
-  what it said of it stays until the button is used again (`Problem::across`), whatever is saved between.
+- The button reads what the command reads with no file named (`scene_files`: `scenes/` and its
+  subfolders), so what passes in one passes in the other.
+- The rule that a kind's key has one type across scenes takes two of them to see. `Problem::across` is
+  the other one, and what was said of the two stays until a check reads both, whatever is saved between.
 - A click selects and frames; in another file, it opens that scene or prefab first. The entity is
   looked for where it was and, when edits moved it, by its name path.
 
@@ -63,7 +65,8 @@ lists: the same rules in the same words, never two versions of them.
   on it. A timer alone would not do: a hidden window draws no frames, and the editor's code runs in
   frames, so an edit would wait in memory for as long as the game covers the editor. The UI copies the
   scene; the text is made and written on a thread, whole or not at all, and of the copies that wait the
-  thread writes only the last.
+  thread writes only the last. Each is on the disk (`sync_all`) before the index names it: after a power
+  cut there is the new copy or the one before it. (No test cuts the power.)
 - **A disk that refuses** costs no copy that was there, leaves no half file (its room is what the user's
   own save needs), and does not keep alive the copy of a document that was saved: that one goes first.
 - On the next start the editor asks: recover, discard, or ask again at the next start. Recovered edits are

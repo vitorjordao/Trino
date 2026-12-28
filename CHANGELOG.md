@@ -67,6 +67,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
   `scene check` and the bake do.
+- **`cargo xtask scene check` with no file named reads the scenes in subfolders of `scenes/` too**: a
+  mistake there passed unseen (GitHub #335).
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is

@@ -39,9 +39,9 @@ pub struct Problem {
     /// It is one of [`trino_scene::Resolved::warnings`] on the PC: who
     /// resolves the scene as it is edited sees it come and go.
     pub resolved: bool,
-    /// It is about this file beside another one: a check of this file alone
-    /// does not find it.
-    pub across: bool,
+    /// It is about this file beside this other one: only a check that reads
+    /// both finds it.
+    pub across: Option<PathBuf>,
 }
 
 impl std::fmt::Display for Problem {
@@ -70,13 +70,25 @@ impl Report {
     }
 }
 
-/// The scene files of a project, by name.
+/// The scene files of a project, by name: every one under `scenes/`, its
+/// subfolders too. Hidden folders and links to folders (which may lead back
+/// here) are left out.
 pub fn scene_files(root: &Path) -> Vec<PathBuf> {
-    let dir = std::fs::read_dir(root.join("scenes"));
-    let files = dir.into_iter().flatten().flatten().map(|e| e.path());
-    let mut out: Vec<PathBuf> = files
-        .filter(|p| p.to_string_lossy().ends_with(".scene.ron"))
-        .collect();
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if e.file_type().is_ok_and(|t| t.is_dir()) {
+                if !name.starts_with('.') {
+                    walk(&e.path(), out);
+                }
+            } else if name.ends_with(".scene.ron") {
+                out.push(e.path());
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(&root.join("scenes"), &mut out);
     out.sort();
     out
 }
@@ -116,7 +128,7 @@ impl FileProblems<'_> {
             name: name.unwrap_or_default(),
             message,
             resolved: false,
-            across: false,
+            across: None,
         });
     }
 
@@ -189,7 +201,7 @@ impl<'a> Checker<'a> {
                 name: String::new(),
                 message,
                 resolved: false,
-                across: false,
+                across: None,
             });
         };
         lib.errors.iter().cloned().for_each(&mut project);
@@ -292,7 +304,7 @@ impl<'a> Checker<'a> {
                 name: String::new(),
                 message,
                 resolved: false,
-                across: false,
+                across: None,
             }),
         }
     }
@@ -361,7 +373,7 @@ impl<'a> Checker<'a> {
                             p.kind
                         );
                         found.error(Some(&item.owner), message);
-                        found.out.last_mut().expect("just said").across = true;
+                        found.out.last_mut().expect("just said").across = Some(other.clone());
                     }
                     Some(_) => {}
                     None => {

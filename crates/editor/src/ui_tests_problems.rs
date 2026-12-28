@@ -390,25 +390,26 @@ fn recovering_writes_no_file() {
         d
     };
     let mut many = vec![edited("lamp")];
-    for i in 0..40 {
-        let mut scene = trino_scene::Scene::new("new");
-        scene.entities.push(trino_scene::Entity::new("crate"));
+    // Scenes that were never saved.
+    let fresh = |i: usize, x: f32| {
         let path = format!("scenes/new-{i}.scene.ron").into();
         let mut d = Doc::scene(path, trino_scene::Scene::new("new"), String::new());
-        d.scene = scene;
-        many.push(d);
-    }
+        let crate_ = trino_scene::Entity::new("crate").at([x, 0.0, 0.0]);
+        d.scene.entities.push(crate_);
+        d
+    };
+    many.extend((0..40).map(|i| fresh(i, 1.0)));
     leave(many);
     // (The time of an edit is in seconds.)
     std::thread::sleep(std::time::Duration::from_millis(1100));
-    leave(vec![edited("tree")]);
+    leave(vec![edited("tree"), fresh(0, 2.0)]);
     // Somebody changed the first one since.
     let lamp = format!("// newer\n{}", text("lamp"));
     std::fs::write(root.join(file("lamp")), &lamp).unwrap();
     let tree = text("tree");
 
     let mut h = start(size);
-    assert_eq!(h.state().left.len(), 42);
+    assert_eq!(h.state().left.len(), 43);
     let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Recover");
     let at = button.rect();
     assert!(at.min.y > 0.0 && at.max.y <= size.y, "{at:?}");
@@ -420,7 +421,13 @@ fn recovering_writes_no_file() {
     let app = h.state();
     assert_eq!(app.doc.path, file("tree"));
     assert!(app.doc.dirty());
+    // One tab a file, with the newest edits where both had left some.
     assert_eq!(app.unsaved().len(), 41);
+    let first = std::path::Path::new("scenes/new-0.scene.ron");
+    let scenes = app.parked.iter().chain(&app.open_docs);
+    let mut twice = scenes.filter(|d| d.path == first);
+    let x = twice.next().map(|d| d.scene.entities[0].transform.pos[0]);
+    assert_eq!((x, twice.count()), (Some(2.0), 0));
     let waiting = crate::autosave::left_behind(root);
     let waiting: Vec<_> = waiting.iter().map(|l| l.path.clone()).collect();
     assert_eq!(waiting, [file("lamp")], "for the next start");

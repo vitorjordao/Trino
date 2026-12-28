@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText};
-use trino_asset_pipeline::scene_check::{Checker, Level, Problem};
+use trino_asset_pipeline::scene_check::{Checker, Level, Problem, scene_files};
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
@@ -35,33 +35,25 @@ pub struct Checked {
     /// The scenes it read; the project's prefabs come with any of them.
     pub scenes: Vec<PathBuf>,
     pub rows: Vec<Row>,
-    /// It read every scene there is under `scenes/`.
-    pub all: bool,
 }
 
 impl Checked {
     /// `new` in the place of what was said of its files, of the project and
-    /// of its prefabs. What was said of the other scenes stays, and what only
-    /// a check of them all can see, until one says otherwise.
-    fn take(&mut self, new: Checked) {
-        // (One it would have read and did not is no more.)
-        let gone = |f: &PathBuf| new.all && f.starts_with("scenes");
-        let other = |f: &PathBuf| is_scene(f) && !new.scenes.contains(f) && !gone(f);
-        self.rows.retain(|r| match r.across {
-            true => !new.all && !new.rows.contains(r),
-            false => r.file.as_ref().is_some_and(other),
+    /// of its prefabs. What was said of the other scenes stays while they
+    /// `exist`, and what takes two scenes to see until a check reads both.
+    fn take(&mut self, new: Checked, exists: impl Fn(&Path) -> bool) {
+        self.scenes.retain(|f| exists(f));
+        let known = |f: &PathBuf| self.scenes.contains(f) || new.scenes.contains(f);
+        let other = |f: &PathBuf| self.scenes.contains(f) && !new.scenes.contains(f);
+        self.rows.retain(|r| match (&r.file, &r.across) {
+            (Some(a), Some(b)) => known(a) && known(b) && (other(a) || other(b)),
+            (Some(a), None) => other(a),
+            (None, _) => false,
         });
-        self.scenes.retain(other);
+        self.scenes.retain(|f| !new.scenes.contains(f));
         self.rows.extend(new.rows);
         self.scenes.extend(new.scenes);
     }
-}
-
-/// The scenes under `scenes/`, its subfolders too.
-fn all_scenes(root: &Path) -> Vec<PathBuf> {
-    let mut all = crate::scenes::list(root);
-    all.retain(|s| s.starts_with("scenes"));
-    all
 }
 
 fn is_scene(file: &Path) -> bool {
@@ -80,20 +72,21 @@ pub struct Row {
     pub message: String,
     /// The document itself says it while it is open ([`Problem::resolved`]).
     pub live: bool,
-    /// Only a check of all the scenes finds it ([`Problem::across`]).
-    pub across: bool,
+    /// The other scene it takes to see it ([`Problem::across`]).
+    pub across: Option<PathBuf>,
 }
 
 impl Row {
     fn of(p: Problem, root: &Path) -> Row {
+        let named = |f: PathBuf| crate::scenes::normalize(root, &f);
         Row {
             level: p.level,
-            file: p.file.map(|f| crate::scenes::normalize(root, &f)),
+            file: p.file.map(named),
             entity: p.entity,
             name: p.name,
             message: p.message,
             live: p.resolved,
-            across: p.across,
+            across: p.across.map(named),
         }
     }
 
@@ -140,10 +133,8 @@ impl Problems {
                 check.scene_file(&root.join(s));
             }
             let problems = check.report.problems.into_iter();
-            let all = all_scenes(&root);
             let _ = say.send(Checked {
                 rows: problems.map(|p| Row::of(p, &root)).collect(),
-                all: !all.is_empty() && all.iter().all(|s| scenes.contains(s)),
                 scenes,
             });
         });
@@ -153,12 +144,12 @@ impl Problems {
         self.job.is_some()
     }
 
-    /// Take a finished run. True when there is one.
-    fn poll(&mut self) -> bool {
+    /// Take a finished run, of the project at `root`. True when there is one.
+    fn poll(&mut self, root: &Path) -> bool {
         let Some(job) = &self.job else { return false };
         match job.try_recv() {
             Ok(new) => match &mut self.checked {
-                Some(checked) => checked.take(new),
+                Some(checked) => checked.take(new, |f| root.join(f).is_file()),
                 None => self.checked = Some(new),
             },
             Err(TryRecvError::Empty) => return false,
@@ -187,7 +178,7 @@ impl App {
                 name: at.unwrap_or_default(),
                 message: said[i].clone(),
                 live: true,
-                across: false,
+                across: None,
             }
         });
         let checked = self.checked_only().skip(rest.start - said.len());
@@ -224,7 +215,7 @@ impl App {
 
     /// Once a frame: a run that ended, a click that waited for its file.
     pub fn poll_problems(&mut self, ctx: &egui::Context) {
-        if self.problems.poll()
+        if self.problems.poll(&self.project.root)
             && let Some(next) = self.problems.again.take()
         {
             self.problems.check(&self.project.root, &self.lib, next);
@@ -269,12 +260,12 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 egui::Button::new(format!("{}  Check all scenes", icon::CHECKS)),
             )
             .on_hover_text(
-                "cargo xtask scene check, as the files are on disk: the project's prefabs and \
-                 every scene under scenes/, its subfolders too",
+                "What cargo xtask scene check reads, as the files are on disk: the project's \
+                 prefabs and every scene under scenes/, its subfolders too",
             );
         if all.clicked() {
             let root = &app.project.root;
-            let scenes = all_scenes(root);
+            let scenes = scene_files(root);
             app.problems.check(root, &app.lib, scenes);
         }
         let text = match (&app.problems.checked, app.problems.running()) {
@@ -334,38 +325,38 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
-    /// A check speaks for the scenes under `scenes/` when it read them all,
-    /// the ones in subfolders too, and never in a project that has none there.
+    /// The button reads the files the command reads, each under the name the
+    /// editor has for it.
     #[test]
-    fn a_check_knows_whether_it_read_every_scene() {
+    fn the_button_reads_what_the_command_reads() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        let write = |file: &str| {
-            let file = root.join(file);
+        let files = [
+            "levels/far",
+            "scenes/top",
+            "scenes/.old/hidden",
+            "scenes/dist/sent",
+            "scenes/world/deep",
+        ];
+        for file in files {
+            let file = root.join(format!("{file}.scene.ron"));
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, Scene::new("one").to_ron()).unwrap();
-        };
-        let check = |scenes: Vec<PathBuf>| {
-            let mut p = Problems::default();
-            p.check(root, &Library::default(), scenes);
-            while !p.poll() {
-                std::thread::sleep(std::time::Duration::from_millis(5));
-            }
-            p.checked.unwrap()
-        };
-        write("levels/far.scene.ron");
-        assert!(!check(vec!["levels/far.scene.ron".into()]).all);
-        write("scenes/top.scene.ron");
-        write("scenes/world/deep.scene.ron");
-        assert!(!check(vec!["scenes/top.scene.ron".into()]).all);
-        let all = all_scenes(root);
-        let names = ["scenes/top.scene.ron", "scenes/world/deep.scene.ron"];
-        assert_eq!(all, names.map(PathBuf::from));
-        assert!(check(all).all);
+        }
+        let mut p = Problems::default();
+        p.check(root, &Library::default(), scene_files(root));
+        while !p.poll(root) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let read = p.checked.unwrap().scenes;
+        let names = ["dist/sent", "top", "world/deep"];
+        let names = names.map(|n| PathBuf::from(format!("scenes/{n}.scene.ron")));
+        assert_eq!(read, names);
     }
 
-    /// A save checks one file: what was said of the others stays, and what
-    /// was said of it and of the prefabs is what is said now.
+    /// A save checks one file: what was said of the others stays while they
+    /// are there, and what was said of it and of the prefabs is what is said
+    /// now.
     #[test]
     fn a_check_of_one_file_keeps_what_was_said_of_the_others() {
         let row = |file: &str, message: &str| Row {
@@ -375,48 +366,59 @@ mod tests {
             name: String::new(),
             message: message.into(),
             live: false,
-            across: false,
+            across: None,
         };
-        let clash = |file: &str| Row {
-            across: true,
-            ..row(file, "a type here, another there")
+        let check = |scenes: &[&str], rows: &[Row]| Checked {
+            scenes: scenes.iter().map(PathBuf::from).collect(),
+            rows: rows.to_vec(),
         };
+        let there = |_: &Path| true;
         let (a, b) = ("scenes/a.scene.ron", "scenes/b.scene.ron");
         let lamp = "prefabs/lamp.prefab.ron";
-        let mut all = Checked {
-            all: true,
-            scenes: vec![a.into(), b.into()],
-            rows: vec![row(lamp, "old"), row(a, "old"), row(b, "kept")],
-        };
-        all.take(Checked {
-            all: false,
-            scenes: vec![a.into()],
-            rows: vec![row(a, "new"), row(lamp, "new")],
-        });
+        let old = [row(lamp, "old"), row(a, "old"), row(b, "kept")];
+        let mut all = check(&[a, b], &old);
+        all.take(check(&[a], &[row(a, "new"), row(lamp, "new")]), there);
         assert_eq!(all.rows, [row(b, "kept"), row(a, "new"), row(lamp, "new")]);
         assert_eq!(all.scenes, [PathBuf::from(b), a.into()]);
-        all.rows.push(clash(a));
-        let mended = |all| Checked {
-            all,
-            scenes: vec![a.into()],
-            rows: Vec::new(),
+        // A file that is gone takes its rows with it.
+        all.take(check(&[a], &[]), |f| f != Path::new(b));
+        assert_eq!((all.rows, all.scenes), (vec![], vec![PathBuf::from(a)]));
+    }
+
+    /// What two scenes do to one another stays while a check reads one of
+    /// them, and is said once whichever is read first and wherever its entity
+    /// is by now.
+    #[test]
+    fn a_clash_between_scenes_is_said_once_until_both_are_read() {
+        let (a, b) = ("scenes/a.scene.ron", "scenes/b.scene.ron");
+        let clash = |file: &str, other: &str, at: usize| Row {
+            level: Level::Error,
+            file: Some(file.into()),
+            entity: Some(vec![at]),
+            name: "door".into(),
+            message: format!("a type here, another in {other}"),
+            live: false,
+            across: Some(other.into()),
         };
-        all.take(mended(false));
-        assert_eq!(all.rows, [row(b, "kept"), clash(a)], "a alone says no more");
-        // The same clash again is the same row.
-        for _ in 0..2 {
-            all.take(Checked {
-                all: false,
-                scenes: vec![a.into(), b.into()],
-                rows: vec![row(b, "kept"), clash(a)],
-            });
-            assert_eq!(all.rows, [row(b, "kept"), clash(a)]);
+        let check = |scenes: &[&str], rows: &[Row]| Checked {
+            scenes: scenes.iter().map(PathBuf::from).collect(),
+            rows: rows.to_vec(),
+        };
+        let there = |_: &Path| true;
+        let mut all = check(&[a, b], &[clash(b, a, 0)]);
+        for one in [a, b, "scenes/c.scene.ron"] {
+            all.take(check(&[one], &[]), there);
+            assert_eq!(all.rows, [clash(b, a, 0)], "{one} alone says no more");
         }
-        // A check of them all speaks for the scenes under `scenes/`, the ones
-        // that are gone too, and not for one kept elsewhere.
-        let far = "levels/far.scene.ron";
-        all.rows.push(row(far, "kept"));
-        all.take(mended(true));
-        assert_eq!(all.rows, [row(far, "kept")]);
+        for next in [clash(b, a, 1), clash(a, b, 0), clash(b, a, 2)] {
+            all.take(check(&[a, b], std::slice::from_ref(&next)), there);
+            assert_eq!(all.rows, [next]);
+        }
+        all.take(check(&[b, a], &[]), there);
+        assert_eq!(all.rows, [], "mended");
+        // One of the two is gone, and the other alone has nothing wrong.
+        all.take(check(&[a, b], &[clash(b, a, 0)]), there);
+        all.take(check(&[b], &[]), |f| f != Path::new(a));
+        assert_eq!(all.rows, []);
     }
 }

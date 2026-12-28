@@ -471,7 +471,7 @@ mod tests {
         };
         assert_eq!(names(&p), ["own", "one", "two"]);
 
-        let mut look = |p: &mut ScenePlayer| {
+        let look = |p: &mut ScenePlayer| {
             p.last_check = Instant::now() - std::time::Duration::from_secs(1);
             p.maybe_reload();
             names(p)

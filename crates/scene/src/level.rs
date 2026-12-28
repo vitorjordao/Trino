@@ -41,6 +41,20 @@ pub struct Part {
     pub broken: Option<String>,
 }
 
+impl Part {
+    /// The text of this part, the `i`-th (from 0) of the level `scene`, when
+    /// it is not the one its file has any more: only the edited files of a
+    /// level are written. A broken part's never is.
+    pub fn new_text(&self, scene: &Scene, i: usize) -> Option<String> {
+        if self.broken.is_some() {
+            return None;
+        }
+        let now = part_scene(scene, &self.own, i);
+        let same = Scene::from_ron(&self.text).is_ok_and(|was| was == now);
+        (!same).then(|| now.to_ron_over(&self.text))
+    }
+}
+
 /// Where a part named `part` is, for the level at `level`.
 pub fn part_file(level: &Path, part: &str) -> PathBuf {
     let folder = level.parent().unwrap_or(Path::new(""));
@@ -176,12 +190,17 @@ pub fn part_scene(scene: &Scene, own: &Scene, i: usize) -> Scene {
     out
 }
 
-/// The file and the index in it of the level's root `root`: 0 is the level's
-/// own file, `i` its part `i - 1`.
-pub fn place(scene: &Scene, root: usize) -> Option<(usize, usize)> {
-    let part = scene.entities.get(root)?.part;
-    let before = scene.entities[..root].iter().filter(|e| e.part == part);
-    Some((part.into(), before.count()))
+/// The file of each of the level's roots and its index in it: 0 is the
+/// level's own file, `i` its part `i - 1`.
+pub fn places(scene: &Scene) -> Vec<(usize, usize)> {
+    let last = scene.entities.iter().map(|e| e.part).max().unwrap_or(0);
+    let mut next = vec![0; usize::from(last) + 1];
+    let place = |e: &Entity| {
+        let at = &mut next[usize::from(e.part)];
+        *at += 1;
+        (e.part.into(), *at - 1)
+    };
+    scene.entities.iter().map(place).collect()
 }
 
 /// The roots of file `part`, as the file says them.

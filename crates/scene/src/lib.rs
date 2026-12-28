@@ -2848,7 +2848,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 16));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 17));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

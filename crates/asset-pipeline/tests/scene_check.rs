@@ -627,7 +627,7 @@ fn a_level_is_checked_whole_and_each_problem_is_in_its_own_file() {
     assert!(r.problems.iter().all(|p| p.across.is_none()), "one scene");
     // One scene, three files, each read once.
     assert_eq!(r.scenes.len(), 1);
-    assert_eq!(r.scenes[0], (root.join("scenes/valley.scene.ron"), 5));
+    assert_eq!(r.scenes[0], (root.join("scenes/valley.scene.ron"), 6));
     let mut files = r.files.clone();
     files.sort();
     assert_eq!(files, scene_files(root));

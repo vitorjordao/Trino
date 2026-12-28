@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use trino_scene::level::{Level, part_file, part_name_problem, place, without_parts};
+use trino_scene::level::{Level, part_file, part_name_problem, places, without_parts};
 use trino_scene::{
     Entity, Library, Prefab, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
 };
@@ -44,7 +44,7 @@ fn split(scene: &Scene, dir: &Path) -> PathBuf {
 const VALLEY: &str = r#"(version: 13, name: "valley", requires: ["boot", "valley"], entities: [
     (name: "door", props: Some((kind: "door", fields: [
         (key: "lever", value: Entity("yard/lever")),
-        (key: "lamp", value: Entity("post/bulb")),
+        (key: "lamp", value: Entity("post/post/bulb")),
     ]))),
     (name: "lamp", light: Some((kind: Point, color: (255, 200, 90), radius: 4.0))),
     (name: "yard", children: [(name: "lever", blocks: [
@@ -141,7 +141,8 @@ fn only_the_file_of_what_changed_has_another_text() {
         let own = l
             .scene
             .to_ron_over(&std::fs::read_to_string(&file).unwrap());
-        let parts = (0..l.parts.len()).map(|i| l.part(i).to_ron_over(&l.parts[i].text));
+        let parts = l.parts.iter().enumerate();
+        let parts = parts.map(|(i, p)| p.new_text(&l.scene, i).unwrap_or(p.text.clone()));
         std::iter::once(own).chain(parts).collect()
     };
     let disk: Vec<String> = level
@@ -155,24 +156,27 @@ fn only_the_file_of_what_changed_has_another_text() {
     // One entity of one part.
     level.scene.entities[2].tags.push("b".into());
     let new = texts(&level);
-    assert_eq!(new[1], text.replace("[\"a\"]", "[\"a\", \"b\"]"));
+    // (With the lowest version that holds it, as any scene saved.)
+    let edited = text.replace("[\"a\"]", "[\"a\", \"b\"]");
+    assert_eq!(new[1], edited.replace("version: 13", "version: 11"));
+    let written = level.parts.iter().enumerate();
+    let written = written.map(|(i, p)| p.new_text(&level.scene, i).is_some());
+    assert_eq!(written.collect::<Vec<_>>(), [true, false, false]);
     assert_eq!([&new[0], &new[2], &new[3]], [&disk[0], &disk[2], &disk[3]]);
 
     // A root given to another file: out of one, into the other.
     level.scene.entities[2].part = 0;
     let new = texts(&level);
-    assert!(!new[1].contains("yard") && new[1].contains("// The yard."));
+    assert!(!new[1].contains("\"yard\"") && new[1].contains("// The yard."));
     let own = Scene::from_ron(&new[0]).unwrap();
     assert_eq!(names(&own), ["door", "yard"]);
     assert_eq!(own.parts, level.scene.parts);
     assert_eq!([&new[2], &new[3]], [&disk[2], &disk[3]]);
     // Where each is in its file, and the level its files would load as.
-    let at = |i: usize| place(&level.scene, i).unwrap();
     assert_eq!(
-        [at(0), at(1), at(2), at(3), at(5)],
-        [(0, 0), (1, 0), (0, 1), (2, 0), (3, 1)]
+        places(&level.scene),
+        [(0, 0), (1, 0), (0, 1), (2, 0), (3, 0), (3, 1)]
     );
-    assert_eq!(place(&level.scene, 6), None);
     for (f, t) in level.files(&file).iter().zip(&new) {
         std::fs::write(f, t).unwrap();
     }
@@ -237,6 +241,7 @@ fn a_part_that_cannot_be_one_says_why_and_the_rest_opens() {
         let broken = open.parts[1].broken.as_ref().unwrap();
         assert!(e.ends_with(broken) && broken.starts_with("part `"), "{e}");
         assert_eq!(open.parts[0].broken, None);
+        assert_eq!(open.parts[1].new_text(&open.scene, 1), None, "left alone");
         assert_eq!(open.scene.entities.len(), 2, "{part}");
     }
     for bad in ["", "/a", "a//b", "a/", "./a", "a/../b", "a\\b", ".."] {

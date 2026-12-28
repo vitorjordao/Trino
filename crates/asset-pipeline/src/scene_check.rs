@@ -422,14 +422,10 @@ impl<'a> Checker<'a> {
             }
         }
         let files = level.files(file);
-        let roots = 0..level.scene.entities.len();
-        let place = |root| trino_scene::level::place(&level.scene, root);
-        let places = roots
-            .filter_map(place)
-            .map(|(f, at)| (files[f].clone(), at));
+        let places = trino_scene::level::places(&level.scene).into_iter();
         let roots: Vec<(PathBuf, usize)> = match level.parts.is_empty() {
             true => Vec::new(),
-            false => places.collect(),
+            false => places.map(|(f, at)| (files[f].clone(), at)).collect(),
         };
         self.placed(
             Places {

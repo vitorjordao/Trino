@@ -361,6 +361,45 @@ mod tests {
         assert_eq!(read, names);
     }
 
+    /// Issue #337: the save of one file of a level has all of it checked, so
+    /// what was said of each of its files is replaced.
+    #[test]
+    fn a_part_is_checked_with_its_level() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |file: &str, text: String| {
+            let file = root.join(format!("scenes/{file}.scene.ron"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let mut level = Scene::new("bay");
+        level.parts = vec!["bay/north".into(), "bay/south".into()];
+        write("bay", level.to_ron());
+        for part in ["bay/north", "bay/south", "alone"] {
+            write(part, Scene::new("part").to_ron());
+        }
+        let read = |file: &str| {
+            let mut p = Problems::default();
+            let file = PathBuf::from(format!("scenes/{file}.scene.ron"));
+            p.check(root, &Library::default(), vec![file]);
+            while !p.poll(root) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            p.checked.unwrap().scenes
+        };
+        let names = |names: &[&str]| -> Vec<PathBuf> {
+            let file = |n: &&str| PathBuf::from(format!("scenes/{n}.scene.ron"));
+            names.iter().map(file).collect()
+        };
+        let all = names(&["bay", "bay/north", "bay/south"]);
+        for file in ["bay", "bay/south"] {
+            let mut scenes = read(file);
+            scenes.sort_by_key(|f| all.iter().position(|a| a == f));
+            assert_eq!(scenes, all, "{file}");
+        }
+        assert_eq!(read("alone"), names(&["alone"]));
+    }
+
     /// A save checks one file: what was said of the others stays while they
     /// are there, and what was said of it and of the prefabs is what is said
     /// now.

@@ -580,10 +580,17 @@ fn what_is_not_the_default_is_marked_and_put_back() {
     assert_eq!(e.light, Some(Default::default()));
     // So is a shape: another than a new collider's, with the numbers a new
     // one of it has.
-    let e = entity(r#"(name: "a", collider: Some((shape: Sphere(radius: 0.5))))"#);
-    let marked = changed(&e, None);
-    assert!(marked.contains(&At::of("collider.shape.is")));
-    assert!(!marked.contains(&At::of("collider.shape.radius")));
+    for (radius, other) in [(0.5, false), (0.7, true)] {
+        let ron = format!(r#"(name: "a", collider: Some((shape: Sphere(radius: {radius}))))"#);
+        let mut e = entity(&ron);
+        let marked = changed(&e, None);
+        assert!(marked.contains(&At::of("collider.shape.is")));
+        let at = At::of("collider.shape.radius");
+        assert_eq!(marked.contains(&at), other, "{radius}");
+        reset(&mut e, None, &[at]);
+        let shape = e.collider.unwrap().shape;
+        assert_eq!(shape, trino_scene::ShapeDef::Sphere { radius: 0.5 });
+    }
 }
 
 /// The default of a field of props is the schema's; without a schema there is

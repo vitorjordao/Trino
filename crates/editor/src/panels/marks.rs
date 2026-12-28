@@ -261,6 +261,8 @@ impl<'a> Row<'a> {
             }
             if mixed > 0 && ui.button("Give all the value shown").clicked() {
                 self.say();
+                // (A menu closes by itself for the mouse only.)
+                ui.close();
             }
         });
     }

@@ -115,6 +115,8 @@ fn press(h: &mut App_, label: &str) {
 fn ask(h: &mut App_, row: &str, what: &str) {
     press(h, row);
     press(h, what);
+    let open = egui::Popup::is_any_open(&h.ctx);
+    assert!(!open, "the menu of {row} stays after {what}");
 }
 
 /// The text a widget shows.
@@ -148,11 +150,18 @@ fn write_in(h: &mut App_, label: &str, text: &str) {
     h.run_steps(3);
 }
 
-/// Where a widget is, once it is in view.
+/// Where a widget is, once it is in view and the panel stopped moving.
 fn place(h: &mut App_, label: &str) -> egui::Rect {
     h.get_by_label(label).scroll_to_me();
     h.run_steps(12);
-    h.get_by_label(label).rect()
+    for _ in 0..40 {
+        let was = h.get_by_label(label).rect();
+        h.run_steps(3);
+        if h.get_by_label(label).rect() == was {
+            return was;
+        }
+    }
+    panic!("{label} does not stop moving");
 }
 
 /// The row of `name` in the Hierarchy, on the left of what has that text.
@@ -574,6 +583,11 @@ fn a_list_is_put_in_order_by_dragging() {
         drag(&mut h, from, to);
         assert_eq!(h.state().doc.scene, before, "{to:?}");
     }
+    // (The same element is taken when it is let go of in the list.)
+    let to = place(&mut h, "Element 0 of waits").center_top() + egui::vec2(0.0, 2.0);
+    let from = h.get_by_label("Element 2 of waits").rect().center();
+    drag(&mut h, from, to);
+    assert_eq!(waits(&h), [1, 2, 1, 3]);
     leave_temp_project(&repo);
 }
 

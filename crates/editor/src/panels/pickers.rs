@@ -611,6 +611,10 @@ pub fn handle(
         if ui.button("Remove").clicked() {
             asked = Some(Element::Remove);
         }
+        // (A menu closes by itself for the mouse only.)
+        if asked.is_some() {
+            ui.close();
+        }
     });
     asked
 }

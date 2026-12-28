@@ -199,8 +199,9 @@ integer, a layer mask its bits), `Vector2/3`, `Color` (bytes), a quaternion as E
 degrees, an `AnimationCurve` as its `(time, value)` keys, arrays as lists, and a reference
 to another object in the scene as the **name path** of that entity (inside a prefab, a
 relative `./child`). A reference to an asset, a managed reference and nested structs have
-no type in `props`; the field is left out and the report says which. Only one class per
-object can become props: a second is reported.
+no type in `props`; the field is left out and the report says which. An object with several
+such classes gets a block for each (`blocks`, ADR 0097), in the order of its components, and a
+component switched off is a block with `enabled: false`.
 
 ## The report
 

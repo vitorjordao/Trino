@@ -32,7 +32,8 @@ drop its collider, was unpacked and stopped following its prefab.
   with the limits as `f32`s: 0.1 typed in a scene is the schema's 0.1. An `i32`'s limits are whole.
 - `kinds` is a list and not a map: a kind declared twice is an error, where a map would keep one.
 - Without the file nothing changes: the first entity of a kind defines its types (ADR 0053 §4), and the
-  Inspector has no Props section.
+  Inspector shows the values as the file has them, with nothing to edit them (ADR 0097 §6; at first it had
+  no Props section).
 
 ### 2. What is an error
 

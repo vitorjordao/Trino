@@ -3451,14 +3451,10 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
         if !(input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p))) {
             continue;
         }
-        let Some((p, kind)) = item
-            .props
-            .as_ref()
-            .and_then(|p| Some((p, schema.kind(&p.kind)?)))
-        else {
-            continue;
-        };
-        for f in &p.fields {
+        let fields = item
+            .blocks()
+            .filter_map(|p| Some((p, schema.kind(&p.kind)?)));
+        for (kind, f) in fields.flat_map(|(p, kind)| p.fields.iter().map(move |f| (kind, f))) {
             let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo) else {
                 continue;
             };

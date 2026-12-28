@@ -36,6 +36,8 @@ pub struct Doc {
     pub extra: Vec<Vec<usize>>,
     committed: Scene,
     saved: Scene,
+    /// How many times an edit has ended, an undo or a redo too.
+    pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
     pub disk_text: String,
     undo: Vec<(Scene, Option<Vec<usize>>)>,
@@ -52,6 +54,7 @@ impl Doc {
             scene,
             selected: None,
             extra: Vec::new(),
+            edits: 0,
             disk_text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -141,18 +144,17 @@ impl Doc {
     /// The text a save writes. What didn't change since the file was read
     /// keeps its lines: its comments and layout too.
     pub fn to_text(&self) -> String {
-        match &self.kind {
-            DocKind::Scene => self.scene.to_ron_over(&self.disk_text),
-            DocKind::Prefab { .. } => {
-                let root = self
-                    .scene
-                    .entities
-                    .first()
-                    .cloned()
-                    .unwrap_or_else(|| Entity::new("root"));
-                Prefab::new(root).to_ron_over(&self.disk_text)
-            }
-        }
+        text_of(&self.kind, &self.scene, &self.disk_text)
+    }
+
+    /// Edits kept from a session that died, over the file as it is: an
+    /// undoable step, and unsaved.
+    pub fn recover(&mut self, scene: Scene) {
+        self.commit(true);
+        self.push_undo();
+        self.scene = scene.clone();
+        self.committed = scene;
+        self.prune_selection();
     }
 
     /// Write to disk; returns the comments of the file the new text lacks.
@@ -180,6 +182,7 @@ impl Doc {
     }
 
     fn push_undo(&mut self) {
+        self.edits += 1;
         self.undo
             .push((self.committed.clone(), self.selected.clone()));
         if self.undo.len() > MAX_UNDO {
@@ -213,6 +216,7 @@ impl Doc {
         let Some((scene, sel)) = self.undo.pop() else {
             return false;
         };
+        self.edits += 1;
         self.redo.push((self.scene.clone(), self.selected.clone()));
         self.scene = scene.clone();
         self.committed = scene;
@@ -226,6 +230,7 @@ impl Doc {
         let Some((scene, sel)) = self.redo.pop() else {
             return false;
         };
+        self.edits += 1;
         self.undo.push((self.scene.clone(), self.selected.clone()));
         self.scene = scene.clone();
         self.committed = scene;
@@ -233,6 +238,17 @@ impl Doc {
         self.extra.clear();
         self.prune_selection();
         true
+    }
+}
+
+/// The text of a document over the one its file has ([`Doc::to_text`]).
+pub fn text_of(kind: &DocKind, scene: &Scene, disk_text: &str) -> String {
+    match kind {
+        DocKind::Scene => scene.to_ron_over(disk_text),
+        DocKind::Prefab { .. } => {
+            let root = scene.entities.first().cloned();
+            Prefab::new(root.unwrap_or_else(|| Entity::new("root"))).to_ron_over(disk_text)
+        }
     }
 }
 

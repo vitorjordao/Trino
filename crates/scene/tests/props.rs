@@ -402,6 +402,7 @@ fn a_duplicate_key_a_wrong_type_and_bad_values_are_errors() {
     let w = problems(
         &one(PropsComponent {
             kind: String::new(),
+            enabled: true,
             fields: vec![
                 PropField::new("", PropValue::I32(1)),
                 PropField::new("x", PropValue::F32(f32::NAN)),
@@ -512,9 +513,11 @@ fn the_writer_refuses_entries_out_of_order() {
     let n = |node| props::NodeProps {
         node,
         kind: "k".into(),
+        enabled: true,
         fields: Vec::new(),
     };
-    assert!(props::write_section(&[n(1), n(1)]).is_err());
+    // (The same node again is its next block.)
+    assert!(props::write_section(&[n(1), n(1)]).is_ok());
     assert!(props::write_section(&[n(2), n(1)]).is_err());
     assert!(props::write_section(&[n(1), n(2)]).is_ok());
     assert!(props::write_section(&[]).is_ok());
@@ -529,6 +532,7 @@ fn what_the_writer_writes_the_validator_accepts_and_the_reverse() {
     let node = |node, kind: &str, fields: Vec<PropField<u32>>| props::NodeProps {
         node,
         kind: kind.into(),
+        enabled: true,
         fields,
     };
     let f = |k: &str, v: PropValue<u32>| PropField {

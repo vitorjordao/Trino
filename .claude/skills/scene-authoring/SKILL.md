@@ -348,6 +348,12 @@ props: Some((
   scene of the project.
 - **Prefab overrides:** `(target: "bulb", props: [(key: "rate", value: F32(9.0))])`: a value of
   an existing key, same type.
+- **Several blocks** (scene v13, prefab v11, TSCN v17, ADR 0097): `blocks: [(kind: "mover", fields: [..]),
+  (kind: "trigger", enabled: false), (kind: "trigger", fields: [..])]` **instead of** `props`, in the order
+  the game reads them. Override of one: `(target: "bell", blocks: [(kind: "trigger", nth: 1, fields:
+  [(key: "n", value: I32(3))])])`, `nth` from 0 (`props: [..]` there is whichever block is first: with
+  several, name it). Read `baked.blocks(node)`, `block(node, "trigger", 1)`,
+  `block.enabled()`. Messages name one as `post [trigger #2]` (the second).
 - **Baked:** a scene with props bakes as TSCN v11 (the writer picks the lowest version that holds the
   scene: turned boxes alone are v10, neither is the v9 blob it always was). `scene export` writes `PROPS_BYTES` and `PROPS` (a `PropsSection`) beside `NODES`,
   the same bytes. Read with `BakedScene::props(node)` / `PROPS.props(node)`:
@@ -362,6 +368,9 @@ props: Some((
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
   editor writes. Without the file, the first entity of a kind defines the types.
+- **Tags (`assets/tags.ron`, ADR 0104):** `(version: 1, tags: [(name: "player", help: "..")])`. With the
+  file, `scene check` refuses a tag that is not in it (and names the closest one); add a new tag
+  there first. Without it a tag is any text.
 
 ### Collision (issue #66, ADR 0035)
 

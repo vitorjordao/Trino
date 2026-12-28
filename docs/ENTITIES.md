@@ -216,6 +216,24 @@ if let Some(p) = baked.props(node) {       // or `PROPS.props(node)` in exported
 - Getters are strict about the type; the default belongs to the game. `BakedScene::parse`
   does not validate the section (code is heap on the N64); reads are bounds-checked and a
   reference past the scene's nodes reads as unset. Call `validate_props()` in a test.
+- An entity may have **several blocks**, in the order of the file, each a kind with its own
+  fields, a kind more than once, each on or off
+  ([ADR 0097](adr/0097-several-blocks.md)). `props(node)` is the first:
+
+  ```rust,ignore
+  for block in baked.blocks(node) {              // or `PROPS.blocks(node)`
+      if !block.enabled() {
+          continue;                              // what "off" means is the game's
+      }
+      match block.kind() {
+          "mover" => { /* block.get_f32("speed") */ }
+          "trigger" => { /* block.get_ref("opens") */ }
+          _ => {}
+      }
+  }
+  let second = baked.block(node, "trigger", 1);  // by kind and which of it
+  ```
+
 - This is data only. There is no component registration, query or scheduler (ADR 0049
   still holds); the logic that uses a kind is a function the game calls from `update`.
 

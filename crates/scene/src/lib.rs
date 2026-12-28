@@ -52,6 +52,7 @@ pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
+pub mod tags;
 pub mod tuning;
 pub mod ui;
 
@@ -61,14 +62,17 @@ pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
-pub use prefab::{ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride};
+pub use prefab::{
+    BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride,
+};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v12: an exact rotation beside the angles (`transform.quat`, issue #327,
+/// v13: several blocks of props on an entity, each on or off (`blocks`, issue
+/// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
 /// ADR 0096). v11: what a prefab instance can change in a part grows (its place, its
 /// shadow, its collider: issue #175, ADR 0092). v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
 /// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
@@ -95,7 +99,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 12;
+pub const SCENE_VERSION: u32 = 13;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -1239,6 +1243,11 @@ pub struct Entity {
     /// entities resolved to node indices at bake time. Data only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props: Option<PropsComponent>,
+    /// The blocks of an entity that has several (issue #325, ADR 0097), in
+    /// order, after `props` in a file with both. Read them all with
+    /// [`Entity::blocks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<PropsComponent>,
     /// What changes on PC, N64 and 3DS (model, material, scale,
     /// visibility, or not there at all) — see [`platform`].
     #[serde(default, skip_serializing_if = "PlatformVariants::is_empty")]
@@ -1275,9 +1284,36 @@ impl Entity {
             outline: None,
             anim_graph: None,
             props: None,
+            blocks: Vec::new(),
             platforms: PlatformVariants::default(),
             children: Vec::new(),
         }
+    }
+
+    /// Its blocks of props in order, one or several.
+    pub fn blocks(&self) -> impl Iterator<Item = &PropsComponent> + Clone {
+        self.props.iter().chain(&self.blocks)
+    }
+
+    /// [`blocks`](Self::blocks), to change them.
+    pub fn blocks_mut(&mut self) -> impl Iterator<Item = &mut PropsComponent> {
+        self.props.iter_mut().chain(&mut self.blocks)
+    }
+
+    /// These blocks and no others, as the file writes them: one is `props`,
+    /// several are `blocks`.
+    pub fn set_blocks(&mut self, mut blocks: Vec<PropsComponent>) {
+        self.props = if blocks.len() == 1 {
+            blocks.pop()
+        } else {
+            None
+        };
+        self.blocks = blocks;
+    }
+
+    /// The `nth` block (from 0) of `kind`.
+    pub fn block(&self, kind: &str, nth: usize) -> Option<&PropsComponent> {
+        self.blocks().filter(|p| p.kind == kind).nth(nth)
     }
 
     /// Builder: a model entity.
@@ -1944,14 +1980,15 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v11 is v12 without exact rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
+            // v12 is v13 without `blocks` (issue #325), v11 is v12 without exact
+            // rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
             // is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
             // semantic slot colors and outlines (issue
             // #96), v6 is v7 without shadows, v5 is v6 without groups (`requires`
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=11 => {
+            2..=12 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -1975,9 +2012,13 @@ impl Scene {
 
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
-        match self.entities.iter().any(uses_quat) {
-            true => 12,
-            false => SCENE_BASE_VERSION,
+        let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
+        if uses(uses_blocks) {
+            13
+        } else if uses(uses_quat) {
+            12
+        } else {
+            SCENE_BASE_VERSION
         }
     }
 
@@ -2014,7 +2055,7 @@ impl Scene {
             if let Some(s) = &e.sound {
                 out.push(s.path.clone());
             }
-            if let Some(p) = &e.props {
+            for p in e.blocks() {
                 for f in &p.fields {
                     out.extend(f.value.assets().into_iter().map(String::from));
                 }
@@ -2244,40 +2285,34 @@ pub fn rotation_mismatches(
     }
 }
 
-/// The `quat`s at `e` and below it that are no rotation
-/// ([`Transform::quat_problem`]), hidden entities and what an instance gives
-/// a part of its prefab included, each message with the name path
-/// [`resolve()`] has for it (`parent` is what comes before it).
+/// The `quat`s `e` has that are no rotation ([`Transform::quat_problem`]):
+/// its own and the ones an instance gives a part of its prefab, each message
+/// with the name path [`resolve()`] has for it (`name` is `e`'s). Not of what
+/// is below it.
 pub fn rotation_errors(
     e: &Entity,
-    parent: &str,
+    name: &str,
     prefabs: &std::collections::BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = match parent {
-        "" => e.name.clone(),
-        _ => format!("{parent}/{}", e.name),
-    };
     let own = e.transform.quat_problem();
     out.extend(own.map(|p| format!("{name}: {p}")));
-    for (inst, prefab) in e
+    let Some((inst, prefab)) = e
         .prefab
-        .iter()
-        .filter_map(|i| Some((i, prefabs.get(&i.path)?)))
-    {
-        for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
-            let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
-            let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
-            let Some(p) = wrong else { continue };
-            let mut at = format!("{name}/{}", prefab.root.name);
-            for below in o.target.split('/').filter(|s| !s.is_empty()) {
-                at = format!("{at}/{below}");
-            }
-            out.push(format!("{at}: {p}"));
+        .as_ref()
+        .and_then(|i| Some((i, prefabs.get(&i.path)?)))
+    else {
+        return;
+    };
+    for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
+        let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
+        let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
+        let Some(p) = wrong else { continue };
+        let mut at = format!("{name}/{}", prefab.root.name);
+        for below in o.target.split('/').filter(|s| !s.is_empty()) {
+            at = format!("{at}/{below}");
         }
-    }
-    for c in &e.children {
-        rotation_errors(c, &name, prefabs, out);
+        out.push(format!("{at}: {p}"));
     }
 }
 
@@ -2287,6 +2322,16 @@ pub(crate) fn uses_quat(e: &Entity) -> bool {
     e.transform.quat.is_some()
         || overrides.into_iter().any(|o| o.transform.quat.is_some())
         || e.children.iter().any(uses_quat)
+}
+
+/// Does it, or something under it, use what v13 added: `blocks`, a block that
+/// is off, an instance's override of a block?
+pub(crate) fn uses_blocks(e: &Entity) -> bool {
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    !e.blocks.is_empty()
+        || e.props.as_ref().is_some_and(|p| !p.enabled)
+        || overrides.into_iter().any(|o| !o.blocks.is_empty())
+        || e.children.iter().any(uses_blocks)
 }
 
 /// `new` as text over the text it came from: see [`Scene::to_ron_over`].
@@ -2694,7 +2739,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 12));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 13));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

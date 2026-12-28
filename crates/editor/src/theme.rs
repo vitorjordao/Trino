@@ -298,17 +298,29 @@ pub fn component_open<R>(
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width() - 2.0);
-            let header = egui::CollapsingHeader::new(
-                RichText::new(format!("{glyph}  {title}"))
-                    .color(tint)
-                    .family(bold()),
-            )
-            .id_salt(id)
-            .default_open(open);
-            header.show(ui, |ui| {
-                ui.add_space(4.0);
-                out = Some(add(ui));
-            });
+            // A title that does not fit is cut, and whole under the pointer
+            // (and for a screen reader).
+            let room = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+            let text = RichText::new(format!("{glyph}  {title}"))
+                .color(tint)
+                .family(bold());
+            let text = egui::WidgetText::from(text).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                room,
+                egui::TextStyle::Button,
+            );
+            let cut = text.elided;
+            let header = egui::CollapsingHeader::new(text)
+                .id_salt(id)
+                .default_open(open)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    out = Some(add(ui));
+                });
+            if cut {
+                header.header_response.on_hover_text(title);
+            }
         });
     ui.add_space(6.0);
     out

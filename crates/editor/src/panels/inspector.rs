@@ -190,14 +190,22 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
             let mut remove = None;
             for (i, t) in e.tags.iter().enumerate() {
-                let r = theme::pill(
-                    ui,
-                    &format!("{t}  {}", icon::X),
-                    c::ACCENT_TEXT,
-                    c::ACCENT_SOFT,
-                );
+                // One the project's list has not is a mistake.
+                let wrong = lib
+                    .tags
+                    .as_ref()
+                    .and_then(|l| l.check(&e.tags[i..=i]).pop());
+                let (fg, bg) = match wrong {
+                    Some(_) => (c::BG0, c::WARN),
+                    None => (c::ACCENT_TEXT, c::ACCENT_SOFT),
+                };
+                let r = theme::pill(ui, &format!("{t}  {}", icon::X), fg, bg);
+                let hover = match &wrong {
+                    Some(w) => format!("{w}\nClick to remove it"),
+                    None => "Remove tag".into(),
+                };
                 if r.interact(egui::Sense::click())
-                    .on_hover_text("Remove tag")
+                    .on_hover_text(hover)
                     .clicked()
                 {
                     remove = Some(i);
@@ -205,6 +213,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             }
             if let Some(i) = remove {
                 e.tags.remove(i);
+            }
+            // With a list, one of its names; without, any text.
+            if let Some(list) = &lib.tags {
+                let more = list.tags.iter().filter(|t| !e.tags.contains(&t.name));
+                let more: Vec<_> = more.cloned().collect();
+                ui.add_enabled_ui(!more.is_empty(), |ui| {
+                    ui.menu_button("+ tag", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for t in more {
+                                    let r = ui.button(&t.name);
+                                    let r = match t.help.is_empty() {
+                                        true => r,
+                                        false => r.on_hover_text(&t.help),
+                                    };
+                                    if r.clicked() {
+                                        e.tags.push(t.name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                });
+                return;
             }
             let id = ui.id().with("new-tag");
             let mut buf = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
@@ -832,17 +865,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.light = None;
     }
 
-    // Props (issue #175): only a project with a schema has the section.
-    let mut remove_props = false;
-    if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
-        let title = format!("Props ({})", p.kind);
-        theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            remove_props = props::component(ui, p, schema, &prop_choices)
-        });
-    }
-    if remove_props {
-        e.props = None;
-    }
+    // Props (issue #175): a project without a schema sees them, and edits
+    // their values in the file.
+    props::blocks(ui, e, schema.as_ref(), &prop_choices);
 
     // Sound source.
     let mut remove_sound = false;
@@ -1090,16 +1115,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
-                if let (None, Some(schema)) = (&e.props, &schema)
+                if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
+                    && let Some(new) = props::kinds_menu(ui, schema)
                 {
-                    ui.menu_button(format!("{}  Props", icon::LIST_BULLETS), |ui| {
-                        for k in &schema.kinds {
-                            if ui.button(&k.kind).on_hover_text(&k.help).clicked() {
-                                e.props = Some(k.new_props());
-                            }
-                        }
-                    });
+                    let mut blocks: Vec<_> = e.blocks().cloned().collect();
+                    blocks.push(new);
+                    e.set_blocks(blocks);
                 }
                 if e.model.is_some()
                     && e.outline.is_none()

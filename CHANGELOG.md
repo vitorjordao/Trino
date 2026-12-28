@@ -51,6 +51,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`trino_scene::Transform` and `TransformOverride` have one more field, `quat`** (ADR 0096). Only a
   tool of the project that builds scenes in Rust sees it: end a literal in `..Default::default()`, and
   turn an entity with `Transform::set_rot`.
+- **`trino_scene::PropsComponent` and `NodeProps` have one more field, `enabled`; `Entity` and `Override`
+  one, `blocks`; `DrawItem` one, `more_props`** (ADR 0097). Only a tool of the project that builds scenes in
+  Rust sees it: use `PropsComponent::new(kind)`, `Entity::new(name)` and `..Override::default()`, and read
+  `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -67,6 +71,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
   `scene check` and the bake do.
+- **`cargo xtask scene check` with no file named reads the scenes in subfolders of `scenes/` too**: a
+  mistake there passed unseen (GitHub #335).
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -171,6 +177,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
     reloaded: it went on with the entity that took their place;
   - a drag ends when another tab hides the view, and anything held in the editor is let go when its window
     loses the focus: a value dragged is written as it is then, an asset on its way to a view is not added.
+- **A tag list, a Problems tab and unsaved edits that survive a crash** (GitHub #335,
+  [ADR 0104](docs/adr/0104-tags-problems-autosave.md)): with `assets/tags.ron` a misspelt tag fails
+  `scene check` and the Inspector offers the names; what the check finds is a list in the editor, run
+  at each save, and a click selects the entity and frames it; an editor that died offers its unsaved
+  scenes on the next start. For tools in Rust: `trino_scene::Library` has a new public field, `tags`,
+  and `Resolved` a private one, so it comes from `resolve` and no longer from a literal.
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
   `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
   from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites
@@ -213,6 +225,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **Several blocks of props on an entity** (GitHub #325, [ADR 0097](docs/adr/0097-several-blocks.md)):
+  `blocks: [..]` in order, a kind more than once, each `enabled` or not; `BakedScene::blocks(node)`,
+  `block(node, kind, nth)` and `Props::enabled()` read them, the Inspector adds, moves, switches off and
+  removes them (its long lists of kinds, entities and assets have a search box), and an instance changes
+  one by kind and occurrence. A scene with one block per entity keeps its text and its bytes. In a project
+  without a props schema the Inspector now shows the blocks too, with their values read-only. `scene check`
+  also reads what hidden instances change, and warns about an override's `props` on a part with several
+  blocks. The Unity importer keeps every class of an object that becomes props, and
+  a component that is off is a block with `enabled: false`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

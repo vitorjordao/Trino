@@ -57,6 +57,13 @@ several entities are copied.
    that is shown for what is under it: that one hides the rest of its own.
 6. **Duplicate in place is a command of its own** (Ctrl + Shift + D), beside the one that moves the copy a
    meter along X.
+7. **No save replaces another program's text in silence.** A text that comes over unsaved edits, or that
+   cannot be read, is not loaded, and the document knows it. While the person was told of it over the edits
+   that are there, a save they ask for replaces it. Otherwise the first one is refused with what to do, and
+   the next one replaces it. A save on the way to something else, which is Play or going back from a prefab,
+   never does, and what it was on the way to does not happen. Play is refused with nothing to save too: the
+   game reads the file, so it would run what is not on the screen. A prefab whose file cannot be read is not
+   opened, since the library still has the one before it, and nothing writes over it from the scene.
 
 ## Consequences
 

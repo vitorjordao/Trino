@@ -79,11 +79,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
   changes it does not show; and the first save after that is refused, with what to do, whether it is Save,
   Save All or the one offered when a tab or the window closes. The next one replaces it. A text that cannot
-  be read, one with the marks of a merge for example, is held to the same, and nothing that changes a
-  prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes over one.
+  be read, one with the marks of a merge for example, is held to the same. A prefab with such a file is not
+  opened, and nothing that changes a prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes
+  over one.
 - **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
   Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
-  happens: Play used to say it in the Console alone and start the game with the file as it was.
+  happens: Play used to say it in the Console alone and start the game with the file as it was. Nor does
+  Play start with nothing to save while the file has changes that were refused: they are not on the screen.
 - **Save All goes on when one document cannot be saved** (editor): the others are, and the comments they
   lost are listed.
 - **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.

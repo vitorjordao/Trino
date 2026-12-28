@@ -8,8 +8,9 @@
 
 use std::path::Path;
 
+use trino_scene::schema::PropsSchema;
 use trino_scene::{
-    AnimComponent, BlockOverride, ColliderComponent, Entity, LampShadowDef, Library,
+    AnimComponent, BlockOverride, BlockRef, ColliderComponent, Entity, LampShadowDef, Library,
     LightComponent, MaterialDef, ModelComponent, Override, Prefab, PrefabInstance, PropField,
     PropValue, PropsComponent, Scene, SpriteComponent, Target, Variant, VisComponent,
 };
@@ -65,6 +66,21 @@ fn field(key: &str, value: PropValue) -> PropField {
     PropField { key, value }
 }
 
+/// Kinds whose blocks refer to entities and to blocks, in a list too.
+fn schema() -> PropsSchema {
+    let fields = r#"[
+        (key: "next", default: Entity("")),
+        (key: "of", default: Entity("")),
+        (key: "beside", default: Block((entity: "")), block: "guard"),
+        (key: "stops", default: Structs([]), fields: [
+            (key: "at", default: Block((entity: "")), block: "guard"),
+            (key: "way", default: Enum("in"), options: ["in", "out"]),
+        ]),
+    ]"#;
+    let kinds = ["home", "guard", "bulb"].map(|k| format!("(kind: {k:?}, fields: {fields})"));
+    PropsSchema::from_ron(&format!("(version: 1, kinds: [{}])", kinds.join(","))).unwrap()
+}
+
 /// A few streets of houses: a prefab lamp at each, one house a cell, data that
 /// names other entities, and the library of the repository.
 pub fn world() -> World {
@@ -82,6 +98,7 @@ pub fn world() -> World {
     lib.prefabs.insert("prefabs/post".into(), Prefab::new(lamp));
     lib.materials
         .insert("materials/red".into(), MaterialDef::default());
+    lib.props_schema = Some(schema());
     let unit = ([-0.5; 3], [0.5; 3]);
     for model in ["models/crate", "models/lamp"] {
         lib.model_bounds.insert(model.into(), unit);
@@ -199,6 +216,23 @@ impl World {
                 let blocks = (0..dice.roll(4)).map(|_| {
                     let to = dice.mostly(&["street-0", "street-1", ""], "named-1");
                     let mut fields = vec![field("next", PropValue::Entity(to.into()))];
+                    if dice.roll(2) == 0 {
+                        // One among the blocks of the whole scene, a choice
+                        // of the schema's, and both inside a structure.
+                        let block = |dice: &mut Dice| {
+                            let to = ["street-0", "street-1", ""];
+                            let entity = dice.mostly(&to, "named-1").into();
+                            let nth = dice.roll(8) / 7;
+                            PropValue::Block(BlockRef { entity, nth })
+                        };
+                        let way = |dice: &mut Dice| {
+                            PropValue::Enum(dice.mostly(&["in", "out"], "up").into())
+                        };
+                        let stops = (0..dice.roll(3))
+                            .map(|_| vec![field("at", block(dice)), field("way", way(dice))]);
+                        fields.push(field("stops", PropValue::Structs(stops.collect())));
+                        fields.push(field("beside", block(dice)));
+                    }
                     if dice.roll(12) == 0 {
                         // (Another type than some other of its kind has it as.)
                         fields.push(field("next", PropValue::F32(dice.number())));
@@ -320,7 +354,7 @@ impl World {
 
     /// Change a file of the library, as an edit on disk does.
     pub fn change_library(&mut self, dice: &mut Dice) {
-        match dice.roll(3) {
+        match dice.roll(4) {
             0 => {
                 let mut root = self.lib.prefabs["prefabs/post"].root.clone();
                 // (Its last part goes, or comes back.)
@@ -341,6 +375,13 @@ impl World {
             1 => {
                 let red = self.lib.materials.get_mut("materials/red").unwrap();
                 red.tint = [dice.roll(256) as u8; 4];
+            }
+            2 => {
+                // (Without one, a key has the type some entity has it as.)
+                self.lib.props_schema = match self.lib.props_schema {
+                    None => Some(schema()),
+                    Some(_) => None,
+                }
             }
             _ => {
                 let top = 0.5 + dice.roll(4) as f32;

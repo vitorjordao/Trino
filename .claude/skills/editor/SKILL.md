@@ -305,6 +305,39 @@ Keys worth knowing (F1 lists all):
   - Rotate has an outer view ring (`Handle::ViewRing`, around the view axis).
   - While dragging, the gizmo shows the angle, the distance or the factor. With
     snapping on (the magnet, or Ctrl), it also shows the notches it snaps to.
+  - X: world or local axes (the Scale tool is always local). Z: the active entity's origin or the
+    selection's center. All three tools take the whole selection (top-level entities; children follow).
+  - A ring's angle is measured on its plane (`drag.rs::Spin`), not on the screen.
+  - Esc puts a drag back (`Tools::cancel`); one whose entities are no longer where it left them ends
+    (`Tools::check`).
+  - V held: from a vertex to a vertex. Ctrl + Shift held: the Move tool's middle
+    (`Handle::Free`) goes over surfaces. Both are toggles too, beside the magnet.
+  - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
+- **A new handle** (a collider's face, a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+  held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
+  `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
+  changed between two settled frames. Take where the drag began at its start, and compute each frame
+  from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
+  mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
+  turned passed while they turned against the mouse (the world is left-handed); one with the entity in
+  the middle passed while some turned against it at the sides (perspective: what faces the eye is judged
+  from the eye to the point, never by `Proj::forward`).
+- **A drag holds paths, and a path is a place in a list**: check each frame that the entities are still
+  the ones taken, under parents that are where they were, before writing to them.
+- **A view does not see every release.** The button can go up behind another tab or in another window, and
+  `primary_released()` is true too in the frame where a click on the tab's header brings the view back.
+  What a view keeps while a button is down ends when the view was not drawn in the frame before
+  (`Viewport::drawn`, `cumulative_frame_nr`). egui keeps its own drag over a lost focus and then finds no
+  new one in the next press: `App` lets go of everything there (`app.rs::let_go_without_focus`: `stop_dragging`,
+  the item of a drag and drop, which egui keeps apart, and a new `PointerState`). It runs **before any widget**:
+  `drag_stopped()` is true only until the end of the frame that sets it, and a widget that writes its file on it
+  would lose the edit.
+- **Turning an entity in code**: `tools/turn.rs`, in 64 bits, then `Transform::set_rot`, from
+  `Transform::angles()` (put them in `rot` first: `set_rot` does nothing when `rot` already says the
+  new angles, whatever `quat` draws). The core's
+  `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
+  direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
 - Ctrl+Shift+P / Esc: start / stop Play here.
 - Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
@@ -312,6 +345,20 @@ Keys worth knowing (F1 lists all):
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
+- A material dragged from Assets goes on the surface under the pointer (`dress.rs`, ADR 0106): the
+  submesh hit, or the whole model with Alt; on a prefab's part, as this instance's override. Also on
+  a row of the Hierarchy and on the Inspector's material fields. `dress::check` is why one takes none
+  (a variant or a prefab's list decides there, two parts with one name): a toast says it. A new rule of
+  what a view draws (a cull, a LOD level, a side) goes in `Viewport::sight` or `dress::Drawn`, which the
+  pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
+  What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
+  (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
+- Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
+- Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
+  `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
+  `dnd_release_payload::<T>()` throws a payload of another type away: use `theme::dropped::<T>()`.
+- What draws an item in a view is `DrawItem::draw_with` (submesh materials, liquid, outline), never
+  `draw_model_matrix` with its params.
 
 The Game view shows a **budget HUD** (tris, sprites, texture bytes vs the console's
 `Caps`; under the N64 profile also **N64 3D time** — this frame's T&L work through the
@@ -413,12 +460,14 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `doc.rs` | the document (scene or prefab being edited) + undo/redo (auto-coalescing; a step holds what differs) |
 | `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
-| `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), move/rotate/scale gizmo with planar handles, view ring and drag feedback, the axis widget |
+| `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
 | `budget.rs` | Game-view budget HUD rows from `FrameStats` vs `Caps` |

@@ -10,6 +10,7 @@ use egui_kittest::kittest::Queryable;
 use crate::app::{App, Cmd, Tally};
 use crate::changes::tests::COMPARED;
 use crate::large_scene::{LARGE, asked, editor, probe, settle};
+use crate::panels::props::Choices;
 use crate::ui_tests::{click, evidence, leave_temp_project};
 
 /// What one frame did.
@@ -252,8 +253,8 @@ fn a_view_is_told_of_the_content_it_shows() {
     leave_temp_project(&repo);
 }
 
-/// The names a reference field offers follow the scene: one renamed, one
-/// new, one gone.
+/// What a reference field offers follows the scene, entities and blocks: one
+/// renamed, one new, one gone.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_reference_offers_the_entities_there_are() {
@@ -267,21 +268,41 @@ fn a_reference_offers_the_entities_there_are() {
     h.run_steps(3);
     let offers = |h: &mut Harness<'static, App>, name: &str| {
         h.run_steps(3);
-        let names = h.state_mut().entity_choices();
-        h.state_mut().keep_entity_choices(names.clone());
-        names.iter().any(|n| n.ends_with(name))
+        let choices = Choices {
+            assets: Vec::new(),
+            scene: &h.state().resolved,
+            names: &h.state().names,
+            prefab_root: None,
+        };
+        let has = |names: &[String]| names.iter().any(|n| n.ends_with(name));
+        assert_eq!(choices.blocks("nothing").1.len(), 0);
+        (has(choices.entities()), has(choices.blocks("patrol").1))
     };
-    assert!(offers(&mut h, "/probe") && !offers(&mut h, "/scout"));
+    let (yes, no) = ((true, true), (false, false));
+    let two = |h: &mut Harness<'static, App>| [offers(h, "/probe"), offers(h, "/scout")];
+    assert_eq!(two(&mut h), [yes, no]);
     let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
     e.name = "scout".into();
-    assert!(offers(&mut h, "/scout") && !offers(&mut h, "/probe"));
+    assert_eq!(two(&mut h), [no, yes]);
     h.state_mut().cmds.push(Cmd::Undo);
-    assert!(offers(&mut h, "/probe") && !offers(&mut h, "/scout"));
+    assert_eq!(two(&mut h), [yes, no]);
+    // Another block of the kind, off as it is, and none.
+    let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
+    let mut blocks: Vec<_> = e.blocks().cloned().collect();
+    blocks.push(blocks[0].clone());
+    blocks[1].enabled = false;
+    e.set_blocks(blocks);
+    assert_eq!(offers(&mut h, "/probe #2"), (false, true));
+    let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
+    e.set_blocks(Vec::new());
+    assert_eq!(offers(&mut h, "/probe"), (true, false));
+    h.state_mut().cmds.push(Cmd::Undo);
+    assert_eq!(offers(&mut h, "/probe #2"), (false, true));
     h.state_mut().cmds.push(Cmd::Delete(path));
-    assert!(!offers(&mut h, "/probe"));
+    assert_eq!(offers(&mut h, "/probe"), no);
     let new = trino_scene::Entity::new("lookout");
     h.state_mut().doc.scene.entities.push(new);
-    assert!(offers(&mut h, "lookout"));
+    assert_eq!(offers(&mut h, "lookout"), (true, false));
     drop(h);
     leave_temp_project(&repo);
 }

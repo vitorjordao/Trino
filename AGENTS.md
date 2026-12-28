@@ -663,12 +663,32 @@ since #122.
     editor lives; the next start offers what a dead one left). `TRINO_EDITOR_AUTOSAVE=<seconds>|off`;
     scripted runs keep nothing.
   - Tests: `crates/asset-pipeline/tests/scene_check.rs`, `crates/editor/src/ui_tests_problems.rs`.
+- **More types of props (2026-12-27, ADR 0098, issue #326):** `Enum`, `Flags`, `Struct`, `Block`, `Curve`
+  (+ `Enums`, `Structs`, `Blocks`); scene v14, prefab v12, TSCN v18 only for a scene that uses one. Names in
+  RON, the option's index or bit in the blob (`options` of the schema: new ones at the end). A structure's
+  fields are records of the same table, level by level, `last` on the final one: the writer is
+  `props::write_section`, the validator reads each record once. `PropFields` reads a block and a structure.
+  Editor: `panels/props.rs`, tests in `ui_tests_props.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Transform tools in the editor (2026-12-27, ADR 0101, issue #332):** `crates/editor/src/tools/`.
+  - World or local axes (X), the active entity or the center as the pivot (Z), and the whole selection
+    turned and stretched as one body (`group.rs`). A turn writes positions and rotations, a stretch
+    positions and scales: the shear a transform cannot hold is left out.
+  - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
+    snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
+  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
+  from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
+  a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
+  what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
+  editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
+  by decision: write `*.material.ron` files, or play the open scene.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -2376,6 +2396,9 @@ cargo test --workspace
   and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
   `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a
   value "only shown" also tabs through it.
+- **A drag in the editor goes from where it began, never from the last frame**: added up, the frames lose
+  the bits of what is put back and leave the grid. And a direction it works along is `turn::unit`'s:
+  `Vec3::normalized` is up to 5e-6 off, a millimetre 200 m away.
 - **A list edited as text is matched by name, never by index** (ADR 0092 §5): reordered entities swapped
   their values under comments that stayed. When in doubt an item is new, and the lost comment is said.
 - **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a

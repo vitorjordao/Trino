@@ -13,6 +13,7 @@
 //! | a stylized liquid on some node, with or without the rest | v15: v12's layout |
 //! | a light on some node, with or without the rest | v16: v12's layout plus the lights pointer |
 //! | several blocks of props on a node or one that is off, with or without the rest | v17: v16's layout |
+//! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -25,7 +26,7 @@ use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
     TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
+    TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -75,6 +76,15 @@ fn with_blocks(s: Scene) -> Scene {
     let mut s = with_props(s);
     let first = s.entities[0].props.clone().unwrap();
     s.entities[0].set_blocks(vec![first, PropsComponent::new("k")]);
+    s
+}
+
+/// A scene whose first node has a structure in its props.
+fn with_types(s: Scene) -> Scene {
+    let mut s = with_props(s);
+    let inner = trino_scene::PropField::new("x", PropValue::I32(1));
+    let first = s.entities[0].props.take().unwrap();
+    s.entities[0].props = Some(first.with("s", PropValue::Struct(vec![inner])));
     s
 }
 
@@ -184,7 +194,7 @@ fn data_table_len(blob: &[u8]) -> usize {
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
             TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
-            TSCN_LIGHTS_VERSION | TSCN_BLOCKS_VERSION => 24,
+            TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => 24,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -290,13 +300,15 @@ fn each_version_loads_and_the_next_is_refused() {
             bake(&with_blocks(with_light(turned()))),
             TSCN_BLOCKS_VERSION,
         ),
+        (bake(&with_types(turned())), TSCN_TYPES_VERSION),
+        (bake(&with_types(with_light(turned()))), TSCN_TYPES_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_BLOCKS_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_TYPES_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_BLOCKS_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_TYPES_VERSION + 1)
         );
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();

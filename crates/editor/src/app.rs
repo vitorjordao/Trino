@@ -18,7 +18,7 @@ use trino_scene::{
 };
 
 use crate::changes::Noted;
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, Named};
 use crate::doc::{Doc, DocKind};
 use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
@@ -168,6 +168,8 @@ pub enum Cmd {
     /// Asset dropped on a hierarchy row: create it as that entity's child,
     /// at the parent's origin.
     AddAssetUnder(AssetPayload, Vec<usize>),
+    /// This material goes on that model (a drop).
+    PutMaterial(crate::dress::Target, String),
     SaveMaterial(String),
     /// Ring a ripple out on the water surface of the entity at this path.
     DropRipple(Vec<usize>),
@@ -336,7 +338,16 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("F", "Frame the selection (it becomes the pivot)"),
             ("Q", "View tool: a left drag pans"),
             ("W / E / R", "Move / Rotate / Scale tool"),
+            (
+                "X / Z",
+                "World or local axes / pivot at the active entity or the center",
+            ),
             ("Ctrl (while dragging)", "Toggle snapping"),
+            ("V (hold)", "Move tool: drag by a vertex, onto a vertex"),
+            (
+                "Ctrl+Shift (hold)",
+                "Move tool: drag the middle over surfaces",
+            ),
             (
                 "Left drag on empty space",
                 "Box select (Shift or Ctrl adds)",
@@ -696,18 +707,22 @@ pub struct App {
     pub hierarchy_revealed: Option<Vec<usize>>,
     pub assets_tab: crate::panels::assets::AssetTab,
     pub assets_filter: String,
+    /// The folder each tab of Assets shows (none: all of them).
+    pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
     pub animate: bool,
-    anim_start: Instant,
+    pub anim_start: Instant,
     rev: u64,
+    /// Raised with `rev` by a change of the scene or of an asset only.
+    scene_rev: u64,
     /// The content the views were last told of: (document, library).
     seen: (u64, u64),
     kept: Kept,
     kept_game: Kept,
-    /// The Inspector's reference picker, until a name may have changed.
-    entity_choices: Option<Vec<String>>,
+    /// What the Inspector's reference pickers offer.
+    pub names: crate::panels::props::Names,
     /// `resolved_game` is a copy of `resolved`.
     game_is_pc: bool,
     /// What the views look up in `resolved`, and in `resolved_game` when it
@@ -731,7 +746,7 @@ pub struct App {
     game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
-    asset_events: Receiver<Vec<u32>>,
+    pub(crate) asset_events: Receiver<Vec<u32>>,
     _asset_watcher: Box<dyn std::any::Any>,
     file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
@@ -872,6 +887,7 @@ impl App {
         log_load_errors(&mut log, &project);
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
+        lib.model_submeshes = project.model_submeshes();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -1017,6 +1033,11 @@ impl App {
             .ok()
             .and_then(|v| SimProfile::parse_tier(&v))
             .unwrap_or_else(|| start_profile(Path::new("")));
+        // The project's snap steps (`assets/editor.ron`).
+        let steps = std::fs::read_to_string(crate::tools::snap::Steps::path(&project.root)).ok();
+        if let Err(e) = scene_view.tools.read_project(steps.as_deref()) {
+            log.toast(Level::Error, e);
+        }
         let mut game_view = Viewport::new(render_state.clone(), ViewKind::Game, game_profile);
         game_view.set_tier(game_tier);
         // Dev hook: TRINO_EDITOR_QUALITY=low|medium|high|ultra[,dynres|,fixed]
@@ -1214,15 +1235,17 @@ impl App {
             hierarchy_revealed: None,
             assets_tab,
             assets_filter: String::new(),
+            assets_folders: HashMap::new(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             anim_start: Instant::now(),
             rev: 0,
+            scene_rev: 0,
             seen: (0, 0),
             kept: Kept::default(),
             kept_game: Kept::default(),
-            entity_choices: None,
+            names: Default::default(),
             game_is_pc: false,
             index: Index::default(),
             index_game: Index::default(),
@@ -1393,8 +1416,10 @@ impl App {
             resolved: &self.resolved,
             project: &self.project,
             selected: self.doc.selected.as_deref(),
+            extra: &self.doc.extra,
             index: &self.index,
             rev: self.rev,
+            scene_rev: self.scene_rev,
             content: self.kept.content(),
             time: self.time(),
             animate: self.animate,
@@ -1410,6 +1435,7 @@ impl App {
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
+            lib: &self.lib,
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -1465,28 +1491,6 @@ impl App {
         (self.doc.rev(), self.lib.rev(), self.project.generation)
     }
 
-    /// What a reference to an entity can be (`props::entity_choices`): a list
-    /// as long as the scene, made once until a name changes. Give it back with
-    /// [`keep_entity_choices`](Self::keep_entity_choices).
-    pub fn entity_choices(&mut self) -> Vec<String> {
-        match self.entity_choices.take() {
-            Some(names) => names,
-            None => crate::panels::props::entity_choices(
-                &self.resolved,
-                self.doc
-                    .is_prefab()
-                    .then(|| self.doc.scene.entities.first().map(|e| e.name.as_str()))
-                    .flatten(),
-            ),
-        }
-    }
-
-    pub fn keep_entity_choices(&mut self, names: Vec<String>) {
-        if self.lib.props_schema.is_some() {
-            self.entity_choices = Some(names);
-        }
-    }
-
     /// Bring `resolved` up to the scene as it is, edits of this frame
     /// included.
     fn resolve_now(&mut self) {
@@ -1505,8 +1509,8 @@ impl App {
         let out = &mut self.resolved;
         let work = self.kept.refresh(out, content, from, time, pc);
         if work == Work::All {
-            // (A part resolved again has the names it had.)
-            self.entity_choices = None;
+            // (A part resolved again has the names and the blocks it had.)
+            self.names = Default::default();
         }
         let models = |id| self.project.bounds_of(id);
         self.index.follow(&work, out, &self.doc.scene, &models);
@@ -1648,6 +1652,7 @@ impl App {
         self.scene_view.upload(&self.project, &all);
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
+        self.lib.model_submeshes = self.project.model_submeshes();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -1685,6 +1690,24 @@ impl App {
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         self.written.insert(path, text);
         Ok(())
+    }
+
+    /// The session's snap steps become the project's.
+    fn save_snap_steps(&mut self) {
+        use crate::tools::snap::Steps;
+        let steps = self.scene_view.tools.steps();
+        let path = Steps::path(&self.project.root);
+        match self.write_echo(path.clone(), steps.to_ron()) {
+            Ok(()) => {
+                let tools = &mut self.scene_view.tools;
+                (tools.project, tools.session) = (steps, None);
+                self.log.toast(
+                    Level::Ok,
+                    format!("Snap steps saved for the project: {}", path.display()),
+                );
+            }
+            Err(e) => self.log.toast(Level::Error, e),
+        }
     }
 
     /// Write a prefab over its file, keeping what the file says around what
@@ -1744,6 +1767,7 @@ impl App {
                     // `Auto` colliders follow model edits; impostor LOD
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
+                    self.lib.model_submeshes = self.project.model_submeshes();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -1879,6 +1903,15 @@ impl App {
                 match &self.quality.error {
                     Some(e) => self.log.toast(Level::Error, e.clone()),
                     None => self.log.toast(
+                        Level::Ok,
+                        format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                    ),
+                }
+            } else if p == crate::tools::snap::Steps::path(&self.project.root) {
+                // The project's snap steps, edited outside.
+                match self.scene_view.tools.read_project(text.as_deref()) {
+                    Err(e) => self.log.toast(Level::Error, e),
+                    Ok(()) => self.log.toast(
                         Level::Ok,
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
@@ -2314,7 +2347,7 @@ impl App {
                 self.doc.selected = Some(new);
             }
             Cmd::MakePrefab(path, name) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
@@ -2396,6 +2429,17 @@ impl App {
                 self.dialog_error = None;
                 self.dialog = Some(d);
             }
+            // On an entity, a material is its model's.
+            Cmd::AddAssetUnder(AssetPayload::Material(l), path) => {
+                let platform = self.scene_view.target();
+                let target = crate::dress::Target::row(&self.doc.scene, &path, platform);
+                self.run(Cmd::PutMaterial(target, l), ctx)?;
+            }
+            Cmd::PutMaterial(target, material) => {
+                crate::dress::put(&mut self.doc.scene, &self.lib, &target, &material)?;
+                let on = target.label(&self.doc.scene);
+                self.log.info(format!("{material} on {on}"));
+            }
             Cmd::AddAssetUnder(payload, parent) => {
                 self.run(Cmd::AddAsset(payload, None), ctx)?;
                 // Re-target the Create just queued at the requested parent.
@@ -2430,6 +2474,9 @@ impl App {
                         e.transform.pos = [144.0, 104.0, 0.0];
                         e
                     }
+                    AssetPayload::Material(l) => {
+                        return Err(format!("{l} is a material: drop it on a model"));
+                    }
                 };
                 if let (AssetPayload::Prefab(l), DocKind::Prefab { logical }) =
                     (&payload, &self.doc.kind)
@@ -2449,7 +2496,7 @@ impl App {
                 self.pending_materials.insert(logical);
             }
             Cmd::NewMaterial(name, def, assign) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if Named::of(&name, "materials", self.lib.materials.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid material name"));
                 }
                 let logical = format!("materials/{name}");
@@ -3420,7 +3467,7 @@ impl App {
                         self.cmds.push(Cmd::Open(Dialog::new_scene()));
                     }
                     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
-                        self.cmds.push(Cmd::Open(Dialog::new_material()));
+                        self.cmds.push(Cmd::Open(Dialog::new_material("")));
                     }
                     if ui
                         .button(format!("{}  Fake Object…  (Shift+A)", icon::GHOST))
@@ -3563,8 +3610,10 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.animate, "Preview animations");
-                ui.checkbox(&mut self.scene_view.snap, "Snap");
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
+                if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
+                    self.save_snap_steps();
+                }
                 ui.menu_button("Ambient occlusion", |ui| {
                     crate::viewport::ao_menu(ui, &mut self.scene_view.ao_view);
                 });
@@ -4191,7 +4240,7 @@ impl App {
         add(
             "New material…".into(),
             "Create",
-            Cmd::Open(Dialog::new_material()),
+            Cmd::Open(Dialog::new_material("")),
         );
         add(
             "Export scene to game code…".into(),
@@ -5075,6 +5124,15 @@ impl App {
         }
     }
 
+    /// Where to click `tab`'s header, the first of its place in the dock.
+    #[cfg(test)]
+    pub fn first_tab_header(&self, tab: Tab) -> Option<egui::Pos2> {
+        let dock = self.dock.as_ref()?;
+        let at = dock.find_tab(&tab)?;
+        let place = dock[at.surface][at.node].rect()?;
+        (at.tab.0 == 0).then(|| place.min + egui::vec2(30.0, 12.0))
+    }
+
     /// The window's title: the document, an unsaved mark, the project.
     pub fn title(&self) -> String {
         format!(
@@ -5093,7 +5151,9 @@ impl App {
         }
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    /// `menu`: one was open when the frame began. Esc closed it, and does
+    /// nothing else (the snap settings stay open while they change).
+    fn shortcuts(&mut self, ctx: &egui::Context, menu: bool) {
         // Flying the Scene view (RMB held): Shift+A is boost + strafe there.
         // (RMB is checked too: a flight the view didn't see end, because
         // another tab took its place, must not mute the shortcuts.)
@@ -5115,7 +5175,7 @@ impl App {
         // the game instead; a flight, where W A S D Q E steer the camera,
         // returned above.)
         if self.game_view.play.is_none() && self.dialog.is_none() && self.palette.is_none() {
-            use crate::gizmo::GizmoMode;
+            use crate::tools::gizmo::GizmoMode;
             let plain = |k: Key| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
             if plain(Key::Q) {
                 self.scene_view.hand = true;
@@ -5129,6 +5189,13 @@ impl App {
                     self.scene_view.gizmo = mode;
                     self.scene_view.hand = false;
                 }
+            }
+            // Unity's: the pivot, and what the axes are.
+            if plain(Key::Z) {
+                self.scene_view.tools.toggle_pivot();
+            }
+            if plain(Key::X) {
+                self.scene_view.tools.toggle_space();
             }
             if plain(Key::F)
                 && let Some(sel) = self.doc.selected.clone()
@@ -5243,10 +5310,10 @@ impl App {
             if sc(Modifiers::NONE, Key::F2) {
                 self.cmds.push(Cmd::Rename);
             }
-            if sc(Modifiers::NONE, Key::Escape) {
+            if !menu && sc(Modifiers::NONE, Key::Escape) {
                 self.cmds.push(Cmd::Select(None));
             }
-        } else if self.asset_sel.is_some() && sc(Modifiers::NONE, Key::Escape) {
+        } else if !menu && self.asset_sel.is_some() && sc(Modifiers::NONE, Key::Escape) {
             // An asset in the Inspector: Esc goes back to the scene's
             // settings.
             self.cmds.push(Cmd::Select(None));
@@ -5587,6 +5654,21 @@ fn snap_half(v: f32) -> f32 {
     (v * 2.0).round() / 2.0 + 0.0
 }
 
+/// Another window takes the focus: a button let go over there may never be
+/// told here, and egui would drag on, or find nothing new in the next press.
+/// Whatever is held is let go now, clicks nothing and drops nothing.
+///
+/// Before any widget of the frame: each sees its drag stop in this one only,
+/// and some write their file then.
+fn let_go_without_focus(ctx: &egui::Context) {
+    let left = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
+    if ctx.input(|i| i.events.iter().any(left)) {
+        ctx.stop_dragging();
+        egui::DragAndDrop::clear_payload(ctx);
+        ctx.input_mut(|i| i.pointer = Default::default());
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -5596,6 +5678,7 @@ impl eframe::App for App {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
         }
 
+        let_go_without_focus(&ctx);
         self.sync_files();
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
@@ -5720,6 +5803,7 @@ impl eframe::App for App {
         }
         if self.seen != (content.0, content.1) {
             self.rev += 1;
+            self.scene_rev += 1;
             self.seen = (content.0, content.1);
         }
         // The consoles' frames, once per content change (not per animated
@@ -5759,6 +5843,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
+        let menu = egui::Popup::is_any_open(&ctx);
         egui::Panel::top("menu")
             .frame(
                 egui::Frame::new()
@@ -5831,7 +5916,7 @@ impl eframe::App for App {
         crate::update::frame(self, &ctx);
         self.leave_window(&ctx);
         crate::autosave::window(self, &ctx);
-        self.shortcuts(&ctx);
+        self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
         self.doc.sync();
         self.poll_problems(&ctx);
@@ -6066,8 +6151,10 @@ impl egui_dock::TabViewer for TabView<'_> {
                     resolved,
                     project: &app.project,
                     selected: app.doc.selected.as_deref(),
+                    extra: &app.doc.extra,
                     index,
                     rev: app.rev,
+                    scene_rev: app.scene_rev,
                     content: kept.content(),
                     time: app.anim_start.elapsed().as_secs_f32(),
                     animate: app.animate,
@@ -6083,6 +6170,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
                     props_schema: app.lib.props_schema.as_ref(),
+                    lib: &app.lib,
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,
@@ -6123,37 +6211,21 @@ impl egui_dock::TabViewer for TabView<'_> {
                             }
                             app.cmds.push(Cmd::SelectMany(ps));
                         }
-                        ViewAction::SetTransform(path, t) => {
-                            // Multi-select: the others follow the active
-                            // entity's world move (position only).
-                            let before = crate::ops::world_position(&app.doc.scene, &path);
-                            if let Some(e) = app.doc.scene.get_mut(&path) {
-                                e.transform = t;
-                            }
-                            let after = crate::ops::world_position(&app.doc.scene, &path);
-                            if let (Some(b), Some(a)) = (before, after) {
-                                let d = a - b;
-                                if d.dot(d) > 0.0 {
-                                    for p in app.doc.extra.clone() {
-                                        if p.starts_with(&path) {
-                                            continue; // a child moves with it
-                                        }
-                                        if let Some(w) =
-                                            crate::ops::world_position(&app.doc.scene, &p)
-                                        {
-                                            crate::ops::set_world_position(
-                                                &mut app.doc.scene,
-                                                &p,
-                                                w + d,
-                                            );
-                                        }
-                                    }
+                        ViewAction::SetTransforms(edits) => {
+                            for (path, t) in edits {
+                                if let Some(e) = app.doc.scene.get_mut(&path) {
+                                    e.transform = t;
                                 }
                             }
                         }
+                        ViewAction::SaveSnapSteps => app.save_snap_steps(),
                         ViewAction::Drop(payload, at) => {
                             app.cmds.push(Cmd::AddAsset(payload, Some(at)))
                         }
+                        ViewAction::PutMaterial(target, material) => {
+                            app.cmds.push(Cmd::PutMaterial(target, material))
+                        }
+                        ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));

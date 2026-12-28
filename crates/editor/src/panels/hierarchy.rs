@@ -334,8 +334,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 c::ACCENT.gamma_multiply(t_sel),
             );
         }
-        // Drop target highlight.
-        if !row.ghost && resp.dnd_hover_payload::<RowDrag>().is_some() {
+        // Drop target highlight: a material goes on a model, the others on
+        // any row.
+        let over = resp.dnd_hover_payload::<RowDrag>().is_some()
+            || (resp.dnd_hover_payload::<AssetPayload>()).is_some_and(|p| match *p {
+                AssetPayload::Material(_) => {
+                    let platform = app.scene_view.target();
+                    let on = crate::dress::Target::row(&app.doc.scene, &row.path, platform);
+                    crate::dress::check(&app.doc.scene, &app.lib, &on).is_ok()
+                }
+                _ => true,
+            });
+        if !row.ghost && over {
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(5),
@@ -507,7 +517,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         if resp.drag_started() {
             resp.dnd_set_drag_payload(RowDrag(row.path.clone()));
         }
-        if let Some(p) = resp.dnd_release_payload::<RowDrag>()
+        if let Some(p) = crate::theme::dropped::<RowDrag>(&resp)
             && p.0 != row.path
         {
             app.cmds.push(Cmd::Reparent {
@@ -515,7 +525,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 to: Some(row.path.clone()),
             });
         }
-        if let Some(p) = resp.dnd_release_payload::<AssetPayload>() {
+        if let Some(p) = crate::theme::dropped::<AssetPayload>(&resp) {
             // Asset dropped on a row: create it as a child.
             app.cmds
                 .push(Cmd::AddAssetUnder((*p).clone(), row.path.clone()));
@@ -548,7 +558,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             c::TEXT_WEAK,
         );
     }
-    if let Some(p) = resp.dnd_release_payload::<RowDrag>() {
+    if let Some(p) = crate::theme::dropped::<RowDrag>(&resp) {
         app.cmds.push(Cmd::Reparent {
             from: p.0.clone(),
             to: None,
@@ -805,7 +815,7 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
     });
     ui.separator();
     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
-        app.cmds.push(Cmd::Open(Dialog::new_material()));
+        app.cmds.push(Cmd::Open(Dialog::new_material("")));
     }
 }
 

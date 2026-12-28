@@ -626,12 +626,23 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
   `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
   another type and a number out of range; the editor has a field and a gizmo for each. The file is
-  not baked, and a default is never filled in.
+  not baked, and a default is never filled in. **It can be written by a tool** from the project's own code:
+  its format is stable (`version` 1 only gains fields that may be left out), and `trino_scene::schema` says
+  what a generator can rely on and has the types to build, check and write one.
+- **More types of props** (scene v14, prefab v12, TSCN v18,
+  [ADR 0098](adr/0098-more-types-of-props.md)): `Enum("walk")` and `Flags(["fire"])` choose from the
+  field's `options` in the schema, `Struct([(key: .., value: ..)])` and the list `Structs([[..], [..]])`
+  have its `fields`, `Block((entity: "gate", nth: 1))` points at a block of the kind `block`, and
+  `Curve((keys: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.0)]))` is a curve file's body; `Enums` and
+  `Blocks` are lists. Names are baked as the option's position or bit, so **a new option goes at the end**,
+  or the scenes are baked again. A scene that uses none bakes as before.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
   file of submesh `i` (see Models); `""` keeps the entity's `material`, and the entity's `tint`
-  multiplies each. At most 8; an unknown material is a warning. A scene where some node has
+  multiplies each. At most 8; an unknown material is a warning. In the editor the Inspector has a
+  slot for each, and a material dragged from Assets goes on the submesh under the pointer (Alt: the
+  whole model). A scene where some node has
   them bakes **TSCN v12**: v11's environment plus 8 bytes (the surfaces section's offset and
   length; a v12 blob always has the props pointer, 0 when it has no props), and a section
   `u32 count`, `count` ascending node indices, `count` 164-byte blocks (a count byte, three

@@ -106,6 +106,15 @@ fn the_checks_go_through_a_level_once() {
 
     // Not in the level any more, a part is a scene of its own to all of them.
     level(r#""east""#);
+    let findings = || json(&xtask(root, &["post", "check", "--json"]))["findings"].clone();
+    assert_eq!(findings().as_array().unwrap().len(), 1, "{}", findings());
+    // And one scene when the manifest names it, by whatever path.
+    let manifest = root.join("assets/manifest.toml");
+    let was = std::fs::read_to_string(&manifest).unwrap();
+    let named = "\n[scenes.west]\nfile = \"scenes/./west.scene.ron\"\n";
+    std::fs::write(&manifest, format!("{was}{named}")).unwrap();
+    assert_eq!(findings().as_array().unwrap().len(), 1, "{}", findings());
+    std::fs::write(&manifest, was).unwrap();
     let both = ["scenes/isle.scene.ron", "scenes/west.scene.ron"];
     let o = xtask(root, &["assets", "check", "--json"]);
     assert!(!o.status.success());
@@ -160,7 +169,7 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
     let check = || {
         let o = xtask(root, &["assets", "check", "--json"]);
         let r = json(&o);
-        assert_eq!(o.status.success(), r["ok"] == true);
+        assert_eq!(o.status.success(), r["ok"] == true, "{r}");
         let rows = r["scenes"].as_array().unwrap().iter();
         rows.map(|s| {
             let file = s["file"].as_str().unwrap();
@@ -210,7 +219,42 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
         "{out}"
     );
 
+    // One of them is enough for that: what the other takes is held to nothing,
+    // and that is said. A part is the file, whatever the manifest calls it.
+    let in_pieces = || -> Vec<(bool, serde_json::Value)> {
+        let r = json(&xtask(root, &["assets", "check", "--json"]));
+        let rows = r["scenes"].as_array().unwrap().iter();
+        rows.map(|s| (s["in_pieces"] == true, s["no_budget"].clone()))
+            .collect()
+    };
+    let none = serde_json::json!([]);
+    let all = [
+        (true, none.clone()),
+        (false, none.clone()),
+        (false, none.clone()),
+    ];
+    assert_eq!(in_pieces(), all);
+    assert!(!out.contains("note: "), "{out}");
+    for east in ["isle/east", "isle/../isle/./east"] {
+        declare(&[("east", east)]);
+        let rows = check();
+        assert_eq!(rows.len(), 2, "{east}: {rows:?}");
+        assert!(rows.iter().all(|r| r.1 == "[]"), "{east}: {rows:?}");
+        let west = serde_json::json!(["scenes/isle/west.scene.ron"]);
+        assert_eq!(in_pieces(), [(true, west), (false, none.clone())], "{east}");
+        let o = xtask(root, &["assets", "check"]);
+        assert!(o.status.success(), "{}", text(&o.stderr));
+        let note = "note: scenes/isle.scene.ron is loaded in pieces and its part \
+                    scenes/isle/west.scene.ron is declared by no scene of the manifest, so no RAM \
+                    budget is held to it";
+        let out = text(&o.stdout);
+        assert_eq!(out.matches("note: ").count(), 1, "{out}");
+        assert!(out.contains(note), "{out}");
+        assert_eq!(report(), [("scene east".to_string(), true)], "{east}");
+    }
+
     // One that needs both is over it, by itself.
+    declare(&[("east", "isle/east"), ("west", "isle/west")]);
     let two = r#"(version: 11, name: "west", requires: ["boot", "east", "west"], entities: [])"#;
     write(root, "scenes/isle/west.scene.ron", two);
     let rows = check();
@@ -226,6 +270,15 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert!(rows[0].1.contains("`north`"), "{rows:?}");
 
+    // One that it names has a row of its own, and says there what is its own.
+    declare(&[("east", "isle/east"), ("west", "isle/west")]);
+    let rows = check();
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(
+        rows[0].1 == "[]" && rows[1].1 == "[]" && rows[2].1.contains("`north`"),
+        "{rows:?}"
+    );
+
     // The level is named too: the game has it whole somewhere.
     part("west", "west");
     declare(&[
@@ -233,12 +286,136 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
         ("isle", "isle"),
         ("west", "isle/west"),
     ]);
+    assert!(in_pieces().iter().all(|r| *r == (false, none.clone())));
     let rows = check();
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert!(
         over(&rows[0].1) && rows[1].1 == "[]" && rows[2].1 == "[]",
         "{rows:?}"
     );
+}
+
+/// A scene that cannot be read is a problem of its own: the ones after it are
+/// checked, and each command says which it is.
+#[test]
+fn a_scene_that_does_not_load_does_not_end_a_check() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "trino.toml", TOML);
+    write(root, "assets/shared/models/crate.prim.ron", CRATE);
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[models.crate]\nfile = \"models/crate.prim.ron\"\n\n\
+         [scenes.gone]\nfile = \"scenes/far/gone.scene.ron\"\n\n\
+         [scenes.last]\nfile = \"scenes/far/last.scene.ron\"\n\n\
+         [scenes.lost]\nfile = \"scenes/far/lost.scene.ron\"\n",
+    );
+    let scene = |name: &str, requires: &str, parts: &str| {
+        let text = format!(
+            r#"(version: 17, name: "{name}", requires: [{requires}], parts: [{parts}], entities: [
+                (name: "{name}", props: Some((kind: "k", fields: [(key: "a", value: Asset("models/x"))]))),
+                (name: "{name}", props: Some((kind: "k", fields: [(key: "a", value: Asset("models/x"))]))),
+            ])"#
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    };
+    // A level with a mistake in its text has its part still: no scene of its own.
+    scene("broken", "", r#""inner""#);
+    let broken = root.join("scenes/broken.scene.ron");
+    let cut = std::fs::read_to_string(&broken).unwrap();
+    std::fs::write(
+        &broken,
+        cut.replace("parts: [\"inner\"],", "parts: [\"inner\"]"),
+    )
+    .unwrap();
+    scene("inner", r#""none""#, "");
+    scene("far/last", r#""none""#, "");
+    // One that is read and that the bake refuses.
+    let lost = r#"(version: 11, name: "lost", entities: [(name: "door", props: Some((
+        kind: "door", fields: [(key: "to", value: Entity("nowhere"))],
+    )))])"#;
+    write(root, "scenes/far/lost.scene.ron", lost);
+
+    let o = xtask(root, &["assets", "check", "--json"]);
+    let r = json(&o);
+    assert!(!o.status.success() && r["ok"] == false);
+    let rows = [
+        "scenes/broken",
+        "scenes/far/gone",
+        "scenes/far/last",
+        "scenes/far/lost",
+    ];
+    let rows = rows.map(|n| format!("{n}.scene.ron"));
+    assert_eq!(names(&r["scenes"], "file"), rows);
+    let problems = |i: usize| -> Vec<String> {
+        let all = r["scenes"][i]["problems"].as_array().unwrap().iter();
+        all.map(|p| p.as_str().unwrap().to_string()).collect()
+    };
+    let (broken, gone, last, lost) = (problems(0), problems(1), problems(2), problems(3));
+    assert!(
+        lost.len() == 1 && lost[0].starts_with("scene `scenes/far/lost.scene.ron`: door: "),
+        "{lost:?}"
+    );
+    assert!(
+        broken.len() == 1 && broken[0].contains("broken.scene.ron: scene parse error"),
+        "{broken:?}"
+    );
+    assert!(
+        gone.len() == 1
+            && gone[0].starts_with("cannot read ")
+            && gone[0].contains("gone.scene.ron"),
+        "{gone:?}"
+    );
+    // (Two entities of one name with one mistake: the text is said once.)
+    assert_eq!(last.len(), 2, "{last:?}");
+    assert!(last[0].contains("names the asset `models/x`"), "{last:?}");
+    assert!(last[1].contains("names group `none`"), "{last:?}");
+    let o = xtask(root, &["assets", "check"]);
+    let err = text(&o.stderr);
+    assert!(err.contains(&gone[0]) && err.contains(&last[1]), "{err}");
+    assert!(text(&o.stdout).contains("4 scene(s), 1 group(s), 5 problem(s)"));
+
+    let o = xtask(root, &["assets", "report", "--platform", "n64", "--json"]);
+    let r = json(&o);
+    assert!(!o.status.success() && r["ok"] == false);
+    assert_eq!(
+        r["errors"],
+        serde_json::json!([broken[0], gone[0], lost[0]])
+    );
+    let scenarios = names(&r["platforms"][0]["scenarios"], "name");
+    let last = "scene far/last".to_string();
+    assert!(scenarios.contains(&last), "{scenarios:?}");
+    let o = xtask(root, &["assets", "report"]);
+    let err = text(&o.stderr);
+    assert!(!o.status.success() && err.contains(&gone[0]), "{err}");
+    assert!(text(&o.stdout).contains("scene far/last"));
+
+    // What every scene needs is no mistake of one: said once, and it ends there.
+    let material = write(root, "assets/materials/bad.material.ron", "(");
+    let o = xtask(root, &["assets", "check"]);
+    let err = text(&o.stderr);
+    assert!(!o.status.success(), "{err}");
+    assert_eq!(err.matches("bad.material.ron").count(), 1, "{err}");
+    std::fs::remove_file(material).unwrap();
+
+    // `physics check` says which, in both outputs, and goes on.
+    scene("whole", "", "");
+    let o = xtask(root, &["physics", "check"]);
+    let (out, err) = (text(&o.stdout), text(&o.stderr));
+    assert!(!o.status.success(), "{out}");
+    assert!(err.contains(&format!("error: {}", broken[0])), "{err}");
+    assert!(out.contains("whole.scene.ron: 0 solid(s)"), "{out}");
+    let r = json(&xtask(root, &["physics", "check", "--json"]));
+    let scenes = ["scenes/broken.scene.ron", "scenes/whole.scene.ron"];
+    assert_eq!(names(&r["scenes"], "scene"), scenes);
+    // And why there is no collision to look at in one that does load.
+    write(root, "assets/manifest.toml", "version = ");
+    let o = xtask(root, &["physics", "check"]);
+    let err = text(&o.stderr);
+    let whole = Path::new("scenes").join("whole.scene.ron");
+    let whole = format!("error: {}: ", whole.display());
+    assert!(!o.status.success() && err.contains(&whole), "{err}");
 }
 
 /// The level the manifest names, in one file and in three: `scene export` writes

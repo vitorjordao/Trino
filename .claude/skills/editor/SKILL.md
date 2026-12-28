@@ -117,7 +117,12 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
     read again before each run, changed under a lock. `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
     waits for it (`App::play_waits`) and does not start on what it failed to make
     (`App::launch_if_made`); leaving waits too (`App::closing_waits`). While it runs the window asks for
-    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor.
+    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor. A file leaves `unmade` only
+    with a run that was told of it (a command without `{files}` has `TRINO_SAVED`).
+  - **What a program leaves behind may still hold its last lines** (`exec > >(tee log)`): end a process
+    group after its pipes are read to the end or were quiet, never when its leader ends
+    (`GameProcess::reap`), and say so when lines may be missing. A test of it needs a helper that is slow
+    on purpose: with a plain `tee` the loss shows in a third of the runs.
   - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
     the Console (cargo's build lines too), the toolbar says `building` until cargo's
     `Running` line (`ready_at` names another line: Run in Browser waits for `[web]

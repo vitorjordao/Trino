@@ -419,6 +419,14 @@ pub fn load_all(assets: &std::path::Path) -> BTreeMap<String, ParticlesDef> {
         .collect()
 }
 
+/// An effect that plays this frame, for [`EffectPlayback::play`].
+pub struct Playing {
+    /// Whose it is: its name path and, of those with one name, which.
+    pub key: (String, u32),
+    pub effect: Effect,
+    pub matrix: trino_core::Mat34,
+}
+
 /// Plays the particle effects of a scene's entities (`particles`, issue #339)
 /// with no game code: the PC scene player and `cargo xtask scene shot`. One
 /// system per entity, by its name path and, of siblings with one name, which.
@@ -446,7 +454,7 @@ impl EffectPlayback {
         let target = target.into();
         let mut said = Vec::new();
         let mut named: HashMap<&str, u32> = HashMap::new();
-        let mut near: Vec<(f32, (String, u32), &trino_scene::DrawItem, Effect)> = Vec::new();
+        let mut play = Vec::new();
         for item in items {
             let Some(p) = &item.particles else { continue };
             let nth = named.entry(&item.name).or_default();
@@ -459,23 +467,41 @@ impl EffectPlayback {
                 continue;
             };
             let effect = def.effect(target);
-            // (What one that stopped had in the air ends all the same.)
-            if !p.playing || effect.max == 0 || effect.emitter.rate <= 0.0 {
-                continue;
+            if p.playing {
+                play.push(Playing {
+                    key,
+                    effect,
+                    matrix: item.matrix,
+                });
             }
-            let d = item.matrix.transform_point(Vec3::ZERO) - eye;
-            near.push((d.dot(d), key, item, effect));
         }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(Self::MAX);
+        self.play(play, (eye, scale), dt);
+        said
+    }
+
+    /// [`step`](Self::step) for a scene that runs: advance by `dt` these
+    /// effects, each where its entity is now. What one left out had in the
+    /// air ends all the same.
+    pub fn play(&mut self, mut all: Vec<Playing>, (eye, scale): (Vec3, f32), dt: f32) {
+        all.retain(|p| p.effect.max > 0 && p.effect.emitter.rate > 0.0);
+        let far = |p: &Playing| {
+            let d = p.matrix.transform_point(Vec3::ZERO) - eye;
+            d.dot(d)
+        };
+        all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        all.truncate(Self::MAX);
         let mut offered = HashMap::new();
-        for (_, key, item, effect) in &near {
-            // (Its own stream, the same whatever else plays.)
-            let id = trino_core::asset_id(&item.name).wrapping_add(key.1);
+        for Playing {
+            key,
+            effect,
+            matrix,
+        } in &all
+        {
             let source = EffectSource {
-                id,
+                // (Its own stream, the same whatever else plays.)
+                id: trino_core::asset_id(&key.0).wrapping_add(key.1),
                 effect,
-                matrix: item.matrix,
+                matrix: *matrix,
                 playing: true,
             };
             if !self.playing.contains_key(key) {
@@ -487,7 +513,6 @@ impl EffectPlayback {
             player.update(dt, scale, offered.get(key).copied());
             !player.is_empty() || offered.contains_key(key)
         });
-        said
     }
 
     /// Draw every particle (after `set_camera`), in the same order each time.
@@ -506,6 +531,12 @@ impl EffectPlayback {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Nothing plays and nothing is in the air: another step shows the same.
+    /// (Between two births of a slow effect there may be no particle either.)
+    pub fn is_idle(&self) -> bool {
+        self.playing.is_empty()
     }
 
     /// Every particle gone: another scene, the preview switched off.
@@ -618,6 +649,28 @@ mod tests {
             p.step(&jet(), &two, Platform::Pc, (Vec3::ZERO, 0.25), DT);
         }
         assert_eq!(p.len(), 10);
+    }
+
+    /// Idle: another step shows the same. Not between two births of a slow
+    /// one, nor while what one that stopped had in the air ends.
+    #[test]
+    fn idle_is_when_nothing_plays_and_nothing_is_in_the_air() {
+        let mut one = items(&[("a", 0.0)]);
+        let mut p = EffectPlayback::default();
+        assert!(p.is_idle());
+        one[0].particles.as_mut().unwrap().playing = false;
+        play(&mut p, &one, Platform::Pc, 30);
+        assert!(p.is_idle(), "it waits");
+        one[0].particles.as_mut().unwrap().playing = true;
+        play(&mut p, &one, Platform::Pc, 1);
+        p.playing.values_mut().for_each(|p| p.clear());
+        assert!(p.is_empty() && !p.is_idle(), "it plays");
+        play(&mut p, &one, Platform::Pc, 30);
+        one[0].particles.as_mut().unwrap().playing = false;
+        play(&mut p, &one, Platform::Pc, 1);
+        assert!(!p.is_empty() && !p.is_idle(), "some are in the air");
+        play(&mut p, &one, Platform::Pc, 600);
+        assert!(p.is_idle(), "they ended");
     }
 
     #[test]

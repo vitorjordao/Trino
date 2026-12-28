@@ -26,6 +26,15 @@ struct Row {
     prefab: Option<String>,
     /// Display-only rows: parts inside a prefab instance.
     ghost: bool,
+    /// One of the level's files (issue #337), over its roots: 0 is its own,
+    /// `i` its part `i - 1`.
+    file: Option<usize>,
+}
+
+/// What `App::collapsed` calls the row of one of the level's files. (No
+/// entity has such an index.)
+pub fn file_row(whose: usize) -> Vec<usize> {
+    vec![usize::MAX - whose]
 }
 
 pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
@@ -88,15 +97,15 @@ fn collect(
     fn matches(e: &Entity, needle: &str) -> bool {
         e.name.to_lowercase().contains(needle) || e.children.iter().any(|c| matches(c, needle))
     }
-    fn rec(
+    fn rec<'a>(
         app: &App,
-        list: &[Entity],
+        list: impl Iterator<Item = (usize, &'a Entity)>,
         path: &mut Vec<usize>,
         depth: usize,
         needle: &str,
         rows: &mut Rows,
     ) {
-        for (i, e) in list.iter().enumerate() {
+        for (i, e) in list {
             if !needle.is_empty() && !matches(e, needle) {
                 continue;
             }
@@ -119,6 +128,7 @@ fn collect(
                     visible: e.visible,
                     prefab: e.prefab.as_ref().map(|p| p.path.clone()),
                     ghost: false,
+                    file: None,
                 }
             });
             if expanded {
@@ -130,7 +140,9 @@ fn collect(
                         ghost_rows(part, path, depth + 1, rows);
                     }
                 }
-                rec(app, &e.children, path, depth + 1, needle, rows);
+                // (Boxed: a list in a list has one type.)
+                let below: Box<dyn Iterator<Item = _>> = Box::new(e.children.iter().enumerate());
+                rec(app, below, path, depth + 1, needle, rows);
             }
             path.pop();
         }
@@ -146,19 +158,55 @@ fn collect(
             visible: e.visible,
             prefab: None,
             ghost: true,
+            file: None,
         });
         for child in &e.children {
             ghost_rows(child, owner, depth + 1, rows);
         }
     }
-    rec(
-        app,
-        &app.doc.scene.entities,
-        &mut Vec::new(),
-        0,
-        &needle,
-        &mut rows,
-    );
+    let scene = &app.doc.scene;
+    let roots = scene.entities.iter().enumerate();
+    if scene.parts.is_empty() {
+        rec(app, roots, &mut Vec::new(), 0, &needle, &mut rows);
+        return rows;
+    }
+    // The level's files, each over its roots.
+    let mut files: Vec<Vec<(usize, &Entity)>> = vec![Vec::new(); scene.parts.len() + 1];
+    for (i, e) in roots {
+        files[usize::from(e.part)].push((i, e));
+    }
+    let put_away = app.doc.away();
+    for (whose, roots) in files.into_iter().enumerate() {
+        let part = whose.checked_sub(1);
+        if !needle.is_empty() && !roots.iter().any(|(_, e)| matches(e, &needle)) {
+            continue;
+        }
+        let away = put_away.contains(&(whose as u16));
+        let row = file_row(whose);
+        let open = !away && (!app.collapsed.contains(&row) || !needle.is_empty());
+        rows.push(&row, true, || Row {
+            path: row.clone(),
+            depth: 0,
+            name: part.map_or(&scene.name, |i| &scene.parts[i]).clone(),
+            glyph: icon::FILE,
+            color: c::TEXT_WEAK,
+            has_children: !roots.is_empty() && !away,
+            visible: !away,
+            prefab: None,
+            ghost: false,
+            file: Some(whose),
+        });
+        if open {
+            rec(
+                app,
+                roots.into_iter(),
+                &mut Vec::new(),
+                1,
+                &needle,
+                &mut rows,
+            );
+        }
+    }
     rows
 }
 
@@ -306,6 +354,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             Vec2::new(ui.available_width(), row_h),
             Sense::click_and_drag(),
         );
+        if let Some(whose) = row.file {
+            file_header(app, ui, row, whose, rect);
+            continue;
+        }
         let is_sel = !row.ghost
             && (selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice()));
         if !row.ghost && reveal.as_ref() == Some(&row.path) {
@@ -669,6 +721,18 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
             to: None,
         });
     }
+    if !app.doc.scene.parts.is_empty() {
+        ui.menu_button(format!("{}  Move to file", icon::FILE), |ui| {
+            let here = app.doc.whose(path);
+            for whose in 0..=app.doc.scene.parts.len() {
+                let name = file_name(app, whose);
+                let other = whose != here || path.len() > 1;
+                if ui.add_enabled(other, egui::Button::new(name)).clicked() {
+                    app.cmds.push(Cmd::MoveToFile(moved_with(app, path), whose));
+                }
+            }
+        });
+    }
     ui.separator();
     if ui
         .button(RichText::new(format!("{}  Delete", icon::TRASH)).color(c::ERROR))
@@ -676,6 +740,168 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
     {
         app.cmds.push(Cmd::Delete(path.to_vec()));
     }
+}
+
+/// What a level's file is called in it.
+fn file_name(app: &App, whose: usize) -> String {
+    let scene = &app.doc.scene;
+    let part = whose.checked_sub(1).and_then(|i| scene.parts.get(i));
+    part.unwrap_or(&scene.name).clone()
+}
+
+/// What goes along when the row at `path` goes to a file: the selection it is
+/// in, or it alone.
+fn moved_with(app: &App, path: &[usize]) -> Vec<Vec<usize>> {
+    let selected = app.doc.selection();
+    match selected.iter().any(|p| p == path) {
+        true => selected,
+        false => vec![path.to_vec()],
+    }
+}
+
+/// The row of one of the level's files (issue #337).
+fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: Rect) {
+    let part = whose.checked_sub(1);
+    let active = usize::from(app.doc.active_part()) == whose;
+    let broken = part.and_then(|i| app.doc.part(i)?.broken.clone());
+    // (Beside its eye, which is a button of its own.)
+    let eye = part.filter(|_| broken.is_none());
+    let mut head = rect;
+    head.max.x -= if eye.is_some() { 26.0 } else { 0.0 };
+    let id = ui.id().with(("file", whose));
+    let resp = ui.interact(head, id, Sense::click_and_drag());
+    let label = format!("File {}", row.name);
+    resp.widget_info(|| {
+        let kind = egui::WidgetType::SelectableLabel;
+        egui::WidgetInfo::selected(kind, true, active, &label)
+    });
+    let painter = ui.painter().clone();
+    let bg = if resp.hovered() { c::BG3 } else { c::BG2 };
+    painter.rect_filled(rect, CornerRadius::same(5), bg);
+    let over = resp.dnd_hover_payload::<RowDrag>().is_some();
+    if over {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.5, c::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let cy = rect.center().y;
+    let text = |x: f32, s: &str, size: f32, color| {
+        let font = egui::FontId::proportional(size);
+        painter.text(Pos2::new(x, cy), egui::Align2::LEFT_CENTER, s, font, color)
+    };
+    let x0 = rect.min.x + 6.0;
+    if row.has_children {
+        let caret = Rect::from_center_size(Pos2::new(x0 + 6.0, cy), Vec2::splat(16.0));
+        let r = ui.interact(caret, id.with("caret"), Sense::click());
+        let open = !app.collapsed.contains(&row.path) || !app.hierarchy_filter.is_empty();
+        let glyph = if open {
+            icon::CARET_DOWN
+        } else {
+            icon::CARET_RIGHT
+        };
+        text(x0, glyph, 11.0, c::TEXT_FAINT);
+        if r.clicked() && !app.collapsed.remove(&row.path) {
+            app.collapsed.insert(row.path.clone());
+        }
+    }
+    let (glyph, color) = match (&broken, active) {
+        (Some(_), _) => (icon::WARNING, c::ERROR),
+        (None, true) => (icon::FILE_PLUS, c::ACCENT),
+        (None, false) => (icon::FILE, c::TEXT_WEAK),
+    };
+    text(x0 + 20.0, glyph, 14.0, color);
+    let color = match row.visible {
+        true if active => Color32::WHITE,
+        true => c::TEXT,
+        false => c::TEXT_FAINT,
+    };
+    let clip = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - 30.0, rect.max.y));
+    let font = egui::FontId::new(13.5, theme::bold());
+    painter.with_clip_rect(clip).text(
+        Pos2::new(x0 + 40.0, cy),
+        egui::Align2::LEFT_CENTER,
+        &row.name,
+        font,
+        color,
+    );
+    if let Some(i) = eye {
+        let eye = Rect::from_center_size(Pos2::new(rect.max.x - 14.0, cy), Vec2::splat(18.0));
+        let r = ui.interact(eye, id.with("eye"), Sense::click());
+        let (glyph, verb) = match row.visible {
+            true => (icon::EYE, "Put away"),
+            false => (icon::EYE_SLASH, "Bring back"),
+        };
+        r.widget_info(|| {
+            let name = format!("{verb} {}", row.name);
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+        });
+        let color = if r.hovered() {
+            Color32::WHITE
+        } else {
+            c::TEXT_FAINT
+        };
+        text(eye.min.x + 2.0, glyph, 13.0, color);
+        if r.clicked() {
+            app.cmds.push(Cmd::PutAway(i, row.visible));
+        }
+        r.on_hover_text("Out of the views while you work on another part; nothing is lost");
+    }
+    if let Some(p) = theme::dropped::<RowDrag>(&resp) {
+        app.cmds.push(Cmd::MoveToFile(moved_with(app, &p.0), whose));
+    }
+    if resp.clicked() && broken.is_none() && row.visible {
+        app.cmds.push(Cmd::ActiveFile(whose));
+    }
+    let file = match part {
+        Some(i) => app.doc.part(i).map(|p| p.file.clone()),
+        None => Some(app.doc.path.clone()),
+    };
+    let file = file.unwrap_or_default();
+    resp.context_menu(|ui| {
+        ui.set_min_width(220.0);
+        let mut item = |on: bool, glyph: &str, text: &str, cmd: Cmd| {
+            let button = egui::Button::new(format!("{glyph}  {text}"));
+            if ui.add_enabled(on, button).clicked() {
+                app.cmds.push(cmd);
+            }
+        };
+        let add = Cmd::Open(Dialog::new_part());
+        let here = !active && broken.is_none() && row.visible;
+        item(
+            here,
+            icon::FILE_PLUS,
+            "New entities go here",
+            Cmd::ActiveFile(whose),
+        );
+        if let Some(i) = part {
+            let (glyph, text) = match row.visible {
+                true => (icon::EYE_SLASH, "Put away"),
+                false => (icon::EYE, "Bring back"),
+            };
+            item(broken.is_none(), glyph, text, Cmd::PutAway(i, row.visible));
+            // (Once it has been saved.)
+            item(
+                file.is_file(),
+                icon::FOLDER_OPEN,
+                "Open by itself",
+                Cmd::OpenScene(file.clone()),
+            );
+        }
+        item(true, icon::PLUS, "Add a file to the level…", add);
+        if let Some(i) = part {
+            let text = "Remove from the level (its file stays)";
+            item(true, icon::LINK_BREAK, text, Cmd::RemovePart(i));
+        }
+    });
+    let hover = match &broken {
+        Some(why) => why.clone(),
+        None if active => format!("{}\nNew entities go in this file", file.display()),
+        None => format!("{}\nClick: new entities go in this file", file.display()),
+    };
+    resp.clone().on_hover_text(hover);
 }
 
 /// Palette of pleasant placeholder colors, cycled per new fake object.
@@ -867,6 +1093,13 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
     ui.separator();
     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
         app.cmds.push(Cmd::Open(Dialog::new_material("")));
+    }
+    if parent.is_none() && !app.doc.is_prefab() {
+        let r = ui.button(format!("{}  Another file of the level…", icon::FILE_PLUS));
+        let r = r.on_hover_text("A level can be several scene files, edited together");
+        if r.clicked() {
+            app.cmds.push(Cmd::Open(Dialog::new_part()));
+        }
     }
 }
 

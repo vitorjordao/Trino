@@ -73,7 +73,7 @@ pub use prefab::{
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
-    resolve_part,
+    resolve_part, resolve_without_into,
 };
 
 use serde::{Deserialize, Serialize};
@@ -2076,7 +2076,7 @@ impl Scene {
     }
 
     /// What this scene's own file has.
-    fn own(&self) -> std::borrow::Cow<'_, Scene> {
+    pub(crate) fn own(&self) -> std::borrow::Cow<'_, Scene> {
         if !self.entities.iter().any(level::marked) {
             return std::borrow::Cow::Borrowed(self);
         }
@@ -2248,15 +2248,17 @@ impl Scene {
         (last < list.len()).then(|| list.remove(last))
     }
 
-    /// Insert `entity` as the last child of `parent` (`None` = root).
-    /// Returns the new entity's path.
-    pub fn insert(&mut self, parent: Option<&[usize]>, entity: Entity) -> Option<Vec<usize>> {
+    /// Insert `entity` as the last child of `parent` (`None` = root, of the
+    /// file [`Entity::part`] says). Returns the new entity's path.
+    pub fn insert(&mut self, parent: Option<&[usize]>, mut entity: Entity) -> Option<Vec<usize>> {
         match parent {
             None => {
                 self.entities.push(entity);
                 Some(vec![self.entities.len() - 1])
             }
             Some(p) => {
+                // (It is in its root's file.)
+                level::clear(&mut entity);
                 let parent = self.get_mut(p)?;
                 parent.children.push(entity);
                 let mut path = p.to_vec();
@@ -2267,7 +2269,8 @@ impl Scene {
     }
 
     /// Move the entity at `from` under `new_parent` (`None` = root),
-    /// refusing to move an entity into its own subtree. Returns the new path.
+    /// refusing to move an entity into its own subtree. A child that becomes a
+    /// root stays in the file it was in. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
         if let Some(p) = new_parent
             && p.starts_with(from)
@@ -2282,7 +2285,9 @@ impl Scene {
                 t[depth] -= 1;
             }
         }
-        let entity = self.remove(from)?;
+        let part = self.entities.get(*from.first()?)?.part;
+        let mut entity = self.remove(from)?;
+        entity.part = part;
         self.insert(target.as_deref(), entity)
     }
 

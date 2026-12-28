@@ -520,6 +520,19 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more; every other UI test
   compares what is kept with what is made anew, on every frame.
 
+## A level in several files (issue #337, ADR 0105, `parts.rs`)
+
+- A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
+  each is (0 the level's own, `i` its part `i - 1`), `Doc::files` what each part's file said when it was read.
+- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part`.
+  A child's own `part` says nothing: ask `Doc::whose(path)`.
+- `Doc::save` writes the files whose text changed (`parts::changed`, which the kept copies use too) and
+  returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.
+- A file that changed outside: `Doc::reload_file(file, text)`. Ask `Doc::holds(file)`, never `doc.path == file`.
+- **Put away** is of the document and not of the scene: `resolved` leaves those parts out, so what reads it needs
+  nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit.
+- The last check names a problem by the part's file and its index there: `Doc::root_of`.
+
 ## Water (ADR 0015)
 
 - The material inspector's **Water surface** section (`inspector::water_editor`): a

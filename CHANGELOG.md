@@ -297,7 +297,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   It bakes, exports, plays and is checked as if it were one file, with the same bytes; references cross
   the files. Scenes are v17, written only for a level with parts. A project's own tool that reads scenes reads
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
-  (`part`, `parts`).
+  (`part`, `parts`). The editor opens the files as one level, with a row for each in the Hierarchy, and a save
+  writes only the ones that changed (File › Add File to Level).
 - **More that a prefab instance can change, and prefab variants** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own

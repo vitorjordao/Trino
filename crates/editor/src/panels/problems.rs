@@ -17,7 +17,7 @@ use trino_asset_pipeline::scene_check::{Checker, Level, Problem, scene_files};
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
-use crate::doc::DocKind;
+use crate::doc::{Doc, DocKind};
 use crate::theme::{self, c, icon};
 
 #[derive(Default)]
@@ -97,6 +97,18 @@ impl Row {
             return Some(at.clone());
         }
         scene.find_draw_name(&self.name)
+    }
+
+    /// The same in `doc`, whose scene has more roots than the file it is of
+    /// when it is a level in several.
+    fn placed(&self, doc: &Doc) -> Option<Vec<usize>> {
+        let mut row = self.clone();
+        if let (Some(at), Some(file)) = (&mut row.entity, &self.file)
+            && let Some(root) = at.first_mut()
+        {
+            *root = doc.root_of(file, *root).unwrap_or(usize::MAX);
+        }
+        row.find(&doc.scene)
     }
 }
 
@@ -195,7 +207,9 @@ impl App {
     /// The last check's problems the open document does not say itself.
     fn checked_only(&self) -> impl Iterator<Item = &Row> {
         let checked = self.problems.checked.iter().flat_map(|c| &c.rows);
-        checked.filter(|r| !r.live || r.file.as_ref() != Some(&self.doc.path))
+        // (Of a level in several files it says its parts' too.)
+        let here = |r: &Row| r.file.as_ref().is_some_and(|f| self.doc.holds(f));
+        checked.filter(move |r| !r.live || !here(r))
     }
 
     /// How many [`App::problems`] there are, for the tab's title.
@@ -231,7 +245,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(row) = self.problems.go.take()
-            && row.file.as_ref() == Some(&self.doc.path)
+            && row.file.as_ref().is_some_and(|f| self.doc.holds(f))
         {
             self.go_to_problem(&row);
         }
@@ -241,18 +255,23 @@ impl App {
     /// and go on the next frame.
     pub fn go_to_problem(&mut self, row: &Row) {
         let Some(file) = &row.file else { return };
-        if *file == self.doc.path {
-            if let Some(path) = row.find(&self.doc.scene) {
+        if self.doc.holds(file) {
+            if let Some(path) = row.placed(&self.doc) {
                 self.open_ancestors(&path);
                 self.cmds.push(Cmd::Select(Some(path.clone())));
                 self.cmds.push(Cmd::Focus(path));
             }
             return;
         }
+        // (A part's row is about the level it is in: there its references
+        // lead somewhere.)
+        let others = self.parked.iter().chain(&self.open_docs);
+        let level = others.filter(|d| !d.is_prefab()).find(|d| d.holds(file));
+        let scene = level.map_or(file, |d| &d.path).clone();
         self.cmds
             .push(match Library::logical_for_file(Path::new(""), file) {
                 Some(prefab) => Cmd::EditPrefab(prefab),
-                None => Cmd::OpenScene(file.clone()),
+                None => Cmd::OpenScene(scene),
             });
         self.problems.go = Some(row.clone());
     }
@@ -302,7 +321,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     Level::Error => (icon::X_CIRCLE, c::ERROR),
                     Level::Warning => (icon::WARNING, c::WARN),
                 };
-                let here = row.file.as_ref() == Some(&app.doc.path);
+                let here = row.file.as_ref().is_some_and(|f| app.doc.holds(f));
                 let mut text = egui::text::LayoutJob::default();
                 let mut add = |s: &str, color| {
                     let font = egui::TextStyle::Body.resolve(ui.style());

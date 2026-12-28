@@ -55,6 +55,63 @@ impl Part {
     }
 }
 
+/// Part `i` (from 0) of those the level at `level` lists, from its file, and
+/// its entities, marked as its own. A broken one has none.
+pub fn read_part(level: &Path, names: &[String], i: usize) -> (Part, Vec<Entity>) {
+    let name = &names[i];
+    let file = part_file(level, name);
+    let mut part = Part {
+        text: String::new(),
+        own: Scene::new(name.rsplit('/').next().unwrap_or(name)),
+        broken: None,
+        file,
+    };
+    let mut scene = || {
+        if let Some(why) = part_name_problem(name) {
+            return Err(why);
+        }
+        if names[..i].contains(name) {
+            return Err("it is in the list twice".into());
+        }
+        if part.file == level {
+            return Err("a level is not a part of itself".into());
+        }
+        if i >= u16::MAX as usize {
+            return Err("too many parts".into());
+        }
+        part.text = read(&part.file)?;
+        let scene =
+            Scene::from_ron(&part.text).map_err(|e| format!("{}: {e}", part.file.display()))?;
+        if !scene.parts.is_empty() {
+            return Err(format!(
+                "{} has parts of its own: a level is one list of files",
+                part.file.display()
+            ));
+        }
+        Ok(scene)
+    };
+    match scene() {
+        Ok(mut scene) => {
+            let mut entities = std::mem::take(&mut scene.entities);
+            entities.iter_mut().for_each(|e| e.part = i as u16 + 1);
+            part.own = scene;
+            (part, entities)
+        }
+        Err(why) => {
+            part.broken = Some(format!("part `{name}`: {why}"));
+            (part, Vec::new())
+        }
+    }
+}
+
+/// The text of a level's own file, when it is not what `text`, the one it
+/// has, says any more.
+pub fn own_text(scene: &Scene, text: &str) -> Option<String> {
+    let now = scene.own();
+    let same = Scene::from_ron(text).is_ok_and(|was| was == *now);
+    (!same).then(|| now.to_ron_over(text))
+}
+
 /// Where a part named `part` is, for the level at `level`.
 pub fn part_file(level: &Path, part: &str) -> PathBuf {
     let folder = level.parent().unwrap_or(Path::new(""));
@@ -98,59 +155,11 @@ impl Level {
             scene,
         };
         for i in 0..level.scene.parts.len() {
-            let (part, entities) = level.read_part(path, i);
+            let (part, entities) = read_part(path, &level.scene.parts, i);
             level.scene.entities.extend(entities);
             level.parts.push(part);
         }
         Ok(level)
-    }
-
-    fn read_part(&self, path: &Path, i: usize) -> (Part, Vec<Entity>) {
-        let names = &self.scene.parts;
-        let name = &names[i];
-        let file = part_file(path, name);
-        let mut part = Part {
-            text: String::new(),
-            own: Scene::new(name.rsplit('/').next().unwrap_or(name)),
-            broken: None,
-            file,
-        };
-        let mut scene = || {
-            if let Some(why) = part_name_problem(name) {
-                return Err(why);
-            }
-            if names[..i].contains(name) {
-                return Err("it is in the list twice".into());
-            }
-            if part.file == path {
-                return Err("a level is not a part of itself".into());
-            }
-            if i >= u16::MAX as usize {
-                return Err("too many parts".into());
-            }
-            part.text = read(&part.file)?;
-            let scene =
-                Scene::from_ron(&part.text).map_err(|e| format!("{}: {e}", part.file.display()))?;
-            if !scene.parts.is_empty() {
-                return Err(format!(
-                    "{} has parts of its own: a level is one list of files",
-                    part.file.display()
-                ));
-            }
-            Ok(scene)
-        };
-        match scene() {
-            Ok(mut scene) => {
-                let mut entities = std::mem::take(&mut scene.entities);
-                entities.iter_mut().for_each(|e| e.part = i as u16 + 1);
-                part.own = scene;
-                (part, entities)
-            }
-            Err(why) => {
-                part.broken = Some(format!("part `{name}`: {why}"));
-                (part, Vec::new())
-            }
-        }
     }
 
     /// Every file of the level, its own first.
@@ -216,7 +225,7 @@ pub(crate) fn roots(scene: &Scene, part: u16) -> Vec<Entity> {
 }
 
 /// Forget whose `e` and what is below it are.
-pub(crate) fn clear(e: &mut Entity) {
+pub fn clear(e: &mut Entity) {
     e.part = 0;
     e.children.iter_mut().for_each(clear);
 }

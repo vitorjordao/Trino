@@ -24,6 +24,7 @@ use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
+use crate::parts::Written;
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
 use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
@@ -212,6 +213,17 @@ pub enum Cmd {
     /// File › Save As: the open scene under a new name
     /// (`scenes/<name>.scene.ron`); the old file stays.
     SaveSceneAs(String),
+    /// The level in several files (issue #337): another of them, a new one or
+    /// one that is there; off the list again, its file staying.
+    AddPart(String),
+    RemovePart(usize),
+    /// These entities as roots of one of the level's files (0: its own, `i`
+    /// its part `i - 1`).
+    MoveToFile(Vec<Vec<usize>>, usize),
+    /// Which of them new entities go in, counted the same.
+    ActiveFile(usize),
+    /// A part out of the views and the Hierarchy, or back in them.
+    PutAway(usize, bool),
     /// File › Revert: the open document as its file has it (unsaved edits
     /// dropped, as an undoable step).
     Revert,
@@ -909,10 +921,13 @@ impl App {
         let hook = std::env::var("TRINO_EDITOR_SCENE").ok();
         let scene_path = crate::scenes::first(&root, hook.as_deref(), crate::scenes::interactive());
         let mut doc = match std::fs::read_to_string(&scene_path) {
-            Ok(text) => match Scene::from_ron(&text) {
-                Ok(s) => {
+            Ok(text) => match Doc::open(scene_path.clone(), text) {
+                Ok(doc) => {
                     log.info(format!("opened {}", scene_path.display()));
-                    Doc::scene(scene_path, s, text)
+                    for why in doc.broken_parts() {
+                        log.error(why);
+                    }
+                    doc
                 }
                 Err(e) => {
                     // Never an empty document on that path: the first save
@@ -1435,7 +1450,7 @@ impl App {
             water: (self.water_time(), self.ripples.as_slice()),
             audio: self.audio.totals.as_ref().map(|(_, t)| t),
             quality: Some(&self.quality.table),
-            memory: self.groups.ready_plans(),
+            memory: self.groups.ready_plans().map(|p| (p, &self.doc)),
             stereo_preview: self.game_view.stereo_view != trino_platform_pc::StereoView::Off,
             ships: self.ships,
             scene_path: &self.doc.path,
@@ -1623,6 +1638,8 @@ impl App {
     /// `expanded`; any other group starts open and closes through
     /// `collapsed`.)
     pub(crate) fn open_ancestors(&mut self, path: &[usize]) {
+        let file = crate::panels::hierarchy::file_row(self.doc.whose(path));
+        self.collapsed.remove(&file);
         for depth in 1..path.len() {
             let above = &path[..depth];
             let instance = self
@@ -1753,7 +1770,8 @@ impl App {
         let folders: Vec<PathBuf> = std::iter::once(&self.doc)
             .chain(&self.open_docs)
             .chain(&self.parked)
-            .filter_map(|d| crate::scenes::folder_to_watch(&d.path, &self.watched))
+            .flat_map(Doc::paths)
+            .filter_map(|p| crate::scenes::folder_to_watch(p, &self.watched))
             .collect();
         for folder in folders {
             if self.watched.folders.contains(&folder) {
@@ -2025,9 +2043,7 @@ impl App {
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {
-                if self.scene_is_open(&p) {
-                    self.external_doc_change(&p, text);
-                }
+                self.external_doc_change(&p, text);
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
@@ -2058,47 +2074,41 @@ impl App {
         }
     }
 
+    /// `path` has another text on disk: the documents it is of (a scene's own
+    /// tab and a level it is a part of) follow.
     fn external_doc_change(&mut self, path: &Path, text: Option<String>) {
         let Some(text) = text else {
             return;
         };
-        let front = self.doc.path == path;
-        let doc = if front {
-            &mut self.doc
-        } else if let Some(d) = self.parked.as_mut().filter(|d| d.path == path) {
-            d
-        } else if let Some(d) = self.open_docs.iter_mut().find(|d| d.path == path) {
-            // A scene in a background tab follows its file too: switching
-            // back to it must not show (and later save) the old content.
-            d
-        } else {
-            return;
-        };
-        if *text == *doc.disk_text {
-            return;
-        }
-        if doc.dirty() {
-            self.log.toast(
-                Level::Warn,
-                format!(
-                    "{} changed on disk, but you have unsaved edits: Save keeps yours, \
-                     File › Revert loads the file's",
-                    path.display()
-                ),
-            );
-            return;
-        }
-        match parse_doc(&doc.kind, &text) {
-            Ok(scene) => {
-                doc.reload_from(scene, text);
+        // (Those in a background tab too: switching back to one must not show,
+        // and later save, the old content.)
+        let docs = std::iter::once(&mut self.doc)
+            .chain(&mut self.parked)
+            .chain(&mut self.open_docs);
+        for doc in docs.filter(|d| d.holds(path)) {
+            if doc.text_on_disk(path) == Some(text.as_str()) {
+                continue;
+            }
+            if doc.edited(path) {
                 self.log.toast(
+                    Level::Warn,
+                    format!(
+                        "{} changed on disk, but you have unsaved edits: Save keeps yours, \
+                         File › Revert loads the file's",
+                        path.display()
+                    ),
+                );
+                continue;
+            }
+            match doc.reload_file(path, &text) {
+                Ok(()) => self.log.toast(
                     Level::Ok,
                     format!("{} reloaded (external change)", path.display()),
-                );
+                ),
+                Err(e) => self
+                    .log
+                    .toast(Level::Error, format!("external change is invalid: {e}")),
             }
-            Err(e) => self
-                .log
-                .toast(Level::Error, format!("external change is invalid: {e}")),
         }
     }
 
@@ -2140,9 +2150,10 @@ impl App {
             }
             Cmd::SelectAll => {
                 let mut all = Vec::new();
-                for (i, _) in self.doc.scene.entities.iter().enumerate() {
+                for i in 0..self.doc.scene.entities.len() {
                     all.push(vec![i]);
                 }
+                all.retain(|p| !self.doc.is_away(p));
                 self.doc.select_many(all);
             }
             Cmd::DeleteSelection => {
@@ -2309,6 +2320,7 @@ impl App {
                     parent
                 };
                 entity.name = self.doc.scene.unique_name(&entity.name);
+                entity.part = self.doc.active_part();
                 let path = self
                     .doc
                     .scene
@@ -2358,6 +2370,31 @@ impl App {
                     .ok_or("cannot move an entity into itself")?;
                 self.doc.selected = Some(new);
             }
+            Cmd::AddPart(name) => {
+                self.doc.add_part(&name)?;
+                self.log.toast(
+                    Level::Ok,
+                    format!("{} `{name}` is a part of this level", icon::FILE_PLUS),
+                );
+            }
+            Cmd::RemovePart(i) => {
+                let name = self.doc.scene.parts.get(i).cloned().unwrap_or_default();
+                self.doc.remove_part(i)?;
+                self.log.toast(
+                    Level::Ok,
+                    format!("`{name}` is no part of this level any more; its file stays"),
+                );
+            }
+            Cmd::MoveToFile(paths, whose) => {
+                self.doc.move_to_part(&paths, whose)?;
+            }
+            Cmd::ActiveFile(whose) => {
+                let part = whose
+                    .checked_sub(1)
+                    .and_then(|i| self.doc.scene.parts.get(i));
+                self.doc.active = part.cloned().unwrap_or_default();
+            }
+            Cmd::PutAway(i, away) => self.doc.set_away(i, away),
             Cmd::MakePrefab(path, name) => {
                 if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
@@ -2783,9 +2820,9 @@ impl App {
                 } else {
                     let text = std::fs::read_to_string(&path)
                         .map_err(|e| format!("{}: {e}", path.display()))?;
-                    let scene =
-                        Scene::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))?;
-                    Some((scene, text))
+                    let doc = Doc::open(path.clone(), text)
+                        .map_err(|e| format!("{}: {e}", path.display()))?;
+                    Some(doc)
                 };
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
@@ -2794,12 +2831,16 @@ impl App {
                 if let Some(i) = self.open_docs.iter().position(|d| d.path == path) {
                     return self.run(Cmd::SwitchScene(i), ctx);
                 }
-                let Some((scene, text)) = loaded else {
+                let Some(doc) = loaded else {
                     return Ok(());
                 };
-                self.show_scene(Doc::scene(path.clone(), scene, text));
+                let broken = doc.broken_parts();
+                self.show_scene(doc);
                 self.log
                     .toast(Level::Ok, format!("opened {}", path.display()));
+                for why in broken {
+                    self.log.toast(Level::Error, why);
+                }
             }
             Cmd::NewScene(name) => {
                 if !pipeline::manifest::edit::valid_name(&name) {
@@ -2839,6 +2880,13 @@ impl App {
                 if path.exists() || self.scene_is_open(&path) {
                     return Err(format!("{} already exists", path.display()));
                 }
+                if !self.doc.scene.parts.is_empty() && self.doc.path.parent() != path.parent() {
+                    return Err(format!(
+                        "the parts of this level are files beside {}: a copy in another folder \
+                         would not find them",
+                        self.doc.path.display()
+                    ));
+                }
                 let old = std::mem::replace(&mut self.doc.path, path.clone());
                 self.doc.scene.name = name;
                 if let Err(e) = self.save_doc() {
@@ -2854,10 +2902,13 @@ impl App {
                 let path = self.doc.path.clone();
                 let text = std::fs::read_to_string(&path)
                     .map_err(|e| format!("nothing to revert to: {}: {e}", path.display()))?;
-                let scene = parse_doc(&self.doc.kind, &text)
+                self.doc
+                    .revert(text.clone())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
-                self.doc.reload_from(scene, text.clone());
                 self.written.insert(path.clone(), text);
+                for why in self.doc.broken_parts() {
+                    self.log.toast(Level::Error, why);
+                }
                 self.log.toast(
                     Level::Ok,
                     format!(
@@ -2995,7 +3046,7 @@ impl App {
                 }
             }
             Cmd::Export(out) => {
-                let (code, warnings) = trino_scene::codegen::to_rust(&self.doc.scene, &self.lib);
+                let (code, warnings) = trino_scene::codegen::to_rust(&self.doc.flat()?, &self.lib);
                 for w in warnings {
                     self.log.warn(w);
                 }
@@ -3181,16 +3232,13 @@ impl App {
             self.save_doc()?;
             saved.push(self.doc.path.clone());
         }
-        let mut lost = Vec::new();
+        let mut written = Vec::new();
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         for d in others.filter(|d| d.dirty()) {
-            lost.push((d.path.clone(), d.save()?));
-            self.written.insert(d.path.clone(), d.disk_text.to_string());
+            written.extend(d.save()?);
+            saved.push(d.path.clone());
         }
-        for (path, lost) in lost {
-            self.warn_lost(&path, &lost);
-            saved.push(path);
-        }
+        self.note_written(written);
         if !saved.is_empty() {
             self.check_files(saved);
         }
@@ -3199,11 +3247,18 @@ impl App {
         Ok(())
     }
 
+    /// A save wrote these files: the watcher's news of them is no news, what
+    /// they lost is said, and another tab that has one of them follows.
+    fn note_written(&mut self, written: Vec<Written>) {
+        for w in written {
+            self.written.insert(w.file.clone(), w.text.to_string());
+            self.warn_lost(&w.file, &w.lost);
+            self.external_doc_change(&w.file, Some(w.text.to_string()));
+        }
+    }
+
     pub fn save_doc(&mut self) -> Result<(), String> {
-        let path = self.doc.path.clone();
-        let lost = self.doc.save()?;
-        self.written
-            .insert(path.clone(), self.doc.disk_text.to_string());
+        let written = self.doc.save()?;
         if let DocKind::Prefab { logical } = &self.doc.kind
             && let Some(root) = self.doc.scene.entities.first()
         {
@@ -3211,11 +3266,22 @@ impl App {
                 .prefabs
                 .insert(logical.clone(), Prefab::new(root.clone()));
         }
+        let files: Vec<String> = written
+            .iter()
+            .map(|w| w.file.display().to_string())
+            .collect();
         self.log.toast(
             Level::Ok,
-            format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
+            match files.is_empty() {
+                true => format!(
+                    "{} {} has nothing to save",
+                    icon::FLOPPY_DISK,
+                    self.doc.title()
+                ),
+                false => format!("{} saved {}", icon::FLOPPY_DISK, files.join(", ")),
+            },
         );
-        self.warn_lost(&path, &lost);
+        self.note_written(written);
         self.check_saved();
         self.keep_unsaved();
         Ok(())
@@ -3331,6 +3397,9 @@ impl App {
                 ) {
                     self.cmds
                         .push(Cmd::Open(Dialog::save_scene_as(&self.doc.scene.name)));
+                }
+                if item(ui, scene_doc, icon::FILE_PLUS, "Add File to Level…", "") {
+                    self.cmds.push(Cmd::Open(Dialog::new_part()));
                 }
                 if item(ui, self.any_dirty(), icon::FLOPPY_DISK, "Save All", "") {
                     self.cmds.push(Cmd::SaveAll);
@@ -4217,6 +4286,10 @@ impl App {
             "Ctrl+Shift+S",
             Cmd::Open(Dialog::save_scene_as(&self.doc.scene.name)),
         );
+        if !self.doc.is_prefab() {
+            let add_file = Cmd::Open(Dialog::new_part());
+            add("Add a file to the level…".into(), "File", add_file);
+        }
         add("Save all".into(), "File", Cmd::SaveAll);
         add("Revert to the saved file".into(), "File", Cmd::Revert);
         add(
@@ -4959,8 +5032,8 @@ impl App {
         std::iter::once(&self.doc)
             .chain(self.parked.as_ref())
             .chain(self.open_docs.iter())
-            .filter(|d| d.dirty())
-            .map(|d| d.path.display().to_string())
+            .flat_map(Doc::unsaved)
+            .map(|p| p.display().to_string())
             .collect()
     }
 
@@ -4978,10 +5051,10 @@ impl App {
                 return;
             }
             Leave::Tab => tab
-                .map(|i| &self.open_docs[i])
-                .filter(|d| d.dirty())
-                .map(|d| d.path.display().to_string())
-                .into_iter()
+                .map(|i| self.open_docs[i].unsaved())
+                .unwrap_or_default()
+                .iter()
+                .map(|p| p.display().to_string())
                 .collect(),
             _ => self.unsaved(),
         };
@@ -5024,11 +5097,8 @@ impl App {
         }
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
-                let d = &mut app.open_docs[i];
-                let lost = d.save()?;
-                let path = d.path.clone();
-                app.written.insert(path.clone(), d.disk_text.to_string());
-                app.warn_lost(&path, &lost);
+                let written = app.open_docs[i].save()?;
+                app.note_written(written);
                 Ok(())
             }
             (Leave::Tab, None) => Ok(()),
@@ -6204,7 +6274,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     water: (app.water_time(), app.ripples.as_slice()),
                     audio: app.audio.totals.as_ref().map(|(_, t)| t),
                     quality: Some(&app.quality.table),
-                    memory: app.groups.ready_plans(),
+                    memory: app.groups.ready_plans().map(|p| (p, &app.doc)),
                     stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
                     ships: app.ships,
                     scene_path: &app.doc.path,

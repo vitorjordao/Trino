@@ -82,7 +82,12 @@ impl Game for Told {
         }
         if std::env::var_os("TAKES_CLOCK").is_some() {
             match link.clock(dt) {
-                Some(dt) => self.time += dt,
+                Some(dt) => {
+                    self.time += dt;
+                    if self.updates.is_multiple_of(10) {
+                        say.push(format!("RUNS at {:.4}", self.time));
+                    }
+                }
                 None if self.updates.is_multiple_of(10) => {
                     say.push(format!("HELD at {:.4}", self.time));
                 }
@@ -125,7 +130,8 @@ impl Run {
     fn start(root: &Path, vars: &[(&str, String)]) -> Run {
         let mut cmd = Command::new(std::env::current_exe().unwrap());
         cmd.args(["child", "--exact", "--ignored", "--nocapture"])
-            .env("PLAY_LINK_CHILD", root)
+            // As a host crate spells it: its own folder, and up.
+            .env("PLAY_LINK_CHILD", root.join("pc/.."))
             .env("TRINO_HEADLESS", "1")
             .env("TRINO_SMOKE_FRAMES", "150")
             .stdin(Stdio::null())
@@ -203,7 +209,7 @@ fn gpu_missing(lines: &[String]) -> bool {
 /// manifest lists only `listed`.
 fn project() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
-    for d in ["assets", "scenes", "levels"] {
+    for d in ["assets", "scenes", "levels", "pc"] {
         std::fs::create_dir_all(dir.path().join(d)).unwrap();
     }
     std::fs::write(
@@ -347,24 +353,27 @@ fn pause_and_step_reach_a_game_that_takes_them() {
     for _ in 0..3 {
         assert_eq!(run.wait("held", held), "HELD at 0.0000");
     }
+    let t = Instant::now();
     set(true, 2);
     run.wait("stepped", |l| l == "HELD at 0.0333");
-    let t = Instant::now();
     for _ in 0..3 {
         assert_eq!(run.wait("held", held), "HELD at 0.0333");
     }
-    // Three times ten frames at 60 a second (whatever was read already).
+    // Three times ten frames at 60 a second, all of them after the steps.
     assert!(
         t.elapsed() > Duration::from_millis(250),
         "{:?}",
         t.elapsed()
     );
+    // It runs on, and holds again where it got to. (Lines from before it ran
+    // may still wait to be read: the ones after `RUNS` are not those.)
+    let at = |l: &str| -> f32 { l.rsplit(' ').next().unwrap().parse().unwrap() };
     set(false, 2);
-    std::thread::sleep(Duration::from_millis(300));
+    let ran = run.wait("ran on", |l| l.starts_with("RUNS at ") && at(l) > 0.1);
     set(true, 2);
     let after = run.wait("held again", held);
-    let at: f32 = after["HELD at ".len()..].parse().unwrap();
-    assert!(at > 0.1, "it ran on: {after}");
+    assert!(at(&after) >= at(&ran), "{ran}, then {after}");
+    assert_eq!(run.wait("held", held), after);
 }
 
 /// A saved scene, prefab, asset or file of the game's own is told once, with

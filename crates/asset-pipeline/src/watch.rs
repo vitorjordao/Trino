@@ -136,24 +136,45 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     let assets_root = std::path::absolute(&assets_root).unwrap_or(assets_root);
     let out_dir = std::path::absolute(&out_dir).unwrap_or(out_dir);
     let watched_root = assets_root.clone();
-    // Event paths arrive absolute: compare against the absolute directory.
     let abs_root = std::fs::canonicalize(&assets_root).unwrap_or_else(|_| assets_root.clone());
-    let materials_dir = abs_root.join("materials");
-    // Baked scenes ([scenes.*]) also depend on scenes/ and prefabs/ (next
-    // to assets/) and on materials.
-    let project = abs_root.parent().map(Path::to_path_buf);
+    let project = watched_root.parent().map(Path::to_path_buf);
+    // The system names a file by the path its folder was watched with, or by
+    // its real one: Windows and Linux do the first, macOS the second. The
+    // folder as it was given comes first: a real one can be the beginning of
+    // it (`game/pc/..`).
+    let assets_name = PathBuf::from(assets_root.file_name().unwrap_or_default());
+    let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+    if let Some(given) = &project {
+        roots.push((given.clone(), PathBuf::new()));
+        roots.extend(given.canonicalize().ok().map(|r| (r, PathBuf::new())));
+    }
+    roots.push((abs_root, assets_name.clone()));
+    // A changed file's path from the project's folder.
+    let from_project = move |p: &Path| -> Option<PathBuf> {
+        let (rest, below) = roots
+            .iter()
+            .find_map(|(root, below)| Some((p.strip_prefix(root).ok()?, below)))?;
+        Some(below.join(rest))
+    };
     let also: Vec<PathBuf> = also
         .iter()
         .filter_map(|d| {
-            let d = abs_root.parent()?.join(d);
+            let d = project.as_ref()?.join(d);
             d.canonicalize().ok().filter(|d| d.is_dir())
         })
         .collect();
+    // Baked scenes ([scenes.*]) also depend on scenes/ and prefabs/ (next
+    // to assets/) and on materials.
+    let scene_inputs = [
+        assets_name.join("materials"),
+        PathBuf::from("scenes"),
+        PathBuf::from("prefabs"),
+    ];
     let bakes = [
-        abs_root.clone(),
-        abs_root.with_file_name("scenes"),
-        abs_root.with_file_name("prefabs"),
-        abs_root.with_file_name(crate::ui::UI_DIR),
+        assets_name,
+        PathBuf::from("scenes"),
+        PathBuf::from("prefabs"),
+        PathBuf::from(crate::ui::UI_DIR),
     ];
     let has_scenes = {
         let root = assets_root.clone();
@@ -180,17 +201,19 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     .filter(|e| !matches!(e.event.kind, EventKind::Access(_)))
                     .flat_map(|e| &e.event.paths)
                     .collect();
-                // `assets/materials/` holds scene-layer RON, not bake inputs.
+                let paths: Vec<(&PathBuf, Option<PathBuf>)> =
+                    paths.into_iter().map(|p| (p, from_project(p))).collect();
                 let mut ids = Vec::new();
-                if paths.iter().any(|p| {
-                    let scene_input = p.starts_with(&materials_dir)
-                        || project.as_ref().is_some_and(|r| {
-                            p.starts_with(r.join("scenes")) || p.starts_with(r.join("prefabs"))
-                        });
-                    // (A folder of the game's own is not the bake's to read.)
-                    let own = also.iter().any(|d| p.starts_with(d))
-                        && !bakes.iter().any(|d| p.starts_with(d));
-                    !own && (!scene_input || has_scenes())
+                if paths.iter().any(|(p, rel)| {
+                    let under = |dirs: &[PathBuf]| {
+                        rel.as_ref()
+                            .is_some_and(|r| dirs.iter().any(|d| r.starts_with(d)))
+                    };
+                    // `assets/materials/` holds scene-layer RON, not bake
+                    // inputs, and a folder of the game's own is not the
+                    // bake's to read.
+                    let own = also.iter().any(|d| p.starts_with(d)) && !under(&bakes);
+                    !own && (!under(&scene_inputs) || has_scenes())
                 }) {
                     // The stamp follows every rebake, so the next start of a
                     // tool that asks (`bake_if_stale`) finds the baked folder
@@ -203,10 +226,8 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     }
                 }
                 let mut files: Vec<String> = Vec::new();
-                for p in paths {
-                    let Some(rel) = project.as_ref().and_then(|r| p.strip_prefix(r).ok()) else {
-                        continue;
-                    };
+                for (p, rel) in paths {
+                    let Some(rel) = rel else { continue };
                     let name = rel.file_name().unwrap_or_default().to_string_lossy();
                     if passing(&name) || p.is_dir() {
                         continue;

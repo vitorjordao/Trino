@@ -259,3 +259,61 @@ fn every_changed_file_is_named_from_the_projects_folder() {
     std::fs::remove_file(root.join("levels/last.bin")).unwrap();
     told("levels/last.bin");
 }
+
+/// The system names a changed file by the path the folder was watched with,
+/// or by its real one, as it likes: a project reached through a link, or by a
+/// path with `..` in it (Windows: any path that is not the canonical one), is
+/// told of the same names, and its scenes are still scenes.
+#[test]
+fn a_project_reached_by_another_path_names_its_files_the_same() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    for d in [
+        "scenes",
+        "levels",
+        "pc",
+        "assets/shared",
+        "assets/materials",
+    ] {
+        std::fs::create_dir_all(real.join(d)).unwrap();
+    }
+    std::fs::write(real.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let mut ways = vec![real.clone(), real.join("pc/..")];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ways.push(link);
+    }
+    for (i, root) in ways.iter().enumerate() {
+        let out = dir.path().join(format!("out{i}"));
+        bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+        let (tx, rx) = mpsc::channel::<Changed>();
+        let also = ["levels".into()];
+        let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+            let _ = tx.send(c);
+        });
+        let Ok(_guard) = guard else {
+            eprintln!("skipping: file watching unavailable here");
+            return;
+        };
+        for file in [
+            "scenes/a.scene.ron",
+            "levels/one.bin",
+            "assets/materials/m.mat.ron",
+            "assets/shared/b.txt",
+        ] {
+            std::fs::write(real.join(file), format!("{i}")).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut told = Vec::new();
+            while !told.iter().any(|f| f == file) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(c) => told.extend(c.files),
+                    Err(_) => panic!("{}: never told of {file}: {told:?}", root.display()),
+                }
+            }
+        }
+    }
+}

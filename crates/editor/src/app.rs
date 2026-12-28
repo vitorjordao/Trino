@@ -2156,6 +2156,8 @@ impl App {
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
         for cmd in cmds {
+            // (One edit at a time: of two, what is followed could be another.)
+            self.doc.sync();
             if let Err(e) = self.run(cmd, ctx) {
                 self.log.toast(Level::Error, e);
             }

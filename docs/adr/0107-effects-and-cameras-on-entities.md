@@ -143,13 +143,21 @@ from the project's files, the 64 nearest to the eye of those that play something
   a deletion before it, an undo, all of them move it. `Doc::sync` already makes a patch of every edit, so the
   path followed (`Doc::follow`) is carried through that patch (`changes::carry`), whoever made the edit: a
   command needs nothing for it. An edit does not say what it moved, so the entity is known by what it is.
-  Where that does not tell, the view stays where it is, is its own again, and the Console says why. It is
-  never through another camera. That is so for:
+  Where that does not tell, the view stays where it is, is its own again, and the Console says why. That is
+  so for:
   - a camera that is deleted (undone, it is not looked through again), hidden, or without the component;
   - Unpack Prefab, which makes the instance's cameras other entities' own;
-  - an edit that moves one of several alike in all but their place, when nothing says which one it was.
+  - one that may be any of several alike: put exactly where another like it is, or of two equal in every
+    field, place too, in one list, when either is deleted or put elsewhere. One of several alike under
+    another parent is found again only when nothing else changed.
 
-  Two entities equal in every field, place too, cannot be told apart; the picture is the same through both.
+  So after one edit the view is through its camera or through none. Two things cannot be told, and there it
+  can be another without a word:
+  - two entities equal in every field, in one place of the world. Put one before the other in a list and the
+    scene is the same as it was. The picture is the same through both, until one of them is edited;
+  - several edits that come as one: a file another program wrote, or the undo of two commands of one frame.
+    (The commands of a frame are taken in one by one.) If the camera is gone and one like it has come, it is
+    taken for the same, moved.
 - **An instance of a prefab with several cameras**: each is in the command palette by its path. Look through in
   the Inspector and the small picture take the first.
 - **The selected camera has a small picture** in the corner of the Scene view, of what it sees, and lines

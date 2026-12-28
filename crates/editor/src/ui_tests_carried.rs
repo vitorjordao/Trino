@@ -699,6 +699,52 @@ fn the_view_goes_where_its_camera_goes() {
     assert!(said(&h).contains("eye is hidden"), "{}", said(&h));
     undo(&mut h);
 
+    // Deleted, and another like it made elsewhere in the same frame: two edits.
+    cmd(&mut h, Cmd::Delete(vec![2]));
+    look(&mut h, "eye");
+    let mut other = h.state().doc.scene.entities[1].clone();
+    other.transform.pos[0] = 7.0;
+    let last = h.state().doc.scene.entities.len() - 1;
+    let app = h.state_mut();
+    app.cmds.push(Cmd::Delete(vec![1]));
+    app.cmds.push(Cmd::Create {
+        parent: Some(vec![1]),
+        entity: Box::new(other),
+    });
+    h.run_steps(4);
+    assert_eq!(entity(&h, "eye").transform.pos[0], 7.0);
+    assert_eq!(through(&h), None);
+    // One made in this frame can be looked through in it.
+    let made = Box::new(camera_at("made", [40.0, 1.0, -4.0], None));
+    let app = h.state_mut();
+    app.cmds.push(Cmd::Create {
+        parent: None,
+        entity: made,
+    });
+    app.cmds.push(Cmd::LookThrough(Some((vec![last], 0))));
+    h.run_steps(4);
+    assert_eq!(through(&h), Some(vec![last]), "{}", said(&h));
+    assert!(near(x(&h), 40.0));
+    for _ in 0..3 {
+        undo(&mut h);
+    }
+    assert_eq!(h.state().doc.scene.entities.len(), last + 2);
+
+    // Two equal in all there is, and one of them put elsewhere: the view does
+    // not go on through the other without a word.
+    let app = h.state_mut();
+    app.doc.scene.entities[2] = app.doc.scene.entities[1].clone();
+    h.run_steps(3);
+    look(&mut h, "eye");
+    let to = Some(vec![3]);
+    let from = vec![1];
+    cmd(&mut h, Cmd::Reparent { from, to });
+    assert_eq!(through(&h), None);
+    let why = said(&h);
+    assert!(why.contains("looking through eye") && why.contains("told from another"));
+    undo(&mut h);
+    undo(&mut h);
+
     // The second camera of the prefab, by its name in the command palette.
     h.key_press_modifiers(Modifiers::COMMAND, egui::Key::K);
     h.run_steps(3);

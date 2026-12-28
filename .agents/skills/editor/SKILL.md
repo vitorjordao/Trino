@@ -417,8 +417,9 @@ picture lacks it.
 **A path kept from frame to frame** is another entity's after an edit before it. `Doc::follow(path)` has
 `Doc::sync` carry one through every edit, whatever made it (`changes::carry`, by what the entity is), and
 `Doc::followed()` is where it is now, `None` when it is gone or not to be told from another: say so then
-(`Through::keep` gives the reason), never go on with the old path. There is one, the camera looked
-through; for more, make it a list.
+(`Through::keep` gives the reason), never go on with the old path. It is sure of one edit, not of several
+taken as one: `run_cmds` syncs before each command. There is one path, the camera looked through; for
+more, make it a list.
 
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
 (`panels/props.rs`; the gizmos are `tools/prop_gizmo.rs`, drawn by `viewport::props`). A prefab instance's parts have a **More**

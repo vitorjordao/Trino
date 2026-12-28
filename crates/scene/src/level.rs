@@ -97,17 +97,33 @@ impl Level {
             parts: Vec::new(),
             scene,
         };
+        // The files as the disk has them: a link, or a name in other case where
+        // the disk makes no difference, is the same file under two names.
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let own = real(path);
+        let mut seen = BTreeSet::new();
         for i in 0..level.scene.parts.len() {
-            let (part, entities) = level.read_part(path, i);
+            let name = &level.scene.parts[i];
+            let refused = part_name_problem(name).or_else(|| {
+                let file = real(&part_file(path, name));
+                if file == own {
+                    Some("a level is not a part of itself".into())
+                } else if i >= u16::MAX as usize {
+                    Some("too many parts".into())
+                } else {
+                    (!seen.insert(file)).then(|| "it is in the list twice".into())
+                }
+            });
+            let (part, entities) = level.read_part(path, i, refused);
             level.scene.entities.extend(entities);
             level.parts.push(part);
         }
         Ok(level)
     }
 
-    fn read_part(&self, path: &Path, i: usize) -> (Part, Vec<Entity>) {
-        let names = &self.scene.parts;
-        let name = &names[i];
+    /// Part `i`, or why it is `refused` before its file is read.
+    fn read_part(&self, path: &Path, i: usize, refused: Option<String>) -> (Part, Vec<Entity>) {
+        let name = &self.scene.parts[i];
         let file = part_file(path, name);
         let mut part = Part {
             text: String::new(),
@@ -115,18 +131,9 @@ impl Level {
             broken: None,
             file,
         };
-        let mut scene = || {
-            if let Some(why) = part_name_problem(name) {
+        let scene = || {
+            if let Some(why) = refused {
                 return Err(why);
-            }
-            if names[..i].contains(name) {
-                return Err("it is in the list twice".into());
-            }
-            if part.file == path {
-                return Err("a level is not a part of itself".into());
-            }
-            if i >= u16::MAX as usize {
-                return Err("too many parts".into());
             }
             part.text = read(&part.file)?;
             let scene =
@@ -251,9 +258,15 @@ pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
 }
 
 /// `files` without the ones another of them has as a part: what a tool goes
-/// through to see each entity of a project once, where it is.
+/// through to see each entity of a project once, where it is. One with parts of
+/// its own stays: it is in no level, whatever lists it, and what is in its parts
+/// is seen nowhere else.
 pub fn without_parts(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
-    let parts: BTreeSet<PathBuf> = parts_of(&files).into_iter().flat_map(|(_, p)| p).collect();
+    let levels = parts_of(&files);
+    let mut parts: BTreeSet<PathBuf> = levels.iter().flat_map(|(_, p)| p.clone()).collect();
+    for (level, _) in &levels {
+        parts.remove(level);
+    }
     files.retain(|f| !parts.contains(f));
     files
 }

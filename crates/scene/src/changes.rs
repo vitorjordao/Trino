@@ -909,7 +909,6 @@ impl Library {
         let logical = given.prefab.clone();
         let targets = self.apart(scene);
         let before = self.told(&logical, scene, targets);
-        let led = self.astray(&logical);
         let prefab = self.prefabs[&logical].clone();
         self.insert_prefab(&logical, given.content);
         let instance = put_at(scene, path, left);
@@ -920,13 +919,12 @@ impl Library {
         }
         let root = &self.prefabs[&logical].root.name;
         // (In a part that is hidden too: the bake says nothing of it, yet.)
-        let mut astray = self.astray(&logical);
-        astray.retain(|name| !led.contains(name));
+        let astray = self.astray(&logical);
         let refers = now[0]
             .iter()
             .filter_map(|(_, m)| Some(m.split_once("refers to `")?.1));
         let refers = refers.filter_map(|m| m.split('`').next());
-        let nowhere = refers.chain(astray.iter().map(|(_, to)| &**to)).collect();
+        let nowhere = refers.chain(astray.iter().map(|to| &**to)).collect();
         if let Some((part, r)) = named_in(changes, root, &nowhere) {
             let part = part_name(&part, root);
             let why = format!(
@@ -977,8 +975,8 @@ impl Library {
     }
 
     /// The names that lead nowhere, or to several, in any instance of the
-    /// prefab `logical`, whether it is seen or not, each with whose it is.
-    fn astray(&self, logical: &str) -> HashSet<(String, String)> {
+    /// prefab `logical`, whether it is seen or not.
+    fn astray(&self, logical: &str) -> HashSet<String> {
         let scene = any_instance(logical);
         let all = authored(&scene, self);
         let mut out = HashSet::new();
@@ -986,8 +984,7 @@ impl Library {
             let fields = e.entity.blocks().flat_map(|b| &b.fields);
             let refs = fields.flat_map(|f| f.value.refs());
             let wrong = refs.filter_map(|r| all.target(i, r).err());
-            let to = wrong.filter_map(|why| Some(why.split('`').nth(1)?.to_string()));
-            out.extend(to.map(|to| (e.name.clone(), to)));
+            out.extend(wrong.filter_map(|why| Some(why.split('`').nth(1)?.to_string())));
         }
         out
     }

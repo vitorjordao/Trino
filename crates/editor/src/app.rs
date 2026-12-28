@@ -4599,7 +4599,7 @@ impl App {
             &self.lib,
             target,
             screen,
-            &self.project.collision,
+            (&self.project.collision, &self.particles),
             self.simulate_controller,
         ) {
             Ok(session) => {

@@ -1507,9 +1507,9 @@ impl Viewport {
             let typing = ui.ctx().egui_wants_keyboard_input();
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
+            session.particle_scale = scale;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
-            use trino_core::Game as _;
-            session.game.render(&mut *self.renderer);
+            session.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
                 tris: self.renderer.stats().tris as usize,

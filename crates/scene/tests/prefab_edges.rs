@@ -723,8 +723,13 @@ fn copies_that_name_each_other_still_do() {
         "(name: \"c\")".into(),
     ]
     .join(", ");
+    let mut other = scene(&text);
     let (s, lost) = replaced(&lib, &text, 2);
     assert_eq!((lost, warnings(&s, &lib)), (vec![vec![]; 2], vec![]));
+    // Whichever is asked for first, and that is the first of the answer.
+    let done = lib.replace_with(&mut other, &[vec![1], vec![0]], POST, true);
+    let names: Vec<_> = done.unwrap().into_iter().map(|d| d.entity).collect();
+    assert_eq!((names, &other), (vec!["b".into(), "a".into()], &s));
     let text = s.to_ron();
     for (name, times) in [
         ("Entity(\"b/post/arm/lamp\")", 1),

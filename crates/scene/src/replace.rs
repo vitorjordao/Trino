@@ -81,7 +81,9 @@ impl Library {
                 trees.push((name, m, names.tree(name, m)));
             }
         }
-        trees.sort_by_key(|(_, m, _)| paths.iter().position(|p| *p == m.path));
+        let asked = paths.iter().enumerate().rev();
+        let asked: HashMap<&[usize], usize> = asked.map(|(i, p)| (&p[..], i)).collect();
+        trees.sort_by_key(|(_, m, _)| asked.get(&m.path[..]).copied());
         for e in &mut scene.entities {
             each_entity(e, &mut |e| names.portal(e));
             each_ref(e, false, &mut |r, _| {

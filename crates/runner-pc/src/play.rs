@@ -6,14 +6,15 @@
 //! A development run only: a package has none of this. The variables, for a
 //! host that is not this one: `docs/PLAY_FROM_EDITOR.md`.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-use trino_core::{BlobId, Platform as _};
+use trino_core::{BlobId, Game, Platform as _, PlayersInput};
 use trino_platform_pc::play_link::{self, Control, HostedPlayLink, PlayRequest};
+use trino_platform_pc::replay_host::InputSession;
 use trino_platform_pc::{PcAudio, PcPlatform, PcRenderer};
 
 /// The updates a game gets before the run says that it never read the scene
@@ -57,13 +58,20 @@ fn var(k: &str) -> Option<String> {
 /// A run whose frames are somebody else's (a recording's, a replay's, an
 /// online session's) has no link: a pause or a reload in the middle would
 /// make it a different run.
-fn shared_frames() -> bool {
+fn shared_frames(var: impl Fn(&str) -> Option<String>) -> bool {
     ["TRINO_RECORD", "TRINO_REPLAY", "TRINO_NET"]
         .iter()
         .any(|k| var(k).is_some())
 }
 
 impl PlayHost {
+    /// The link of `config`'s run; a package has none, and no masters to
+    /// watch.
+    pub fn of(config: &crate::RunConfig) -> Option<PlayHost> {
+        let start = || PlayHost::start(&config.root, &config.baked_dir(), &config.watch);
+        config.package.is_none().then(start)
+    }
+
     /// Read the variables and start watching. Call it with the assets baked
     /// and before they load: what changes from here on is told to the game.
     /// `also`: folders of the project to watch besides the engine's own
@@ -76,8 +84,19 @@ impl PlayHost {
                 Some(r)
             }
         };
+        let mut also = also.to_vec();
+        if let Some(r) = &request {
+            match folder_to_watch(&r.file) {
+                Ok(folder) => also.extend(folder),
+                Err(()) => println!(
+                    "[trino] {} is in no folder of the project's: a save of it is not told to \
+                     this run",
+                    r.file
+                ),
+            }
+        }
         let own_scene = Arc::new(AtomicBool::new(false));
-        let (events, watcher) = watch(root, baked, also, request.as_ref(), own_scene.clone());
+        let (events, watcher) = watch(root, baked, &also, request.as_ref(), own_scene.clone());
         PlayHost {
             root: root.to_path_buf(),
             baked: baked.to_path_buf(),
@@ -96,7 +115,7 @@ impl PlayHost {
     /// Offer the game the link, with the open scene's bytes in the platform.
     /// Call it with the assets loaded and before the first update.
     pub fn offer(&self, platform: &mut PcPlatform) {
-        if shared_frames() {
+        if shared_frames(var) {
             if self.request.is_some() {
                 eprintln!("[trino] a recorded, replayed or online run starts where the game does");
             }
@@ -196,6 +215,52 @@ impl PlayHost {
     }
 }
 
+/// After each update, in a window and without one: what the link has to say
+/// of it, and the frame into the run's record, unless the editor's Pause held
+/// it (it is none).
+pub(crate) fn after_update(
+    play: &mut Option<PlayHost>,
+    platform: &mut PcPlatform,
+    session: &mut InputSession,
+    game: &dyn Game,
+    players: &PlayersInput,
+    dt: f32,
+) {
+    let ran = match play {
+        Some(p) => p.end_update(platform, dt),
+        None => Some(dt),
+    };
+    if let Some(dt) = ran {
+        session.after(game, players, dt);
+    }
+}
+
+/// The folder of the open scene's `file` to watch besides the ones a project
+/// always has: the editor opens a scene wherever it is. `Err` for one that
+/// lies in the project's own folder, which holds the build's too, or outside
+/// it.
+fn folder_to_watch(file: &str) -> Result<Option<PathBuf>, ()> {
+    let known = [
+        "assets",
+        "scenes",
+        "prefabs",
+        trino_asset_pipeline::ui::UI_DIR,
+    ];
+    let folder: PathBuf = Path::new(file)
+        .parent()
+        .unwrap_or(Path::new(""))
+        .components()
+        .filter(|c| *c != Component::CurDir)
+        .collect();
+    let mut parts = folder.components();
+    if !parts.clone().all(|c| matches!(c, Component::Normal(_))) {
+        return Err(());
+    }
+    let first = parts.next().ok_or(())?;
+    let new = !known.iter().any(|k| first.as_os_str() == *k);
+    Ok(new.then_some(folder))
+}
+
 /// The open scene baked as the manifest's are; `None` when its file is not a
 /// scene of the engine's (a game of its own format reads it itself).
 fn bake(root: &Path, r: &PlayRequest) -> Option<Result<Vec<u8>, String>> {
@@ -254,4 +319,51 @@ fn watch(
     _: Arc<AtomicBool>,
 ) -> (Receiver<Event>, Box<dyn std::any::Any>) {
     (channel().1, Box::new(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A run whose frames are somebody else's, whichever of the three it is.
+    #[test]
+    fn a_recorded_a_replayed_and_an_online_run_share_their_frames() {
+        assert!(!shared_frames(|_| None));
+        for k in ["TRINO_RECORD", "TRINO_REPLAY", "TRINO_NET"] {
+            assert!(shared_frames(|v| (v == k).then(|| "x".into())), "{k}");
+        }
+    }
+
+    /// The folder of a scene the editor opened outside `scenes/` is watched,
+    /// never the project's whole folder (the build is in it) nor one outside.
+    #[test]
+    fn the_open_scenes_folder_is_watched_wherever_it_is() {
+        for file in ["scenes/a.scene.ron", "./scenes/b/a.scene.ron", "assets/a"] {
+            assert_eq!(folder_to_watch(file), Ok(None), "{file}");
+        }
+        assert_eq!(
+            folder_to_watch("game/levels/a.scene.ron"),
+            Ok(Some("game/levels".into()))
+        );
+        for file in [
+            "a.scene.ron",
+            "./a.scene.ron",
+            "../b/a.scene.ron",
+            "/a/b",
+            "",
+        ] {
+            assert_eq!(folder_to_watch(file), Err(()), "{file}");
+        }
+    }
+
+    /// A package has no link and watches nothing, whatever it is asked.
+    #[test]
+    fn a_package_has_no_link() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("assets")).unwrap();
+        let config = || crate::RunConfig::new("told", dir.path().to_path_buf());
+        assert!(PlayHost::of(&config()).is_some());
+        let shipped = config().with_package(crate::PackageInfo::default());
+        assert!(PlayHost::of(&shipped).is_none());
+    }
 }

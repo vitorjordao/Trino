@@ -1207,11 +1207,7 @@ impl Host {
             )
             .unwrap_or_else(|e| panic!("asset bake failed: {e}"));
         }
-        // A package has no masters to watch.
-        let play = cfg
-            .package
-            .is_none()
-            .then(|| play::PlayHost::start(&cfg.root, &cfg.baked_dir(), &cfg.watch));
+        let play = play::PlayHost::of(&cfg);
         upload_assets(
             &cfg.baked_dir(),
             &mut renderer,
@@ -1589,14 +1585,7 @@ impl ApplicationHandler for Host {
                         None => {
                             game.update_with(platform, &input, audio, dt);
                             *updates += 1;
-                            // A frame the editor's Pause held is none.
-                            let ran = match play {
-                                Some(p) => p.end_update(platform, dt),
-                                None => Some(dt),
-                            };
-                            if let Some(dt) = ran {
-                                session.after(game, &players, dt);
-                            }
+                            play::after_update(play, platform, session, game, &players, dt);
                         }
                     },
                     true,

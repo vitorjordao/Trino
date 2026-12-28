@@ -1345,13 +1345,14 @@ pub(crate) fn run_watching<G: Game>(
             p.begin_frame(&mut h.renderer, &mut h.audio, &mut h.platform);
         }
         h.step_with(&players, dt);
-        let ran = match &mut play {
-            Some(p) => p.end_update(&mut h.platform, dt),
-            None => Some(dt),
-        };
-        if let Some(dt) = ran {
-            session.after(h.game.as_ref(), &players, dt);
-        }
+        crate::play::after_update(
+            &mut play,
+            &mut h.platform,
+            &mut session,
+            h.game.as_ref(),
+            &players,
+            dt,
+        );
         for s in h.last_audio() {
             rms_acc.0 += (*s as f64) * (*s as f64);
         }

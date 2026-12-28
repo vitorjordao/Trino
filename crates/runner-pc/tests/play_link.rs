@@ -17,6 +17,7 @@ use trino_core::{
 use trino_platform_pc::play_link::{self, CONTROLS_LINE, Control, PlayRequest};
 
 /// Prints all the link says. `TAKES_CLOCK`: it takes Pause and Step too.
+/// `CRASHES_AT`: the update it dies in.
 #[derive(Default)]
 struct Told {
     updates: u32,
@@ -33,7 +34,7 @@ impl Told {
         let scene = BakedScene::parse(bytes).unwrap();
         let p = scene
             .nodes()
-            .find(|n| n.name == "lamp")
+            .find(|n| n.name.rsplit('/').next() == Some("lamp"))
             .map(|n| n.position());
         p.map_or("gone".into(), |p| format!("{},{},{}", p.x, p.y, p.z))
     }
@@ -50,6 +51,10 @@ impl Game for Told {
         dt: f32,
     ) {
         self.updates += 1;
+        let dies = std::env::var("CRASHES_AT").ok();
+        if dies.is_some_and(|n| n == self.updates.to_string()) {
+            panic!("the crash of the test");
+        }
         let Some(link) = platform.play_link() else {
             if self.updates == 1 {
                 println!("NO LINK");
@@ -115,7 +120,13 @@ fn child() {
     let Some(root) = std::env::var_os("PLAY_LINK_CHILD") else {
         return;
     };
-    let mut config = trino_runner_pc::RunConfig::new("told", PathBuf::from(root));
+    let root = PathBuf::from(root);
+    let mut config = trino_runner_pc::RunConfig::new("told", root.clone());
+    if std::env::var_os("PACKAGED").is_some() {
+        let mut package = trino_runner_pc::PackageInfo::parse("name=told", &root);
+        package.assets = config.baked_dir().display().to_string();
+        config = config.with_package(package);
+    }
     config.watch = vec!["levels".into(), "not-there".into()];
     trino_runner_pc::run(config, |_| Told::default());
 }
@@ -273,8 +284,9 @@ fn the_game_is_told_what_to_open() {
     }
 }
 
-/// A run nobody asks anything of has no link, headless; a recorded or a
-/// replayed one has none whatever it is asked.
+/// A run nobody asks anything of has no link, headless; a recorded, a
+/// replayed or an online one, and a package, have none whatever they are
+/// asked.
 #[test]
 fn a_plain_or_a_recorded_run_has_no_link() {
     let dir = project();
@@ -282,13 +294,60 @@ fn a_plain_or_a_recorded_run_has_no_link() {
         return;
     };
     assert!(said.contains(&"NO LINK".to_string()), "{said:#?}");
-    let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
-    vars.push((
-        "TRINO_RECORD",
-        dir.path().join("a.trec").display().to_string(),
-    ));
-    let said = Run::start(dir.path(), &vars).finish().unwrap();
-    assert!(said.contains(&"NO LINK".to_string()), "{said:#?}");
+    let recording = dir.path().join("a.trec").display().to_string();
+    // (The recording is there to be replayed once it is made.)
+    for (k, v) in [
+        ("TRINO_RECORD", recording.as_str()),
+        ("TRINO_REPLAY", recording.as_str()),
+        ("TRINO_NET", "host"),
+        ("PACKAGED", "1"),
+    ] {
+        let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
+        vars.push((k, v.to_string()));
+        let said = Run::start(dir.path(), &vars).finish().unwrap();
+        assert!(said.contains(&"NO LINK".to_string()), "{k}: {said:#?}");
+        assert!(said.iter().any(|l| l.starts_with("TRINO_RUN_OK")), "{k}");
+    }
+}
+
+/// The input a crash report keeps is what the game simulated: the frames a
+/// Pause held are not in it, a Step is.
+#[test]
+fn a_crash_report_leaves_out_the_frames_a_pause_held() {
+    let dir = project();
+    let control = dir.path().join("control.txt");
+    Control {
+        paused: true,
+        steps: 2,
+    }
+    .write(&control)
+    .unwrap();
+    let saves = dir.path().join("saves");
+    let run = Run::start(
+        dir.path(),
+        &[
+            (play_link::CONTROL, control.display().to_string()),
+            ("TAKES_CLOCK", "1".into()),
+            ("CRASHES_AT", "40".into()),
+            ("TRINO_SAVE_DIR", saves.display().to_string()),
+        ],
+    );
+    let Some(said) = run.finish() else {
+        return;
+    };
+    fn recordings(dir: &Path) -> Vec<PathBuf> {
+        let all = std::fs::read_dir(dir).into_iter().flatten().flatten();
+        all.flat_map(|f| match f.path() {
+            d if d.is_dir() => recordings(&d),
+            f => vec![f],
+        })
+        .filter(|f| f.extension().is_some_and(|e| e == "trec"))
+        .collect()
+    }
+    let found = recordings(&saves);
+    assert_eq!(found.len(), 1, "{found:?}: {said:#?}");
+    let header = trino_core::replay::Header::parse(&std::fs::read(&found[0]).unwrap()).unwrap();
+    assert_eq!(header.frames, 2, "the two steps, of 39 updates");
 }
 
 /// A game that asks nothing runs its frames to the end under a pause, says
@@ -409,4 +468,96 @@ fn a_file_saved_while_it_runs_is_told_with_its_new_bytes() {
     // The game's own folder.
     std::fs::write(root.join("levels/one.txt"), "#.#\n").unwrap();
     run.wait("its own level", |l| l == "CHANGED levels/one.txt");
+}
+
+/// The open scene is made of its prefabs too: one that is saved changes the
+/// scene's bytes, though no manifest lists it and its own file is as it was.
+#[cfg(feature = "watch")]
+#[test]
+fn the_open_scene_is_baked_again_when_its_prefab_changes() {
+    let dir = project();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("prefabs")).unwrap();
+    let post = |x: f32| {
+        std::fs::write(
+            root.join("prefabs/post.prefab.ron"),
+            format!(
+                "(version: 2, root: (name: \"post\", children: [(name: \"lamp\", \
+                 transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)))]))"
+            ),
+        )
+        .unwrap();
+    };
+    post(3.0);
+    std::fs::write(
+        root.join("scenes/loose.scene.ron"),
+        "(version: 2, name: \"loose\", entities: [(name: \"corner\", \
+         prefab: Some((path: \"prefabs/post\")))])",
+    )
+    .unwrap();
+    let mut vars = request("scenes/loose", "scenes/loose.scene.ron");
+    let control = root.join("no-control").display().to_string();
+    vars.push((play_link::CONTROL, control));
+    vars.push(("TRINO_SMOKE_FRAMES", "100000".into()));
+    let mut run = Run::start(root, &vars);
+    let line = run.wait("started", |l| {
+        l.starts_with("LAMP") || l.contains("HEADLESS_ERROR")
+    });
+    if gpu_missing(std::slice::from_ref(&line)) {
+        return;
+    }
+    assert_eq!(line, "LAMP 3,0,0");
+    post(4.0);
+    run.wait("told", |l| l == "CHANGED prefabs/post.prefab.ron");
+    assert_eq!(run.wait("baked", |l| l.starts_with("LAMP")), "LAMP 4,0,0");
+}
+
+/// The editor opens a scene wherever the project keeps it: a save of one
+/// outside `scenes/` reaches the game too, listed in the manifest or not. One
+/// in the project's own folder is not followed, and the run says so.
+#[cfg(feature = "watch")]
+#[test]
+fn a_scene_kept_outside_the_scenes_folder_is_followed() {
+    let dir = project();
+    let root = dir.path();
+    std::fs::create_dir_all(root.join("game/maps")).unwrap();
+    for listed in [false, true] {
+        lamp(root, "../game/maps/far", 5.0);
+        let manifest = match listed {
+            true => "version = 1\n[scenes.far]\nfile = \"game/maps/far.scene.ron\"\n",
+            false => "version = 1\n",
+        };
+        std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+        let name = if listed {
+            "scenes/far"
+        } else {
+            "game/maps/far"
+        };
+        let mut vars = request(name, "game/maps/far.scene.ron");
+        let control = root.join("no-control").display().to_string();
+        vars.push((play_link::CONTROL, control));
+        vars.push(("TRINO_SMOKE_FRAMES", "100000".into()));
+        let mut run = Run::start(root, &vars);
+        let line = run.wait("started", |l| {
+            l.starts_with("LAMP") || l.contains("HEADLESS_ERROR")
+        });
+        if gpu_missing(std::slice::from_ref(&line)) {
+            return;
+        }
+        assert_eq!(line, "LAMP 5,0,0", "listed: {listed}");
+        lamp(root, "../game/maps/far", 6.0);
+        run.wait("told", |l| l == "CHANGED game/maps/far.scene.ron");
+        assert_eq!(run.wait("baked", |l| l.starts_with("LAMP")), "LAMP 6,0,0");
+    }
+    std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    std::fs::rename(
+        root.join("game/maps/far.scene.ron"),
+        root.join("far.scene.ron"),
+    )
+    .unwrap();
+    let said = Run::start(root, &request("far", "far.scene.ron")).finish();
+    let said = said.unwrap();
+    assert!(said.contains(&"LAMP 6,0,0".to_string()), "{said:#?}");
+    let warned = |l: &String| l.contains("far.scene.ron is in no folder of the project's");
+    assert!(said.iter().any(warned), "{said:#?}");
 }

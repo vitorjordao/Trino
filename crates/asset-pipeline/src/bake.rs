@@ -1437,11 +1437,20 @@ pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String
     let mut part = path.as_os_str().to_owned();
     part.push(format!(".{}-{n}.part", std::process::id()));
     let part = std::path::PathBuf::from(part);
-    let whole = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path));
-    if whole.is_err() {
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    // (A full disk is an error, and the old file stays: written in place it
+    // would be cut.)
+    if let Err(e) = std::fs::write(&part, bytes) {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(e));
+    }
+    if let Ok(old) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&part, old.permissions());
+    }
+    if std::fs::rename(&part, path).is_err() {
         // Where the system does not replace a file someone reads.
         let _ = std::fs::remove_file(&part);
-        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(path, bytes).map_err(failed)?;
     }
     Ok(true)
 }

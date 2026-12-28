@@ -214,6 +214,8 @@ fn every_changed_file_is_named_from_the_projects_folder() {
     )
     .unwrap();
     let out = root.join("target/out");
+    // What every bake of the watcher's writes.
+    let stamp = root.join("target/out.trino-stamp");
     bake_all(&assets, Platform::Pc, &out).unwrap();
     let (tx, rx) = mpsc::channel();
     let also = ["levels".into(), "nowhere".into()];
@@ -236,8 +238,10 @@ fn every_changed_file_is_named_from_the_projects_folder() {
     // No manifest entry bakes a scene here: still told.
     std::fs::write(root.join("scenes/world/b.scene.ron"), "(").unwrap();
     assert_eq!(told("scenes/world/b.scene.ron").ids, [0u32; 0]);
+    let _ = std::fs::remove_file(&stamp);
     std::fs::write(root.join("levels/one.bin"), [1, 2]).unwrap();
     assert_eq!(told("levels/one.bin").ids, [0u32; 0]);
+    assert!(!stamp.exists(), "it is not the bake's to read");
     // A master that no longer decodes fails the bake, and is told.
     std::fs::write(assets.join("shared/a.png"), b"\x89PNG trunc").unwrap();
     assert_eq!(told("assets/shared/a.png").ids, [0u32; 0]);
@@ -249,6 +253,7 @@ fn every_changed_file_is_named_from_the_projects_folder() {
         }
     };
     assert_eq!(mended.ids, [asset_id("sprites/a")]);
+    assert!(stamp.exists());
     // An editor's half-written copy, and a folder nobody asked about.
     std::fs::write(root.join("levels/.one.bin.swp"), "x").unwrap();
     std::fs::write(root.join("levels/one.bin.tmp"), "x").unwrap();

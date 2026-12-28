@@ -667,6 +667,9 @@ impl<'a> Session<'a> {
             let ours = name.split_once('.').is_some_and(|(id, _)| {
                 id.len() == 8 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             });
+            // (One of those, or the index, that a bake ended from outside had
+            // half written: `index.toml.<pid>-<n>.part`.)
+            let ours = ours || (name.starts_with("index.toml.") && name.ends_with(".part"));
             if ours && !kept.contains_key(&name) && f.path().is_file() {
                 let _ = std::fs::remove_file(f.path());
             }
@@ -1045,6 +1048,59 @@ mod tests {
         });
         let left: Vec<_> = std::fs::read_dir(f.out()).unwrap().flatten().collect();
         assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    /// A bake that can't write a file whole says so and leaves the old one;
+    /// the new one keeps the old one's permissions; and what a bake ended
+    /// from outside had half written goes with the next.
+    #[test]
+    fn a_baked_file_that_cannot_be_written_stays_as_it_was() {
+        use crate::bake::write_if_changed;
+        let f = Folder::new();
+        let names = |f: &Folder| -> Vec<String> {
+            let dir = std::fs::read_dir(f.out()).unwrap().flatten();
+            let mut names: Vec<_> = dir
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        // No room for the new file (here: for its longer name).
+        #[cfg(unix)]
+        {
+            let long = f.out().join("x".repeat(250));
+            std::fs::write(&long, "old").unwrap();
+            assert!(write_if_changed(&long, b"new").is_err());
+            assert_eq!(std::fs::read(&long).unwrap(), b"old");
+            std::fs::remove_file(&long).unwrap();
+        }
+        // Its place is taken: nothing of the try is left.
+        let taken = f.out().join("11111111.blob");
+        std::fs::create_dir(&taken).unwrap();
+        assert!(write_if_changed(&taken, b"new").is_err());
+        assert_eq!(names(&f), ["11111111.blob"]);
+        std::fs::remove_dir(&taken).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shared = f.out().join("0123abcd.blob");
+            std::fs::write(&shared, "old").unwrap();
+            std::fs::set_permissions(&shared, PermissionsExt::from_mode(0o660)).unwrap();
+            assert!(write_if_changed(&shared, b"new").unwrap());
+            let mode = std::fs::metadata(&shared).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o660);
+        }
+
+        std::fs::write(f.assets().join("manifest.toml"), "version = 1\n").unwrap();
+        for half in [
+            "0123abcd.blob.99-0.part",
+            "index.toml.99-0.part",
+            "mine.part",
+        ] {
+            std::fs::write(f.out().join(half), "ha").unwrap();
+        }
+        crate::bake_recorded(&f.assets(), Platform::Pc, &f.out(), 1, BakeMode::Changed).unwrap();
+        assert_eq!(names(&f), ["index.toml", "mine.part"]);
     }
 
     /// A master saved while it bakes and put back after: its hash is the

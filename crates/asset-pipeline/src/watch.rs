@@ -224,6 +224,10 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                 let paths: Vec<(&PathBuf, Option<PathBuf>)> =
                     paths.into_iter().map(|p| (p, from_project(p))).collect();
                 let mut ids = Vec::new();
+                // Read once a batch: a project's own bake writes a thousand
+                // files in one.
+                let read = std::cell::OnceCell::new();
+                let scenes = || read.get_or_init(&scenes);
                 if paths.iter().any(|(p, rel)| {
                     let under = |dirs: &[PathBuf]| {
                         rel.as_ref()

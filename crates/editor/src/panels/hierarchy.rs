@@ -178,9 +178,12 @@ impl Outline {
         self.list(app, &app.doc.scene.entities, &mut Vec::new());
     }
 
-    /// What the search finds.
-    pub fn found(&self) -> &[Vec<usize>] {
-        &self.found
+    /// What the search finds, or what is wrong with it.
+    pub fn found(&self) -> Result<&[Vec<usize>], &str> {
+        match &self.wrong {
+            Some(wrong) => Err(wrong),
+            None => Ok(&self.found),
+        }
     }
 
     /// Does the search find the entity at `path`, or something under it?
@@ -271,12 +274,16 @@ impl Outline {
     }
 
     /// The entities of the rows from the one at `a` to the one at `b`, first
-    /// `a`; `None` when either has no row.
+    /// `a`; `None` when either has no row. Under a search, those it found: what
+    /// is done to one that is there for them is done to all it hides. (The two
+    /// were pointed at, whatever they are.)
     fn between(&self, a: &[usize], b: &[usize]) -> Option<Vec<Vec<usize>>> {
         let (a, b) = (self.row_of(a)?, self.row_of(b)?);
-        let rows = self.lines[a.min(b)..=a.max(b)].iter();
-        let rows = rows.filter(|l| l.part.is_none()).map(|l| l.path.clone());
-        let mut all: Vec<_> = rows.collect();
+        let one = |at: usize| {
+            let l = &self.lines[at];
+            (l.part.is_none() && (!l.above || at == a || at == b)).then(|| l.path.clone())
+        };
+        let mut all: Vec<_> = (a.min(b)..=a.max(b)).filter_map(one).collect();
         if a > b {
             all.rotate_right(1);
         }
@@ -1321,5 +1328,21 @@ mod tests {
         // One with no row, and an instance with its parts.
         assert!(between(&[2, 0], &[1]).is_none());
         assert_eq!(between(&[2], &[3]).unwrap(), [vec![2], vec![3]]);
+        // Under a search a row that is there for others is not of it, unless it
+        // is one of the two.
+        let mut o = o;
+        for l in &mut o.lines {
+            l.above = [&[0][..], &[0, 1], &[1]].contains(&&l.path[..]);
+        }
+        let between = |a: &[usize], b: &[usize]| o.between(a, b).unwrap();
+        let under = [vec![0, 1, 0], vec![0, 1, 0, 0], vec![0, 2]];
+        assert_eq!(
+            between(&[0, 0], &[1, 0]),
+            [&[vec![0, 0]], &under[..], &[vec![1, 0]]].concat()
+        );
+        assert_eq!(
+            between(&[1], &[0, 1]),
+            [&[vec![1], vec![0, 1]], &under[..]].concat()
+        );
     }
 }

@@ -75,8 +75,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
-- **A scene's file refused over unsaved edits is loaded when it is written again after they are undone**
-  (editor, GitHub #333): the same text a second time passed for one already loaded.
+- **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
+  #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
+  changes it does not show; and the first save of other edits over it is refused, with what to do.
+- **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.
+- **An undo in the editor selects what was selected before the edit** (GitHub #333). It kept the place the
+  edit left selected, where another entity may be.
 - **Taking an entity out keeps the comments over it that are about none** (an empty line after them) also
   when the next one is on its line: the save wrote the whole file again, without its comments.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
@@ -186,7 +190,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - the search takes `tag:hazard`, `kind:patrol`, `has:light` and `field:speed>3` beside words of the name, and
     Enter or Select All Matching selects what it finds;
   - several entities are copied, cut and pasted at once with what is under them. References among the copies
-    are to the copies, also with Duplicate and Array; those to other entities stay as they were;
+    are to the copies, also with Duplicate and Array, and a portal joins the cells copied with it, in
+    instances too; those to other entities stay as they were;
+  - a text with what no entity has (a whole scene, a component of a newer version) is refused, not pasted
+    without it;
   - Duplicate in Place (Ctrl + Shift + D) leaves the copy where the original is.
 
   For tools in Rust: `trino_scene::{clip, search}` and `Scene::{take, move_to, duplicate}`.

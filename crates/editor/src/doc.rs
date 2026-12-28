@@ -71,7 +71,8 @@ impl Mark {
     }
 }
 
-/// An undo or redo step: what takes the scene there, and the selection.
+/// An undo or redo step: what takes the scene there, and the selection it had
+/// there.
 type Step = (Patch, Option<Vec<usize>>);
 
 pub struct Doc {
@@ -95,6 +96,9 @@ pub struct Doc {
     entities: usize,
     committed: Mark,
     saved: Mark,
+    /// The active entity of the committed scene: the last one before the edit
+    /// in flight, by its path before it.
+    before: Option<Vec<usize>>,
     /// How many times an edit has ended, an undo or a redo too.
     pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
@@ -128,6 +132,7 @@ impl Doc {
             scene: Tracked::new(scene),
             selected: None,
             extra: Vec::new(),
+            before: None,
             edits: 0,
             disk_text: disk_text.into(),
             undo: Vec::new(),
@@ -230,6 +235,7 @@ impl Doc {
         let mut doc = Doc::scene(path, scene, disk_text);
         doc.kind = DocKind::Prefab { logical };
         doc.selected = Some(vec![0]);
+        doc.before = doc.selected.clone();
         doc
     }
 
@@ -356,7 +362,8 @@ impl Doc {
     fn push_undo(&mut self) {
         self.edits += 1;
         let back = self.committed.catch_up(self.scene.take_touched().1);
-        self.undo.push((back, self.selected.clone()));
+        let before = std::mem::replace(&mut self.before, self.selected.clone());
+        self.undo.push((back, before));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -367,7 +374,11 @@ impl Doc {
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
         self.sync();
-        if !settled || self.committed.differs.is_none() {
+        if self.committed.differs.is_none() {
+            self.before = self.selected.clone();
+            return false;
+        }
+        if !settled {
             return false;
         }
         self.push_undo();
@@ -425,6 +436,7 @@ impl Doc {
         self.selected = selected;
         self.extra.clear();
         self.prune_selection();
+        self.before = self.selected.clone();
         back
     }
 }
@@ -463,6 +475,36 @@ mod tests {
         assert!(!d.dirty(), "back at the saved state");
         assert!(d.redo());
         assert_eq!(d.scene.entities[0].transform.pos[0], 2.0);
+    }
+
+    /// An undo selects what was selected before the edit, by where it was then,
+    /// and a redo what was after it.
+    #[test]
+    fn a_step_back_selects_what_was_selected_there() {
+        let mut d = doc();
+        d.scene.entities.push(Entity::new("b"));
+        assert!(d.commit(true));
+        d.select_only(Some(vec![0]));
+        assert!(!d.commit(true), "a frame with no edit");
+        // Put last: another one is where it was.
+        d.scene.entities.swap(0, 1);
+        d.select_only(Some(vec![1]));
+        assert!(!d.commit(false), "still held");
+        assert!(d.commit(true));
+        assert!(d.undo());
+        assert_eq!(d.scene.entities[0].name, "a");
+        assert_eq!(d.selected, Some(vec![0]));
+        assert!(d.redo());
+        assert_eq!(d.selected, Some(vec![1]));
+        // Selected after an edit, it is of the next one alone.
+        d.select_only(Some(vec![0]));
+        d.commit(true);
+        d.scene.entities[0].visible = false;
+        assert!(d.undo(), "in flight still");
+        assert_eq!(d.selected, Some(vec![0]));
+        assert!(d.undo());
+        assert_eq!(d.selected, Some(vec![0]), "`a`, as before it moved");
+        assert_eq!(d.scene.entities[0].name, "a");
     }
 
     #[test]

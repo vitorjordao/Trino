@@ -498,6 +498,21 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
     path
 }
 
+/// May a document be written at `path`? Not once over another program's text it
+/// did not take, when the edits the person was told would replace it are gone:
+/// said again, the next save does.
+fn may_write(refused: &mut HashMap<PathBuf, bool>, path: &Path) -> Result<(), String> {
+    if let Some(told @ false) = refused.get_mut(path) {
+        *told = true;
+        return Err(format!(
+            "{} not saved: it has another program's changes, which these edits were not made on. \
+             Save again to replace them, or File › Revert to load them",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
 /// A document's file text as its scene (a prefab is a one-root scene).
 pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
@@ -804,8 +819,9 @@ pub struct App {
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
     /// The files whose last known text no open document took, as it had
-    /// unsaved edits.
-    refused: HashSet<PathBuf>,
+    /// unsaved edits; whether those edits are still the ones the person was
+    /// told of. (Once undone, what is saved next has nothing to do with them.)
+    refused: HashMap<PathBuf, bool>,
     clipboard_note: Option<String>,
     frames: u64,
     smoke_frames: Option<u64>,
@@ -2146,7 +2162,39 @@ impl App {
         let mut open = std::iter::once(&self.doc)
             .chain(&self.parked)
             .chain(&self.open_docs);
-        self.refused.contains(path) && open.any(|d| d.path == path && !d.dirty())
+        self.refused.contains_key(path) && open.any(|d| d.path == path && !d.dirty())
+    }
+
+    /// Once a frame, over the texts of other programs that were refused. The
+    /// edits one was refused for are gone: say that what is shown is not what the
+    /// file has. (Not loaded by itself: the edits are a redo away, and loading
+    /// would end that.) A document that has its file's text again, reverted,
+    /// saved or opened anew, has none.
+    fn look_at_refused(&mut self) {
+        if self.refused.is_empty() {
+            return;
+        }
+        let open = std::iter::once(&self.doc)
+            .chain(&self.parked)
+            .chain(&self.open_docs);
+        for d in open {
+            let Some(told) = self.refused.get_mut(&d.path) else {
+                continue;
+            };
+            if self.written.get(&d.path).map(String::as_str) == Some(&*d.disk_text) {
+                self.refused.remove(&d.path);
+            } else if *told && !d.dirty() {
+                *told = false;
+                self.log.toast(
+                    Level::Warn,
+                    format!(
+                        "{} on disk has another program's changes, not shown here: File › Revert \
+                         loads them",
+                        d.path.display()
+                    ),
+                );
+            }
+        }
     }
 
     fn external_doc_change(&mut self, path: &Path, text: Option<String>) {
@@ -2170,7 +2218,7 @@ impl App {
             return;
         }
         if doc.dirty() {
-            self.refused.insert(path.to_path_buf());
+            self.refused.insert(path.to_path_buf(), true);
             self.log.toast(
                 Level::Warn,
                 format!(
@@ -2268,8 +2316,9 @@ impl App {
             Cmd::SelectMatching => {
                 let mut outline = std::mem::take(&mut self.outline);
                 outline.follow(self);
-                let found = outline.found().to_vec();
+                let found = outline.found().map(<[_]>::to_vec).map_err(str::to_string);
                 self.outline = outline;
+                let found = found?;
                 if found.is_empty() {
                     return Err("the Hierarchy's search finds nothing".into());
                 }
@@ -2297,6 +2346,9 @@ impl App {
                     .selected
                     .clone()
                     .ok_or("select an entity to array")?;
+                if self.doc.is_prefab() && sel == [0] {
+                    return Err("array the prefab's children, not its root".into());
+                }
                 let refs = self.doc.refs();
                 let scene = &mut self.doc.scene;
                 let new = crate::ops::array(scene, &sel, count, step, refs, &self.lib);
@@ -3252,6 +3304,7 @@ impl App {
         let mut lost = Vec::new();
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         for d in others.filter(|d| d.dirty()) {
+            may_write(&mut self.refused, &d.path)?;
             lost.push((d.path.clone(), d.save()?));
             self.written.insert(d.path.clone(), d.disk_text.to_string());
         }
@@ -3269,6 +3322,7 @@ impl App {
 
     pub fn save_doc(&mut self) -> Result<(), String> {
         let path = self.doc.path.clone();
+        may_write(&mut self.refused, &path)?;
         let lost = self.doc.save()?;
         self.written
             .insert(path.clone(), self.doc.disk_text.to_string());
@@ -6102,6 +6156,7 @@ impl eframe::App for App {
         // Undo + pending file writes: once the user is done interacting.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
         self.doc.commit(settled);
+        self.look_at_refused();
         if settled {
             self.flush_pending();
         }

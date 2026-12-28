@@ -348,7 +348,10 @@ Keys worth knowing (F1 lists all):
   entity reads `row` (`theme::dropped::<RowDrag>`). A `Line` with a `part` is a row that is no entity of the
   document. The search is `trino_scene::search`: a new component does not compile until `has:` has a name for it.
 - **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
-  rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`.
+  rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
+  cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
+- **A file changed from outside over unsaved edits** is refused (`App::refused`) and said. Undone, those edits
+  no longer explain a save: `may_write` refuses the first one after.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.

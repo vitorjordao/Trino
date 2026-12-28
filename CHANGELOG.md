@@ -59,6 +59,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   fields** (ADR 0098). Only code that matches on every type of props, or builds a schema in Rust, sees it.
 - **`trino_scene::Entity` and `DrawItem` have two more fields, `particles` and `camera`** (ADR 0107). Only
   a tool that names every field of one of them has to change: end the literal in `..`.
+- **`SceneError` has one more variant, `BadTables`** (ADR 0107): what `BakedScene::validate_tables` says of a
+  damaged table of effects or cameras. Only code that matches on every error of a scene sees it.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -286,8 +288,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0107](docs/adr/0107-effects-and-cameras-on-entities.md)): `particles: Some((effect:
   "particles/embers"))` and `camera: Some((fov: 45.0, far: Some(20.0)))` on an entity or a prefab's part.
   Exported code has them as `EFFECTS` and `CAMERAS`, a baked scene as `effects()` and `cameras()`;
-  `EffectPlayer` plays the effects from a game's loop, on every target. The scene player plays them and
-  goes through the cameras with Select; `cargo xtask scene shot --camera <entity>` draws one's view.
+  `EffectPlayer` plays the effects from a game's loop, on every target: offered nearest first, the first ones
+  have its places. The scene player plays them and goes through the cameras with Select; `cargo xtask scene
+  shot --camera <entity>` draws one's view.
   A scene without them has the bytes it had.
 - **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
   `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:

@@ -244,7 +244,9 @@ watch the budget HUD. The N64 is the design ceiling, so what you author runs eve
 | Ctrl+S / Ctrl+Shift+S | Save / Save As |
 | Ctrl+Z / Ctrl+Y | Undo / Redo |
 | Ctrl+D / Delete / F2 | Duplicate / Delete / Rename |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste an entity (as RON text) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste the selected entities (as RON text) |
+| Shift+click / Ctrl+click in the Hierarchy | Select a range / add one or take it away |
+| Shift+C | Select Children |
 | Double-click a prefab | Opens it (Prefab Mode); the breadcrumb goes back to the scene |
 | Assets › Reimport All | The same (a project opens without rebaking unchanged assets) |
 | Ctrl+Shift+N | GameObject › Create Empty |

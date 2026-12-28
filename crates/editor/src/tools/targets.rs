@@ -714,7 +714,7 @@ impl Body {
         };
         // (Each once, in the scene's order.)
         let mut from = 0;
-        for path in crate::ops::top_level(paths) {
+        for path in trino_scene::clip::top_level(paths) {
             let part = all.under_from(from, &path);
             from = part.end;
             work.gathered += part.len();

@@ -230,9 +230,9 @@ fn a_change_of_the_second_of_a_name_does_not_go_in_another() {
     let e = lib.apply_change_to_prefab(&mut s, &[0], &change);
     assert!(e.unwrap_err().contains("where no override can name it"));
     assert_eq!((&s, &lib.prefabs), (&was.0, &was.1));
-    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
-    assert_eq!(given.stale, ["arm/blade"]);
-    assert_eq!(lib.prefabs, was.1);
+    let e = lib.apply_overrides_to_prefab(&mut s, &[0]);
+    assert!(e.unwrap_err().contains("where no override can name it"));
+    assert_eq!((&s, &lib.prefabs), (&was.0, &was.1));
 }
 
 /// A model in one override of a part and a tint in the next are one thing: the
@@ -558,18 +558,24 @@ fn one_of_two_with_a_name_is_renamed_while_it_is_open() {
         let e = lib.close_instance(&mut s, &opened).unwrap_err();
         assert!(e.contains("is the root of `prefabs/post`"), "{e}");
     }
-    // Both open, and only their old name to tell them by: the reason says so.
-    let mut s = scene(&two);
-    let first = lib.open_instance(&mut s, &[0]).unwrap();
-    let second = lib.open_instance(&mut s, &[1]).unwrap();
+    // Both open: the one that is renamed is told from the other.
+    for (at, first) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let mut s = scene(&two);
+        let open: Vec<_> = (0..2)
+            .map(|i| lib.open_instance(&mut s, &[i]).unwrap())
+            .collect();
+        s.entities[at].name = "gate".into();
+        lib.close_instance(&mut s, &open[first]).unwrap();
+        lib.close_instance(&mut s, &open[1 - first]).unwrap();
+        assert!(s.entities.iter().all(|e| e.prefab.is_some()));
+    }
+    // One more of the old name since: which is which is not known.
+    let mut s = scene(&instance("a", POST, ""));
+    let opened = lib.open_instance(&mut s, &[0]).unwrap();
+    s.entities.insert(0, s.entities[0].clone());
     s.entities[0].name = "gate".into();
-    let e = lib.close_instance(&mut s, &first).unwrap_err();
-    assert!(
-        e.contains("there is still an entity with the old one"),
-        "{e}"
-    );
-    lib.close_instance(&mut s, &second).unwrap();
-    lib.close_instance(&mut s, &first).unwrap();
+    let e = lib.close_instance(&mut s, &opened).unwrap_err();
+    assert!(e.contains("there is one more with the old one"), "{e}");
 }
 
 /// Another entity is where the open one was: with a part of that name, or

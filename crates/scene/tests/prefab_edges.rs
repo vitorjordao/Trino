@@ -415,7 +415,7 @@ fn everything_no_override_says_is_named() {
         ("outline: Some(())", "outline"),
         ("anim_graph: Some((graph: \"anim/x\"))", "animation graph"),
         (
-            "platforms: (n64: Some((visible: Some(false))))",
+            "platforms: (n64: Some((scale: Some((2.0, 2.0, 2.0)))))",
             "platforms",
         ),
         ("props: Some((kind: \"k\", fields: []))", "props"),

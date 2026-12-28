@@ -328,3 +328,38 @@ fn the_engines_own_scenes_save_in_place() {
     }
     assert!(seen > 5, "{seen} scenes");
 }
+
+/// Every scene and prefab the engine has, saved with no edit (issue #337): the
+/// file keeps its bytes, and one from before the version that every scene is
+/// written with (11, and 9 for a prefab) has that number instead of its own.
+#[test]
+fn a_file_nobody_edited_changes_its_old_number_and_nothing_else() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // Each file's name, its text, and that text from version `base` up.
+    let files = |dir: &str, end: &str, base: u32| -> Vec<[String; 3]> {
+        let all = std::fs::read_dir(root.join(dir)).unwrap().flatten();
+        let ours = all.filter(|f| f.file_name().to_string_lossy().ends_with(end));
+        let read = |f: std::fs::DirEntry| {
+            let text = std::fs::read_to_string(f.path()).unwrap();
+            let (before, rest) = text.split_once("version: ").unwrap();
+            let (number, after) = rest.split_once(',').unwrap();
+            let number = number.parse::<u32>().unwrap().max(base);
+            let want = format!("{before}version: {number},{after}");
+            [f.file_name().into_string().unwrap(), text, want]
+        };
+        ours.map(read).collect()
+    };
+    let scenes = files("scenes", ".scene.ron", 11);
+    let prefabs = files("prefabs", ".prefab.ron", 9);
+    assert!(scenes.len() > 5 && prefabs.len() > 1);
+    assert!(scenes.iter().any(|[_, text, want]| text != want));
+    assert!(scenes.iter().any(|[_, text, want]| text == want));
+    for [name, text, want] in scenes {
+        let saved = Scene::from_ron(&text).unwrap().to_ron_over(&text);
+        assert!(saved == want, "{name}: {saved}");
+    }
+    for [name, text, want] in prefabs {
+        let saved = Prefab::from_ron(&text).unwrap().to_ron_over(&text);
+        assert!(saved == want, "{name}: {saved}");
+    }
+}

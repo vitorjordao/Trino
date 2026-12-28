@@ -22,9 +22,12 @@ description: Understand, change, debug or locally replicate Trino's GitHub Actio
 CPU T&L run and every smoke) on a machine of its own; on Windows the renderer's tests
 (`trino-platform-pc`: 80 of the job's 107 minutes, they draw on WARP) in three `renderer`
 slices. A slice takes every third file of `crates/platform-pc/tests/`, from the largest, so a
-new file needs no line in the workflow. Two traps: a multi-line `run` on Windows is PowerShell,
-which goes on after a command fails (say `shell: bash`); and parts share one cargo cache, which
-only `tests` writes (`save-if`), or a slice that ends first would save a poorer one.
+new file needs no line in the workflow. Three traps: `cargo test -p x` has fewer features on than
+the same crate in `--workspace` (the slices say `--features gamepad`, or a test is lost in
+silence: compare the counts of the two logs); a multi-line `run` on Windows is PowerShell, which
+goes on after a command fails (say `shell: bash`); and parts share one cargo cache, which only
+`tests` writes (`save-if`), so the others build again, after each change of `Cargo.lock`, the
+libraries they use with other features.
 
 The `n64` job also scaffolds the football template (`ci-football`) and runs
 `test n64 --project` on it, using the template's own goldens and frame gate. The `n3ds`

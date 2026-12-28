@@ -100,8 +100,8 @@ jobs:
             /usr/share/swift /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: dtolnay/rust-toolchain@stable
-      # The parts of one system share a cache; the one that builds the most
-      # crates writes it.
+      # The parts of one system share a cache, which `tests` writes. A part
+      # that asks for other features of a library builds those again.
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ matrix.part == 'tests' }}
@@ -136,7 +136,8 @@ jobs:
         if: runner.os == 'Windows' && matrix.part == 'tests'
         run: cargo test --workspace --exclude trino-platform-pc --no-fail-fast
       # The files dealt out from the largest: each is in exactly one slice, a
-      # new one too, with nothing to list here.
+      # new one too, with nothing to list here. `gamepad` is on in a run of the
+      # workspace (trino-app-pc's default), and has a test of its own.
       - name: Tests (Windows, a slice of the renderer's)
         if: matrix.slice
         shell: bash
@@ -148,13 +149,19 @@ jobs:
           done
           echo "$((${#mine[@]} / 2)) of ${#files[@]} files"
           test ${#mine[@]} -gt 0
-          cargo test -p trino-platform-pc --no-fail-fast "${mine[@]}"
+          if compgen -G "crates/platform-pc/tests/*/main.rs"; then
+            echo "a test in a folder of its own is in no slice: deal it out here"
+            exit 1
+          fi
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast "${mine[@]}"
       - name: Tests (Windows, the renderer's own and its documentation's)
-        if: matrix.slice == 1
+        if: ${{ !cancelled() && matrix.slice == 1 }}
         shell: bash
         run: |
-          cargo test -p trino-platform-pc --lib
-          cargo test -p trino-platform-pc --doc
+          failed=0
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast --lib || failed=1
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast --doc || failed=1
+          exit $failed
       - name: Build the programs
         if: matrix.part == 'programs' || (runner.os != 'Linux' && matrix.part == 'tests')
         shell: bash

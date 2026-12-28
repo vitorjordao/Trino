@@ -3,7 +3,7 @@
 //! path of that entity (issue #335, ADR 0104). The command prints them; the
 //! editor's Problems tab lists them and a click selects the entity.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use trino_scene::prefab::{Prefab, ambiguous_overrides, first_block_overrides};
@@ -105,6 +105,9 @@ pub struct Checker<'a> {
     /// A kind's keys have one type in the whole project, not only in one
     /// scene.
     kinds: KindTypes,
+    /// What is wrong in a variant's own file: said there, and not of every
+    /// file with an instance of it.
+    of_variants: BTreeSet<String>,
     pub report: Report,
 }
 
@@ -252,6 +255,7 @@ impl<'a> Checker<'a> {
             lib,
             manifest,
             kinds: KindTypes::default(),
+            of_variants: lib.said_of_variants(),
             report,
         };
         for (logical, prefab) in &lib.prefabs {
@@ -309,7 +313,7 @@ impl<'a> Checker<'a> {
         }
         // And the overrides of what a prefab does not have.
         for w in trino_scene::authored(scene, lib).problems {
-            if !said.contains(w.as_str()) {
+            if !said.contains(w.as_str()) && !self.of_variants.contains(&w) {
                 found.error(None, w);
             }
         }
@@ -365,12 +369,15 @@ impl<'a> Checker<'a> {
             // Only what the console's variants add to the PC's list.
             let console = resolve_for(scene, lib, 0.0, t);
             for (i, w) in console.warnings.iter().enumerate() {
-                if !drawn.contains(w.as_str()) {
+                if !drawn.contains(w.as_str()) && !self.of_variants.contains(w) {
                     found.error(console.warned(i), format!("[{}] {w}", t.key()));
                 }
             }
         }
         for (i, w) in r.warnings.iter().enumerate() {
+            if self.of_variants.contains(w) {
+                continue;
+            }
             found.error(r.warned(i), w.clone());
             found.out.last_mut().expect("just said").resolved = true;
         }

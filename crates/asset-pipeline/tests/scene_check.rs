@@ -706,3 +706,51 @@ fn what_an_instance_adds_and_what_a_variant_changes_is_checked_once() {
     said(yard, "p/post/bell: props `n` is 9");
     assert_eq!(r.problems.len(), 9, "{:#?}", r.problems);
 }
+
+/// What a variant says of nothing in its base is that file's mistake: not of
+/// the variants of it, the prefabs and the scenes that have an instance.
+#[test]
+fn a_variants_mistakes_are_said_in_its_own_file_and_there_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let instance = |name: &str, of: &str| {
+        format!("(name: \"{name}\", prefab: Some((path: \"prefabs/{of}\"))), ")
+    };
+    write(
+        root,
+        "prefabs/post.prefab.ron",
+        r#"(version: 9, root: (name: "post", children: [(name: "arm")]))"#,
+    );
+    write(
+        root,
+        "prefabs/red.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/post", overrides: [
+            (target: "antenna", visible: Some(false)),
+            (target: "arm", light: Some(Remove), tint: Some((1, 2, 3, 255)), props: [(key: "n", value: I32(9))]),
+        ]))"#,
+    );
+    write(
+        root,
+        "prefabs/blue.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/red"))"#,
+    );
+    let row = instance("in", "blue");
+    let row = format!("(version: 9, root: (name: \"row\", children: [{row}]))");
+    write(root, "prefabs/row.prefab.ron", &row);
+    let all = ["red", "blue", "row"].map(|of| instance(of, of)).concat();
+    let hidden = all.replace("prefab:", "visible: false, prefab:");
+    let yard = format!("(version: 9, name: \"yard\", entities: [{all}{hidden}])");
+    write(root, "scenes/yard.scene.ron", &yard);
+    let r = check(root);
+    let said = of(&r, "red.prefab.ron");
+    for what in [
+        "override target `antenna` not found",
+        "removes its light, but it has none",
+        "gives a tint to a part without a model",
+        "sets props, but it has none",
+    ] {
+        let hits = said.iter().filter(|(_, m)| m.contains(what)).count();
+        assert_eq!(hits, 1, "{what}: {said:#?}");
+    }
+    assert_eq!(r.problems.len(), 4, "{:#?}", r.problems);
+}

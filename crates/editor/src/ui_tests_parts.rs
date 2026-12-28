@@ -236,15 +236,6 @@ fn a_file_put_away_is_not_drawn_and_is_saved() {
     let Some((mut h, _tmp, repo)) = isle(WIDE) else {
         return;
     };
-    let drawn = |h: &Ui| {
-        let items = h.state().resolved.items.iter();
-        let mut names: Vec<_> = items
-            .filter(|i| i.model.is_some())
-            .map(|i| h.state().doc.scene.get(&i.owner).unwrap().name.clone())
-            .collect();
-        names.sort();
-        names
-    };
     assert_eq!(drawn(&h), ["boat", "gate", "tower"]);
     let tower = at(&h, "tower");
     let e = h.state_mut().doc.scene.get_mut(&tower).unwrap();
@@ -601,5 +592,410 @@ fn a_dead_editor_offers_each_file_of_a_level() {
     assert!(h.state().left.is_empty(), "all of it was saved");
     drop(h);
     drop(tmp);
+    leave_temp_project(&repo);
+}
+
+/// A file that changes while the question of the edits kept is open: Recover
+/// does not take it for one that did not, and says so first.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_file_that_changes_under_the_question_is_told_of() {
+    let Some((h, tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    drop(h);
+    // SAFETY: --ignored --test-threads=1 only.
+    unsafe { std::env::set_var("TRINO_EDITOR_SCENE", ISLE) };
+    let mut h = crate::ui_tests_problems::start(WIDE);
+    let bell = at(&h, "bell");
+    h.state_mut().doc.scene.get_mut(&bell).unwrap().name = "gong".into();
+    h.run_steps(3);
+    h.state_mut().keep_unsaved();
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+
+    let mut h = crate::ui_tests_problems::start(WIDE);
+    let warned = |h: &Ui| {
+        let mut texts = painted(h).into_iter();
+        texts.any(|t| t.contains("The file has changed since"))
+    };
+    assert!(h.state().left.len() == 1 && !warned(&h));
+    std::fs::write(NORTH, FILES[1].1.replace("bell", "chime")).unwrap();
+    press(&mut h, Role::Button, "Recover");
+    h.run_steps(3);
+    assert!(h.state().left.len() == 1 && warned(&h), "it asks again");
+    press(&mut h, Role::Button, "Recover");
+    h.run_steps(4);
+    assert!(h.state().left.is_empty());
+    assert_eq!(whose(&h, "gong"), 1);
+    save(&mut h);
+    assert!(!h.state().doc.dirty(), "it was told what a save replaces");
+    assert!(std::fs::read_to_string(NORTH).unwrap().contains("gong"));
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+    drop(tmp);
+    leave_temp_project(&repo);
+}
+
+/// What is drawn in the Scene view, by name.
+fn drawn(h: &Ui) -> Vec<String> {
+    let items = h.state().resolved.items.iter();
+    let names = items
+        .filter(|i| i.model.is_some())
+        .map(|i| h.state().doc.scene.get(&i.owner).unwrap().name.clone());
+    let mut names: Vec<_> = names.collect();
+    names.sort();
+    names
+}
+
+fn nudge(h: &mut Ui, name: &str) {
+    let path = at(h, name);
+    h.state_mut()
+        .doc
+        .scene
+        .get_mut(&path)
+        .unwrap()
+        .transform
+        .pos[1] += 1.0;
+    h.run_steps(3);
+}
+
+fn undo(h: &mut Ui) {
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+}
+
+fn said(h: &Ui, text: &str) -> bool {
+    let mut lines = h.state().log.entries.iter();
+    lines.any(|l| l.text.contains(text))
+}
+
+/// Every text on the screen.
+fn painted(h: &Ui) -> Vec<String> {
+    let shapes = h.output().shapes.iter();
+    let texts = shapes.filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) => Some(t.galley.job.text.clone()),
+        _ => None,
+    });
+    texts.collect()
+}
+
+/// A file that broke under edits: the edits are back by an undo, no save goes
+/// over the file, and the editor does not close with no word.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_file_that_broke_under_edits_is_asked_about() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    const MARKS: &str = "<<<<<<< ours\n(version: 11,";
+    nudge(&mut h, "tower");
+    std::fs::write(NORTH, MARKS).unwrap();
+    wait_for(&mut h, "the news", |a| {
+        let mut lines = a.log.entries.iter();
+        lines.any(|l| l.text.contains("external change is invalid"))
+    });
+    run(&mut h, Cmd::Revert);
+    assert!(row(&h, "File north") && !row(&h, "tower"));
+    undo(&mut h);
+    assert!(row(&h, "tower"));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::S);
+    h.run_steps(4);
+    assert!(said(&h, "nothing was saved") && h.state().doc.dirty());
+    assert_eq!(std::fs::read_to_string(NORTH).unwrap(), MARKS);
+
+    // In a tab behind another, closed: it asks, and Save says why it stays.
+    run(&mut h, Cmd::OpenScene("scenes/showcase.scene.ron".into()));
+    let i = h
+        .state()
+        .open_docs
+        .iter()
+        .position(|d| d.path == Path::new(ISLE));
+    run(&mut h, Cmd::CloseScene(i.unwrap()));
+    assert_eq!(h.state().closing, Some(crate::app::Leave::Tab));
+    assert!(row(&h, NORTH), "it names the file");
+    click(&mut h, "Save");
+    assert!(h.state().closing.is_none());
+    assert!(
+        h.state()
+            .open_docs
+            .iter()
+            .any(|d| d.path == Path::new(ISLE))
+    );
+    // Deleted, there is nothing to protect.
+    std::fs::remove_file(NORTH).unwrap();
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    save(&mut h);
+    assert!(
+        std::fs::read_to_string(NORTH)
+            .unwrap()
+            .contains("// The tower.")
+    );
+
+    // Gone and back with the text it had: news both times.
+    let text = std::fs::read_to_string(NORTH).unwrap();
+    std::fs::remove_file(NORTH).unwrap();
+    wait_for(&mut h, "the file gone", |a| a.doc.dirty());
+    std::fs::write(NORTH, text).unwrap();
+    wait_for(&mut h, "the file back", |a| !a.doc.dirty());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The question on closing works the texts of the files out once, and again
+/// when something changed under it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_question_on_closing_reads_the_level_once() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let texts = || crate::parts::WORKED_OUT.get();
+    nudge(&mut h, "boat");
+    let before = texts();
+    h.run_steps(5);
+    assert_eq!(texts(), before, "for no frame");
+    h.state_mut().cmds.push(Cmd::Quit);
+    h.run_steps(3);
+    assert!(row(&h, SOUTH) && !row(&h, NORTH));
+    // (The showcase is open behind it, with nothing to list.)
+    assert_eq!(texts(), before + 1);
+    h.run_steps(10);
+    assert_eq!(texts(), before + 1, "once");
+    std::fs::remove_file(NORTH).unwrap();
+    wait_for(&mut h, "the news", |a| {
+        let mut lines = a.log.entries.iter();
+        lines.any(|l| l.text.contains("is not on disk any more"))
+    });
+    h.run_steps(2);
+    assert!(row(&h, SOUTH) && row(&h, NORTH));
+    click(&mut h, "Save");
+    assert!(changed_on_disk() == [SOUTH] && h.state().closing.is_none());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A new scene does not take the name of a part that has no file yet.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_name_an_open_level_has_is_taken() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    run(&mut h, Cmd::AddPart("caves".into()));
+    run(&mut h, Cmd::CreateEmpty(false));
+    for cmd in [
+        Cmd::SaveSceneAs("caves".into()),
+        Cmd::NewScene("caves".into()),
+    ] {
+        run(&mut h, cmd);
+        assert_eq!(h.state().doc.path, Path::new(ISLE));
+        assert_eq!(h.state().doc.scene.name, "isle");
+        assert!(said(&h, "is a part of scenes/isle.scene.ron"));
+        assert!(!Path::new(CAVES).exists());
+    }
+    save(&mut h);
+    let caves = Scene::load(Path::new(CAVES)).unwrap();
+    assert_eq!(caves.entities[0].name, "empty");
+    // The dialog says what a copy of a level shares.
+    run(
+        &mut h,
+        Cmd::Open(crate::dialogs::Dialog::save_scene_as("isle")),
+    );
+    let shares = |t: &String| t.contains("The two levels list the same parts");
+    assert!(painted(&h).iter().any(shares));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// An entity that goes to a file put away goes out of the views and of the
+/// selection with it, and an undo brings it back.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_entity_goes_to_a_file_put_away() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    run(&mut h, Cmd::PutAway(0, true));
+    // (One with something wrong, and one with nothing: a frame does less.)
+    for (name, stays) in [("boat", "gate"), ("gate", "boat")] {
+        let path = at(&h, name);
+        run(&mut h, Cmd::Select(Some(path.clone())));
+        run(&mut h, Cmd::MoveToFile(vec![path], 1));
+        assert_eq!(whose(&h, name), 1);
+        assert_eq!(drawn(&h), [stays]);
+        assert!(h.state().doc.selection().is_empty());
+        undo(&mut h);
+        assert_eq!(drawn(&h), ["boat", "gate"]);
+    }
+    run(&mut h, Cmd::PutAway(0, false));
+    assert_eq!(drawn(&h), ["boat", "gate", "tower"]);
+
+    // "Move to root" leaves an entity in its file.
+    h.get_by_label("bell").click_secondary();
+    h.run_steps(3);
+    press(&mut h, Role::Button, "Move to root");
+    h.run_steps(3);
+    assert_eq!((whose(&h, "bell"), at(&h, "bell").len()), (1, 1));
+    assert_eq!(h.state().unsaved(), [NORTH]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What is wrong in a file put away is wrong still, and a click brings the file
+/// back to show it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_problems_of_a_file_put_away_stay() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let rows = |h: &Ui| {
+        let app = h.state();
+        let mut all = app.problems(0..app.problems_count());
+        all.retain(|r| r.message.contains("materials/no-such"));
+        all
+    };
+    let before = rows(&h);
+    assert_eq!(before.len(), 1);
+    run(&mut h, Cmd::PutAway(1, true));
+    assert_eq!(rows(&h), before);
+    // An edit of what is in sight asks nothing of it.
+    nudge(&mut h, "gate");
+    assert_eq!(rows(&h), before);
+    h.state_mut().check_files(vec![ISLE.into()]);
+    wait_for(&mut h, "the check", |a| {
+        !a.problems.running() && a.problems.checked.is_some()
+    });
+    assert_eq!(rows(&h).len(), 1, "{:#?}", rows(&h));
+    let boat = at(&h, "boat");
+    h.state_mut().go_to_problem(&before[0]);
+    h.run_steps(4);
+    assert_eq!(h.state().doc.selected, Some(boat.clone()));
+    assert!(!h.state().doc.is_away(&boat) && drawn(&h).contains(&"boat".into()));
+    // Mended while it is away (an undo, another program): gone.
+    run(&mut h, Cmd::PutAway(1, true));
+    std::fs::write(
+        SOUTH,
+        FILES[2].1.replace("materials/no-such", "materials/flat"),
+    )
+    .unwrap();
+    let left = |a: &App| {
+        let mut all = a.problems(0..a.problems_count()).into_iter();
+        // (What the check said is of the file as it was.)
+        all.any(|r| r.message.contains("materials/no-such") && r.levels.is_empty())
+    };
+    wait_for(&mut h, "the mended file", |a| !left(a));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A part of two levels, right in one: what is wrong with it in the other is
+/// said while the first is open, under the other's name.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_problem_of_another_level_is_said_in_this_one() {
+    const DOOR: &str = "scenes/door.scene.ron";
+    let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
+        let door = r#"(version: 11, name: "door", entities: [(name: "door",
+            model: Some((path: "models/crate")),
+            props: Some((kind: "door", fields: [(key: "opens", value: Entity("yard/lever"))])))])"#;
+        let bay = r#"(version: 17, name: "bay", parts: ["door"], entities: [
+            (name: "yard", children: [(name: "lever", model: Some((path: "models/crate")))])])"#;
+        let lake = r#"(version: 17, name: "lake", parts: ["door"], entities: [
+            (name: "yard", model: Some((path: "models/crate")))])"#;
+        for (name, text) in [("door", door), ("bay", bay), ("lake", lake)] {
+            std::fs::write(project.join(format!("scenes/{name}.scene.ron")), text).unwrap();
+        }
+    }) else {
+        return;
+    };
+    let files = ["scenes/bay.scene.ron", "scenes/lake.scene.ron"].map(Into::into);
+    h.state_mut().check_files(files.to_vec());
+    wait_for(&mut h, "the check", |a| {
+        !a.problems.running() && a.problems.checked.is_some()
+    });
+    let rows = |h: &Ui| {
+        let app = h.state();
+        let mut all = app.problems(0..app.problems_count());
+        all.retain(|r| r.message.contains("refers to `yard/lever`"));
+        all
+    };
+    let lake = Path::new("scenes/lake.scene.ron");
+    assert_eq!(rows(&h).len(), 1);
+    assert_eq!(rows(&h)[0].levels, [lake]);
+    run(&mut h, Cmd::OpenScene("scenes/bay.scene.ron".into()));
+    run(&mut h, Cmd::FocusTab(Tab::Problems));
+    assert_eq!(rows(&h).len(), 1, "it is not said by the open level");
+    assert_eq!(rows(&h)[0].file.as_deref(), Some(Path::new(DOOR)));
+    // The row has the level's name, and not the file's, which is open here.
+    let line = painted(&h);
+    let line = line.iter().find(|t| t.contains("refers to `yard/lever`"));
+    let line = line.expect("the row");
+    assert!(
+        line.contains("(in the level scenes/lake.scene.ron)"),
+        "{line}"
+    );
+    assert!(!line.contains(DOOR), "{line}");
+    // In the other, the level says it itself: one row.
+    run(&mut h, Cmd::OpenScene(lake.into()));
+    assert_eq!(rows(&h).len(), 1);
+    assert!(rows(&h)[0].levels.is_empty());
+    // Put away, only the check knows what the yard has.
+    run(&mut h, Cmd::PutAway(0, true));
+    assert_eq!(rows(&h).len(), 1);
+    assert_eq!(rows(&h)[0].levels, [lake]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The files of a level outside `scenes/` are followed, in folders of their
+/// own too; and one that changed while it was off the list is said to have.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_folders_of_a_levels_files_are_followed() {
+    const FAR: &str = "docs/far/north.scene.ron";
+    #[cfg(unix)]
+    const ROCKS: &str = "docs/shared/rocks.scene.ron";
+    #[cfg(unix)]
+    const ROCK: &str = r#"(version: 11, name: "rocks", entities: [(name: "rock")])"#;
+    let Some((mut h, _tmp, repo)) = isle_with(WIDE, |project| {
+        let own = r#"(version: 17, name: "far", parts: ["far/north"], entities: [])"#;
+        std::fs::create_dir_all(project.join("docs/far")).unwrap();
+        std::fs::write(project.join("docs/far.scene.ron"), own).unwrap();
+        std::fs::write(project.join(FAR), FILES[1].1).unwrap();
+        #[cfg(unix)]
+        {
+            let own = own.replace(r#""far/north""#, r#""far/north", "far/rocks""#);
+            std::fs::write(project.join("docs/far.scene.ron"), own).unwrap();
+            std::fs::create_dir(project.join("docs/shared")).unwrap();
+            std::fs::write(project.join(ROCKS), ROCK).unwrap();
+            let link = project.join("docs/far/rocks.scene.ron");
+            std::os::unix::fs::symlink("../shared/rocks.scene.ron", link).unwrap();
+        }
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene("docs/far.scene.ron".into()));
+    let has = |a: &App, name: &str| a.doc.scene.entities.iter().any(|e| e.name == name);
+    assert!(has(h.state(), "tower"));
+    std::fs::write(FAR, FILES[1].1.replace("tower", "beacon")).unwrap();
+    wait_for(&mut h, "the part", |a| has(a, "beacon"));
+    // One that is a link: the file it leads to.
+    #[cfg(unix)]
+    {
+        std::fs::write(ROCKS, ROCK.replace("\"rock\"", "\"slab\"")).unwrap();
+        wait_for(&mut h, "the file of the link", |a| has(a, "slab"));
+    }
+
+    run(&mut h, Cmd::RemovePart(0));
+    std::fs::write(FAR, FILES[1].1.replace("tower", "mill")).unwrap();
+    h.run_steps(3);
+    undo(&mut h);
+    assert!(has(h.state(), "beacon") && h.state().doc.dirty());
+    assert!(said(&h, "while it was off the level"));
+    run(&mut h, Cmd::Revert);
+    assert!(has(h.state(), "mill") && !h.state().doc.dirty());
+    drop(h);
     leave_temp_project(&repo);
 }

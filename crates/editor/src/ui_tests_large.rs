@@ -45,16 +45,18 @@ fn frame(h: &mut Harness<'static, App>, edit: impl FnOnce(&mut App)) -> Did {
 /// bytes one of two thousand does; one that draws the scene again, for less
 /// than a copy of it; and the scene is copied once it stopped changing, for
 /// the thread of the budgets: not for the one that keeps the unsaved edits.
+/// All of it in a level of four files too.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
     let mut still = Vec::new();
-    for n in [2_000, 10_000] {
-        let Some((mut h, _tmp, repo)) = editor(n) else {
+    for (n, files) in [(2_000, 1), (10_000, 1), (2_000, 4), (10_000, 4)] {
+        let Some((mut h, _tmp, repo)) = editor(n, files) else {
             return;
         };
         h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
         h.run_steps(2);
+        assert_eq!(h.state().doc.scene.parts.len(), files - 1);
         assert_eq!(h.state().doc.entities(), n);
         settle(&mut h);
         // What the budgets' thread is given on the frame that finds the scene
@@ -63,7 +65,7 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         drop(h.state().doc.scene.clone());
         let given = asked() - given;
         let check = |what: &str, did: &Did, edited: usize, given: u64| {
-            let said = format!("{what}, {n} entities: {did:?}");
+            let said = format!("{what}, {n} entities in {files} file(s): {did:?}");
             assert_eq!(did.tally.resolved, edited, "{said}");
             assert!((10..=80).contains(&did.tally.rows), "{said}");
             // (Its collider and its pin.)
@@ -124,8 +126,11 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         // The file saved is checked on a thread too, and read once here: the
         // watcher asks whether it is what was written.
         settle(&mut h);
+        // (The one that has the probe, the last.)
+        let file = h.state().doc.unsaved().pop().unwrap();
         h.state_mut().save_doc().unwrap();
-        let file = h.state().doc.disk_text.len() as u64;
+        assert!(!h.state().doc.dirty());
+        let file = std::fs::metadata(file).unwrap().len();
         assert!(h.state().problems.running());
         let from = std::time::Instant::now();
         while h.state().problems.running() {
@@ -139,8 +144,10 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         drop(h);
         leave_temp_project(&repo);
     }
-    let [a, b, c, d] = still[..] else { panic!() };
-    assert!(c < a + a / 4 && d < b + b / 4, "{still:?} bytes");
+    for still in still.chunks(4) {
+        let [a, b, c, d] = still[..] else { panic!() };
+        assert!(c < a + a / 4 && d < b + b / 4, "{still:?} bytes");
+    }
 }
 
 /// The Hierarchy of a large scene lays out the rows in sight: it opens at the
@@ -149,7 +156,7 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_long_hierarchy_goes_to_its_rows() {
-    let Some((mut h, _tmp, repo)) = editor(2_000) else {
+    let Some((mut h, _tmp, repo)) = editor(2_000, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -195,7 +202,7 @@ fn a_long_hierarchy_goes_to_its_rows() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_budgets_of_a_large_scene_come_when_it_is_still() {
-    let Some((mut h, _tmp, repo)) = editor(600) else {
+    let Some((mut h, _tmp, repo)) = editor(600, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -234,7 +241,7 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_view_is_told_of_the_content_it_shows() {
-    let Some((mut h, _tmp, repo)) = editor(100) else {
+    let Some((mut h, _tmp, repo)) = editor(100, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -258,7 +265,7 @@ fn a_view_is_told_of_the_content_it_shows() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_reference_offers_the_entities_there_are() {
-    let Some((mut h, _tmp, repo)) = editor(500) else {
+    let Some((mut h, _tmp, repo)) = editor(500, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -313,7 +320,7 @@ const VIEW: [std::ops::Range<usize>; 2] = [350..1300, 130..640];
 /// What the Scene view shows after each edit of a walk through a scene of 600
 /// entities, with the marks kept as a picture or drawn on every frame.
 fn walk(kept: bool) -> Option<Vec<Vec<u8>>> {
-    let (mut h, _tmp, repo) = editor(600)?;
+    let (mut h, _tmp, repo) = editor(600, 1)?;
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
     h.run_steps(2);
     let over = if kept { 0 } else { usize::MAX };

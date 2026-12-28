@@ -168,12 +168,30 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
     ]),
 ])"#;
 
+/// `level(n)` in `files` files of as many groups: its own, and its parts'.
+fn write_level(n: usize, files: usize, scenes: &std::path::Path) {
+    let mut own = level(n);
+    let groups = own.entities.len().div_ceil(files);
+    std::fs::create_dir_all(scenes.join("large")).unwrap();
+    for i in (1..files).rev() {
+        let mut part = Scene::new(i.to_string());
+        part.entities = own.entities.split_off(i * groups);
+        own.parts.insert(0, format!("large/{i}"));
+        let file = scenes.join(format!("large/{i}.scene.ron"));
+        std::fs::write(file, part.to_ron()).unwrap();
+    }
+    std::fs::write(scenes.join("large.scene.ron"), own.to_ron()).unwrap();
+}
+
 /// The editor open on a project whose `scenes/large.scene.ron` is `level(n)`,
-/// still showing its first scene.
-pub fn editor(n: usize) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+/// in as many files, still showing its first scene.
+pub fn editor(
+    n: usize,
+    files: usize,
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
     let opened = temp_project_app_timed(egui::vec2(1600.0, 1000.0), 1.0 / 60.0, |_, to| {
         std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
-        std::fs::write(to.join("scenes/large.scene.ron"), level(n).to_ron()).unwrap();
+        write_level(n, files, &to.join("scenes"));
     })?;
     let project = &opened.0.state().project;
     assert!(MODELS.iter().all(|m| project.models.contains_key(*m)));
@@ -286,11 +304,13 @@ fn two_hundred_undo_steps_hold_two_hundred_moves() {
 }
 
 /// The numbers of `docs/adr/0099-large-scenes-in-the-editor.md`, for the sizes
-/// in `TRINO_LARGE` (`500,2000,10000`); without it, nothing.
+/// in `TRINO_LARGE` (`500,2000,10000`); without it, nothing. The level is in
+/// `TRINO_LARGE_FILES` files, or in one.
 #[test]
 #[ignore = "a measure: run alone, in release, with TRINO_LARGE and --nocapture"]
 fn large_scene_table() {
     let sizes = std::env::var("TRINO_LARGE").unwrap_or_default();
+    let files = std::env::var("TRINO_LARGE_FILES").map_or(1, |n| n.parse().unwrap());
     println!();
     for n in sizes.split(',').filter_map(|n| n.parse::<usize>().ok()) {
         let row = |what: &str, [wall, cpu, mb]: Cost| {
@@ -300,7 +320,7 @@ fn large_scene_table() {
             row(what, frame);
             row(&format!("{what}: triangles"), triangles);
         };
-        let Some((mut h, _tmp, repo)) = editor(n) else {
+        let Some((mut h, _tmp, repo)) = editor(n, files) else {
             return;
         };
         // The file read and parsed, and the frame that shows it.

@@ -68,18 +68,28 @@ to the prefab, and the others stay.
   as bakes, for each kind.
 - **References are written again from the prefab's root**: `gate/post/base` becomes `./base`. One to
   something outside the instance is refused, for one change and for all: in the prefab it would point every
-  instance at an entity of this scene. So is one, in a change given alone, to an entity that the instance adds
-  and keeps: the other instances have none. (Given with it, both go.) So is an added instance of the prefab
-  itself: that is a circle.
+  instance at an entity of this scene. So is one, in a change given alone, to what the other instances would
+  not have: an entity that the instance adds and keeps, a part that only it shows, a part that is nowhere.
+  (Given with what it names, both go.) So is an added instance of the prefab itself: that is a circle.
+- **What a change breaks elsewhere is said** (`Given::breaks`). A part hidden or taken out for every instance
+  is what was asked, and may be what another part names. The library asks a bake, on every platform the scene
+  has something of its own for, what it says of any instance of the prefab, of each variant that comes from it
+  and of this scene, before and after: what is new is in the answer, in the bake's words. It names the parts
+  whose reference breaks, the variants and the instances here that take out a light which is not there any more,
+  and a portal whose cell is this scene's: that one goes with the names it has, because a prefab may name a cell
+  of its scene on purpose. The scenes that are not open are not read.
 - **Given to a variant, a change is the variant's own** and the base stays. It is merged in what the
   variant already changes there: the newer value of a thing replaces the older, one to a part the variant
   added goes in that entity, and one that removes such a part takes it out of `added`. A model, a collider or
   a light that the variant itself gave, taken out, is out of the variant: it does not say `Remove` of what its
   base never had.
 - **What means nothing to the prefab is said**: a part that is gone, a prop it does not have or has with
-  another type, a part of a variant that no override of its base can name (the second of two with one name).
-  Alone, such a change is refused and stays on the instance; among all of them it is left out, in no file, and
-  named (`Given::{stale, unfit}`). `make_variant` answers the same way.
+  another type. Alone, such a change is refused and stays on the instance; among all of them it is left out, in
+  no file, and named (`Given::{stale, unfit}`). `make_variant` answers the same way.
+- **What shows is not lost.** A part of a variant that no override of its base can name (the second of two with
+  one name) can be changed on an instance and not in the variant's file. Among all the changes, that one stays on
+  the instance and is named (`Given::kept`), and the instance looks the same. With nothing else to give, or when
+  what is given names what stays, the whole is refused and nothing moves.
 - **What was said of a part that is not there stays unsaid.** An entity given to the prefab may have the name
   of a part the instance still speaks of from before: that old change is dropped and named, or it would come
   to life on something it was never about.
@@ -106,19 +116,32 @@ say it: it would stop following.
 scene with the names the scene gives them, so selection, the gizmo and every command work on them as they
 are. What saves, draws or keeps a scene sees it closed. A close that is refused leaves the entity as it was
 when it was opened, and what was done in between is gone: a tool keeps a copy to give back beside the
-reason. One at a path where the opened entity is not (something before it came or went) touches nothing and
-can be done again with the right path. **What is compared is the prefab as it was when the instance was
-opened** (`Opened` holds it): one that changes on disk in the meantime changes nothing of the edit, and is
-followed in all the rest. A change it has no place for any more is written all the same and noted, with that
 reason. `unpack` is the first half alone, and now keeps the references between the parts (they were left
 relative to an instance that is gone).
+
+**A close touches the open entity or nothing.** At a path where that one is not (something before it came or
+went, it was deleted) it is an error, and can be done again with the right path. Entities have no number of
+their own, so it is told by names: its own and its parts' root's, and those of the entities that were beside it
+when it was opened. One that is called something else now is still the open one when nobody had that name, it has
+the parts, and everybody who has parts like its is there still; else it is refused until it has its old name
+back. Where it is not certain (it has another name and something else of its own is new too, or another of the
+same name and parts was beside it and is not there as it was), a close that is refused writes nothing over it: it
+stays open as it is, for the tool to give back.
+
+**What is compared is the prefab as it was when the instance was opened** (`Opened` holds it): one that changes
+on disk in the meantime changes nothing of the edit, and is followed in all the rest. A change it has no place
+for any more is written all the same and noted, with that reason, whatever the instance said of the part before.
+A value of the block that was the first is written with that block's name when another one is the first now; a part
+taken out by hand that the new prefab has not either is not said at all; and a change that goes by a name which
+the new prefab gives to another part, or block, first is noted.
 
 ### 4. An instance in the place of an entity
 
 `Library::replace_with(scene, entities, prefab, keep)` is for a level full of copies made before there was
 a prefab, or of instances of another one.
 
-- The place, the name and the visibility stay. Children the prefab has nothing of stay the entity's own.
+- The place, the name and the visibility stay, on each platform too. Children the prefab has nothing of stay
+  the entity's own.
 - With `keep`, every difference from the prefab becomes an override, so nothing in the picture moves: the
   root's own place and visibility too, where the old root and the new prefab's are not the same. The answer
   lists them, and what no override says (`lost`: tags, sounds, an animation graph… of the root, and every
@@ -132,9 +155,13 @@ a prefab, or of instances of another one.
 - **A portal goes on joining the cells it did.** It takes the first cell drawn whose name ends in what it
   says, so what it joins depends on the order of all of them, and an instance's parts are drawn before the
   children that stay. That order is not guessed at: the scene is resolved before and after, a portal that
-  would join another cell is given the longer name of its own, and this again until none changes. One that can
-  not have it (its names are in a prefab's file, the cell is gone, two cells have one name path) is told in
-  `lost`: the portal, the cell it joined and the one it joins now.
+  would join another cell is given the longer name of its own, and this again until none changes. **A platform
+  may leave a cell out, and the name in the file is one for all of them**: each platform is looked at (the PC
+  alone when nothing says a platform), and a longer name is written where it is right on every one that draws a
+  portal with it. A portal that can not have one (its names are in a prefab's file, the cell is gone, two cells
+  have one name path, no name is right on all platforms) is told in `lost`: the portal, the cell it joined, the
+  one it joins now, and the platforms when it is not so on all. It is left with a name that finds some cell when
+  there is one, because one that finds none stops the bake.
 
 ### 5. `scene check` reads each thing once, in the file that says it
 
@@ -170,9 +197,13 @@ Limits, each with its reason:
 - The second of two parts with one name can not be changed in an instance (no name finds it).
 - While an instance is open, its parts' root replaced by another entity of that name and place is taken for
   the parts: the result looks right, and says more changes than it had to.
-- Two instances of one name side by side, both open, one of them renamed: closing that one is refused, with the
-  reason, until the other is closed. There is nothing else to tell them by.
+- An open instance is told from the entities beside it by names. It can not be closed when it has another name
+  and one more entity has the old one than when it was opened, or one with parts like its is gone or (where it is
+  not certain, as above) new: it can with its old name back. And when it was deleted, an entity made since in its place, with parts like its and its name
+  or one nobody had, is taken for it: it becomes an instance that looks the same (or, when it has its name and
+  the close is refused, the deleted one is back in its place). A tool that deletes an open instance forgets it.
 - A portal inside a prefab names its cells in the prefab's file: `replace_with` can not change it there, and
-  says when it joins another cell. One given to a prefab keeps the names it has.
-- `replace_with` compares the portals as the PC draws the scene: a cell that only another platform has, or
-  leaves out, is not looked at.
+  says when it joins another cell. One given to a prefab keeps the names it has, and the answer says which lead
+  nowhere in another scene.
+- A name of a cell is one for all the portals that have it: two that would need two names of it are told in
+  `lost`, or one of them is.

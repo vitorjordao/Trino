@@ -62,13 +62,28 @@ jobs:
       - run: cargo xtask agents check
 
   desktop:
-    name: Test (${{ matrix.os }})
+    name: Test (${{ matrix.os }}, ${{ matrix.part }})
     strategy:
       fail-fast: false
+      # In parts, on machines of their own: in one job Windows took 1h47 and
+      # Linux 1h20, and a pull request waited for the slowest.
+      #   tests     every test of the workspace (on Windows without the
+      #             renderer's, which are the next one)
+      #   renderer  trino-platform-pc's tests, a third in each `slice`: on
+      #             Windows they draw on the runner's software adapter and
+      #             were 80 of the 107 minutes
+      #   programs  the programs themselves, run without a screen
+      # Labels pinned on purpose: GitHub runner images are migrating through
+      # 2026 and `-latest` moves under you. macos-latest is Apple Silicon.
       matrix:
-        # Labels pinned on purpose: GitHub runner images are migrating through
-        # 2026 and `-latest` moves under you. macos-latest is Apple Silicon.
-        os: [ubuntu-24.04, windows-2025, macos-latest]
+        include:
+          - { os: ubuntu-24.04, part: tests }
+          - { os: ubuntu-24.04, part: programs }
+          - { os: windows-2025, part: tests }
+          - { os: windows-2025, part: renderer 1/3, slice: 1 }
+          - { os: windows-2025, part: renderer 2/3, slice: 2 }
+          - { os: windows-2025, part: renderer 3/3, slice: 3 }
+          - { os: macos-latest, part: tests }
     runs-on: ${{ matrix.os }}
     # The Linux steps build the workspace with several sets of features: with
     # full debug info that is over 100 GB. A backtrace needs the lines only.
@@ -85,7 +100,11 @@ jobs:
             /usr/share/swift /opt/hostedtoolcache/CodeQL
           df -h /
       - uses: dtolnay/rust-toolchain@stable
+      # The parts of one system share a cache, which `tests` writes. A part
+      # that asks for other features of a library builds those again.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ matrix.part == 'tests' }}
       # cpal needs ALSA headers to build; golden tests need a software
       # Vulkan adapter (lavapipe), the test of a PC without Vulkan Mesa's EGL
       # (llvmpipe); the smoke run needs an X server and
@@ -96,43 +115,78 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers libegl1 libgl1-mesa-dri xvfb libxkbcommon-x11-0
       - name: Tests (Linux — golden images required)
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' && matrix.part == 'tests'
         run: cargo test --workspace
         env:
           TRINO_REQUIRE_GPU: "1"
       # The PC native profile's old CPU T&L path (issue #51): every PC
       # renderer test with the GPU path off (`gpu_tnl.rs` turns it on).
       - name: Tests (Linux — TRINO_PC_TNL=cpu)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: cargo test -p trino-platform-pc
         env:
           TRINO_REQUIRE_GPU: "1"
           TRINO_PC_TNL: cpu
-      - name: Tests (Windows/macOS — golden skipped if no adapter)
-        if: runner.os != 'Linux'
-        # Every failure of the run at once: these runners are slow to come by.
+      # (Goldens are skipped without an adapter.) Every failure of the run at
+      # once: these runners are slow to come by.
+      - name: Tests (macOS)
+        if: runner.os == 'macOS'
         run: cargo test --workspace --no-fail-fast
-      - run: cargo build -p trino-app-pc
-      - run: cargo build -p trino-app-pc --features reload
-      - run: cargo build -p trino-editor
+      - name: Tests (Windows, all but the renderer's)
+        if: runner.os == 'Windows' && matrix.part == 'tests'
+        run: cargo test --workspace --exclude trino-platform-pc --no-fail-fast
+      # The files dealt out from the largest: each is in exactly one slice, a
+      # new one too, with nothing to list here. `gamepad` is on in a run of the
+      # workspace (trino-app-pc's default), and has a test of its own.
+      - name: Tests (Windows, a slice of the renderer's)
+        if: matrix.slice
+        shell: bash
+        run: |
+          mapfile -t files < <(ls -S crates/platform-pc/tests/*.rs)
+          mine=()
+          for ((i = ${{ matrix.slice || 1 }} - 1; i < ${#files[@]}; i += 3)); do
+            mine+=(--test "$(basename "${files[i]}" .rs)")
+          done
+          echo "$((${#mine[@]} / 2)) of ${#files[@]} files"
+          test ${#mine[@]} -gt 0
+          if compgen -G "crates/platform-pc/tests/*/main.rs"; then
+            echo "a test in a folder of its own is in no slice: deal it out here"
+            exit 1
+          fi
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast "${mine[@]}"
+      - name: Tests (Windows, the renderer's own and its documentation's)
+        if: ${{ !cancelled() && matrix.slice == 1 }}
+        shell: bash
+        run: |
+          failed=0
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast --lib || failed=1
+          cargo test -p trino-platform-pc --features gamepad --no-fail-fast --doc || failed=1
+          exit $failed
+      - name: Build the programs
+        if: matrix.part == 'programs' || (runner.os != 'Linux' && matrix.part == 'tests')
+        shell: bash
+        run: |
+          cargo build -p trino-app-pc
+          cargo build -p trino-app-pc --features reload
+          cargo build -p trino-editor
       - name: Smoke run (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
       # The runner's window loop: `max_dt`, `frame_seconds` and the last call
       # (issues #245 and #221), live, replayed and smoke.
       - name: Window loop (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: xvfb-run -a cargo test -p trino-runner-pc --test window -- --ignored
       # Headless test mode (ADR 0050): no X server at all, no window — the
       # offscreen renderer, the offline mixer and a manual clock.
       - name: Headless run (Linux, no display)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: env -u DISPLAY -u WAYLAND_DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc
       # Issue #62: the PC's trace end to end (zones, GPU passes where the
       # adapter has timestamps), then a smoke run with the zones in whose
       # lines `trace report` reads back.
       - name: Trace (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: |
           cargo test -p trino-platform-pc --features trino-core/trace --test trace_zones --test trace_threads
           TRINO_TRACE=target/traces/smoke.log TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc --features trino-core/trace
@@ -145,7 +199,7 @@ jobs:
       # preset (TRINO_FRAME says it), the first launch's calibration (auto),
       # then the CLI's check and bench.
       - name: Quality preset smokes (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: |
           for q in low medium high ultra; do
             TRINO_SIM=native TRINO_QUALITY=$q TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc > target/quality-$q.log
@@ -156,14 +210,14 @@ jobs:
           cargo xtask quality check
           xvfb-run -a cargo xtask quality bench --json
       - name: Scene player smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_SCENE=scenes/showcase.scene.ron TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
       - name: Exported-scene game smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_GAME=showcase TRINO_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-app-pc
       # A full bake from the command line, then one with nothing to do.
       - name: Bake (full, then nothing changed)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: |
           cargo xtask assets pc --full
           TRINO_BAKE=changed cargo xtask assets pc | tee target/bake.log
@@ -171,41 +225,41 @@ jobs:
       # xtask and the PC app, built each with its own options, keep each
       # other's bake record.
       - name: Bake record shared by the programs (Linux)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: cargo test -p xtask --test bake_programs -- --ignored
         env:
           TRINO_REQUIRE_GPU: "1"
       # A project argument opens the editor (no argument: the launcher). It
       # bakes on opening, and leaves the record as xtask wrote it.
       - name: Editor smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: |
           TRINO_EDITOR_SMOKE_FRAMES=30 xvfb-run -a cargo run -p trino-editor -- .
           TRINO_BAKE=changed cargo xtask assets pc | tee target/bake.log
           grep -F "(0 rebaked," target/bake.log
       - name: Editor project launcher smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_EDITOR_RECENT=target/recent-projects.txt TRINO_EDITOR_SMOKE_FRAMES=30 xvfb-run -a cargo run -p trino-editor
       # Headless editor flows (egui_kittest): own process state, so alone.
       - name: Editor UI tests (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: xvfb-run -a cargo test -p trino-editor ui_tests -- --ignored --test-threads=1
         env:
           TRINO_REQUIRE_GPU: "1"
       - name: Editor Play-here smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_EDITOR_PLAY=here TRINO_EDITOR_SMOKE_FRAMES=60 xvfb-run -a cargo run -p trino-editor
       # Online play (issue #67): two Solid Eleven instances on this machine
       # over UDP with 40 ms, jitter and 3 % loss, each playing its seat of the
       # two-player recording; both must print the same hash on frame 760.
       # The N64 look keeps two software-rendered windows cheap.
       - name: Online play, two PC instances (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: TRINO_SIM=n64 xvfb-run -a cargo xtask net local --script examples/solid-eleven/assets/shared/replays/two_players.trec --frames 900
       # `cargo xtask new --standalone` into a temp dir, built and run there;
       # every --template (blank, castle64, showcase) must `cargo check`.
       - name: Standalone project smoke (Linux, headless)
-        if: runner.os == 'Linux'
+        if: matrix.part == 'programs'
         run: xvfb-run -a cargo test -p xtask --test standalone -- --include-ignored
         env:
           TRINO_REQUIRE_GPU: "1"

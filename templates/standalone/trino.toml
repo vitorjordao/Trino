@@ -79,6 +79,11 @@ bin = "{{name}}-3ds"
 # The New 3DS runs at 804 MHz (its expanded tier, `n3ds_new` content) unless:
 # speedup = false
 
+# The editor (docs/PLAY_FROM_EDITOR.md in the engine): a command of this project it
+# runs after a scene or prefab is saved, a program and its arguments; it asks you first.
+# [editor]
+# after_save = ["cargo", "run", "-p", "bake-levels", "--", "{files}"]
+
 [test]
 # Frames the PC tests compare with tests/golden/pc/<name>.png (pc/tests/golden.rs):
 # `cargo trino test pc` fails if no test compares one of these.

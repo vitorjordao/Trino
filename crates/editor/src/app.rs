@@ -25,6 +25,7 @@ use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
+use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
 use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
@@ -273,6 +274,11 @@ pub enum Cmd {
     SavePrefab(String),
     PlayHere,
     StopPlayHere,
+    /// Hold what is playing (Play here, or a game that takes it), or let it
+    /// go on.
+    PausePlay,
+    /// One update of what is playing, held before and after it.
+    StepPlay,
     /// Build the game for the Web and open it in the default browser
     /// (`cargo xtask run web`); Stop ends the local server.
     RunInBrowser,
@@ -341,6 +347,14 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("W / E / R", "Move / Rotate / Scale tool"),
             ("T", "Shape tool: colliders, lights, props, the sun"),
             (
+                "Shift + click / drag",
+                "Shape tool, on a path's line: add a point there",
+            ),
+            (
+                "Ctrl + click / Del",
+                "Shape tool, on a path's point: delete the point",
+            ),
+            (
                 "X / Z",
                 "World or local axes / pivot at the active entity or the center",
             ),
@@ -396,6 +410,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+P", "Play / stop (a separate process)"),
             ("Ctrl+Shift+P", "Play here (in the Game view) / stop"),
             ("Esc", "Stop playing here"),
+            ("F9 / F10", "Pause or go on / play one step"),
             ("F1", "This window"),
         ],
     ),
@@ -741,10 +756,17 @@ pub struct App {
     #[cfg(test)]
     pub tally: Tally,
     pub(crate) play: Option<crate::game_process::GameProcess>,
-    /// What the Play button runs: the open scene in the scene player
-    /// (`Some(true)`), the project's game (`Some(false)`), or, until the
-    /// person picks one in its menu, the game where the project has one.
-    pub play_scene: Option<bool>,
+    /// What the Play button runs and where the game starts, as the person
+    /// picked for this project ([`App::play_mode`]).
+    pub play_choice: PlayChoice,
+    /// Pause and Step of the running game ([`crate::play_game`]).
+    pub(crate) play_link: Option<GameLink>,
+    /// Play waits for the project's command after the save it made.
+    pub(crate) play_waits: Option<PlayMode>,
+    /// The project's own command after a save (`[editor] after_save`).
+    pub after_save: crate::after_save::AfterSave,
+    /// Leaving waits for that command ([`App::leave_window`]).
+    closing_waits: bool,
     /// The project has a desktop crate of its own ([`has_game`]).
     pub has_game: bool,
     /// The platforms the project ships on: what its cost readouts show.
@@ -1263,7 +1285,11 @@ impl App {
             #[cfg(test)]
             tally: Tally::default(),
             play: None,
-            play_scene: None,
+            play_choice: PlayChoice::load(Path::new("")),
+            play_link: None,
+            play_waits: None,
+            after_save: crate::after_save::AfterSave::new(),
+            closing_waits: false,
             has_game: has_game(Path::new("")),
             ships: crate::budget::Ships::of(Path::new("")),
             game_cmd: None,
@@ -1772,6 +1798,7 @@ impl App {
         let disk = std::fs::read_to_string(&file).unwrap_or_default();
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
+        self.after_save.saved(&file);
         self.warn_lost(&file, &trino_scene::lost_comments(&disk, &text));
         Ok(())
     }
@@ -1866,8 +1893,13 @@ impl App {
             }
             log_load_errors(&mut self.log, &self.project);
         }
-        if let Some(crate::log::Action::Rebake { logical }) = self.log.take_action() {
-            self.rebake(&logical);
+        match self.log.take_action() {
+            Some(crate::log::Action::Rebake { logical }) => self.rebake(&logical),
+            Some(crate::log::Action::AllowAfterSave { command }) => {
+                self.after_save
+                    .allow(&self.project.root, &command, true, &mut self.log);
+            }
+            None => {}
         }
 
         // Text files.
@@ -2303,6 +2335,8 @@ impl App {
             Cmd::RunInBrowser => self.run_in_browser(),
             Cmd::ExportWeb(out) => self.export_web(out),
             Cmd::StopPlayHere => self.stop_play_here(),
+            Cmd::PausePlay => self.pause_play()?,
+            Cmd::StepPlay => self.step_play()?,
             Cmd::ImportFiles(files) => {
                 for f in files {
                     match self.import_file(&f) {
@@ -2412,7 +2446,8 @@ impl App {
                 }
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.write_echo(file, prefab.to_ron())?;
+                self.write_echo(file.clone(), prefab.to_ron())?;
+                self.after_save.saved(&file);
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
@@ -2468,7 +2503,7 @@ impl App {
             }
             Cmd::Copy(path) => {
                 let e = self.doc.scene.get(&path).ok_or("nothing selected")?;
-                let text = ron::ser::to_string_pretty(e, ron::ser::PrettyConfig::default())
+                let text = ron::ser::to_string_pretty(e, trino_scene::pretty_config())
                     .map_err(|e| e.to_string())?;
                 ctx.copy_text(text);
                 self.log.toast(
@@ -3018,7 +3053,7 @@ impl App {
                 if self.game_view.play.is_some() {
                     self.stop_play_here();
                 } else {
-                    self.toggle_play(self.play_runs_scene());
+                    self.toggle_play(self.play_mode());
                 }
             }
             Cmd::Export(out) => {
@@ -3212,6 +3247,7 @@ impl App {
         for d in others.filter(|d| d.dirty()) {
             lost.push((d.path.clone(), d.save()?));
             self.written.insert(d.path.clone(), d.disk_text.to_string());
+            self.after_save.saved(&d.path);
         }
         for (path, lost) in lost {
             self.warn_lost(&path, &lost);
@@ -3230,6 +3266,7 @@ impl App {
         let lost = self.doc.save()?;
         self.written
             .insert(path.clone(), self.doc.disk_text.to_string());
+        self.after_save.saved(&path);
         if let DocKind::Prefab { logical } = &self.doc.kind
             && let Some(root) = self.doc.scene.entities.first()
         {
@@ -3373,6 +3410,7 @@ impl App {
                 {
                     self.cmds.push(Cmd::Revert);
                 }
+                self.after_save.menu(&self.project.root, ui, &mut self.log);
                 ui.separator();
                 ui.menu_button(format!("{}  Build", icon::PACKAGE), |ui| {
                     if ui
@@ -3491,6 +3529,14 @@ impl App {
                     "Ctrl+Shift+P",
                 ) {
                     self.cmds.push(Cmd::PlayHere);
+                }
+                let can = self.play_takes_pause().is_ok();
+                let pause = if self.play_paused() { "Go On" } else { "Pause" };
+                if item(ui, can, icon::PAUSE, pause, "F9") {
+                    self.cmds.push(Cmd::PausePlay);
+                }
+                if item(ui, can, icon::SKIP_FORWARD, "Play One Step", "F10") {
+                    self.cmds.push(Cmd::StepPlay);
                 }
                 ui.separator();
                 if ui
@@ -3741,7 +3787,8 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             // Play / Stop.
-            let playing = self.play.is_some() || self.game_view.play.is_some();
+            let playing =
+                self.play.is_some() || self.game_view.play.is_some() || self.play_waits.is_some();
             let game = self.game_command();
             let t = ui
                 .ctx()
@@ -3765,34 +3812,29 @@ impl App {
                 )
                 .on_hover_text(if playing {
                     "Stop (Ctrl+P)".to_string()
-                } else if self.play_runs_scene() {
-                    "Play this scene in its own window: it live-reloads as you edit (Ctrl+P). \
-                     The arrow beside it has the other ways to play"
-                        .to_string()
                 } else {
-                    match &game {
-                        Ok(game) => format!(
-                            "Play the game ({}) in its own window, as cargo runs it (Ctrl+P). \
-                             The arrow beside it has the other ways to play",
-                            game.label
-                        ),
-                        Err(e) => e.clone(),
-                    }
+                    self.play_hint(&game)
                 })
                 .clicked()
             {
                 if self.game_view.play.is_some() {
                     self.stop_play_here();
                 } else {
-                    self.toggle_play(self.play_runs_scene());
+                    self.toggle_play(self.play_mode());
                 }
             }
+            if playing {
+                self.pause_buttons(ui);
+            }
             if !playing {
+                let mode = self.play_mode();
+                let mark = |m| if m == mode { "  (the Play button)" } else { "" };
                 ui.menu_button(RichText::new(icon::CARET_DOWN).color(c::TEXT_WEAK), |ui| {
                     if ui
                         .button(format!(
-                            "{}  Play here (in the Game view)",
-                            icon::PLAY_CIRCLE
+                            "{}  Play here (in the Game view){}",
+                            icon::PLAY_CIRCLE,
+                            mark(PlayMode::Here)
                         ))
                         .on_hover_text(
                             "Run this scene inside the editor — unsaved edits included. \
@@ -3801,6 +3843,7 @@ impl App {
                         )
                         .clicked()
                     {
+                        self.pick_play(PlayMode::Here);
                         self.start_play_here();
                     }
                     ui.checkbox(
@@ -3838,15 +3881,13 @@ impl App {
                             }
                         });
                     }
-                    let runs_scene = self.play_runs_scene();
-                    let mark = |on: bool| if on { "  (the Play button)" } else { "" };
                     if ui
                         .add_enabled(
                             !self.doc.is_prefab(),
                             egui::Button::new(format!(
                                 "{}  Play this scene{}",
                                 icon::CUBE_TRANSPARENT,
-                                mark(runs_scene)
+                                mark(PlayMode::Scene)
                             )),
                         )
                         .on_hover_text(
@@ -3855,8 +3896,11 @@ impl App {
                         )
                         .clicked()
                     {
-                        self.play_scene = Some(true);
-                        self.toggle_play(true);
+                        self.pick_play(PlayMode::Scene);
+                        self.toggle_play(PlayMode::Scene);
+                    }
+                    if self.has_game {
+                        self.play_game_here_menu(ui, &game, mark(PlayMode::GameHere));
                     }
                     if ui
                         .add_enabled(
@@ -3865,7 +3909,7 @@ impl App {
                                 "{}  Play the game ({}){}",
                                 icon::GAME_CONTROLLER,
                                 game.as_ref().map_or("no PC crate", |g| g.label.as_str()),
-                                mark(!runs_scene)
+                                mark(PlayMode::Game)
                             )),
                         )
                         .on_hover_text(match &game {
@@ -3875,8 +3919,8 @@ impl App {
                         .on_disabled_hover_text(game.as_ref().err().cloned().unwrap_or_default())
                         .clicked()
                     {
-                        self.play_scene = Some(false);
-                        self.toggle_play(false);
+                        self.pick_play(PlayMode::Game);
+                        self.toggle_play(PlayMode::Game);
                     }
                     ui.separator();
                     if ui
@@ -3908,8 +3952,12 @@ impl App {
                 // cargo compiles before the window opens: say so, or a
                 // first Play looks like nothing happened.
                 let building = self.play.as_ref().is_some_and(|p| p.building);
-                let (glyph, state, color) = if building {
+                let (glyph, state, color) = if self.play_waits.is_some() {
+                    (icon::FLOPPY_DISK, "after the save", c::WARN)
+                } else if building {
                     (icon::HAMMER, "building", c::WARN)
+                } else if self.play_paused() {
+                    (icon::PAUSE, "paused", c::WARN)
                 } else {
                     (icon::LIGHTNING, "running", c::PLAY)
                 };
@@ -4248,6 +4296,10 @@ impl App {
         );
         add("Scene settings".into(), "Edit", Cmd::SceneSettings);
         add("Play / stop".into(), "Ctrl+P", Cmd::TogglePlay);
+        if self.play_takes_pause().is_ok() {
+            add("Pause / go on playing".into(), "F9", Cmd::PausePlay);
+            add("Play one step".into(), "F10", Cmd::StepPlay);
+        }
         add(
             "Create empty".into(),
             "Ctrl+Shift+N",
@@ -4775,16 +4827,14 @@ impl App {
             .is_some_and(|d| d.find_tab(&tab).is_some())
     }
 
-    /// What the Play button (and Ctrl+P) runs: the open scene in the scene
-    /// player, or the game. A project with a desktop crate of its own plays
-    /// its game until the person picks the scene in the button's menu.
-    pub fn play_runs_scene(&self) -> bool {
-        !self.doc.is_prefab() && self.play_scene.unwrap_or(!self.has_game)
-    }
-
     /// What the running game or scene player printed since the last frame,
     /// into the Console, and its end, with the reason when it failed.
     fn poll_play(&mut self) {
+        if !self.after_save.busy()
+            && let Some(mode) = self.play_waits.take()
+        {
+            self.launch_if_made(mode);
+        }
         let Some(play) = &mut self.play else { return };
         let polled = play.poll();
         let label = play.label.clone();
@@ -4805,6 +4855,7 @@ impl App {
         }
         if let Some(exit) = polled.exit {
             self.play = None;
+            self.play_link = None;
             if exit.ok {
                 self.log.info(format!("{label} ended"));
             } else {
@@ -4819,14 +4870,21 @@ impl App {
         }
     }
 
-    /// Start/stop play mode. `scene`: play the open scene (`TRINO_SCENE`,
-    /// live-reloading) instead of the game crate linked into the PC app.
-    fn toggle_play(&mut self, scene: bool) {
+    /// Stop what runs in its own window, or start `mode`.
+    fn toggle_play(&mut self, mode: PlayMode) {
         if let Some(child) = self.play.take() {
             let label = child.label.clone();
             child.stop();
+            self.play_link = None;
             self.log.info(format!("{label} stopped"));
             return;
+        }
+        if self.play_waits.take().is_some() {
+            self.log.info("play called off");
+            return;
+        }
+        if mode == PlayMode::Here {
+            return self.start_play_here();
         }
         // The scene player reads the scene's file, so what is open is saved
         // first. Running the game never creates a scene file: a project
@@ -4834,11 +4892,58 @@ impl App {
         // the editor must not leave one behind.
         let on_disk = self.project.root.join(&self.doc.path).is_file();
         if self.doc.dirty()
-            && (scene || on_disk)
+            && (mode == PlayMode::Scene || on_disk)
             && let Err(e) = self.save_doc()
         {
             self.log.error(e);
         }
+        // The game opens the scene a prefab is being edited over.
+        if mode == PlayMode::GameHere
+            && let Some(d) = self.parked.as_mut().filter(|d| d.dirty())
+        {
+            match d.save() {
+                Ok(lost) => {
+                    let path = d.path.clone();
+                    self.written.insert(path.clone(), d.disk_text.to_string());
+                    self.after_save.saved(&path);
+                    self.warn_lost(&path, &lost);
+                }
+                Err(e) => self.log.error(e),
+            }
+        }
+        // A game that reads what the project's command makes of the scene
+        // starts once it is made.
+        self.after_save.pump(&self.project.root, &mut self.log);
+        if self.after_save.busy() {
+            self.play_waits = Some(mode);
+            self.log
+                .info("play starts when the command after the save is done");
+            return;
+        }
+        self.launch_if_made(mode);
+    }
+
+    /// Start `mode`, unless the project's command did not do its work for
+    /// what was saved: the game would open on the level as it was, as if
+    /// nothing had happened. Said once, so Play again starts it anyway.
+    fn launch_if_made(&mut self, mode: PlayMode) {
+        let files = match self.after_save.take_unmade().as_slice() {
+            [] => return self.launch_play(mode),
+            [one] => one.clone(),
+            [one, more @ ..] => format!("{one} and {} more", more.len()),
+        };
+        self.log.toast(
+            Level::Warn,
+            format!(
+                "Play did not start: the project's command after a save did not do its work \
+                 for {files}. Play again starts with what is there"
+            ),
+        );
+    }
+
+    /// Start `mode` in its own process, with what is open already saved.
+    fn launch_play(&mut self, mode: PlayMode) {
+        let scene = mode == PlayMode::Scene;
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let trace = self.profiler.is_shown();
         let play = match play_command(&self.project.root, &engine_dir(), scene, trace) {
@@ -4855,6 +4960,8 @@ impl App {
         if scene {
             cmd.env("TRINO_SCENE", &self.doc.path);
         }
+        // What the game is asked to open, and Pause and Step (ADR 0100).
+        self.play_link = self.link_play(mode, &mut cmd);
         // The PC runs at the preset the Game view previews (#55).
         if self.game_view.profile == SimProfile::Native {
             cmd.env("TRINO_QUALITY", self.game_view.quality.key());
@@ -4873,7 +4980,7 @@ impl App {
         }
         match crate::game_process::GameProcess::spawn(cmd, play.label.clone()) {
             Ok(child) => {
-                self.play = Some(child);
+                self.play = Some(child.listen_for(trino_platform_pc::play_link::CONTROLS_LINE));
                 self.log.toast(
                     Level::Ok,
                     format!(
@@ -4884,10 +4991,13 @@ impl App {
                     ),
                 );
             }
-            Err(e) => self.log.toast(
-                Level::Error,
-                format!("play: cargo did not start ({e}). Is Rust installed and on the PATH?"),
-            ),
+            Err(e) => {
+                self.play_link = None;
+                self.log.toast(
+                    Level::Error,
+                    format!("play: cargo did not start ({e}). Is Rust installed and on the PATH?"),
+                );
+            }
         }
     }
 
@@ -4902,7 +5012,18 @@ impl App {
     }
 
     fn leave_now(&mut self, ctx: &egui::Context, to: Leave) {
+        // The command after the save just made (or an earlier one) runs to
+        // its end: closing would cut it in the middle of what it writes.
+        if to != Leave::Tab {
+            self.after_save.pump(&self.project.root, &mut self.log);
+            if self.after_save.busy() {
+                self.closing = Some(to);
+                self.closing_waits = true;
+                return;
+            }
+        }
         self.closing = None;
+        self.closing_waits = false;
         match to {
             Leave::Quit => {
                 self.close_confirmed = true;
@@ -4943,7 +5064,12 @@ impl App {
         let scripted = self.smoke_frames.is_some()
             || self.screenshot.is_some()
             || !crate::scenes::interactive();
-        if asked && !self.close_confirmed && !scripted && self.any_dirty() {
+        if !asked || self.close_confirmed || scripted {
+            return;
+        }
+        // (Asked again while the command after a save runs: close. `any_dirty`
+        // is not for every frame: it compares the scene.)
+        if self.any_dirty() || (self.after_save.busy() && !self.closing_waits) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Some(Leave::Quit);
         }
@@ -4965,6 +5091,9 @@ impl App {
         let Some(to) = self.closing else {
             return;
         };
+        if self.closing_waits {
+            return self.leave_after_command(ctx, to);
+        }
         let tab = self.closing_tab_index();
         let unsaved = match to {
             // The tab is gone (closed some other way): nothing to ask or do.
@@ -5024,6 +5153,7 @@ impl App {
                 let lost = d.save()?;
                 let path = d.path.clone();
                 app.written.insert(path.clone(), d.disk_text.to_string());
+                app.after_save.saved(&path);
                 app.warn_lost(&path, &lost);
                 Ok(())
             }
@@ -5045,6 +5175,37 @@ impl App {
                 self.closing_tab = None;
             }
             None => {}
+        }
+    }
+
+    /// Leaving with the project's command after a save still running: it
+    /// ends first, unless the person closes anyway.
+    fn leave_after_command(&mut self, ctx: &egui::Context, to: Leave) {
+        if !self.after_save.busy() {
+            return self.leave_now(ctx, to);
+        }
+        let mut now = false;
+        let mut cancel = false;
+        let modal = egui::Modal::new(egui::Id::new("trino-leave-command")).show(ctx, |ui| {
+            ui.set_width(420.0);
+            ui.label(RichText::new("Finishing the save").heading());
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label("The project's command after a save is running.");
+            });
+            ui.add_space(10.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                now = ui.button("Close Now").clicked();
+                cancel = ui.button("Cancel").clicked();
+            });
+        });
+        if now {
+            self.after_save.stop(&mut self.log);
+            self.leave_now(ctx, to);
+        } else if cancel || modal.should_close() {
+            self.closing = None;
+            self.closing_waits = false;
         }
     }
 
@@ -5337,6 +5498,15 @@ impl App {
         }
         if sc(Modifiers::COMMAND, Key::P) {
             self.cmds.push(Cmd::TogglePlay);
+        }
+        // (Without a run that takes them they do nothing, as Stop does.)
+        if self.play_takes_pause().is_ok() {
+            if sc(Modifiers::NONE, Key::F9) {
+                self.cmds.push(Cmd::PausePlay);
+            }
+            if sc(Modifiers::NONE, Key::F10) {
+                self.cmds.push(Cmd::StepPlay);
+            }
         }
         if sc(Modifiers::COMMAND, Key::V) {
             self.cmds.push(Cmd::Paste);
@@ -5752,6 +5922,10 @@ impl eframe::App for App {
                 self.start_play_here();
             }
         }
+        self.after_save.pump(&self.project.root, &mut self.log);
+        if self.after_save.take_question() {
+            self.cmds.push(Cmd::FocusTab(Tab::Console));
+        }
         self.poll_play();
         if let Some((child, what)) = &mut self.shipping.job
             && let Ok(Some(status)) = child.try_wait()
@@ -5960,6 +6134,11 @@ impl eframe::App for App {
             self.flush_pending();
         }
         crate::autosave::frame(self, &ctx);
+        // The command after a save ends whether or not a hand is on the
+        // mouse: its lines, and the next run, wait for a frame.
+        if self.after_save.needs_a_frame() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
 
         if self.log.show_toasts(&ctx) {
             ctx.request_repaint();

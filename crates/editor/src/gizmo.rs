@@ -492,6 +492,17 @@ impl OrbitCam {
         self.goal_yaw = d.x.atan2(-d.z);
     }
 
+    /// Where the view is going, once its ease has ended.
+    pub fn settled(&self) -> OrbitCam {
+        OrbitCam {
+            target: self.goal_target,
+            yaw: self.goal_yaw,
+            pitch: self.goal_pitch,
+            dist: self.goal_dist,
+            ..*self
+        }
+    }
+
     /// The view's rotation as an entity's Euler angles (degrees, the
     /// scene's convention): an object given it faces where the view looks
     /// (its +Z along the view, +Y up). GameObject › Align With View.

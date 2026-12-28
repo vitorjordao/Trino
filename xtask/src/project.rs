@@ -1180,6 +1180,21 @@ watch = ["game"]
         assert!(e.contains("[threads] build") && e.contains("lots"), "{e}");
     }
 
+    /// `[editor]` (ADR 0100) is the editor's: every command takes a project
+    /// that has it, and a wrong one is said here too.
+    #[test]
+    fn the_editors_table_is_taken_and_checked() {
+        let with = |table: &str| {
+            let text = format!("{SAMPLE}\n[editor]\n{table}\n");
+            Project::parse(&text, "/g".into(), "/e".into())
+        };
+        assert!(with("after_save = [\"cargo\", \"run\", \"-p\", \"levels\"]").is_ok());
+        for wrong in ["after_save = \"cargo run\"", "after_saves = [\"cargo\"]"] {
+            let e = with(wrong).err().expect(wrong);
+            assert!(e.contains("after_save"), "{e}");
+        }
+    }
+
     /// The shipping keys (issue #61): `[pc]`'s packaging, `[steam]`,
     /// `[itch]`, `[3ds]`'s `.cia`; defaults and the checks on them.
     #[test]

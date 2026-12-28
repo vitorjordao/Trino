@@ -108,6 +108,27 @@ impl Drop for Cargo {
     }
 }
 
+/// The scene's player: its place in the tree, its names from the root, where
+/// it stands.
+fn player(a: &App) -> (Vec<usize>, String, Vec3) {
+    fn find(all: &[trino_scene::Entity], at: &mut Vec<usize>) -> bool {
+        all.iter().enumerate().any(|(i, e)| {
+            at.push(i);
+            let found = e.tags.iter().any(|t| t == "player") || find(&e.children, at);
+            if !found {
+                at.pop();
+            }
+            found
+        })
+    }
+    let scene = &a.doc.scene;
+    let mut path = Vec::new();
+    assert!(find(&scene.entities, &mut path), "a player");
+    let pos = crate::ops::world_position(scene, &path).unwrap();
+    let name = scene.draw_name(&path).unwrap();
+    (path, name, pos)
+}
+
 /// Start what the button plays, and read what the game was given.
 fn play(h: &mut Ui, project: &Path) -> BTreeMap<String, String> {
     let _ = std::fs::remove_file(project.join("call.txt"));
@@ -196,17 +217,16 @@ fn play_the_game_here_asks_for_the_open_scene_at_the_chosen_point() {
 
     // The selected entity, by its names.
     h.state_mut().play_choice.at = StartAt::Selection;
-    let path = {
-        let scene = &h.state().doc.scene;
-        let i = scene.entities.iter().position(|e| e.name == "spawn");
-        vec![i.expect("the showcase has a spawn")]
-    };
-    let spawn = crate::ops::world_position(&h.state().doc.scene, &path).unwrap();
+    let (path, name, stands) = player(h.state());
     run(&mut h, Cmd::Select(Some(path)));
     let call = play(&mut h, project);
-    assert_eq!(call["TRINO_PLAY_ENTITY"], "spawn");
+    assert_eq!(
+        (name.as_str(), &call["TRINO_PLAY_ENTITY"]),
+        ("gameplay/hero", &name)
+    );
     let at = numbers(&call["TRINO_PLAY_AT"]);
-    assert!(near(&at, &[spawn.x, spawn.y, spawn.z]), "{at:?} {spawn:?}");
+    let stood = [stands.x, stands.y, stands.z];
+    assert!(near(&at, &stood), "{at:?} {stood:?}");
     stop(&mut h);
     // None selected: said, and the scene's own start.
     run(&mut h, Cmd::Select(None));
@@ -445,7 +465,8 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     nudge(&mut h);
     run(&mut h, Cmd::TogglePlay);
     assert!(h.state().after_save.busy() && h.state().play.is_none());
-    assert!(h.query_by_label_contains("after the save").is_some());
+    let pill = format!("{} after the save", crate::theme::icon::FLOPPY_DISK);
+    assert!(h.query_by_label(&pill).is_some());
     std::fs::remove_file(project.join("wait")).unwrap();
     wait_for(&mut h, "the game to run", |a| {
         a.play.as_ref().is_some_and(|p| !p.building)
@@ -597,13 +618,9 @@ fn a_template_game_opens_on_the_edited_scene_and_follows_it() {
     assert!(h.state().has_game);
     assert_eq!(h.state().play_mode(), PlayMode::GameHere);
     // An edit that is only in the editor, and a start by the view's focus:
-    // over the spawn, moved aside.
-    let spawn = {
-        let scene = &h.state().doc.scene;
-        let i = scene.entities.iter().position(|e| e.name == "spawn");
-        crate::ops::world_position(scene, &[i.unwrap()]).unwrap()
-    };
-    let start = spawn + Vec3::new(0.5, 0.25, 0.5);
+    // beside where the player stands.
+    let (_, _, stands) = player(h.state());
+    let start = stands + Vec3::new(0.5, 0.25, 0.5);
     let eye = start + Vec3::new(0.0, 3.0, -6.0);
     h.state_mut().play_choice.at = StartAt::View;
     h.state_mut().scene_view.cam.look_from(eye, start);

@@ -394,6 +394,40 @@ mod tests {
         assert_eq!(exit.summary, "exit status: 3: no GPU adapter");
     }
 
+    /// A line the editor waits for is heard whole, in a flood too, and is not
+    /// one of the Console's.
+    #[test]
+    fn a_line_it_listens_for_is_heard_and_not_shown() {
+        let flood = "i=0; while [ $i -lt 2000 ]; do echo line $i; i=$((i+1)); done";
+        let mut p = GameProcess::spawn(
+            sh(&format!(
+                "{flood}; echo '  ready: go  '; echo not ready: go; sleep 0.2"
+            )),
+            "game",
+        )
+        .unwrap()
+        .listen_for("ready: go");
+        p.last_words = PATIENT;
+        assert!(!p.heard);
+        let mut lines = Vec::new();
+        let started = Instant::now();
+        while started.elapsed() < PATIENT {
+            let polled = p.poll();
+            lines.extend(polled.lines);
+            if polled.exit.is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(p.heard);
+        assert!(!lines.iter().any(|l| l.trim() == "ready: go"));
+        let other = GameProcess::spawn(sh("echo ready: going"), "game")
+            .unwrap()
+            .listen_for("ready: go");
+        let (lines, _, _) = finish(other);
+        assert_eq!(lines, ["ready: going"]);
+    }
+
     /// Colored output (a person's cargo configuration, a game's log) reads
     /// as its text: the build's end and the error are still found.
     #[test]

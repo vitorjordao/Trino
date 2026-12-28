@@ -53,6 +53,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **Play in the editor asks the project's game to open the open scene**
+  ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
+  the request starts as it did. To take part, see "What it gains". The arrow beside Play has the game from
+  its own beginning, as before, and the button repeats the last choice in that project.
+- **A running game reloads what the editor has already baked.** Both bake into `target/assets/pc`; the one
+  that came second found nothing to write and did not reload. Two programs that bake into one folder now
+  also take turns.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the

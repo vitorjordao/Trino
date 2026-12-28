@@ -217,7 +217,7 @@ fn lamp(root: &Path, scene: &str, x: f32) {
         root.join(format!("scenes/{scene}.scene.ron")),
         format!(
             "(version: 2, name: \"{scene}\", entities: [(name: \"lamp\", \
-             transform: (pos: ({x:?}, 0.0, 0.0)))])"
+             transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)))])"
         ),
     )
     .unwrap();

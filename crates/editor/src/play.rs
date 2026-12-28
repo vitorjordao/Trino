@@ -647,6 +647,67 @@ mod tests {
         assert_eq!(r.replay.as_ref().unwrap().diverged, None);
     }
 
+    /// Pause holds the game and what it records; Step is one sixtieth of a
+    /// second, held again after it. A replay's Step is its next frame.
+    #[test]
+    fn pause_holds_and_step_goes_one_frame_on() {
+        let mut s = showcase_session();
+        let hash = |s: &PlaySession| trino_core::Game::state_hash(s.game.as_ref());
+        let forward = |k| k == egui::Key::W;
+        s.begin_recording();
+        s.step(forward, 1.0 / 60.0);
+        s.set_paused(true);
+        let held = hash(&s);
+        for _ in 0..5 {
+            s.step(forward, 1.0 / 60.0);
+        }
+        assert_eq!((hash(&s), s.recorded()), (held, Some(1)));
+        s.step_once();
+        for _ in 0..5 {
+            s.step(forward, 0.1);
+        }
+        assert!(s.paused() && hash(&s) != held);
+        assert_eq!(s.recorded(), Some(2), "one frame, not five");
+        // From a running game, Step holds it.
+        s.set_paused(false);
+        s.step(forward, 1.0 / 60.0);
+        s.step_once();
+        s.step(forward, 1.0 / 60.0);
+        s.step(forward, 1.0 / 60.0);
+        assert!(s.paused());
+        assert_eq!(s.recorded(), Some(4));
+        let end = hash(&s);
+        let bytes = s.end_recording().unwrap();
+        let dts: Vec<f32> = {
+            let mut r = showcase_session();
+            r.load_replay(&bytes, "test").unwrap();
+            r.replay
+                .as_ref()
+                .unwrap()
+                .frames
+                .iter()
+                .map(|f| f.dt)
+                .collect()
+        };
+        assert!(
+            dts.iter().all(|dt| (dt - 1.0 / 60.0).abs() < 1e-6),
+            "{dts:?}"
+        );
+
+        let mut r = showcase_session();
+        r.load_replay(&bytes, "test").unwrap();
+        r.step_once();
+        assert!(r.paused());
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1);
+        r.step(|_| false, 0.0);
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1, "held");
+        r.set_paused(false);
+        for _ in 0..3 {
+            r.step(|_| false, 0.0);
+        }
+        assert_eq!(hash(&r), end);
+    }
+
     /// A two-player recording of the showcase scene for screenshots and
     /// the docs (`target/recordings/showcase-demo.trec`).
     #[test]

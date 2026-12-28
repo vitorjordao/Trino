@@ -106,6 +106,15 @@ fn read(path: &Path) -> (Vec<PathBuf>, Result<Scene, String>) {
     }
 }
 
+/// The files [`read`] will say, by the level's own alone: a level that is
+/// opened with its list is read once.
+fn listed(path: &Path) -> Vec<PathBuf> {
+    let own = path.to_path_buf();
+    let levels = trino_scene::level::parts_of(std::slice::from_ref(&own));
+    let parts = levels.into_iter().flat_map(|(_, parts)| parts);
+    std::iter::once(own).chain(parts).collect()
+}
+
 /// What `read` gives, with the stamp of its files from before they were read: a
 /// file saved during the read is a change still to come. `known` is the list as
 /// it was; a level that names other parts now is read again under its new one.
@@ -140,7 +149,7 @@ fn load_library() -> Library {
 
 impl ScenePlayer {
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let (stamp, files, scene) = read_stamped(&path, std::slice::from_ref(&path), read);
+        let (stamp, files, scene) = read_stamped(&path, &listed(&path), read);
         let scene = scene?;
         let lib = load_library();
         for e in &lib.errors {
@@ -549,20 +558,29 @@ mod tests {
             r#"(version: 17, name: "l", parts: ["a"], entities: [])"#,
         );
         let a = part("one");
+        let both = [level.clone(), a];
         let reads = std::cell::Cell::new(0);
-        let (stamp, files, scene) =
-            read_stamped(&level, std::slice::from_ref(&level), |path: &Path| {
-                let got = read(path);
-                reads.set(reads.get() + 1);
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                part("two");
-                got
-            });
-        assert_eq!(files, [level.clone(), a]);
-        // Once for the list, once under it: no more for a level that stays.
-        assert_eq!(reads.get(), 2);
+        // As the player starts: with the list the level's own file has.
+        assert_eq!(listed(&level), both);
+        let (stamp, files, scene) = read_stamped(&level, &listed(&level), |path: &Path| {
+            let got = read(path);
+            reads.set(reads.get() + 1);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            part("two");
+            got
+        });
+        assert_eq!(files, both);
+        assert_eq!(reads.get(), 1, "a list that is right is read once");
+        assert_eq!(scene.unwrap().entities[0].name, "one");
+        assert_ne!(stamp, fingerprint(&files), "the save is still to come");
+        // Under the list of before, once more under the new one.
+        let old = std::slice::from_ref(&level);
+        let (_, files, scene) = read_stamped(&level, old, |path: &Path| {
+            reads.set(reads.get() + 1);
+            read(path)
+        });
+        assert_eq!((files.as_slice(), reads.get()), (&both[..], 3));
         assert_eq!(scene.unwrap().entities[0].name, "two");
-        assert_ne!(stamp, fingerprint(&files));
 
         // A list that never settles ends, and is read again at the next look.
         let turn = std::cell::Cell::new(0);

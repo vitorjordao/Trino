@@ -333,7 +333,16 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("F", "Frame the selection (it becomes the pivot)"),
             ("Q", "View tool: a left drag pans"),
             ("W / E / R", "Move / Rotate / Scale tool"),
+            (
+                "X / Z",
+                "World or local axes / pivot at the active entity or the center",
+            ),
             ("Ctrl (while dragging)", "Toggle snapping"),
+            ("V (hold)", "Move tool: drag by a vertex, onto a vertex"),
+            (
+                "Ctrl+Shift (hold)",
+                "Move tool: drag the middle over surfaces",
+            ),
             (
                 "Left drag on empty space",
                 "Box select (Shift or Ctrl adds)",
@@ -688,6 +697,8 @@ pub struct App {
     pub animate: bool,
     anim_start: Instant,
     rev: u64,
+    /// Raised with `rev` by a change of the scene or of an asset only.
+    scene_rev: u64,
     rev_scene: Option<Scene>,
     lib_rev: u64,
     seen_lib_rev: u64,
@@ -990,6 +1001,11 @@ impl App {
             .ok()
             .and_then(|v| SimProfile::parse_tier(&v))
             .unwrap_or_else(|| start_profile(Path::new("")));
+        // The project's snap steps (`assets/editor.ron`).
+        let steps = std::fs::read_to_string(crate::tools::snap::Steps::path(&project.root)).ok();
+        if let Err(e) = scene_view.tools.read_project(steps.as_deref()) {
+            log.toast(Level::Error, e);
+        }
         let mut game_view = Viewport::new(render_state.clone(), ViewKind::Game, game_profile);
         game_view.set_tier(game_tier);
         // Dev hook: TRINO_EDITOR_QUALITY=low|medium|high|ultra[,dynres|,fixed]
@@ -1192,6 +1208,7 @@ impl App {
             animate: true,
             anim_start: Instant::now(),
             rev: 0,
+            scene_rev: 0,
             rev_scene: None,
             lib_rev: 0,
             seen_lib_rev: 0,
@@ -1361,6 +1378,7 @@ impl App {
             selected: self.doc.selected.as_deref(),
             extra: &self.doc.extra,
             rev: self.rev,
+            scene_rev: self.scene_rev,
             time: self.time(),
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
@@ -1589,6 +1607,24 @@ impl App {
         Ok(())
     }
 
+    /// The session's snap steps become the project's.
+    fn save_snap_steps(&mut self) {
+        use crate::tools::snap::Steps;
+        let steps = self.scene_view.tools.steps();
+        let path = Steps::path(&self.project.root);
+        match self.write_echo(path.clone(), steps.to_ron()) {
+            Ok(()) => {
+                let tools = &mut self.scene_view.tools;
+                (tools.project, tools.session) = (steps, None);
+                self.log.toast(
+                    Level::Ok,
+                    format!("Snap steps saved for the project: {}", path.display()),
+                );
+            }
+            Err(e) => self.log.toast(Level::Error, e),
+        }
+    }
+
     /// Write a prefab over its file, keeping what the file says around what
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
@@ -1782,6 +1818,15 @@ impl App {
                 match &self.quality.error {
                     Some(e) => self.log.toast(Level::Error, e.clone()),
                     None => self.log.toast(
+                        Level::Ok,
+                        format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                    ),
+                }
+            } else if p == crate::tools::snap::Steps::path(&self.project.root) {
+                // The project's snap steps, edited outside.
+                match self.scene_view.tools.read_project(text.as_deref()) {
+                    Err(e) => self.log.toast(Level::Error, e),
+                    Ok(()) => self.log.toast(
                         Level::Ok,
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
@@ -3474,8 +3519,10 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.animate, "Preview animations");
-                ui.checkbox(&mut self.scene_view.snap, "Snap");
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
+                if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
+                    self.save_snap_steps();
+                }
                 ui.menu_button("Ambient occlusion", |ui| {
                     crate::viewport::ao_menu(ui, &mut self.scene_view.ao_view);
                 });
@@ -4987,6 +5034,15 @@ impl App {
         }
     }
 
+    /// Where to click `tab`'s header, the first of its place in the dock.
+    #[cfg(test)]
+    pub fn first_tab_header(&self, tab: Tab) -> Option<egui::Pos2> {
+        let dock = self.dock.as_ref()?;
+        let at = dock.find_tab(&tab)?;
+        let place = dock[at.surface][at.node].rect()?;
+        (at.tab.0 == 0).then(|| place.min + egui::vec2(30.0, 12.0))
+    }
+
     /// The window's title: the document, an unsaved mark, the project.
     pub fn title(&self) -> String {
         format!(
@@ -5005,7 +5061,9 @@ impl App {
         }
     }
 
-    fn shortcuts(&mut self, ctx: &egui::Context) {
+    /// `menu`: one was open when the frame began. Esc closed it, and does
+    /// nothing else (the snap settings stay open while they change).
+    fn shortcuts(&mut self, ctx: &egui::Context, menu: bool) {
         // Flying the Scene view (RMB held): Shift+A is boost + strafe there.
         // (RMB is checked too: a flight the view didn't see end, because
         // another tab took its place, must not mute the shortcuts.)
@@ -5027,7 +5085,7 @@ impl App {
         // the game instead; a flight, where W A S D Q E steer the camera,
         // returned above.)
         if self.game_view.play.is_none() && self.dialog.is_none() && self.palette.is_none() {
-            use crate::gizmo::GizmoMode;
+            use crate::tools::gizmo::GizmoMode;
             let plain = |k: Key| ctx.input(|i| i.modifiers.is_none() && i.key_pressed(k));
             if plain(Key::Q) {
                 self.scene_view.hand = true;
@@ -5041,6 +5099,13 @@ impl App {
                     self.scene_view.gizmo = mode;
                     self.scene_view.hand = false;
                 }
+            }
+            // Unity's: the pivot, and what the axes are.
+            if plain(Key::Z) {
+                self.scene_view.tools.toggle_pivot();
+            }
+            if plain(Key::X) {
+                self.scene_view.tools.toggle_space();
             }
             if plain(Key::F)
                 && let Some(sel) = self.doc.selected.clone()
@@ -5155,10 +5220,10 @@ impl App {
             if sc(Modifiers::NONE, Key::F2) {
                 self.cmds.push(Cmd::Rename);
             }
-            if sc(Modifiers::NONE, Key::Escape) {
+            if !menu && sc(Modifiers::NONE, Key::Escape) {
                 self.cmds.push(Cmd::Select(None));
             }
-        } else if self.asset_sel.is_some() && sc(Modifiers::NONE, Key::Escape) {
+        } else if !menu && self.asset_sel.is_some() && sc(Modifiers::NONE, Key::Escape) {
             // An asset in the Inspector: Esc goes back to the scene's
             // settings.
             self.cmds.push(Cmd::Select(None));
@@ -5499,6 +5564,21 @@ fn snap_half(v: f32) -> f32 {
     (v * 2.0).round() / 2.0 + 0.0
 }
 
+/// Another window takes the focus: a button let go over there may never be
+/// told here, and egui would drag on, or find nothing new in the next press.
+/// Whatever is held is let go now, clicks nothing and drops nothing.
+///
+/// Before any widget of the frame: each sees its drag stop in this one only,
+/// and some write their file then.
+fn let_go_without_focus(ctx: &egui::Context) {
+    let left = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
+    if ctx.input(|i| i.events.iter().any(left)) {
+        ctx.stop_dragging();
+        egui::DragAndDrop::clear_payload(ctx);
+        ctx.input_mut(|i| i.pointer = Default::default());
+    }
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -5508,6 +5588,7 @@ impl eframe::App for App {
             self.fps = self.fps * 0.9 + (1.0 / dt) * 0.1;
         }
 
+        let_go_without_focus(&ctx);
         self.sync_files();
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
@@ -5612,6 +5693,7 @@ impl eframe::App for App {
         };
         if self.rev_scene.as_ref() != Some(&self.doc.scene) || self.lib_rev != self.seen_lib_rev {
             self.rev += 1;
+            self.scene_rev += 1;
             self.rev_scene = Some(self.doc.scene.clone());
             self.seen_lib_rev = self.lib_rev;
         }
@@ -5653,6 +5735,7 @@ impl eframe::App for App {
             ctx.request_repaint();
         }
 
+        let menu = egui::Popup::is_any_open(&ctx);
         egui::Panel::top("menu")
             .frame(
                 egui::Frame::new()
@@ -5725,7 +5808,7 @@ impl eframe::App for App {
         crate::update::frame(self, &ctx);
         self.leave_window(&ctx);
         crate::autosave::window(self, &ctx);
-        self.shortcuts(&ctx);
+        self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
         self.poll_problems(&ctx);
         self.update_title(&ctx);
@@ -5955,6 +6038,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     selected: app.doc.selected.as_deref(),
                     extra: &app.doc.extra,
                     rev: app.rev,
+                    scene_rev: app.scene_rev,
                     time: app.anim_start.elapsed().as_secs_f32(),
                     animate: app.animate,
                     lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
@@ -6011,34 +6095,14 @@ impl egui_dock::TabViewer for TabView<'_> {
                             }
                             app.cmds.push(Cmd::SelectMany(ps));
                         }
-                        ViewAction::SetTransform(path, t) => {
-                            // Multi-select: the others follow the active
-                            // entity's world move (position only).
-                            let before = crate::ops::world_position(&app.doc.scene, &path);
-                            if let Some(e) = app.doc.scene.get_mut(&path) {
-                                e.transform = t;
-                            }
-                            let after = crate::ops::world_position(&app.doc.scene, &path);
-                            if let (Some(b), Some(a)) = (before, after) {
-                                let d = a - b;
-                                if d.dot(d) > 0.0 {
-                                    for p in app.doc.extra.clone() {
-                                        if p.starts_with(&path) {
-                                            continue; // a child moves with it
-                                        }
-                                        if let Some(w) =
-                                            crate::ops::world_position(&app.doc.scene, &p)
-                                        {
-                                            crate::ops::set_world_position(
-                                                &mut app.doc.scene,
-                                                &p,
-                                                w + d,
-                                            );
-                                        }
-                                    }
+                        ViewAction::SetTransforms(edits) => {
+                            for (path, t) in edits {
+                                if let Some(e) = app.doc.scene.get_mut(&path) {
+                                    e.transform = t;
                                 }
                             }
                         }
+                        ViewAction::SaveSnapSteps => app.save_snap_steps(),
                         ViewAction::Drop(payload, at) => {
                             app.cmds.push(Cmd::AddAsset(payload, Some(at)))
                         }

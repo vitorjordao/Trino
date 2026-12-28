@@ -305,6 +305,39 @@ Keys worth knowing (F1 lists all):
   - Rotate has an outer view ring (`Handle::ViewRing`, around the view axis).
   - While dragging, the gizmo shows the angle, the distance or the factor. With
     snapping on (the magnet, or Ctrl), it also shows the notches it snaps to.
+  - X: world or local axes (the Scale tool is always local). Z: the active entity's origin or the
+    selection's center. All three tools take the whole selection (top-level entities; children follow).
+  - A ring's angle is measured on its plane (`drag.rs::Spin`), not on the screen.
+  - Esc puts a drag back (`Tools::cancel`); one whose entities are no longer where it left them ends
+    (`Tools::check`).
+  - V held: from a vertex to a vertex. Ctrl + Shift held: the Move tool's middle
+    (`Handle::Free`) goes over surfaces. Both are toggles too, beside the magnet.
+  - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
+- **A new handle** (a collider's face, a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+  held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
+  `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
+  changed between two settled frames. Take where the drag began at its start, and compute each frame
+  from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
+  mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
+  turned passed while they turned against the mouse (the world is left-handed); one with the entity in
+  the middle passed while some turned against it at the sides (perspective: what faces the eye is judged
+  from the eye to the point, never by `Proj::forward`).
+- **A drag holds paths, and a path is a place in a list**: check each frame that the entities are still
+  the ones taken, under parents that are where they were, before writing to them.
+- **A view does not see every release.** The button can go up behind another tab or in another window, and
+  `primary_released()` is true too in the frame where a click on the tab's header brings the view back.
+  What a view keeps while a button is down ends when the view was not drawn in the frame before
+  (`Viewport::drawn`, `cumulative_frame_nr`). egui keeps its own drag over a lost focus and then finds no
+  new one in the next press: `App` lets go of everything there (`app.rs::let_go_without_focus`: `stop_dragging`,
+  the item of a drag and drop, which egui keeps apart, and a new `PointerState`). It runs **before any widget**:
+  `drag_stopped()` is true only until the end of the frame that sets it, and a widget that writes its file on it
+  would lose the edit.
+- **Turning an entity in code**: `tools/turn.rs`, in 64 bits, then `Transform::set_rot`, from
+  `Transform::angles()` (put them in `rot` first: `set_rot` does nothing when `rot` already says the
+  new angles, whatever `quat` draws). The core's
+  `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
+  direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
 - Ctrl+Shift+P / Esc: start / stop Play here.
 - Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
@@ -412,7 +445,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
 | `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
-| `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), move/rotate/scale gizmo with planar handles, view ring and drag feedback, the axis widget |
+| `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |

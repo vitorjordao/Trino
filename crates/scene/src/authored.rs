@@ -28,7 +28,10 @@
 //! assert!(all.problems.is_empty());
 //! ```
 //!
-//! What an `Entity("./x")` of a block points at is [`Authored::target`].
+//! What an `Entity("./x")` of a block points at is [`Authored::target`], and a
+//! `Block((entity: "./x", nth: 1))` [`Authored::target_block`]. Enumerations
+//! and flags are the names of the file; the project's schema
+//! ([`Library::props_schema`]) has their order.
 
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -95,6 +98,26 @@ impl Authored<'_> {
                 many.len()
             )),
         }
+    }
+
+    /// The block a `Block` of entity `from` points at, `kind` being the one its
+    /// schema names ([`crate::schema::FieldSchema::block`]): the entity, and
+    /// the place of the block among [`Entity::blocks`]. `Ok(None)` when it is
+    /// unset.
+    pub fn target_block(
+        &self,
+        from: usize,
+        kind: &str,
+        to: &crate::BlockRef,
+    ) -> Result<Option<(usize, usize)>, String> {
+        let Some(at) = self.target(from, &to.entity)? else {
+            return Ok(None);
+        };
+        let mut blocks = crate::props::numbered(self.entities[at].entity.blocks());
+        let place = blocks.position(|(nth, p)| nth == to.nth && p.kind == kind);
+        let label = || crate::props::block_label(kind, to.nth);
+        let missing = || format!("`{}`, which has no block `{}`", to.entity, label());
+        Ok(Some((at, place.ok_or_else(missing)?)))
     }
 }
 

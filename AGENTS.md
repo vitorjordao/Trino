@@ -663,6 +663,12 @@ since #122.
     editor lives; the next start offers what a dead one left). `TRINO_EDITOR_AUTOSAVE=<seconds>|off`;
     scripted runs keep nothing.
   - Tests: `crates/asset-pipeline/tests/scene_check.rs`, `crates/editor/src/ui_tests_problems.rs`.
+- **More types of props (2026-12-27, ADR 0098, issue #326):** `Enum`, `Flags`, `Struct`, `Block`, `Curve`
+  (+ `Enums`, `Structs`, `Blocks`); scene v14, prefab v12, TSCN v18 only for a scene that uses one. Names in
+  RON, the option's index or bit in the blob (`options` of the schema: new ones at the end). A structure's
+  fields are records of the same table, level by level, `last` on the final one: the writer is
+  `props::write_section`, the validator reads each record once. `PropFields` reads a block and a structure.
+  Editor: `panels/props.rs`, tests in `ui_tests_props.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that

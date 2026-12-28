@@ -800,6 +800,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a stylized liquid on some node (with or without the rest) | v15 ([`TSCN_LIQUID_VERSION`]) |
 /// | a light on some node (with or without the rest) | v16 ([`TSCN_LIGHTS_VERSION`]) |
 /// | several blocks of props on a node, or a disabled one (with or without the rest) | v17 ([`TSCN_BLOCKS_VERSION`]) |
+/// | an enumeration, flags, a structure, a reference to a block or a curve in the props (with or without the rest) | v18 ([`TSCN_TYPES_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -843,7 +844,10 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// with the node of the one before it, and the top bit of its kind's length,
 /// which a v16 reader would call damaged.
 ///
-/// Readers take v8 to v17; an older reader refuses what is above its version.
+/// v18 (issue #326, ADR 0098): some block of props has a field of a type from
+/// `PropKind::Enum` up. v17's layout: a v17 reader would call the tag damaged.
+///
+/// Readers take v8 to v18; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -868,6 +872,9 @@ pub const TSCN_LIGHTS_VERSION: u16 = 16;
 /// The version of a scene where some node has several blocks of props, or a
 /// disabled one (see [`TSCN_VERSION`]).
 pub const TSCN_BLOCKS_VERSION: u16 = 17;
+/// The version of a scene whose props have a type from `PropKind::Enum` up
+/// (see [`TSCN_VERSION`]).
+pub const TSCN_TYPES_VERSION: u16 = 18;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1037,9 +1044,10 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // the props section's, a v11 one is a v12 without the surfaces
     // section's, and a v12 one is a v13, a v14 or a v15 whose materials are
     // the defaults, a v15 one is a v16 without the lights section's, and a
-    // v16 one is a v17 with a block of props per node.
+    // v16 one is a v17 with a block of props per node, and a v17 one a v18
+    // with the first nine types.
     let env = match version {
-        TSCN_LIGHTS_VERSION | TSCN_BLOCKS_VERSION => TSCN_ENV_V16_BYTES,
+        TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
         TSCN_VERSION | TSCN_BASE_VERSION => TSCN_ENV_BYTES,
@@ -1380,7 +1388,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 17: the writer picks the lowest that
+    /// The blob's format version (8 to 18: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])

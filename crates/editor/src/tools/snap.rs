@@ -117,6 +117,14 @@ fn multiple(v: f64, step: f32) -> f64 {
     (v / step).round() * step + 0.0
 }
 
+/// The ones of `axes` on which `to` is not where `from` is. The others are
+/// not dragged, and [`Snap::position`] would put them on the grid too: a view
+/// along an axis moves nothing along it.
+pub fn moved(from: Vec3, to: Vec3, axes: impl IntoIterator<Item = Vec3>) -> Vec<Vec3> {
+    let by = to - from;
+    axes.into_iter().filter(|a| a.dot(by) != 0.0).collect()
+}
+
 impl Snap {
     fn to(&self, v: f32, step: f32) -> f32 {
         if self.on {
@@ -126,8 +134,7 @@ impl Snap {
         }
     }
 
-    /// A size, a radius or a distance: for the handles that drag one (#331).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the next handles' use"))]
+    /// A size, a radius or a distance.
     pub fn length(&self, v: f32) -> f32 {
         self.to(v, self.steps.length)
     }
@@ -139,6 +146,21 @@ impl Snap {
 
     pub fn scale(&self, v: f32) -> f32 {
         self.to(v, self.steps.scale)
+    }
+
+    /// How far a point goes from `from` along the unit vector `axis` when it
+    /// is taken `by` metres: the one axis of [`Snap::position`].
+    pub fn along(&self, from: Vec3, by: f64, axis: [f64; 3]) -> f64 {
+        let step = self.steps.length;
+        if !self.on {
+            return by;
+        }
+        if !self.steps.grid {
+            return multiple(by, step);
+        }
+        let start =
+            f64::from(from.x) * axis[0] + f64::from(from.y) * axis[1] + f64::from(from.z) * axis[2];
+        multiple(start + by, step) - start
     }
 
     /// Where a point dragged from `from` to `to` along `axes` lands: a whole
@@ -156,14 +178,7 @@ impl Snap {
         for a in axes {
             let a = d(*a);
             let dot = |p: [f64; 3]| p[0] * a[0] + p[1] * a[1] + p[2] * a[2];
-            let start = dot(from64);
-            let gone = dot(to64) - start;
-            let step = self.steps.length;
-            let by = if self.steps.grid {
-                multiple(start + gone, step) - start
-            } else {
-                multiple(gone, step)
-            };
+            let by = self.along(from, dot(to64) - dot(from64), a);
             for (o, a) in out.iter_mut().zip(a) {
                 *o += a * by;
             }
@@ -189,6 +204,16 @@ mod tests {
                 ..Steps::default()
             },
         }
+    }
+
+    /// On the grid a drag along the ground leaves a height off it alone.
+    #[test]
+    fn an_axis_not_dragged_along_is_left_out() {
+        let (from, to) = (Vec3::new(0.1, 0.3, 0.1), Vec3::new(0.9, 0.3, 0.2));
+        let axes = moved(from, to, [X, Y, Z]);
+        assert_eq!(axes, [X, Z]);
+        let at = snap(0.5, true).position(from, to, &axes);
+        assert_eq!((at.x, at.y, at.z), (1.0, 0.3, 0.0));
     }
 
     #[test]

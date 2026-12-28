@@ -373,7 +373,9 @@ props: Some((
 - **Schema (`assets/props.schema.ron`, ADR 0092):** `(version: 1, kinds: [(kind: "warp", help: "..",
   fields: [(key: "lift", default: F32(0.25), min: 0.0, max: 4.0, unit: "m", gizmo: Sphere)])])`. The
   default's variant is the type. Gizmos: `Sphere` (`F32`), `Box` and `Point` (`Vec3`), `Path` (`Vec3s`),
-  in metres, not scaled by the entity. With the file, every kind and key must be in it and every
+  in metres, not scaled by the entity; with options (ADR 0102): `gizmo: Box(offset: "center", scaled:
+  true, color: (255, 120, 60), arrow: true, label: "Pushes")`, `offset` being the key of another `Vec3` field of
+  the kind (an unknown option or key is an error). With the file, every kind and key must be in it and every
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
   editor writes. Without the file, the first entity of a kind defines the types. A tool of the project may

@@ -15,6 +15,8 @@ pub enum GizmoMode {
     Translate,
     Rotate,
     Scale,
+    /// No gizmo over the selection, but the dots of [`super::knobs`].
+    Shape,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -126,6 +128,7 @@ impl Gizmo {
                         .lt(&6.0)
                         .then_some(Handle::ViewRing)
                 }),
+            GizmoMode::Shape => None,
         }
     }
 
@@ -224,6 +227,7 @@ impl Gizmo {
                     painter.add(egui::Shape::line(pts, Stroke::new(w, col)));
                 }
             }
+            GizmoMode::Shape => {}
         }
     }
 }

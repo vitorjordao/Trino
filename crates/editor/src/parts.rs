@@ -180,6 +180,25 @@ impl Doc {
         places.iter().position(|p| *p == (whose, at))
     }
 
+    /// The file of the entity at `path`, and where it is there: what
+    /// [`Doc::root_of`] undoes.
+    pub fn in_file(&self, path: &[usize]) -> (&Path, Vec<usize>) {
+        let mut at = path.to_vec();
+        let part = self.whose(path).checked_sub(1);
+        let file = part
+            .and_then(|i| self.part(i))
+            .map_or(&*self.path, |p| &*p.file);
+        if let Some(root) = at.first_mut().filter(|_| !self.scene.parts.is_empty()) {
+            let (before, rest) = self
+                .scene
+                .entities
+                .split_at((*root).min(self.scene.entities.len()));
+            let own = rest.first().map_or(0, |e| e.part);
+            *root = before.iter().filter(|e| e.part == own).count();
+        }
+        (file, at)
+    }
+
     /// The level as one scene: what the bake makes of its files.
     pub fn flat(&self) -> Result<Scene, String> {
         let mut parts = Vec::with_capacity(self.scene.parts.len());
@@ -739,6 +758,22 @@ mod tests {
         assert_eq!(now, [0, 1], "one step");
         assert!(isle.doc.move_to_part(&[vec![0]], 3).is_err());
 
+        // Two children of one parent: taking one out is not taking the other's
+        // place in the list.
+        let tower = isle.at("tower");
+        let tower = isle.doc.scene.get_mut(&tower).unwrap();
+        tower
+            .children
+            .extend([Entity::new("rope"), Entity::new("beam")]);
+        isle.doc.commit(true);
+        let paths = [isle.at("bell"), isle.at("rope")];
+        isle.doc.move_to_part(&paths, 2).unwrap();
+        let now = ["bell", "rope", "beam"].map(|n| of(&isle, n));
+        assert_eq!(now, [2, 2, 1]);
+        assert_eq!(isle.at("beam").len(), 2, "it stays where it was");
+        isle.doc.commit(true);
+        assert!(isle.doc.undo());
+
         // A parent among them takes its children along.
         let paths = [isle.at("tower"), isle.at("bell")];
         isle.doc.move_to_part(&paths, 0).unwrap();
@@ -761,6 +796,11 @@ mod tests {
         assert!(isle.doc.is_away(&bell) && !isle.doc.is_away(&pier));
         assert_eq!(isle.doc.selection(), std::slice::from_ref(&pier));
         assert_eq!(isle.doc.active_part(), 0, "it takes no new entity");
+        // The active entity stays the active one when another goes.
+        isle.doc.set_away(0, false);
+        isle.doc.select_many(vec![pier.clone(), bell.clone()]);
+        isle.doc.set_away(0, true);
+        assert_eq!(isle.doc.selection(), std::slice::from_ref(&pier));
         assert_eq!(isle.unsaved(), ["north"], "nothing the files say");
         // What was edited in it is saved with the rest, and the bake has it.
         let flat = isle.doc.flat().unwrap();
@@ -786,6 +826,8 @@ mod tests {
         ] {
             let said = isle.doc.add_part(name).unwrap_err();
             assert!(said.contains(why), "{name}: {said}");
+            // (The dialog says it while the name is typed.)
+            assert_eq!(isle.doc.part_problem(name), Some(said));
         }
         assert!(!isle.doc.dirty());
         isle.doc.add_part("caves/deep").unwrap();
@@ -889,6 +931,13 @@ mod tests {
         assert_eq!((of("north", 0), of("north", 1)), (Some(1), None));
         assert_eq!((of("south", 0), of("south", 1)), (Some(2), Some(3)));
         assert_eq!(of("east", 0), None);
+        for (root, (name, at)) in [("isle", 0), ("north", 0), ("south", 0), ("south", 1)]
+            .into_iter()
+            .enumerate()
+        {
+            let file = isle.file(name);
+            assert_eq!(isle.doc.in_file(&[root, 7]), (&*file, vec![at, 7]));
+        }
         assert_eq!(isle.doc.groups(), ["boot", "sea"]);
         assert_eq!(isle.doc.whole().requires, ["boot", "sea"]);
     }

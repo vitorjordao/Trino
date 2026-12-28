@@ -523,7 +523,10 @@ impl Project {
     }
 
     pub fn model_by_id(&self, id: ModelId) -> Option<&ModelAsset> {
-        self.models.get(self.model_ids.get(&id.0)?)
+        let is = |m: &&ModelAsset| m.id == id.0;
+        let known = self.model_ids.get(&id.0).and_then(|l| self.models.get(l));
+        // (One put in `models` by somebody else is found all the same.)
+        known.filter(is).or_else(|| self.models.values().find(is))
     }
 
     /// The box of a model by its handle.

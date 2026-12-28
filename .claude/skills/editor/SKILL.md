@@ -386,6 +386,15 @@ The Scene view draws collider, cell and portal wireframes.
 lit by the ones their platform picks from their camera, without fades, so a still view is the same
 picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
 
+**Effects and cameras** (ADR 0107, `carried.rs`): Create › Particle effect or Camera, Add component, or an
+effect dragged from Assets. `Effects` plays the scene's in both views (`App::effects`, with
+`App::animate`), asks for a frame only while the scene has one, and draws through `Placed`, which puts the
+billboards where the near-orthographic view has the world: anything else drawn with a `RenderCam` needs its
+`scale` too. `Through` is the Scene view looking through a camera: it puts `Viewport::cam` beside it each
+frame and is over when the cam's goal is another one, so new navigation needs nothing for it. The selected
+camera's picture is `Viewport::draw_picture`, a render target: what every shot of the scene draws goes in
+`draw_shot`, or the picture lacks it.
+
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
 (`panels/props.rs`; the gizmos are `viewport::prop_lines`). A prefab instance's parts have a **More**
 fold with their own position, props, shadow and collider. A new widget over file data uses
@@ -467,6 +476,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `carried.rs` | the scene's effects in the views, the view through a camera, the selected camera's picture and lines |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -509,6 +519,19 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   `DrawItem::gives_way` (only when nothing outside the item is made from it).
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more; every other UI test
   compares what is kept with what is made anew, on every frame.
+
+## A level in several files (issue #337, ADR 0105, `parts.rs`)
+
+- A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
+  each is (0 the level's own, `i` its part `i - 1`), `Doc::files` what each part's file said when it was read.
+- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part`.
+  A child's own `part` says nothing: ask `Doc::whose(path)`.
+- `Doc::save` writes the files whose text changed (`parts::changed`, which the kept copies use too) and
+  returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.
+- A file that changed outside: `Doc::reload_file(file, text)`. Ask `Doc::holds(file)`, never `doc.path == file`.
+- **Put away** is of the document and not of the scene: `resolved` leaves those parts out, so what reads it needs
+  nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit.
+- The last check names a problem by the part's file and its index there: `Doc::root_of`.
 
 ## Water (ADR 0015)
 

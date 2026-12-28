@@ -2888,8 +2888,9 @@ impl App {
                     ));
                 }
                 let old = std::mem::replace(&mut self.doc.path, path.clone());
-                self.doc.scene.name = name;
+                let named = std::mem::replace(&mut self.doc.scene.name, name);
                 if let Err(e) = self.save_doc() {
+                    self.doc.scene.name = named;
                     self.doc.path = old;
                     return Err(e);
                 }

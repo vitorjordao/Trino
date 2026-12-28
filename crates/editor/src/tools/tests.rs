@@ -24,6 +24,7 @@ struct World {
     scene: Scene,
     project: Project,
     resolved: Resolved,
+    lib: Library,
     palettes: trino_scene::access::PalettesDef,
 }
 
@@ -46,6 +47,8 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
             (min[k], max[k]) = (min[k].min(v), max[k].max(v));
         }
     }
+    let mut reach = vec![None; mesh.joint_count()];
+    mesh.joint_reach(&mut reach);
     let logical = format!("models/{name}");
     ModelAsset {
         name: name.into(),
@@ -55,8 +58,10 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         joints: 0,
         joint_names: Vec::new(),
         clips: Vec::new(),
+        submeshes: Vec::new(),
         min,
         max,
+        reach,
         center: [0.0; 3],
         radius: 1.0,
         source: String::new(),
@@ -100,6 +105,7 @@ impl World {
             scene,
             project,
             resolved: Resolved::default(),
+            lib: Library::default(),
             palettes: Default::default(),
         };
         w.resolve();
@@ -117,11 +123,11 @@ impl World {
     }
 
     fn resolve(&mut self) {
-        let lib = Library {
+        self.lib = Library {
             model_bounds: self.project.model_bounds(),
             ..Library::default()
         };
-        self.resolved = trino_scene::resolve(&self.scene, &lib, 0.0);
+        self.resolved = trino_scene::resolve(&self.scene, &self.lib, 0.0);
     }
 
     fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
@@ -151,6 +157,7 @@ impl World {
             scene_path: std::path::Path::new(""),
             physics_cells: u64::MAX,
             props_schema: None,
+            lib: &self.lib,
             access: (&self.palettes, Default::default()),
             captions: None,
         }

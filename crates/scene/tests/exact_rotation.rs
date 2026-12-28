@@ -139,7 +139,6 @@ fn only_a_file_with_an_exact_rotation_has_the_new_version() {
         let old = Scene::from_ron(&plain.replace("version: 11", &format!("version: {v}")));
         assert_eq!(old.as_ref(), Ok(&s), "v{v}");
     }
-    assert!(Scene::from_ron("(version: 13, name: \"n\")").is_err());
 
     let mut p = Prefab::new(Entity::new("p"));
     assert!(p.to_ron().contains("version: 9,"));

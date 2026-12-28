@@ -3,12 +3,13 @@
 //! path of that entity (issue #335, ADR 0104). The command prints them; the
 //! editor's Problems tab lists them and a click selects the entity.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use trino_scene::prefab::ambiguous_overrides;
+use trino_scene::prefab::{ambiguous_overrides, first_block_overrides};
+use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, PropType, Scene, Target, resolve_for, rotation_errors, rotation_mismatches,
+    Entity, Library, Scene, Target, resolve_for, rotation_errors, rotation_mismatches,
 };
 
 use crate::Manifest;
@@ -100,11 +101,9 @@ pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
     manifest: Option<Manifest>,
-    /// (kind, key) -> (type, scene, entity): a kind's keys have one type in
-    /// the whole project, not only in one scene (the reader's `get_f32` would
-    /// see `None` in the other scene). A key the project's schema has is held
-    /// to the schema instead.
-    kinds: BTreeMap<(String, String), (PropType, PathBuf, String)>,
+    /// A kind's keys have one type in the whole project, not only in one
+    /// scene.
+    kinds: KindTypes,
     pub report: Report,
 }
 
@@ -159,7 +158,12 @@ impl FileProblems<'_> {
             let ends = message.rmatch_indices(": ").map(|(at, _)| at);
             ends.map(|at| &message[..at])
         };
-        if let Some(path) = cuts().find_map(|name| names.get(name)) {
+        // (`post [door #2]`: one block of an entity with several.)
+        let entity = |name: &str| {
+            let block = || name.strip_suffix(']')?.rsplit_once(" [");
+            names.get(name).or_else(|| names.get(block()?.0))
+        };
+        if let Some(path) = cuts().find_map(entity) {
             return Some(path.clone());
         }
         cuts().find_map(|part| {
@@ -221,7 +225,7 @@ impl<'a> Checker<'a> {
             root,
             lib,
             manifest,
-            kinds: BTreeMap::new(),
+            kinds: KindTypes::default(),
             report,
         };
         for (logical, prefab) in &lib.prefabs {
@@ -278,6 +282,12 @@ impl<'a> Checker<'a> {
                 found.error(Some(&path), message);
             }
         }
+        // And the overrides of what a prefab does not have.
+        for w in trino_scene::authored(scene, lib).problems {
+            if !said.contains(w.as_str()) {
+                found.error(None, w);
+            }
+        }
     }
 
     /// Said and not refused: the file does something, on the first part.
@@ -285,6 +295,7 @@ impl<'a> Checker<'a> {
         let mut out = Vec::new();
         for e in &found.scene.entities {
             ambiguous_overrides(e, "", &self.lib.prefabs, &mut out);
+            first_block_overrides(e, "", &self.lib.prefabs, &mut out);
             rotation_mismatches(e, "", &self.lib.prefabs, &mut out);
         }
         for n in out {
@@ -352,35 +363,10 @@ impl<'a> Checker<'a> {
         self.notes(&mut found);
         self.written(&mut found, &drawn);
         for item in &r.items {
-            let Some(p) = &item.props else { continue };
-            for f in &p.fields {
-                let declared = lib.props_schema.as_ref();
-                if declared.is_some_and(|s| s.declares(&p.kind, &f.key)) {
-                    continue;
-                }
-                let ty = f.value.ty();
-                let key = (p.kind.clone(), f.key.clone());
-                match self.kinds.get(&key) {
-                    Some((t, other, entity)) if *t != ty && other != file => {
-                        let message = format!(
-                            "{}: props `{}` is {}, but `{entity}` in {} has it as {} in kind \
-                             `{}` (a kind's key has one type in the project)",
-                            item.name,
-                            f.key,
-                            ty.label(),
-                            other.display(),
-                            t.label(),
-                            p.kind
-                        );
-                        found.error(Some(&item.owner), message);
-                        found.out.last_mut().expect("just said").across = Some(other.clone());
-                    }
-                    Some(_) => {}
-                    None => {
-                        let first = (ty, file.to_path_buf(), item.name.clone());
-                        self.kinds.insert(key, first);
-                    }
-                }
+            let wrong = self.kinds.check(file, item, lib.props_schema.as_ref());
+            for (other, message) in wrong {
+                found.error(Some(&item.owner), message);
+                found.out.last_mut().expect("just said").across = Some(other);
             }
         }
         self.report.problems.append(&mut found.out);

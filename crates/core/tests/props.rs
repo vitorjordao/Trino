@@ -290,9 +290,9 @@ fn indices_and_references_past_the_scene_are_refused() {
 
 #[test]
 fn out_of_order_entries_bad_text_and_bad_bools_are_refused() {
-    let twice = props_section(&[(3, "a", vec![]), (3, "b", vec![])]);
+    let back = props_section(&[(3, "a", vec![]), (2, "b", vec![])]);
     assert_eq!(
-        PropsSection::parse(&twice).unwrap_err(),
+        PropsSection::parse(&back).unwrap_err(),
         PropsError::BadEntry
     );
     let text = props_section(&[(0, "ok", vec![("k", PropV::Str("fine"))])]);
@@ -534,4 +534,52 @@ fn scene_node_and_entity_have_the_sizes_the_adrs_list() {
         assert_eq!(size_of::<trino_core::SceneNode>(), 400);
         assert_eq!(size_of::<trino_core::Entity>(), 352);
     }
+}
+
+/// Issue #325: several blocks on a node, in the section's order, one of them
+/// disabled; found by node, and by kind and which of it.
+#[test]
+fn a_nodes_blocks_are_read_in_order() {
+    let block = |node, kind, n| (node, kind, vec![("n", PropV::I32(n))]);
+    let mut bytes = props_section(&[
+        block(1, "door", 0),
+        block(4, "door", 1),
+        block(4, "step", 2),
+        block(4, "door", 3),
+        block(4, "door", 4),
+        block(9, "step", 5),
+    ]);
+    // The third `door` of node 4 is off: the top bit of its kind's length.
+    let at = PROPS_HEADER + 4 * PROPS_ENTRY_BYTES + 11;
+    bytes[at] |= 0x80;
+    let sec = PropsSection::parse_for(&bytes, 10).unwrap();
+    let read = |node| -> Vec<(i32, bool)> {
+        let blocks = sec.blocks(node);
+        blocks
+            .map(|p| (p.get_i32("n").unwrap(), p.enabled()))
+            .collect()
+    };
+    assert_eq!(read(1), [(0, true)]);
+    assert_eq!(read(4), [(1, true), (2, true), (3, true), (4, false)]);
+    assert_eq!(read(9), [(5, true)]);
+    for none in [0, 2, 5, 10, usize::MAX] {
+        assert_eq!(read(none), []);
+        assert!(sec.props(none).is_none());
+    }
+    assert_eq!(sec.props(4).unwrap().get_i32("n"), Some(1), "the first");
+    let nth = |kind, nth| sec.block(4, kind, nth).and_then(|p| p.get_i32("n"));
+    assert_eq!(
+        ["door", "step", "gate"].map(|k| [0, 1, 2, 3].map(|i| nth(k, i))),
+        [
+            [Some(1), Some(3), Some(4), None],
+            [Some(2), None, None, None],
+            [None; 4]
+        ]
+    );
+    assert_eq!(sec.block(4, "door", 2).unwrap().kind(), "door");
+    // One whose kind is damaged is skipped, and hides none after it.
+    let at = PROPS_HEADER + 2 * PROPS_ENTRY_BYTES + 4;
+    bytes[at..at + 4].copy_from_slice(&u32::MAX.to_le_bytes());
+    let blocks = PropsSection::new(&bytes).blocks(4);
+    assert_eq!(blocks.map(|p| p.get_i32("n").unwrap()).sum::<i32>(), 8);
 }

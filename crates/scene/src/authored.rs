@@ -21,11 +21,17 @@
 //!         [q.x, q.y, q.z, q.w]
 //!     });
 //!     let _ = (&e.name, e.parent, e.entity.visible, t.pos, q, t.scale);
+//!     for block in e.entity.blocks() {
+//!         let _ = (&block.kind, block.enabled, &block.fields);
+//!     }
 //! }
 //! assert!(all.problems.is_empty());
 //! ```
+//!
+//! What an `Entity("./x")` of a block points at is [`Authored::target`].
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 
 use crate::resolve::MAX_PREFAB_DEPTH;
 use crate::{Entity, Library, Scene};
@@ -60,9 +66,36 @@ pub struct Authored<'a> {
     /// its own children. Leaving out what is hidden, the order of
     /// [`crate::Resolved::items`].
     pub entities: Vec<AuthoredEntity<'a>>,
-    /// Instances that could not be expanded (an unknown prefab, a cycle) and
-    /// overrides of parts that are gone.
+    /// Instances that could not be expanded (an unknown prefab, a cycle),
+    /// overrides of parts that are gone, and of blocks or keys a part does
+    /// not have ([`crate::Override::props_problems`]): what [`crate::resolve`]
+    /// says, in its words, of hidden entities too.
     pub problems: Vec<String>,
+    /// Name path -> entities.
+    names: HashMap<String, Vec<usize>>,
+}
+
+impl Authored<'_> {
+    /// The entity a reference in a block of entity `from` names, by the rules
+    /// of the bake ([`crate::props`]), except that a hidden entity can be
+    /// pointed at: `Ok(None)` for `""`, and why not for one that names none or
+    /// several.
+    pub fn target(&self, from: usize, reference: &str) -> Result<Option<usize>, String> {
+        if reference.is_empty() {
+            return Ok(None);
+        }
+        let root = self.entities[from].prefab_root;
+        let scope = root.map(|r| self.entities[r].name.as_str());
+        let name = crate::resolve::absolute_ref(scope, reference)?;
+        match self.names.get(&name).map_or(&[][..], |v| v) {
+            [] => Err(format!("`{name}`, which is not in the scene")),
+            [one] => Ok(Some(*one)),
+            many => Err(format!(
+                "`{name}`, but {} entities have that name",
+                many.len()
+            )),
+        }
+    }
 }
 
 /// Every entity of `scene` as the file has it: see the module's docs.
@@ -76,7 +109,11 @@ pub fn authored<'a>(scene: &'a Scene, lib: &Library) -> Authored<'a> {
     for (i, e) in scene.entities.iter().enumerate() {
         w.scene_entity(e, None, &mut vec![i]);
     }
-    w.out
+    let mut out = w.out;
+    for (i, e) in out.entities.iter().enumerate() {
+        out.names.entry(e.name.clone()).or_default().push(i);
+    }
+    out
 }
 
 struct Walk<'a, 'l> {
@@ -128,8 +165,11 @@ impl<'a> Walk<'a, '_> {
         };
         let name = &self.out.entities[here].name;
         if self.stack.contains(&inst.path) || self.stack.len() >= MAX_PREFAB_DEPTH {
-            let problem = format!("{name}: prefab cycle through `{}`", inst.path);
-            return self.out.problems.push(problem);
+            return self.out.problems.push(format!(
+                "{name}: prefab cycle through `{}` ({}) — instance skipped",
+                inst.path,
+                self.stack.join(" → ")
+            ));
         }
         match self.lib.expand(&inst) {
             Ok((root, stale)) => {
@@ -137,6 +177,12 @@ impl<'a> Walk<'a, '_> {
                     .iter()
                     .map(|s| format!("{name}: override target `{s}` not found in `{}`", inst.path));
                 self.out.problems.extend(gone);
+                if let Some(prefab) = self.lib.prefabs.get(&inst.path) {
+                    let wrong = inst.overrides.iter();
+                    let wrong = wrong.flat_map(|o| o.props_problems(&prefab.root));
+                    let wrong = wrong.map(|p| format!("{name}: {p}"));
+                    self.out.problems.extend(wrong);
+                }
                 self.stack.push(inst.path);
                 self.part(root, here, None, owner);
                 self.stack.pop();

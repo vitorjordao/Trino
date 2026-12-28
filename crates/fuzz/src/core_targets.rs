@@ -317,7 +317,7 @@ fn physics_section(view: &trino_core::scene::TscnView) {
 fn props_section(section: &trino_core::PropsSection<'_>) {
     use trino_core::PropValue;
     for p in section.iter().take(4096) {
-        keep((p.node(), p.kind(), p.len()));
+        keep((p.node(), p.kind(), p.len(), p.enabled()));
         for (key, value) in p.fields().take(256) {
             keep(key);
             match value {
@@ -354,6 +354,8 @@ fn props_section(section: &trino_core::PropsSection<'_>) {
             ));
         }
         keep(section.props(p.node()).is_some());
+        keep(section.blocks(p.node()).take(256).count());
+        keep(section.block(p.node(), p.kind(), 1).is_some());
     }
 }
 
@@ -372,10 +374,18 @@ pub fn props(data: &[u8]) {
     };
     assert_eq!(sec.iter().count(), sec.len(), "an entry does not read back");
     let mut last = None;
+    let mut blocks = 0;
     for p in sec.iter() {
-        assert!(last.is_none_or(|l| l < p.node()), "entries not ascending");
+        assert!(last.is_none_or(|l| l <= p.node()), "entries not ascending");
+        if last != Some(p.node()) {
+            // Its node's first block: all of them, in the section's order.
+            assert_eq!(sec.props(p.node()), Some(p));
+            blocks += sec
+                .blocks(p.node())
+                .inspect(|q| assert_eq!(q.node(), p.node()))
+                .count();
+        }
         last = Some(p.node());
-        assert_eq!(sec.props(p.node()).map(|q| q.kind()), Some(p.kind()));
         assert_eq!(p.fields().count(), p.len(), "a field does not read back");
         for (key, value) in p.fields() {
             assert_eq!(p.get(key), Some(value), "a key reads another value");
@@ -409,6 +419,7 @@ pub fn props(data: &[u8]) {
             }
         }
     }
+    assert_eq!(blocks, sec.len(), "a block its node does not have");
     // The same bytes held to a node count: every index is below it.
     if let Ok(four) = PropsSection::parse_for(data, 4) {
         for p in four.iter() {

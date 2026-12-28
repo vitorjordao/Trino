@@ -337,14 +337,22 @@ Keys worth knowing (F1 lists all):
 - **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
   gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
   sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
-  on and stays: turn the view. Another number with a dot is a `Kind` (what it is, `dots`, `along`, `out`,
-  `dragged`, `value`, `text`); another form is a `volume::Form`.
+  on and stays: turn the view. **A path's points** (ADR 0108 §6, `tools/points.rs`): drag one; Shift + click
+  or drag the line adds one there; Ctrl + click a point, or Delete with the mouse on it, deletes it. The view says
+  what a click would do while Shift or Ctrl is held. A path's point comes before a center at its place, and
+  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is,
+  `dots`, `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
   before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
 - **A test drags at least some 10 pixels**: below egui's threshold a press and a move are a click and no
   drag starts. Look at where the points are on the screen before looking for the fault in the tool.
-- **A new handle** (a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+- **A key the view takes for itself** (Delete over a path's point) comes again while it is held: take its
+  repeats and a second tap too (`Viewport::{deleting, deleted_at}`), or `App::shortcuts` gets the next one and
+  deletes the entity. In a test, `Event::Key` pressed twice without a release is such a repeat. Test a new dot on
+  an **ordinary entity** (a collider with no offset, a path from (0, 0, 0)): a fixture that keeps the dots apart
+  does not see which one is taken.
+- **A new handle** uses `tools/handle.rs` (`PointDrag`: a point
   held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
@@ -497,7 +505,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
-| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |

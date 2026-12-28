@@ -711,6 +711,20 @@ since #122.
   what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
   editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
   by decision: write `*.material.ron` files, or play the open scene.
+- **Paths (2026-12-28, ADR 0108, issue #338):** `trino_core::path::Path` over a
+  `const`, a slice or a baked `Vec3s`: straight or centripetal Catmull-Rom, open or closed, by segment or by
+  distance, the same bits on every target.
+  - `gizmo: Path(closed: .., smooth: ..)` (`schema::GizmoSwitch`: `true`, `false` or a `Bool` field's key).
+    `tools/prop_gizmo.rs::path` is the one the Scene view draws and the Inspector measures: the points are
+    placed in the world first, since a curve does not survive an uneven scale.
+  - The Shape tool moves its points, adds one (Shift on the line) and deletes one (Ctrl + click, Delete over it):
+    `tools/points.rs` has the sums, `tools/knobs.rs` the gestures. A path's point comes before a center at its
+    place. What the view takes a key for it also takes the key's repeats and next taps for, and the Delete
+    after a Ctrl + click (`Viewport::{deleting, deleted_at}`): they would be the entity's.
+  - A point written twice is a corner in a smooth path. `Path::segment` is one segment for many places on it.
+  - Lengths are measured where the entity is, hidden or not: axes under a stretched parent are not square.
+  - Tests: `crates/core/tests/path.rs`, `tools/{prop_gizmo,points}.rs`, `tools/knobs/tests.rs`,
+    `ui_tests_paths.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

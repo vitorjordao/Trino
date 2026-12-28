@@ -5,16 +5,20 @@
 //! Showing a value never writes it: one the schema refuses stays as the file
 //! has it, with a warning, until somebody edits it.
 
+use std::cell::OnceCell;
+
 use eframe::egui::{self, RichText};
+use trino_core::Mat34;
 use trino_scene::curve::{KeyDef, TangentDef, WrapDef};
 use trino_scene::props::{block_label, numbered};
-use trino_scene::schema::{FieldSchema, KindSchema, PROPS_SCHEMA_FILE, PropsSchema};
+use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema, PROPS_SCHEMA_FILE, PropsSchema};
 use trino_scene::{
-    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Override,
+    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Library, Override,
     PrefabInstance, PropField, PropValue, PropsComponent, Resolved,
 };
 
 use crate::theme::{self, c, icon};
+use crate::tools::prop_gizmo;
 
 /// What the reference and asset pickers offer. The scene's names are worked
 /// out while a list is open and not at every frame: there may be ten thousand
@@ -360,7 +364,7 @@ fn structures(
                 }
             });
             ui.indent("fields", |ui| {
-                rows(ui, group, &f.fields, &at, choices, &|_| Vec::new())
+                rows(ui, group, &f.fields, &at, choices, &|_| Vec::new(), None)
             });
         });
     }
@@ -568,7 +572,7 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
             theme::prop(ui, key, |_| {});
             ui.push_id(key, |ui| {
                 ui.indent("fields", |ui| {
-                    rows(ui, x, &f.fields, path, choices, &|_| Vec::new())
+                    rows(ui, x, &f.fields, path, choices, &|_| Vec::new(), None)
                 });
             });
         }
@@ -645,6 +649,43 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
     }
 }
 
+/// Under the points of a path: how long it is, and from each point to the
+/// next, as the Scene view draws it (issue #338): in the world, `at` being
+/// where its entity is. (Without the entity's scale too: under a parent that
+/// stretches it, a turned entity's axes are not square to each other.)
+fn lengths(
+    ui: &mut egui::Ui,
+    f: &FieldSchema,
+    v: &PropValue,
+    block: &[PropField],
+    at: Option<Mat34>,
+) {
+    let (Some(g), PropValue::Vec3s(points)) = (&f.gizmo, v) else {
+        return;
+    };
+    let Some(at) = at.filter(|_| g.shape == GizmoShape::Path) else {
+        return;
+    };
+    let path = prop_gizmo::path(g, points, block, &at);
+    let count = path.segments();
+    if count == 0 {
+        return;
+    }
+    theme::prop(ui, "  Length", |ui| {
+        ui.label(format!("{:.2} m", path.length()))
+            .on_hover_text(format!("Length of {} along the way", f.key));
+    });
+    if count > 1 {
+        let each = |s: usize| {
+            let to = (s + 1) % points.len();
+            format!("{s}\u{2013}{to}: {:.2} m", path.segment_length(s))
+        };
+        let each: Vec<String> = (0..count).map(each).collect();
+        let text = RichText::new(each.join(", ")).size(11.5);
+        ui.add(egui::Label::new(text.color(c::TEXT_FAINT)).wrap());
+    }
+}
+
 /// A value the schema has no widget for, as the file writes it.
 fn as_written(ui: &mut egui::Ui, f: &PropField) {
     let text = ron::to_string(&f.value).unwrap_or_default();
@@ -667,7 +708,8 @@ fn hint(f: &FieldSchema) -> String {
 
 /// The rows of the fields `have` of a block or a structure: the schema's in
 /// its order, then what the file has and the schema doesn't. `check` says what
-/// is wrong with one (a structure's are said with it).
+/// is wrong with one (a structure's are said with it), `place` where the
+/// entity of a block is.
 fn rows(
     ui: &mut egui::Ui,
     have: &mut Vec<PropField>,
@@ -675,6 +717,7 @@ fn rows(
     path: &str,
     choices: &Choices,
     check: &dyn Fn(&PropField) -> Vec<String>,
+    place: Option<Mat34>,
 ) {
     let inner = |key: &str| match path {
         "" => key.to_string(),
@@ -700,6 +743,7 @@ fn rows(
             ui.scope(|ui| value(ui, &mut field.value, f, &path, choices))
                 .response
                 .on_hover_text(hint(f));
+            lengths(ui, f, &have[at].value, have, place);
         } else {
             as_written(ui, field);
             if ui
@@ -709,7 +753,7 @@ fn rows(
                 field.value = f.new_value();
             }
         }
-        for w in check(field) {
+        for w in check(&have[at]) {
             warn(ui, &w);
         }
     }
@@ -743,7 +787,14 @@ enum Ask {
 
 /// An entity's blocks of props, a section each, in the order the game reads
 /// them. Without a schema their values are shown as the file has them.
-pub fn blocks(ui: &mut egui::Ui, e: &mut Entity, schema: Option<&PropsSchema>, choices: &Choices) {
+/// `place` is where the entity is.
+pub fn blocks(
+    ui: &mut egui::Ui,
+    e: &mut Entity,
+    schema: Option<&PropsSchema>,
+    choices: &Choices,
+    place: Option<Mat34>,
+) {
     let labels: Vec<String> = numbered(e.blocks())
         .map(|(nth, p)| block_label(&p.kind, nth))
         .collect();
@@ -759,7 +810,7 @@ pub fn blocks(ui: &mut egui::Ui, e: &mut Entity, schema: Option<&PropsSchema>, c
         let title = format!("Props ({}{off})", labels[i]);
         theme::component(ui, &id, icon::LIST_BULLETS, c::PROPS, &title, |ui| {
             let at = (i, labels.len());
-            if let Some(ask) = component(ui, p, schema, choices, &labels[i], at) {
+            if let Some(ask) = component(ui, p, schema, choices, &labels[i], at, place) {
                 asked = Some((i, ask));
             }
         });
@@ -782,9 +833,10 @@ fn component(
     choices: &Choices,
     label: &str,
     at: (usize, usize),
+    place: Option<Mat34>,
 ) -> Option<Ask> {
     match schema {
-        Some(schema) => with_schema(ui, p, schema, choices),
+        Some(schema) => with_schema(ui, p, schema, choices, place),
         None => {
             let kind = egui::Label::new(p.kind.as_str()).truncate();
             theme::prop(ui, "Kind", |ui| ui.add(kind));
@@ -800,7 +852,13 @@ fn component(
 }
 
 /// A block's kind and fields, as the schema has them.
-fn with_schema(ui: &mut egui::Ui, p: &mut PropsComponent, schema: &PropsSchema, choices: &Choices) {
+fn with_schema(
+    ui: &mut egui::Ui,
+    p: &mut PropsComponent,
+    schema: &PropsSchema,
+    choices: &Choices,
+    place: Option<Mat34>,
+) {
     let mut to = None;
     theme::prop(ui, "Kind", |ui| {
         egui::ComboBox::from_id_salt("props-kind")
@@ -827,9 +885,8 @@ fn with_schema(ui: &mut egui::Ui, p: &mut PropsComponent, schema: &PropsSchema, 
                 let help = RichText::new(&k.help).size(11.5).color(c::TEXT_FAINT);
                 ui.add(egui::Label::new(help).wrap());
             }
-            rows(ui, &mut p.fields, &k.fields, "", choices, &|f| {
-                k.check_all(f)
-            });
+            let check = |f: &PropField| k.check_all(f);
+            rows(ui, &mut p.fields, &k.fields, "", choices, &check, place);
         }
         None => {
             for w in schema.check(p) {
@@ -913,6 +970,39 @@ pub struct Parts<'a> {
     pub schema: Option<&'a PropsSchema>,
     pub choices: &'a Choices<'a>,
     pub collider: crate::panels::inspector::ColliderChoices<'a>,
+    /// What the instance has in the view.
+    pub items: &'a [DrawItem],
+    /// The name of its root there (`post/turret`).
+    pub root: String,
+    /// Where the instance is, and what it is: for the parts that are hidden,
+    /// which the view does not have.
+    pub at: Option<Mat34>,
+    pub lib: &'a Library,
+    pub inst: PrefabInstance,
+    /// Its parts as it has them, worked out for the first hidden one asked for.
+    pub tree: OnceCell<Option<Entity>>,
+}
+
+impl Parts<'_> {
+    /// Where the part `target` is, or would be if it were not hidden.
+    fn place(&self, target: &str) -> Option<Mat34> {
+        let is = |name: &str| match name.strip_prefix(self.root.as_str()) {
+            Some("") => target.is_empty(),
+            Some(rest) => !target.is_empty() && rest.strip_prefix('/') == Some(target),
+            None => false,
+        };
+        let shown = self.items.iter().find(|i| is(&i.name));
+        shown.map(|i| i.matrix).or_else(|| {
+            let own = || self.lib.expand(&self.inst).ok().map(|(own, _)| own);
+            let mut part = self.tree.get_or_init(own).as_ref()?;
+            let mut at = self.at?.mul(&part.transform.matrix());
+            for name in target.split('/').filter(|n| !n.is_empty()) {
+                part = part.children.iter().find(|c| c.name == name)?;
+                at = at.mul(&part.transform.matrix());
+            }
+            Some(at)
+        })
+    }
 }
 
 /// A row that says whether the instance has its own value of something.
@@ -1093,13 +1183,26 @@ fn block_overrides(
             let Some(field) = own_fields.chain(first).find(|x| x.key == f.key) else {
                 continue;
             };
-            match kind.and_then(|k| k.field(&f.key)) {
-                Some(s) if s.ty() == field.value.ty() => {
-                    value(ui, &mut field.value, s, &f.key, parts.choices)
-                }
-                _ => as_written(ui, field),
+            let of = kind.and_then(|k| k.field(&f.key));
+            let of = of.filter(|s| s.ty() == field.value.ty());
+            match of {
+                Some(s) => value(ui, &mut field.value, s, &f.key, parts.choices),
+                None => as_written(ui, field),
             }
-            for w in kind.map_or(Vec::new(), |k| k.check_all(field)) {
+            let wrong = kind.map_or(Vec::new(), |k| k.check_all(field));
+            if let Some(s) = of.filter(|s| s.gizmo.is_some()) {
+                // (The block as the game reads it: with all the instance
+                // changes there.)
+                let read = |x: &PropField| {
+                    let own = o.fields_of(i == 0, &p.kind, nth);
+                    own.filter(|y| y.key == x.key).last().unwrap_or(x).clone()
+                };
+                let block: Vec<PropField> = p.fields.iter().map(read).collect();
+                if let Some(now) = block.iter().find(|x| x.key == f.key) {
+                    lengths(ui, s, &now.value, &block, parts.place(&o.target));
+                }
+            }
+            for w in wrong {
                 warn(ui, &w);
             }
         }
@@ -1157,7 +1260,57 @@ pub fn stale(ui: &mut egui::Ui, root: &Entity, inst: &mut PrefabInstance) {
 
 #[cfg(test)]
 mod tests {
+    use trino_core::Vec3;
+
     use super::*;
+
+    /// The whole prefab is copied for a hidden part alone: an instance's
+    /// Inspector is drawn on every frame.
+    #[test]
+    fn only_a_hidden_part_makes_the_instances_tree() {
+        let mut root = Entity::new("post");
+        for (name, x) in [("seen", 1.0), ("unseen", 2.0)] {
+            let mut part = Entity::new(name);
+            part.transform.pos = [x, 0.0, 0.0];
+            part.visible = name == "seen";
+            root.children.push(part);
+        }
+        let mut lib = Library::default();
+        let prefab = trino_scene::Prefab::new(root);
+        lib.prefabs.insert("prefabs/post".into(), prefab);
+        let inst = PrefabInstance::new("prefabs/post");
+        let mut e = Entity::new("e");
+        e.prefab = Some(inst.clone());
+        let mut scene = trino_scene::Scene::new("s");
+        scene.entities.push(e);
+        let resolved = trino_scene::resolve(&scene, &lib, 0.0);
+        let choices = Choices {
+            assets: Vec::new(),
+            scene: &resolved,
+            prefab_root: None,
+        };
+        let parts = Parts {
+            schema: None,
+            choices: &choices,
+            collider: crate::panels::inspector::ColliderChoices {
+                models: &[],
+                layers: &[],
+                path: None,
+            },
+            items: &resolved.items,
+            root: "e/post".into(),
+            at: Some(Mat34::IDENTITY),
+            lib: &lib,
+            inst,
+            tree: OnceCell::new(),
+        };
+        let x = |part: &str| parts.place(part).map(|at| at.transform_point(Vec3::ZERO).x);
+        assert_eq!(x("seen"), Some(1.0));
+        assert!(parts.tree.get().is_none(), "the view had it");
+        assert_eq!(x("unseen"), Some(2.0));
+        assert!(parts.tree.get().is_some());
+        assert_eq!(x("none"), None);
+    }
 
     #[test]
     fn another_kind_keeps_the_values_that_fit() {

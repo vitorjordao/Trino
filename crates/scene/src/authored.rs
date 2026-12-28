@@ -74,11 +74,25 @@ pub struct Authored<'a> {
     /// not have ([`crate::Override::props_problems`]): what [`crate::resolve`]
     /// says, in its words, of hidden entities too.
     pub problems: Vec<String>,
+    /// Of each problem, the scene's own entity it is about.
+    owners: Vec<Vec<usize>>,
     /// Name path -> entities.
     names: HashMap<String, Vec<usize>>,
 }
 
 impl Authored<'_> {
+    /// The entity problem `i` is about: its index path in the scene, `None`
+    /// for one that is of a prefab's own file.
+    pub fn owner_of(&self, i: usize) -> Option<&[usize]> {
+        let owner = self.owners.get(i).map(Vec::as_slice);
+        owner.filter(|p| !p.is_empty())
+    }
+
+    fn problem(&mut self, owner: &[usize], message: String) {
+        self.problems.push(message);
+        self.owners.push(owner.to_vec());
+    }
+
     /// The entity a reference in a block of entity `from` names, by the rules
     /// of the bake ([`crate::props`]), except that a hidden entity can be
     /// pointed at: `Ok(None)` for `""`, and why not for one that names none or
@@ -188,32 +202,38 @@ impl<'a> Walk<'a, '_> {
         };
         let name = &self.out.entities[here].name;
         if self.stack.contains(&inst.path) || self.stack.len() >= MAX_PREFAB_DEPTH {
-            return self.out.problems.push(format!(
+            let message = format!(
                 "{name}: prefab cycle through `{}` ({}) — instance skipped",
                 inst.path,
                 self.stack.join(" → ")
-            ));
+            );
+            return self.out.problem(owner, message);
         }
         match self.lib.expand(&inst) {
             Ok((root, stale)) => {
                 let gone = stale
                     .iter()
                     .map(|s| format!("{name}: override target `{s}` not found in `{}`", inst.path));
-                self.out.problems.extend(gone);
                 let (_, props) = self.lib.instance_problems(&inst);
                 let props = props.into_iter().map(|p| format!("{name}: {p}"));
-                self.out.problems.extend(props);
+                let own: Vec<String> = gone.chain(props).collect();
+                for p in own {
+                    self.out.problem(owner, p);
+                }
                 let (said, props) = self.lib.variant_problems(&inst.path);
                 for p in said.into_iter().chain(props) {
                     if !self.out.problems.contains(&p) {
-                        self.out.problems.push(p);
+                        self.out.problem(&[], p);
                     }
                 }
                 self.stack.push(inst.path);
                 self.part(root, here, None, owner);
                 self.stack.pop();
             }
-            Err(e) => self.out.problems.push(format!("{name}: {e}")),
+            Err(e) => {
+                let message = format!("{name}: {e}");
+                self.out.problem(owner, message);
+            }
         }
     }
 

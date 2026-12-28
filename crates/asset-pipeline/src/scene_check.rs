@@ -123,15 +123,21 @@ struct Places<'a> {
     /// Of each root of a level in several files, its file and its index in
     /// it; empty for a scene in one.
     roots: &'a [(PathBuf, usize)],
+    /// The level's files, its own too; empty for a scene in one.
+    files: &'a [PathBuf],
 }
 
 impl<'a> Places<'a> {
     fn one(file: &'a Path) -> Places<'a> {
-        Places { file, roots: &[] }
+        Places {
+            file,
+            roots: &[],
+            files: &[],
+        }
     }
 
     fn has(&self, file: &Path) -> bool {
-        self.file == file || self.roots.iter().any(|(f, _)| f == file)
+        self.file == file || self.files.iter().any(|f| f == file)
     }
 
     /// The file of the entity at `path`, and where it is there.
@@ -358,23 +364,39 @@ impl<'a> Checker<'a> {
             }
         }
         // And the overrides of what a prefab does not have.
-        for w in trino_scene::authored(scene, lib).problems {
+        let all = trino_scene::authored(scene, lib);
+        for (i, w) in all.problems.iter().enumerate() {
             if !said.contains(w.as_str()) {
-                found.error(None, w);
+                found.error(all.owner_of(i), w.clone());
             }
         }
     }
 
     /// Said and not refused: the file does something, on the first part.
     fn notes(&self, found: &mut FileProblems) {
-        let mut out = Vec::new();
-        for e in &found.scene.entities {
-            ambiguous_overrides(e, "", &self.lib.prefabs, &mut out);
-            first_block_overrides(e, "", &self.lib.prefabs, &mut out);
-            rotation_mismatches(e, "", &self.lib.prefabs, &mut out);
-        }
-        for n in out {
-            found.say(Level::Warning, None, n);
+        let prefabs = &self.lib.prefabs;
+        let mut own: Vec<(Vec<usize>, String)> = Vec::new();
+        each(
+            &found.scene.entities,
+            &mut Vec::new(),
+            "",
+            &mut |path, name, e| {
+                // (These go down by themselves, and each entity is asked here.)
+                let parent = name.strip_suffix(&e.name).unwrap_or_default();
+                let parent = parent.strip_suffix('/').unwrap_or(parent);
+                let alone = Entity {
+                    children: Vec::new(),
+                    ..e.clone()
+                };
+                let mut out = Vec::new();
+                ambiguous_overrides(&alone, parent, prefabs, &mut out);
+                first_block_overrides(&alone, parent, prefabs, &mut out);
+                rotation_mismatches(&alone, parent, prefabs, &mut out);
+                own.extend(out.into_iter().map(|m| (path.to_vec(), m)));
+            },
+        );
+        for (path, message) in own {
+            found.say(Level::Warning, Some(path), message);
         }
     }
 
@@ -429,6 +451,7 @@ impl<'a> Checker<'a> {
             Places {
                 file,
                 roots: &roots,
+                files: &files,
             },
             &level.flat(),
         );
@@ -490,12 +513,12 @@ impl<'a> Checker<'a> {
         if let Some(manifest) = &self.manifest {
             platform_problems(scene, lib, manifest, &mut found);
         }
-        for w in trino_scene::anim::scene_problems(self.root, &r.items) {
-            found.error(None, w);
+        for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
+            found.error(Some(&at), w);
         }
         if let Some(manifest) = &self.manifest {
-            for w in crate::groups::props_asset_problems(scene, lib, manifest) {
-                found.error(None, w);
+            for (at, w) in crate::groups::props_asset_problems(scene, lib, manifest) {
+                found.error(Some(&at), w);
             }
             for (at, w) in crate::groups::effect_problems(scene, lib, manifest) {
                 found.error(Some(&at), w);
@@ -524,10 +547,10 @@ impl<'a> Checker<'a> {
 /// Models a platform draws that its manifest does not bake for it (the
 /// draw would silently show nothing there).
 fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
-    let mut said: HashSet<String> = HashSet::new();
+    let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
-    let mut missing: HashSet<(Target, String, String)> = HashSet::new();
+    let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
     for target in Target::EVERY {
@@ -542,13 +565,14 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
                 let Some(decl) = manifest.models.get(name).filter(|d| !d.bakes_for(target)) else {
                     continue;
                 };
-                let (entity, model) = (item.name.to_string(), path.to_string());
-                if target.base() != target
-                    && missing.contains(&(target.base(), entity.clone(), model.clone()))
-                {
+                let of = |target| {
+                    let (entity, model) = (item.name.to_string(), path.to_string());
+                    (target, item.owner.clone(), entity, model)
+                };
+                if target.base() != target && missing.contains(&of(target.base())) {
                     continue;
                 }
-                missing.insert((target, entity, model));
+                missing.insert(of(target));
                 let message = format!(
                     "{}: draws `{path}` on {}, but the manifest bakes it only for {} (give the \
                      entity a {} variant)",
@@ -557,7 +581,7 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
                     decl.platforms.as_deref().unwrap_or_default().join(", "),
                     target.key()
                 );
-                if said.insert(message.clone()) {
+                if said.insert((item.owner.clone(), message.clone())) {
                     found.error(Some(&item.owner), message);
                 }
             }

@@ -61,7 +61,7 @@ pub mod tuning;
 pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
-pub use carried::{CameraComponent, ParticlesComponent};
+pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
 pub use changes::{Change, Changed, Given, prefab_as_scene};
 pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};

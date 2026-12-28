@@ -641,7 +641,8 @@ since #122.
     with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
     bake and the export refuse what it does not allow. It is never baked and fills nothing in.
     Without it: as before, and no Props section in the Inspector.
-  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - Editor: `panels/props.rs`, `tools/prop_gizmo.rs::drawn` (metres, not scaled by the entity unless the
+    gizmo says so).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
   - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
@@ -681,8 +682,19 @@ since #122.
     positions and scales: the shear a transform cannot hold is left out.
   - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
     snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
-  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - New handles start from `handle.rs` and `Snap`.
   - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
+  light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
+  - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
+    `ViewAction::SetShape` with whole values, one undo step. It stays its own tool's until the button is up
+    (`Tools::busy`), whatever key is pressed.
+  - A dot on a line seen end on goes nowhere (`handle::can_go`): test a new one in the six axis views too
+    (`tools/tests.rs::axis_views`).
+  - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
+    label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
+    what differs is another field of the block named by its key.
+  - Tests: `tools/knobs/tests.rs`, `ui_tests_handles.rs`, `crates/scene/tests/props_schema.rs`.
 - **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
   from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
   a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
@@ -1145,8 +1157,10 @@ since #122.
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.
   - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
     cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
-  - `EffectPlayer<S, N>` plays them in a game; `asset_pipeline::particles::EffectPlayback` in the scene
-    player, `scene shot` and the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player and `scene shot`
+    (the editor plays none yet). `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
   - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
     platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web

@@ -216,6 +216,47 @@ impl Mat34 {
         [0, 1, 2].map(|c| Vec3::new(self.m[0][c], self.m[1][c], self.m[2][c]))
     }
 
+    /// Which way its axes point, one unit each: how far it turns things, with
+    /// no word of how it scales them (ADR 0107: what a particle effect and a
+    /// camera go by).
+    ///
+    /// - One flattened by a scale of 0 stands square to the other two.
+    /// - A mirror is a scale too, and is taken away. A matrix says that it
+    ///   mirrors but not along what: it is read as along X or along Y, the one
+    ///   that leaves the least turn, and X where they are even. (Mirrored along
+    ///   Z is, number by number, mirrored along X and turned around.)
+    pub(crate) fn turned_axes(&self) -> [Vec3; 3] {
+        const OWN: [Vec3; 3] = [
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        ];
+        let mut a = self.axes().map(Vec3::normalized);
+        // (Twice around: with one axis left, the first may have to wait for
+        // the last.)
+        for i in [0, 1, 2, 0, 1, 2] {
+            if a[i] != Vec3::ZERO {
+                continue;
+            }
+            let (b, c) = (a[(i + 1) % 3], a[(i + 2) % 3]);
+            a[i] = if b != Vec3::ZERO && c != Vec3::ZERO {
+                b.cross(c).normalized()
+            } else {
+                OWN[i].project_on_plane(b + c).normalized()
+            };
+        }
+        let [x, y, z] = a;
+        if x.cross(y).dot(z) < 0.0 {
+            // (Straight down it is Y's: a scale of -1 on all three keeps up up.)
+            if y.y < x.x - 0.01 || y.y < -0.99 {
+                a[1] = y * -1.0;
+            } else {
+                a[0] = x * -1.0;
+            }
+        }
+        a
+    }
+
     /// Whether this matrix mirrors (a negative determinant: a scale negative
     /// on one axis, or on all three): what is drawn with it has its triangles
     /// wound the other way. One that flattens (determinant 0) doesn't.

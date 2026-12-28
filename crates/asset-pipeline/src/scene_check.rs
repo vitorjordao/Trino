@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use trino_scene::prefab::{Prefab, ambiguous_overrides, first_block_overrides};
 use trino_scene::props::KindTypes;
-use trino_scene::tags::TagList;
 use trino_scene::{
     Entity, Library, Scene, Target, resolve_for, rotation_errors, rotation_mismatches,
 };
@@ -197,28 +196,24 @@ fn each(
     }
 }
 
-/// The tags `e` has and the project's list does not, and those of what its
-/// instance adds, which is in nobody else's file.
-fn tags(
-    list: &TagList,
+/// `f` over `e`, itself, and all that its instance adds, which is in nobody
+/// else's file: with the name path each has in the scene.
+fn with_added(
     e: &Entity,
     name: &str,
     prefabs: &BTreeMap<String, Prefab>,
-    out: &mut Vec<String>,
+    f: &mut dyn FnMut(&str, &Entity),
 ) {
-    let wrong = list.check(&e.tags).into_iter();
-    out.extend(wrong.map(|p| format!("{name}: {p}")));
+    f(name, e);
     let instance = e.prefab.as_ref();
     let Some((inst, prefab)) = instance.and_then(|i| Some((i, prefabs.get(&i.path)?))) else {
         return;
     };
     for (at, added) in inst.added_at(name, &prefab.root.name) {
-        each(
-            std::slice::from_ref(added),
-            &mut Vec::new(),
-            &at,
-            &mut |_, name, e| tags(list, e, name, prefabs, out),
-        );
+        let list = std::slice::from_ref(added);
+        each(list, &mut Vec::new(), &at, &mut |_, name, e| {
+            with_added(e, name, prefabs, f)
+        });
     }
 }
 
@@ -278,6 +273,7 @@ impl<'a> Checker<'a> {
             out: Vec::new(),
         };
         self.written(&mut found, &HashSet::new());
+        self.undeclared(&mut found);
         // What the editor says of it when it is the document.
         let shown = resolve_for(&scene, self.lib, 0.0, Target::Pc);
         for p in &mut found.out {
@@ -300,9 +296,11 @@ impl<'a> Checker<'a> {
                 let mut out = Vec::new();
                 rotation_errors(e, name, &lib.prefabs, &mut out);
                 trino_scene::props::entity_problems(e, name, lib, &mut out);
-                if let Some(t) = &lib.tags {
-                    tags(t, e, name, &lib.prefabs, &mut out);
-                }
+                with_added(e, name, &lib.prefabs, &mut |name, e| {
+                    out.extend(trino_scene::carried_problems(e, name));
+                    let wrong = lib.tags.iter().flat_map(|t| t.check(&e.tags));
+                    out.extend(wrong.map(|p| format!("{name}: {p}")));
+                });
                 own.extend(out.into_iter().map(|m| (path.to_vec(), m)));
             },
         );
@@ -316,6 +314,17 @@ impl<'a> Checker<'a> {
             if !said.contains(w.as_str()) && !self.of_variants.contains(&w) {
                 found.error(None, w);
             }
+        }
+    }
+
+    /// The effects of the file, and of the prefabs it instances, that the
+    /// manifest does not declare.
+    fn undeclared(&self, found: &mut FileProblems) {
+        let Some(manifest) = &self.manifest else {
+            return;
+        };
+        for (at, w) in crate::groups::effect_problems(found.scene, self.lib, manifest) {
+            found.error(Some(&at), w);
         }
     }
 
@@ -360,17 +369,21 @@ impl<'a> Checker<'a> {
         };
         let r = resolve_for(scene, lib, 0.0, Target::Pc);
         let drawn: HashSet<&str> = r.warnings.iter().map(String::as_str).collect();
-        for t in [
-            Target::N64,
-            Target::N3ds,
-            Target::N64Expanded,
-            Target::N3dsNew,
-        ] {
-            // Only what the console's variants add to the PC's list.
-            let console = resolve_for(scene, lib, 0.0, t);
-            for (i, w) in console.warnings.iter().enumerate() {
-                if !drawn.contains(w.as_str()) && !self.of_variants.contains(w) {
-                    found.error(console.warned(i), format!("[{}] {w}", t.key()));
+        // What an entity carries is the same everywhere: `written` says what
+        // is wrong with it, of no platform.
+        let mut carried = HashSet::new();
+        each(&scene.entities, &mut Vec::new(), "", &mut |_, name, e| {
+            with_added(e, name, &lib.prefabs, &mut |name, e| {
+                carried.extend(trino_scene::carried_problems(e, name))
+            });
+        });
+        for t in Target::EVERY.into_iter().filter(|t| *t != Target::Pc) {
+            // Only what the platform's variants add to the PC's list.
+            let there = resolve_for(scene, lib, 0.0, t);
+            for (i, w) in there.warnings.iter().enumerate() {
+                let elsewhere = carried.contains(w) || self.of_variants.contains(w);
+                if !drawn.contains(w.as_str()) && !elsewhere {
+                    found.error(there.warned(i), format!("[{}] {w}", t.key()));
                 }
             }
         }
@@ -391,10 +404,8 @@ impl<'a> Checker<'a> {
             for w in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(None, w);
             }
-            for (at, w) in crate::groups::effect_problems(scene, lib, manifest) {
-                found.error(Some(&at), w);
-            }
         }
+        self.undeclared(&mut found);
         self.notes(&mut found);
         self.written(&mut found, &drawn);
         for item in &r.items {

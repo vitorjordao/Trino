@@ -835,9 +835,10 @@ mod tests {
             let id = s.game.world.iter().nth(1).unwrap().0;
             s.game.world.get_mut(id).unwrap().matrix.m[0][3] = x;
             run(&mut s, 40);
-            let at = drawn(&mut s);
-            assert!((29..=31).contains(&at.len()), "{}", at.len());
-            assert!(at.iter().all(|p| (p.x - x).abs() < 0.5), "{x}: {at:?}");
+            // (The game has a few of its own, about its player.)
+            let there = |p: &&trino_core::Vec3| (p.x - x).abs() < 0.5;
+            let there = drawn(&mut s).iter().filter(there).count();
+            assert!((29..=31).contains(&there), "at {x}: {there}");
         }
 
         // The same game with them and without: no recording knows of them.

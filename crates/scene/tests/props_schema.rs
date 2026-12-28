@@ -1,8 +1,8 @@
 //! `assets/props.schema.ron` (issue #175, ADR 0092): what it accepts, what it
 //! refuses in a scene, and that a project without it is as before.
 
-use trino_scene::schema::{GizmoShape, PROPS_SCHEMA_FILE, PropGizmo, PropsSchema};
-use trino_scene::{Library, Prefab, PropValue, Scene, bake, resolve};
+use trino_scene::schema::{GizmoShape, GizmoSwitch, PROPS_SCHEMA_FILE, PropGizmo, PropsSchema};
+use trino_scene::{Library, Prefab, PropField, PropValue, Scene, bake, resolve};
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
     // Comments are fine.
@@ -147,6 +147,7 @@ fn a_gizmo_has_options() {
             color: Some([255, 120, 60]),
             arrow: true,
             label: "Pushes (out)".into(),
+            ..GizmoShape::Box.into()
         }
     );
     let text = s.to_ron();
@@ -161,6 +162,69 @@ fn a_gizmo_has_options() {
         let s = PropsSchema::from_ron(&with(none)).unwrap();
         assert_eq!(gizmo(&s), GizmoShape::Box.into());
         assert!(s.to_ron().contains("gizmo: Box,"), "{}", s.to_ron());
+    }
+}
+
+/// A path is closed or smooth for every entity, or where a `Bool` field of
+/// its block says so (issue #338).
+#[test]
+fn a_path_is_closed_and_smooth_for_all_or_by_a_field() {
+    let with = |gizmo: &str| {
+        let text = format!(
+            r#"(version: 1, kinds: [(kind: "rail", fields: [
+            (key: "stops", default: Vec3s([]), gizmo: {gizmo}),
+            (key: "loop", default: Bool(true)),
+        ])])"#
+        );
+        PropsSchema::from_ron(&text)
+    };
+    let gizmo = |s: &PropsSchema| s.kinds[0].fields[0].gizmo.clone().unwrap();
+    let s = with(r#"Path(closed: "loop", smooth: true, arrow: true)"#).unwrap();
+    let g = gizmo(&s);
+    assert_eq!(g.closed, GizmoSwitch::Field("loop".into()));
+    assert_eq!(g.smooth, GizmoSwitch::Always(true));
+    assert!(g.arrow);
+    let text = s.to_ron();
+    assert!(text.contains(r#"closed: "loop""#), "{text}");
+    assert_eq!(PropsSchema::from_ron(&text).unwrap(), s, "{text}");
+    // What it is for an entity: a block without the field says no, whatever
+    // the schema's default is, since the game reads nothing there.
+    let says = |v| [PropField::new("loop", v)];
+    assert!(g.closed.of(&says(PropValue::Bool(true))));
+    assert!(!g.closed.of(&says(PropValue::Bool(false))));
+    assert!(!g.closed.of(&says(PropValue::I32(1))));
+    assert!(!g.closed.of(&[]) && g.smooth.of(&[]));
+    let other = PropField::new("armed", PropValue::Bool(true));
+    assert!(!g.closed.of(&[other]), "another field's yes");
+    // No is what a path without options is, and is written as.
+    for none in ["Path", "Path()", "Path(closed: false, smooth: false)"] {
+        let s = with(none).unwrap();
+        assert_eq!(gizmo(&s), GizmoShape::Path.into());
+        assert!(s.to_ron().contains("gizmo: Path,"), "{}", s.to_ron());
+    }
+    for (wrong, want) in [
+        (
+            r#"Path(closed: "lop")"#,
+            "closed is `lop`, which is not a field",
+        ),
+        (
+            r#"Path(smooth: "stops")"#,
+            "smooth is `stops`, which is not",
+        ),
+        ("Path(closed: 1)", "expected true, false or the key"),
+    ] {
+        let e = with(wrong).unwrap_err();
+        assert!(e.contains(want), "{wrong}: {e}");
+    }
+    for option in ["closed: true", "smooth: false", r#"closed: "on""#] {
+        let e = PropsSchema::from_ron(&format!(
+            r#"(version: 1, kinds: [(kind: "k", fields: [
+                (key: "r", default: F32(1.0), gizmo: Sphere({option})),
+                (key: "on", default: Bool(true)),
+            ])])"#
+        ));
+        let e = e.unwrap_err();
+        assert!(e.contains("are a Path's, not a Sphere's"), "{option}: {e}");
     }
 }
 

@@ -274,7 +274,7 @@ fn props(
 
 /// The items of the entity at `path`, its own and its prefab's parts. (They
 /// are in the order of their owners: nothing reads the whole scene.)
-fn items_of<'a>(items: &'a [DrawItem], path: &[usize]) -> &'a [DrawItem] {
+pub fn items_of<'a>(items: &'a [DrawItem], path: &[usize]) -> &'a [DrawItem] {
     let from = items.partition_point(|i| i.owner.as_slice() < path);
     let rest = &items[from..];
     &rest[..rest.partition_point(|i| i.owner == path)]

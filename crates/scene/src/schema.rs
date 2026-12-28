@@ -116,6 +116,41 @@ pub struct PropGizmo {
     pub arrow: bool,
     /// Shown beside it, instead of the field's key.
     pub label: String,
+    /// A `Path` goes on from its last point to the first (ADR 0108).
+    pub closed: GizmoSwitch,
+    /// A `Path` is the smooth curve through its points, not straight lines.
+    pub smooth: GizmoSwitch,
+}
+
+/// A yes or no of a gizmo: the same for every entity (`closed: true`), or
+/// what a `Bool` field of the block says, named by its key (`closed: "loop"`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(
+    untagged,
+    expecting = "expected true, false or the key of a Bool field"
+)]
+pub enum GizmoSwitch {
+    Always(bool),
+    Field(String),
+}
+
+impl Default for GizmoSwitch {
+    fn default() -> Self {
+        GizmoSwitch::Always(false)
+    }
+}
+
+impl GizmoSwitch {
+    /// What it is for an entity with this block: no when the block lacks the
+    /// field, which is what a game reads.
+    pub fn of(&self, block: &[PropField]) -> bool {
+        match self {
+            GizmoSwitch::Always(on) => *on,
+            GizmoSwitch::Field(key) => block
+                .iter()
+                .any(|f| f.key == *key && f.value == PropValue::Bool(true)),
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +186,8 @@ impl From<GizmoShape> for PropGizmo {
             color: None,
             arrow: false,
             label: String::new(),
+            closed: GizmoSwitch::default(),
+            smooth: GizmoSwitch::default(),
         }
     }
 }
@@ -166,6 +203,10 @@ struct GizmoOptions {
     color: Option<[u8; 3]>,
     arrow: bool,
     label: String,
+    #[serde(deserialize_with = "bare")]
+    closed: Option<GizmoSwitch>,
+    #[serde(deserialize_with = "bare")]
+    smooth: Option<GizmoSwitch>,
 }
 
 /// A [`GizmoShape`] with its options.
@@ -194,6 +235,11 @@ impl PropGizmo {
             WithOptions::Point(o) => (GizmoShape::Point, o),
             WithOptions::Path(o) => (GizmoShape::Path, o),
         };
+        if shape != GizmoShape::Path && (o.closed.is_some() || o.smooth.is_some()) {
+            return Err(format!(
+                "gizmo: `closed` and `smooth` are a Path's, not a {shape:?}'s"
+            ));
+        }
         Ok(PropGizmo {
             shape,
             offset: o.offset,
@@ -201,6 +247,8 @@ impl PropGizmo {
             color: o.color,
             arrow: o.arrow,
             label: o.label,
+            closed: o.closed.unwrap_or_default(),
+            smooth: o.smooth.unwrap_or_default(),
         })
     }
 }
@@ -224,7 +272,7 @@ impl Serialize for PropGizmo {
             GizmoShape::Point => "Point",
             GizmoShape::Path => "Path",
         };
-        let mut v = s.serialize_struct_variant("PropGizmo", self.shape as u32, name, 5)?;
+        let mut v = s.serialize_struct_variant("PropGizmo", self.shape as u32, name, 7)?;
         if let Some(offset) = &self.offset {
             v.serialize_field("offset", offset)?;
         }
@@ -239,6 +287,11 @@ impl Serialize for PropGizmo {
         }
         if !self.label.is_empty() {
             v.serialize_field("label", &self.label)?;
+        }
+        for (name, on) in [("closed", &self.closed), ("smooth", &self.smooth)] {
+            if *on != GizmoSwitch::default() {
+                v.serialize_field(name, on)?;
+            }
         }
         v.end()
     }
@@ -438,6 +491,18 @@ impl PropsSchema {
                         out.push(format!(
                             "{at}: its gizmo's offset is `{key}`, which is not another \
                              field of the kind with a vec3"
+                        ));
+                    }
+                }
+                for (name, on) in [("closed", &g.closed), ("smooth", &g.smooth)] {
+                    let GizmoSwitch::Field(key) = on else {
+                        continue;
+                    };
+                    let is = k.field(key).map(FieldSchema::ty);
+                    if is.is_none_or(|t| t.kind != PropKind::Bool || t.list) {
+                        out.push(format!(
+                            "{at}: its gizmo's {name} is `{key}`, which is not a field of the \
+                             kind with a bool"
                         ));
                     }
                 }

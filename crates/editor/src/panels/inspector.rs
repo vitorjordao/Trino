@@ -152,6 +152,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         layers: &layer_names,
         path: collider_path,
     };
+    let draw_name = app.doc.scene.draw_name(path).unwrap_or_default();
     let App {
         doc,
         project,
@@ -159,8 +160,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         cmds,
         material_thumbs,
         lod_preview,
+        resolved,
         ..
     } = app;
+    // What the view has of the entity: itself and its prefab's parts.
+    let shown = crate::tools::knobs::items_of(&resolved.items, path);
+    let place = shown.iter().find(|i| i.name == draw_name);
+    let place = place.map(|i| i.matrix);
     let Some(e) = doc.scene.get_mut(path) else {
         return;
     };
@@ -623,6 +629,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             path: None,
                             ..collider_choices
                         },
+                        items: shown,
+                        root: format!("{draw_name}/{}", root.name),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()
@@ -837,7 +845,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
         let title = format!("Props ({})", p.kind);
         theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            remove_props = props::component(ui, p, schema, &prop_choices)
+            remove_props = props::component(ui, p, schema, &prop_choices, place)
         });
     }
     if remove_props {

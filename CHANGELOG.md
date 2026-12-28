@@ -190,6 +190,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0108](docs/adr/0108-paths.md)): `trino_core::path::Path` over a `const` or over the points of an
   entity's data in a baked scene. It says where it is by segment and by the distance along it, where it
   is heading, and how long it is, with the same bits on every target.
+- **Closed and smooth paths in the editor** (GitHub #338, ADR 0108): `gizmo: Path(closed: "loop", smooth: true)`
+  in `assets/props.schema.ron`, each `true`, `false` or the key of a `Bool` field. The Scene view draws the
+  curve a game walks, and the Inspector shows its length and each segment's. A schema without them reads, and
+  is written, as before; an engine from before them refuses one that has them.
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:

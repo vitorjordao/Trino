@@ -6,13 +6,15 @@
 //! has it, with a warning, until somebody edits it.
 
 use eframe::egui::{self, RichText};
-use trino_scene::schema::{FieldSchema, KindSchema, PropsSchema};
+use trino_core::Mat34;
+use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema, PropsSchema};
 use trino_scene::{
-    ColliderOverride, Entity, Override, PrefabInstance, PropField, PropValue, PropsComponent,
-    Resolved,
+    ColliderOverride, DrawItem, Entity, Override, PrefabInstance, PropField, PropValue,
+    PropsComponent, Resolved,
 };
 
 use crate::theme::{self, c, icon};
+use crate::tools::prop_gizmo;
 
 /// What the reference and asset pickers offer.
 #[derive(Default)]
@@ -246,6 +248,43 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, choices: &Choice
     }
 }
 
+/// Under the points of a path: how long it is, and from each point to the
+/// next, as the Scene view draws it (issue #338). `at` is where its entity is
+/// in the view, which only a gizmo that takes its scale needs.
+fn lengths(
+    ui: &mut egui::Ui,
+    f: &FieldSchema,
+    v: &PropValue,
+    block: &[PropField],
+    at: Option<Mat34>,
+) {
+    let (Some(g), PropValue::Vec3s(points)) = (&f.gizmo, v) else {
+        return;
+    };
+    let at = if g.scaled { at } else { Some(Mat34::IDENTITY) };
+    let Some(at) = at.filter(|_| g.shape == GizmoShape::Path) else {
+        return;
+    };
+    let path = prop_gizmo::path(g, points, block, &at);
+    let count = path.segments();
+    if count == 0 {
+        return;
+    }
+    theme::prop(ui, "  Length", |ui| {
+        ui.label(format!("{:.2} m", path.length()))
+            .on_hover_text(format!("Length of {} along the way", f.key));
+    });
+    if count > 1 {
+        let each = |s: usize| {
+            let to = (s + 1) % points.len();
+            format!("{s}\u{2013}{to}: {:.2} m", path.segment_length(s))
+        };
+        let each: Vec<String> = (0..count).map(each).collect();
+        let text = RichText::new(each.join(", ")).size(11.5);
+        ui.add(egui::Label::new(text.color(c::TEXT_FAINT)).wrap());
+    }
+}
+
 /// A value the schema has no widget for, as the file writes it.
 fn as_written(ui: &mut egui::Ui, f: &PropField) {
     let text = ron::to_string(&f.value).unwrap_or_default();
@@ -268,7 +307,13 @@ fn hint(f: &FieldSchema) -> String {
 
 /// The rows of `p`: the schema's fields in its order, then what the file has
 /// and the schema doesn't.
-fn fields(ui: &mut egui::Ui, p: &mut PropsComponent, kind: &KindSchema, choices: &Choices) {
+fn fields(
+    ui: &mut egui::Ui,
+    p: &mut PropsComponent,
+    kind: &KindSchema,
+    choices: &Choices,
+    place: Option<Mat34>,
+) {
     for f in &kind.fields {
         let Some(at) = p.fields.iter().position(|x| x.key == f.key) else {
             theme::prop(ui, &f.key, |ui| {
@@ -288,6 +333,7 @@ fn fields(ui: &mut egui::Ui, p: &mut PropsComponent, kind: &KindSchema, choices:
             ui.scope(|ui| value(ui, &mut field.value, f, choices))
                 .response
                 .on_hover_text(hint(f));
+            lengths(ui, f, &p.fields[at].value, &p.fields, place);
         } else {
             as_written(ui, field);
             if ui
@@ -297,7 +343,7 @@ fn fields(ui: &mut egui::Ui, p: &mut PropsComponent, kind: &KindSchema, choices:
                 field.value = f.default.clone();
             }
         }
-        if let Some(w) = kind.check(field) {
+        if let Some(w) = kind.check(&p.fields[at]) {
             warn(ui, &w);
         }
     }
@@ -316,12 +362,14 @@ fn fields(ui: &mut egui::Ui, p: &mut PropsComponent, kind: &KindSchema, choices:
     }
 }
 
-/// An entity's Props component. Returns true to remove it.
+/// An entity's Props component; `place` is where the entity is in the view.
+/// Returns true to remove it.
 pub fn component(
     ui: &mut egui::Ui,
     p: &mut PropsComponent,
     schema: &PropsSchema,
     choices: &Choices,
+    place: Option<Mat34>,
 ) -> bool {
     let mut to = None;
     theme::prop(ui, "Kind", |ui| {
@@ -350,7 +398,7 @@ pub fn component(
                 let help = RichText::new(&k.help).size(11.5).color(c::TEXT_FAINT);
                 ui.add(egui::Label::new(help).wrap());
             }
-            fields(ui, p, k, choices);
+            fields(ui, p, k, choices, place);
         }
         None => {
             for w in schema.check(p) {
@@ -381,6 +429,22 @@ pub struct Parts<'a> {
     pub schema: Option<&'a PropsSchema>,
     pub choices: &'a Choices,
     pub collider: crate::panels::inspector::ColliderChoices<'a>,
+    /// What the instance has in the view.
+    pub items: &'a [DrawItem],
+    /// The name of its root there (`post/turret`).
+    pub root: String,
+}
+
+impl Parts<'_> {
+    /// Where the part `target` is in the view.
+    fn place(&self, target: &str) -> Option<Mat34> {
+        let is = |name: &str| match name.strip_prefix(self.root.as_str()) {
+            Some("") => target.is_empty(),
+            Some(rest) => !target.is_empty() && rest.strip_prefix('/') == Some(target),
+            None => false,
+        };
+        self.items.iter().find(|i| is(&i.name)).map(|i| i.matrix)
+    }
 }
 
 /// A row that says whether the instance has its own value of something.
@@ -435,10 +499,30 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
             continue;
         };
         match kind.and_then(|k| k.field(&f.key)) {
-            Some(s) if s.ty() == mine.value.ty() => value(ui, &mut mine.value, s, parts.choices),
+            Some(s) if s.ty() == mine.value.ty() => {
+                value(ui, &mut mine.value, s, parts.choices);
+                if s.gizmo
+                    .as_ref()
+                    .is_some_and(|g| g.shape == GizmoShape::Path)
+                {
+                    // (The part's block as the game reads it: with what the
+                    // instance changes.)
+                    let read = |x: &PropField| {
+                        let own = o.props.iter().find(|y| y.key == x.key);
+                        own.unwrap_or(x).clone()
+                    };
+                    let block = e.props.iter().flat_map(|p| &p.fields);
+                    let block: Vec<PropField> = block.map(read).collect();
+                    let v = block.iter().find(|x| x.key == f.key).map(|x| &x.value);
+                    if let Some(v) = v {
+                        lengths(ui, s, v, &block, parts.place(&o.target));
+                    }
+                }
+            }
             _ => as_written(ui, mine),
         }
-        if let Some(w) = kind.and_then(|k| k.check(mine)) {
+        let mine = o.props.iter().find(|x| x.key == f.key);
+        if let Some(w) = mine.and_then(|m| kind?.check(m)) {
             warn(ui, &w);
         }
     }

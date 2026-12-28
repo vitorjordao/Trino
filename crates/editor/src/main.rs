@@ -81,6 +81,8 @@ mod ui_tests_handles;
 #[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]
+mod ui_tests_paths;
+#[cfg(test)]
 mod ui_tests_shell;
 #[cfg(test)]
 mod ui_tests_tools;

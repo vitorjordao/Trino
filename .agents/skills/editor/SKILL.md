@@ -313,11 +313,26 @@ Keys worth knowing (F1 lists all):
   - V held: from a vertex to a vertex. Ctrl + Shift held: the Move tool's middle
     (`Handle::Free`) goes over surfaces. Both are toggles too, beside the magnet.
   - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
-- **A new handle** (a collider's face, a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+- **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
+  gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
+  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
+  on and stays: turn the view. Another number with a dot is a `Kind` (what it is, `dots`, `along`, `out`,
+  `dragged`, `value`, `text`); another form is a `volume::Form`.
+- **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
+  it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
+  before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
+- **A test drags at least some 10 pixels**: below egui's threshold a press and a move are a click and no
+  drag starts. Look at where the points are on the screen before looking for the fault in the tool.
+- **A new handle** (a path's point) uses `tools/handle.rs` (`PointDrag`: a point
   held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
   from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a handle in the six views along an axis too**, parallel and in perspective
+  (`tools/tests.rs::axis_views`): there two ends of a shape lie over its center, a line is a point, and from
+  2 km away the sums leave digits. Three slanted views passed while no offset could be grabbed in the front view.
+- **A key can come in the middle of a drag**: `Viewport` asks `Tools::busy` for the tool of the drag, not
+  `Viewport::gizmo`, until the button is up.
 - **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
   mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
   turned passed while they turned against the mouse (the world is left-handed); one with the entity in
@@ -396,7 +411,7 @@ camera's picture is `Viewport::draw_picture`, a render target: what every shot o
 `draw_shot`, or the picture lacks it.
 
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
-(`panels/props.rs`; the gizmos are `viewport::prop_lines`). A prefab instance's parts have a **More**
+(`panels/props.rs`; the gizmos are `tools/prop_gizmo.rs`, drawn by `viewport::props`). A prefab instance's parts have a **More**
 fold with their own position, props, shadow and collider. A new widget over file data uses
 `theme::drag`/`theme::slider` and a test that selects an entity with a wrong value and finds the
 document unchanged, shown and after a Tab through its number boxes (`egui::DragValue` and
@@ -470,7 +485,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
-| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |

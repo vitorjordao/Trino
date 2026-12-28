@@ -341,6 +341,7 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("F", "Frame the selection (it becomes the pivot)"),
             ("Q", "View tool: a left drag pans"),
             ("W / E / R", "Move / Rotate / Scale tool"),
+            ("T", "Shape tool: colliders, lights, props, the sun"),
             (
                 "X / Z",
                 "World or local axes / pivot at the active entity or the center",
@@ -1441,6 +1442,7 @@ impl App {
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
+            prefab: self.doc.is_prefab(),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -5235,6 +5237,7 @@ impl App {
                 (Key::W, GizmoMode::Translate),
                 (Key::E, GizmoMode::Rotate),
                 (Key::R, GizmoMode::Scale),
+                (Key::T, GizmoMode::Shape),
             ] {
                 if plain(key) {
                     self.scene_view.gizmo = mode;
@@ -6201,6 +6204,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
                     props_schema: app.lib.props_schema.as_ref(),
+                    prefab: app.doc.is_prefab(),
                     lib: &app.lib,
                     particles: &app.particles,
                     effects: app.effects,
@@ -6251,6 +6255,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                                 }
                             }
                         }
+                        ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
                         ViewAction::SaveSnapSteps => app.save_snap_steps(),
                         ViewAction::Drop(payload, at) => {
                             app.cmds.push(Cmd::AddAsset(payload, Some(at)))

@@ -9,10 +9,20 @@ use super::snap::{ANGLE_RANGE, FILE, LENGTH_RANGE, SCALE_RANGE};
 use super::{Look, Pivot, Space, Tools};
 use crate::theme::{self, c, icon};
 
-/// What the axes' toggle says with the Scale tool: it stretches an entity
-/// along its own axes, or it would be a shear.
-const ALWAYS_OWN: &str = "No effect on the Scale tool, always along the entity's own axes. \
-                          It is for Move and Rotate (X)";
+/// What the axes' toggle says with a tool that always goes along the entity's
+/// own: a stretch along others would be a shear, and a collider's numbers are
+/// of those.
+fn always_own(mode: GizmoMode) -> Option<String> {
+    let tool = match mode {
+        GizmoMode::Translate | GizmoMode::Rotate => return None,
+        GizmoMode::Scale => "Scale",
+        GizmoMode::Shape => "Shape",
+    };
+    Some(format!(
+        "No effect on the {tool} tool, always along the entity's own axes. \
+         It is for Move and Rotate (X)"
+    ))
+}
 
 /// Width of a button on the toolbar.
 const BUTTON: f32 = 33.0;
@@ -55,11 +65,8 @@ impl Tools {
             } else {
                 (icon::GLOBE, "World axes (X)")
             };
-            let tip = match mode {
-                GizmoMode::Scale => ALWAYS_OWN,
-                _ => tip,
-            };
-            if toggle(ui, local, glyph, "Local axes", tip) {
+            let tip = always_own(mode).unwrap_or_else(|| tip.into());
+            if toggle(ui, local, glyph, "Local axes", &tip) {
                 self.toggle_space();
             }
             let center = self.pivot == Pivot::Center;
@@ -67,6 +74,10 @@ impl Tools {
                 (icon::INTERSECT, "Pivot: the selection's center (Z)")
             } else {
                 (icon::TARGET, "Pivot: the active entity's origin (Z)")
+            };
+            let tip = match mode {
+                GizmoMode::Shape => "No effect on the Shape tool, which has no pivot (Z)",
+                _ => tip,
             };
             if toggle(ui, center, glyph, "Pivot at the center", tip) {
                 self.toggle_pivot();
@@ -99,8 +110,8 @@ impl Tools {
     pub fn menu(&mut self, ui: &mut egui::Ui, mode: GizmoMode) -> bool {
         let mut local = self.space == Space::Local;
         let mut axes = ui.checkbox(&mut local, "Local axes (X)");
-        if mode == GizmoMode::Scale {
-            axes = axes.on_hover_text(ALWAYS_OWN);
+        if let Some(hint) = always_own(mode) {
+            axes = axes.on_hover_text(hint);
         }
         if axes.clicked() {
             self.toggle_space();

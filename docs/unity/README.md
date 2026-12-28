@@ -82,6 +82,7 @@ The keys and buttons are Unity's.
 | Arrow keys | Walk forward / back / sideways |
 | F | Frame the selection (it becomes the orbit pivot) |
 | Q W E R | View, Move, Rotate, Scale tools |
+| T | Shape tool, in the place of the Rect tool: dots on the collider (Edit Collider), the light and the props with a gizmo; on the sun with nothing selected. Shift moves both sides of a box |
 | X | World / local axes (Global / Local) |
 | Z | Active entity / selection's center (Pivot / Center) |
 | Hold Ctrl while dragging | Snap (the magnet button keeps it on; the steps and the grid are beside it) |

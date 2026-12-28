@@ -92,6 +92,8 @@ mod ui_tests_carried;
 #[cfg(test)]
 mod ui_tests_crawl;
 #[cfg(test)]
+mod ui_tests_handles;
+#[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_large;

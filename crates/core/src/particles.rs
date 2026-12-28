@@ -125,16 +125,25 @@ impl<const N: usize> ParticleSystem<N> {
 
     /// Put the system where `matrix` is, as an entity's effect goes with it
     /// (issue #339): particles are born at its origin and `effect`'s direction
-    /// turns with it. Its scale changes nothing, gravity stays the world's,
-    /// and the particles already alive go on where they were.
+    /// turns with it. Gravity stays the world's, and the particles already
+    /// alive go on where they were.
+    ///
+    /// Its scale changes nothing, whatever it is: another one on each axis does
+    /// not bend the direction; an axis of 0 stands square to the other two; and
+    /// a mirror (a negative one) does not turn it over. A matrix says that it
+    /// mirrors but not along what: it is read as along X or along Y, the one
+    /// that leaves the entity turned the least, so smoke goes up from one that
+    /// was mirrored and down from one that lies on its head.
     pub fn place(&mut self, effect: &Effect, matrix: &Mat34) {
         self.origin = matrix.transform_point(Vec3::ZERO);
-        let turned = matrix.transform_dir(effect.emitter.direction);
-        // (A matrix that flattens it leaves the effect's own.)
+        let own = effect.emitter.direction;
+        let [x, y, z] = matrix.turned_axes();
+        let turned = x * own.x + y * own.y + z * own.z;
+        // (No direction is left of numbers that are none.)
         self.emitter.direction = if turned.dot(turned) > 1e-12 {
             turned
         } else {
-            effect.emitter.direction
+            own
         };
     }
 
@@ -450,6 +459,14 @@ pub struct EffectSource<'a> {
 /// place when it plays, keeps it while a particle of it lives, and leaves its
 /// particles to finish when it is offered no more.
 ///
+/// **More sources than places:** the places are the first `S` that play, in the
+/// order they are offered, so offer the nearest first. One that holds a place
+/// and is offered after `S` others for [`PATIENCE`](Self::PATIENCE) seconds in a
+/// row gives birth to no more; its particles live out, and the first of those
+/// that wait has the place. Nothing vanishes, and two that change places in the
+/// list every frame leave the one that plays as it is. So a source that comes
+/// near starts at most `PATIENCE` and one life of a particle later.
+///
 /// ```ignore
 /// let refused = self.effects.update(dt, quality.particle_scale, sources);
 /// // In render, after `set_camera` and the opaque draws:
@@ -468,6 +485,8 @@ struct EffectSlot<const N: usize> {
     id: u32,
     system: ParticleSystem<N>,
     offered: bool,
+    /// Seconds in a row that `S` others which play came before it.
+    behind: f32,
 }
 
 impl<const S: usize, const N: usize> Default for EffectPlayer<S, N> {
@@ -477,17 +496,20 @@ impl<const S: usize, const N: usize> Default for EffectPlayer<S, N> {
 }
 
 impl<const S: usize, const N: usize> EffectPlayer<S, N> {
+    /// How long a source goes on in its place once `S` others are offered
+    /// before it, seconds.
+    pub const PATIENCE: f32 = 0.5;
+
     pub const fn new() -> Self {
         EffectPlayer {
             slots: [const { None }; S],
         }
     }
 
-    /// Advance by `dt` with this frame's `sources`; `scale` is the quality's
-    /// ([`ParticleSystem::scale_limit`]). An effect that this platform turned
-    /// off (`max` 0) plays nothing. How many sources found no place: the first
-    /// ones offered have theirs, so offer the nearest first where a level has
-    /// more than `S`.
+    /// Advance by `dt` with this frame's `sources`, the ones that matter most
+    /// first; `scale` is the quality's ([`ParticleSystem::scale_limit`]). An
+    /// effect that this platform turned off (`max` 0) plays nothing. How many
+    /// sources have no place yet.
     pub fn update<'a>(
         &mut self,
         dt: f32,
@@ -498,10 +520,14 @@ impl<const S: usize, const N: usize> EffectPlayer<S, N> {
             s.offered = false;
         }
         let mut refused = 0;
+        // Those that play, so far.
+        let mut wanting = 0;
         for source in sources {
             if source.effect.max == 0 {
                 continue;
             }
+            let first = wanting < S;
+            wanting += source.playing as usize;
             let held = self.held(source.id);
             let at = match held {
                 None if !source.playing => continue,
@@ -517,13 +543,15 @@ impl<const S: usize, const N: usize> EffectPlayer<S, N> {
                 // (Two of the same effect do not beat as one.)
                 system: ParticleSystem::from_effect(source.effect, source.id.wrapping_add(1)),
                 offered: true,
+                behind: 0.0,
             });
             slot.offered = true;
+            slot.behind = if first { 0.0 } else { slot.behind + dt };
             slot.system.emitter = source.effect.emitter;
             slot.system.limit = (source.effect.max as usize).min(N);
             slot.system.scale_limit(scale);
             slot.system.place(source.effect, &source.matrix);
-            slot.system.emitting = source.playing;
+            slot.system.emitting = source.playing && slot.behind < Self::PATIENCE;
         }
         for place in &mut self.slots {
             let Some(s) = place else { continue };

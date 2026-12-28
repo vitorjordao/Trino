@@ -1241,12 +1241,10 @@ fn visit(
         blocks.push(abs);
     }
     let mut blocks = blocks.into_iter();
-    let light = e.light.iter().flat_map(|l| l.problems());
-    let particles = e.particles.iter().flat_map(|p| p.problems());
-    let camera = e.camera.iter().flat_map(|c| c.problems());
-    for problem in light.chain(particles).chain(camera) {
+    for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
+    ctx.out.warnings.extend(crate::carried_problems(e, &name));
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),

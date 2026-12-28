@@ -57,7 +57,8 @@ pub struct CameraComponent {
     /// Nothing nearer is drawn, world units
     /// ([`Camera3::NEAR_MIN`]..=[`Camera3::NEAR_MAX`]).
     pub near: f32,
-    /// How far it shows things, world units; missing for no end.
+    /// How far it shows things, world units; missing for no end. (A number
+    /// that is no distance ahead, 0 or less, is no end either.)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub far: Option<f32>,
 }
@@ -101,10 +102,18 @@ impl CameraComponent {
         if !(min..=max).contains(&self.near) {
             out.push(format!("camera near {}: {min} to {max}", self.near));
         }
-        if let Some(f) = self.far
-            && !(f.is_finite() && f > self.near)
-        {
-            out.push(format!("camera far {f}: it shows nothing"));
+        // (The near it has when it runs, which may not be the one written.)
+        let near = self.core(0).near;
+        match self.far {
+            Some(f) if !(f.is_finite() && f > 0.0) => out.push(format!(
+                "camera far {f}: not a distance ahead, so it leaves nothing out (for no end \
+                 write no `far`)"
+            )),
+            Some(f) if f <= near => out.push(format!(
+                "camera far {f}: no further than its near ({near}), so it shows only a model \
+                 that reaches from one to the other"
+            )),
+            _ => {}
         }
         out
     }
@@ -117,13 +126,37 @@ impl crate::Resolved {
         self.items.iter().filter_map(|i| Some((i, i.camera?)))
     }
 
-    /// The camera of the entity named `name`: its name path, or the end of it.
-    pub fn camera(&self, name: &str) -> Option<(&crate::DrawItem, SceneCamera)> {
-        let whole = self.cameras().find(|(i, _)| i.name == name);
-        whole.or_else(|| {
-            let end = format!("/{name}");
-            self.cameras().find(|(i, _)| i.name.ends_with(&end))
-        })
+    /// The camera of the entity named `name`: its name path, or the end of it
+    /// when no path is that. Why not, when there is none or more than one.
+    pub fn camera(&self, name: &str) -> Result<(&crate::DrawItem, SceneCamera), String> {
+        let end = format!("/{name}");
+        let pick = |is: &dyn Fn(&str) -> bool| -> Vec<_> {
+            self.cameras().filter(|(i, _)| is(&i.name)).collect()
+        };
+        let mut found = pick(&|n| n == name);
+        if found.is_empty() {
+            found = pick(&|n| n.ends_with(&end));
+        }
+        let names = |of: &[(&crate::DrawItem, SceneCamera)]| {
+            let names: Vec<&str> = of.iter().map(|(i, _)| i.name.as_str()).collect();
+            names.join(", ")
+        };
+        match found[..] {
+            [one] => Ok(one),
+            [] => Err(match &self.cameras().collect::<Vec<_>>()[..] {
+                [] => "the scene has no camera on an entity".into(),
+                all => format!("the scene's cameras are {}", names(all)),
+            }),
+            [(first, _), ..] if found.iter().all(|(i, _)| i.name == first.name) => Err(format!(
+                "{} cameras are named {}: give each a name of its own",
+                found.len(),
+                first.name
+            )),
+            _ => Err(format!(
+                "it is the end of {}: say more of the path",
+                names(&found)
+            )),
+        }
     }
 }
 
@@ -152,6 +185,16 @@ impl crate::DrawItem {
         };
         view.reaches(&from.matrix, at, radius)
     }
+}
+
+/// What is wrong with the effect and the camera of `e`, itself, on whatever
+/// platform and drawn or not: `name` is its name path. The words are the ones
+/// [`crate::resolve`] has.
+pub fn carried_problems(e: &crate::Entity, name: &str) -> Vec<String> {
+    let particles = e.particles.iter().flat_map(|p| p.problems());
+    let camera = e.camera.iter().flat_map(|c| c.problems());
+    let all = particles.chain(camera);
+    all.map(|p| format!("{name}: {p}")).collect()
 }
 
 /// Does the entity, or one under it, carry an effect or a camera?

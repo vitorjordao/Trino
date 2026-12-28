@@ -39,7 +39,13 @@ fn undo(h: &mut Harness<'static, App>) {
 /// Where two pictures of a view `w` pixels wide differ by more than a shade.
 fn changed(a: &[u8], b: &[u8], w: u32) -> Option<Rect> {
     let mut out: Option<Rect> = None;
-    for (i, (a, b)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+    for (i, (a, b)) in a
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
+        .enumerate()
+    {
         if (0..3).any(|k| a[k].abs_diff(b[k]) > 24) {
             let at = Pos2::new((i as u32 % w) as f32, (i as u32 / w) as f32);
             let here = Rect::from_min_max(at, at);

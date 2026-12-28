@@ -229,8 +229,9 @@ impl<'a> Places<'a> {
         }
     }
 
+    /// Is `file` another one of this level?
     fn has(&self, file: &Path) -> bool {
-        self.file == file || self.files.iter().any(|f| f == file)
+        self.files.iter().any(|f| f == file)
     }
 
     /// The file of the entity at `path`, and where it is there.

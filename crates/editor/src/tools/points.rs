@@ -20,6 +20,9 @@ use crate::gizmo::Proj;
 pub const CURVE_LINES: usize = 16;
 /// How near its line the mouse is on it: what grabs a dot.
 const LINE_PX: f32 = super::handle::GRAB_PX;
+/// A place of the grid is an end of a segment as near to it as this much of a
+/// step.
+const ON_END: f32 = 0.01;
 
 /// Points in the world.
 pub struct Placed(Vec<Vec3>);
@@ -67,27 +70,28 @@ impl Points {
             PathShape::Straight => 1,
             PathShape::Smooth => CURVE_LINES,
         };
-        (0..path.segments()).flat_map(move |segment| {
+        let all = (0..path.segments()).filter_map(|i| Some((i, path.segment(i)?)));
+        all.flat_map(move |(i, segment)| {
             let at = move |k: usize| {
                 let t = k as f32 / steps as f32;
-                Some((t, path.point(segment, t)?))
+                (t, segment.point(t))
             };
-            (0..steps).filter_map(move |k| Some((segment, [at(k)?, at(k + 1)?])))
+            (0..steps).map(move |k| (i, [at(k), at(k + 1)]))
         })
     }
 
-    /// The point `i` as a place in its space.
-    fn place(&self, i: usize) -> Volume {
+    /// Numbers as a place in its space.
+    fn place(&self, center: [f32; 3]) -> Volume {
         Volume {
             form: Form::Place,
-            center: self.points[i],
+            center,
             frame: self.space,
         }
     }
 
     /// Where the point `i` is in the world.
     pub fn at(&self, i: usize) -> Vec3 {
-        self.place(i).at(Part::Center)
+        self.place(self.points[i]).at(Part::Center)
     }
 
     /// The numbers of the point `i` taken to `to`, each held to `limits`.
@@ -96,7 +100,7 @@ impl Points {
             size: limits,
             center: limits,
         };
-        let v = self.place(i);
+        let v = self.place(self.points[i]);
         v.dragged(Part::Center, to, snap, false, &limits).center
     }
 
@@ -125,19 +129,20 @@ impl Points {
             }
         }
         let (px, found) = best;
-        let (segment, mut from, mut to) = found?;
+        let (i, mut from, mut to) = found?;
+        let segment = path.segment(i)?;
         // (Half way on the screen is not half way in the world.)
         for _ in 0..48 {
             let third = (to - from) / 3.0;
-            let [a, b] = [from + third, to - third].map(|t| path.point(segment, t));
-            if far(a?) <= far(b?) {
+            let [a, b] = [from + third, to - third].map(|t| segment.point(t));
+            if far(a) <= far(b) {
                 to -= third;
             } else {
                 from += third;
             }
         }
-        let at = path.point(segment, (from + to) * 0.5)?;
-        Some(OnLine { segment, at, px })
+        let at = segment.point((from + to) * 0.5);
+        Some(OnLine { segment: i, at, px })
     }
 
     /// It with a new point at a place on its line, and which one that is.
@@ -148,11 +153,18 @@ impl Points {
     pub fn with(&self, on: &OnLine, snap: &Snap, limits: (f32, f32)) -> Option<(Points, usize)> {
         turn::inverse(&turn::linear(&self.space))?;
         let (from, new) = (on.segment, on.segment + 1);
-        let ends = [self.points[from], self.points[new % self.points.len()]];
+        let ends = [from, new % self.points.len()].map(|i| self.at(i));
+        // (An end that was typed or computed is not on the grid to the bit.)
+        let free = |at: &[f32; 3]| {
+            let at = self.place(*at).at(Part::Center);
+            let far = ends.map(|end| turn::len(turn::between(at, end)));
+            far.iter()
+                .all(|d| *d > f64::from(snap.steps.length * ON_END))
+        };
         let on_grid = snap.on && snap.steps.grid;
         let on_grid = on_grid.then(|| self.taken(from, on.at, snap, limits));
         let at = on_grid
-            .filter(|at| !ends.contains(at))
+            .filter(free)
             .unwrap_or_else(|| self.taken(from, on.at, &Snap::default(), limits));
         let mut out = self.clone();
         out.points.insert(new, at);
@@ -272,6 +284,20 @@ mod tests {
             }
         }
         assert!(seen > 100, "{seen}");
+        // A segment that begins behind the eye is not drawn; the next one is.
+        let p = Points {
+            points: vec![[6.0, 9.5, -18.0], [-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            space: Mat34::IDENTITY,
+            ..bent(PathShape::Straight, false)
+        };
+        let [first, next] = [0, 1].map(|s| p.path().point(s, 0.9).unwrap());
+        assert!(views()[0].project(p.at(0)).is_none());
+        assert_eq!(
+            p.under(&views()[0], views()[0].project(first).unwrap()),
+            None
+        );
+        let on = p.under(&views()[0], views()[0].project(next).unwrap());
+        assert_eq!(on.unwrap().segment, 1);
         // Nothing is between less than two points.
         for n in 0..2 {
             let mut p = bent(PathShape::Straight, true);
@@ -366,6 +392,26 @@ mod tests {
         // (The place of the grid nearest to 4.43 is the segment's end, 4.45.)
         let at = with(1, 0.9, &grid(0.89, true));
         assert!(near(at, Vec3::new(4.43, 0.3, 2.0), 1e-5), "{at:?}");
+        // (And to 4.27 its beginning, 4.25.)
+        let at = with(1, 0.1, &grid(0.85, true));
+        assert!(near(at, Vec3::new(4.27, 0.3, 2.0), 1e-5), "{at:?}");
+        // An end that is on the grid but for its last digits is an end too; one
+        // some way off it leaves the place to the new point.
+        for (end, t, want) in [(1.000_001, 0.95, 0.95), (1.02, 0.95, 1.0)] {
+            let p = Points {
+                points: vec![[-3.0, 0.0, 0.0], [0.0; 3], [end, 0.0, 0.0]],
+                space: Mat34::IDENTITY,
+                ..p.clone()
+            };
+            let on = OnLine {
+                segment: 1,
+                at: p.path().point(1, t).unwrap(),
+                px: 0.0,
+            };
+            let (now, new) = p.with(&on, &grid(1.0, true), ANY).unwrap();
+            let x = now.at(new).x;
+            assert!((x - want).abs() < 1e-4, "{end}: {x}");
+        }
     }
 
     /// A point goes where it is taken: by steps along the axes of its space,

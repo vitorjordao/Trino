@@ -1751,7 +1751,9 @@ fn shift_puts_a_point_in() {
     // A click: on the line, and said so while the button is down.
     let mut w = one_path();
     let (shown, edit) = click(&mut w, &proj, &held, line(0.5), Keys::Shift);
-    assert!(shown.on() && shown.new.is_some() && edit.is_some());
+    assert!(shown.on() && edit.is_some());
+    let (thing, dot, _) = shown.new.unwrap();
+    assert_eq!(shown.things[thing].point(dot), "stops 1", "what it will be");
     let at = now(&w)[1];
     assert_eq!((now(&w).len(), at[1], at[2]), (4, 0.0, 0.0));
     assert!((at[0] - 1.0).abs() < 0.01, "{at:?}");
@@ -1837,6 +1839,8 @@ fn ctrl_and_delete_take_a_point_out() {
         let at = dot(&w, i);
         let (shown, edit) = click(&mut w, &proj, &held, at, Keys::Ctrl);
         assert!(shown.goes && shown.on() && edit.is_some());
+        let (thing, dot) = shown.hot.unwrap();
+        assert_eq!(shown.things[thing].point(dot), format!("stops {i}"));
         assert_eq!(now(&w), without(i));
 
         let mut w = one_path();
@@ -1867,6 +1871,12 @@ fn ctrl_and_delete_take_a_point_out() {
     ));
     assert_eq!(now(&w).len(), 3);
     assert!(now(&w)[1] != RIGHT_ANGLE[1]);
+    // (Nor does it say that it deletes.)
+    let (w, mut tools) = (one_path(), Tools::default());
+    let mouse = holding(at, at + Vec2::new(0.0, 30.0), true);
+    let mouse = with_keys(mouse, Keys::Ctrl);
+    let (shown, _) = tools.shape(&proj, &input(&w, SEL), ABOUT, &mouse, &held);
+    assert!(tools.dragging() && shown.hot.is_some() && !shown.goes);
     let mut w = one_path();
     assert!(click(&mut w, &proj, &held, at, Keys::None).1.is_none());
 
@@ -1988,5 +1998,158 @@ fn a_point_keeps_its_depth_in_an_axis_view() {
             let is = proj.project(paths(&w)[0].0.at(i)).unwrap();
             assert!((is - to).length() < 0.5, "{axis}: {is:?} {to:?}");
         }
+    }
+}
+
+/// An entity as they mostly are: its collider has no offset, and its path
+/// begins where it is, as a `Point` of its does. `aside` is how far along X
+/// the collider is after all.
+fn ordinary(aside: f32) -> World {
+    let mut e = Entity::new("e");
+    e.collider = collides(ShapeDef::Sphere { radius: 0.5 }, [aside, 0.0, 0.0]);
+    let post = block("guard", &[("post", PropValue::Vec3([0.0; 3]))]);
+    e.set_blocks(vec![post, patrol(0.0, false)]);
+    world(vec![e])
+}
+
+/// Where a path's point and centers are at one place the point is meant, by a
+/// drag, by Ctrl + click and by Delete, which is never the entity's there. The
+/// center has its dot again when the point is elsewhere.
+#[test]
+fn a_paths_point_comes_before_the_centers_there() {
+    let held = Held::default();
+    let now = |w: &World| stops(w.scene.entities[0].blocks().nth(1).unwrap());
+    let moved = |w: &World, mut want: Entity| {
+        want.blocks_mut().nth(1).unwrap().fields[0].value = PropValue::Vec3s(now(w));
+        assert_eq!(w.scene.entities[0], want, "its points and nothing else");
+    };
+    let delete = |at: Pos2| Mouse {
+        over: Some(at),
+        at: Some(at),
+        delete: true,
+        ..Mouse::default()
+    };
+    let first = ordinary(0.0).scene.entities.remove(0);
+    for proj in views() {
+        let p = proj.project(Vec3::ZERO).unwrap();
+        // (Two ways, along no axis: a radius would go along its own.)
+        for way in [Vec2::new(31.0, 23.0), Vec2::new(-17.0, 35.0)] {
+            let mut w = ordinary(0.0);
+            drop(hold(&mut w, &proj, &held, [p, p + way], Keys::None));
+            assert_eq!(now(&w)[1..], RIGHT_ANGLE[1..]);
+            let is = proj.project(paths(&w)[0].0.at(0)).unwrap();
+            assert!((is - p - way).length() < 0.5, "{is:?}");
+            moved(&w, first.clone());
+            // The button held a while before the mouse goes.
+            let mut w = ordinary(0.0);
+            let mut tools = Tools::default();
+            for (at, starts) in [(p, true), (p + way, false)] {
+                let mouse = holding(p, at, starts);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+            }
+            assert!(now(&w)[0] != RIGHT_ANGLE[0]);
+            moved(&w, first.clone());
+            // The collider's center has its dot again.
+            w.scene.entities[0]
+                .blocks_mut()
+                .next()
+                .unwrap()
+                .fields
+                .clear();
+            w.resolve();
+            let was = now(&w);
+            drop(hold(&mut w, &proj, &held, [p, p + way], Keys::None));
+            assert_eq!(now(&w), was);
+            let offset = w.scene.entities[0].collider.as_ref().unwrap().offset;
+            assert!(offset != [0.0; 3]);
+        }
+        let mut w = ordinary(0.0);
+        let (shown, edit) = click(&mut w, &proj, &held, p, Keys::Ctrl);
+        assert!(shown.goes && edit.is_some());
+        assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+        moved(&w, first.clone());
+        let mut w = ordinary(0.0);
+        let (shown, edit) =
+            Tools::default().shape(&proj, &input(&w, SEL), ABOUT, &delete(p), &held);
+        assert!(shown.deleted());
+        edit.unwrap().apply(&mut w.scene);
+        assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+        moved(&w, first.clone());
+    }
+
+    // Some pixels beside it a press takes the nearest, and Ctrl + click and
+    // Delete the point that the mouse is on all the same.
+    let proj = views()[0];
+    let p = proj.project(Vec3::ZERO).unwrap();
+    let aside = proj.world_per_px(Vec3::ZERO, 5.0);
+    let ball = proj.project(Vec3::new(aside, 0.0, 0.0)).unwrap();
+    assert!((3.0..7.0).contains(&(ball - p).length()), "{ball:?} {p:?}");
+    let q = ball + Vec2::new(31.0, 23.0);
+    let mut w = ordinary(aside);
+    let first = w.scene.entities[0].clone();
+    let mut tools = hold(&mut w, &proj, &held, [ball, q], Keys::None);
+    assert_eq!(now(&w), RIGHT_ANGLE);
+    assert!(w.scene.entities[0].collider != first.collider);
+    // (Also with the collider held, taken back over it.)
+    let mouse = Mouse {
+        delete: true,
+        ..holding(ball, p, false)
+    };
+    let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &mouse, &held);
+    assert!(shown.deleted() && !tools.dragging());
+    edit.unwrap().apply(&mut w.scene);
+    assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+    let mut w = ordinary(aside);
+    click(&mut w, &proj, &held, ball, Keys::Ctrl).1.unwrap();
+    assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+    moved(&w, first.clone());
+    let mut w = ordinary(aside);
+    let edit = frame(
+        &mut w,
+        &mut Tools::default(),
+        SEL,
+        &proj,
+        delete(ball),
+        &held,
+    );
+    assert!(edit.is_some() && now(&w) == RIGHT_ANGLE[1..]);
+    moved(&w, first);
+
+    // Two paths that begin at one place: the first block's.
+    let mut e = Entity::new("e");
+    e.set_blocks(vec![patrol(0.0, false), patrol(0.0, true)]);
+    let mut w = world(vec![e]);
+    click(&mut w, &proj, &held, p, Keys::Ctrl).1.unwrap();
+    let left: Vec<_> = w.scene.entities[0]
+        .blocks()
+        .map(|b| stops(b).len())
+        .collect();
+    assert_eq!(left, [2, 3]);
+}
+
+/// Of two lines that are both under the mouse the nearest takes the new point.
+#[test]
+fn the_nearest_line_takes_the_new_point() {
+    let proj = views()[0];
+    let middle = Vec3::new(2.0, 0.0, 1.0);
+    let beside = proj.world_per_px(middle, 6.0);
+    let mut e = Entity::new("e");
+    e.set_blocks(vec![patrol(0.0, false), patrol(beside, false)]);
+    let [a, b] = [0.0, beside].map(|x| proj.project(middle + Vec3::new(x, 0.0, 0.0)).unwrap());
+    for (at, want) in [(a + (b - a) * 0.2, [4, 3]), (a + (b - a) * 0.8, [3, 4])] {
+        let mut w = world(vec![e.clone()]);
+        let near = paths(&w)
+            .iter()
+            .filter(|p| p.0.under(&proj, at).is_some())
+            .count();
+        assert_eq!(near, 2, "both are");
+        click(&mut w, &proj, &Held::default(), at, Keys::Shift)
+            .1
+            .unwrap();
+        let now: Vec<_> = w.scene.entities[0]
+            .blocks()
+            .map(|b| stops(b).len())
+            .collect();
+        assert_eq!(now, want);
     }
 }

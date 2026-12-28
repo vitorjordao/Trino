@@ -648,8 +648,9 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
 }
 
 /// Under the points of a path: how long it is, and from each point to the
-/// next, as the Scene view draws it (issue #338). `at` is where its entity is
-/// in the view, which only a gizmo that takes its scale needs.
+/// next, as the Scene view draws it (issue #338): in the world, `at` being
+/// where its entity is. (Without the entity's scale too: under a parent that
+/// stretches it, a turned entity's axes are not square to each other.)
 fn lengths(
     ui: &mut egui::Ui,
     f: &FieldSchema,
@@ -660,7 +661,6 @@ fn lengths(
     let (Some(g), PropValue::Vec3s(points)) = (&f.gizmo, v) else {
         return;
     };
-    let at = if g.scaled { at } else { Some(Mat34::IDENTITY) };
     let Some(at) = at.filter(|_| g.shape == GizmoShape::Path) else {
         return;
     };
@@ -707,7 +707,7 @@ fn hint(f: &FieldSchema) -> String {
 /// The rows of the fields `have` of a block or a structure: the schema's in
 /// its order, then what the file has and the schema doesn't. `check` says what
 /// is wrong with one (a structure's are said with it), `place` where the
-/// entity of a block is in the view.
+/// entity of a block is.
 fn rows(
     ui: &mut egui::Ui,
     have: &mut Vec<PropField>,
@@ -785,7 +785,7 @@ enum Ask {
 
 /// An entity's blocks of props, a section each, in the order the game reads
 /// them. Without a schema their values are shown as the file has them.
-/// `place` is where the entity is in the view.
+/// `place` is where the entity is.
 pub fn blocks(
     ui: &mut egui::Ui,
     e: &mut Entity,
@@ -972,17 +972,30 @@ pub struct Parts<'a> {
     pub items: &'a [DrawItem],
     /// The name of its root there (`post/turret`).
     pub root: String,
+    /// Where the instance is, and its parts as it has them: for the ones that
+    /// are hidden, which the view does not have.
+    pub at: Option<Mat34>,
+    pub tree: Option<Entity>,
 }
 
 impl Parts<'_> {
-    /// Where the part `target` is in the view.
+    /// Where the part `target` is, or would be if it were not hidden.
     fn place(&self, target: &str) -> Option<Mat34> {
         let is = |name: &str| match name.strip_prefix(self.root.as_str()) {
             Some("") => target.is_empty(),
             Some(rest) => !target.is_empty() && rest.strip_prefix('/') == Some(target),
             None => false,
         };
-        self.items.iter().find(|i| is(&i.name)).map(|i| i.matrix)
+        let shown = self.items.iter().find(|i| is(&i.name));
+        shown.map(|i| i.matrix).or_else(|| {
+            let mut part = self.tree.as_ref()?;
+            let mut at = self.at?.mul(&part.transform.matrix());
+            for name in target.split('/').filter(|n| !n.is_empty()) {
+                part = part.children.iter().find(|c| c.name == name)?;
+                at = at.mul(&part.transform.matrix());
+            }
+            Some(at)
+        })
     }
 }
 

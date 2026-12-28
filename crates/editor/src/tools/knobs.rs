@@ -855,12 +855,15 @@ struct Under {
 /// The dot that a press at `mouse` takes when the mouse then goes `way`: the
 /// nearest that can go anywhere. Where several are at one place (a size of
 /// zero, a small thing from far away) it is the one that goes that way, and
-/// a center when none does.
-fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2) -> Option<Under> {
+/// when none does a path's point, or a center. `points`: a path's points
+/// alone, however near another dot is.
+fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2, points: bool) -> Option<Under> {
+    let is_point = |dot: Dot| matches!(dot, Dot::At(_));
     let mut all = Vec::new();
     for (thing, t) in things.iter().enumerate() {
         for (dot, at) in t.dots() {
-            if handle::over_dot(proj, at, mouse)
+            if (!points || is_point(dot))
+                && handle::over_dot(proj, at, mouse)
                 && let Some(px) = proj.project(at)
             {
                 all.push(Under {
@@ -883,11 +886,14 @@ fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2) -> Option<Under>
     all.retain(|u| (u.px - first).length() < ONE_PLACE_PX);
     all.sort_by(|a, b| far(a).total_cmp(&far(b)));
     let shared = all.len() > 1 && all[0].goes;
-    let mut meant = 0;
+    // (A path often begins where its entity's collider has its center. The
+    // center is in the Inspector too, and has its dot back once the point is
+    // elsewhere.)
+    let point = all.iter().position(|u| is_point(u.dot));
+    let mut meant = point.unwrap_or_default();
     if shared && way != Vec2::ZERO {
-        let center = all
-            .iter()
-            .position(|u| things[u.thing].out(u.dot).is_none());
+        let no_way = |u: &Under| things[u.thing].out(u.dot).is_none();
+        let center = point.or_else(|| all.iter().position(no_way));
         meant = center.unwrap_or_default();
         let mut best = center.map_or(-1.0, |_| ITS_WAY);
         // How much of `way` is the dot's own. (Also back along it where that
@@ -1178,12 +1184,22 @@ impl Tools {
         if again.is_some() {
             self.hold = None;
         }
+        // Ctrl + click and Delete are for the path's point that the mouse is
+        // on, whatever other dot is there or held: never for the entity.
+        let point = |at: Pos2| under(&shown.things, proj, at, Vec2::ZERO, true);
+        let out = mouse.over.filter(|at| mouse.delete && point(*at).is_some());
+        let held_point = |h: &Hold| matches!(h.dot, Dot::At(_));
+        if out.is_some() && self.hold.as_ref().is_some_and(|h| !held_point(h)) {
+            self.end_dot();
+        }
         let mut done = None;
         if self.hold.is_none()
-            && let Some(at) = again.or(mouse.press).or(mouse.over)
+            && let Some(at) = out.or(again).or(mouse.press).or(mouse.over)
         {
             let way = again.or(mouse.press).map_or(Vec2::ZERO, gone);
-            let u = under(&shown.things, proj, at, way);
+            let first = mouse.removes || mouse.delete;
+            let u = first.then(|| point(at)).flatten();
+            let u = u.or_else(|| under(&shown.things, proj, at, way, false));
             shown.on = u.is_some();
             if let Some(u) = u.filter(|u| u.goes) {
                 shown.hot = Some((u.thing, u.dot));

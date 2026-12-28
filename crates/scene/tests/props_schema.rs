@@ -174,6 +174,7 @@ fn a_path_is_closed_and_smooth_for_all_or_by_a_field() {
             r#"(version: 1, kinds: [(kind: "rail", fields: [
             (key: "stops", default: Vec3s([]), gizmo: {gizmo}),
             (key: "loop", default: Bool(true)),
+            (key: "marks", default: Bools([])),
         ])])"#
         );
         PropsSchema::from_ron(&text)
@@ -196,6 +197,9 @@ fn a_path_is_closed_and_smooth_for_all_or_by_a_field() {
     assert!(!g.closed.of(&[]) && g.smooth.of(&[]));
     let other = PropField::new("armed", PropValue::Bool(true));
     assert!(!g.closed.of(&[other]), "another field's yes");
+    // Of a key written twice, the one a game reads.
+    let twice = |a, b| [a, b].map(|on| PropField::new("loop", PropValue::Bool(on)));
+    assert!(g.closed.of(&twice(true, false)) && !g.closed.of(&twice(false, true)));
     // No is what a path without options is, and is written as.
     for none in ["Path", "Path()", "Path(closed: false, smooth: false)"] {
         let s = with(none).unwrap();
@@ -210,6 +214,10 @@ fn a_path_is_closed_and_smooth_for_all_or_by_a_field() {
         (
             r#"Path(smooth: "stops")"#,
             "smooth is `stops`, which is not",
+        ),
+        (
+            r#"Path(closed: "marks")"#,
+            "closed is `marks`, which is not",
         ),
         ("Path(closed: 1)", "expected true, false or the key"),
     ] {

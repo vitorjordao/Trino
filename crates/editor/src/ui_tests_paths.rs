@@ -10,7 +10,8 @@
 //! cargo test -p trino-editor ui_tests -- --ignored --test-threads=1
 //! ```
 
-use eframe::egui::{Event, Key, Modifiers, Pos2, Vec2};
+use eframe::egui::accesskit::Role;
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use trino_core::Vec3;
@@ -38,8 +39,12 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
 
 /// A right angle of 3 m and 4 m: closed, 12 m around. The cart's is twice as
 /// long along X. The twins have two of a kind, the second closed, and so has
-/// the pair's prefab, where the instance closes it. The gate's post is twice as long along Z in its prefab, which
-/// also closes its path, and the gate stretches it along X.
+/// the pair's prefab, where the instance closes it (its last word on it). The
+/// gate's post is twice as long along Z in its prefab, which also closes its
+/// path, and the gate stretches it along X; the arch is a gate with a path of
+/// its own. Under the frame, which is stretched too, the leaning one is turned.
+/// All that is in the attic is hidden. The ordinary one's collider has its
+/// center where its path begins.
 const SCENE: &str = r#"(version: 11, name: "paths", entities: [
     (name: "guard", transform: (pos: (-1.0, 0.5, -1.0), rot: (0.0, 30.0, 0.0), scale: (2.0, 1.0, 1.0)),
      props: Some((kind: "patrol", fields: [
@@ -66,6 +71,7 @@ const SCENE: &str = r#"(version: 11, name: "paths", entities: [
      prefab: Some((path: "prefabs/pair", overrides: [
         (target: "", blocks: [(kind: "patrol", nth: 1, fields: [
             (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, -4.0)])),
+            (key: "loop", value: Bool(false)),
             (key: "loop", value: Bool(true)),
         ])]),
     ]))),
@@ -75,6 +81,37 @@ const SCENE: &str = r#"(version: 11, name: "paths", entities: [
             (key: "track", value: Vec3s([(0.0, 0.0, 0.0), (0.0, 0.0, 3.0), (4.0, 0.0, 3.0)])),
         ]),
     ]))),
+    (name: "arch", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/gate")),
+     props: Some((kind: "rail", fields: [
+        (key: "track", value: Vec3s([(0.0, 0.0, 0.0), (1.5, 0.0, 0.0), (1.5, 0.0, 4.0)])),
+        (key: "loop", value: Bool(true)),
+    ]))),
+    (name: "frame", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 1.0, 1.0)), children: [
+        (name: "leaning", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 45.0, 0.0), scale: (1.0, 1.0, 1.0)),
+         props: Some((kind: "patrol", fields: [
+            (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 4.0)])),
+            (key: "loop", value: Bool(true)),
+        ]))),
+    ]),
+    (name: "attic", visible: false, transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 1.0, 1.0)), children: [
+        (name: "old-cart", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+         props: Some((kind: "rail", fields: [
+            (key: "track", value: Vec3s([(0.0, 0.0, 0.0), (1.5, 0.0, 0.0), (1.5, 0.0, 4.0)])),
+            (key: "loop", value: Bool(true)),
+        ]))),
+        (name: "old-gate", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+         prefab: Some((path: "prefabs/gate", overrides: [
+            (target: "post", transform: (scale: (1.0, 1.0, 3.0)), props: [
+                (key: "track", value: Vec3s([(0.0, 0.0, 0.0), (0.0, 0.0, 3.0), (4.0, 0.0, 3.0)])),
+            ]),
+        ]))),
+    ]),
+    (name: "ordinary", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     collider: Some((shape: Sphere(radius: 0.5))),
+     props: Some((kind: "patrol", fields: [
+        (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, 4.0)])),
+    ]))),
 ])"#;
 
 fn editor() -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
@@ -83,7 +120,9 @@ fn editor() -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::Path
         std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
         std::fs::write(
             to.join("prefabs/gate.prefab.ron"),
-            r#"(version: 8, root: (name: "gate", children: [(name: "post",
+            r#"(version: 8, root: (name: "gate", children: [
+                (name: "side", children: [(name: "post")]),
+                (name: "post",
                 transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 2.0)),
                 props: Some((kind: "rail", fields: [
                     (key: "track", value: Vec3s([])),
@@ -167,7 +206,48 @@ fn a_scaled_path_is_measured_in_the_world() {
     h.get_by_label("24.00 m");
     h.get_by_label("0\u{2013}1: 6.00 m, 1\u{2013}2: 8.00 m, 2\u{2013}0: 10.00 m");
     evidence(&mut h, "338-part.png");
+
+    // Its own, and not where its parts are.
+    select(&mut h, &["arch"]);
+    h.get_by_label("0\u{2013}1: 3.00 m, 1\u{2013}2: 4.00 m, 2\u{2013}0: 5.00 m");
+    // Hidden, where they would be; the view has nothing of them.
+    select(&mut h, &["old-cart"]);
+    assert_eq!(prop_gizmo_lines(&h).len(), 0);
+    h.get_by_label("0\u{2013}1: 3.00 m, 1\u{2013}2: 4.00 m, 2\u{2013}0: 5.00 m");
+    select(&mut h, &["old-gate"]);
+    assert_eq!(prop_gizmo_lines(&h).len(), 0);
+    // (Unfolded, as the gate's was.)
+    h.get_by_label_contains("More (2 own)");
+    h.get_by_label("0\u{2013}1: 9.00 m, 1\u{2013}2: 8.00 m, 2\u{2013}0: 12.04 m");
     assert!(scene(&h) == loaded && !h.state().doc.dirty(), "only shown");
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// Turned under a parent that is stretched, a path that takes no scale is as
+/// long as it is drawn, which is not what its numbers say.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_path_under_a_stretched_parent_is_as_long_as_it_is_drawn() {
+    let Some((mut h, _tmp, repo)) = editor() else {
+        return;
+    };
+    select(&mut h, &["leaning"]);
+    // Its own X and Z, turned 45 degrees and then twice as long along X: of
+    // length one again, and 53 degrees from each other.
+    let (x, z) = (Vec3::new(2.0, 0.0, -1.0), Vec3::new(2.0, 0.0, 1.0));
+    let x = x * (3.0 / 5.0_f32.sqrt());
+    let corners = [Vec3::ZERO, x, x + z * (4.0 / 5.0_f32.sqrt())];
+    let drawn = prop_gizmo_lines(&h);
+    assert_eq!(drawn.len(), 3);
+    for (i, line) in drawn.iter().enumerate() {
+        for (is, k) in line.iter().zip([i, (i + 1) % 3]) {
+            let at = px(&h, corners[k]);
+            assert!((*is - at).length() < 1.0, "{i}: {is:?} {at:?}");
+        }
+    }
+    h.get_by_label("0\u{2013}1: 3.00 m, 1\u{2013}2: 4.00 m, 2\u{2013}0: 6.28 m");
+    h.get_by_label("13.28 m");
     no_errors(&h);
     leave_temp_project(&repo);
 }
@@ -225,6 +305,18 @@ fn click_with(h: &mut Harness<'static, App>, at: Pos2, keys: Modifiers) {
     h.run_steps(1);
     h.input_mut().modifiers = Modifiers::NONE;
     h.run_steps(3);
+}
+
+/// Delete goes down or up.
+fn press(h: &mut Harness<'static, App>, pressed: bool) {
+    h.event(Event::Key {
+        key: Key::Delete,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    h.run_steps(2);
 }
 
 /// The Shape tool, on `name`.
@@ -386,16 +478,23 @@ fn a_point_is_deleted_in_one_undo_step() {
     h.get_by_label("5.00 m");
     one_step(&mut h, "guard", &loaded);
 
-    let press = |h: &mut Harness<'static, App>, pressed: bool| {
-        h.event(Event::Key {
-            key: Key::Delete,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers: Modifiers::NONE,
-        });
-        h.run_steps(2);
-    };
+    // Ctrl + Shift is the surface snap, and deletes nothing.
+    click_with(&mut h, p, ctrl() | SHIFT);
+    assert!(scene(&h) == loaded);
+
+    // Delete is a text field's while one has the keys.
+    h.get_by(|n| n.role() == Role::TextInput && n.value().as_deref() == Some("guard"))
+        .focus();
+    h.run_steps(2);
+    h.hover_at(p);
+    h.run_steps(2);
+    press(&mut h, true);
+    press(&mut h, false);
+    assert!(scene(&h) == loaded);
+    h.key_press(Key::Escape);
+    h.run_steps(2);
+
+    shape(&mut h, "guard");
     h.hover_at(p);
     h.run_steps(2);
     // (Down again without having been up: the key's own repeats.)
@@ -404,8 +503,34 @@ fn a_point_is_deleted_in_one_undo_step() {
     }
     press(&mut h, false);
     assert_eq!(points(&h, "guard", 0), [was[0], was[2]]);
+    // Pressed again where the mouse still is, or about: nothing.
+    for by in [Vec2::ZERO, Vec2::new(1.0, 2.0)] {
+        h.hover_at(p + by);
+        h.run_steps(2);
+        press(&mut h, true);
+        press(&mut h, false);
+        assert_eq!(points(&h, "guard", 0), [was[0], was[2]]);
+    }
+    one_step(&mut h, "guard", &loaded);
+    press(&mut h, true);
+    press(&mut h, false);
+    assert!(scene(&h) == loaded, "nor the point that is there again");
+    // Until a click, of any button.
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Middle,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(2);
+    }
+    press(&mut h, true);
+    press(&mut h, false);
+    assert_eq!(points(&h, "guard", 0), [was[0], was[2]]);
     one_step(&mut h, "guard", &loaded);
 
+    // Or until the mouse is elsewhere: it is the entity's again.
     h.hover_at(p + Vec2::new(0.0, -60.0));
     h.run_steps(2);
     press(&mut h, true);
@@ -417,6 +542,43 @@ fn a_point_is_deleted_in_one_undo_step() {
     let now = scene(&h);
     let now: Vec<&str> = now.entities.iter().map(|e| e.name.as_str()).collect();
     assert_eq!(now, left, "the entity's");
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// Where an entity's path begins at its collider's center, as most do, the
+/// point is meant: Delete there took the whole entity.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_point_at_its_colliders_center_is_the_one_taken() {
+    let Some((mut h, _tmp, repo)) = editor() else {
+        return;
+    };
+    let loaded = scene(&h);
+    shape(&mut h, "ordinary");
+    let was = points(&h, "ordinary", 0);
+    let p = px(&h, on_path(&h, "ordinary", 0, 0, 0.0));
+    h.hover_at(p);
+    h.run_steps(2);
+    press(&mut h, true);
+    press(&mut h, false);
+    assert_eq!(points(&h, "ordinary", 0), was[1..]);
+    evidence(&mut h, "338-at-the-center.png");
+    one_step(&mut h, "ordinary", &loaded);
+    click_with(&mut h, p, ctrl());
+    assert_eq!(points(&h, "ordinary", 0), was[1..]);
+    one_step(&mut h, "ordinary", &loaded);
+
+    let to = p + Vec2::new(-40.0, 30.0);
+    drag(&mut h, &[p, p + (to - p) * 0.4, to]);
+    let now = points(&h, "ordinary", 0);
+    assert!(now[0] != was[0] && now[1..] == was[1..]);
+    let collider = entity_of(&loaded, "ordinary").collider;
+    assert_eq!(entity(&h, "ordinary").collider, collider);
+    // The center has its dot now.
+    drag(&mut h, &[p, p + (to - p) * 0.4, to]);
+    assert_eq!(points(&h, "ordinary", 0), now);
+    assert!(entity(&h, "ordinary").collider != collider);
     no_errors(&h);
     leave_temp_project(&repo);
 }

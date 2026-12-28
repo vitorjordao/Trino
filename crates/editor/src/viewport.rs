@@ -336,6 +336,8 @@ pub struct Viewport {
     drawn: u64,
     /// Delete is held on after it took a point of a path out.
     deleting: bool,
+    /// Where the mouse was then, until it leaves the place or clicks.
+    deleted_at: Option<Pos2>,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
     /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
@@ -474,6 +476,7 @@ impl Viewport {
             box_start: None,
             drawn: 0,
             deleting: false,
+            deleted_at: None,
             fly: false,
             hand: false,
             raw_motion: false,
@@ -1339,11 +1342,26 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
+        // Delete with the mouse on a path's point is the point's. After it,
+        // held on or pressed again, it is nobody's until the mouse is
+        // elsewhere or clicks: the entity's would be the next.
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (down, at, pressed) = ui.input(|i| {
+            let down = i.key_down(egui::Key::Delete);
+            (down, i.pointer.latest_pos(), i.pointer.any_pressed())
+        });
+        self.deleting &= down;
+        self.deleted_at = self.deleted_at.filter(|was| {
+            let near = |at: Pos2| (at - *was).length() <= crate::tools::handle::GRAB_PX;
+            !pressed && at.is_some_and(near)
+        });
+        if (self.deleting || self.deleted_at.is_some()) && !typing {
+            no_delete(ui);
+        }
         let dots = (shaping && editing && !hand).then(|| {
             // (Asked before: a response asks the same lock as `input`.)
             let starts = response.drag_started_by(egui::PointerButton::Primary);
             let clicked = response.clicked_by(egui::PointerButton::Primary);
-            let typing = ui.ctx().egui_wants_keyboard_input();
             let pointer = ui.input(|i| Mouse {
                 press,
                 over: mouse,
@@ -1361,12 +1379,9 @@ impl Viewport {
             dots
         });
         let on_dot = dots.as_ref().is_some_and(|d| d.on());
-        // Delete with the mouse on a point is the point's. Held a little
-        // longer the key comes again, and it is not the entity's then either.
-        self.deleting &= ui.input(|i| i.key_down(egui::Key::Delete));
-        self.deleting |= dots.as_ref().is_some_and(|d| d.deleted());
-        if self.deleting {
-            ui.input_mut(|i| i.events.retain(|e| !delete(e, false) && !delete(e, true)));
+        if dots.as_ref().is_some_and(|d| d.deleted()) {
+            (self.deleting, self.deleted_at) = (true, at);
+            no_delete(ui);
         }
         if let Some(m) = ui.input(|i| i.pointer.interact_pos())
             && let Some(edits) = self.tools.drag(&proj, input, m, &held)
@@ -3254,6 +3269,11 @@ fn delete(e: &egui::Event, again: bool) -> bool {
             ..
         } if *repeat == again
     )
+}
+
+/// Delete is nobody's for the rest of this frame.
+fn no_delete(ui: &egui::Ui) {
+    ui.input_mut(|i| i.events.retain(|e| !delete(e, false) && !delete(e, true)));
 }
 
 pub fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {

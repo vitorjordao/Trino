@@ -177,14 +177,15 @@ impl Default for GizmoSwitch {
 }
 
 impl GizmoSwitch {
-    /// What it is for an entity with this block: no when the block lacks the
-    /// field, which is what a game reads.
+    /// What it is for an entity with this block, as a game reads it: no when
+    /// the block lacks the field, and the first of a key written twice.
     pub fn of(&self, block: &[PropField]) -> bool {
         match self {
             GizmoSwitch::Always(on) => *on,
-            GizmoSwitch::Field(key) => block
-                .iter()
-                .any(|f| f.key == *key && f.value == PropValue::Bool(true)),
+            GizmoSwitch::Field(key) => {
+                let field = block.iter().find(|f| f.key == *key);
+                field.is_some_and(|f| f.value == PropValue::Bool(true))
+            }
         }
     }
 }

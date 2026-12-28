@@ -161,7 +161,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // What the view has of the entity: itself and its prefab's parts.
     let shown = crate::tools::knobs::items_of(&prop_choices.scene.items, path);
     let place = shown.iter().find(|i| i.name == draw_name);
+    // (It has nothing of a hidden one.)
     let place = place.map(|i| i.matrix);
+    let place = place.or_else(|| crate::ops::world_matrix(&doc.scene, path));
     let Some(e) = doc.scene.get_mut(path) else {
         return;
     };
@@ -647,6 +649,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         },
                         items: shown,
                         root: format!("{draw_name}/{}", root.name),
+                        at: place,
+                        tree: lib.expand(inst).ok().map(|(own, _)| own),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()

@@ -55,6 +55,124 @@ fn it_goes_through_its_points_to_the_bit_and_does_not_jump() {
     }
 }
 
+/// The same curve by other sums, in 64 bits: Barry and Goldman's pyramid of
+/// straight lines over the knots, a square root of the distance apart.
+fn pyramid(p: [[f64; 3]; 4], t: f64) -> [f64; 3] {
+    let far = |a: [f64; 3], b: [f64; 3]| {
+        let sq: f64 = (0..3).map(|k| (b[k] - a[k]).powi(2)).sum();
+        sq.sqrt().sqrt()
+    };
+    let mut knots = [0.0; 4];
+    for i in 0..3 {
+        knots[i + 1] = knots[i] + far(p[i], p[i + 1]);
+    }
+    let at = knots[1] + (knots[2] - knots[1]) * t;
+    let mut row = p.to_vec();
+    for (from, to) in [
+        ([0, 1, 2], [1, 2, 3]),
+        ([0, 1, 9], [2, 3, 9]),
+        ([1, 9, 9], [2, 9, 9]),
+    ] {
+        row = (0..row.len() - 1)
+            .map(|i| {
+                let (a, b) = (knots[from[i]], knots[to[i]]);
+                let s = (at - a) / (b - a);
+                std::array::from_fn(|k| row[i][k] * (1.0 - s) + row[i + 1][k] * s)
+            })
+            .collect();
+    }
+    row[0]
+}
+
+/// It is the centripetal Catmull-Rom curve and no other one near it, also in
+/// the first and the last segment of an open path, which go on straight.
+#[test]
+fn it_is_the_curve_that_other_sums_give() {
+    let p = CORNER.map(|p| [p.x, p.y, p.z].map(f64::from));
+    let on = |a: [f64; 3], b: [f64; 3]| std::array::from_fn(|k| 2.0 * a[k] - b[k]);
+    // (Half way into each segment, from a program of its own.)
+    let open = [
+        [2.267_949, 0.0, -0.232_051],
+        [4.187_836, -0.026_251, 1.226_631],
+        [4.210_321, 0.420_642, 7.199_717],
+    ];
+    let round = [
+        [1.976_555, -0.024_968, -0.531_665],
+        [4.187_836, -0.026_251, 1.226_631],
+        [4.454_536, 0.525_635, 8.288_439],
+        [1.659_692, 0.568_58, 6.580_308],
+    ];
+    for (closed, halves) in [(false, &open[..]), (true, &round[..])] {
+        let path = Path::new(&CORNER[..], PathShape::Smooth, closed);
+        assert_eq!(path.segments(), halves.len());
+        for (s, half) in halves.iter().enumerate() {
+            let (a, b) = (p[s], p[(s + 1) % 4]);
+            let before = if closed || s > 0 {
+                p[(s + 3) % 4]
+            } else {
+                on(a, b)
+            };
+            let after = if closed || s < 2 {
+                p[(s + 2) % 4]
+            } else {
+                on(b, a)
+            };
+            let near = |t: f32, want: [f64; 3]| {
+                let is = path.point(s, t).unwrap();
+                let off = (0..3).map(|k| (f64::from([is.x, is.y, is.z][k]) - want[k]).abs());
+                let off = off.fold(0.0, f64::max);
+                assert!(off < 2e-5, "{closed} {s} {t}: {is:?} {want:?}");
+            };
+            near(0.5, *half);
+            for t in [0.1, 0.25, 0.5, 0.75, 0.9] {
+                near(t, pyramid([before, a, b, after], f64::from(t)));
+            }
+        }
+    }
+}
+
+/// A point written twice is a corner in a smooth path: the curve comes to it
+/// straight from the point before and leaves straight for the next.
+#[test]
+fn a_point_written_twice_is_a_corner() {
+    let [a, b, c, _] = CORNER;
+    let twice = [a, b, b, c];
+    let path = Path::new(&twice[..], PathShape::Smooth, false);
+    let (arrives, leaves) = (path.direction(0, 1.0), path.direction(2, 0.0));
+    assert!(arrives.unwrap().dot(Vec3::new(1.0, 0.0, 0.0)) > 0.9999);
+    assert!(leaves.unwrap().dot(Vec3::new(0.0, 0.0, 1.0)) > 0.9999);
+    // Once, it is not: the test above has the same points.
+    let once = Path::new(&CORNER[..3], PathShape::Smooth, false);
+    let (arrives, leaves) = (once.direction(0, 1.0), once.direction(1, 0.0));
+    assert!(arrives.unwrap().dot(leaves.unwrap()) > 0.9999);
+    // Nothing between the two; and beside them it does not slow down.
+    assert_eq!(
+        (path.segment_length(1), path.direction(1, 0.5)),
+        (0.0, Some(Vec3::ZERO))
+    );
+    assert!(dist(path.point(0, 0.5).unwrap(), (a + b) * 0.5) < 1e-4);
+    assert!((path.length() - 7.0).abs() < 1e-3, "{}", path.length());
+    let at = path.at_distance(5.0).unwrap();
+    assert!(at.segment == 2 && dist(at.position, Vec3::new(4.0, 0.0, 1.0)) < 1e-3);
+}
+
+/// As far apart as the module says, it is all numbers.
+#[test]
+fn points_far_from_each_other_are_numbers() {
+    let far = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.2, 0.9]];
+    let far = far.map(|[x, z]| Vec3::new(x, 0.0, z) * 7e17);
+    for path in all(&far) {
+        let around = path.length() / 7e17;
+        assert!((2.5..4.5).contains(&around), "{path:?} {around}");
+        for i in 0..=20 {
+            let at = path.at_distance(path.length() * i as f32 / 20.0).unwrap();
+            let len = at.direction.dot(at.direction);
+            assert!((len - 1.0).abs() < 1e-3, "{at:?}");
+            assert!(at.position.dot(at.position).is_finite(), "{at:?}");
+        }
+    }
+}
+
 /// The curve does not turn at a point: it arrives heading where it leaves.
 #[test]
 fn a_smooth_path_has_no_corner() {
@@ -208,6 +326,16 @@ fn few_points_or_the_same_one_twice() {
             dist(mid, Vec3::new(2.0, 0.0, 0.0)) < 0.01,
             "{path:?} {mid:?}"
         );
+        // (Where it turns back it stops, and is heading somewhere all the same.)
+        for s in 0..path.segments() {
+            let way = Vec3::new(1.0 - 2.0 * s as f32, 0.0, 0.0);
+            for t in [0.0, 0.5, 1.0] {
+                assert!(
+                    path.direction(s, t).unwrap().dot(way) > 0.99,
+                    "{path:?} {s} {t}"
+                );
+            }
+        }
     }
     // The same place twice, and only that.
     let twice = [CORNER[0], CORNER[1], CORNER[1], CORNER[2]];

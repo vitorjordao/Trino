@@ -718,9 +718,10 @@ pub struct Given {
     pub kept: Vec<String>,
     /// What a bake says now and did not, in its words: of any other instance of
     /// the prefab (the names are from its root), of another prefab of the
-    /// library that comes from it or has one in it, of this scene. A part that
-    /// names one that was hidden or taken out, a
-    /// portal to a cell of this scene, the same thing taken out in two places.
+    /// library that comes from it or has one in it (``in `prefabs/x`: `` comes
+    /// first, and the names are from that one's root), of this scene. A part
+    /// that names one that was hidden or taken out, a portal to a cell of this
+    /// scene, the same thing taken out in two places.
     pub breaks: Vec<String>,
 }
 
@@ -948,38 +949,47 @@ impl Library {
             return Err(why);
         }
         // (An instance in the scene, or in another prefab, that is like any of
-        // its prefab has the same to say: once is enough.)
+        // its prefab has the same to say, and a variant what its base says:
+        // once is enough.)
         let with: Vec<&str> = self.with_one_of(&logical).collect();
         let said = with.iter().zip(&now);
         let said: HashMap<&str, HashSet<&Told>> =
             said.map(|(p, all)| (*p, all.iter().collect())).collect();
         let mut new = Vec::new();
         for (i, all) in now.iter().enumerate().filter(|(_, all)| !all.is_empty()) {
-            let any = with.get(i).map(|p| any_instance(p));
+            let of = with.get(i).copied();
+            let any = of.map(any_instance);
             let all_of_it = authored(any.as_ref().unwrap_or(scene), self);
-            let mut instances: HashMap<&str, Vec<&str>> = HashMap::new();
+            let mut named: HashMap<&str, Vec<Option<&str>>> = HashMap::new();
             for e in &all_of_it.entities {
-                if let Some(i) = &e.entity.prefab {
-                    instances.entry(&e.name).or_default().push(&i.path);
-                }
+                let of = e.entity.prefab.as_ref().map(|i| &*i.path);
+                named.entry(&e.name).or_default().push(of);
             }
             let is_known = |(on, m): &Told| {
                 let mut ups = m.match_indices('/').map(|(at, _)| &m[..at]);
                 ups.any(|up| {
                     let short = (*on, m.replace(&format!("{up}/"), &format!("{ANY}/")));
-                    let says = |p: &&str| said.get(p).is_some_and(|all| all.contains(&short));
-                    let of = instances.get(up).filter(|_| up != ANY);
-                    of.is_some_and(|of| of.iter().all(says))
+                    let says = |p: &str| said.get(p).is_some_and(|all| all.contains(&short));
+                    let of = named.get(up).filter(|_| up != ANY);
+                    of.is_some_and(|of| of.iter().all(|p| p.is_some_and(says)))
                 })
             };
-            new.extend(all.iter().filter(|m| !is_known(m)).cloned());
+            let base = of.and_then(|p| self.prefabs[p].base.as_ref());
+            let base = base.and_then(|b| said.get(&*b.path));
+            let is_base = |m: &Told| base.is_some_and(|all| all.contains(m));
+            let new_here = all.iter().filter(|m| !is_known(m) && !is_base(m));
+            // (What a bake says of a variant's file is of it wherever it is.)
+            let place = |m: &str| (!m.starts_with("prefab `")).then_some(i);
+            new.extend(new_here.map(|(on, m)| (*on, (place(m), m.clone()))));
         }
         let all = once(new).into_iter();
-        let all = all.map(|(m, these)| {
+        let all = all.map(|((i, m), these)| {
+            let file = i.and_then(|i| with.get(i)).filter(|p| **p != logical);
             let m = m
                 .replace(&format!("{ANY}/"), "")
                 .replace(ANY, "an instance");
-            format!("{m}{}", on(&these, targets))
+            let file = file.map(|p| format!("in `{p}`: ")).unwrap_or_default();
+            format!("{file}{m}{}", on(&these, targets))
         });
         given.breaks = all.collect();
         given.content = self.prefabs[&logical].clone();

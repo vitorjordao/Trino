@@ -10,7 +10,7 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use trino_scene::clip::Refs;
 use trino_scene::{Entity, Override, Prefab, PrefabInstance};
-use trino_scene::{PropField, PropValue, PropsComponent, Scene, tally};
+use trino_scene::{PropField, PropValue, PropsComponent, Scene, VisComponent, tally};
 
 use crate::app::{App, Cmd};
 use crate::large_scene::settle;
@@ -1289,6 +1289,38 @@ fn save_all_saves_what_it_may_and_says_the_rest() {
     command(&mut h, Cmd::SaveAll);
     assert!(read(rows).contains("later") && read(&first).contains("later"));
     assert!(!h.state().any_dirty());
+
+    // What it did write is checked, whatever became of the rest.
+    command(&mut h, Cmd::ExitPrefab);
+    let size = [1.0; 3];
+    let (a, b) = ("nowhere".to_string(), "nowhere".to_string());
+    let mut door = Entity::new("door");
+    door.vis = Some(VisComponent::Portal { size, a, b });
+    h.state_mut().doc.scene.entities.push(door);
+    h.run_steps(3);
+    command(&mut h, Cmd::OpenScene(first.clone()));
+    let theirs = refused(&mut h, &tmp);
+    command(&mut h, Cmd::NewScene("third".into()));
+    let checked = |h: &mut Harness<'static, App>, found: bool| {
+        let start = std::time::Instant::now();
+        loop {
+            h.run_steps(1);
+            let about = |r: &crate::panels::problems::Row| {
+                r.file.as_deref() == Some(rows) && r.message.contains("nowhere")
+            };
+            let app = h.state();
+            if !app.problems.running() && app.problems(0..999).iter().any(about) == found {
+                return;
+            }
+            assert!(start.elapsed().as_secs() < 20, "found: {}", !found);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    checked(&mut h, false);
+    command(&mut h, Cmd::SaveAll);
+    assert_eq!(read(&first), theirs);
+    assert!(read(rows).contains("nowhere"));
+    checked(&mut h, true);
     drop(h);
     leave_temp_project(&repo);
 }
@@ -1316,6 +1348,87 @@ fn a_document_without_edits_is_saved_when_asked_again() {
     leave_temp_project(&repo);
 }
 
+/// No game is built while this is there: one that would be is seen by the
+/// command in the Console ([`started`]).
+struct NoCargo(Option<std::ffi::OsString>);
+
+impl NoCargo {
+    fn new(tmp: &tempfile::TempDir) -> NoCargo {
+        let was = std::env::var_os("CARGO");
+        // SAFETY: --ignored --test-threads=1 only.
+        unsafe { std::env::set_var("CARGO", tmp.path().join("no-cargo")) };
+        NoCargo(was)
+    }
+}
+
+impl Drop for NoCargo {
+    fn drop(&mut self) {
+        // SAFETY: as above.
+        unsafe {
+            match self.0.take() {
+                Some(c) => std::env::set_var("CARGO", c),
+                None => std::env::remove_var("CARGO"),
+            }
+        }
+    }
+}
+
+fn started(h: &Harness<'static, App>) -> bool {
+    let mut all = h.state().log.entries.iter();
+    all.any(|e| e.text.starts_with("$ cargo"))
+}
+
+/// Play runs what is on the screen or nothing: not another program's text when
+/// there is nothing to save, nor what the file had when a save fails.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_never_runs_what_is_not_shown() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let _cargo = NoCargo::new(&tmp);
+    let file = tmp.path().join(FILE);
+    let read = || std::fs::read_to_string(&file).unwrap();
+    let mine = read();
+    let not_played = |h: &mut Harness<'static, App>, why: &str, not: &str| {
+        for _ in 0..2 {
+            h.state_mut().log.dismiss_toasts();
+            command(h, Cmd::TogglePlay);
+            assert!(!started(h) && h.state().log.shows_error("not played"));
+            let said = last_error(h);
+            assert!(said.contains(why) && !said.contains(not), "{said}");
+        }
+    };
+    // The edits it was refused over are undone.
+    let theirs = refused(&mut h, &tmp);
+    undo(&mut h);
+    assert!(!h.state().doc.dirty());
+    not_played(&mut h, "File › Revert", "edits");
+    assert_eq!(read(), theirs);
+    // It said that a save replaces it.
+    command(&mut h, Cmd::Save);
+    assert_eq!(read(), h.state().doc.to_text());
+    // It can not be read.
+    let broken = format!("<<<<<<< ours\n{mine}");
+    written(&mut h, &file, &broken);
+    not_played(&mut h, "until it is corrected", "Revert");
+    assert_eq!(read(), broken);
+    written(&mut h, &file, &mine);
+
+    // The file can not be written. (A folder: nobody can, on any system.)
+    h.state_mut().play_choice.mode = Some(crate::play_game::PlayMode::Scene);
+    h.state_mut().doc.scene.entities.push(Entity::new("more"));
+    h.run_steps(3);
+    std::fs::remove_file(&file).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    not_played(&mut h, "cannot write", "another program");
+    std::fs::remove_dir(&file).unwrap();
+    command(&mut h, Cmd::TogglePlay);
+    assert!(started(&h) && read().contains("more"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What saves on its way to something else never replaces another program's
 /// text, however often it is asked for: Play, and going back from a prefab.
 /// Neither happens then, and it is said; a save makes way.
@@ -1325,16 +1438,9 @@ fn play_and_leaving_a_prefab_never_replace_a_refused_text() {
     let Some((mut h, tmp, repo)) = editor(tree()) else {
         return;
     };
-    let cargo = std::env::var_os("CARGO");
-    // SAFETY: --ignored --test-threads=1 only. (No game is built here: one
-    // that would be started is seen by the command in the Console.)
-    unsafe { std::env::set_var("CARGO", tmp.path().join("no-cargo")) };
+    let _cargo = NoCargo::new(&tmp);
     prefab(&mut h, &tmp, with("rows", new(&["leg"])));
     let read = |path: &std::path::Path| std::fs::read_to_string(tmp.path().join(path)).unwrap();
-    let started = |h: &Harness<'static, App>| {
-        let mut all = h.state().log.entries.iter();
-        all.any(|e| e.text.starts_with("$ cargo"))
-    };
     for in_prefab in [false, true] {
         if in_prefab {
             command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
@@ -1374,13 +1480,6 @@ fn play_and_leaving_a_prefab_never_replace_a_refused_text() {
         h.state_mut().log.entries.clear();
     }
     assert!(!h.state().doc.is_prefab());
-    // SAFETY: as above.
-    unsafe {
-        match cargo {
-            Some(c) => std::env::set_var("CARGO", c),
-            None => std::env::remove_var("CARGO"),
-        }
-    }
     drop(h);
     leave_temp_project(&repo);
 }
@@ -1489,6 +1588,54 @@ fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
     command(&mut h, Cmd::ApplyOverrides(vec![1]));
     assert!(read(rows).contains("visible: false"));
     assert_eq!(errors(&h), said + 2);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A prefab whose file can not be read is not opened with the one the library
+/// still has: a save, or going back, would replace the file in silence.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_that_can_not_be_read_is_not_edited_over() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    let file = tmp.path().join("prefabs/rows.prefab.ron");
+    let good = std::fs::read_to_string(&file).unwrap();
+    let broken = format!("<<<<<<< ours\n{good}");
+    for leave in [Cmd::Save, Cmd::ExitPrefab] {
+        written(&mut h, &file, &broken);
+        let said = errors(&h);
+        command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+        if h.state().doc.is_prefab() {
+            let root = &mut h.state_mut().doc.scene.entities[0];
+            root.children.push(Entity::new("arm"));
+            h.run_steps(3);
+            command(&mut h, leave);
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), broken);
+        assert!(errors(&h) > said, "and it is said");
+        written(&mut h, &file, &good);
+    }
+
+    // From another prefab: that one stays open.
+    let other = Prefab::new(with("other", new(&["leg"])));
+    std::fs::write(tmp.path().join("prefabs/other.prefab.ron"), other.to_ron()).unwrap();
+    written(&mut h, &file, &broken);
+    command(&mut h, Cmd::EditPrefab("prefabs/other".into()));
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    assert_eq!(h.state().doc.title(), "prefabs/other");
+    command(&mut h, Cmd::ExitPrefab);
+
+    // One that changed this moment, before the editor heard of it, is opened as
+    // it is now: a save would replace what is not shown.
+    written(&mut h, &file, &good);
+    let newer = Prefab::new(with("rows", new(&["leg", "theirs"])));
+    std::fs::write(&file, newer.to_ron()).unwrap();
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    written(&mut h, &file, &newer.to_ron());
+    assert_eq!(h.state().doc.scene.entities[0], newer.root);
     drop(h);
     leave_temp_project(&repo);
 }

@@ -523,13 +523,13 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
     path
 }
 
-/// The text of a prefab's file, to write the prefab over it. Not when it can not
+/// The text of a prefab's file, to open it or to write over it. Not when it can not
 /// be read (the marks of a merge, say): the library still has the one before it.
 fn prefab_text(file: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
     match Prefab::from_ron(&text) {
         Err(e) if !text.is_empty() => Err(format!(
-            "{} not saved: what is in it can not be read, correct it first: {e}",
+            "{} can not be read, and stays as it is. Correct it first: {e}",
             file.display()
         )),
         _ => Ok(text),
@@ -2249,9 +2249,9 @@ impl App {
                 self.log.toast(
                     Level::Warn,
                     format!(
-                        "{} on disk has another program's changes, not shown here: File › Revert \
-                         loads them",
-                        d.path.display()
+                        "{} has another program's changes, not shown here: {}",
+                        d.path.display(),
+                        d.how_to_load()
                     ),
                 );
             }
@@ -2283,9 +2283,9 @@ impl App {
             self.log.toast(
                 Level::Warn,
                 format!(
-                    "{} changed on disk, but you have unsaved edits: Save keeps yours, \
-                     File › Revert loads the file's",
-                    path.display()
+                    "{} changed on disk, but you have unsaved edits: Save keeps yours; {}",
+                    path.display(),
+                    doc.how_to_load()
                 ),
             );
             return;
@@ -2614,12 +2614,20 @@ impl App {
             Cmd::EditPrefab(logical) => {
                 let known = self.lib.prefabs.get(&logical);
                 crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
+                let path = Library::prefab_file(Path::new(""), &logical);
+                // (Asked before anything moves.)
+                if let Ok(there) = Prefab::from_ron(&prefab_text(&path)?) {
+                    // (It may be one that the library has not read yet.)
+                    crate::doc::not_a_variant(&logical, &there)?;
+                }
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
-                let prefab = self.lib.prefabs[&logical].clone();
-                let path = Library::prefab_file(Path::new(""), &logical);
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let known = self.lib.prefabs.get(&logical).ok_or("unknown prefab")?;
+                // The file may be newer than the library, and it is its text that
+                // a save takes for the one that was opened.
+                let text = prefab_text(&path)?;
+                let prefab = Prefab::from_ron(&text).unwrap_or_else(|_| known.clone());
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
                 self.parked = Some(std::mem::replace(&mut self.doc, doc));
                 self.scene_view.look_through(None);
@@ -5269,20 +5277,31 @@ impl App {
         // first, or it would play something else. Running the game never
         // creates a scene file: a project whose game builds its world in code
         // has none, and opening it in the editor must not leave one behind.
+        // (With nothing to save it is asked too: another program's text that was
+        // refused would play, and it is not what is on the screen.)
         let on_disk = self.project.root.join(&self.doc.path).is_file();
-        if self.doc.dirty()
-            && (mode == PlayMode::Scene || on_disk)
-            && let Err(e) = self.save_doc(Saving::OnTheWay)
-        {
-            self.log.toast(Level::Error, format!("not played: {e}"));
-            return;
+        if mode == PlayMode::Scene || on_disk {
+            let ready = self.doc.may_write(Saving::OnTheWay);
+            let ready = ready.and_then(|()| match self.doc.dirty() {
+                true => self.save_doc(Saving::OnTheWay),
+                false => Ok(()),
+            });
+            if let Err(e) = ready {
+                self.log.toast(Level::Error, format!("not played: {e}"));
+                return;
+            }
         }
         // The game opens the scene a prefab is being edited over.
         if mode == PlayMode::GameHere
-            && let Some(d) = self.parked.as_ref().filter(|d| d.dirty())
+            && let Some(d) = &mut self.parked
         {
-            let path = d.path.clone();
-            if let Err(e) = self.save_open(&path, Saving::OnTheWay) {
+            let (path, dirty) = (d.path.clone(), d.dirty());
+            let ready = d.may_write(Saving::OnTheWay);
+            let ready = ready.and_then(|()| match dirty {
+                true => self.save_open(&path, Saving::OnTheWay),
+                false => Ok(()),
+            });
+            if let Err(e) = ready {
                 self.log.toast(Level::Error, format!("not played: {e}"));
                 return;
             }

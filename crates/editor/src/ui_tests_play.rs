@@ -778,6 +778,46 @@ fn play_does_not_start_on_what_the_command_did_not_make() {
     h.run_steps(3);
     assert!(!h.state().after_save.busy() && h.state().play.is_none());
     assert_eq!((refused(&h), games()), (3, 2));
+
+    // Another command, with the person's word for it.
+    let runs = |h: &mut Ui, command: &str| {
+        write(
+            project,
+            "trino.toml",
+            &format!("[project]\nname = \"kart\"\n[editor]\nafter_save = [\"{command}\"]\n"),
+        );
+        let a = h.state_mut();
+        a.after_save
+            .allow(Path::new(""), &[command.into()], true, &mut a.log);
+    };
+    let last = |h: &Ui| h.state().log.last().unwrap().text.clone();
+    // It reads the files in the environment. It fails for the scene, and then
+    // does its work for a prefab: the scene is as it was.
+    script(
+        project,
+        "told.sh",
+        "case $TRINO_SAVED in *showcase*) if [ -f fail ]; then exit 3; fi;; esac\n",
+    );
+    write(project, "fail", "");
+    runs(&mut h, "./told.sh");
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    told(&mut h, project);
+    run(&mut h, Cmd::SavePrefab("prefabs/lamp".into()));
+    told(&mut h, project);
+    assert!(last(&h).contains("after the save: done"), "{}", last(&h));
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play.is_none());
+    assert_eq!((refused(&h), games()), (4, 2));
+    assert!(last(&h).contains("for scenes/showcase.scene.ron. Play again"));
+    // It is not there.
+    runs(&mut h, "./no-such-tool");
+    nudge(&mut h);
+    run(&mut h, Cmd::TogglePlay);
+    told(&mut h, project);
+    assert!(said(h.state(), "`./no-such-tool` did not start"));
+    assert!(h.state().play.is_none() && h.state().play_waits.is_none());
+    assert_eq!((refused(&h), games()), (5, 2));
     leave_temp_project(&repo);
 }
 

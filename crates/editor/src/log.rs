@@ -314,6 +314,7 @@ impl Log {
             .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::same(6))
             .show(ui, |ui| {
+                let room = ui.available_height();
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
@@ -340,16 +341,36 @@ impl Log {
                                     Level::Info => c::TEXT,
                                     other => other.color(),
                                 };
-                                ui.label(RichText::new(&e.text).monospace().color(color));
-                                if let Some(a) = &e.action
-                                    && ui
-                                        .add(egui::Button::new(
-                                            RichText::new(format!("{} {}", a.glyph(), a.label()))
-                                                .color(c::ACCENT),
-                                        ))
-                                        .clicked()
-                                {
+                                let text = |t: &str| RichText::new(t).monospace().color(color);
+                                let Some(a) = &e.action else {
+                                    ui.label(text(&e.text));
+                                    return;
+                                };
+                                let (head, asked) = match e.text.split_once('\n') {
+                                    Some((head, asked)) => (head, Some(asked)),
+                                    None => (e.text.as_str(), None),
+                                };
+                                ui.label(text(head));
+                                let all = asked.is_none_or(|asked| {
+                                    ui.end_row();
+                                    let shown = box_of(ui, room, e.at, text(asked));
+                                    ui.end_row();
+                                    shown
+                                });
+                                let label = format!("{} {}", a.glyph(), a.label());
+                                let button =
+                                    egui::Button::new(RichText::new(label).color(c::ACCENT));
+                                if ui.add(button).clicked() {
                                     clicked = Some(a.clone());
+                                }
+                                if !all {
+                                    let len = asked.unwrap_or_default().chars().count();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{len} characters: scroll the box to read them all"
+                                        ))
+                                        .color(c::WARN),
+                                    );
                                 }
                             });
                         }
@@ -359,6 +380,27 @@ impl Log {
             self.clicked = clicked;
         }
     }
+}
+
+/// `text` in a box that shows its beginning, however long it is, and scrolls
+/// inside itself: what a button is about does not leave the Console (`room`
+/// points high) by the top while the button stays. Whether all of it shows.
+fn box_of(ui: &mut egui::Ui, room: f32, id: Instant, text: RichText) -> bool {
+    let frame = egui::Frame::new()
+        .fill(c::BG2)
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(6, 4));
+    let area = frame.show(ui, |ui| {
+        // (Not the row's own layout, which centers what is in it.)
+        ui.vertical(|ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(id)
+                .max_height((room * 0.4).clamp(32.0, 160.0))
+                .show(ui, |ui| ui.add(egui::Label::new(text).wrap()))
+        })
+    });
+    let area = area.inner.inner;
+    area.content_size.y <= area.inner_rect.height() + 1.0
 }
 
 #[cfg(test)]

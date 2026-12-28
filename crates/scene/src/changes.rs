@@ -12,7 +12,9 @@ use crate::prefab::{
     BlockOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride, apply_overrides,
     find_by_name_path_ref,
 };
-use crate::{Entity, ModelComponent, PropField, PropsComponent, Scene, Target, resolve_for};
+use crate::{
+    Entity, ModelComponent, PropField, PropsComponent, Scene, Target, authored, resolve_for,
+};
 
 /// One thing an instance changes ([`PrefabInstance::changes`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -850,13 +852,14 @@ impl Library {
         let prefab = self.prefabs.get(logical).ok_or_else(unknown)?;
         let mut content = prefab.clone();
         let (mut changes, stale, unfit) = fitting(changes, &prefab.root);
-        let mut kept = Vec::new();
+        let mut kept: Vec<Override> = Vec::new();
         match &mut content.base {
             None => drop(apply_overrides(&mut content.root, &changes)),
             Some(inst) => {
                 let base = self.prefabs.get(&inst.path).ok_or_else(unknown)?;
                 // (What is said of a part that one of them removes goes too.)
                 changes.sort_by_key(|c| (c.removed, Reverse(c.target.len())));
+                let gone: Vec<_> = changes.iter().filter(|c| c.removed).cloned().collect();
                 let mut said = Said::new(std::mem::take(&mut inst.overrides));
                 for c in changes {
                     let whole = c.clone();
@@ -865,6 +868,12 @@ impl Library {
                     }
                 }
                 inst.overrides = said.all.into_iter().flatten().collect();
+                // (Nor does it stay: it would be of the next part of that name.)
+                kept.retain(|k| {
+                    let itself = |g: &Override| k.removed && same_part(&k.target, &g.target);
+                    let mut ups = gone.iter().filter(|g| is_under(&k.target, &g.target));
+                    ups.all(itself)
+                });
             }
         }
         let why = |o: &Override| {
@@ -900,6 +909,7 @@ impl Library {
         let logical = given.prefab.clone();
         let targets = self.apart(scene);
         let before = self.told(&logical, scene, targets);
+        let led = self.astray(&logical);
         let prefab = self.prefabs[&logical].clone();
         self.insert_prefab(&logical, given.content);
         let instance = put_at(scene, path, left);
@@ -909,7 +919,15 @@ impl Library {
             now.retain(|m| !before.contains(m));
         }
         let root = &self.prefabs[&logical].root.name;
-        if let Some((part, r)) = named_in(changes, root, &now[0]) {
+        // (In a part that is hidden too: the bake says nothing of it, yet.)
+        let mut astray = self.astray(&logical);
+        astray.retain(|name| !led.contains(name));
+        let refers = now[0]
+            .iter()
+            .filter_map(|(_, m)| Some(m.split_once("refers to `")?.1));
+        let refers = refers.filter_map(|m| m.split('`').next());
+        let nowhere = refers.chain(astray.iter().map(|(_, to)| &**to)).collect();
+        if let Some((part, r)) = named_in(changes, root, &nowhere) {
             let part = part_name(&part, root);
             let why = format!(
                 "`{part}` refers to `{r}`, which other instances of `{logical}` would not have (it \
@@ -950,20 +968,28 @@ impl Library {
             all.flat_map(|(t, all)| all.into_iter().map(move |m| (t, m)))
                 .collect()
         };
-        let any = |name: &str| {
-            let mut any = Scene::new("any");
-            any.entities.push(Entity {
-                prefab: Some(PrefabInstance::new(name)),
-                ..Entity::new(ANY)
-            });
-            of(&any)
-        };
         let from = |v: &&String| *v != logical && self.comes_from(v, logical);
         let variants = self.variants.keys().filter(from);
-        let mut all = vec![any(logical)];
-        all.extend(variants.map(|v| any(v)));
+        let mut all = vec![of(&any_instance(logical))];
+        all.extend(variants.map(|v| of(&any_instance(v))));
         all.push(of(scene));
         all
+    }
+
+    /// The names that lead nowhere, or to several, in any instance of the
+    /// prefab `logical`, whether it is seen or not, each with whose it is.
+    fn astray(&self, logical: &str) -> HashSet<(String, String)> {
+        let scene = any_instance(logical);
+        let all = authored(&scene, self);
+        let mut out = HashSet::new();
+        for (i, e) in all.entities.iter().enumerate() {
+            let fields = e.entity.blocks().flat_map(|b| &b.fields);
+            let refs = fields.flat_map(|f| f.value.refs());
+            let wrong = refs.filter_map(|r| all.target(i, r).err());
+            let to = wrong.filter_map(|why| Some(why.split('`').nth(1)?.to_string()));
+            out.extend(to.map(|to| (e.name.clone(), to)));
+        }
+        out
     }
 
     /// Is `base` one of the bases of the prefab `logical`?
@@ -1214,15 +1240,23 @@ fn part_name<'a>(target: &'a str, root: &'a str) -> &'a str {
     }
 }
 
-/// The first name in `changes`, of a prefab whose root is `root`, that `told`,
-/// of any instance of it, says leads nowhere: the part it is said of, and it.
-fn named_in(changes: &mut [Override], root: &str, told: &[Told]) -> Option<(String, String)> {
-    const SAYS: &str = "refers to `";
-    let nowhere = told.iter().filter_map(|(_, m)| {
-        let name = &m[m.find(SAYS)? + SAYS.len()..];
-        name.split('`').next()
+/// A scene with an instance of `logical` that says nothing.
+fn any_instance(logical: &str) -> Scene {
+    let mut any = Scene::new("any");
+    any.entities.push(Entity {
+        prefab: Some(PrefabInstance::new(logical)),
+        ..Entity::new(ANY)
     });
-    let nowhere: HashSet<&str> = nowhere.collect();
+    any
+}
+
+/// The first name in `changes`, of a prefab whose root is `root`, that is one
+/// of `nowhere`, as any instance of it has them: the part it is said of, and it.
+fn named_in(
+    changes: &mut [Override],
+    root: &str,
+    nowhere: &HashSet<&str>,
+) -> Option<(String, String)> {
     let mut found = None;
     if nowhere.is_empty() {
         return found;

@@ -9,11 +9,12 @@
 //! thread, over the files as they are on disk: after each save, for the file
 //! saved, and by the button for all of them.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText};
-use trino_asset_pipeline::scene_check::{Checker, Level, Problem, scene_files};
+use trino_asset_pipeline::scene_check::{Checker, Level, Problem, in_levels, scene_files};
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
@@ -40,18 +41,44 @@ pub struct Checked {
 impl Checked {
     /// `new` in the place of what was said of its files, of the project and
     /// of its prefabs. What was said of the other scenes stays while they
-    /// `exist`, and what takes two scenes to see until a check reads both.
+    /// `exist`, what takes two scenes to see until a check reads both, and what
+    /// is wrong with a part in one level until that level is checked again:
+    /// the check of another one reads the part too, and says nothing of it.
     fn take(&mut self, new: Checked, exists: impl Fn(&Path) -> bool) {
         self.scenes.retain(|f| exists(f));
         let known = |f: &PathBuf| self.scenes.contains(f) || new.scenes.contains(f);
         let other = |f: &PathBuf| self.scenes.contains(f) && !new.scenes.contains(f);
-        self.rows.retain(|r| match (&r.file, &r.across) {
+        self.rows.retain_mut(|r| match (&r.file, &r.across) {
             (Some(a), Some(b)) => known(a) && known(b) && (other(a) || other(b)),
-            (Some(a), None) => other(a),
+            (Some(a), None) if r.levels.is_empty() => other(a),
+            (Some(a), None) => {
+                r.levels.retain(|level| other(level));
+                // (The part was read, and not for these: it is in another.)
+                r.shared |= !other(a);
+                known(a) && !r.levels.is_empty()
+            }
             (None, _) => false,
         });
         self.scenes.retain(|f| !new.scenes.contains(f));
-        self.rows.extend(new.rows);
+        // What is said of a part in one more level is one row.
+        let kept: Vec<Option<usize>> = {
+            let parts = self.rows.iter().enumerate();
+            let parts = parts.filter(|(_, r)| !r.levels.is_empty());
+            let parts: HashMap<_, usize> = parts.map(|(i, r)| (r.same(), i)).collect();
+            let new = new.rows.iter();
+            new.map(|r| parts.get(&r.same()).copied()).collect()
+        };
+        for (row, kept) in new.rows.into_iter().zip(kept) {
+            match kept {
+                Some(i) if !row.levels.is_empty() => {
+                    let levels = &mut self.rows[i].levels;
+                    levels.extend(row.levels);
+                    levels.sort();
+                    levels.dedup();
+                }
+                _ => self.rows.push(row),
+            }
+        }
         self.scenes.extend(new.scenes);
     }
 }
@@ -74,6 +101,10 @@ pub struct Row {
     pub live: bool,
     /// The other scene it takes to see it ([`Problem::across`]).
     pub across: Option<PathBuf>,
+    /// The levels `file` is a part of that have it ([`Problem::levels`]), and
+    /// whether there are others ([`Problem::shared`]).
+    pub levels: Vec<PathBuf>,
+    pub shared: bool,
 }
 
 impl Row {
@@ -87,7 +118,26 @@ impl Row {
             message: p.message,
             live: p.resolved,
             across: p.across.map(named),
+            levels: p.levels.into_iter().map(named).collect(),
+            shared: p.shared,
         }
+    }
+
+    /// What makes two rows one: all but the levels.
+    fn same(&self) -> impl std::hash::Hash + Eq + '_ {
+        (&self.file, &self.entity, &self.message, &self.across)
+    }
+
+    /// Where it is, before what is wrong: the file, unless it is `open`, and
+    /// the level when the file is in several.
+    fn place(&self, open: &Path) -> String {
+        let file = self.file.as_deref().filter(|f| *f != open);
+        let file = file.map(|f| f.display().to_string());
+        let levels = self
+            .shared
+            .then(|| format!("({})", in_levels(&self.levels)));
+        let place: Vec<String> = file.into_iter().chain(levels).collect();
+        place.join(" ")
     }
 
     /// The entity it is about in `scene`, where it is now.
@@ -186,6 +236,8 @@ impl App {
                 message: said[i].clone(),
                 live: true,
                 across: None,
+                levels: Vec::new(),
+                shared: false,
             }
         });
         let checked = self.checked_only().skip(rest.start - said.len());
@@ -278,7 +330,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         let text = match (&app.problems.checked, app.problems.running()) {
             (_, true) => "Checking…".into(),
             (None, _) => "Checked at each save".into(),
-            (Some(c), _) => format!("Last check: {} scene(s) and the prefabs", c.scenes.len()),
+            (Some(c), _) => format!(
+                "Last check: {} scene file(s) and the prefabs",
+                c.scenes.len()
+            ),
         };
         ui.label(RichText::new(text).color(c::TEXT_FAINT));
     });
@@ -302,15 +357,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     Level::Error => (icon::X_CIRCLE, c::ERROR),
                     Level::Warning => (icon::WARNING, c::WARN),
                 };
-                let here = row.file.as_ref() == Some(&app.doc.path);
                 let mut text = egui::text::LayoutJob::default();
                 let mut add = |s: &str, color| {
                     let font = egui::TextStyle::Body.resolve(ui.style());
                     text.append(s, 0.0, egui::TextFormat::simple(font, color));
                 };
                 add(&format!("{glyph}  "), color);
-                if let Some(file) = row.file.as_ref().filter(|_| !here) {
-                    add(&format!("{}  ", file.display()), c::TEXT_FAINT);
+                let place = row.place(&app.doc.path);
+                if !place.is_empty() {
+                    add(&format!("{place}  "), c::TEXT_FAINT);
                 }
                 add(&row.message, c::TEXT);
                 let label = egui::Label::new(text)
@@ -413,6 +468,8 @@ mod tests {
             message: message.into(),
             live: false,
             across: None,
+            levels: Vec::new(),
+            shared: false,
         };
         let check = |scenes: &[&str], rows: &[Row]| Checked {
             scenes: scenes.iter().map(PathBuf::from).collect(),
@@ -445,6 +502,8 @@ mod tests {
             message: format!("a type here, another in {other}"),
             live: false,
             across: Some(other.into()),
+            levels: Vec::new(),
+            shared: false,
         };
         let check = |scenes: &[&str], rows: &[Row]| Checked {
             scenes: scenes.iter().map(PathBuf::from).collect(),
@@ -466,5 +525,82 @@ mod tests {
         all.take(check(&[a, b], &[clash(b, a, 0)]), there);
         all.take(check(&[b], &[]), |f| f != Path::new(a));
         assert_eq!(all.rows, []);
+    }
+
+    /// Issue #337: a part of two levels. The check of one of them reads the
+    /// part and says what it breaks there alone: what was said for the other
+    /// stays until that one is checked, and what both have is one row.
+    #[test]
+    fn a_problem_of_a_part_stays_while_one_of_its_levels_has_it() {
+        let (bay, lake) = ("scenes/bay.scene.ron", "scenes/lake.scene.ron");
+        let gate = "scenes/gate.scene.ron";
+        let row = |message: &str, levels: &[&str], shared: bool| Row {
+            level: Level::Error,
+            file: Some(gate.into()),
+            entity: Some(vec![0]),
+            name: "gate".into(),
+            message: message.into(),
+            live: false,
+            across: None,
+            levels: levels.iter().map(PathBuf::from).collect(),
+            shared,
+        };
+        let check = |level: &str, rows: &[Row]| Checked {
+            scenes: vec![level.into(), gate.into()],
+            rows: rows.to_vec(),
+        };
+        let there = |_: &Path| true;
+        // The bay is its only level, then the lake lists it too.
+        let mut all = check(bay, &[row("no lever", &[bay], false)]);
+        all.take(check(lake, &[row("a tag", &[lake], true)]), there);
+        let both = [row("no lever", &[bay], true), row("a tag", &[lake], true)];
+        assert_eq!(all.rows, both);
+        // The bay again: the lever is there now, and the tag is wrong in both.
+        all.take(check(bay, &[row("a tag", &[bay], true)]), there);
+        assert_eq!(all.rows, [row("a tag", &[bay, lake], true)]);
+        // Mended for one of them, and then for the other.
+        all.take(check(lake, &[]), there);
+        assert_eq!(all.rows, [row("a tag", &[bay], true)]);
+        all.take(check(bay, &[]), there);
+        assert_eq!(all.rows, []);
+        // A level that is gone takes what was wrong in it.
+        let mut all = check(bay, &[row("no lever", &[bay], true)]);
+        all.take(check(lake, &[]), |f| f != Path::new(bay));
+        assert_eq!(all.rows, []);
+        // And so does the part.
+        let mut all = check(bay, &[row("no lever", &[bay], true)]);
+        let other = Checked {
+            scenes: vec!["scenes/a.scene.ron".into()],
+            rows: vec![],
+        };
+        all.take(other, |f| f != Path::new(gate));
+        assert_eq!(all.rows, []);
+    }
+
+    /// The level is named where the file alone does not say which: a part of
+    /// more than one.
+    #[test]
+    fn a_row_names_the_levels_of_a_shared_part() {
+        let mut row = Row {
+            level: Level::Error,
+            file: Some("scenes/gate.scene.ron".into()),
+            entity: None,
+            name: String::new(),
+            message: "wrong".into(),
+            live: false,
+            across: None,
+            levels: vec!["scenes/bay.scene.ron".into()],
+            shared: false,
+        };
+        let (here, elsewhere) = ("scenes/gate.scene.ron", "scenes/bay.scene.ron");
+        assert_eq!(row.place(Path::new(elsewhere)), here);
+        assert_eq!(row.place(Path::new(here)), "");
+        row.shared = true;
+        let level = "(in the level scenes/bay.scene.ron)";
+        assert_eq!(row.place(Path::new(here)), level);
+        assert_eq!(row.place(Path::new(elsewhere)), format!("{here} {level}"));
+        row.levels.push("scenes/lake.scene.ron".into());
+        let levels = "(in the levels scenes/bay.scene.ron, scenes/lake.scene.ron)";
+        assert_eq!(row.place(Path::new(here)), levels);
     }
 }

@@ -186,6 +186,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   one with it is v12 (v10).
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
+- **A path through points, straight or smooth** (every target, GitHub #338,
+  [ADR 0108](docs/adr/0108-paths.md)): `trino_core::path::Path` over a `const` or over the points of an
+  entity's data in a baked scene. It says where it is by segment and by the distance along it, where it
+  is heading, and how long it is, with the same bits on every target.
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:

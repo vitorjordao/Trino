@@ -158,6 +158,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0096](adr/0096-exact-rotation.md) | A transform's exact rotation, a quaternion kept bit for bit beside the angles; a file says the lowest version that holds it; `authored`, the scene as written for a project's own bake |
 | [0101](adr/0101-transform-tools.md) | The editor's transform tools: local axes and pivot, steps of the project and the session, the absolute grid, vertex and surface snap, a selection as one body and what a transform cannot hold of it, view modes |
 | [0102](adr/0102-shape-tool.md) | The editor's Shape tool: dots on colliders, lights, the sun and a schema's gizmos that change the numbers the Inspector shows; a gizmo's offset, scale, color, arrow and label in `props.schema.ron` |
+| [0108](adr/0108-paths.md) | Paths through points, straight or a centripetal Catmull-Rom curve: one sampler in `trino-core` that the editor and a game share, by segment and by distance |
 
 ## Plans and history
 

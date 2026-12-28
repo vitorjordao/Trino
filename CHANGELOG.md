@@ -265,7 +265,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   written by a project's own tool: its format is stable. A scene that uses none keeps its bytes. A
   `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. Every RON text
   the engine writes ends its lines with `\n` on Windows too (it was `\r\n` there); saving over a scene or a
-  prefab whose lines end with `\r\n` in place still keeps them. A tool that writes RON of its own starts from
+  prefab whose lines end with `\r\n` in place still keeps them, and an animation graph is written whole, its
+  opening comments too. A tool that writes RON of its own starts from
   `trino_scene::pretty_config()`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each

@@ -27,16 +27,34 @@ fn pretty_ron_starts_from_the_one_configuration() {
     for dir in ["crates", "xtask/src", "apps", "examples"] {
         sources(&root.join(dir), &mut files);
     }
-    let mut found = Vec::new();
+    let (mut found, mut calls) = (Vec::new(), 0);
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
         let name = file.strip_prefix(root).unwrap().to_string_lossy();
+        let name = name.replace('\\', "/");
+        // The type's name, however it is written: a path, an alias, a `let`.
         for (i, line) in text.lines().enumerate() {
-            if line.contains("PrettyConfig::") {
-                found.push((name.replace('\\', "/"), i + 1));
+            let code = line.split("//").next().unwrap();
+            if code.contains("PrettyConfig") && !(name == ONLY && code.starts_with("pub fn ")) {
+                found.push((name.clone(), i + 1));
             }
         }
+        // And without its name: `Default::default()` as the argument.
+        let writes = |call: &str| text.matches(call).count();
+        let ron = writes("to_string_pretty(") + writes("to_writer_pretty(")
+            - writes("serde_json::to_string_pretty(")
+            - writes("serde_json::to_writer_pretty(");
+        let ours = writes("pretty_config()") - writes("fn pretty_config()");
+        assert!(
+            ron <= ours,
+            "{name}: {ron} pretty RON texts, {ours} of trino_scene::pretty_config()"
+        );
+        calls += ron;
     }
+    assert!(
+        calls >= 10,
+        "only {calls} found: does this look in the right place?"
+    );
     let elsewhere: Vec<_> = found.iter().filter(|(name, _)| name != ONLY).collect();
     assert!(
         elsewhere.is_empty(),

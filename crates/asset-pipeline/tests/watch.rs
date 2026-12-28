@@ -317,3 +317,45 @@ fn a_project_reached_by_another_path_names_its_files_the_same() {
         }
     }
 }
+
+/// A folder the project names that is a link, out of the project or to
+/// another folder in it: its files are told by the name the project gave it.
+#[cfg(unix)]
+#[test]
+fn a_watched_folder_that_is_a_link_keeps_the_name_it_was_given() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let elsewhere = dir.path().join("elsewhere/kept");
+    for d in [
+        &root.join("assets"),
+        &root.join("pc"),
+        &root.join("data/maps"),
+        &elsewhere,
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, root.join("levels")).unwrap();
+    std::os::unix::fs::symlink(root.join("data/maps"), root.join("maps")).unwrap();
+    std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let out = root.join("target/out");
+    bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel::<Changed>();
+    let also = ["levels".into(), "pc/../maps".into()];
+    let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    for (written, named) in [
+        (elsewhere.join("one.bin"), "levels/one.bin"),
+        (root.join("data/maps/two.bin"), "maps/two.bin"),
+    ] {
+        std::fs::write(written, "x").unwrap();
+        let told = rx.recv_timeout(Duration::from_secs(20));
+        let told = told.unwrap_or_else(|_| panic!("never told of {named}"));
+        assert_eq!(told.files, [named]);
+    }
+}

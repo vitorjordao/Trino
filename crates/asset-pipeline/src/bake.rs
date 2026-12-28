@@ -1420,12 +1420,28 @@ fn decode_wav(path: &Path) -> Result<(u32, u16, Vec<f32>), String> {
 }
 
 /// Returns Ok(true) if the file was (re)written, Ok(false) if identical.
+///
+/// The file is replaced whole: a running game loads baked files at any time,
+/// and takes no turn at the folder ([`crate::record::turn`]) that would hold
+/// a frame for as long as a bake takes.
 pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     if let Ok(existing) = std::fs::read(path)
         && existing == bytes
     {
         return Ok(false);
     }
-    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    // (A name of its own: two entries may share a file, on two threads.)
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}-{n}.part", std::process::id()));
+    let part = std::path::PathBuf::from(part);
+    let whole = std::fs::write(&part, bytes).and_then(|()| std::fs::rename(&part, path));
+    if whole.is_err() {
+        // Where the system does not replace a file someone reads.
+        let _ = std::fs::remove_file(&part);
+        std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
     Ok(true)
 }

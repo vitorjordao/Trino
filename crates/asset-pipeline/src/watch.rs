@@ -7,7 +7,7 @@
 //! textures/sounds under the same IDs).
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use notify_debouncer_full::notify::{EventKind, RecursiveMode};
@@ -117,10 +117,28 @@ fn passing(name: &str) -> bool {
             .any(|end| name.ends_with(end))
 }
 
+/// `path` by its words alone: `pc/../levels` is `levels`.
+fn plain(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if out.file_name().is_some() => {
+                out.pop();
+            }
+            part => out.push(part),
+        }
+    }
+    out
+}
+
 /// [`watch`] that also says which files changed, whether or not the bake
 /// reads them (ADR 0100): the assets, `scenes/`, `prefabs/`, `ui/`, and the
 /// project's folders in `also` (`levels`, written by a bake of its own; one
-/// that does not exist yet is left out). `on_change` runs after the rebake,
+/// that does not exist yet is left out). A file in one of these is named as
+/// `also` names the folder, which may be a link to anywhere. A scene of the
+/// manifest's in one of them is baked, as those of `scenes/` are. `on_change`
+/// runs after the rebake,
 /// and also when the bake failed or had nothing to do: a game that reads the
 /// file itself wants to know all the same.
 pub fn watch_project<F: Fn(Changed) + Send + 'static>(
@@ -143,7 +161,14 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     // folder as it was given comes first: a real one can be the beginning of
     // it (`game/pc/..`).
     let assets_name = PathBuf::from(assets_root.file_name().unwrap_or_default());
-    let mut roots: Vec<(PathBuf, PathBuf)> = Vec::new();
+    let also: Vec<(PathBuf, PathBuf)> = also
+        .iter()
+        .filter_map(|d| {
+            let real = project.as_ref()?.join(d).canonicalize().ok()?;
+            real.is_dir().then(|| (real, plain(d)))
+        })
+        .collect();
+    let mut roots = also.clone();
     if let Some(given) = &project {
         roots.push((given.clone(), PathBuf::new()));
         roots.extend(given.canonicalize().ok().map(|r| (r, PathBuf::new())));
@@ -156,13 +181,7 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
             .find_map(|(root, below)| Some((p.strip_prefix(root).ok()?, below)))?;
         Some(below.join(rest))
     };
-    let also: Vec<PathBuf> = also
-        .iter()
-        .filter_map(|d| {
-            let d = project.as_ref()?.join(d);
-            d.canonicalize().ok().filter(|d| d.is_dir())
-        })
-        .collect();
+    let also: Vec<PathBuf> = also.into_iter().map(|(real, _)| real).collect();
     // Baked scenes ([scenes.*]) also depend on scenes/ and prefabs/ (next
     // to assets/) and on materials.
     let scene_inputs = [
@@ -176,12 +195,13 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         PathBuf::from("prefabs"),
         PathBuf::from(crate::ui::UI_DIR),
     ];
-    let has_scenes = {
+    // The manifest's scenes, by file.
+    let scenes = {
         let root = assets_root.clone();
-        move || {
+        move || -> Vec<PathBuf> {
             crate::Manifest::load(&root.join("manifest.toml"))
-                .map(|m| !m.scenes.is_empty())
-                .unwrap_or(false)
+                .map(|m| m.scenes.values().map(|s| plain(s.file.as_ref())).collect())
+                .unwrap_or_default()
         }
     };
 
@@ -211,9 +231,11 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
                     };
                     // `assets/materials/` holds scene-layer RON, not bake
                     // inputs, and a folder of the game's own is not the
-                    // bake's to read.
-                    let own = also.iter().any(|d| p.starts_with(d)) && !under(&bakes);
-                    !own && (!under(&scene_inputs) || has_scenes())
+                    // bake's to read, but for a scene the manifest has there.
+                    if also.iter().any(|d| p.starts_with(d)) && !under(&bakes) {
+                        return rel.as_ref().is_some_and(|r| scenes().contains(r));
+                    }
+                    !under(&scene_inputs) || !scenes().is_empty()
                 }) {
                     // The stamp follows every rebake, so the next start of a
                     // tool that asks (`bake_if_stale`) finds the baked folder

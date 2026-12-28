@@ -990,6 +990,60 @@ mod tests {
         .unwrap();
     }
 
+    /// The editor and the game it runs bake into one folder: a bake waits for
+    /// the one that is at it, in this program or another.
+    #[test]
+    fn a_bake_waits_for_its_turn_at_the_folder() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let f = Folder::new();
+        std::fs::write(f.assets().join("manifest.toml"), "version = 1\n").unwrap();
+        let other = turn(&f.out()).expect("a lock on this system");
+        let (tx, rx) = channel();
+        let (assets, out) = (f.assets(), f.out());
+        let bake = std::thread::spawn(move || {
+            crate::bake_recorded(&assets, Platform::Pc, &out, 1, BakeMode::Changed).unwrap();
+            tx.send(()).unwrap();
+        });
+        let early = rx.recv_timeout(Duration::from_millis(500));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout), "it did not wait");
+        assert!(!f.out().join("index.toml").exists());
+        drop(other);
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        bake.join().unwrap();
+        assert!(f.out().join("index.toml").exists());
+    }
+
+    /// A game that loads a baked file while it is baked again reads the old
+    /// bytes or the new ones, never the beginning of the new.
+    #[test]
+    fn a_baked_file_is_replaced_whole() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let f = Folder::new();
+        let path = f.out().join("0123abcd.blob");
+        let bytes = |n: u8| vec![n; 4 << 20];
+        crate::bake::write_if_changed(&path, &bytes(0)).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 1..40 {
+                    assert!(crate::bake::write_if_changed(&path, &bytes(n)).unwrap());
+                }
+                assert!(!crate::bake::write_if_changed(&path, &bytes(39)).unwrap());
+                done.store(true, Ordering::Relaxed);
+            });
+            while !done.load(Ordering::Relaxed) {
+                // (Where a file someone replaces can't be opened: again.)
+                let Ok(read) = std::fs::read(&path) else {
+                    continue;
+                };
+                assert_eq!(read.len(), 4 << 20);
+                assert!(read.iter().all(|b| *b == read[0]));
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(f.out()).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+    }
+
     /// A master saved while it bakes and put back after: its hash is the
     /// one taken before, its baked file is the other's.
     #[test]

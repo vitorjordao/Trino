@@ -520,12 +520,17 @@ impl OrbitCam {
     /// scene's convention): an object given it faces where the view looks
     /// (its +Z along the view, +Y up). GameObject › Align With View.
     pub fn rotation_deg(&self) -> [f32; 3] {
-        let m = self.camera().view().m;
-        // The view matrix's rows are the camera's right, up and forward:
-        // its transpose is the camera's own rotation.
-        let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
-        turn::to_euler(&rot, [0.0; 3])
+        rotation_of(&self.camera())
     }
+}
+
+/// [`OrbitCam::rotation_deg`] of any camera, its roll with it.
+pub fn rotation_of(camera: &Camera3) -> [f32; 3] {
+    let m = camera.view().m;
+    // The view matrix's rows are the camera's right, up and forward:
+    // its transpose is the camera's own rotation.
+    let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
+    turn::to_euler(&rot, [0.0; 3])
 }
 
 // ----------------------------------------------------------- projection --

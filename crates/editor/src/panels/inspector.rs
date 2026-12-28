@@ -152,7 +152,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         .keys()
         .map(|n| format!("particles/{n}"))
         .collect();
-    let through = app.scene_view.through() == Some(path);
+    let through = app.scene_view.through().is_some_and(|t| t.path == path);
     let App {
         doc,
         project,
@@ -4432,7 +4432,7 @@ fn camera_component(
             false => (icon::EYE, "Look through"),
         };
         if ui.small_button(format!("{glyph} {text}")).clicked() {
-            cmds.push(Cmd::LookThrough((!through).then(|| path.to_vec())));
+            cmds.push(Cmd::LookThrough((!through).then(|| (path.to_vec(), 0))));
         }
         if ui
             .small_button(format!("{} Align with view", icon::VIDEO_CAMERA))

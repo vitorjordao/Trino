@@ -242,13 +242,15 @@ impl Index {
     }
 
     /// What a click at `pos` selects: the nearest model or pin under it, or
-    /// where only the colliders show, collider or pin.
+    /// where only the colliders show, collider or pin. The model of an item
+    /// `gone` from the picture is not there.
     pub fn pick(
         &self,
         proj: &Proj,
         items: &[DrawItem],
         models: Models,
         look: Look,
+        gone: &dyn Fn(usize) -> bool,
         pos: Pos2,
     ) -> Option<Vec<usize>> {
         if !proj.rect.contains(pos) {
@@ -266,6 +268,7 @@ impl Index {
             if !solids && e.kinds & MODEL != 0 && near((e.center, e.reach), o, d) {
                 let model = items[i].model.as_ref();
                 t = model.and_then(|(id, _)| models(*id)).and_then(met);
+                t = t.filter(|_| !gone(i));
             }
             if t.is_none() && e.kinds & PIN != 0 {
                 t = proj
@@ -283,12 +286,20 @@ impl Index {
     }
 
     /// The entities a box select takes: those whose origin shows inside
-    /// `rect`, nearest the eye first (the first becomes the active one).
-    pub fn inside(&self, proj: &Proj, items: &[DrawItem], rect: Rect) -> Vec<Vec<usize>> {
+    /// `rect`, nearest the eye first (the first becomes the active one), but
+    /// for the models `gone` from the picture.
+    pub fn inside(
+        &self,
+        proj: &Proj,
+        items: &[DrawItem],
+        gone: &dyn Fn(usize) -> bool,
+        rect: Rect,
+    ) -> Vec<Vec<usize>> {
         let mut hits: Vec<(f32, usize)> = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             if let Some(p) = proj.project(e.origin)
                 && rect.contains(p)
+                && !(e.kinds & MODEL != 0 && gone(i))
                 // (An instance's parts have its owner, and come in a row.)
                 && hits.last().is_none_or(|(_, last)| items[*last].owner != items[i].owner)
             {
@@ -370,7 +381,7 @@ mod tests {
             let look = [Look::Shaded, Look::Wireframe, Look::Colliders][round % 3];
             for _ in 0..200 {
                 let at = Pos2::new(10.0 + dice.roll(640) as f32, 20.0 + dice.roll(480) as f32);
-                let found = index.pick(&proj, items, &models, look, at);
+                let found = index.pick(&proj, items, &models, look, &|_| false, at);
                 let depth = pick(&proj, items, look, |i| index.is(i, PIN), at);
                 assert_eq!(found.is_some(), depth.is_some());
                 let part = found.map_or(0..0, |f| resolved.under(&f));
@@ -395,7 +406,7 @@ mod tests {
                     all.push(item.owner.clone());
                 }
             }
-            let mut inside = index.inside(&proj, items, rect);
+            let mut inside = index.inside(&proj, items, &|_| false, rect);
             boxed += inside.len();
             let extra = inside.clone();
             inside.sort();

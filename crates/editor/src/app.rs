@@ -231,7 +231,7 @@ pub enum Cmd {
     AlignViewToSelected,
     /// The Scene view through the camera of an entity (issue #339), or its own
     /// again.
-    LookThrough(Option<Vec<usize>>),
+    LookThrough(Option<crate::carried::CameraAt>),
     /// The scene's game camera (`environment.camera`) takes the Scene
     /// view's eye and pivot / the Scene view takes the game camera's.
     CameraToView,
@@ -2437,6 +2437,7 @@ impl App {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
                 self.parked = Some(std::mem::replace(&mut self.doc, doc));
+                self.scene_view.look_through(None);
                 self.parked_cam = Some(self.scene_view.cam);
                 self.asset_sel = None;
                 // Frame the prefab once it has been resolved this frame.
@@ -2453,6 +2454,7 @@ impl App {
                     self.save_doc()?;
                 }
                 if let Some(scene) = self.parked.take() {
+                    self.scene_view.look_through(None);
                     self.doc = scene;
                 }
                 if let Some(cam) = self.parked_cam.take() {
@@ -2950,12 +2952,17 @@ impl App {
                     .clone()
                     .ok_or("Align With View needs a selected entity")?;
                 let cam = self.scene_view.cam;
-                crate::ops::set_world_pose(
-                    &mut self.doc.scene,
-                    &path,
-                    cam.eye(),
-                    cam.rotation_deg(),
-                );
+                // (The view's own has no roll; the camera's may.)
+                let (eye, rotation) = match self.scene_view.through() {
+                    Some(t) if t.path == path => {
+                        let name = t.name();
+                        self.log.info(format!("the view is through {name} already"));
+                        return Ok(());
+                    }
+                    Some(t) => (t.camera.eye, crate::gizmo::rotation_of(&t.camera)),
+                    None => (cam.eye(), cam.rotation_deg()),
+                };
+                crate::ops::set_world_pose(&mut self.doc.scene, &path, eye, rotation);
             }
             Cmd::AlignViewToSelected => {
                 let path = self
@@ -2974,13 +2981,22 @@ impl App {
                 let dist = self.scene_view.cam.dist;
                 self.scene_view.cam.look_from(at, at + ahead * (dist / len));
             }
-            Cmd::LookThrough(path) => {
-                if let Some(path) = &path {
-                    crate::carried::camera_of(&self.resolved, path)
-                        .ok_or("this entity has no camera to look through")?;
-                    self.run(Cmd::FocusTab(Tab::Scene), ctx)?;
-                }
-                self.scene_view.look_through(path);
+            Cmd::LookThrough(None) => {
+                self.doc.follow(None);
+                self.scene_view.look_through(None);
+            }
+            Cmd::LookThrough(Some(camera)) => {
+                // (The document may have just changed.)
+                self.resolve_now();
+                let own = self.scene_view.cam;
+                let through = crate::carried::Through::new(&self.resolved, &camera, own);
+                let through = through.ok_or_else(|| {
+                    let why = crate::carried::no_camera(&self.doc.scene, &camera.0);
+                    format!("nothing to look through: {why}")
+                })?;
+                self.run(Cmd::FocusTab(Tab::Scene), ctx)?;
+                self.doc.follow(Some(camera.0));
+                self.scene_view.look_through(Some(through));
             }
             Cmd::CameraToView => {
                 if self.doc.is_prefab() {
@@ -3195,9 +3211,10 @@ impl App {
     /// view for when its tab comes back, and the one in front gets its own
     /// (the game camera's, the first time it shows).
     fn swap_scene_view(&mut self, leaving: &Path) {
+        // (Its own, not that of a camera it looked through.)
+        self.scene_view.look_through(None);
         self.scene_cams
             .insert(leaving.to_path_buf(), self.scene_view.cam);
-        self.scene_view.look_through(None);
         match self.scene_cams.get(&self.doc.path) {
             Some(cam) => self.scene_view.cam = *cam,
             None => {
@@ -4307,11 +4324,11 @@ impl App {
                 },
             );
         }
-        for (camera, _) in self.resolved.cameras() {
+        for i in self.index.all(crate::index::CAMERA) {
             add(
-                format!("Look through camera: {}", camera.name),
+                format!("Look through camera: {}", self.resolved.items[i].name),
                 "View",
-                Cmd::LookThrough(Some(camera.owner.clone())),
+                Cmd::LookThrough(Some(crate::carried::camera_at(&self.resolved, i))),
             );
         }
         add("Move to view".into(), "Ctrl+Alt+F", Cmd::MoveToView);
@@ -5849,6 +5866,16 @@ impl eframe::App for App {
         }
         let work = self.resolve_kept();
         let content = self.content();
+        // The Scene view goes with the camera it looks through, wherever the
+        // edits took it.
+        let (path, scene) = (self.doc.followed(), &self.doc.scene);
+        let kept = self.scene_view.keep_looking(path, scene, &self.resolved);
+        if let Err(why) = kept {
+            self.log.info(why);
+        }
+        if self.scene_view.through().is_none() && self.doc.followed().is_some() {
+            self.doc.follow(None);
+        }
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);
@@ -6306,6 +6333,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                         ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
                         ViewAction::ToggleEffects => app.effects = !app.effects,
+                        ViewAction::LookThrough(to) => app.cmds.push(Cmd::LookThrough(to)),
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));
                             app.scroll_to_budget = true;

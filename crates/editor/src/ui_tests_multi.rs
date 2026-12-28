@@ -707,6 +707,10 @@ fn an_inspector_of_several_fits() {
             let picture = |i: usize| format!("multi-{}-{}-{i}.png", size.x, names[0]);
             evidence(&mut h, &picture(0));
             crate::layout_audit::assert_clean(&mut h, size, true, &what);
+            if names[0] == "box" {
+                let only = "Of the 2 selected only this one has it.";
+                assert!(h.query_all_by_label(only).count() > 0, "{what}");
+            }
             let places = ["Copy the values of transform", "Add component", "  RON"];
             for (i, at) in places.into_iter().enumerate() {
                 h.get_by_label_contains(at).scroll_to_me();

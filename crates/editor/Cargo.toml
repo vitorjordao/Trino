@@ -33,6 +33,8 @@ egui-phosphor = { workspace = true }
 wgpu = { workspace = true }
 notify-debouncer-full = { workspace = true }
 ron = { workspace = true }
+# The project's editor settings (`assets/editor.ron`).
+serde = { workspace = true }
 png = { workspace = true }
 
 # Play: the game runs in its own process group, so Stop ends everything it

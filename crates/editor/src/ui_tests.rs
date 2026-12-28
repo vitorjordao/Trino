@@ -2943,7 +2943,7 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     assert!(h.state().dialog.is_none(), "no shortcut fired while flying");
     assert_eq!(
         h.state().scene_view.gizmo,
-        crate::gizmo::GizmoMode::Translate
+        crate::tools::gizmo::GizmoMode::Translate
     );
     assert!(now.eye().y > cam.eye().y, "E rises");
     let fwd = cam.target - cam.eye();
@@ -3085,13 +3085,13 @@ fn gizmo_drags_grab_the_handle_under_the_press() {
     let proj = crate::gizmo::Proj::new(&cam, (iw, ih), rect);
     let start = h.state().doc.scene.get(&rock).unwrap().transform.pos;
     let origin = Vec3::new(start[0], start[1], start[2]);
-    let g = crate::gizmo::Gizmo::new(&proj, origin);
+    let g = crate::tools::gizmo::Gizmo::new(&proj, origin, crate::tools::group::Frame::WORLD);
     let square = proj
         .project(origin + Vec3::new(g.len * 0.32, 0.0, g.len * 0.32))
         .unwrap();
     assert_eq!(
-        g.hit(&proj, crate::gizmo::GizmoMode::Translate, square),
-        Some(crate::gizmo::Handle::Plane(1))
+        g.hit(&proj, crate::tools::gizmo::GizmoMode::Translate, square),
+        Some(crate::tools::gizmo::Handle::Plane(1))
     );
     h.hover_at(square);
     h.run_steps(2);

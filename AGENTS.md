@@ -653,6 +653,14 @@ since #122.
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Transform tools in the editor (2026-12-27, ADR 0101, issue #332):** `crates/editor/src/tools/`.
+  - World or local axes (X), the active entity or the center as the pivot (Z), and the whole selection
+    turned and stretched as one body (`group.rs`). A turn writes positions and rotations, a stretch
+    positions and scales: the shear a transform cannot hold is left out.
+  - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
+    snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
+  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -2360,6 +2368,9 @@ cargo test --workspace
   and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
   `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a
   value "only shown" also tabs through it.
+- **A drag in the editor goes from where it began, never from the last frame**: added up, the frames lose
+  the bits of what is put back and leave the grid. And a direction it works along is `turn::unit`'s:
+  `Vec3::normalized` is up to 5e-6 off, a millimetre 200 m away.
 - **A list edited as text is matched by name, never by index** (ADR 0092 §5): reordered entities swapped
   their values under comments that stayed. When in doubt an item is new, and the lost comment is said.
 - **A new optional field in scene or prefab RON still bumps the version** (ADR 0092): serde drops a

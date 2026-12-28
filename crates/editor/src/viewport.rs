@@ -26,9 +26,13 @@ use trino_core::{
 use trino_platform_pc::{AoView, PcRenderer, PostView, ShadowView, SimProfile, StereoView};
 use trino_scene::{Resolved, Scene, Target, Transform};
 
-use crate::gizmo::{self, AxisEvent, Drag, Gizmo, GizmoMode, OrbitCam, Proj, RenderCam};
+use crate::gizmo::{self, AxisEvent, OrbitCam, Proj, RenderCam};
 use crate::project::Project;
 use crate::theme::{self, c, icon};
+use crate::tools::gizmo::{GizmoMode, Handle};
+use crate::tools::handle;
+use crate::tools::wire::Wire;
+use crate::tools::{Look, Tools};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewKind {
@@ -108,6 +112,8 @@ pub struct ViewInput<'a> {
     pub extra: &'a [Vec<usize>],
     /// Bumped by the app on any content change.
     pub rev: u64,
+    /// Raised by an edit, a reload or another asset, not by what only plays.
+    pub scene_rev: u64,
     pub time: f32,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
@@ -193,8 +199,11 @@ pub enum ViewAction {
     /// A box select (a left drag over empty space): these become the
     /// selection, or with Shift or Ctrl join it.
     SelectMany(Vec<Vec<usize>>, bool),
-    /// Live gizmo edit (the app's undo coalesces until release).
-    SetTransform(Vec<usize>, Transform),
+    /// Live gizmo edit of the selection (the app's undo coalesces until
+    /// release).
+    SetTransforms(Vec<(Vec<usize>, Transform)>),
+    /// The session's snap steps become the project's (`assets/editor.ron`).
+    SaveSnapSteps,
     Drop(AssetPayload, Vec3),
     ToggleAnimate,
     /// The budget HUD's platform lines were clicked: show the Inspector's
@@ -288,8 +297,13 @@ pub struct Viewport {
     /// Game view: a scene running in the editor (Play ▸ Play here).
     pub play: Option<crate::play::PlaySession>,
     pub gizmo: GizmoMode,
-    pub snap: bool,
-    drag: Option<(Vec<usize>, Drag)>,
+    /// The axes, the pivot, what a drag snaps to, and the drag.
+    pub tools: Tools,
+    look_rendered: Look,
+    /// The wireframe view's edges, from its first frame on.
+    wire: Option<Wire>,
+    /// The lines the last frame drew (the wireframe view).
+    pub wire_lines: usize,
     uploaded_gen: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
@@ -300,6 +314,8 @@ pub struct Viewport {
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
+    /// The frame it was last drawn in.
+    drawn: u64,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
     /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
@@ -388,8 +404,10 @@ impl Viewport {
                 .unwrap_or_default(),
             play: None,
             gizmo: GizmoMode::Translate,
-            snap: false,
-            drag: None,
+            tools: Tools::default(),
+            look_rendered: Look::default(),
+            wire: None,
+            wire_lines: 0,
             uploaded_gen: u64::MAX,
             rendered: None,
             flash: None,
@@ -409,6 +427,7 @@ impl Viewport {
             },
             hover: None,
             box_start: None,
+            drawn: 0,
             fly: false,
             hand: false,
             raw_motion: false,
@@ -753,8 +772,13 @@ impl Viewport {
         let mut lod = crate::budget::LodCounts::default();
         // The previewed quality preset's LOD bias (#55; 1 on the consoles).
         let bias = trino_core::Renderer::lod_bias(&*r);
+        // The wireframe and the colliders-only views draw no model's faces.
+        let look = match self.kind {
+            ViewKind::Scene => self.tools.look,
+            ViewKind::Game => Look::Shaded,
+        };
         for item in &input.resolved.items {
-            if !trino_core::vis::in_view(item.cell, visible) {
+            if look != Look::Shaded || !trino_core::vis::in_view(item.cell, visible) {
                 continue;
             }
             // LOD as the game sees it, from this view's camera (or at the
@@ -818,7 +842,8 @@ impl Viewport {
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
-            if let Some(g) = &item.glow
+            if look == Look::Shaded
+                && let Some(g) = &item.glow
                 && trino_core::vis::in_view(item.cell, visible)
             {
                 let p = place(&item.matrix).transform_point(trino_core::Vec3::ZERO);
@@ -867,6 +892,15 @@ impl Viewport {
             }
         }
         r.end_frame();
+        self.wire_lines = 0;
+        if look == Look::Wireframe {
+            let (device, queue) = (&self.render_state.device, &self.render_state.queue);
+            let wire = self.wire.get_or_insert_with(|| Wire::new(device));
+            let items = input.resolved.items.iter();
+            let models = items.filter_map(|i| Some((i.model.as_ref()?.0, place(&i.matrix))));
+            let picture = (r.offscreen_view(), (w, h));
+            self.wire_lines = wire.draw(device, queue, input.project, picture, &camera, models);
+        }
         self.stats = Stats {
             items: input.resolved.items.len(),
             tris,
@@ -1009,6 +1043,7 @@ impl Viewport {
             || self.cvd_rendered != self.cvd_view
             || self.cvd_filter_rendered != self.cvd_filter
             || self.post_rendered != self.post_view
+            || self.look_rendered != self.tools.look
             || self.stereo_rendered != (self.stereo_view, self.stereo_slider)
             || dynres_live
             || flipping
@@ -1018,6 +1053,7 @@ impl Viewport {
             self.cvd_rendered = self.cvd_view;
             self.cvd_filter_rendered = self.cvd_filter;
             self.post_rendered = self.post_view;
+            self.look_rendered = self.tools.look;
             self.stereo_rendered = (self.stereo_view, self.stereo_slider);
             self.render(input, internal);
             if size_changed {
@@ -1064,48 +1100,78 @@ impl Viewport {
                 .find(|i| i.owner == sel && !i.from_prefab)
         });
         // The View tool shows no gizmo: its left drag pans.
-        let gizmo = sel_item
-            .filter(|_| !self.hand)
-            .map(|item| Gizmo::new(&proj, gizmo::translation(&item.matrix)));
-        let hot_handle = match (&gizmo, mouse, &self.drag) {
-            (_, _, Some((_, d))) => Some(d.handle),
-            (Some(g), Some(m), None) if self.kind == ViewKind::Scene => g.hit(&proj, self.gizmo, m),
-            _ => None,
+        let editing = self.kind == ViewKind::Scene;
+        let held = self.tools.held(ui);
+        self.tools.check(input);
+        // The button may have been let go where nobody said so: behind
+        // another tab, in another window. A drag does not outlive that.
+        let frame = ui.ctx().cumulative_frame_nr();
+        let hidden = frame > self.drawn + 1;
+        self.drawn = frame;
+        let away = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
+        if hidden || ui.input(|i| i.events.iter().any(away)) {
+            self.tools.end();
+            self.box_start = None;
+        }
+        // Esc puts back what a drag did, and is nobody else's then (whatever
+        // is held with it: Ctrl snaps).
+        let esc = |e: &egui::Event| {
+            matches!(
+                e,
+                egui::Event::Key {
+                    key: egui::Key::Escape,
+                    pressed: true,
+                    ..
+                }
+            )
         };
-
+        if self.tools.dragging() && ui.input(|i| i.events.iter().any(esc)) {
+            ui.input_mut(|i| i.events.retain(|e| !esc(e)));
+            actions.extend(self.tools.cancel().map(ViewAction::SetTransforms));
+        }
+        let gizmo = if self.hand || sel_item.is_none() || !editing {
+            None
+        } else {
+            self.tools.gizmo(self.gizmo, &proj, input)
+        };
         // Drag start / update / end. A drag starts once the pointer has
         // moved past egui's threshold: the handle (and the drag's start) is
         // the one under where the button went down, not where the pointer is
         // by then (a quick drag off a thin handle grabbed its neighbour).
         let press = ui.input(|i| i.pointer.press_origin());
-        let press_handle = match (&gizmo, press) {
-            (Some(g), Some(p)) if self.kind == ViewKind::Scene => g.hit(&proj, self.gizmo, p),
-            _ => None,
+        let mode = self.gizmo;
+        let going = self.tools.dragging();
+        let mut over = |at: Option<Pos2>| {
+            // (A drag has its handle.)
+            let at = at.filter(|_| !going);
+            self.tools
+                .over(gizmo.as_ref()?, mode, &proj, input, at?, &held)
         };
-        if self.kind == ViewKind::Scene {
-            if response.drag_started_by(egui::PointerButton::Primary)
-                && !ui.input(|i| i.modifiers.alt)
-                && let (Some(h), Some(g), Some(item), Some(m)) =
-                    (press_handle, &gizmo, sel_item, press)
-                && let Some(local) = input.scene.get(&item.owner).map(|e| e.transform)
-                && let Some(d) = Drag::begin(self.gizmo, h, g, &proj, m, &item.matrix, local)
+        let press_handle = over(press);
+        let hot = match press_handle {
+            None if press.is_none() => over(mouse),
+            on => on,
+        };
+        if let (Some(h), Some(g), Some(m)) = (press_handle, &gizmo, press)
+            && response.drag_started_by(egui::PointerButton::Primary)
+            && !ui.input(|i| i.modifiers.alt)
+        {
+            self.tools.begin(g, mode, h, &proj, input, m);
+        }
+        let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
+        if self.tools.dragging() {
+            if let Some(m) = ui.input(|i| i.pointer.interact_pos())
+                && let Some(edits) = self.tools.drag(&proj, input, m, &held)
             {
-                self.drag = Some((item.owner.clone(), d));
+                actions.push(ViewAction::SetTransforms(edits));
             }
-            if let Some((path, d)) = &self.drag {
-                if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
-                    let snap = self.snap ^ ui.input(|i| i.modifiers.command);
-                    let t = d.update(&proj, m, snap);
-                    actions.push(ViewAction::SetTransform(path.clone(), t));
-                }
-                if !ui.input(|i| i.pointer.primary_down()) {
-                    self.drag = None;
-                }
+            if !ui.input(|i| i.pointer.primary_down()) {
+                self.tools.end();
             }
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
-        if self.kind == ViewKind::Scene && self.drag.is_none() {
+        if self.kind == ViewKind::Scene && !self.tools.dragging() {
             let (shift, alt, command) =
                 ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.modifiers.command));
             let typing = ui.ctx().egui_wants_keyboard_input();
@@ -1270,14 +1336,18 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let pick = |pos: Pos2| -> Option<Vec<usize>> { pick(&proj, input, pos) };
-        self.hover = if self.drag.is_none() && hot_handle.is_none() {
+        let look = self.tools.look;
+        let pick = |pos: Pos2| -> Option<Vec<usize>> { pick(&proj, input, look, pos) };
+        // (A click on the middle of the Move tool, or on a vertex, is one on
+        // what is there: only a drag takes those handles.)
+        let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
+        self.hover = if !self.tools.dragging() && hot_handle.is_none() {
             mouse.and_then(pick)
         } else {
             None
         };
         if response.clicked_by(egui::PointerButton::Primary)
-            && hot_handle.is_none()
+            && handle.is_none()
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
         {
@@ -1292,7 +1362,7 @@ impl Viewport {
         // ---- overlays -------------------------------------------------------
         // While playing, the Game view shows only the game.
         let playing = self.play.is_some();
-        if self.kind == ViewKind::Scene && self.show_colliders {
+        if editing && (self.show_colliders || look == Look::Colliders) {
             colliders(&painter, &proj, input);
             vis_volumes(&painter, &proj, input);
         }
@@ -1345,13 +1415,15 @@ impl Viewport {
         if self.kind == ViewKind::Scene
             && let Some(g) = &gizmo
         {
+            // (Where the drag has just taken it.)
+            let g = self.tools.gizmo(self.gizmo, &proj, input).unwrap_or(*g);
             g.draw(&painter, &proj, self.gizmo, hot_handle);
+            if let Some((_, Some(v))) = hot.filter(|_| !self.tools.dragging()) {
+                handle::draw_dot(&painter, &proj, v, c::ACCENT_TEXT);
+            }
             // The drag's angle / distance / factor, and the snap notches.
-            if let Some((_, d)) = &self.drag
-                && let Some(m) = ui.input(|i| i.pointer.interact_pos())
-            {
-                let snap = self.snap ^ ui.input(|i| i.modifiers.command);
-                d.feedback(&painter, &proj, m, snap);
+            if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
+                self.tools.feedback(&painter, &proj, m, &held);
             }
         }
 
@@ -2094,15 +2166,9 @@ impl Viewport {
                                 }
                             }
                             ui.separator();
-                            if theme::toggle_icon(
-                                ui,
-                                self.snap,
-                                icon::MAGNET,
-                                "Snap (hold Ctrl to invert): 0.25 m / 15° / 0.05",
-                            )
-                            .clicked()
-                            {
-                                self.snap = !self.snap;
+                            // (Before the grid, the colliders, the clips.)
+                            if self.tools.toolbar(ui, self.gizmo, 3) {
+                                actions.push(ViewAction::SaveSnapSteps);
                             }
                             if theme::toggle_icon(ui, self.show_grid, icon::GRID_FOUR, "Grid (G)")
                                 .clicked()
@@ -2609,14 +2675,22 @@ fn box_hits(proj: &Proj, input: &ViewInput, rect: Rect) -> Vec<Vec<usize>> {
     hits.into_iter().map(|(_, o)| o).collect()
 }
 
-fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {
+fn pick(proj: &Proj, input: &ViewInput, look: Look, pos: Pos2) -> Option<Vec<usize>> {
     if !proj.rect.contains(pos) {
         return None;
     }
     let (o, d) = proj.ray(pos);
     let mut best: Option<(f32, &Vec<usize>)> = None;
     for item in &input.resolved.items {
-        let t = match &item.model {
+        // Where only the colliders show, one is picked by its box.
+        let shown = item.collider.filter(|_| look == Look::Colliders);
+        let boxed = shown.and_then(|c| {
+            let b = c.local_aabb();
+            let (lo, hi) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
+            gizmo::ray_obb(o, d, &item.matrix, lo, hi)
+        });
+        let t = boxed.or_else(|| match &item.model {
+            Some(_) if look == Look::Colliders => None,
             Some((id, _)) => input
                 .project
                 .model_by_id(*id)
@@ -2628,7 +2702,7 @@ fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {
                     .map(|_| proj.depth(p))
             }
             None => None,
-        };
+        });
         if let Some(t) = t
             && best.is_none_or(|(bt, _)| t < bt)
         {

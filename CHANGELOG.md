@@ -149,6 +149,28 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
+  - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
+    Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;
+  - the magnet's settings: the steps of a move, a turn and a scale, for this session or saved for the
+    project (`assets/editor.ron`, which nothing bakes), and an absolute grid;
+  - vertex snap (hold V): one of the selection's vertices onto one of another model; surface snap (hold
+    Ctrl + Shift): the Move tool's middle slides the selection over floors, walls and ceilings, turned to
+    face out of them if asked;
+  - view modes: wireframe, colliders only.
+
+  What works in another way than before:
+  - the rings of the Rotate tool follow the mouse: they turned the entity against it;
+  - the handles of the Scale tool are drawn along the entity's own axes, the ones they change, with world
+    axes too; they stretch the whole selection about the pivot;
+  - a drag from the middle of the Move tool moves the selection over the view's plane: it began a box
+    select. On that handle Ctrl + Shift is surface snap; on the others Ctrl inverts the snapping with
+    Shift held too, as it did;
+  - Esc during a drag puts everything back, with no undo step: it cleared the selection and the drag went
+    on. Ctrl+Z during a drag undoes it, and a drag ends when its entities are deleted, reordered or
+    reloaded: it went on with the entity that took their place;
+  - a drag ends when another tab hides the view, and anything held in the editor is let go when its window
+    loses the focus: a value dragged is written as it is then, an asset on its way to a view is not added.
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
   `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
   from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites

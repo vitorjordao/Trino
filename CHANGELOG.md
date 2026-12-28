@@ -58,7 +58,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 - **Play in the editor asks the project's game to open the open scene**
   ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
-  the request starts as it did. To take part, see "What it gains". The arrow beside Play has the game from
+  the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from
   its own beginning, as before, and the button repeats the last choice in that project.
 - **A running game reloads what the editor has already baked.** Both bake into `target/assets/pc`; the one
   that came second found nothing to write and did not reload. Two programs that bake into one folder now
@@ -156,6 +156,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A game can be played from the editor on the open scene** ([PLAY_FROM_EDITOR.md](docs/PLAY_FROM_EDITOR.md),
+  [ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). `Platform::play_link` gives it
+  the scene and the point to start at (the scene's own, the Scene view's focus, the selected entity), each
+  file saved while it runs, and a clock for the editor's Pause (F9) and Step (F10). It is plain data, so a
+  game with levels of its own uses it too; `RunConfig::watch` names their folders. The `showcase` template
+  takes part. `None` on the consoles, the Web and in a package.
+- **`[editor] after_save` in `trino.toml`**: a command of the project's that the editor runs after a scene or
+  prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
+  Allow is pressed there.
+- **Pause and Step in Play here**, with the same keys.
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
   `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
   from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites

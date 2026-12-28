@@ -545,6 +545,14 @@ mod tests {
         assert!(d.dot(d) < 1e-6, "{:?}", p.pos);
         assert!((p.yaw.to_degrees() - 90.0).abs() < 1e-2, "{}", p.yaw);
         assert_eq!(entity_point(&scene, &[3]), None);
+        // An exact rotation is the one drawn, whatever the angles say.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        scene.entities[0].transform.rot = [0.0, 0.0, 0.0];
+        scene.entities[0].transform.quat = Some([0.0, half, 0.0, half]);
+        let (exact, _) = entity_point(&scene, &[0, 0]).unwrap();
+        assert!((exact.yaw - p.yaw).abs() < 1e-3, "{}", exact.yaw);
+        let d = exact.pos - p.pos;
+        assert!(d.dot(d) < 1e-6, "{:?}", exact.pos);
     }
 
     /// The manifest's name where the scene has one, else the file's.

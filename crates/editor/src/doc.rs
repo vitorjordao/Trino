@@ -159,6 +159,14 @@ impl Doc {
 
     /// Write to disk; returns the comments of the file the new text lacks.
     pub fn save(&mut self) -> Result<Vec<String>, String> {
+        if let DocKind::Prefab { logical } = &self.kind {
+            // (It may be one since it was opened.)
+            let there = std::fs::read_to_string(&self.path).unwrap_or_default();
+            if let Ok(there) = Prefab::from_ron(&there) {
+                not_a_variant(logical, &there)
+                    .map_err(|e| format!("not saved: {e}. Undo the edits here to leave it"))?;
+            }
+        }
         let text = self.to_text();
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -238,6 +246,20 @@ impl Doc {
         self.extra.clear();
         self.prune_selection();
         true
+    }
+}
+
+/// `prefab`, the file of `logical`, can be a document: a variant can not. It
+/// would open as the tree worked out from its base, and a save would write
+/// that in the place of what it changes.
+pub fn not_a_variant(logical: &str, prefab: &Prefab) -> Result<(), String> {
+    match &prefab.base {
+        None => Ok(()),
+        Some(base) => Err(format!(
+            "`{logical}` is a variant of `{}`, which the editor does not open yet: edit its \
+             file as text (or an instance of it, and Apply overrides)",
+            base.path
+        )),
     }
 }
 

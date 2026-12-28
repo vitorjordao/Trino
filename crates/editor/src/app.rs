@@ -460,11 +460,13 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
-        DocKind::Prefab { logical } => Prefab::from_ron(text).map(|p| {
+        DocKind::Prefab { logical } => {
+            let prefab = Prefab::from_ron(text)?;
+            crate::doc::not_a_variant(logical, &prefab)?;
             let mut s = Scene::new(logical.clone());
-            s.entities.push(p.root);
-            s
-        }),
+            s.entities.push(prefab.root);
+            Ok(s)
+        }
     }
 }
 
@@ -1637,6 +1639,11 @@ impl App {
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
         let disk = std::fs::read_to_string(&file).unwrap_or_default();
+        if prefab.base.is_none()
+            && let Ok(there) = Prefab::from_ron(&disk)
+        {
+            crate::doc::not_a_variant(&file.display().to_string(), &there)?;
+        }
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
         self.warn_lost(&file, &trino_scene::lost_comments(&disk, &text));
@@ -2306,15 +2313,12 @@ impl App {
                     .toast(Level::Ok, "prefab unpacked (instance made real)");
             }
             Cmd::EditPrefab(logical) => {
+                let known = self.lib.prefabs.get(&logical);
+                crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
-                let prefab = self
-                    .lib
-                    .prefabs
-                    .get(&logical)
-                    .ok_or("unknown prefab")?
-                    .clone();
+                let prefab = self.lib.prefabs[&logical].clone();
                 let path = Library::prefab_file(Path::new(""), &logical);
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
@@ -3116,9 +3120,9 @@ impl App {
             .insert(path.clone(), self.doc.disk_text.clone());
         if let DocKind::Prefab { logical } = &self.doc.kind {
             if let Some(root) = self.doc.scene.entities.first() {
+                // (With the variants that come from it.)
                 self.lib
-                    .prefabs
-                    .insert(logical.clone(), Prefab::new(root.clone()));
+                    .insert_prefab(logical.clone(), Prefab::new(root.clone()));
             }
             self.mark_lib_changed();
         }

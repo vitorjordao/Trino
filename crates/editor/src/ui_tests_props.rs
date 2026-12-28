@@ -344,6 +344,153 @@ fn a_block_is_pointed_at_and_a_curve_is_edited() {
     leave_temp_project(&repo);
 }
 
+/// A flag the file has and the schema doesn't stays when another is ticked,
+/// and goes when somebody says so.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_flag_the_schema_lacks_goes_only_when_asked() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    select(&mut h, "odd");
+    let flags = |h: &App_| {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "odd")).unwrap();
+        e.block("guard", 0).unwrap().get("hurt_by").unwrap().clone()
+    };
+    let has = |h: &App_, list: &[&str]| assert_eq!(flags(h), PropValue::Flags(names(list)));
+    each_step_is_one_undo(
+        &mut h,
+        &mut [
+            ("a flag on", &mut |h| {
+                press(h, "Prop hurt_by ice");
+                has(h, &["ice", "mud"]);
+            }),
+            ("off again", &mut |h| {
+                press(h, "Prop hurt_by ice");
+                has(h, &["mud"]);
+            }),
+            ("another", &mut |h| {
+                press(h, "Prop hurt_by wind");
+                has(h, &["wind", "mud"]);
+            }),
+            ("the one it lacks", &mut |h| {
+                press(h, "Remove mud from hurt_by");
+                has(h, &["wind"]);
+            }),
+        ],
+    );
+    assert!(h.query_by_label("Remove wind from hurt_by").is_none());
+    leave_temp_project(&repo);
+}
+
+/// An instance has its own value of each of the types, by the same widgets,
+/// and the prefab keeps its own.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_instance_overrides_the_new_types() {
+    const PREFAB: &str = r#"(version: 12, root: (name: "post", props: Some((kind: "guard", fields: [
+        (key: "mode", value: Enum("walk")),
+        (key: "moods", value: Enums(["calm"])),
+        (key: "hurt_by", value: Flags(["fire"])),
+        (key: "eye", value: Struct([(key: "range", value: F32(4.0)), (key: "sees", value: Enum("all"))])),
+        (key: "stops", value: Structs([])),
+        (key: "opens", value: Block((entity: ""))),
+        (key: "fade", value: Curve((keys: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.0)]))),
+    ]))))"#;
+    const SCENE: &str = r#"(version: 11, name: "s", entities: [
+        (name: "gate", props: Some((kind: "door", fields: [(key: "n", value: I32(1))]))),
+        (name: "one", prefab: Some((path: "prefabs/post"))),
+        (name: "two", prefab: Some((path: "prefabs/post"))),
+    ])"#;
+    let made = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, to| {
+        std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
+        std::fs::write(to.join("prefabs/post.prefab.ron"), PREFAB).unwrap();
+        std::fs::write(to.join("scenes/showcase.scene.ron"), SCENE).unwrap();
+    });
+    let Some((mut h, _tmp, repo)) = made else {
+        return;
+    };
+    select(&mut h, "one");
+    // The instance's own values, by key, and what it resolves to.
+    let own = |h: &App_, key: &str| {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "one")).unwrap();
+        let o = &e.prefab.as_ref().unwrap().overrides;
+        let mut all = o.iter().flat_map(|o| &o.props);
+        all.find(|f| f.key == key).map(|f| f.value.clone())
+    };
+    let drawn = |h: &App_, name: &str, key: &str| {
+        let items = &h.state().resolved.items;
+        let i = items.iter().find(|i| i.name == name).unwrap();
+        i.props.as_ref().unwrap().get(key).unwrap().clone()
+    };
+    press(&mut h, "More");
+    let gate = BlockRef {
+        entity: "gate".into(),
+        nth: 0,
+    };
+    let eye = vec![
+        PropField::new("range", PropValue::F32(6.0)),
+        PropField::new("sees", PropValue::Enum("all".into())),
+    ];
+    let steps = [
+        ("mode", PropValue::Enum("run".into())),
+        ("moods", PropValue::Enums(names(&["angry"]))),
+        ("hurt_by", PropValue::Flags(names(&["fire", "ice"]))),
+        ("eye", PropValue::Struct(eye)),
+        ("opens", PropValue::Block(gate)),
+    ];
+    for (key, want) in &steps {
+        let base = drawn(&h, "one/post", key);
+        assert_eq!(own(&h, key), None);
+        press(&mut h, &format!("Own {key}"));
+        assert_eq!(own(&h, key).as_ref(), Some(&base), "from the prefab's");
+        match *key {
+            "mode" => pick(&mut h, "Prop mode", "run"),
+            "moods" => pick(&mut h, "Prop moods 0", "angry"),
+            "hurt_by" => press(&mut h, "Prop hurt_by ice"),
+            "eye" => set_value(&mut h, "Prop eye range", 6.0),
+            _ => pick_entity(&mut h, "Prop opens", "gate"),
+        }
+        h.run_steps(3);
+        assert_eq!(own(&h, key).as_ref(), Some(want));
+        assert_eq!(drawn(&h, "one/post", key), *want);
+        assert_eq!(drawn(&h, "two/post", key), base, "the other instance");
+    }
+    press(&mut h, "Own stops");
+    press(&mut h, "Add to stops");
+    set_value(&mut h, "Prop stops 0 wait", 3.0);
+    press(&mut h, "Own fade");
+    set_value(&mut h, "Prop fade 1 value", 0.5);
+    h.run_steps(3);
+    let PropValue::Structs(stops) = drawn(&h, "one/post", "stops") else {
+        panic!("a list")
+    };
+    assert_eq!(stops[0][1], PropField::new("wait", PropValue::F32(3.0)));
+    let PropValue::Curve(fade) = drawn(&h, "one/post", "fade") else {
+        panic!("a curve")
+    };
+    assert_eq!(fade.keys[1].value, 0.5);
+    assert_eq!(h.state().resolved.warnings, [""; 0]);
+    // Saved, it asks for the version of its types, and reads back.
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let text = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    assert!(text.contains("version: 14"), "{text}");
+    let saved = Scene::from_ron(&text).unwrap();
+    assert_eq!(saved.entities, h.state().doc.scene.entities);
+    // One of them is given back.
+    press(&mut h, "Own mode");
+    h.run_steps(3);
+    assert_eq!(own(&h, "mode"), None);
+    assert_eq!(
+        drawn(&h, "one/post", "mode"),
+        PropValue::Enum("walk".into())
+    );
+    leave_temp_project(&repo);
+}
+
 /// What the schema refuses is shown as it is, with why, and looking writes
 /// nothing; every widget fits, at the smallest window too.
 #[test]

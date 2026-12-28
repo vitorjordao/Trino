@@ -369,20 +369,25 @@ impl<R> PropValue<R> {
         }
     }
 
-    /// Change every entity reference it holds ([`refs`](Self::refs)).
-    pub fn each_ref_mut(&mut self, f: &mut dyn FnMut(&mut R)) {
+    /// Change every entity reference it holds ([`refs`](Self::refs)). `at` is
+    /// the value's key; `f` gets the path of each reference's, as messages
+    /// write it (`stops[1].to`).
+    pub fn each_ref_mut(&mut self, at: &str, f: &mut dyn FnMut(&str, &mut R)) {
+        let mut group = |at: &str, fields: &mut Vec<PropField<R>>| {
+            for x in fields {
+                x.value.each_ref_mut(&format!("{at}.{}", x.key), f);
+            }
+        };
         match self {
-            PropValue::Entity(r) => f(r),
-            PropValue::Entities(rs) => rs.iter_mut().for_each(f),
-            PropValue::Block(b) => f(&mut b.entity),
-            PropValue::Blocks(bs) => bs.iter_mut().for_each(|b| f(&mut b.entity)),
-            PropValue::Struct(fields) => {
-                fields.iter_mut().for_each(|x| x.value.each_ref_mut(f));
-            }
+            PropValue::Struct(fields) => group(at, fields),
             PropValue::Structs(l) => {
-                let inside = l.iter_mut().flatten();
-                inside.for_each(|x| x.value.each_ref_mut(f));
+                let each = l.iter_mut().enumerate();
+                each.for_each(|(i, fields)| group(&format!("{at}[{i}]"), fields));
             }
+            PropValue::Entity(r) => f(at, r),
+            PropValue::Entities(rs) => rs.iter_mut().for_each(|r| f(at, r)),
+            PropValue::Block(b) => f(at, &mut b.entity),
+            PropValue::Blocks(bs) => bs.iter_mut().for_each(|b| f(at, &mut b.entity)),
             _ => {}
         }
     }
@@ -492,9 +497,12 @@ impl PropValue {
     }
 }
 
+/// Not a mistake in a schema's default: the asset is one to pick.
+pub(crate) const NO_ASSET: &str = "names an empty asset path";
+
 /// [`PropsComponent::problems`] of the fields of a block (`at` empty) or of
 /// the structure at the key `at`, `depth` structures deep.
-fn field_problems(fields: &[PropField], at: &str, depth: usize, out: &mut Vec<String>) {
+pub(crate) fn field_problems(fields: &[PropField], at: &str, depth: usize, out: &mut Vec<String>) {
     let whose = if at.is_empty() {
         "props".to_string()
     } else {
@@ -554,7 +562,7 @@ fn field_problems(fields: &[PropField], at: &str, depth: usize, out: &mut Vec<St
                 }
             }
             v if v.assets().iter().any(|a| a.is_empty()) => {
-                out.push(format!("props `{key}` names an empty asset path"));
+                out.push(format!("props `{key}` {NO_ASSET}"));
             }
             _ => {}
         }
@@ -594,6 +602,107 @@ impl PropsComponent {
         }
         field_problems(&self.fields, "", 0, &mut out);
         out
+    }
+}
+
+/// The fields an entity's file gives a block: all of them, or the ones an
+/// instance changes in a part of its prefab.
+pub(crate) enum Given<'a> {
+    Block(&'a PropsComponent),
+    Changes(&'a str, Vec<&'a PropField>),
+}
+
+/// What the file of `e` gives blocks: its own, then those of the parts of its
+/// prefab and of what the instance adds, each with where a message about it is
+/// (`name` is `e`'s name path). Not of what is below `e`, nor of what the
+/// prefab has.
+pub(crate) fn each_given(
+    e: &crate::Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, crate::Prefab>,
+    f: &mut dyn FnMut(&str, Given),
+) {
+    let many = e.blocks().count() > 1;
+    for (nth, block) in numbered(e.blocks()) {
+        f(&at_block(name, many, &block.kind, nth), Given::Block(block));
+    }
+    let instance = e.prefab.as_ref();
+    let Some((inst, prefab)) = instance.and_then(|i| Some((i, prefabs.get(&i.path)?))) else {
+        return;
+    };
+    for o in &inst.overrides {
+        let Some(part) = crate::prefab::find_by_name_path_ref(&prefab.root, &o.target) else {
+            continue;
+        };
+        let at = crate::prefab::part_path(name, &prefab.root.name, &o.target);
+        let many = part.blocks().count() > 1;
+        for (i, (nth, block)) in numbered(part.blocks()).enumerate() {
+            let at = at_block(&at, many, &block.kind, nth);
+            let changes = o.fields_of(i == 0, &block.kind, nth).collect();
+            f(&at, Given::Changes(&block.kind, changes));
+        }
+    }
+    for (at, added) in inst.added_at(name, &prefab.root.name) {
+        tree_given(added, &at, prefabs, f);
+    }
+}
+
+/// [`each_given`] of `e`, below `parent`, and of everything below it.
+fn tree_given(
+    e: &crate::Entity,
+    parent: &str,
+    prefabs: &BTreeMap<String, crate::Prefab>,
+    f: &mut dyn FnMut(&str, Given),
+) {
+    let name = format!("{parent}/{}", e.name);
+    each_given(e, &name, prefabs, f);
+    for c in &e.children {
+        tree_given(c, &name, prefabs, f);
+    }
+}
+
+/// What a name needs that a project with no schema does not have.
+pub(crate) fn needs_schema(key: &str) -> String {
+    let file = crate::schema::PROPS_SCHEMA_FILE;
+    format!("props `{key}` needs {file}, which says what it can be")
+}
+
+/// Everything wrong with the blocks in the file of `e`, its own and what its
+/// instance changes in the parts of its prefab, drawn or not: each by itself
+/// ([`PropsComponent::problems`]), then against the project's schema
+/// ([`check_entity`](crate::PropsSchema::check_entity)). The messages are the
+/// ones [`crate::resolve`] has, `name` being `e`'s name path. Not of what is
+/// below `e`, nor of where a reference goes.
+pub fn entity_problems(e: &crate::Entity, name: &str, lib: &crate::Library, out: &mut Vec<String>) {
+    each_given(e, name, &lib.prefabs, &mut |at, given| {
+        let mut own = Vec::new();
+        let fields = match given {
+            Given::Block(p) => {
+                own = p.problems();
+                p.fields.iter().collect()
+            }
+            Given::Changes(_, fields) => {
+                for f in &fields {
+                    field_problems(std::slice::from_ref(f), "", 0, &mut own);
+                }
+                fields
+            }
+        };
+        if lib.props_schema.is_none() {
+            for f in fields {
+                f.value.bake(&f.key, None, &mut |key, _, name| {
+                    let needs = needs_schema(key);
+                    if !matches!(name, Name::Entity(_)) && !own.contains(&needs) {
+                        own.push(needs);
+                    }
+                    0
+                });
+            }
+        }
+        out.extend(own.into_iter().map(|p| format!("{at}: {p}")));
+    });
+    if let Some(s) = &lib.props_schema {
+        s.check_entity(e, name, &lib.prefabs, out);
     }
 }
 

@@ -302,7 +302,9 @@ fn a_scripted_or_closed_editor_leaves_no_copy() {
     h.state_mut().doc.scene.entities[0].transform.pos[0] += 1.0;
     // (Not kept yet: the end of the window does it.)
     eframe::App::on_exit(h.state_mut());
-    assert_eq!(kept(), 1);
+    // (Whole at once: the process may end here.)
+    let left = crate::autosave::left_behind(std::path::Path::new("."));
+    assert_eq!((left.len(), kept()), (1, 1));
     drop(h);
 
     let mut h = start();
@@ -371,7 +373,7 @@ fn recovering_writes_no_file() {
         d
     };
     let mut many = vec![edited("lamp")];
-    for i in 0..12 {
+    for i in 0..40 {
         let mut scene = trino_scene::Scene::new("new");
         scene.entities.push(trino_scene::Entity::new("crate"));
         let path = format!("scenes/new-{i}.scene.ron").into();
@@ -389,7 +391,7 @@ fn recovering_writes_no_file() {
     let tree = text("tree");
 
     let mut h = start(size);
-    assert_eq!(h.state().left.len(), 14);
+    assert_eq!(h.state().left.len(), 42);
     let button = h.get_by_role_and_label(egui::accesskit::Role::Button, "Recover");
     let at = button.rect();
     assert!(at.min.y > 0.0 && at.max.y <= size.y, "{at:?}");
@@ -401,7 +403,7 @@ fn recovering_writes_no_file() {
     let app = h.state();
     assert_eq!(app.doc.path, file("tree"));
     assert!(app.doc.dirty());
-    assert_eq!(app.unsaved().len(), 13);
+    assert_eq!(app.unsaved().len(), 41);
     let waiting = crate::autosave::left_behind(root);
     let waiting: Vec<_> = waiting.iter().map(|l| l.path.clone()).collect();
     assert_eq!(waiting, [file("lamp")], "for the next start");

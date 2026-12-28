@@ -105,18 +105,47 @@ a console's RAM by it:
   crosses them, and moving an entity from one to the other is the most common thing to do with two files.
 - **A save writes the files whose text is another now**, the parts first and the level's own last, so that it
   never lists a part with no file. `Doc::unsaved` names them, in the question on closing too.
+- **What is on the screen goes with the undo; what the disk has does not.** For each part, whether it is in the
+  level or why not, and what its file says besides its entities, are in each undo step beside the scene. The text
+  each file had when it was last read or written, and what it is known to have now, are facts about the disk, and an
+  undo changes no disk. From the two:
+  - **The document is saved only when what is on the screen is what is on disk, in every file.** An undo past a
+    reload, a file deleted or broken outside, a mended part that an undo hid again: all are unsaved.
+  - **A save writes over no text that was never shown here**, nor writes a part whose entities are not in the
+    level. It looks at each file it is about to write. One with another text stops it, with the reason, and the next
+    save goes over that text; a warning that came with edits ("Save keeps yours") counts as that reason only while
+    there are edits to keep. **A broken file is never written over**: somebody is mending it. Mend it or delete it.
+    The exceptions are Recover, whose question says that it replaces the file, and a file that a save of this
+    document left half written.
+  - **It writes all the files or none**, since an entity may have gone from one to another. (A disk that fills up in
+    the middle is the exception: the files already written are saved, and the document knows which.)
+  - What stays out of a save is said after it.
+  All of this holds for a scene in one file and for a prefab.
 - **A file changed outside is read alone**: the edits of the others stay, unsaved. A part with edits of its own is
-  left as it is, like a scene. A copy kept for after a crash is of one file as well.
+  left as it is, like a scene; so is the level's own file when it no longer lists a part that has edits. A part that is
+  a link is followed at the file it leads to. A copy kept for after a crash is of one file as well.
+- **The order between roots of two files is in no file**, so changing only that is an undo step and nothing to save.
 - **The file picked in its row takes what is created**; a child is in its parent's. Entities change file by
   the row's menu or by a drop on the file's row, and one undo brings them back.
-- **Put away** (the eye of a file's row) takes a part out of the views, the picking and the selection, to work
-  on the rest. It stays in memory: its edits are saved with the others, and Play and the export have
-  it. Unloading it for real would save nothing that ADR 0099 did not, and would leave edits with no place to be.
-- **A part that does not open says why** in its row, and nothing writes its file. **Removing a part** from
-  the list keeps its file, and is refused while it has edits its file lacks.
+- **There is no unload: there is "put away", which hides.** The issue asked for parts that load and unload in the
+  editor. The eye of a file's row takes a part out of the views, the picking and the selection, to work on the rest,
+  and **the part stays in memory**: it frees none, its edits are saved with the others, its problems stay in the
+  Problems tab, and Play and the export have it. Unloading it for real would save nothing that ADR 0099 did not, and
+  would leave edits with no place to be.
+- **A part that does not open says why** in its row, and nothing writes its file. A name listed twice is one part, the
+  first, and the second row says so. **Removing a part** from the list keeps its file, and is refused while it has edits
+  its file lacks.
+- **A new scene does not take the name of a part** that an open level lists and has not saved yet.
 
 ## Not done
 
+- **A part opened by itself** has its references to the level's other files as errors in the Problems tab, while
+  `scene check` says nothing of them (section 3). The tab's live rows come from resolving the open document, which does
+  not know that a level lists it; to know, it would read every level of the project when a scene opens and again when
+  one changes, and then tell these errors from real ones by their text. Open the level to work on what crosses files.
+- **A part put away is still in memory** (section 5).
+- Between a save's look at a file and its write another program can still write it. No editor of text files closes that
+  gap without a lock.
 - A part placed somewhere else than where it was made, or twice: that is a prefab.
 - The budget of collision triangles (`cargo xtask physics check`) by pieces: it still counts the whole level.
 - A lock that says who edits a part. The files are text, and the project's version control says it.

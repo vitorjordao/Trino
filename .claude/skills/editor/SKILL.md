@@ -523,14 +523,21 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 ## A level in several files (issue #337, ADR 0105, `parts.rs`)
 
 - A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
-  each is (0 the level's own, `i` its part `i - 1`), `Doc::files` what each part's file said when it was read.
+  each is (0 the level's own, `i` its part `i - 1`). What each part's file says besides its entities, and why a part is
+  out of the level, is a `Parts` that goes with every undo step; what the disk has (`Files`) does not.
 - What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part`.
   A child's own `part` says nothing: ask `Doc::whose(path)`.
 - `Doc::save` writes the files whose text changed (`parts::changed`, which the kept copies use too) and
   returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.
-- A file that changed outside: `Doc::reload_file(file, text)`. Ask `Doc::holds(file)`, never `doc.path == file`.
+- `Doc::saved` is what the disk has as far as it is known, so `dirty()` is true after an outside change too. A save
+  **refuses** (`Err`, nothing written) over a text that was never shown here, once, and over a broken file always. After
+  a save that worked, `Doc::never_saved` says what is still not in it.
+- A file that changed outside: write it, then `Doc::outside(file)`, which reads it and says what it did. A test that
+  makes one up without writing it gets a refused save. Ask `Doc::holds(file)`, never `doc.path == file`.
+- `Doc::unsaved` works out the text of every file: never each frame (`dirty()` is the cheap one).
 - **Put away** is of the document and not of the scene: `resolved` leaves those parts out, so what reads it needs
-  nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit.
+  nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit. It hides
+  and does not unload: the part is in memory, is saved, and `App::away` keeps its problems.
 - The last check names a problem by the part's file and its index there: `Doc::root_of`.
 
 ## Water (ADR 0015)

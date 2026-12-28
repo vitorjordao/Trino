@@ -69,6 +69,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The editor saves over nothing it has not shown you**, in every scene and prefab (GitHub #337,
+  [ADR 0105](docs/adr/0105-levels-in-several-files.md)). When a file changed on disk and the editor had not said so,
+  Save stops and says why; Save again writes yours over it. Over a file that is broken on disk (conflict marks, for
+  example) it never saves: mend it or delete it first. A file deleted or changed outside makes the document unsaved,
+  so closing it asks.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -298,7 +303,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the files. Scenes are v17, written only for a level with parts. A project's own tool that reads scenes reads
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
   (`part`, `parts`). The editor opens the files as one level, with a row for each in the Hierarchy, and a save
-  writes only the ones that changed (File › Add File to Level).
+  writes only the ones that changed (File › Add File to Level). The eye of a file's row **puts it away**: hidden, to
+  work on the rest, and still in memory, saved, played and exported with the others. It is not an unload.
   - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has
     its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
   - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside

@@ -1143,9 +1143,10 @@ since #122.
   - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
   - Compare files with `level::real_file`, never paths; an entity by its place, never its name (two parts may each
     have a `rock`): a check that finds something returns the entity's index with the message.
-  - Editor: `parts.rs`. One document holds every file (`Doc::{files, paths, unsaved, reload_file}`); a new
-    root goes in `Doc::active_part()`; what shows or picks entities skips `Doc::is_away`; what plays, exports or
-    counts the level uses `Doc::flat()` or `Doc::whole()`. Tests: `ui_tests_parts.rs`.
+  - Editor: `parts.rs`. One document holds every file (`Doc::{holds, paths, unsaved, outside}`); a new
+    root goes in `Doc::active_part()`; what shows or picks entities skips `Doc::is_away` (put away is hidden, still
+    in memory); what plays, exports or counts the level uses `Doc::flat()` or `Doc::whole()`. A save refuses to go
+    over a text the document never showed. Tests: `ui_tests_parts.rs`, `parts_dice.rs`.
   - Tests: `crates/scene/tests/level.rs`, `crates/asset-pipeline/tests/scene_check.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;

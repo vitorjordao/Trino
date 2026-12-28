@@ -307,7 +307,7 @@ fn each_asset(item: &trino_scene::DrawItem, mut f: impl FnMut(&str, &str, &str))
     for (at, p) in item.blocks_at() {
         for (key, v) in p.fields.iter().flat_map(|f| f.leaves()) {
             for a in v.assets() {
-                f(&at, &key, &a);
+                f(&at, &key, a);
             }
         }
     }

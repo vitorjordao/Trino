@@ -2,6 +2,7 @@
 //! entity to select, and the project's tag list is held to.
 
 use std::path::Path;
+use std::slice::from_ref;
 
 use trino_asset_pipeline::scene_check::{Checker, Level, Report, scene_files};
 use trino_scene::Library;
@@ -954,8 +955,8 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
                 .collect()
         };
         assert_eq!(said("", ""), [], "{what}");
-        assert_eq!(said(&body, ""), [north.clone()], "{what}: the first");
-        assert_eq!(said("", &body), [south.clone()], "{what}: the second");
+        assert_eq!(said(&body, ""), from_ref(&north), "{what}: the first");
+        assert_eq!(said("", &body), from_ref(&south), "{what}: the second");
         let both = [north.clone(), south.clone()];
         assert_eq!(said(&body, &body), both, "{what}: both");
         // Hidden, it is in no draw list and still in the file: found another
@@ -1070,7 +1071,7 @@ fn a_part_of_two_levels_says_which_of_them_has_the_problem() {
     assert!(both.to_string().ends_with(&text), "{both}");
     let broken = r.problems.iter().find(|p| p.message.contains("`lever`"));
     let broken = broken.unwrap();
-    assert_eq!(broken.levels, [lake.clone()], "the bay has a lever");
+    assert_eq!(broken.levels, from_ref(&lake), "the bay has a lever");
     let text = format!("(in the level {})", lake.display());
     assert!(broken.to_string().ends_with(&text), "{broken}");
 

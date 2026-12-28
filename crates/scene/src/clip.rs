@@ -373,6 +373,8 @@ impl Room {
     fn all(entities: &[Entity], lib: &Library) -> Vec<Room> {
         struct Walk<'a> {
             lib: &'a Library,
+            /// The prefabs met, and whether there is a cell in them.
+            cells: HashMap<String, bool>,
             shown: Vec<Room>,
             hidden: Vec<Room>,
         }
@@ -387,10 +389,16 @@ impl Room {
                 mut shown: bool,
                 prefabs: &mut Vec<String>,
             ) {
+                crate::tally::visit();
+                let is_cell = matches!(e.vis, Some(VisComponent::Cell { .. }));
+                let inst = e.prefab.as_ref().filter(|i| self.has_cells(&i.path));
+                if !is_cell && inst.is_none() && e.children.is_empty() {
+                    return;
+                }
                 shown &= e.visible;
                 let name = format!("{above}{}", e.name);
                 let below = format!("{name}/");
-                if matches!(e.vis, Some(VisComponent::Cell { .. })) {
+                if is_cell {
                     let at = at.to_vec();
                     let rooms = match shown {
                         true => &mut self.shown,
@@ -398,7 +406,7 @@ impl Room {
                     };
                     rooms.push(Room { at, name });
                 }
-                if let Some(inst) = &e.prefab {
+                if let Some(inst) = inst {
                     self.lib.inside(inst, prefabs, |root, prefabs| {
                         self.visit(root, at, &below, shown, prefabs);
                     });
@@ -410,9 +418,21 @@ impl Room {
                     }
                 }
             }
+
+            /// Most prefabs have none, and a scene has thousands of instances
+            /// of them: those are not opened. (No override makes a cell.)
+            fn has_cells(&mut self, prefab: &str) -> bool {
+                if let Some(known) = self.cells.get(prefab) {
+                    return *known;
+                }
+                let has = has_cells(prefab, self.lib);
+                self.cells.insert(prefab.into(), has);
+                has
+            }
         }
         let mut walk = Walk {
             lib,
+            cells: HashMap::new(),
             shown: Vec::new(),
             hidden: Vec::new(),
         };
@@ -422,6 +442,27 @@ impl Room {
         walk.shown.append(&mut walk.hidden);
         walk.shown
     }
+}
+
+/// Is there a cell in the prefab at `path`, or in one that is in it?
+fn has_cells(path: &str, lib: &Library) -> bool {
+    let mut any = false;
+    let mut met = HashSet::from([path.to_string()]);
+    let mut left = vec![path.to_string()];
+    while let Some(prefab) = left.pop().filter(|_| !any) {
+        let Some(prefab) = lib.prefabs.get(&prefab) else {
+            continue;
+        };
+        walk(std::slice::from_ref(&prefab.root), &mut |e| {
+            any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
+            if let Some(inst) = &e.prefab
+                && met.insert(inst.path.clone())
+            {
+                left.push(inst.path.clone());
+            }
+        });
+    }
+    any
 }
 
 fn has_portals(entities: &[Entity]) -> bool {

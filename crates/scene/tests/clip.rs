@@ -524,6 +524,8 @@ fn joins(s: &Scene, lib: &Library) -> Vec<(Vec<usize>, Joins)> {
         .collect()
 }
 
+const PREFABS: [&str; 7] = ["inn", "house", "loop", "street", "there", "back", "crates"];
+
 /// Some entities of few names, each with a mark; the portals name cells there
 /// are by the ends of their paths.
 fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
@@ -538,7 +540,7 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
         let mut e = match dice.below(8) {
             0..=2 => cell(name),
             3 | 4 => portal(name, "", ""),
-            5 | 6 => instance(name, dice.one(&["inn", "house", "loop"])),
+            5 | 6 => instance(name, dice.one(&PREFABS)),
             _ => Entity::new(name),
         };
         e.tags = vec![format!("{mark}{n}")];
@@ -589,6 +591,14 @@ fn portals_of_copies_join_what_they_meant() {
     lib.prefabs.insert("house".into(), Prefab::new(house));
     let turns = with("loop", vec![cell("bar"), instance("again", "loop")]);
     lib.prefabs.insert("loop".into(), Prefab::new(turns));
+    // (No cell of its own: in the prefab in it, each in the other, none.)
+    let street = with("street", vec![instance("inn", "inn")]);
+    let there = with("there", vec![instance("back", "back")]);
+    let back = with("back", vec![instance("there", "there"), cell("bar")]);
+    let crates = with("crates", vec![Entity::new("room")]);
+    for prefab in [street, there, back, crates] {
+        lib.prefabs.insert(prefab.name.clone(), Prefab::new(prefab));
+    }
     let mut dice = Dice(0x2545_f491_4f6c_dd1d);
     let (mut to_copies, mut to_others) = (0, 0);
     for round in 0..4_000 {
@@ -605,7 +615,9 @@ fn portals_of_copies_join_what_they_meant() {
             top.retain(|p| refs == Refs::Scene || p.len() > 1);
             after.duplicate(&top, refs, &lib, |_| ())
         } else {
-            // As text, to the end of the document or anywhere in another.
+            // As text, anywhere in another document or to the end of this one:
+            // before a cell of the root that a portal means, that portal can not
+            // be told from one of the copy (ADR 0110).
             let clip = Clip::of(&before, &top, refs, &lib);
             let clip = Clip::from_ron(&clip.to_ron()).unwrap();
             let mut there = refs;
@@ -660,6 +672,37 @@ fn portals_of_copies_join_what_they_meant() {
         to_copies > 1_000 && to_others > 1_000,
         "{to_copies} {to_others}"
     );
+}
+
+/// A portal and a cell copied in a scene of many instances: what no portal can
+/// name is not gone into, whatever is copied and however often it is pasted.
+#[test]
+#[cfg(debug_assertions)]
+fn a_copy_opens_only_what_has_cells() {
+    use trino_scene::tally::visited;
+    let mut lib = inns();
+    let parts = (0..50).map(|i| Entity::new(format!("part{i}"))).collect();
+    lib.prefabs
+        .insert("rack".into(), Prefab::new(with("rack", parts)));
+    let door = portal("door", "room", "inn/bar");
+    let mut s = Scene::new("t");
+    s.entities = vec![
+        with("house", vec![cell("room"), door, instance("rack", "rack")]),
+        instance("inn", "inn"),
+    ];
+    s.entities
+        .extend((0..1_000).map(|i| instance(&format!("rack{i}"), "rack")));
+    let from = visited();
+    let clip = Clip::of(&s, &[vec![0], vec![2]], Refs::Scene, &lib);
+    for _ in 0..5 {
+        clip.clone()
+            .paste(&mut s, None, 9_999, Refs::Scene, &lib)
+            .unwrap();
+    }
+    assert_eq!(ends(&s, &[1_010, 1]), ["house-6/room", "inn/bar"]);
+    // (Its names, then its cells, for each paste.)
+    let each = (visited() - from) / 6;
+    assert!(each < 2 * 1_100, "{each} entities for each");
 }
 
 #[test]

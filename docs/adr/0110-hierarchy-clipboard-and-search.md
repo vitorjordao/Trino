@@ -67,6 +67,20 @@ several entities are copied.
 - The first line of a copy is read by count. In a text with an entity more or fewer than it says, added or
   taken out by hand, it means nothing: the entities are read as if they were at the root, and references
   that were by a longer path stay on the originals.
+- **A copied portal can join another room than the one it meant, when it is pasted before it.** A portal
+  means the first cell whose path ends with the name it has, and the whole path of a cell at the root is its
+  name alone: nothing longer tells it from the others. Take `group`, `room` and `house(room, door)`, in this
+  order, where the door says `/room` in the copy because it means the room at the root. Pasted under `group`,
+  the door says `room`, and the first path that ends so is now `group/house-2/room`: it joins the copy's own
+  room. So does every portal of the scene that says `room`, those that were there included, as with any new
+  cell before this. Nothing warns. Pasted after the room it means, the copy is right. Only a way to write
+  "from the root" in the format would end this, and there is none.
+- A copy with a portal goes over the scene's entities to know which cells there are, and so does each paste
+  of one with a cell. Only instances of a prefab with a cell, its own or of a prefab in it, are opened, once
+  each time. Among 10,000 instances of a prefab of 20 parts with none, a duplicate takes 4 ms and an Array
+  of 20 takes 22 ms (2 and 17 ms with no portal in the copy; 43 and 452 ms when every instance was opened).
+  Among 1,000 instances of one that has a cell they take 5 and 49 ms. Best of 8 to 12 runs, on a busy
+  machine.
 - A search over ten thousand plain entities takes about 3 ms. An instance that changes something in its
   prefab is looked into by itself, so ten thousand of those, each with twenty parts, take about 0.3 s at
   every key typed. Those that change nothing are asked about once for each prefab.

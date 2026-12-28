@@ -83,6 +83,7 @@ The keys and buttons are Unity's.
 | F | Frame the selection (it becomes the orbit pivot) |
 | Q W E R | View, Move, Rotate, Scale tools |
 | T | Shape tool, in the place of the Rect tool: dots on the collider (Edit Collider), the light and the props with a gizmo; on the sun with nothing selected. Shift moves both sides of a box |
+| Ctrl + click a vertex | The same, on a point of a path, with the Shape tool (Delete over it too). Shift + click or drag its line adds one; Unity's Edit Collider takes a plain click there, which selects here |
 | X | World / local axes (Global / Local) |
 | Z | Active entity / selection's center (Pivot / Center) |
 | Hold Ctrl while dragging | Snap (the magnet button keeps it on; the steps and the grid are beside it) |
@@ -109,6 +110,8 @@ The keys and buttons are Unity's.
 | Component | Component (Inspector › Add component) |
 | Prefab / variant | `prefabs/<name>.prefab.ron` with per-instance overrides |
 | Main Camera | The scene's camera in Scene Settings (GameObject › Game Camera › Align With View) |
+| Other cameras, Camera Preview | The Camera component: its picture shows in the Scene view while it is selected, and **Look through** shows the scene from it |
+| Particle System | An effect (Assets › Particles) and the Particle effect component that plays it |
 | Tags | Tags on the entity (Inspector) |
 | Static / LOD Group | The LOD component: a chain of lighter meshes per platform |
 

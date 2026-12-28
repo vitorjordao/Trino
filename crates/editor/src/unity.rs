@@ -34,6 +34,10 @@ pub const SECTIONS: &[Section] = &[
             ("F", "Frame the selection"),
             ("Q W E R", "View, Move, Rotate, Scale tools"),
             ("T", "Shape tool (Edit Collider, a light's handles)"),
+            (
+                "Ctrl + click a vertex",
+                "Shape tool: delete a path's point (Shift + click its line adds one)",
+            ),
             ("X", "World / local axes (Global / Local)"),
             ("Z", "Active entity / selection's center (Pivot / Center)"),
             ("Hold Ctrl while dragging", "Snap (the magnet keeps it on)"),
@@ -94,6 +98,14 @@ pub const SECTIONS: &[Section] = &[
                 "Animation graph: assets/anim/<name>.anim.ron",
             ),
             ("Main Camera", "The scene's camera in Scene Settings"),
+            (
+                "Other cameras",
+                "The Camera component: its picture shows while it is selected, and Look through",
+            ),
+            (
+                "Particle System",
+                "An effect (Assets › Particles) and the Particle effect component that plays it",
+            ),
             (
                 "MonoBehaviour script",
                 "Rust game code (a crate on trino-core); scenes are data it loads",

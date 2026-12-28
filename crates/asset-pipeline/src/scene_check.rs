@@ -190,6 +190,7 @@ fn each(
             "" => e.name.clone(),
             _ => format!("{parent}/{}", e.name),
         };
+        trino_scene::tally::visit();
         f(path, &name, e);
         each(&e.children, path, &name, f);
         path.pop();

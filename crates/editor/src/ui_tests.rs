@@ -69,8 +69,9 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     let sel = h
         .state()
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .expect("loose-crate selected");
     assert_eq!(h.state().doc.scene.get(&sel).unwrap().name, "loose-crate");
 
@@ -202,10 +203,10 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         },
     );
     let probe = find(&h.state().doc.scene, "probe");
-    assert_eq!(h.state().doc.selected.as_ref(), Some(&probe));
+    assert_eq!(h.state().doc.sel.active(), Some(&probe));
     cmd(&mut h, Cmd::Duplicate(probe.clone()));
     assert_eq!(h.state().doc.scene.entities.len(), roots + 2);
-    let copy = h.state().doc.selected.clone().unwrap();
+    let copy = h.state().doc.sel.active().cloned().unwrap();
     assert_eq!(
         h.state().doc.scene.get(&copy).unwrap().transform.pos[0],
         1.0
@@ -366,7 +367,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         cmd(&mut h, Cmd::SelectAsset(sel.clone()));
         cmd(&mut h, Cmd::FocusTab(Tab::Inspector));
         assert_eq!(h.state().asset_sel, Some(sel));
-        assert_eq!(h.state().doc.selected, None);
+        assert_eq!(h.state().doc.sel.active(), None);
     }
     // Assets and Console share a dock node: focusing one hides the other.
     let line = h
@@ -1011,7 +1012,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
             entity: Box::new(boar),
         });
         h.run_steps(3);
-        let sel = h.state().doc.selected.clone().unwrap();
+        let sel = h.state().doc.sel.active().cloned().unwrap();
         h.state_mut().lod_preview = Some((sel, 20.0));
         h.state_mut().inspect_focus = Some("lod".into());
         h.run_steps(4);
@@ -2484,7 +2485,7 @@ fn platform_budget_shows_rsp_reasons_and_unseen_draws() {
         click(&mut h, "unseen: lost-rock");
         h.run_steps(2);
         let lost = find(&h.state().doc.scene, "lost-rock");
-        assert_eq!(h.state().doc.selected, Some(lost));
+        assert_eq!(h.state().doc.sel.active(), Some(&lost));
         h.state_mut().cmds.push(Cmd::Select(None));
         h.run_steps(4);
         // A PC GPU reason opens on the entities it keeps on the CPU, and
@@ -2502,7 +2503,7 @@ fn platform_budget_shows_rsp_reasons_and_unseen_draws() {
             click(&mut h, &item);
             h.run_steps(3);
             let path = h.state().doc.scene.find_draw_name(&name).unwrap();
-            assert_eq!(h.state().doc.selected, Some(path));
+            assert_eq!(h.state().doc.sel.active(), Some(&path));
             assert!(h.query_by_label_contains("Render path").is_some());
             assert!(h.query_by_label_contains("PC CPU").is_some());
             assert!(
@@ -2893,7 +2894,7 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     assert_eq!(now.target, cam.target, "an orbit keeps its pivot");
     assert!((now.dist - cam.dist).abs() < 1e-4);
     assert!(
-        h.state().doc.selected.is_none(),
+        h.state().doc.sel.active().is_none(),
         "Alt + drag selects nothing"
     );
     // Ctrl + Alt + LMB drag pans instead.
@@ -3054,7 +3055,10 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     click_and_settle(&mut h, at, 0);
     let at = tip(&h, 0);
     click_and_settle(&mut h, at, 3);
-    assert!(h.state().doc.selected.is_none(), "widget clicks don't pick");
+    assert!(
+        h.state().doc.sel.active().is_none(),
+        "widget clicks don't pick"
+    );
     leave_temp_project(&repo);
 }
 
@@ -3943,6 +3947,11 @@ pub(crate) fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, 
 pub(crate) fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
     use egui::accesskit::Role;
     press(h, Role::ComboBox, combo);
+    // (A long list has a search box, and only the rows in view.)
+    if let Some(search) = h.query_by_label("Search options") {
+        search.type_text(item);
+        h.run_steps(3);
+    }
     press(h, Role::Button, item);
     egui::Popup::close_all(&h.ctx);
     h.run_steps(3);
@@ -5057,7 +5066,8 @@ fn physics_layers_inspector_and_play_here_controller() {
     );
     assert!(h.query_by_label_contains("Layer").is_some());
     select(&mut h, "dome");
-    assert!(h.query_by_label_contains("Collision of").is_some());
+    let field = egui::accesskit::Role::ComboBox;
+    assert!(h.query_by_role_and_label(field, "Collision of").is_some());
     assert!(
         h.query_by_label_contains("has no `collision` key")
             .is_none(),
@@ -5753,7 +5763,7 @@ fn props_project(
 }
 
 /// The lines the Scene view painted for props this frame.
-fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
+pub(crate) fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
     let color = crate::theme::c::PROPS.gamma_multiply(0.85);
     let shapes = h.output().shapes.iter();
     shapes

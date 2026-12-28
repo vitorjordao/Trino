@@ -606,7 +606,7 @@ impl AnimGraphDef {
     }
 
     pub fn to_ron(&self) -> String {
-        let cfg = ron::ser::PrettyConfig::new()
+        let cfg = crate::pretty_config()
             .depth_limit(3)
             .struct_names(true)
             .separate_tuple_members(false);
@@ -627,7 +627,8 @@ impl AnimGraphDef {
         if header.is_empty() {
             return body;
         }
-        let mut out = header.to_string();
+        // (The body's line ends are `\n`: one file has one kind.)
+        let mut out = header.replace("\r\n", "\n");
         if !out.ends_with('\n') {
             out.push('\n');
         }
@@ -2729,6 +2730,17 @@ mod header_tests {
         // Rewritten again from its own output: still one header.
         let again = def.to_ron_with_header(&text);
         assert_eq!(again, text);
+    }
+
+    #[test]
+    fn a_header_with_crlf_does_not_make_a_mixed_file() {
+        let def = AnimGraphDef::from_ron(WITH_HEADER).unwrap();
+        let windows = WITH_HEADER.replace('\n', "\r\n");
+        assert!(windows.contains("\r\n"));
+        assert_eq!(
+            def.to_ron_with_header(&windows),
+            def.to_ron_with_header(WITH_HEADER)
+        );
     }
 
     #[test]

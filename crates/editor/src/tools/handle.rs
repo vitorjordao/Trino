@@ -22,7 +22,7 @@ use crate::gizmo::Proj;
 
 /// Screen radius of a dot, and of what grabs it.
 pub const DOT_PX: f32 = 5.0;
-const GRAB_PX: f32 = 8.0;
+pub const GRAB_PX: f32 = 8.0;
 
 /// What a held point may move on. Unit vectors.
 #[derive(Clone, Copy, Debug, PartialEq)]

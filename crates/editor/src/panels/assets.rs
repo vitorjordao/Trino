@@ -313,7 +313,7 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 tiles.push(Tile {
                     logical: Some(format!("particles/{name}")),
                     sel: Some(AssetSel::Particles(name.clone())),
-                    payload: None,
+                    payload: Some(AssetPayload::Effect(format!("particles/{name}"))),
                     path: name.clone(),
                     name: String::new(),
                     sub: format!("max {}", d.max),

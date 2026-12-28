@@ -349,7 +349,12 @@ fn platforms_harness_sized(width: f32, height: f32) -> Harness<'static, PlatStat
                     return;
                 }
                 let choices = Choices { models, materials };
-                if crate::panels::platforms::ui(ui, &mut s.e, &choices) {
+                use crate::panels::platforms;
+                let mut gone = Vec::new();
+                let mut back = |t| gone.push(t);
+                let changed = platforms::ui(ui, &mut s.e, &choices, &mut back);
+                gone.iter().for_each(|t| platforms::follow(&mut s.e, *t));
+                if changed || !gone.is_empty() {
                     s.changes += 1;
                 }
             },
@@ -521,15 +526,7 @@ fn platform_tier_columns_follow_their_console_until_they_have_their_own() {
     assert_eq!(back, h.state().e);
     // Back to the N64 look (the N64's reset, then the tier's): the tier
     // follows again and its column stays shown.
-    let reset = h
-        .get_all_by_label(icon::ARROW_COUNTER_CLOCKWISE)
-        .nth(1)
-        .expect("the tier's reset")
-        .rect();
-    h.get_all_by_label(icon::ARROW_COUNTER_CLOCKWISE)
-        .find(|n| n.rect() == reset)
-        .unwrap()
-        .click();
+    h.get_by_label("N64+Pak: back to the N64 look").click();
     h.run();
     assert!(h.state().e.platforms.n64_expanded.is_none());
     assert!(h.query_by_label("as on N64").is_some());
@@ -1431,6 +1428,7 @@ fn clicking_the_color_slot_already_chosen_keeps_its_color() {
                 &semantic,
                 &sim,
                 trino_core::access::CvdMode::Off,
+                &crate::panels::marks::Marks::none(),
             )
         },
         m,
@@ -1554,6 +1552,55 @@ fn a_number_box_changes_nothing_until_something_is_typed() {
         }
         assert_eq!(h.state().drag, want, "{steps} x {key:?}");
     }
+}
+
+/// A slider of a row with several values (issue #330): the value the one
+/// shown has already, chosen on the track or typed, is a choice, and it is
+/// everybody's. A click in its number box, with nothing typed, is none.
+#[test]
+fn a_slider_says_the_value_it_has_was_chosen() {
+    use crate::theme::{self, several};
+    use eframe::egui::{self, Key};
+    let mut themed = false;
+    let ui = move |ui: &mut egui::Ui, s: &mut (f32, usize)| {
+        if !themed {
+            theme::install(ui.ctx());
+            themed = true;
+            return; // the fonts are there from the next frame on
+        }
+        let add = || ui.add(theme::slider(&mut s.0, 0.0..=1.0));
+        let (_, wrote) = several::row(true, add);
+        s.1 += usize::from(wrote);
+    };
+    let mut h = Harness::new_ui_state(ui, (1.0, 0));
+    h.run();
+    assert_eq!(*h.state(), (1.0, 0), "shown");
+    let number = |h: &Harness<'_, (f32, usize)>| h.get_by_role(Role::SpinButton).rect().center();
+    let at = number(&h);
+    h.hover_at(at);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run();
+    h.key_press(Key::Tab);
+    h.run();
+    assert_eq!(*h.state(), (1.0, 0), "nothing typed");
+    h.get_by_role(Role::SpinButton).click();
+    h.run();
+    h.event(egui::Event::Text("1".into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let typed = h.state().1;
+    assert!(h.state().0 == 1.0 && typed > 0, "typed");
+    // The end of the track, where its handle is.
+    let track = h.get_by_role(Role::Slider).rect();
+    let end = egui::pos2(track.max.x - 1.0, track.center().y);
+    h.hover_at(end);
+    h.drag_at(end);
+    h.run();
+    h.drop_at(end);
+    h.run();
+    assert!(h.state().0 == 1.0 && h.state().1 > typed, "on the track");
 }
 
 /// Every number of the editor goes through `theme`'s widgets, which don't

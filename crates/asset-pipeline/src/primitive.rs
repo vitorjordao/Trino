@@ -259,7 +259,7 @@ impl Primitive {
     }
 
     pub fn to_ron(&self) -> String {
-        let body = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
+        let body = ron::ser::to_string_pretty(self, trino_scene::pretty_config())
             .expect("primitive serialization cannot fail");
         format!(
             "// Trino placeholder model (\"fake object\"). Edit and save: it hot-reloads.\n\

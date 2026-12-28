@@ -174,7 +174,7 @@ fn a_prefab_document_has_no_environment_cards() {
     assert!(h.state().doc.is_prefab());
     h.state_mut().cmds.push(Cmd::Select(None));
     h.run_steps(4);
-    assert!(h.state().doc.selected.is_none());
+    assert!(h.state().doc.sel.active().is_none());
     assert!(
         h.query_by_label_contains("A prefab has no environment")
             .is_some()
@@ -480,7 +480,7 @@ fn a_material_made_from_the_inspector_goes_on_the_entity() {
     assert!(app.dialog.is_none());
     let model = app.doc.scene.get(&path).unwrap().model.clone().unwrap();
     assert_eq!(model.material.as_deref(), Some("materials/crate-skin"));
-    assert_eq!(app.doc.selected.as_ref(), Some(&path), "still selected");
+    assert_eq!(app.doc.sel.active(), Some(&path), "still selected");
     assert!(app.asset_sel.is_none(), "the entity shows, not the asset");
     let file = tmp.path().join("assets/materials/crate-skin.material.ron");
     let text = std::fs::read_to_string(&file).unwrap();

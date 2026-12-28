@@ -71,6 +71,8 @@ pub const MAX_RECEIVERS: usize = 8;
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
 pub mod lanterns;
 pub mod panel;
+#[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+mod play;
 pub mod river;
 
 #[allow(clippy::all)]
@@ -325,6 +327,9 @@ pub struct ShowcaseGame {
     /// from the platform; instanced per step (16 bytes a slot, not a
     /// `MeshInstance`'s 120: the N64 keeps this game in its heap).
     meshes: [Option<(u32, &'static [u8], EntityId)>; MAX_MESHES],
+    /// What the editor that started the game asks of it (`play`).
+    #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+    follow: play::Follow,
 }
 
 /// The scene's lights and which of them light the frame.
@@ -567,6 +572,8 @@ impl ShowcaseGame {
             controller: None,
             last_step: None,
             meshes: [None; MAX_MESHES],
+            #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+            follow: play::Follow::NEW,
         }
     }
 
@@ -657,6 +664,8 @@ impl ShowcaseGame {
             core::ptr::addr_of_mut!((*p).controller).write(None);
             core::ptr::addr_of_mut!((*p).last_step).write(None);
             core::ptr::addr_of_mut!((*p).meshes).write([None; MAX_MESHES]);
+            #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+            core::ptr::addr_of_mut!((*p).follow).write(play::Follow::NEW);
         }
     }
 
@@ -756,6 +765,9 @@ impl ShowcaseGame {
             controller,
             last_step,
             meshes,
+            // Asked once in a run, whatever scene is played.
+            #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+                follow: _,
         } = self;
         *robots = [None; ROBOTS];
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -1374,6 +1386,10 @@ impl Game for ShowcaseGame {
         audio: &mut dyn Audio,
         dt: f32,
     ) {
+        #[cfg(not(any(target_os = "none", target_os = "horizon", target_family = "wasm")))]
+        let Some(dt) = self.follow_editor(platform, dt) else {
+            return; // Paused in the editor: the same frame again.
+        };
         // Mesh colliders (issue #66) the host has not attached: their
         // `collision/<model>` blobs.
         let mut want = [0u32; MAX_MESHES];
@@ -1548,6 +1564,15 @@ impl Game for ShowcaseGame {
     }
 
     fn render(&mut self, r: &mut dyn Renderer) {
+        self.render_with(r, &mut |_| {});
+    }
+}
+
+impl ShowcaseGame {
+    /// [`Game::render`], with what `more` draws in the world: after the scene
+    /// and before the text on it. (The editor's Play here has the scene's
+    /// particle effects there, whose blobs this game does not read.)
+    pub fn render_with(&mut self, r: &mut dyn Renderer, more: &mut dyn FnMut(&mut dyn Renderer)) {
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         let dt = self.dt_since_render;
         if self.dt_since_render > 0.0 {
@@ -1594,6 +1619,7 @@ impl Game for ShowcaseGame {
         }
         self.sparks.draw(r);
         self.splash.draw(r);
+        more(r);
         let mut hud = TextBuf::<24>::new();
         let _ = write!(hud, "COINS {}/{}", self.coins, self.total_coins);
         r.draw_text(

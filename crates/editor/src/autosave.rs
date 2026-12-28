@@ -131,7 +131,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn write_index(dir: &Path, docs: Vec<Entry>) -> std::io::Result<()> {
     let version = VERSION;
-    let text = ron::ser::to_string_pretty(&Index { version, docs }, Default::default());
+    let text = ron::ser::to_string_pretty(&Index { version, docs }, trino_scene::pretty_config());
     write_whole(&dir.join(INDEX), &text.map_err(std::io::Error::other)?)
 }
 

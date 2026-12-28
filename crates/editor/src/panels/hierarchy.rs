@@ -761,7 +761,8 @@ pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
 
 /// An entity that plays the effect `particles/<name>` (issue #339).
 pub fn new_effect(name: &str, at: [f32; 3]) -> Entity {
-    let mut e = Entity::new(name).at(at);
+    // (Its folder is the effect's: a `/` in a name is a level of the tree.)
+    let mut e = Entity::new(name.rsplit('/').next().unwrap_or(name)).at(at);
     e.particles = Some(trino_scene::ParticlesComponent::new(format!(
         "particles/{name}"
     )));

@@ -302,7 +302,7 @@ impl<T: Clone + PartialEq> Named<'_, T> {
         a: &[T],
         b: &[T],
         out: &mut dyn FnMut(At),
-        each: &dyn Fn(&T, &T, At, &mut dyn FnMut(At)) -> bool,
+        each: impl Fn(&T, &T, At, &mut dyn FnMut(At)) -> bool,
     ) -> bool {
         let mut any = false;
         for x in a {
@@ -338,7 +338,7 @@ impl Fields for Vec<PropField> {
             same: &|a: &PropField, b| a.key == b.key,
             at: &|f| at.field(&f.key),
         };
-        let any = named.differ(a, b, out, &|a, b, at, out| {
+        let any = named.differ(a, b, out, |a, b, at, out| {
             PropValue::differ(&a.value, &b.value, at, out)
         });
         if any {

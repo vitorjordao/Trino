@@ -47,7 +47,7 @@ pub fn fields_at(block: At) -> At {
 }
 
 /// The blocks of `e`, each with which one it is.
-pub fn each<'a>(e: &'a Entity) -> impl Iterator<Item = (Which, &'a PropsComponent)> {
+pub fn each(e: &Entity) -> impl Iterator<Item = (Which, &PropsComponent)> {
     numbered(e.blocks()).map(|(nth, p)| (Which::new(&p.kind, nth), p))
 }
 

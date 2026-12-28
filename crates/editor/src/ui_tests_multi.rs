@@ -430,11 +430,9 @@ fn an_asset_is_dropped_on_its_field_and_shown() {
             }),
             ("a sound", &mut |h| {
                 let from = tile(h, AssetTab::Audio, "jump");
-                let to = h.get_all_by_role(egui::accesskit::Role::ComboBox);
-                let to = to.filter(|n| n.accesskit_node().label().as_deref() == Some("Sound"));
-                to.last().unwrap().scroll_to_me();
-                h.run_steps(12);
                 let role = egui::accesskit::Role::ComboBox;
+                h.get_by_role_and_label(role, "Sound").scroll_to_me();
+                h.run_steps(24);
                 let to = h.get_by_role_and_label(role, "Sound").rect().center();
                 drag(h, from, to);
                 assert_eq!(entity(h, "box").sound.unwrap().path, "sounds/jump");

@@ -784,7 +784,7 @@ impl Clip {
 }
 
 /// The Scene view's picture on screen and its projection.
-fn scene_proj(h: &Harness<'static, App>) -> crate::gizmo::Proj {
+pub(crate) fn scene_proj(h: &Harness<'static, App>) -> crate::gizmo::Proj {
     let widget = h.get_by_label("View orientation").rect().center();
     let (iw, ih) = h.state().scene_view.internal_size();
     let rect = egui::Rect::from_min_size(
@@ -999,7 +999,7 @@ fn unity_guide_media() {
     h.key_press(Key::W);
     let sel = h.state().doc.selected.clone().expect("the click selected");
     let origin = crate::ops::world_position(&h.state().doc.scene, &sel).unwrap();
-    let g = crate::gizmo::Gizmo::new(&proj, origin);
+    let g = crate::tools::gizmo::Gizmo::new(&proj, origin, crate::tools::group::Frame::WORLD);
     let handle = proj
         .project(origin + Vec3::new(g.len * 0.85, 0.0, 0.0))
         .unwrap();
@@ -1610,7 +1610,7 @@ fn double_clicking_a_prefab_opens_it() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn tool_keys_and_frame_work_with_the_pointer_over_another_panel() {
-    use crate::gizmo::GizmoMode;
+    use crate::tools::gizmo::GizmoMode;
     let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1280.0, 800.0)) else {
         return;
     };

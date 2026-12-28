@@ -162,8 +162,34 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
   written whole, like any scene with a `r#None` in it. So does a file that starts with `#![enable(..)]`.
 
+- **The editor's views draw a model's `materials`, one for each submesh, and its liquid** (GitHub #336).
+  They drew the first material on all of it. An asset dragged over the Scene view shows where it will land,
+  and one dropped on a row of the Hierarchy is no longer lost.
+
 ### New
 
+- **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
+  - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
+    Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;
+  - the magnet's settings: the steps of a move, a turn and a scale, for this session or saved for the
+    project (`assets/editor.ron`, which nothing bakes), and an absolute grid;
+  - vertex snap (hold V): one of the selection's vertices onto one of another model; surface snap (hold
+    Ctrl + Shift): the Move tool's middle slides the selection over floors, walls and ceilings, turned to
+    face out of them if asked;
+  - view modes: wireframe, colliders only.
+
+  What works in another way than before:
+  - the rings of the Rotate tool follow the mouse: they turned the entity against it;
+  - the handles of the Scale tool are drawn along the entity's own axes, the ones they change, with world
+    axes too; they stretch the whole selection about the pivot;
+  - a drag from the middle of the Move tool moves the selection over the view's plane: it began a box
+    select. On that handle Ctrl + Shift is surface snap; on the others Ctrl inverts the snapping with
+    Shift held too, as it did;
+  - Esc during a drag puts everything back, with no undo step: it cleared the selection and the drag went
+    on. Ctrl+Z during a drag undoes it, and a drag ends when its entities are deleted, reordered or
+    reloaded: it went on with the entity that took their place;
+  - a drag ends when another tab hides the view, and anything held in the editor is let go when its window
+    loses the focus: a value dragged is written as it is then, an asset on its way to a view is not added.
 - **A tag list, a Problems tab and unsaved edits that survive a crash** (GitHub #335,
   [ADR 0104](docs/adr/0104-tags-problems-autosave.md)): with `assets/tags.ron` a misspelt tag fails
   `scene check` and the Inspector offers the names; what the check finds is a list in the editor, run
@@ -176,6 +202,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   both. `trino_scene::authored` gives a project's own bake every entity as written, hidden ones
   included. A file without `quat` is written as before, with the version it had (v11, prefabs v9);
   one with it is v12 (v10).
+- **A material goes on the surface it is dropped on** (editor, GitHub #336,
+  [ADR 0106](docs/adr/0106-materials-and-folders.md)): dragged from Assets onto a model in the Scene view
+  it is that submesh's (Alt: the whole model's), and on a prefab's part this instance's. Where it would not
+  show, a platform's variant or the prefab having its own there, nothing is written and the editor says
+  what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
+  the logical paths, and a new material may be named with one (`props/bark`).
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,

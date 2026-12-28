@@ -45,6 +45,7 @@ mod autosave;
 mod budget;
 mod dialogs;
 mod doc;
+mod dress;
 mod game_process;
 mod gizmo;
 mod groups;
@@ -69,6 +70,7 @@ mod scenes;
 mod shipping;
 mod textures;
 mod theme;
+mod tools;
 mod ui_screens;
 #[cfg(test)]
 mod ui_tests;
@@ -79,11 +81,15 @@ mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]
+mod ui_tests_materials;
+#[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]
 mod ui_tests_props;
 #[cfg(test)]
 mod ui_tests_shell;
+#[cfg(test)]
+mod ui_tests_tools;
 mod unity;
 mod update;
 mod viewport;

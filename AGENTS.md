@@ -653,6 +653,11 @@ since #122.
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
+  from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
+  a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). The
+  editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
+  by decision: write `*.material.ron` files, or play the open scene.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

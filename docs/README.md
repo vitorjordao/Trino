@@ -156,6 +156,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0093](adr/0093-package-sizes.md) | A package holds one form of each texture: KTX2 on the Web, BC blocks on the PC; what a browser or an adapter without them gets; what each kind of asset weighs in the zip |
 | [0095](adr/0095-kept-dynamic-meshes.md) | A dynamic mesh the game names with an id and a version stays on the GPU: it is not compared nor sent again until the version changes; the PC and the Web |
 | [0096](adr/0096-exact-rotation.md) | A transform's exact rotation, a quaternion kept bit for bit beside the angles; a file says the lowest version that holds it; `authored`, the scene as written for a project's own bake |
+| [0106](adr/0106-materials-and-folders.md) | A material dropped on a surface in the Scene view, a slot for each submesh, folders in the asset browser; why the Scene view does not run a project's own shading |
 
 ## Plans and history
 

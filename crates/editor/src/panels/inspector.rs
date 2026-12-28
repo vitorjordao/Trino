@@ -343,36 +343,24 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
             // Material picker + inline editor.
             theme::prop(ui, "Material", |ui| {
-                let current = m.material.clone().unwrap_or_else(|| "Default".into());
                 let w = ui.available_width() - 38.0;
                 theme::fixed_width(ui, w, |ui| {
-                    egui::ComboBox::from_id_salt("material")
-                        .selected_text(current)
-                        .width(w)
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(m.material.is_none(), "Default")
-                                .clicked()
-                            {
-                                m.material = None;
-                            }
-                            for name in &material_names {
-                                let sel = m.material.as_deref() == Some(name.as_str());
-                                ui.horizontal(|ui| {
-                                    if let Some((_, tex)) = material_thumbs.get(name) {
-                                        ui.add(egui::Image::new((tex.id(), Vec2::splat(18.0))));
-                                    }
-                                    if ui.selectable_label(sel, name).clicked() {
-                                        m.material = Some(name.clone());
-                                    }
-                                });
-                            }
+                    let now = m.material.as_deref().unwrap_or_default();
+                    let picked =
+                        material_picker(ui, "Material", now, "Default", &material_names, |n| {
+                            material_thumbs.get(n).map(|(_, t)| t.id())
                         });
+                    if let Some(name) = picked {
+                        m.material = Some(name).filter(|n| !n.is_empty());
+                    }
                 });
                 if theme::icon_button(ui, icon::PLUS, "New material for this entity").clicked() {
                     cmds.push(Cmd::Open(Dialog::new_material_for(path.to_vec())));
                 }
+            });
+            let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
+            material_slots(ui, m, submeshes, &material_names, |n| {
+                material_thumbs.get(n).map(|(_, t)| t.id())
             });
             // A name the library doesn't have (a typo in a hand-written file,
             // a deleted material): the entity draws with its default.
@@ -1271,7 +1259,7 @@ fn part_source_editor(
             if let Some(m) = &mut e.model {
                 theme::prop(ui, "Material", |ui| {
                     let cur = m.material.clone().unwrap_or_else(|| "Default".into());
-                    egui::ComboBox::from_id_salt(("part-mat", target))
+                    let combo = egui::ComboBox::from_id_salt(("part-mat", target))
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             if ui
@@ -1290,6 +1278,10 @@ fn part_source_editor(
                                 }
                             }
                         });
+                    if let Some(name) = material_dropped(ui, &combo.response) {
+                        changed |= m.material.as_ref() != Some(&name);
+                        m.material = Some(name);
+                    }
                 });
             }
         });
@@ -1343,7 +1335,7 @@ fn override_editor(
             if e.model.is_some() {
                 let cur = o.material.clone().unwrap_or_else(|| "—".into());
                 theme::fixed_width(ui, 90.0, |ui| {
-                    egui::ComboBox::from_id_salt(("ov-mat", target))
+                    let combo = egui::ComboBox::from_id_salt(("ov-mat", target))
                         .selected_text(cur)
                         .width(90.0)
                         .truncate()
@@ -1363,6 +1355,9 @@ fn override_editor(
                                 }
                             }
                         });
+                    if let Some(name) = material_dropped(ui, &combo.response) {
+                        o.material = Some(name);
+                    }
                 });
                 let mut on = o.tint.is_some();
                 if ui
@@ -1406,6 +1401,101 @@ fn override_editor(
         };
         override_editor(ui, child, &t, inst, materials, parts);
     }
+}
+
+/// A material to pick from a list or to drop from the Assets panel. Returns
+/// the new one, `""` for `none`.
+fn material_picker(
+    ui: &mut egui::Ui,
+    name: &str,
+    now: &str,
+    none: &str,
+    materials: &[String],
+    thumb: impl Fn(&str) -> Option<egui::TextureId>,
+) -> Option<String> {
+    let mut picked = None;
+    let w = ui.available_width();
+    let combo = egui::ComboBox::from_id_salt(("material", name))
+        .selected_text(if now.is_empty() { none } else { now })
+        .width(w)
+        .truncate()
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_empty(), none).clicked() {
+                picked = Some(String::new());
+            }
+            for m in materials {
+                ui.horizontal(|ui| {
+                    if let Some(tex) = thumb(m) {
+                        ui.add(egui::Image::new((tex, Vec2::splat(18.0))));
+                    }
+                    if ui.selectable_label(now == m, m).clicked() {
+                        picked = Some(m.clone());
+                    }
+                });
+            }
+        })
+        .response;
+    combo.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
+    material_dropped(ui, &combo).or(picked)
+}
+
+/// The material dropped on `resp`, which shows that it takes one.
+fn material_dropped(ui: &egui::Ui, resp: &egui::Response) -> Option<String> {
+    let over = resp.dnd_hover_payload::<AssetPayload>()?;
+    let AssetPayload::Material(l) = &*over else {
+        return None;
+    };
+    ui.painter().rect_stroke(
+        resp.rect,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(1.5, c::MATERIAL),
+        egui::StrokeKind::Outside,
+    );
+    crate::theme::dropped::<AssetPayload>(resp).map(|_| l.clone())
+}
+
+/// One material per submesh of a model that has several (issue #336), and
+/// what to do with a list that is not this model's.
+fn material_slots(
+    ui: &mut egui::Ui,
+    m: &mut ModelComponent,
+    submeshes: &[String],
+    materials: &[String],
+    thumb: impl Fn(&str) -> Option<egui::TextureId> + Copy,
+) {
+    let n = submeshes.len();
+    if n > 1 {
+        for (i, of) in submeshes.iter().enumerate() {
+            theme::prop(ui, &format!("{i} {of}"), |ui| {
+                let now = m.materials.get(i).cloned().unwrap_or_default();
+                let name = format!("Material of submesh {i}");
+                let own = "Same as Material";
+                if let Some(to) = material_picker(ui, &name, &now, own, materials, thumb) {
+                    crate::dress::set_slot(&mut m.materials, i, n, &to);
+                }
+            });
+        }
+    }
+    if m.materials.is_empty() || (n > 1 && m.materials.len() == n) {
+        return;
+    }
+    let (says, fix) = match n {
+        0 | 1 => ("this model has one surface", "Use Material alone"),
+        _ => ("this model has another number", "One for each"),
+    };
+    // (Two rows: beside the words, the button left a narrow panel.)
+    let have = m.materials.len();
+    ui.label(
+        RichText::new(format!("{} {have} materials: {says}", icon::WARNING))
+            .size(12.0)
+            .color(c::WARN),
+    );
+    ui.horizontal(|ui| {
+        ui.add_space(64.0);
+        if ui.small_button(fix).clicked() {
+            m.materials.resize(if n > 1 { n } else { 0 }, String::new());
+        }
+    });
 }
 
 /// Material fields. Returns true on change.

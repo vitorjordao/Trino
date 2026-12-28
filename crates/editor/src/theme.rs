@@ -348,6 +348,15 @@ pub fn toggle_icon(ui: &mut egui::Ui, on: bool, glyph: &str, tooltip: &str) -> e
 }
 
 /// Accent-filled primary button.
+/// What a drag released over `resp` carries, when it is a `T`.
+/// (`dnd_release_payload` takes a payload of any other type too, and gives
+/// `None`: a widget that accepts two kinds would lose the second.)
+pub fn dropped<T: std::any::Any + Send + Sync>(resp: &egui::Response) -> Option<std::sync::Arc<T>> {
+    egui::DragAndDrop::has_payload_of_type::<T>(&resp.ctx)
+        .then(|| resp.dnd_release_payload::<T>())
+        .flatten()
+}
+
 pub fn primary_button(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     ui.add(
         egui::Button::new(
@@ -494,13 +503,23 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
         .inner_margin(Margin::symmetric(8, 2))
         .stroke(Stroke::new(1.0, c::BORDER))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::MAGNIFYING_GLASS).color(c::TEXT_FAINT));
+                // (Room for the button that clears it: past the box's width
+                // it pushed what stands beside the box to another row.)
+                let clear = match text.is_empty() {
+                    true => 0.0,
+                    false => {
+                        let s = ui.spacing();
+                        (15.0 + 2.0 * s.button_padding.x).max(26.0) + s.item_spacing.x
+                    }
+                };
                 let r = ui.add(
                     egui::TextEdit::singleline(text)
                         .hint_text(hint)
                         .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY),
+                        .desired_width(ui.available_width() - clear),
                 );
                 if !text.is_empty() && icon_button(ui, icon::X, "Clear").clicked() {
                     text.clear();

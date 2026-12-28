@@ -89,12 +89,17 @@ pub enum AssetPayload {
     Model(String),
     Prefab(String),
     Sprite(String),
+    /// Goes on the model it is dropped on (issue #336).
+    Material(String),
 }
 
 impl AssetPayload {
     pub fn label(&self) -> &str {
         match self {
-            AssetPayload::Model(s) | AssetPayload::Prefab(s) | AssetPayload::Sprite(s) => s,
+            AssetPayload::Model(s)
+            | AssetPayload::Prefab(s)
+            | AssetPayload::Sprite(s)
+            | AssetPayload::Material(s) => s,
         }
     }
 }
@@ -141,6 +146,8 @@ pub struct ViewInput<'a> {
     /// What the project's props mean (issue #175): the Scene view draws the
     /// selected entities' fields that have a gizmo.
     pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
+    /// The project's prefabs and materials.
+    pub lib: &'a trino_scene::Library,
     /// The project's semantic colors and the Accessibility tab's
     /// simulation (issue #96): slot colors in its color-vision mode,
     /// outlines while its high contrast is on.
@@ -196,6 +203,8 @@ pub enum ViewAction {
     /// Live gizmo edit (the app's undo coalesces until release).
     SetTransform(Vec<usize>, Transform),
     Drop(AssetPayload, Vec3),
+    /// This material goes on that model.
+    PutMaterial(crate::dress::Target, String),
     ToggleAnimate,
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
@@ -784,6 +793,7 @@ impl Viewport {
             };
             let id = &lod_id;
             let mut params = view_params(item, &input.access);
+            let mut flashing = None;
             if !input.animate {
                 params.anim = None;
             }
@@ -794,27 +804,36 @@ impl Viewport {
                 // Selection flash: a soft accent glow that eases out.
                 let k = (1.0 - age / 0.6).powi(2);
                 // (Over the emissive as it shows: its strength is folded in.)
-                let lit = params.emissive_strength.get();
-                params.emissive_strength = trino_core::EmissiveStrength::ONE;
-                let add = |v: u8, a: f32| (v as f32 * lit + a * k).min(255.0) as u8;
-                params.emissive = Color::rgb(
-                    add(params.emissive.r, 70.0),
-                    add(params.emissive.g, 50.0),
-                    add(params.emissive.b, 120.0),
-                );
+                let flash = |emissive: &mut Color, strength: &mut trino_core::EmissiveStrength| {
+                    let lit = strength.get();
+                    *strength = trino_core::EmissiveStrength::ONE;
+                    let add = |v: u8, a: f32| (v as f32 * lit + a * k).min(255.0) as u8;
+                    *emissive = Color::rgb(
+                        add(emissive.r, 70.0),
+                        add(emissive.g, 50.0),
+                        add(emissive.b, 120.0),
+                    );
+                };
+                flash(&mut params.emissive, &mut params.emissive_strength);
+                if !item.surfaces.is_empty() {
+                    let own = flashing.insert(item.clone());
+                    for s in &mut own.surfaces {
+                        flash(&mut s.emissive, &mut s.emissive_strength);
+                    }
+                }
             }
             if let Some(m) = input.project.model_by_id(*id) {
                 tris += m.tris;
             }
-            // High contrast simulated: the outline's ring first (issue #96).
-            if input.access.1.high_contrast
-                && let Some(o) = &item.outline
-            {
-                let m = place(&item.matrix);
-                o.at(&m)
-                    .draw_posed(r, &camera, *id, &m, Material::VertexLit, params.anim);
-            }
-            r.draw_model_matrix(*id, &place(&item.matrix), Material::VertexLit, &params);
+            // As the game draws it: a material for each submesh, a liquid,
+            // and in high contrast the outline's ring first (issue #96).
+            let access = trino_core::scene::NodeAccess {
+                high_contrast: input.access.1.high_contrast,
+                camera: Some(&camera),
+                ..trino_core::scene::NodeAccess::NONE
+            };
+            let item = flashing.as_ref().unwrap_or(item);
+            item.draw_with(r, *id, &place(&item.matrix), &params, &access);
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
@@ -1356,27 +1375,51 @@ impl Viewport {
         }
 
         // ---- drag & drop from the Assets panel ------------------------------
+        // (Not `mouse`: while a tile is dragged, no other widget is hovered.)
         if let Some(payload) = response.dnd_hover_payload::<AssetPayload>()
-            && let Some(m) = mouse
+            && let Some(m) = ui.input(|i| i.pointer.interact_pos())
         {
-            let at = gizmo::drop_point(&proj, m, &self.cam);
-            if let Some(p) = proj.project(at) {
-                painter.circle(
-                    p,
-                    7.0,
-                    c::ACCENT.gamma_multiply(0.4),
-                    Stroke::new(1.5, c::ACCENT),
-                );
-                painter.text(
-                    p + Vec2::new(12.0, -12.0),
-                    egui::Align2::LEFT_BOTTOM,
-                    format!("{} {}", icon::PLUS, payload.label()),
-                    egui::FontId::proportional(12.0),
-                    c::ACCENT_TEXT,
-                );
-            }
-            if let Some(p) = response.dnd_release_payload::<AssetPayload>() {
-                actions.push(ViewAction::Drop((*p).clone(), at));
+            let dropped = response.dnd_release_payload::<AssetPayload>().is_some();
+            // (On a plate of its own: the scene behind may be any color.)
+            let note = |at: Pos2, text: String, color: Color32| {
+                let font = egui::FontId::proportional(12.0);
+                let text = painter.layout_no_wrap(text, font, color);
+                let at = at + Vec2::new(12.0, -12.0 - text.size().y);
+                let plate = Rect::from_min_size(at, text.size()).expand2(Vec2::new(6.0, 3.0));
+                painter.rect_filled(plate, CornerRadius::same(6), c::BG1.gamma_multiply(0.9));
+                painter.galley(at, text, color);
+            };
+            if let AssetPayload::Material(l) = &*payload {
+                // Alt: every submesh of the model.
+                let whole = ui.input(|i| i.modifiers.alt);
+                match surface_at(&proj, input, m, whole) {
+                    Some(Ok(target)) => {
+                        let stroke = Stroke::new(1.5, c::MATERIAL);
+                        outline(&painter, &proj, input, &target.path, stroke);
+                        let on = target.label(input.scene);
+                        note(m, format!("{} {l} on {on}", icon::PALETTE), c::ACCENT_TEXT);
+                        if dropped {
+                            actions.push(ViewAction::PutMaterial(target, l.clone()));
+                        }
+                    }
+                    Some(Err(why)) => note(m, format!("{} {why}", icon::WARNING), c::WARN),
+                    None => note(m, "Drop it on a model".into(), c::TEXT_WEAK),
+                }
+            } else {
+                let at = gizmo::drop_point(&proj, m, &self.cam);
+                if let Some(p) = proj.project(at) {
+                    painter.circle(
+                        p,
+                        7.0,
+                        c::ACCENT.gamma_multiply(0.4),
+                        Stroke::new(1.5, c::ACCENT),
+                    );
+                    let text = format!("{} {}", icon::PLUS, payload.label());
+                    note(p, text, c::ACCENT_TEXT);
+                }
+                if dropped {
+                    actions.push(ViewAction::Drop((*payload).clone(), at));
+                }
             }
         }
 
@@ -2636,6 +2679,53 @@ fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {
         }
     }
     best.map(|(_, p)| p.clone())
+}
+
+/// The model whose surface is under `pos`, and which of its submeshes (none
+/// with `whole`): what a material dropped there goes on. The mesh itself is
+/// asked, in its bind pose, and not its box: a wall behind a fence is hit
+/// through the gaps. `Err` is a model that can take no material from here.
+fn surface_at(
+    proj: &Proj,
+    input: &ViewInput,
+    pos: Pos2,
+    whole: bool,
+) -> Option<Result<crate::dress::Target, String>> {
+    if !proj.rect.contains(pos) {
+        return None;
+    }
+    let (o, d) = proj.ray(pos);
+    let items = input.resolved.items.iter();
+    let mut boxes: Vec<(f32, &trino_scene::DrawItem, &crate::project::ModelAsset)> = items
+        .filter_map(|item| {
+            let asset = input.project.model_by_id(item.model.as_ref()?.0)?;
+            let t = gizmo::ray_obb(o, d, &item.matrix, asset.min, asset.max)?;
+            Some((t, item, asset))
+        })
+        .collect();
+    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut best: Option<(f32, usize, &trino_scene::DrawItem, usize)> = None;
+    for (t, item, asset) in boxes {
+        if best.is_some_and(|(near, ..)| near < t) {
+            break; // every box from here on begins behind that surface
+        }
+        let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
+            continue;
+        };
+        let both = item.params.double_sided || item.surfaces.iter().any(|s| s.double_sided);
+        if let Some((t, sub)) = crate::dress::ray_mesh(o, d, &mesh, &item.matrix, both)
+            && best.is_none_or(|(near, ..)| t < near)
+        {
+            best = Some((t, sub, item, mesh.submesh_count()));
+        }
+    }
+    let (_, sub, item, submeshes) = best?;
+    let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
+    Some(part.map(|part| crate::dress::Target {
+        path: item.owner.clone(),
+        slot: (submeshes > 1 && !whole && part.is_none()).then_some((sub, submeshes)),
+        part,
+    }))
 }
 
 fn outline(

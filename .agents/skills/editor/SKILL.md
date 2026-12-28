@@ -301,6 +301,15 @@ Keys worth knowing (F1 lists all):
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
+- A material dragged from Assets goes on the surface under the pointer (`dress.rs`, ADR 0106): the
+  submesh hit, or the whole model with Alt; on a prefab's part, as this instance's override. Also on
+  a row of the Hierarchy and on the Inspector's material fields.
+- Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
+- Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
+  `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
+  `dnd_release_payload::<T>()` throws a payload of another type away: use `theme::dropped::<T>()`.
+- What draws an item in a view is `DrawItem::draw_with` (submesh materials, liquid, outline), never
+  `draw_model_matrix` with its params.
 
 The Game view shows a **budget HUD** (tris, sprites, texture bytes vs the console's
 `Caps`; under the N64 profile also **N64 3D time** — this frame's T&L work through the
@@ -407,6 +416,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all) and the ray against a mesh's triangles, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
 | `budget.rs` | Game-view budget HUD rows from `FrameStats` vs `Caps` |

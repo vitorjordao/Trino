@@ -621,7 +621,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
   file of submesh `i` (see Models); `""` keeps the entity's `material`, and the entity's `tint`
-  multiplies each. At most 8; an unknown material is a warning. A scene where some node has
+  multiplies each. At most 8; an unknown material is a warning. In the editor the Inspector has a
+  slot for each, and a material dragged from Assets goes on the submesh under the pointer (Alt: the
+  whole model). A scene where some node has
   them bakes **TSCN v12**: v11's environment plus 8 bytes (the surfaces section's offset and
   length; a v12 blob always has the props pointer, 0 when it has no props), and a section
   `u32 count`, `count` ascending node indices, `count` 164-byte blocks (a count byte, three

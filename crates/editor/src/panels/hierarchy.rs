@@ -1192,8 +1192,8 @@ pub fn capitalize(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use trino_scene::Scene;
     use trino_scene::clip::{Clip, Refs};
+    use trino_scene::{Library, Scene};
 
     use super::*;
 
@@ -1265,8 +1265,9 @@ mod tests {
                     entities: vec![Entity::new("new")],
                     from: vec!["new".into()],
                 };
+                let (parent, lib) = (place.parent.as_deref(), Library::default());
                 let put = new
-                    .paste(&mut after, place.parent.as_deref(), place.at, Refs::Scene)
+                    .paste(&mut after, parent, place.at, Refs::Scene, &lib)
                     .expect("its parent");
                 let after = outline(&after);
                 assert_eq!(after.row_of(&put[0]), Some(at), "edge {at}, {pointed}");

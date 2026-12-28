@@ -2298,7 +2298,8 @@ impl App {
                     .clone()
                     .ok_or("select an entity to array")?;
                 let refs = self.doc.refs();
-                let new = crate::ops::array(&mut self.doc.scene, &sel, count, step, refs);
+                let scene = &mut self.doc.scene;
+                let new = crate::ops::array(scene, &sel, count, step, refs, &self.lib);
                 self.log.info(format!("array: {} copies", new.len()));
                 let mut all = vec![sel];
                 all.extend(new);
@@ -2513,7 +2514,7 @@ impl App {
                 }
                 let refs = self.doc.refs();
                 let scene = &mut self.doc.scene;
-                let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs);
+                let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs, &self.lib);
                 self.doc.select_many(new.ok_or("cannot create there")?);
                 self.asset_sel = None;
             }
@@ -3298,7 +3299,7 @@ impl App {
     }
 
     fn copy(&mut self, ctx: &egui::Context, paths: &[Vec<usize>]) -> Result<(), String> {
-        let clip = Clip::of(&self.doc.scene, paths, self.doc.refs());
+        let clip = Clip::of(&self.doc.scene, paths, self.doc.refs(), &self.lib);
         if clip.entities.is_empty() {
             return Err("nothing selected".into());
         }
@@ -3318,7 +3319,8 @@ impl App {
             }
         }
         let refs = self.doc.refs();
-        let new = (self.doc.scene).duplicate(&paths, refs, |e| e.transform.pos[0] += dx);
+        let aside = |e: &mut Entity| e.transform.pos[0] += dx;
+        let new = (self.doc.scene).duplicate(&paths, refs, &self.lib, aside);
         if new.is_empty() {
             return Err("nothing to duplicate".into());
         }

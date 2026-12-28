@@ -691,7 +691,8 @@ since #122.
   by decision: write `*.material.ron` files, or play the open scene.
 - **Copies, moves and searches of entities (2026-12-28, ADR 0110, issue #333):** no format changes.
   `trino_scene::clip` copies entities as text, pastes, duplicates and moves them (`Scene::{move_to, take,
-  duplicate}`): a reference among the copies is to the copy, any other stays. `trino_scene::search` is the
+  duplicate}`): a reference among the copies is to the copy, any other stays. They take the `Library`: a
+  portal may name a cell inside an instance. `trino_scene::search` is the
   Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
   an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest

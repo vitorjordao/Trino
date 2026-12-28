@@ -19,11 +19,11 @@
 //! list is found by any of its values, and a reference or an asset by its
 //! whole path or the end of it (`field:to=gate` finds `yard/gate`).
 //!
-//! An instance has what the parts of its prefab have.
+//! An instance has what the parts of its prefab have, beside what it has itself.
 
 use std::collections::HashMap;
 
-use crate::{Entity, Library, ModelComponent, PropField, PropValue, VisComponent};
+use crate::{Entity, Library, ModelComponent, PrefabInstance, PropField, PropValue, VisComponent};
 
 /// What `has:` can ask for. (Nothing here, nor in the rest of the grammar, asks
 /// where an entity is: what was found stands while entities only move.)
@@ -172,6 +172,13 @@ impl Query {
         let mut q = Query::default();
         for piece in Piece::all(typed) {
             let Some(colon) = piece.find(":") else {
+                // (`field:speed > 3` is three pieces, and two of them no name.)
+                if let Some((sign, _)) = OPS.iter().find(|(s, _)| piece.find(s) == Some(0)) {
+                    return Err(format!(
+                        "`{sign}` compares a field, with no spaces: field:speed>3 (a name that \
+                         starts with it goes in quotes)"
+                    ));
+                }
                 if !piece.text.is_empty() {
                     q.words.push(piece.text.to_lowercase());
                 }
@@ -414,9 +421,16 @@ fn holds(value: &PropValue, op: Op, v: &Value) -> bool {
 pub struct Search<'a> {
     query: &'a Query,
     lib: &'a Library,
-    /// Does a prefab have what is asked, in an instance that changes nothing:
-    /// by any name, and by its parts' own.
-    prefabs: HashMap<String, (bool, bool)>,
+    /// What the parts of a prefab have, in an instance that changes nothing.
+    prefabs: HashMap<String, Parts>,
+}
+
+/// What of a query the parts of an instance have, any of them.
+struct Parts {
+    /// All of the words, in the name of one.
+    named: bool,
+    /// Each of the terms.
+    terms: Vec<bool>,
 }
 
 impl<'a> Search<'a> {
@@ -439,37 +453,42 @@ impl<'a> Search<'a> {
         let Some(inst) = e.prefab.as_ref().filter(|_| !self.query.terms.is_empty()) else {
             return false;
         };
-        let (any, own) = match self.prefabs.get(&inst.path) {
-            Some(known) if inst.overrides.is_empty() => *known,
-            _ => {
-                let mut has = (false, false);
-                if let Ok((root, _)) = self.lib.expand(inst) {
-                    self.parts(&root, 0, &mut has);
-                }
-                if inst.overrides.is_empty() {
-                    self.prefabs.insert(inst.path.clone(), has);
-                }
-                has
+        let changed;
+        let parts = if inst.overrides.is_empty() {
+            if !self.prefabs.contains_key(&inst.path) {
+                let parts = self.parts(inst);
+                self.prefabs.insert(inst.path.clone(), parts);
             }
+            &self.prefabs[&inst.path]
+        } else {
+            changed = self.parts(inst);
+            &changed
         };
-        own || (any && named)
+        let mut terms = self.query.terms.iter().zip(&parts.terms);
+        (named || parts.named) && terms.all(|(t, in_part)| *in_part || t.is_in(e))
     }
 
-    fn parts(&self, e: &Entity, depth: usize, has: &mut (bool, bool)) {
-        if self.query.asks(e) {
-            has.0 = true;
-            has.1 |= self.query.names(&e.name);
-        }
-        for c in &e.children {
-            self.parts(c, depth, has);
-        }
-        // (Prefabs in prefabs, no deeper than they are resolved.)
-        if let Some(inst) = &e.prefab
-            && depth < crate::resolve::MAX_PREFAB_DEPTH
-            && let Ok((root, _)) = self.lib.expand(inst)
-        {
-            self.parts(&root, depth + 1, has);
-        }
+    fn parts(&self, inst: &PrefabInstance) -> Parts {
+        let mut parts = Parts {
+            named: false,
+            terms: vec![false; self.query.terms.len()],
+        };
+        self.look(inst, &mut Vec::new(), &mut parts);
+        parts
+    }
+
+    fn look(&self, inst: &PrefabInstance, stack: &mut Vec<String>, parts: &mut Parts) {
+        self.lib.inside(inst, stack, |root, stack| {
+            crate::clip::walk(std::slice::from_ref(root), &mut |e| {
+                parts.named |= self.query.names(&e.name);
+                for (has, term) in parts.terms.iter_mut().zip(&self.query.terms) {
+                    *has = *has || term.is_in(e);
+                }
+                if let Some(inst) = &e.prefab {
+                    self.look(inst, stack, parts);
+                }
+            });
+        });
     }
 }
 
@@ -649,11 +668,16 @@ mod tests {
             ("field:speed>", "field:speed> what?"),
             ("field:speed>fast", "`fast` is not a number"),
             ("field:speed<nan", "not a number"),
+            ("field:speed > 3", "`>` compares a field, with no spaces"),
+            ("field:speed >=3", "`>=` compares"),
+            ("=x", "in quotes"),
         ] {
             assert!(wrong(typed).contains(says), "{typed}: {}", wrong(typed));
         }
         assert_eq!(found("\"a:b\""), "");
         assert_eq!(found("\"tag:hazard\""), "", "a name, in quotes");
+        assert_eq!(found("\">\""), "", "and so is a sign");
+        assert_eq!(found("r=2"), "", "and one inside a name");
     }
 
     /// An instance is found by what its prefab's parts have, at any depth, as
@@ -700,7 +724,87 @@ mod tests {
         assert_eq!(found("kind:bite tag:none"), "");
     }
 
-    /// Ten thousand entities, by the most there is to ask of them.
+    /// All that is asked, some of it in the instance and some in its parts:
+    /// what is typed says nothing of where the prefab ends.
+    #[test]
+    fn an_instance_and_its_parts_are_asked_together() {
+        let mut lib = Library::default();
+        let mut boar = Entity::new("boar");
+        boar.set_blocks(vec![block("patrol", vec![("speed", PropValue::F32(1.0))])]);
+        let mut mouth = Entity::new("mouth");
+        mouth.tags = vec!["teeth".into()];
+        boar.children.push(mouth);
+        lib.prefabs.insert("prefabs/boar".into(), Prefab::new(boar));
+        let instance = |name: &str, tag: &str| {
+            let mut e = Entity::new(name);
+            e.tags = vec![tag.into()];
+            e.prefab = Some(PrefabInstance::new("prefabs/boar"));
+            e
+        };
+        // (The same for one that has changes of its own, which is looked into
+        // apart.)
+        let mut changed = instance("changed", "hazard");
+        let field = PropField::new("speed", PropValue::F32(9.0));
+        changed.prefab.as_mut().unwrap().overrides.push(Override {
+            target: String::new(),
+            props: vec![field],
+            ..Default::default()
+        });
+        let mut s = Scene::new("t");
+        s.entities = vec![
+            instance("calm", "still"),
+            instance("wild", "hazard"),
+            changed,
+        ];
+        let found = |typed: &str| found_in(&s, &lib, typed).join(", ");
+        assert_eq!(found("tag:hazard kind:patrol"), "wild, changed");
+        assert_eq!(found("has:prefab kind:patrol"), "calm, wild, changed");
+        assert_eq!(found("tag:hazard field:speed>5"), "changed");
+        assert_eq!(found("kind:patrol tag:teeth wild"), "wild", "of two parts");
+        assert_eq!(found("tag:hazard kind:none"), "");
+        assert_eq!(found("tag:still tag:hazard"), "");
+    }
+
+    /// A prefab that contains itself is a mistake the editor lives with: looked
+    /// into once, though it holds itself eight times (that is 8^16 down to where
+    /// prefabs are not resolved any more). A long chain of others ends there.
+    #[test]
+    fn a_prefab_in_itself_is_looked_into_once() {
+        let mut lib = Library::default();
+        let instance = |of: &str| {
+            let mut e = Entity::new("in");
+            e.prefab = Some(PrefabInstance::new(of));
+            e
+        };
+        let mut add = |name: &str, of: Vec<Entity>, tag: &str| {
+            let mut root = Entity::new("root");
+            root.tags = vec![tag.into()];
+            root.children = of;
+            lib.prefabs.insert(name.into(), Prefab::new(root));
+        };
+        add("self", vec![instance("self"); 8], "mine");
+        // By way of another, too.
+        add("one", vec![instance("two"); 8], "first");
+        add("two", vec![instance("one"); 8], "second");
+        for i in 0..20 {
+            let next = instance(&format!("c{}", i + 1));
+            add(&format!("c{i}"), vec![next], &format!("t{i}"));
+        }
+        let mut s = Scene::new("t");
+        s.entities = vec![instance("self"), instance("one"), instance("c0")];
+        let at = |typed: &str| {
+            let query = Query::parse(typed).unwrap();
+            let mut search = Search::new(&query, &lib);
+            let found = s.entities.iter().map(|e| search.finds(e));
+            found.collect::<Vec<_>>()
+        };
+        assert_eq!(at("tag:mine"), [true, false, false]);
+        assert_eq!(at("tag:second tag:first"), [false, true, false]);
+        assert_eq!(at("tag:t15"), [false, false, true]);
+        assert_eq!(at("tag:t16"), [false; 3], "deeper than is resolved");
+    }
+
+    /// Ten thousand instances ask the library once.
     #[test]
     fn a_prefab_is_looked_into_once() {
         let mut lib = Library::default();
@@ -714,10 +818,8 @@ mod tests {
         assert!(search.finds(&e));
         // (The next one does not ask the library.)
         assert_eq!(search.prefabs.len(), 1);
-        search
-            .prefabs
-            .values_mut()
-            .for_each(|p| *p = (false, false));
+        let known = search.prefabs.values_mut();
+        known.for_each(|p| p.terms = vec![false]);
         assert!(!search.finds(&e));
     }
 }

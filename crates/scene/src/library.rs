@@ -179,6 +179,26 @@ impl Library {
         Ok((root, stale))
     }
 
+    /// Tell `f` what `instance` expands to, inside the prefabs of `stack`, which
+    /// has this one too meanwhile. Not when it is one of them (a prefab that
+    /// contains itself) nor deeper than prefabs are resolved: a scene draws
+    /// nothing there.
+    pub(crate) fn inside(
+        &self,
+        instance: &PrefabInstance,
+        stack: &mut Vec<String>,
+        f: impl FnOnce(&Entity, &mut Vec<String>),
+    ) {
+        if stack.len() >= crate::resolve::MAX_PREFAB_DEPTH || stack.contains(&instance.path) {
+            return;
+        }
+        if let Ok((root, _)) = self.expand(instance) {
+            stack.push(instance.path.clone());
+            f(&root, stack);
+            stack.pop();
+        }
+    }
+
     /// "Make instance real": replace the prefab link on the entity at
     /// `path` with a copy of the prefab tree (as children, keeping the
     /// entity's own transform and existing children).

@@ -39,6 +39,7 @@ mod carried;
 pub mod changes;
 pub mod codegen;
 pub mod curve;
+mod edit;
 pub mod i18n;
 pub mod lamp;
 pub mod library;
@@ -48,6 +49,7 @@ pub mod physics;
 pub mod platform;
 pub mod prefab;
 pub mod props;
+mod replace;
 pub mod resolve;
 pub mod schema;
 pub mod services;
@@ -60,7 +62,8 @@ pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
 pub use carried::{CameraComponent, ParticlesComponent};
-pub use changes::{Change, Changed, Given, Replaced, prefab_as_scene};
+pub use changes::{Change, Changed, Given, prefab_as_scene};
+pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds, PrefabVariant};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
@@ -70,6 +73,7 @@ pub use prefab::{
     BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride,
 };
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
+pub use replace::Replaced;
 pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 
 use serde::{Deserialize, Serialize};

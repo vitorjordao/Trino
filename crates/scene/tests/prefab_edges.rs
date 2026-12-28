@@ -166,6 +166,24 @@ fn what_would_put_a_prefab_inside_itself_stays_on_the_instance() {
             "{e}"
         );
     }
+    // Nor one of a prefab where only what an instance adds has it.
+    let deep = instance(
+        "in",
+        "prefabs/box",
+        &format!("(target: \"\", added: [{}])", instance("in", POST, "")),
+    );
+    let mut around = lib.clone();
+    around.insert_prefab("prefabs/box", prefab("(name: \"box\")"));
+    around.insert_prefab(
+        "prefabs/row",
+        prefab(&format!("(name: \"row\", children: [{deep}])")),
+    );
+    let mut row = post(&again.replace("prefabs/red", "prefabs/row"));
+    let e = around.apply_change_to_prefab(&mut row, &[0], &change);
+    assert!(
+        e.unwrap_err()
+            .contains("`x` has an instance of `prefabs/post` in it")
+    );
     // A variant of it is another prefab: there it can be. Not over one that
     // is there, not as what it has inside, not of one with no tree.
     for (name, want) in [
@@ -227,6 +245,45 @@ fn an_instance_is_closed_where_it_is_and_nowhere_else() {
     let moved = s.clone();
     lib.close_instance(&mut s, &opened).unwrap_err();
     assert_eq!(s, moved);
+}
+
+/// The exact rotation is what is drawn: one that came, went or is another
+/// beside the same angles is a change, and none when it is the prefab's.
+#[test]
+fn a_rotation_with_the_same_angles_is_another_rotation() {
+    let turn = |t: &str| {
+        format!(
+            "transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 73.0, 0.0), scale: (1.0, 1.0, 1.0){t})"
+        )
+    };
+    let quats = [None, Some([0.0, 0.6, 0.0, 0.8]), Some([0.0, 1.0, 0.0, 0.0])];
+    for theirs in quats {
+        let text = theirs.map(|q| format!(", quat: {q:?}").replace('[', "(").replace(']', ")"));
+        let text = PARTS.replace(
+            "(name: \"base\", ",
+            &format!("(name: \"base\", {}, ", turn(&text.unwrap_or_default())),
+        );
+        let mut lib = Library::default();
+        lib.insert_prefab(POST, prefab(&text));
+        let mut s = post("");
+        for mine in quats.into_iter().chain([theirs]) {
+            edited(&mut s, &lib, 0, |root| {
+                root.children[1].transform.quat = mine
+            })
+            .unwrap();
+            let said: &[&str] = if mine == theirs {
+                &[]
+            } else {
+                &["base: rotation"]
+            };
+            assert_eq!(changes(&s, 0), said, "{theirs:?} {mine:?}");
+            let tree = lib
+                .expand(s.entities[0].prefab.as_ref().unwrap())
+                .unwrap()
+                .0;
+            assert_eq!(tree.children[1].transform.quat, mine);
+        }
+    }
 }
 
 /// The entity may be called something else by then, and what its parts name
@@ -340,6 +397,21 @@ fn twins_an_instance_added_are_edited_apart() {
     edited(&mut s, &lib, 0, first).unwrap();
     let added = &tree(&s).children[0].children;
     assert_eq!(added[1..], want.children[0].children[2..]);
+
+    // One that is renamed is the same one, where it was: nothing came in, so
+    // a part taken out with it is only that.
+    let mut s = two("", ", visible: false");
+    let notes = edited(&mut s, &lib, 0, |root| {
+        root.children[0].children[1].name = "y".into();
+        root.children.remove(1);
+    });
+    assert_eq!(notes.unwrap(), [""; 0]);
+    let names: Vec<_> = tree(&s).children[0]
+        .children
+        .iter()
+        .map(|c| c.name.clone())
+        .collect();
+    assert_eq!(names, ["lamp", "y", "x"]);
 }
 
 /// A prefab with two parts of one name: only the first can be changed.
@@ -362,6 +434,23 @@ fn the_second_of_two_parts_of_one_name_is_not_changed_in_an_instance() {
         );
         assert_eq!(s, before);
     }
+    // The first can be taken out, and it is not the second that goes.
+    let mut s = scene(&instance("a", "prefabs/table", ""));
+    edited(&mut s, &lib, 0, |root| drop(root.children.remove(0))).unwrap();
+    let (tree, _) = lib.expand(s.entities[0].prefab.as_ref().unwrap()).unwrap();
+    assert_eq!(
+        tree.children,
+        lib.prefabs["prefabs/table"].root.children[1..]
+    );
+    // An entity that has another second one: the prefab's is there, and said.
+    let hand = legs
+        .replace("\"table\"", "\"a\"")
+        .replace("tags", "visible: false, tags");
+    let mut s = scene(&hand);
+    let done = lib.replace_with(&mut s, &[vec![0]], "prefabs/table", true);
+    let done = done.unwrap();
+    assert_eq!(done[0].lost, ["a: `leg`, which no override can name"]);
+    assert_eq!(changes(&s, 0), [""; 0]);
     // The first of a variant is the second of its base: what an instance of
     // it changes there stays on the instance.
     let red = variant("prefabs/table", r#"(target: "leg", removed: true)"#);
@@ -449,6 +538,16 @@ fn what_an_instance_gave_a_part_is_taken_back_by_an_edit() {
         (notes, changes(&s, 0)),
         (Ok(vec![]), vec!["arm: tint".into()])
     );
+    // The prefab's model again, after another one: with a tint that is all
+    // there is to say, and as it was there is nothing.
+    let own = lib.prefabs[POST].root.children[0].model.clone();
+    let mut red = own.clone();
+    red.as_mut().unwrap().tint = Some([9, 0, 0, 255]);
+    for (model, want) in [(red, &["arm: tint"][..]), (own, &[])] {
+        let mut s = post(r#"(target: "arm", model: Some(Replace((path: "models/x"))))"#);
+        edited(&mut s, &lib, 0, |root| root.children[0].model = model).unwrap();
+        assert_eq!(changes(&s, 0), want);
+    }
 }
 
 /// The parts are gone through once: with thousands of them, all changed, a
@@ -515,6 +614,40 @@ fn a_change_goes_over_all_a_variant_says_of_the_part() {
     let change = s.entities[0].prefab.as_ref().unwrap().changes().remove(0);
     lib.apply_change_to_prefab(&mut s, &[0], &change).unwrap();
     assert!(!lib.prefabs["prefabs/red"].root.children[1].visible);
+
+    // Whatever it is, the newer is all there is of it: of a rotation, both the
+    // angles and the exact one, which is what is drawn when it is there.
+    let ball = |r: u8| format!("collider: Some(Replace((shape: Sphere(radius: {r}.0))))");
+    let turned = "transform: (rot: (0.0, 73.0, 0.0), quat: (0.0, 0.6, 0.0, 0.8))";
+    let block = |on: bool| format!("blocks: [(kind: \"swing\", enabled: {on})]");
+    let reach = |r: u8| format!("props: [(key: \"reach\", value: F32({r}.0))]");
+    let texts: [[String; 2]; 13] = [
+        [turned.into(), "transform: (rot: (0.0, 45.0, 0.0))".into()],
+        ["transform: (rot: (0.0, 45.0, 0.0))".into(), turned.into()],
+        [1, 2].map(|x| format!("transform: (pos: ({x}.0, 0.0, 0.0))")),
+        [2, 3].map(|x| format!("transform: (scale: ({x}.0, 1.0, 1.0))")),
+        [1, 2].map(|x| format!("light: Some(Replace((radius: {x}.0)))")),
+        [1, 2].map(|x| format!("shadow: Some((radius: {x}.0))")),
+        [1, 2].map(ball),
+        [false, true].map(block),
+        [true, false].map(block),
+        [3, 4].map(reach),
+        [1, 2].map(|x| format!("material: Some(\"materials/{x}\")")),
+        [1, 2].map(|x| format!("tint: Some(({x}, 0, 0, 255))")),
+        ["Some(Remove)", "Some(Replace((path: \"models/x\")))"].map(|m| format!("model: {m}")),
+    ];
+    for [old, new] in texts {
+        let [old, new] = [old, new].map(|o| format!("(target: \"arm\", {o})"));
+        lib.insert_prefab("prefabs/red", variant(POST, &old));
+        let mut s = scene(&instance("a", "prefabs/red", &new));
+        let instance = s.entities[0].prefab.clone().unwrap();
+        let [change] = &instance.changes()[..] else {
+            panic!("{new}");
+        };
+        lib.apply_change_to_prefab(&mut s, &[0], change).unwrap();
+        let red = lib.prefabs["prefabs/red"].base.as_ref().unwrap();
+        assert_eq!(red.overrides, instance.overrides, "{old}");
+    }
 }
 
 /// However the prefabs come, one by one, a variant before its base, a base
@@ -607,7 +740,11 @@ fn copies_that_name_each_other_still_do() {
         let lamp = format!(r#"(target: "arm", props: [(key: "lamp", value: Entity("{to}"))])"#);
         instance("in", POST, &lamp)
     };
-    for (to, want) in [("b/arm", "b/post/arm"), ("./base", "./base")] {
+    for (to, want) in [
+        ("b/arm", "b/post/arm"),
+        ("a/arm", "a/post/arm"),
+        ("./base", "./base"),
+    ] {
         let text = format!(
             "(name: \"a\", children: [{}, (name: \"arm\", children: [{}])]), {}",
             nested(to),
@@ -620,6 +757,61 @@ fn copies_that_name_each_other_still_do() {
         assert_eq!(text.matches(&want).count(), 2, "{text}");
         assert_eq!(warnings(&s, &lib), [""; 0]);
     }
+}
+
+/// What a name leads to after is not a name to follow again, though there is
+/// something there too.
+#[test]
+fn a_name_is_followed_once() {
+    let nest = r#"children: [(name: "post", children: [(name: "post")])]"#;
+    let mut lib = Library::default();
+    lib.insert_prefab(POST, prefab(&format!("(name: \"post\", {nest})")));
+    for (to, want) in [
+        ("a", "a/post"),
+        ("a/post", "a/post/post"),
+        ("a/post/post", "a/post/post/post"),
+    ] {
+        let guard = format!(
+            "(name: \"g\", props: Some((kind: \"g\", fields: [(key: \"to\", value: Entity(\"{to}\"))])))"
+        );
+        let (s, _) = replaced(&lib, &format!("(name: \"a\", {nest}), {guard}"), 1);
+        let text = s.to_ron();
+        assert!(
+            text.contains(&format!("Entity(\"{want}\")")),
+            "{to}: {text}"
+        );
+    }
+}
+
+/// In an instance that an instance adds, `./` is that one's root: what it says
+/// of the outer one's part has no words in the prefab, and stays.
+#[test]
+fn a_name_in_an_added_instance_is_not_made_its_own() {
+    let mut lib = library();
+    let lamp = r#"(target: "arm", props: [(key: "lamp", value: Entity("a/gate"))])"#;
+    let inner = instance("in", POST, lamp);
+    lib.insert_prefab("prefabs/gate", prefab("(name: \"gate\")"));
+    let gate = instance(
+        "a",
+        "prefabs/gate",
+        &format!("(target: \"\", added: [{inner}])"),
+    );
+    let mut s = scene(&gate);
+    let was = (s.clone(), lib.prefabs.clone());
+    let change = s.entities[0].prefab.as_ref().unwrap().changes().remove(0);
+    for e in [
+        lib.apply_change_to_prefab(&mut s, &[0], &change),
+        lib.apply_overrides_to_prefab(&mut s, &[0]),
+    ] {
+        let e = e.unwrap_err();
+        assert!(
+            e.contains("refers to `a/gate`, which is this scene's"),
+            "{e}"
+        );
+    }
+    let e = lib.make_variant(&mut s, &[0], "prefabs/red").unwrap_err();
+    assert!(e.contains("refers to `a/gate`"), "{e}");
+    assert_eq!((s, lib.prefabs), was);
 }
 
 /// Entities of one name are each itself, and a name that leads to one of them

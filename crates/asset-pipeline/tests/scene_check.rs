@@ -760,6 +760,11 @@ fn a_variants_mistakes_are_said_in_its_own_file_and_there_only() {
     let hidden = all.replace("prefab:", "visible: false, prefab:");
     let yard = format!("(version: 9, name: \"yard\", entities: [{all}{hidden}])");
     write(root, "scenes/yard.scene.ron", &yard);
+    // Where only a console draws them, too.
+    let off = "platforms: (pc: Some((disabled: true))), prefab:";
+    let away = all.replace("prefab:", off);
+    let away = format!("(version: 9, name: \"away\", entities: [{away}])");
+    write(root, "scenes/away.scene.ron", &away);
     let r = check(root);
     let said = of(&r, "red.prefab.ron");
     for what in [

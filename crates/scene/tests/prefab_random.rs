@@ -44,13 +44,14 @@ impl Random {
         [self.number(), self.number(), self.number()]
     }
 
-    /// One written as angles, as a quaternion with them, or as one that has
-    /// other angles beside it.
+    /// One written as angles, as a quaternion with them, as one that has other
+    /// angles beside it, or as another one beside the angles there were.
     fn turn(&mut self, t: &mut Transform) {
         let angles = [self.number() * 10.0, self.number() * 10.0, 0.0];
-        match self.below(3) {
+        match self.below(4) {
             0 => t.set_rot(angles),
             1 => (t.rot, t.quat) = (angles, None),
+            2 => t.quat = [None, Some([0.0, 0.6, 0.0, 0.8])][self.below(2)],
             _ => (t.rot, t.quat) = (angles, Some([0.0, 0.6, 0.0, 0.8])),
         }
     }

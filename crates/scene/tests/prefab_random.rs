@@ -605,7 +605,16 @@ fn a_change_goes_to_the_prefab_alone() {
         assert_eq!(w.wrong(), [""; 0], "{seed}: {change}");
         // Nothing stops the bake of `a`, and what stops the other's is in the
         // answer: nothing that the change itself names.
-        assert_eq!(&w.stops("a") - &stopped[0], none(), "{seed}: {change}");
+        // (Of an instance that `a` adds, it is the other's.)
+        let follows = has(&tree, &w.prefab);
+        for why in &w.stops("a") - &stopped[0] {
+            let said = done.breaks.iter().any(|b| is_said(b, &why));
+            assert!(
+                follows && said,
+                "{seed}: {change}: {why}: {:?}",
+                done.breaks
+            );
+        }
         let new = &w.stops("b") - &stopped[1];
         told += usize::from(!new.is_empty());
         for why in &new {
@@ -619,7 +628,9 @@ fn a_change_goes_to_the_prefab_alone() {
         };
         assert!(!refers || new.is_empty(), "{seed}: {change}: {new:?}");
         if !matches!(change.what, Changed::Removed | Changed::Visible) && !w.twins {
-            let new = &w.broken("b") - &known;
+            // (An instance it adds has the mistakes of its own prefab.)
+            let mut new = &w.broken("b") - &known;
+            new.retain(|why| !known.iter().any(|k| is_said(k, why)));
             assert_eq!(new, none(), "{seed}: {change}");
         }
         let mut read = w.lib.clone();
@@ -633,6 +644,13 @@ fn a_change_goes_to_the_prefab_alone() {
     }
     let all = (given, refused, told);
     assert!(given > 350 && refused > 30 && told > 20, "{all:?}");
+}
+
+/// Does `told`, which names what is in any instance, say `why`, of one that is
+/// among the parts of another?
+fn is_said(told: &str, why: &str) -> bool {
+    let mut ups = why.match_indices("/post").map(|(at, _)| &why[..at]);
+    told.contains(why) || ups.any(|up| told.starts_with(&why.replace(&format!("{up}/"), "")))
 }
 
 fn none() -> BTreeSet<String> {
@@ -676,7 +694,14 @@ fn the_changes_of_an_instance_are_all_it_says() {
                     "{seed}"
                 );
                 assert!(left > 0 || w.broken("b") == known, "{seed}");
-                assert_eq!(&w.stops("a") - &stopped[0], none(), "{seed}");
+                for why in &w.stops("a") - &stopped[0] {
+                    let said = done.breaks.iter().any(|b| is_said(b, &why));
+                    assert!(
+                        has(&tree, &w.prefab) && said,
+                        "{seed}: {why}: {:?}",
+                        done.breaks
+                    );
+                }
                 for why in &w.stops("b") - &stopped[1] {
                     let said = done.breaks.iter().any(|b| b.starts_with(&why));
                     assert!(said, "{seed}: {why}: {:?}", done.breaks);
@@ -1068,7 +1093,7 @@ fn nobody_else_is_closed_in_its_place() {
             }
             (Ok(_), None) => {
                 // (It is what it was, as an instance.)
-                lib.open_instance(&mut s, &opened.path).unwrap();
+                let _ = lib.open_instance(&mut s, &opened.path).unwrap();
                 assert_eq!(s, before, "{seed}");
                 taken += 1;
             }

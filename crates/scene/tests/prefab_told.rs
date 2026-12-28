@@ -320,12 +320,16 @@ fn to(name: &str) -> String {
 fn a_name_that_other_instances_do_not_have_does_not_go() {
     let show = r#"(target: "hook", visible: Some(true))"#;
     let swap = r#"(target: "hook", removed: true), (target: "", added: [(name: "hook")])"#;
+    let hidden =
+        arm_and_hook("", "tags: []").replace("(name: \"arm\"", "(visible: false, name: \"arm\"");
     let cases = [
         // (parts, what else the instance says, the name it gives)
         (arm_and_hook("", "visible: false"), show, "a/post/hook"),
         (arm_and_hook("", "visible: false"), show, "./hook"),
         (arm_and_hook("", &hidden_on(&["n64"])), "", "./hook"),
         (arm_and_hook("", "tags: []"), "", "./nowhere"),
+        // (No bake says it, until something shows it.)
+        (hidden, "", "./nowhere"),
     ];
     for path in [POST, RED] {
         for (parts, more, name) in &cases {
@@ -566,6 +570,26 @@ fn a_change_a_variant_can_not_say_stays() {
     assert_eq!(tree(&s, &lib, 0), before);
     assert!(!tree(&s, &lib, 1).children[1].visible);
 
+    // The part it is of taken out too, it says nothing: on the instance it
+    // would be of the next one of that name.
+    let two_arms = arm.replace(
+        "[(name: \"blade\")",
+        "[(name: \"blade\"), (name: \"blade\")",
+    );
+    let post = house("post", &[&two_arms, arm]);
+    let mut lib = post_and_red(&post);
+    lib.insert_prefab(
+        RED,
+        variant(POST, r#"(target: "arm/blade", removed: true)"#),
+    );
+    let all = [&hide("arm/blade"), r#"(target: "arm", removed: true)"#];
+    let mut s = two(RED, &all.join(", "));
+    let before = tree(&s, &lib, 0);
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    assert_eq!((given.kept.len(), changes(&s, 0).len()), (0, 0));
+    assert_eq!(tree(&s, &lib, 0), before);
+    assert_eq!(before.children.len(), 1);
+
     // What would name what stays is no part of a file.
     let named = arm_and_hook("", "tags: []")
         .replace("\"arm\"", "\"base\"")
@@ -607,11 +631,16 @@ fn another_with_the_same_parts_is_not_the_open_one() {
             let e = lib.close_instance(&mut s, &opened).unwrap_err();
             assert!(e.contains("not at the path it was opened at"), "{e}");
             assert_eq!(s, left);
-            // Called something else since, too: one that was there is not.
+            // Called something else since, too: one that was there is not, with
+            // another of its old name made since or not. (One that is the same
+            // in all could be it.)
             s.entities[0].name = "c".into();
-            let left = s.clone();
-            lib.close_instance(&mut s, &opened).unwrap_err();
-            assert_eq!(s, left);
+            for _ in 0..1 + usize::from(other == tagged) {
+                let left = s.clone();
+                lib.close_instance(&mut s, &opened).unwrap_err();
+                assert_eq!(s, left);
+                s.entities.push(Entity::new("b"));
+            }
         }
     }
     // An instance of the same prefab, unpacked in the meantime.
@@ -742,7 +771,7 @@ fn a_renamed_open_instance_is_moved_too() {
                 (true, false) => assert_eq!(s, scene(&text)),
                 (false, _) => {
                     assert!(s.entities[0].prefab.is_some());
-                    lib.open_instance(&mut s, &[0]).unwrap();
+                    let _ = lib.open_instance(&mut s, &[0]).unwrap();
                     let left = left.to_ron().replace("\"a/post/", "\"gate/post/");
                     assert_eq!(s.to_ron(), left);
                 }

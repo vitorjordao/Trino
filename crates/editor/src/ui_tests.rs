@@ -6055,6 +6055,194 @@ fn blocks_are_added_moved_and_switched_off() {
     leave_temp_project(&repo);
 }
 
+/// A project with one instance whose override has `props`, of a part that has
+/// two blocks by now, and an entity with three of a kind with a long name.
+/// `schema` writes the project's schema.
+fn long_blocks_project(
+    size: egui::Vec2,
+    schema: bool,
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    temp_project_app_with(size, |_, to| {
+        let file = to.join("assets/props.schema.ron");
+        let _ = std::fs::remove_file(&file);
+        if schema {
+            let text = r#"(version: 1, kinds: [
+                (kind: "moving_platform_carrier", fields: [(key: "speed", default: F32(1.0))]),
+                (kind: "bell", fields: [(key: "speed", default: F32(1.0))]),
+            ])"#;
+            std::fs::write(file, text).unwrap();
+        }
+        let block = |on: &str, v: f32| {
+            format!(
+                r#"(kind: "moving_platform_carrier", {on}fields: [(key: "speed", value: F32({v:?}))]),"#
+            )
+        };
+        let (one, two, off) = (
+            block("", 1.0),
+            block("", 2.0),
+            block("enabled: false, ", 3.0),
+        );
+        let scene = format!(
+            r#"(version: 13, name: "s", entities: [(name: "a", blocks: [{one}{two}{off}]),
+                (name: "post", prefab: Some((path: "prefabs/post", overrides: [
+                    (target: "", props: [(key: "speed", value: F32(5.0))])])))])"#
+        );
+        std::fs::write(to.join("scenes/showcase.scene.ron"), scene).unwrap();
+        let prefab = format!(r#"(version: 11, root: (name: "post", blocks: [{one}{two}]))"#);
+        std::fs::write(to.join("prefabs/post.prefab.ron"), prefab).unwrap();
+    })
+}
+
+/// The title of a section is cut where the window ends, and whole under the
+/// pointer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_long_kind_does_not_run_off_the_window() {
+    use crate::app::Cmd;
+    let size = egui::vec2(960.0, 600.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, true) else {
+        return;
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let title = "Props (moving_platform_carrier #3, off)";
+    h.get_by_label_contains(title).scroll_to_me();
+    h.run_steps(6);
+    crate::layout_audit::assert_clean(&mut h, size, true, "a long kind");
+    let r = h.get_by_label_contains(title).rect();
+    assert!(r.max.x <= size.x, "{r:?}");
+    h.hover_at(r.center());
+    h.run_steps(60);
+    let found = h.query_all_by_label_contains(title).count();
+    assert_eq!(found, 2, "the title and what is under the pointer");
+    leave_temp_project(&repo);
+}
+
+/// Without a schema the blocks are there all the same: moved, switched off and
+/// removed, each undone; their values as the file has them, and nothing to
+/// edit them with (issue #325).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn blocks_are_shown_without_a_schema() {
+    use crate::app::Cmd;
+    use trino_scene::PropValue;
+    let size = egui::vec2(960.0, 600.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, false) else {
+        return;
+    };
+    assert!(h.state().lib.props_schema.is_none());
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let blocks = |h: &Harness<'static, App>| -> Vec<(f32, bool)> {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "a")).unwrap();
+        let one = |b: &trino_scene::PropsComponent| match b.get("speed") {
+            Some(PropValue::F32(v)) => (*v, b.enabled),
+            other => panic!("{other:?}"),
+        };
+        e.blocks().map(one).collect()
+    };
+    let first = blocks(&h);
+    assert_eq!(first, [(1.0, true), (2.0, true), (3.0, false)]);
+    // (Seeing them changed nothing.)
+    assert!(!h.state().doc.dirty());
+    for value in ["F32(1.0)", "F32(2.0)", "F32(3.0)"] {
+        assert!(h.query_by_label(value).is_some(), "{value}");
+    }
+    assert!(h.query_by_label("Prop speed").is_none());
+    assert!(h.query_by_label("Props kind").is_none());
+    let kind = "moving_platform_carrier";
+    let mut steps = vec![first];
+    for (button, want) in [
+        (
+            format!("Move {kind} #2 up"),
+            vec![(2.0, true), (1.0, true), (3.0, false)],
+        ),
+        (
+            format!("Enable {kind} #3"),
+            vec![(2.0, true), (1.0, true), (3.0, true)],
+        ),
+        (format!("Remove {kind}"), vec![(1.0, true), (3.0, true)]),
+    ] {
+        h.get_by_label(&button).scroll_to_me();
+        h.run_steps(4);
+        crate::layout_audit::assert_clean(&mut h, size, true, &button);
+        h.get_by_label(&button).click_accesskit();
+        h.run_steps(4);
+        assert_eq!(blocks(&h), want, "{button}");
+        steps.push(want);
+    }
+    while let Some(want) = steps.pop() {
+        assert_eq!(blocks(&h), want, "undone one by one");
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+    leave_temp_project(&repo);
+}
+
+/// `props` of an override is the part's first block, whichever it is: once the
+/// part has several, a change made here names the block, and looking at it
+/// changes nothing (issue #325).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_override_of_the_first_block_is_named_when_it_changes() {
+    use crate::app::Cmd;
+    use trino_scene::{BlockOverride, Override, PropField, PropValue};
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, true) else {
+        return;
+    };
+    let overrides = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "post")).unwrap();
+        e.prefab.as_ref().unwrap().overrides.clone()
+    };
+    let kind = "moving_platform_carrier";
+    let speed = |v| vec![PropField::new("speed", PropValue::F32(v))];
+    let old = [Override {
+        props: speed(5.0),
+        ..Override::default()
+    }];
+    let at = find(&h.state().doc.scene, "post");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let more = h.get_by_label_contains("More");
+    more.scroll_to_me();
+    more.click_accesskit();
+    h.run_steps(8);
+    assert_eq!(overrides(&h), old);
+    assert!(!h.state().doc.dirty());
+    // Another block's change leaves it alone.
+    let press = |h: &mut Harness<'static, App>, label: &str| {
+        h.get_by_label(label).click_accesskit();
+        h.run_steps(4);
+    };
+    press(&mut h, &format!("Own {kind} #2 enabled"));
+    assert_eq!(overrides(&h)[0].props, speed(5.0));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    set_value(&mut h, "Prop speed", 6.0);
+    let named = [Override {
+        blocks: vec![BlockOverride {
+            kind: kind.into(),
+            nth: 0,
+            enabled: None,
+            fields: speed(6.0),
+        }],
+        ..Override::default()
+    }];
+    assert_eq!(overrides(&h), named);
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(overrides(&h), old);
+    // Taken out, nothing is left of it.
+    press(&mut h, &format!("Own {kind} speed"));
+    assert!(overrides(&h).iter().all(Override::is_empty));
+    leave_temp_project(&repo);
+}
+
 /// A project with over a hundred kinds and a scene of many entities (issue
 /// #325): the menu, a block's kind and a reference are found by typing, and
 /// only the rows in view are there.
@@ -6121,6 +6309,8 @@ fn a_long_list_of_kinds_or_entities_is_searched() {
     h.get_by_label("Kind 77").click_accesskit();
     h.run_steps(4);
     assert_eq!(kinds(&h), ["Kind 77"]);
+    let open = |h: &Harness<'static, App>| h.query_by_label("Search options").is_some();
+    assert!(!open(&h), "a pick closes the list");
 
     h.get_by_label("Prop to").click_accesskit();
     h.run_steps(4);
@@ -6139,6 +6329,7 @@ fn a_long_list_of_kinds_or_entities_is_searched() {
     h.run_steps(4);
     let to = a(&h).block("Kind 77", 0).unwrap().get("to").cloned();
     assert_eq!(to, Some(PropValue::Entity("stone 299".into())));
+    assert!(!open(&h));
     leave_temp_project(&repo);
 }
 

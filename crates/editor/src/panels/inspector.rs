@@ -832,10 +832,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.light = None;
     }
 
-    // Props (issue #175): only a project with a schema has the section.
-    if let Some(schema) = &schema {
-        props::blocks(ui, e, schema, &prop_choices);
-    }
+    // Props (issue #175): a project without a schema sees them, and edits
+    // their values in the file.
+    props::blocks(ui, e, schema.as_ref(), &prop_choices);
 
     // Sound source.
     let mut remove_sound = false;

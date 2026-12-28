@@ -7,7 +7,7 @@
 
 use eframe::egui::{self, RichText};
 use trino_scene::props::{block_label, numbered};
-use trino_scene::schema::{FieldSchema, KindSchema, PropsSchema};
+use trino_scene::schema::{FieldSchema, KindSchema, PROPS_SCHEMA_FILE, PropsSchema};
 use trino_scene::{
     BlockOverride, ColliderOverride, Entity, Override, PrefabInstance, PropField, PropValue,
     PropsComponent, Resolved,
@@ -423,8 +423,8 @@ enum Ask {
 }
 
 /// An entity's blocks of props, a section each, in the order the game reads
-/// them.
-pub fn blocks(ui: &mut egui::Ui, e: &mut Entity, schema: &PropsSchema, choices: &Choices) {
+/// them. Without a schema their values are shown as the file has them.
+pub fn blocks(ui: &mut egui::Ui, e: &mut Entity, schema: Option<&PropsSchema>, choices: &Choices) {
     let labels: Vec<String> = numbered(e.blocks())
         .map(|(nth, p)| block_label(&p.kind, nth))
         .collect();
@@ -459,11 +459,29 @@ pub fn blocks(ui: &mut egui::Ui, e: &mut Entity, schema: &PropsSchema, choices: 
 fn component(
     ui: &mut egui::Ui,
     p: &mut PropsComponent,
-    schema: &PropsSchema,
+    schema: Option<&PropsSchema>,
     choices: &Choices,
     label: &str,
     at: (usize, usize),
 ) -> Option<Ask> {
+    match schema {
+        Some(schema) => with_schema(ui, p, schema, choices),
+        None => {
+            let kind = egui::Label::new(p.kind.as_str()).truncate();
+            theme::prop(ui, "Kind", |ui| ui.add(kind));
+            for f in &p.fields {
+                as_written(ui, f);
+            }
+            let why = format!("To edit the values, describe the kind in {PROPS_SCHEMA_FILE}");
+            let why = RichText::new(why).size(11.5).color(c::TEXT_FAINT);
+            ui.add(egui::Label::new(why).wrap());
+        }
+    }
+    buttons(ui, p, label, at)
+}
+
+/// A block's kind and fields, as the schema has them.
+fn with_schema(ui: &mut egui::Ui, p: &mut PropsComponent, schema: &PropsSchema, choices: &Choices) {
     let mut to = None;
     theme::prop(ui, "Kind", |ui| {
         egui::ComboBox::from_id_salt("props-kind")
@@ -501,6 +519,15 @@ fn component(
             }
         }
     }
+}
+
+/// On or off, up, down and out: what any block has.
+fn buttons(
+    ui: &mut egui::Ui,
+    p: &mut PropsComponent,
+    label: &str,
+    at: (usize, usize),
+) -> Option<Ask> {
     let mut ask = None;
     ui.horizontal_wrapped(|ui| {
         let r = ui
@@ -534,9 +561,11 @@ fn component(
     ask
 }
 
-/// `p` as another kind: its fields, with the values that carry over.
+/// `p` as another kind: its fields, with the values that carry over. One that
+/// is off stays off.
 fn with_kind(p: &PropsComponent, k: &KindSchema) -> PropsComponent {
     let mut new = k.new_props();
+    new.enabled = p.enabled;
     for f in &mut new.fields {
         if let Some(v) = p.get(&f.key).filter(|v| v.ty() == f.value.ty()) {
             f.value = v.clone();
@@ -649,7 +678,8 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
 /// What the instance changes in the block `p` of a part: its `at.0`th, the
 /// `at.1`th of its kind, `at.2` when the part has others. The only block's
 /// fields are the override's `props`; with several each has its own list, and
-/// `props` a file already has stays the first's.
+/// `props` a file already has, which is the first block's, moves there when
+/// somebody changes that block.
 fn block_overrides(
     ui: &mut egui::Ui,
     p: &PropsComponent,
@@ -678,6 +708,7 @@ fn block_overrides(
         })
     };
     let tidy = |o: &mut Override| o.blocks.retain(|b| !mine(b) || !b.is_empty());
+    let before = (many && i == 0 && !o.props.is_empty()).then(|| o.clone());
     ui.push_id(("own-block", i), |ui| {
         if many {
             ui.label(RichText::new(&label).size(12.0).color(c::PROPS));
@@ -739,6 +770,13 @@ fn block_overrides(
             }
         }
     });
+    if before.is_some_and(|b| b != *o) && !o.props.is_empty() {
+        let k = entry(o);
+        let mut fields = std::mem::take(&mut o.props);
+        let own = &mut o.blocks[k].fields;
+        fields.retain(|f| own.iter().all(|x| x.key != f.key));
+        own.splice(0..0, fields);
+    }
 }
 
 /// How many things an override changes that [`part_overrides`] shows.
@@ -797,11 +835,13 @@ mod tests {
             ])])"#,
         )
         .unwrap();
-        let old = PropsComponent::new("a")
+        let mut old = PropsComponent::new("a")
             .with("speed", PropValue::F32(7.0))
             .with("size", PropValue::F32(7.0))
             .with("gone", PropValue::Bool(true));
-        let new = with_kind(&old, schema.kind("b").unwrap());
+        old.enabled = false;
+        let mut new = with_kind(&old, schema.kind("b").unwrap());
+        assert!(!std::mem::replace(&mut new.enabled, true), "still off");
         assert_eq!(
             new,
             PropsComponent::new("b")

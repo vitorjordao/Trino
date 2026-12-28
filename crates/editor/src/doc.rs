@@ -36,6 +36,8 @@ pub struct Doc {
     pub extra: Vec<Vec<usize>>,
     committed: Scene,
     saved: Scene,
+    /// How many times an edit has ended, an undo or a redo too.
+    pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
     pub disk_text: String,
     undo: Vec<(Scene, Option<Vec<usize>>)>,
@@ -52,6 +54,7 @@ impl Doc {
             scene,
             selected: None,
             extra: Vec::new(),
+            edits: 0,
             disk_text,
             undo: Vec::new(),
             redo: Vec::new(),
@@ -179,6 +182,7 @@ impl Doc {
     }
 
     fn push_undo(&mut self) {
+        self.edits += 1;
         self.undo
             .push((self.committed.clone(), self.selected.clone()));
         if self.undo.len() > MAX_UNDO {
@@ -212,6 +216,7 @@ impl Doc {
         let Some((scene, sel)) = self.undo.pop() else {
             return false;
         };
+        self.edits += 1;
         self.redo.push((self.scene.clone(), self.selected.clone()));
         self.scene = scene.clone();
         self.committed = scene;
@@ -225,6 +230,7 @@ impl Doc {
         let Some((scene, sel)) = self.redo.pop() else {
             return false;
         };
+        self.edits += 1;
         self.undo.push((self.scene.clone(), self.selected.clone()));
         self.scene = scene.clone();
         self.committed = scene;

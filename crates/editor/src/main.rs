@@ -339,11 +339,12 @@ impl eframe::App for Shell {
 
 /// `TRINO_EDITOR_*` variables that set a preference instead of scripting
 /// a run: where the recent projects are kept, the launcher first, update
-/// checks off.
+/// checks off, how often unsaved edits are kept aside.
 const PREFERENCES: &[&str] = &[
     "TRINO_EDITOR_RECENT",
     "TRINO_EDITOR_LAUNCHER",
     "TRINO_EDITOR_UPDATE",
+    "TRINO_EDITOR_AUTOSAVE",
 ];
 
 /// Whether a script drives this run: any other `TRINO_EDITOR_*` variable
@@ -501,6 +502,7 @@ mod tests {
             "TRINO_EDITOR_UPDATE"
         ]));
         assert!(!run(&["TRINO_EDITOR_LAUNCHER"]));
+        assert!(!run(&["TRINO_EDITOR_AUTOSAVE"]), "it asks before it closes");
         assert!(run(&["TRINO_EDITOR_SCREENSHOT"]));
         assert!(run(&["PATH", "TRINO_EDITOR_SMOKE_FRAMES"]));
         for hook in EDITOR_HOOKS {

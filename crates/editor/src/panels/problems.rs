@@ -35,14 +35,22 @@ pub struct Checked {
     /// The scenes it read; the project's prefabs come with any of them.
     pub scenes: Vec<PathBuf>,
     pub rows: Vec<Row>,
+    /// A check of every scene of the project.
+    pub all: bool,
 }
 
 impl Checked {
-    /// `new` in the place of what was said of its files and of the prefabs;
-    /// what was said of the other scenes stays.
+    /// `new` in the place of what was said of its files, of the project and
+    /// of its prefabs. What was said of the other scenes stays, and what only
+    /// a check of them all can see, until one says otherwise.
     fn take(&mut self, new: Checked) {
+        if new.all {
+            *self = new;
+            return;
+        }
         let other = |f: &PathBuf| is_scene(f) && !new.scenes.contains(f);
-        self.rows.retain(|r| r.file.as_ref().is_some_and(other));
+        self.rows
+            .retain(|r| r.across || r.file.as_ref().is_some_and(other));
         self.scenes.retain(other);
         self.rows.extend(new.rows);
         self.scenes.extend(new.scenes);
@@ -65,6 +73,8 @@ pub struct Row {
     pub message: String,
     /// The document itself says it while it is open ([`Problem::resolved`]).
     pub live: bool,
+    /// Only a check of all the scenes finds it ([`Problem::across`]).
+    pub across: bool,
 }
 
 impl Row {
@@ -76,6 +86,7 @@ impl Row {
             name: p.name,
             message: p.message,
             live: p.resolved,
+            across: p.across,
         }
     }
 
@@ -122,8 +133,11 @@ impl Problems {
                 check.scene_file(&root.join(s));
             }
             let problems = check.report.problems.into_iter();
+            let all = scene_files(&root);
+            let all = all.iter().map(|s| crate::scenes::normalize(&root, s));
             let _ = say.send(Checked {
                 rows: problems.map(|p| Row::of(p, &root)).collect(),
+                all: all.into_iter().all(|s| scenes.contains(&s)),
                 scenes,
             });
         });
@@ -150,27 +164,28 @@ impl Problems {
 }
 
 impl App {
-    /// Every problem known now: the open document's, then the last check's
+    /// The problems known now, those in `some` of them
+    /// ([`App::problems_count`]): the open document's, then the last check's
     /// that are not among them.
-    pub fn problems(&self) -> Vec<Row> {
-        let file = Some(self.doc.path.clone());
-        let live = self.resolved.warnings.iter().enumerate();
-        let mut rows: Vec<Row> = live
-            .map(|(i, message)| {
-                let entity = self.resolved.warned(i).map(<[usize]>::to_vec);
-                let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
-                Row {
-                    level: Level::Error,
-                    file: file.clone(),
-                    entity,
-                    name: at.unwrap_or_default(),
-                    message: message.clone(),
-                    live: true,
-                }
-            })
-            .collect();
-        rows.extend(self.checked_only().cloned());
-        rows
+    pub fn problems(&self, some: std::ops::Range<usize>) -> Vec<Row> {
+        let said = &self.resolved.warnings;
+        let live = some.start.min(said.len())..some.end.min(said.len());
+        let rest = some.start.max(said.len())..some.end.max(said.len());
+        let live = live.map(|i| {
+            let entity = self.resolved.warned(i).map(<[usize]>::to_vec);
+            let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
+            Row {
+                level: Level::Error,
+                file: Some(self.doc.path.clone()),
+                entity,
+                name: at.unwrap_or_default(),
+                message: said[i].clone(),
+                live: true,
+                across: false,
+            }
+        });
+        let checked = self.checked_only().skip(rest.start - said.len());
+        live.chain(checked.take(rest.len()).cloned()).collect()
     }
 
     /// The last check's problems the open document does not say itself.
@@ -240,7 +255,7 @@ impl App {
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
-    let rows = app.problems();
+    let count = app.problems_count();
     ui.horizontal(|ui| {
         let all = ui
             .add_enabled(
@@ -264,7 +279,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         ui.label(RichText::new(text).color(c::TEXT_FAINT));
     });
     ui.separator();
-    if rows.is_empty() {
+    if count == 0 {
         theme::empty_state(
             ui,
             icon::CHECK_CIRCLE,
@@ -275,12 +290,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
     let mut go = None;
     let height = ui.text_style_height(&egui::TextStyle::Body) + 4.0;
-    egui::ScrollArea::vertical().auto_shrink(false).show_rows(
-        ui,
-        height,
-        rows.len(),
-        |ui, seen| {
-            for row in &rows[seen] {
+    egui::ScrollArea::vertical()
+        .auto_shrink(false)
+        .show_rows(ui, height, count, |ui, seen| {
+            for row in &app.problems(seen) {
                 let (glyph, color) = match row.level {
                     Level::Error => (icon::X_CIRCLE, c::ERROR),
                     Level::Warning => (icon::WARNING, c::WARN),
@@ -305,8 +318,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     go = Some(row.clone());
                 }
             }
-        },
-    );
+        });
     if let Some(row) = go {
         app.go_to_problem(&row);
     }
@@ -327,23 +339,39 @@ mod tests {
             name: String::new(),
             message: message.into(),
             live: false,
+            across: false,
+        };
+        let clash = |file: &str| Row {
+            across: true,
+            ..row(file, "a type here, another there")
         };
         let (a, b) = ("scenes/a.scene.ron", "scenes/b.scene.ron");
         let lamp = "prefabs/lamp.prefab.ron";
         let mut all = Checked {
+            all: true,
             scenes: vec![a.into(), b.into()],
             rows: vec![row(lamp, "old"), row(a, "old"), row(b, "kept")],
         };
         all.take(Checked {
+            all: false,
             scenes: vec![a.into()],
             rows: vec![row(a, "new"), row(lamp, "new")],
         });
         assert_eq!(all.rows, [row(b, "kept"), row(a, "new"), row(lamp, "new")]);
         assert_eq!(all.scenes, [PathBuf::from(b), a.into()]);
-        all.take(Checked {
+        all.rows.push(clash(a));
+        let mended = |all| Checked {
+            all,
             scenes: vec![a.into()],
             rows: Vec::new(),
-        });
-        assert_eq!(all.rows, [row(b, "kept")], "mended");
+        };
+        all.take(mended(false));
+        assert_eq!(
+            all.rows,
+            [row(b, "kept"), clash(a)],
+            "{a} alone says no more"
+        );
+        all.take(mended(true));
+        assert_eq!(all.rows, []);
     }
 }

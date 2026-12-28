@@ -151,11 +151,101 @@ fn every_problem_leads_to_its_entity() {
     let warned: Vec<_> = r.warnings().map(|p| p.entity.clone()).collect();
     assert_eq!(warned, [Some(vec![7])], "said and not refused");
 
-    // One that does not parse is a problem with no entity.
+    // One that does not parse is a problem of its file, with no entity.
     write(root, "scenes/b.scene.ron", "(version: 11,");
     let r = check(root);
-    let broken: Vec<_> = r.problems.iter().filter(|p| p.file.is_none()).collect();
+    let broken = of(&r, "b.scene.ron");
     assert_eq!(broken.len(), 1, "{broken:?}");
-    assert!(broken[0].message.contains("b.scene.ron"));
+    assert_eq!(broken[0].0, None);
+    let printed = r.problems.iter().map(|p| p.to_string());
+    let named = printed.filter(|p| p.contains("b.scene.ron"));
+    assert!(
+        named.clone().all(|p| p.matches("b.scene.ron").count() == 1),
+        "{:?}",
+        named.collect::<Vec<_>>()
+    );
     assert_eq!(r.scenes.len(), 1, "only what could be read counts");
+}
+
+/// What is wrong may have `: ` and `/` in it like a name: a child is not
+/// taken for its parent, and a part is still its instance's.
+#[test]
+fn a_nested_entity_is_not_taken_for_its_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let turned =
+        "transform: (pos: (0, 0, 0), rot: (0, 90, 0), quat: (0, 0, 0, 1), scale: (1, 1, 1))";
+    write(
+        root,
+        "scenes/a.scene.ron",
+        &format!(
+            r#"(version: 12, name: "a", entities: [
+            (name: "yard", children: [
+                (name: "plain", {turned}),
+                (name: "gate: north", children: [(name: "hinge", {turned})]),
+                (name: "lamp", prefab: Some((path: "prefabs/lamp", overrides: [
+                    (target: "bulb", hidden: true)]))),
+            ]),
+        ])"#
+        ),
+    );
+    write(
+        root,
+        "prefabs/lamp.prefab.ron",
+        &format!(
+            r#"(version: 10, root: (name: "post", children: [(name: "bulb"), (name: "bulb"), (name: "cap", {turned})]))"#
+        ),
+    );
+    let r = check(root);
+    let found = of(&r, "a.scene.ron");
+    let at = |start: &str| {
+        let mut hits = found.iter().filter(|(_, m)| m.starts_with(start));
+        hits.next()
+            .unwrap_or_else(|| panic!("{start}: {found:#?}"))
+            .0
+    };
+    assert_eq!(at("yard/plain: "), Some(&[0, 0][..]));
+    assert_eq!(at("yard/gate: north/hinge: "), Some(&[0, 1, 0][..]));
+    assert_eq!(at("yard/lamp: the override"), Some(&[0, 2][..]));
+    let part = of(&r, "lamp.prefab.ron");
+    assert_eq!(part.len(), 1, "{part:?}");
+    assert_eq!(part[0].0, Some(&[0, 2][..]));
+}
+
+/// A kind's key with two types in two scenes is found only by a check of
+/// both, and says so. What a prefab's own document shows in the editor is
+/// marked like a scene's.
+#[test]
+fn a_problem_says_who_else_finds_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (file, value) in [("a", "I32(1)"), ("b", "Bool(true)")] {
+        let text = format!(
+            r#"(version: 11, name: "{file}", entities: [
+            (name: "door", props: Some((kind: "door", fields: [(key: "to", value: {value})])))])"#
+        );
+        write(root, &format!("scenes/{file}.scene.ron"), &text);
+    }
+    write(
+        root,
+        "prefabs/lamp.prefab.ron",
+        r#"(version: 10, root: (name: "post", transform: (pos: (0, 0, 0), rot: (0, 0, 0),
+            quat: (0, 0, 0, 0), scale: (1, 1, 1))))"#,
+    );
+    let r = check(root);
+    let across: Vec<_> = r.problems.iter().filter(|p| p.across).collect();
+    assert_eq!(across.len(), 1, "{:#?}", r.problems);
+    assert!(across[0].message.starts_with("door: props `to`"));
+    let lib = Library::load(root);
+    let mut one = Checker::new(root, &lib);
+    one.scene_file(&root.join("scenes/b.scene.ron"));
+    assert!(one.report.problems.iter().all(|p| !p.across));
+
+    let prefab = r.problems.iter().filter(|p| {
+        let file = p.file.as_ref().unwrap();
+        file.ends_with("lamp.prefab.ron")
+    });
+    let prefab: Vec<_> = prefab.collect();
+    assert!(!prefab.is_empty(), "{:#?}", r.problems);
+    assert!(prefab.iter().any(|p| p.resolved), "{prefab:#?}");
 }

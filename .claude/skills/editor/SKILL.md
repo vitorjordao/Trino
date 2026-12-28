@@ -81,9 +81,11 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   prefab first. The rules are `trino_asset_pipeline::scene_check`, the ones of `cargo xtask scene
   check`: add a rule there, never in the panel.
 - **Edits kept on the side** (`autosave.rs`, ADR 0104): the documents with unsaved edits are written
-  every 20 s to `target/editor/autosave/<session>/`, never over the scene. After a crash the next
+  as each edit ends to `target/editor/autosave/<session>/`, never over the scene. After a crash the next
   start asks to recover them (unsaved, one undo step) or discard them.
-  `TRINO_EDITOR_AUTOSAVE=<seconds>|off`; a scripted run keeps nothing unless it is set.
+  `TRINO_EDITOR_AUTOSAVE=<seconds>|off` sets how long an edit still in the hand may wait (20);
+  a scripted run keeps nothing unless it is set. A window that ends without the "unsaved changes"
+  question answered (`App::on_exit` with `close_confirmed` false) keeps the copy.
 - **One project per process:** File › Open Project goes back to the launcher, and the
   project picked there opens in a new editor process (`main.rs::respawn`). The first
   project's worker threads (bakes, memory plans) read paths relative to the working

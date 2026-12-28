@@ -153,7 +153,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0104](docs/adr/0104-tags-problems-autosave.md)): with `assets/tags.ron` a misspelt tag fails
   `scene check` and the Inspector offers the names; what the check finds is a list in the editor, run
   at each save, and a click selects the entity and frames it; an editor that died offers its unsaved
-  scenes on the next start.
+  scenes on the next start. For tools in Rust: `trino_scene::Library` has a new public field, `tags`,
+  and `Resolved` a private one, so it comes from `resolve` and no longer from a literal.
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
   `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
   from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites

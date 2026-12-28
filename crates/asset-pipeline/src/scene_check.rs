@@ -39,6 +39,9 @@ pub struct Problem {
     /// It is one of [`trino_scene::Resolved::warnings`] on the PC: who
     /// resolves the scene as it is edited sees it come and go.
     pub resolved: bool,
+    /// It is about this file beside another one: a check of this file alone
+    /// does not find it.
+    pub across: bool,
 }
 
 impl std::fmt::Display for Problem {
@@ -113,6 +116,7 @@ impl FileProblems<'_> {
             name: name.unwrap_or_default(),
             message,
             resolved: false,
+            across: false,
         });
     }
 
@@ -137,22 +141,20 @@ impl FileProblems<'_> {
             );
             names
         });
-        // (A name may have `: ` in it: the longest that is one wins.)
-        let mut end = message.len();
-        while let Some(at) = message[..end].rfind(": ") {
-            let mut name = &message[..at];
-            loop {
-                if let Some(path) = names.get(name) {
-                    return Some(path.clone());
-                }
-                match name.rfind('/') {
-                    Some(slash) => name = &name[..slash],
-                    None => break,
-                }
-            }
-            end = at;
+        // (A name may have `: ` in it, and so may what is wrong: the longest
+        // that is a name wins, and only when none is does a part's count.)
+        let cuts = || {
+            let ends = message.rmatch_indices(": ").map(|(at, _)| at);
+            ends.map(|at| &message[..at])
+        };
+        if let Some(path) = cuts().find_map(|name| names.get(name)) {
+            return Some(path.clone());
         }
-        None
+        cuts().find_map(|part| {
+            let ups = part.rmatch_indices('/').map(|(at, _)| at);
+            ups.map(|at| &part[..at])
+                .find_map(|up| names.get(up).cloned())
+        })
     }
 }
 
@@ -187,6 +189,7 @@ impl<'a> Checker<'a> {
                 name: String::new(),
                 message,
                 resolved: false,
+                across: false,
             });
         };
         lib.errors.iter().cloned().for_each(&mut project);
@@ -227,6 +230,11 @@ impl<'a> Checker<'a> {
             out: Vec::new(),
         };
         self.written(&mut found, &HashSet::new());
+        // What the editor says of it when it is the document.
+        let shown = resolve_for(&scene, self.lib, 0.0, Target::Pc);
+        for p in &mut found.out {
+            p.resolved = shown.warnings.contains(&p.message);
+        }
         self.notes(&mut found);
         self.report.problems.append(&mut found.out);
     }
@@ -274,16 +282,17 @@ impl<'a> Checker<'a> {
 
     /// The scene at `file`, read from disk.
     pub fn scene_file(&mut self, file: &Path) {
-        match Scene::load(file) {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read: {e}"));
+        match text.and_then(|t| Scene::from_ron(&t)) {
             Ok(scene) => self.scene(file, &scene),
-            // (The message names the file.)
             Err(message) => self.report.problems.push(Problem {
                 level: Level::Error,
-                file: None,
+                file: Some(file.to_path_buf()),
                 entity: None,
                 name: String::new(),
                 message,
                 resolved: false,
+                across: false,
             }),
         }
     }
@@ -352,6 +361,7 @@ impl<'a> Checker<'a> {
                             p.kind
                         );
                         found.error(Some(&item.owner), message);
+                        found.out.last_mut().expect("just said").across = true;
                     }
                     Some(_) => {}
                     None => {

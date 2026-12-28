@@ -35,7 +35,8 @@ lists: the same rules in the same words, never two versions of them.
   often share a name, so the text alone leads to the first of them. The owner is noted by the tree walk
   (what is warned about while an entity is visited is that entity's; a prefab part's is its
   instance's), not at each of the forty places that warn: a new warning has an owner without asking.
-- Messages from outside the walk (assets, animation) are matched by the longest name path they start with.
+- Messages from outside the walk (assets, animation) are matched by the longest name path they start with:
+  a name of the scene whole first, and only then, for a part of an instance, one level up at a time.
 
 ### 3. The Problems tab
 
@@ -43,7 +44,8 @@ lists: the same rules in the same words, never two versions of them.
 - **Each save runs `scene check` on what was saved**, over the files on disk, on a thread: what the
   command would say. A button checks every scene. A save during a run is checked after it, and what
   was said of the other scenes stays.
-- The rule that a kind's key has one type across scenes needs all of them: only the button sees it.
+- The rule that a kind's key has one type across scenes needs all of them: only the button sees it, and
+  what it said of it stays until the button is used again (`Problem::across`), whatever is saved between.
 - A click selects and frames; in another file, it opens that scene or prefab first. The entity is
   looked for where it was and, when edits moved it, by its name path.
 
@@ -57,11 +59,19 @@ lists: the same rules in the same words, never two versions of them.
 - **Alive or dead is asked of the system, not guessed.** Each editor holds a file lock on its folder,
   and the system lets go of it however the process ends. No process numbers (used again) and no
   heartbeats (a computer that slept). Two editors on one project do not see each other's folder.
-- Every 20 seconds, for the documents that differ from their files, also when nobody touches the
+- **As an edit ends** (one that follows another within two seconds waits for that), and every 20 seconds
+  while the hand is still on it. A timer alone would not do: a hidden window draws no frames, and the
+  editor's code runs in frames, so an edit would wait in memory for as long as the game covers the
   editor. The UI copies the scene; the text is made and written on a thread, whole or not at all.
 - On the next start the editor asks: recover, discard, or ask again at the next start. Recovered edits are
-  **unsaved** and one undo step. It says when the file has changed since.
-- Closing the editor removes its folder: the question about unsaved changes was already answered.
+  **unsaved** and one undo step. It says when the file has changed since. **Recovering writes no file**:
+  leaving a prefab saves it, so of two prefabs only the last one edited comes back, and the other waits
+  for the next start.
+- **A copy goes when somebody answered for it.** Closing the editor removes its folder when nothing was
+  unsaved or the question about it was answered. When the window ends in another way (the display server
+  goes away, macOS' Quit, which does not ask the window) the copy is written once more and stays. A dead
+  editor's copy goes only after this editor has its own on disk.
+- A folder that disappears under a living editor (`cargo clean`) is made and held again at the next copy.
 - A scripted run (tests, screenshots) keeps nothing. `TRINO_EDITOR_AUTOSAVE=<seconds>|off` sets it.
 
 ## Not done

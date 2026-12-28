@@ -2658,7 +2658,10 @@ impl App {
                 }
                 let mut scene = Scene::new(name);
                 let mut ground = Entity::new("spawn");
-                ground.tags.push("spawn".into());
+                // (Not where the project's tag list would refuse it.)
+                if self.lib.tags.as_ref().is_none_or(|t| t.has("spawn")) {
+                    ground.tags.push("spawn".into());
+                }
                 scene.entities.push(ground);
                 // The scene in front stays open in its tab, edits and all.
                 self.show_scene(Doc::scene(path, scene, String::new()));
@@ -4711,7 +4714,10 @@ impl App {
                 self.close_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Leave::Launcher => self.close_project = true,
+            Leave::Launcher => {
+                self.close_confirmed = true;
+                self.close_project = true;
+            }
             Leave::Tab => {
                 if let Some(i) = self.closing_tab_index() {
                     let d = self.open_docs.remove(i);
@@ -5002,9 +5008,10 @@ impl App {
         // (RMB is checked too: a flight the view didn't see end, because
         // another tab took its place, must not mute the shortcuts.)
         let flying = self.scene_view.flying() && ctx.input(|i| i.pointer.secondary_down());
-        // (Nor under the "unsaved changes" question: it must be answered
-        // first, and its Esc is its own.)
-        if ctx.egui_wants_keyboard_input() || flying || self.closing.is_some() {
+        // (Nor under the "unsaved changes" and "recover" questions: they must
+        // be answered first, and their Esc is their own.)
+        let asking = self.closing.is_some() || !self.left.is_empty();
+        if ctx.egui_wants_keyboard_input() || flying || asking {
             return;
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -5752,9 +5759,17 @@ impl eframe::App for App {
         if let Some(child) = self.play.take() {
             child.stop();
         }
-        // (Closed by a person: what was not saved was left on purpose.)
-        if let Some(keep) = self.autosave.take() {
-            keep.end();
+        // The copies go when somebody said what to do with the edits. The
+        // window may also end with nobody asked: the display server went
+        // away, macOS' Quit.
+        let answered = self.close_confirmed || !self.any_dirty();
+        if !answered {
+            self.keep_unsaved();
+        }
+        match self.autosave.take() {
+            Some(keep) if answered => keep.end(),
+            Some(keep) => keep.leave(),
+            None => {}
         }
     }
 }

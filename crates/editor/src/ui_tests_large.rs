@@ -55,3 +55,37 @@ fn a_long_hierarchy_goes_to_its_rows() {
     drop(h);
     leave_temp_project(&repo);
 }
+
+/// The names a reference field offers follow the scene: one renamed, one
+/// new, one gone.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_reference_offers_the_entities_there_are() {
+    let Some((mut h, _tmp, repo)) = editor(500) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    let path = probe(&h.state().doc.scene);
+    h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+    h.run_steps(3);
+    let offers = |h: &mut Harness<'static, App>, name: &str| {
+        h.run_steps(3);
+        let names = h.state_mut().entity_choices();
+        h.state_mut().keep_entity_choices(names.clone());
+        names.iter().any(|n| n.ends_with(name))
+    };
+    assert!(offers(&mut h, "/probe") && !offers(&mut h, "/scout"));
+    let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
+    e.name = "scout".into();
+    assert!(offers(&mut h, "/scout") && !offers(&mut h, "/probe"));
+    h.state_mut().cmds.push(Cmd::Undo);
+    assert!(offers(&mut h, "/probe") && !offers(&mut h, "/scout"));
+    h.state_mut().cmds.push(Cmd::Delete(path));
+    assert!(!offers(&mut h, "/probe"));
+    let new = trino_scene::Entity::new("lookout");
+    h.state_mut().doc.scene.entities.push(new);
+    assert!(offers(&mut h, "lookout"));
+    drop(h);
+    leave_temp_project(&repo);
+}

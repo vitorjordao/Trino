@@ -684,6 +684,8 @@ pub struct App {
     seen: (u64, u64),
     kept: Kept,
     kept_game: Kept,
+    /// The Inspector's reference picker, until a name may have changed.
+    entity_choices: Option<Vec<String>>,
     /// `resolved_game` is a copy of `resolved`.
     game_is_pc: bool,
     /// What the views look up in `resolved`, and in `resolved_game` when it
@@ -1193,6 +1195,7 @@ impl App {
             seen: (0, 0),
             kept: Kept::default(),
             kept_game: Kept::default(),
+            entity_choices: None,
             game_is_pc: false,
             index: Index::default(),
             index_game: Index::default(),
@@ -1428,6 +1431,28 @@ impl App {
         (self.doc.rev(), self.lib.rev(), self.project.generation)
     }
 
+    /// What a reference to an entity can be (`props::entity_choices`): a list
+    /// as long as the scene, made once until a name changes. Give it back with
+    /// [`keep_entity_choices`](Self::keep_entity_choices).
+    pub fn entity_choices(&mut self) -> Vec<String> {
+        match self.entity_choices.take() {
+            Some(names) => names,
+            None => crate::panels::props::entity_choices(
+                &self.resolved,
+                self.doc
+                    .is_prefab()
+                    .then(|| self.doc.scene.entities.first().map(|e| e.name.as_str()))
+                    .flatten(),
+            ),
+        }
+    }
+
+    pub fn keep_entity_choices(&mut self, names: Vec<String>) {
+        if self.lib.props_schema.is_some() {
+            self.entity_choices = Some(names);
+        }
+    }
+
     /// Bring `resolved` up to the scene as it is, edits of this frame
     /// included.
     fn resolve_now(&mut self) {
@@ -1445,6 +1470,10 @@ impl App {
         let pc = trino_scene::Target::Pc;
         let out = &mut self.resolved;
         let work = self.kept.refresh(out, content, from, time, pc);
+        if work == Work::All {
+            // (A part resolved again has the names it had.)
+            self.entity_choices = None;
+        }
         let models = |id| self.project.bounds_of(id);
         self.index.follow(&work, out, &self.doc.scene, &models);
         work

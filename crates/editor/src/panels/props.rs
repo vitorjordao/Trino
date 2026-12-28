@@ -115,11 +115,13 @@ fn picker(ui: &mut egui::Ui, v: &mut String, options: &[String], name: &str, uns
             if unset && ui.selectable_label(v.is_empty(), "(none)").clicked() {
                 v.clear();
             }
-            for o in options {
-                if ui.selectable_label(v == o, o).clicked() {
+            theme::rows(ui, options, |ui, o| {
+                let r = ui.selectable_label(v == o, o);
+                if r.clicked() {
                     v.clone_from(o);
                 }
-            }
+                r
+            });
         })
         .response;
     let name = name.to_string();

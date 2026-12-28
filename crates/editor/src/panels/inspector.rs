@@ -129,13 +129,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let prop_choices = match &schema {
         None => Default::default(),
         Some(_) => props::Choices {
-            entities: props::entity_choices(
-                &app.resolved,
-                app.doc
-                    .is_prefab()
-                    .then(|| app.doc.scene.entities.first().map(|e| e.name.as_str()))
-                    .flatten(),
-            ),
+            entities: app.entity_choices(),
             assets: model_names
                 .iter()
                 .map(|(n, _)| n.clone())
@@ -1181,6 +1175,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 ui.ctx().copy_text(text);
             }
         });
+    app.keep_entity_choices(prop_choices.entities);
 }
 
 /// The prefab's own parts (in-place editing): transform and material per
@@ -3089,7 +3084,6 @@ fn reason_list(
     n: u32,
     open: bool,
 ) {
-    let names = budget.off_path(label);
     egui::CollapsingHeader::new(
         RichText::new(format!("{prefix}: {n} × {label}"))
             .size(12.0)
@@ -3098,7 +3092,7 @@ fn reason_list(
     .id_salt(("budget-reason", prefix, label))
     .default_open(open)
     .show(ui, |ui| {
-        for name in names {
+        theme::rows(ui, budget.off_path(label), |ui, name| {
             let r = ui
                 .add(
                     egui::Button::new(
@@ -3114,7 +3108,8 @@ fn reason_list(
             if r.clicked() {
                 *picked = Some(name.to_string());
             }
-        }
+            r
+        });
     });
 }
 
@@ -4576,7 +4571,7 @@ fn budget_section(
             format!("{} draws sent but unseen (outside the view):", wasted.len()),
             c::WARN,
         );
-        for w in wasted {
+        theme::rows(ui, wasted, |ui, w| {
             let r = ui
                 .add(
                     egui::Label::new(
@@ -4592,7 +4587,8 @@ fn budget_section(
             if r.clicked() {
                 picked = Some(w.clone());
             }
-        }
+            r
+        });
     }
     picked
 }

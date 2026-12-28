@@ -472,6 +472,32 @@ pub fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -
     .inner
 }
 
+/// Rows of one height, of a list that can be as long as a scene (issue
+/// #329): past [`ALL_ROWS`], the ones out of sight take their room and
+/// nothing else. `row` draws one and gives what it drew.
+pub fn rows<T>(
+    ui: &mut egui::Ui,
+    list: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>,
+    mut row: impl FnMut(&mut egui::Ui, T) -> egui::Response,
+) {
+    let list = list.into_iter();
+    let long = list.len() > ALL_ROWS;
+    let mut size = None;
+    for of in list {
+        if let Some(size) = size.filter(|_| long)
+            && !ui.is_rect_visible(egui::Rect::from_min_size(ui.cursor().min, size))
+        {
+            ui.allocate_space(size);
+            continue;
+        }
+        let r = row(ui, of);
+        size = size.or(Some(r.rect.size()));
+    }
+}
+
+/// The longest list [`rows`] draws whole.
+const ALL_ROWS: usize = 300;
+
 /// Centered hint for empty panels.
 pub fn empty_state(ui: &mut egui::Ui, glyph: &str, title: &str, hint: &str) {
     ui.vertical_centered(|ui| {
@@ -730,4 +756,37 @@ pub fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
         l(a.b(), b.b()),
         l(a.a(), b.a()),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rows of a list drawn at a scroll offset, and the list's height.
+    fn drawn(n: usize, offset: f32) -> (Vec<usize>, f32) {
+        let (mut drawn, mut height) = (Vec::new(), 0.0);
+        let _ = egui::Context::default().run_ui(Default::default(), |ui| {
+            let area = egui::ScrollArea::vertical().max_height(200.0);
+            let shown = area.vertical_scroll_offset(offset).show(ui, |ui| {
+                rows(ui, 0..n, |ui, i| {
+                    drawn.push(i);
+                    ui.selectable_label(false, format!("row {i}"))
+                });
+            });
+            height = shown.content_size.y;
+        });
+        (drawn, height)
+    }
+
+    #[test]
+    fn a_long_list_draws_the_rows_in_sight_and_is_as_high() {
+        let (all, short) = drawn(300, 0.0);
+        assert_eq!(all, (0..300).collect::<Vec<_>>());
+        let (top, long) = drawn(30_000, 0.0);
+        assert!(top.len() < 30, "{top:?}");
+        let row = short - drawn(299, 0.0).1;
+        assert_eq!(long, short + row * 29_700.0);
+        let (end, _) = drawn(30_000, long - 200.0);
+        assert!(end.len() < 30 && end.last() == Some(&29_999), "{end:?}");
+    }
 }

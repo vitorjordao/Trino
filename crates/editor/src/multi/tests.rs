@@ -467,6 +467,30 @@ fn a_clip_goes_to_the_same_model() {
     }
     assert_eq!(clip(&d, 1), None);
     assert!(clip(&d, 2).is_some(), "it had that mesh: its clip is of it");
+
+    // The mesh shown given to all, without its clip: they lose their own.
+    let mut d = doc(&start);
+    frame(&mut d, &["model.path"], false, |_| {});
+    assert_eq!(clip(&d, 1), Some(("run".into(), 2.0)));
+    assert_eq!(
+        (model(&d, 2).path.as_str(), clip(&d, 2)),
+        ("models/x", None)
+    );
+    // A graph's state is of the graph as a clip is of the mesh.
+    let of = |name: &str, graph: &str| {
+        format!(
+            r#"(name: "{name}", anim_graph: Some((graph: "anim/{graph}", state: "{graph}", params: {{"{graph}": 1.0}})))"#
+        )
+    };
+    let start = [of("a", "x"), of("b", "x"), of("c", "y")];
+    let start: Vec<&str> = start.iter().map(String::as_str).collect();
+    let mut d = doc(&start);
+    let graph = |d: &Doc, i: usize| d.scene.entities[i].anim_graph.clone().unwrap();
+    frame(&mut d, &["anim_graph.graph"], false, |_| {});
+    assert_eq!(graph(&d, 1), graph(&d, 0));
+    let c = graph(&d, 2);
+    assert_eq!((c.graph.as_str(), c.state), ("anim/x", None));
+    assert!(c.params.is_empty());
 }
 
 /// A column of the platforms starts from what the entity has there.
@@ -554,6 +578,12 @@ fn what_is_not_the_default_is_marked_and_put_back() {
     assert_eq!((inner, outer), (new, 6.0));
     reset(&mut e, None, &[At::of("light")]);
     assert_eq!(e.light, Some(Default::default()));
+    // So is a shape: another than a new collider's, with the numbers a new
+    // one of it has.
+    let e = entity(r#"(name: "a", collider: Some((shape: Sphere(radius: 0.5))))"#);
+    let marked = changed(&e, None);
+    assert!(marked.contains(&At::of("collider.shape.is")));
+    assert!(!marked.contains(&At::of("collider.shape.radius")));
 }
 
 /// The default of a field of props is the schema's; without a schema there is

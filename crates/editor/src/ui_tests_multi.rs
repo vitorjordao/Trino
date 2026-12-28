@@ -138,6 +138,16 @@ fn drag(h: &mut App_, from: egui::Pos2, to: egui::Pos2) {
     h.run_steps(4);
 }
 
+/// Type `text` in the field called `label`, and Enter.
+fn write_in(h: &mut App_, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run_steps(2);
+    h.get_by_label(label).type_text(text);
+    h.run_steps(2);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+}
+
 /// Where a widget is, once it is in view.
 fn place(h: &mut App_, label: &str) -> egui::Rect {
     h.get_by_label(label).scroll_to_me();
@@ -203,14 +213,15 @@ fn a_selection_is_edited_as_one() {
                 assert_eq!(h.state().doc.extra.len(), 19, "all still selected");
             }),
             ("a number typed is the same", &mut |h| {
-                h.get_by_label("Position X").focus();
-                h.run_steps(2);
-                h.get_by_label("Position X").type_text("7");
-                h.run_steps(2);
-                h.key_press(egui::Key::Enter);
-                h.run_steps(3);
+                write_in(h, "Position X", "7");
                 assert_eq!(xs(h), [7.0; 4]);
                 assert_eq!(shows(h, "Position X"), "7.00");
+            }),
+            ("the number the one shown has", &mut |h| {
+                write_in(h, "Light reach", "2");
+                for n in ["one", "two", "g16"] {
+                    assert_eq!(entity(h, n).light.unwrap().radius, 2.0, "{n}");
+                }
             }),
             ("a number of a component", &mut |h| {
                 set_value(h, "Light reach", 6.0);
@@ -239,12 +250,7 @@ fn a_selection_is_edited_as_one() {
             }),
             ("a text", &mut |h| {
                 assert_eq!(value(h, "two", "says"), PropValue::Text("two".into()));
-                h.get_by_label("Prop says").focus();
-                h.run_steps(2);
-                h.get_by_label("Prop says").type_text("ho");
-                h.run_steps(2);
-                h.key_press(egui::Key::Enter);
-                h.run_steps(3);
+                write_in(h, "Prop says", "ho");
                 for n in ["one", "two", "g0"] {
                     assert_eq!(value(h, n, "says"), PropValue::Text("ho".into()), "{n}");
                 }
@@ -561,11 +567,13 @@ fn a_list_is_put_in_order_by_dragging() {
             }),
         ],
     );
-    // Let go of far away, or where it was: nothing.
+    // Let go of far above, or where it was: nothing.
     let before = h.state().doc.scene.clone();
-    let from = place(&mut h, "Element 0 of waits").center();
-    drag(&mut h, from, egui::pos2(500.0, 300.0));
-    assert_eq!(h.state().doc.scene, before);
+    let from = place(&mut h, "Element 2 of waits").center();
+    for to in [egui::pos2(from.x, 60.0), from + egui::vec2(9.0, 0.0)] {
+        drag(&mut h, from, to);
+        assert_eq!(h.state().doc.scene, before, "{to:?}");
+    }
     leave_temp_project(&repo);
 }
 

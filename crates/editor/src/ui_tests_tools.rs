@@ -790,7 +790,10 @@ fn a_value_held_is_written_when_the_focus_goes() {
     let measured = |h: &mut Harness<'static, App>| {
         for _ in 0..600 {
             if h.query_all_by_label_contains("Measuring").count() == 0 {
-                return h.run_steps(8);
+                h.run_steps(8);
+                if h.query_all_by_label_contains("Measuring").count() == 0 {
+                    return;
+                }
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
             h.run_steps(1);
@@ -798,8 +801,8 @@ fn a_value_held_is_written_when_the_focus_goes() {
         panic!("still measuring");
     };
     // What was written before reloads the project when its bake is done, at any
-    // moment, and measures again: a press then may land beside the widget. It
-    // is made again, and only then.
+    // moment, and measures again: a press then may land beside the widget,
+    // which has moved. It is made again, and only then.
     let hold = |h: &mut Harness<'static, App>,
                 told: bool,
                 drag: &dyn Fn(&Harness<'static, App>) -> [Pos2; 2],
@@ -807,8 +810,9 @@ fn a_value_held_is_written_when_the_focus_goes() {
         for _ in 0..5 {
             measured(h);
             let loaded = h.state().project.generation;
-            lose_the_focus_holding(h, drag(h), told);
-            if wrote() || h.state().project.generation == loaded {
+            let at = drag(h);
+            lose_the_focus_holding(h, at, told);
+            if wrote() || h.state().project.generation == loaded && drag(h) == at {
                 break;
             }
         }

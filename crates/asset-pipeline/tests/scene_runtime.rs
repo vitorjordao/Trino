@@ -244,3 +244,48 @@ fn each_platform_bakes_its_own_scene_variant() {
         pc.node_count()
     );
 }
+
+/// Issue #337: a level in two files, graded at the bake (`bake_grading`), is
+/// the level in one, on both consoles.
+#[test]
+fn a_level_in_parts_is_graded_as_one_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let write = |file: &str, text: &str| {
+        let file = root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    write(
+        "assets/manifest.toml",
+        "version = 1\n[luts.warm]\nfile = \"luts/warm.png\"\n\
+         [scenes.level]\nfile = \"scenes/level.scene.ron\"\nbake_grading = true\n",
+    );
+    std::fs::create_dir_all(root.join("assets/shared/luts")).unwrap();
+    let lut = assets().join("shared/luts/selftest.png");
+    std::fs::copy(lut, root.join("assets/shared/luts/warm.png")).unwrap();
+    let level = |version: u32, parts: &str, entities: &str| {
+        let text = format!(
+            r#"(version: {version}, name: "level", {parts}
+                environment: (post: Some((grading: Some("luts/warm")))), entities: [{entities}])"#
+        );
+        write("scenes/level.scene.ron", &text);
+    };
+    let assets = root.join("assets");
+    let bake = || {
+        let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+        let decl = &manifest.scenes["level"];
+        [Platform::N64, Platform::N3ds].map(|p| {
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p).unwrap()
+        })
+    };
+    let (own, part) = (r#"(name: "own"),"#, r#"(name: "gate", tags: ["door"])"#);
+    level(11, "", &format!("{own}{part}"));
+    let one = bake();
+    level(17, r#"parts: ["level/north"],"#, own);
+    let north = format!(r#"(version: 11, name: "north", entities: [{part}])"#);
+    write("scenes/level/north.scene.ron", &north);
+    assert!(one == bake());
+    let scene = BakedScene::parse(leak(one[0].clone())).unwrap();
+    assert!(scene.find("gate").is_some());
+}

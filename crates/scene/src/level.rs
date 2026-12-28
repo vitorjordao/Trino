@@ -41,7 +41,33 @@ pub struct Part {
     pub broken: Option<String>,
 }
 
+/// The file at `path` as the disk has it: a link, or a name in another case
+/// where the disk makes no difference, is one file under two names. One that is
+/// not there is in its folder as the disk has that.
+pub fn real_file(path: &Path) -> PathBuf {
+    let real = |p: &Path| match p.as_os_str().is_empty() {
+        true => std::fs::canonicalize("."),
+        false => std::fs::canonicalize(p),
+    };
+    let in_folder = || Some(real(path.parent()?).ok()?.join(path.file_name()?));
+    let there = real(path).ok().or_else(in_folder);
+    there.unwrap_or_else(|| crate::library::clean(path))
+}
+
 impl Part {
+    /// What is wrong with the file itself, when that is why it is broken: its
+    /// text is no scene. Any other reason is about the list it is in.
+    pub fn own_problem(&self) -> Option<&str> {
+        let why = self.broken.as_deref()?;
+        let at = format!("`: {}: ", self.file.display());
+        why.split_once(&at).map(|(_, why)| why)
+    }
+
+    /// Does the file list parts of its own? Then it is a level, and in no other.
+    pub fn is_level(&self) -> bool {
+        self.broken.is_some() && Scene::from_ron(&self.text).is_ok_and(|own| !own.parts.is_empty())
+    }
+
     /// The text of this part, the `i`-th (from 0) of the level `scene`, when
     /// it is not the one its file has any more: only the edited files of a
     /// level are written. A broken part's never is.
@@ -58,7 +84,33 @@ impl Part {
 /// Part `i` (from 0) of those the level at `level` lists, from its file, and
 /// its entities, marked as its own. A broken one has none.
 pub fn read_part(level: &Path, names: &[String], i: usize) -> (Part, Vec<Entity>) {
+    let real = |name: &str| real_file(&part_file(level, name));
     let name = &names[i];
+    let file = real(name);
+    let before = names[..i].iter().filter(|n| part_name_problem(n).is_none());
+    let twice = before.into_iter().any(|n| real(n) == file);
+    let refused = refusal(name, &file, &real_file(level), i, twice);
+    read_from(level, name, i, refused)
+}
+
+/// Why the file of part `i`, called `name`, is not even read: `file` is where
+/// it really is, `own` where the level's is, `twice` whether another part has
+/// it.
+fn refusal(name: &str, file: &Path, own: &Path, i: usize, twice: bool) -> Option<String> {
+    part_name_problem(name).or_else(|| {
+        if file == own {
+            Some("a level is not a part of itself".into())
+        } else if i >= u16::MAX as usize {
+            Some("too many parts".into())
+        } else {
+            twice.then(|| "it is in the list twice".into())
+        }
+    })
+}
+
+/// Part `i` of the level at `level`, called `name`, or why it is `refused`
+/// before its file is read.
+fn read_from(level: &Path, name: &str, i: usize, refused: Option<String>) -> (Part, Vec<Entity>) {
     let file = part_file(level, name);
     let mut part = Part {
         text: String::new(),
@@ -66,22 +118,17 @@ pub fn read_part(level: &Path, names: &[String], i: usize) -> (Part, Vec<Entity>
         broken: None,
         file,
     };
-    let mut scene = || {
-        if let Some(why) = part_name_problem(name) {
+    let scene = || {
+        if let Some(why) = refused {
             return Err(why);
         }
-        if names[..i].contains(name) {
-            return Err("it is in the list twice".into());
-        }
-        if part.file == level {
-            return Err("a level is not a part of itself".into());
-        }
-        if i >= u16::MAX as usize {
-            return Err("too many parts".into());
-        }
-        part.text = read(&part.file)?;
-        let scene =
-            Scene::from_ron(&part.text).map_err(|e| format!("{}: {e}", part.file.display()))?;
+        let named = |e: String| format!("{}: {e}", part.file.display());
+        part.text = std::fs::read_to_string(&part.file).map_err(|e| match e.kind() {
+            // (It is there and no text: its own mistake, like the next.)
+            std::io::ErrorKind::InvalidData => named(format!("cannot read: {e}")),
+            _ => cannot_read(&part.file, e),
+        })?;
+        let scene = Scene::from_ron(&part.text).map_err(named)?;
         if !scene.parts.is_empty() {
             return Err(format!(
                 "{} has parts of its own: a level is one list of files",
@@ -154,8 +201,16 @@ impl Level {
             parts: Vec::new(),
             scene,
         };
+        let own = real_file(path);
+        let mut seen = BTreeSet::new();
         for i in 0..level.scene.parts.len() {
-            let (part, entities) = read_part(path, &level.scene.parts, i);
+            let name = &level.scene.parts[i];
+            let file = real_file(&part_file(path, name));
+            let refused = refusal(name, &file, &own, i, seen.contains(&file));
+            if refused.is_none() {
+                seen.insert(file);
+            }
+            let (part, entities) = read_from(path, name, i, refused);
             level.scene.entities.extend(entities);
             level.parts.push(part);
         }
@@ -236,33 +291,68 @@ pub(crate) fn marked(e: &Entity) -> bool {
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    std::fs::read_to_string(path).map_err(|e| cannot_read(path, e))
+}
+
+fn cannot_read(path: &Path, e: std::io::Error) -> String {
+    format!("cannot read {}: {e}", path.display())
+}
+
+/// The names the scene file `text` lists as its parts. A level with a mistake in
+/// its text is no scene and has its parts still: then they are what stands
+/// between quotes in its first `parts: [ .. ]`.
+pub fn listed_parts(text: &str) -> Vec<String> {
+    // (Most scenes are no level, and reading a large one is slow.)
+    if !text.contains("parts") {
+        return Vec::new();
+    }
+    if let Ok(scene) = Scene::from_ron(text) {
+        return scene.parts;
+    }
+    let list = |(at, key): (usize, &str)| {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        if line.ends_with(word) || line.contains("//") {
+            return None;
+        }
+        let value = text[at + key.len()..].trim_start().strip_prefix(':')?;
+        value.trim_start().strip_prefix('[')
+    };
+    let Some(list) = text.match_indices("parts").find_map(list) else {
+        return Vec::new();
+    };
+    // (The `]` itself may be what is missing: the next field has one of these.)
+    let end = list.find([']', '(', ')']).unwrap_or(list.len());
+    let quoted = list[..end].split('"').skip(1).step_by(2);
+    quoted.map(str::to_string).collect()
 }
 
 /// The parts each of `files` lists, by file; the ones that list none, or
-/// cannot be read, are left out.
+/// cannot be read, are left out. One that is read and is no scene, for a
+/// mistake in it, is there ([`listed_parts`]): what it lists is in it still.
 pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
     let listed = |file: &PathBuf| {
-        // (Most scenes are no level, and reading a large one is slow.)
-        let text = std::fs::read_to_string(file)
-            .ok()
-            .filter(|t| t.contains("parts"))?;
-        let scene = Scene::from_ron(&text)
-            .ok()
-            .filter(|s| !s.parts.is_empty())?;
-        let named = scene
-            .parts
-            .iter()
-            .filter(|p| part_name_problem(p).is_none());
-        Some((file.clone(), named.map(|p| part_file(file, p)).collect()))
+        let text = std::fs::read(file).ok()?;
+        let parts = listed_parts(&String::from_utf8_lossy(&text));
+        let named = parts.iter().filter(|p| part_name_problem(p).is_none());
+        let named = named.map(|p| part_file(file, p)).collect();
+        (!parts.is_empty()).then(|| (file.clone(), named))
     };
     files.iter().filter_map(listed).collect()
 }
 
-/// `files` without the ones another of them has as a part: what a tool goes
-/// through to see each entity of a project once, where it is.
+/// `files` without the ones another of them has as a part, under whatever name
+/// ([`real_file`]): what a tool goes through to see each entity of a project
+/// once, where it is. One with parts of its own stays: it is in no level,
+/// whatever lists it, and what is in its parts is seen nowhere else.
 pub fn without_parts(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
-    let parts: BTreeSet<PathBuf> = parts_of(&files).into_iter().flat_map(|(_, p)| p).collect();
-    files.retain(|f| !parts.contains(f));
+    let levels = parts_of(&files);
+    let parts = levels.iter().flat_map(|(_, parts)| parts);
+    let mut parts: BTreeSet<PathBuf> = parts.map(|p| real_file(p)).collect();
+    for (level, _) in &levels {
+        parts.remove(&real_file(level));
+    }
+    // (Most projects have no level.)
+    files.retain(|f| parts.is_empty() || !parts.contains(&real_file(f)));
     files
 }

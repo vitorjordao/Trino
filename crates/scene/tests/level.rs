@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use trino_scene::level::{Level, part_file, part_name_problem, places, without_parts};
+use trino_scene::level::{
+    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, without_parts,
+};
 use trino_scene::{
     Entity, Library, Prefab, Resolved, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
     resolve_without_into,
@@ -245,7 +247,9 @@ fn a_part_that_cannot_be_one_says_why_and_the_rest_opens() {
         assert_eq!(open.parts[1].new_text(&open.scene, 1), None, "left alone");
         assert_eq!(open.scene.entities.len(), 2, "{part}");
     }
-    for bad in ["", "/a", "a//b", "a/", "./a", "a/../b", "a\\b", ".."] {
+    for bad in [
+        "", "/a", "a//b", "a/", "./a", "a/./b", "a/../b", "a\\b", "..",
+    ] {
         assert!(part_name_problem(bad).is_some(), "{bad:?}");
     }
     for good in ["north", "valley/north", "a.b/c-1", "nörd ost"] {
@@ -322,4 +326,179 @@ fn what_names_a_part_put_away_is_no_mistake() {
     let mut out = Resolved::default();
     resolve_without_into(&mut out, &scene, &lib, 0.0, Target::Pc, &[1]);
     assert_eq!(out.warnings, whole);
+}
+
+/// A level another file lists as a part is still a level: its own entities and
+/// its parts' are in no other, so a tool goes to it.
+#[test]
+fn a_level_listed_as_a_part_is_not_left_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let level = |name: &str, parts: &str| {
+        let text = format!(r#"(version: 17, name: "{name}", parts: [{parts}], entities: [])"#);
+        write(root, &format!("{name}.scene.ron"), &text)
+    };
+    let whole = level("whole", r#""inner", "../out", "leaf""#);
+    let inner = level("inner", r#""deep""#);
+    let plain = r#"(version: 11, name: "p", entities: [])"#;
+    let deep = write(root, "deep.scene.ron", plain);
+    let leaf = write(root, "leaf.scene.ron", plain);
+    let files = vec![deep.clone(), inner.clone(), leaf.clone(), whole.clone()];
+    // A name that is no part's names no file.
+    let parts = [
+        (inner.clone(), vec![deep]),
+        (whole.clone(), vec![inner.clone(), leaf]),
+    ];
+    assert_eq!(parts_of(&files), parts);
+    assert_eq!(without_parts(files), [inner, whole]);
+}
+
+/// One file under two names is there once, or its entities would be twice.
+#[cfg(unix)]
+#[test]
+fn a_part_is_the_file_and_not_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let text =
+        r#"(version: 17, name: "l", parts: ["a", "same", "self"], entities: [(name: "own")])"#;
+    let level = write(root, "l.scene.ron", text);
+    write(
+        root,
+        "a.scene.ron",
+        r#"(version: 11, name: "a", entities: [(name: "one")])"#,
+    );
+    std::os::unix::fs::symlink("a.scene.ron", root.join("same.scene.ron")).unwrap();
+    std::os::unix::fs::symlink("l.scene.ron", root.join("self.scene.ron")).unwrap();
+    let open = Level::open(&level, text).unwrap();
+    assert_eq!(open.scene.entities.len(), 2);
+    let why = |i: usize| open.parts[i].broken.clone().unwrap_or_default();
+    assert_eq!(why(0), "");
+    assert_eq!(why(1), "part `same`: it is in the list twice");
+    assert_eq!(why(2), "part `self`: a level is not a part of itself");
+}
+
+/// Whose a root is fits 16 bits: a level past it says so and keeps the others.
+#[test]
+fn a_level_has_no_more_parts_than_it_can_number() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut scene = Scene::new("l");
+    scene.parts = (0..=65_535).map(|i| format!("p{i}")).collect();
+    let last = r#"(version: 11, name: "p", entities: [(name: "last")])"#;
+    write(dir.path(), "p65534.scene.ron", last);
+    write(dir.path(), "p65535.scene.ron", last);
+    let open = Level::open(&dir.path().join("l.scene.ron"), &scene.to_ron()).unwrap();
+    assert_eq!(open.parts[65_534].broken, None);
+    assert_eq!(open.scene.entities[0].part, 65_535);
+    assert_eq!(open.scene.entities.len(), 1);
+    let why = open.parts[65_535].broken.as_ref().unwrap();
+    assert_eq!(why, "part `p65535`: too many parts");
+}
+
+/// The level's own file keeps everything it says besides its roots.
+#[test]
+fn the_own_file_of_a_level_keeps_its_environment() {
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        "a.scene.ron",
+        r#"(version: 11, name: "a", requires: ["boot", "a"], entities: [(name: "one")])"#,
+    );
+    let mut own = Scene::new("l");
+    own.parts = vec!["a".into()];
+    own.requires = vec!["boot".into(), "l".into()];
+    own.environment.clear = [1, 2, 3];
+    own.environment.camera.eye = [4.0, 5.0, 6.0];
+    let level = write(dir.path(), "l.scene.ron", &own.to_ron());
+    let open = Level::load(&level).unwrap().scene;
+    assert_eq!(open.entities.len(), 1);
+    assert_eq!(open.to_ron(), own.to_ron());
+}
+
+/// A level with a mistake in its text lists its parts still, wherever the
+/// mistake is: a tool does not take them for scenes of their own.
+#[test]
+fn a_level_with_a_mistake_in_it_has_its_parts() {
+    let good = r#"(
+    version: 17,
+    name: "valley", // parts: ["old"],
+    spare_parts: ["no"],
+    parts: ["north", "valley/river"],
+    entities: [(name: "parts")],
+)"#;
+    let names = ["north", "valley/river"];
+    for (what, was, is) in [
+        ("no comma before", "[\"no\"],", "[\"no\"]"),
+        ("no comma after", "river\"],", "river\"]"),
+        ("no comma inside", "north\",", "north\""),
+        ("no end of the list", "river\"],", "river\","),
+        ("no end of the file", "],\n)", ""),
+    ] {
+        let text = good.replace(was, is);
+        assert!(Scene::from_ron(&text).is_err(), "{what}");
+        assert_eq!(listed_parts(&text), names, "{what}");
+    }
+    assert!(Scene::from_ron(good).is_ok());
+    assert_eq!(listed_parts(good), names);
+    let none = [
+        "",
+        "parts",
+        "(parts",
+        "(parts: 3",
+        "(name: \"parts\"",
+        "(parts: [",
+    ];
+    for text in none {
+        assert_eq!(listed_parts(text), [""; 0], "{text}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let level = write(root, "l.scene.ron", &good.replace("],", "]"));
+    let plain = r#"(version: 11, name: "p", entities: [])"#;
+    let north = write(root, "north.scene.ron", plain);
+    let river = write(root, "valley/river.scene.ron", plain);
+    let files = vec![level.clone(), north.clone(), river.clone()];
+    assert_eq!(parts_of(&files), [(level.clone(), vec![north, river])]);
+    assert_eq!(without_parts(files.clone()), std::slice::from_ref(&level));
+    // Nor when it is not even text.
+    let text = good.replace("(name: \"parts\")", "(name: \"\u{0}\")");
+    let bytes = text.bytes().map(|b| if b == 0 { 0xff } else { b });
+    std::fs::write(&level, bytes.collect::<Vec<u8>>()).unwrap();
+    assert!(std::fs::read_to_string(&level).is_err());
+    assert_eq!(without_parts(files), [level]);
+}
+
+/// A part that is there and is no text is wrong itself, like one that does not
+/// parse; the level's list is right.
+#[test]
+fn a_part_that_is_no_text_is_its_own_mistake() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let text = r#"(version: 17, name: "l", parts: ["a", "gone"], entities: [])"#;
+    let level = write(root, "l.scene.ron", text);
+    std::fs::write(root.join("a.scene.ron"), b"(name: \"\xff\")").unwrap();
+    let open = Level::open(&level, text).unwrap();
+    let why = open.parts[0].own_problem().unwrap();
+    assert!(why.starts_with("cannot read: "), "{why}");
+    assert_eq!(open.parts[1].own_problem(), None, "the list's");
+}
+
+/// A file that is not there is one file by all its names too: in its folder as
+/// the disk has that.
+#[test]
+fn a_file_that_is_not_there_is_in_its_real_folder() {
+    let here = std::fs::canonicalize(".").unwrap();
+    assert_eq!(
+        real_file(Path::new("gone.scene.ron")),
+        here.join("gone.scene.ron")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("a/b")).unwrap();
+    assert_eq!(real_file(&root.join("a/b/../gone")), root.join("a/gone"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("a/b", root.join("link")).unwrap();
+        assert_eq!(real_file(&root.join("link/gone")), root.join("a/b/gone"));
+    }
 }

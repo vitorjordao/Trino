@@ -655,11 +655,28 @@ pub fn ambiguous_overrides(
     prefabs: &BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = if parent.is_empty() {
-        e.name.clone()
-    } else {
-        format!("{parent}/{}", e.name)
-    };
+    let name = path_below(parent, e);
+    own_ambiguous_overrides(e, &name, prefabs, out);
+    for c in &e.children {
+        ambiguous_overrides(c, &name, prefabs, out);
+    }
+}
+
+fn path_below(parent: &str, e: &Entity) -> String {
+    match parent {
+        "" => e.name.clone(),
+        _ => format!("{parent}/{}", e.name),
+    }
+}
+
+/// [`ambiguous_overrides`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+pub(crate) fn own_ambiguous_overrides(
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
@@ -686,9 +703,6 @@ pub fn ambiguous_overrides(
             }
         }
     }
-    for c in &e.children {
-        ambiguous_overrides(c, &name, prefabs, out);
-    }
 }
 
 /// The overrides of the instances in `e` and below it that set `props` in a
@@ -700,11 +714,21 @@ pub fn first_block_overrides(
     prefabs: &BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = if parent.is_empty() {
-        e.name.clone()
-    } else {
-        format!("{parent}/{}", e.name)
-    };
+    let name = path_below(parent, e);
+    own_first_block_overrides(e, &name, prefabs, out);
+    for c in &e.children {
+        first_block_overrides(c, &name, prefabs, out);
+    }
+}
+
+/// [`first_block_overrides`] of `e`, whose name path is `name`, and not of
+/// what is below it.
+pub(crate) fn own_first_block_overrides(
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
@@ -723,9 +747,6 @@ pub fn first_block_overrides(
                 ));
             }
         }
-    }
-    for c in &e.children {
-        first_block_overrides(c, &name, prefabs, out);
     }
 }
 

@@ -2408,10 +2408,12 @@ pub fn name_events(trace: &mut Trace, names: &[String]) {
 
 /// What `scene check` says about a resolved scene's `anim_graph`s (project
 /// at `root`): the graph file exists and parses, it animates the entity's
-/// own model, and its start state and parameters exist.
-pub fn scene_problems(root: &Path, items: &[crate::DrawItem]) -> Vec<String> {
+/// own model, and its start state and parameters exist. Each with the entity of
+/// the scene it is in ([`crate::DrawItem::owner`]).
+pub fn scene_problems(root: &Path, items: &[crate::DrawItem]) -> Vec<(Vec<usize>, String)> {
     let mut out = Vec::new();
     for item in items {
+        let mut say = |message: String| out.push((item.owner.clone(), message));
         let Some(c) = &item.anim_graph else {
             continue;
         };
@@ -2420,14 +2422,14 @@ pub fn scene_problems(root: &Path, items: &[crate::DrawItem]) -> Vec<String> {
         let def = match AnimGraphDef::load(&file) {
             Ok(d) => d,
             Err(e) => {
-                out.push(format!("{}: anim_graph `{}`: {e}", item.name, c.graph));
+                say(format!("{}: anim_graph `{}`: {e}", item.name, c.graph));
                 continue;
             }
         };
         if let Some((_, model)) = &item.model
             && *model != def.model_path()
         {
-            out.push(format!(
+            say(format!(
                 "{}: anim_graph `{}` animates {}, the entity draws {model}",
                 item.name,
                 c.graph,
@@ -2437,14 +2439,14 @@ pub fn scene_problems(root: &Path, items: &[crate::DrawItem]) -> Vec<String> {
         if let Some(s) = &c.state
             && def.state(s).is_none()
         {
-            out.push(format!(
+            say(format!(
                 "{}: anim_graph `{}` has no state `{s}`",
                 item.name, c.graph
             ));
         }
         for p in c.params.keys() {
             if def.param(p).is_none() {
-                out.push(format!(
+                say(format!(
                     "{}: anim_graph `{}` has no parameter `{p}`",
                     item.name, c.graph
                 ));

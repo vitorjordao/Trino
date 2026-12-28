@@ -106,6 +106,43 @@ fn read(path: &Path) -> (Vec<PathBuf>, Result<Scene, String>) {
     }
 }
 
+/// The files [`read`] will say, by the level's own alone: a level that is
+/// opened with its list is read once.
+fn listed(path: &Path) -> Vec<PathBuf> {
+    let own = path.to_path_buf();
+    let levels = trino_scene::level::parts_of(std::slice::from_ref(&own));
+    let parts = levels.into_iter().flat_map(|(_, parts)| parts);
+    std::iter::once(own).chain(parts).collect()
+}
+
+/// How a scene is read: [`read`], but for a test that saves in the middle.
+type Read<'a> = &'a dyn Fn(&Path) -> (Vec<PathBuf>, Result<Scene, String>);
+
+/// What `read` gives, with the stamp of its files from before they were read: a
+/// file saved during the read is a change still to come. `known` is the list as
+/// it was; a level that names other parts now is read again under its new one.
+fn read_stamped(
+    path: &Path,
+    known: &[PathBuf],
+    read: Read,
+) -> (u128, Vec<PathBuf>, Result<Scene, String>) {
+    let mut files = known.to_vec();
+    let mut tries = 4;
+    loop {
+        let stamp = fingerprint(&files);
+        let (now, scene) = read(path);
+        if now == files {
+            return (stamp, now, scene);
+        }
+        tries -= 1;
+        if tries == 0 {
+            // A list that changes at every look: no stamp, so the next look reads.
+            return (0, now, scene);
+        }
+        files = now;
+    }
+}
+
 /// Materials + prefabs + baked model bounds (for `Auto` colliders).
 fn load_library() -> Library {
     let mut lib = Library::load(Path::new(""));
@@ -115,7 +152,11 @@ fn load_library() -> Library {
 
 impl ScenePlayer {
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let (files, scene) = read(&path);
+        Self::load_with(path, &read)
+    }
+
+    fn load_with(path: PathBuf, read: Read) -> Result<Self, String> {
+        let (stamp, files, scene) = read_stamped(&path, &listed(&path), read);
         let scene = scene?;
         let lib = load_library();
         for e in &lib.errors {
@@ -129,7 +170,7 @@ impl ScenePlayer {
         );
         let dist = d.dot(d).sqrt().max(1.0);
         let player = ScenePlayer {
-            stamp: fingerprint(&files),
+            stamp,
             files,
             path,
             yaw: d.x.atan2(-d.z),
@@ -181,11 +222,16 @@ impl ScenePlayer {
             return;
         }
         self.last_check = Instant::now();
+        self.look(&read);
+    }
+
+    /// Read the scene again if one of its files changed.
+    fn look(&mut self, read: Read) {
         if fingerprint(&self.files) == self.stamp {
             return;
         }
-        let (files, scene) = read(&self.path);
-        self.stamp = fingerprint(&files);
+        let (stamp, files, scene) = read_stamped(&self.path, &self.files, read);
+        self.stamp = stamp;
         self.files = files;
         match scene {
             Ok(scene) => {
@@ -449,6 +495,8 @@ mod tests {
     fn a_level_reloads_when_one_of_its_parts_is_saved() {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str, text: &str| {
+            // (Each save at a time of its own: a disk may count in milliseconds.)
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let path = dir.path().join(format!("{name}.scene.ron"));
             std::fs::write(&path, text).unwrap();
             path
@@ -489,5 +537,117 @@ mod tests {
             r#"(version: 11, name: "b", entities: [(name: "four")])"#,
         );
         assert_eq!(look(&mut p), ["own", "one", "four"]);
+
+        // A part the level names only now is looked at from then on.
+        let c = |entity: &str| {
+            let text = format!(r#"(version: 11, name: "c", entities: [(name: "{entity}")])"#);
+            file("c", &text)
+        };
+        c("five");
+        file(
+            "l",
+            r#"(version: 17, name: "l", parts: ["a", "c"], entities: [(name: "own")])"#,
+        );
+        assert_eq!(look(&mut p), ["own", "one", "five"]);
+        // (And no more than once a save: this look has nothing to read.)
+        p.scene.name = "as it was".into();
+        look(&mut p);
+        assert_eq!(p.scene.name, "as it was");
+        c("six");
+        assert_eq!(look(&mut p), ["own", "one", "six"]);
+    }
+
+    /// The stamp is from before the read: a part saved after it was read and
+    /// before the player is done is seen at the next look.
+    #[test]
+    fn a_part_saved_during_the_read_is_a_change_still_to_come() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(format!("{name}.scene.ron"));
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let part = |entity: &str| {
+            let text = format!(r#"(version: 11, name: "a", entities: [(name: "{entity}")])"#);
+            write("a", &text)
+        };
+        let level = write(
+            "l",
+            r#"(version: 17, name: "l", parts: ["a"], entities: [])"#,
+        );
+        let a = part("one");
+        let both = [level.clone(), a];
+        let reads = std::cell::Cell::new(0);
+        // As the player starts: with the list the level's own file has.
+        assert_eq!(listed(&level), both);
+        let (stamp, files, scene) = read_stamped(&level, &listed(&level), &|path: &Path| {
+            let got = read(path);
+            reads.set(reads.get() + 1);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            part("two");
+            got
+        });
+        assert_eq!(files, both);
+        assert_eq!(reads.get(), 1, "a list that is right is read once");
+        assert_eq!(scene.unwrap().entities[0].name, "one");
+        assert_ne!(stamp, fingerprint(&files), "the save is still to come");
+        // Under the list of before, once more under the new one.
+        let old = std::slice::from_ref(&level);
+        let (_, files, scene) = read_stamped(&level, old, &|path: &Path| {
+            reads.set(reads.get() + 1);
+            read(path)
+        });
+        assert_eq!((files.as_slice(), reads.get()), (&both[..], 3));
+        assert_eq!(scene.unwrap().entities[0].name, "two");
+
+        // A list that never settles ends, and is read again at the next look.
+        let turn = std::cell::Cell::new(0);
+        let (stamp, files, _) = read_stamped(&level, &[], &|_: &Path| {
+            turn.set(turn.get() + 1);
+            (
+                vec![PathBuf::from(turn.get().to_string())],
+                Err(String::new()),
+            )
+        });
+        assert_eq!((stamp, turn.get()), (0, 4));
+        assert_eq!(files, [PathBuf::from("4")]);
+    }
+
+    /// A save that lands while the player reads, as it opens and as it looks
+    /// again, is on the screen after the next look. The save is made inside the
+    /// read, after the file was read, and its time is set: no clock decides.
+    #[test]
+    fn a_save_during_the_players_read_is_seen_at_the_next_look() {
+        let dir = tempfile::tempdir().unwrap();
+        let level = dir.path().join("l.scene.ron");
+        let text = r#"(version: 17, name: "l", parts: ["a"], entities: [])"#;
+        std::fs::write(&level, text).unwrap();
+        let saves = std::cell::Cell::new(0);
+        let save = |entity: &str| {
+            let path = dir.path().join("a.scene.ron");
+            let text = format!(r#"(version: 11, name: "a", entities: [(name: "{entity}")])"#);
+            std::fs::write(&path, text).unwrap();
+            saves.set(saves.get() + 1);
+            let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(saves.get());
+            let file = std::fs::File::options().write(true).open(&path).unwrap();
+            file.set_modified(at).unwrap();
+        };
+        let name = |p: &ScenePlayer| p.scene.entities[0].name.clone();
+        let then = |entity: &'static str| {
+            move |path: &Path| {
+                let got = read(path);
+                save(entity);
+                got
+            }
+        };
+        save("one");
+        let mut p = ScenePlayer::load_with(level, &then("two")).unwrap();
+        assert_eq!(name(&p), "one", "what was read");
+        p.look(&then("three"));
+        assert_eq!(name(&p), "two", "saved while it opened");
+        p.look(&read);
+        assert_eq!(name(&p), "three", "saved while it looked");
+        // Nothing was saved since: nothing is read.
+        p.look(&|_: &Path| panic!("read again"));
     }
 }

@@ -74,7 +74,7 @@ fn scene_check_accepts_every_repo_scene() {
     let prefabs = std::fs::read_dir(root().join("prefabs")).unwrap().count();
     assert!(
         out.contains(&format!(
-            "{materials} material(s), {prefabs} prefab(s), {} scene(s)",
+            "{materials} material(s), {prefabs} prefab(s), {} scene file(s)",
             scenes.len()
         )),
         "{out}"
@@ -83,7 +83,7 @@ fn scene_check_accepts_every_repo_scene() {
     // One named file is checked alone.
     let one = xtask(&["scene", "check", "scenes/showcase.scene.ron"]);
     assert!(one.status.success(), "{}", text(&one.stderr));
-    assert!(text(&one.stdout).contains(", 1 scene(s)"));
+    assert!(text(&one.stdout).contains(", 1 scene file(s)"));
 }
 
 /// A project outside the repository: its `trino.toml`, an empty manifest
@@ -117,7 +117,7 @@ fn scene_check_reads_the_subfolders_too() {
     std::fs::write(deep.join("cave.scene.ron"), fine).unwrap();
     let o = xtask(&["scene", "check", "--project", p]);
     assert!(o.status.success(), "{}", text(&o.stderr));
-    assert!(text(&o.stdout).contains(", 2 scene(s)"));
+    assert!(text(&o.stdout).contains(", 2 scene file(s)"));
     let broken = fine.replace("name: \"marker\"", "prefab: Some((path: \"gone\"))");
     std::fs::write(deep.join("cave.scene.ron"), broken).unwrap();
     let o = xtask(&["scene", "check", "--project", p]);
@@ -140,7 +140,7 @@ fn scene_commands_follow_the_selected_project() {
     assert!(o.status.success(), "{}", text(&o.stderr));
     let out = text(&o.stdout);
     assert!(out.contains("yard.scene.ron"), "{out}");
-    assert!(out.contains(", 1 scene(s)"), "{out}");
+    assert!(out.contains(", 1 scene file(s)"), "{out}");
     assert!(
         !out.contains("showcase.scene.ron"),
         "the engine's scenes: {out}"
@@ -149,7 +149,7 @@ fn scene_commands_follow_the_selected_project() {
     // A path relative to the project root.
     let o = xtask(&["scene", "check", "scenes/yard.scene.ron", "--project", p]);
     assert!(o.status.success(), "{}", text(&o.stderr));
-    assert!(text(&o.stdout).contains(", 1 scene(s)"));
+    assert!(text(&o.stdout).contains(", 1 scene file(s)"));
 
     // `export` reads and writes inside the project too.
     let o = xtask(&[

@@ -359,7 +359,8 @@ mod tests {
         std::fs::create_dir_all(root.join("levels/bay")).unwrap();
         let manifest = "version = 1\n[scenes.bay]\nfile = \"levels/bay.scene.ron\"\n";
         std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
-        let level = "(version: 17, name: \"bay\", parts: [\"bay/north\"], entities: [])";
+        let level =
+            "(version: 17, name: \"bay\", parts: [\"bay/north\", \"bay/south\"], entities: [])";
         std::fs::write(root.join("levels/bay.scene.ron"), level).unwrap();
         let part = root.join("levels/bay/north.scene.ron");
         let hash = || inputs(&root.join("assets")).unwrap().hash;
@@ -368,7 +369,15 @@ mod tests {
         let there = hash();
         assert_ne!(there, gone);
         std::fs::write(&part, "(version: 11, name: \"north 2\")").unwrap();
-        assert_ne!(hash(), there);
-        assert_eq!(hash(), hash());
+        let first = hash();
+        assert_ne!(first, there);
+        assert_eq!(hash(), first);
+        // Every part, not the first of the list.
+        let second = root.join("levels/bay/south.scene.ron");
+        std::fs::write(&second, "(version: 11, name: \"south\")").unwrap();
+        let both = hash();
+        assert_ne!(both, first);
+        std::fs::write(&second, "(version: 11, name: \"south 2\")").unwrap();
+        assert_ne!(hash(), both);
     }
 }

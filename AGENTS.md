@@ -1141,6 +1141,8 @@ since #122.
     `Scene::from_ron` is the text of one file. `level::Level` keeps whose each root is (`Entity::part`, in no
     file): what rebuilds an entity in its place copies it.
   - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
+  - Compare files with `level::real_file`, never paths; an entity by its place, never its name (two parts may each
+    have a `rock`): a check that finds something returns the entity's index with the message.
   - Editor: `parts.rs`. One document holds every file (`Doc::{files, paths, unsaved, reload_file}`); a new
     root goes in `Doc::active_part()`; what shows or picks entities skips `Doc::is_away`; what plays, exports or
     counts the level uses `Doc::flat()` or `Doc::whole()`. Tests: `ui_tests_parts.rs`.

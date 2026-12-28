@@ -408,7 +408,7 @@ game = "256K"                        # the game's own heap
 each console tier's RAM split (engine reserve, game, the rest for assets), every group's
 assets, RAM and baked size, and each scenario (boot, boot + each group, each scene) against
 the budget. `cargo xtask assets check` fails when a scene draws an asset none of its groups
-loads, names an undeclared group, or would not fit a tier. `cargo xtask assets group
+loads, names an undeclared group, would not fit a tier, or cannot be read or baked. `cargo xtask assets group
 models/boar level1 [level2…]` sets an asset's groups (declaring new ones; `boot` alone
 removes the key). Strict mode (`TRINO_STRICT=1` with an N64 or 3DS profile) panics on a load
 past the console's RAM. The editor shows the same numbers in its Memory tab, filters the
@@ -669,7 +669,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 - **Levels in several files** (scene v17, [ADR 0105](adr/0105-levels-in-several-files.md)): `parts:
   ["valley/north", "valley/river"]` lists scene files in the level's folder or below it. Declare the level in
   the manifest: it bakes with all of them, to the bytes one file would give. A console that loads a level in
-  pieces declares each piece as a scene of its own.
+  pieces declares each piece as a scene of its own, and not the level: `assets check` then holds each piece to
+  the RAM budget, and the level to none. It names in a note each part of such a level that is not declared: no
+  budget is held to it.
 - **Prefab variants** (prefab v14, [ADR 0103](adr/0103-prefab-changes-and-variants.md)): a prefab
   file with a `base` (an instance: a path and its overrides) in the place of its `root`. It follows the base.
 - **Effects and cameras** (scene v15, prefab v13, TSCN v19,

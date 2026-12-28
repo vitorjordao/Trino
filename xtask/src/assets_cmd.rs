@@ -9,17 +9,20 @@
 //! - `assets check [--json]`: every scene's `requires` and cell groups are
 //!   declared, every asset a scene draws is in boot or in one of them, and
 //!   each scene's groups fit every console tier with all its rooms loaded
-//!   (an exterior camera sees every cell).
+//!   (an exterior camera sees every cell). A scene is a file of `scenes/`, a
+//!   level with its parts, or one the manifest names; a level the manifest
+//!   names only the parts of is loaded in pieces, and each piece has to fit.
 //! - `assets group <logical> <g1,g2|boot> [--json]`: put an asset in groups
 //!   (declaring new ones), the editor's group chips.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use trino_asset_pipeline::memory::{self, MemoryPlan, show_bytes};
 use trino_asset_pipeline::{Manifest, Platform, groups};
 use trino_core::HwTier;
-use trino_scene::{Library, Scene};
+use trino_scene::Scene;
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask assets report [--platform n64|3ds|pc|web] \
                      [--tier base|expanded] [--json]\n  cargo xtask assets check [--json]\n  \
@@ -67,11 +70,34 @@ fn parse_tier(s: &str) -> Option<HwTier> {
 /// A project scene: its file (relative to the root) and contents.
 struct SceneFile {
     file: String,
-    scene: Scene,
+    /// Or why it cannot be read: a problem of this one, and the rest go on.
+    scene: Result<Scene, String>,
+    /// Why the bake refuses it, when the manifest names it.
+    unbaked: Vec<String>,
+    /// A level the game never has loaded whole: the manifest names some of its
+    /// parts as scenes of their own, and not the level (ADR 0105 §4). Its
+    /// groups are never in RAM together, so no budget is held to their sum.
+    in_pieces: bool,
+    /// The parts of a level that are in the list too, by `file`.
+    pieces: Vec<String>,
+    /// The other parts of one in pieces: nothing says when they are in RAM.
+    no_budget: Vec<String>,
 }
 
-/// `scenes/*.scene.ron`, sorted.
-fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
+impl SceneFile {
+    /// Why it cannot be read or baked. Each has the file's name in it.
+    fn errors(&self) -> impl Iterator<Item = &String> {
+        let read = self.scene.as_ref().err();
+        let baked = self.unbaked.iter().filter(move |why| Some(*why) != read);
+        read.into_iter().chain(baked)
+    }
+}
+
+/// `scenes/*.scene.ron`, sorted, then the other files the manifest names. A
+/// part of a level is in the level, and in the list only when the manifest
+/// names it too, as a scene the game loads by itself.
+fn scenes(root: &Path, manifest: &Manifest) -> Vec<SceneFile> {
+    use trino_scene::level::{parts_of, real_file, without_parts};
     let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
         .map(|d| {
             d.flatten()
@@ -81,19 +107,74 @@ fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
         })
         .unwrap_or_default();
     files.sort();
-    // (A part of a level is in the level: alone it names what it has not got.)
-    trino_scene::level::without_parts(files)
+    let mut known: BTreeSet<PathBuf> = files.iter().map(|f| real_file(f)).collect();
+    let mut declared = BTreeSet::new();
+    for scene in manifest.scenes.values() {
+        let file = root.join(&scene.file);
+        declared.insert(real_file(&file));
+        if known.insert(real_file(&file)) {
+            files.push(file);
+        }
+    }
+    let is_declared = |f: &Path| declared.contains(&real_file(f));
+    let whole = without_parts(files.clone());
+    files.retain(|f| whole.contains(f) || is_declared(f));
+    let named = |p: &Path| {
+        let file = p.strip_prefix(root).unwrap_or(p);
+        file.to_string_lossy().replace('\\', "/")
+    };
+    // (A piece is in the list under the name it was found by.)
+    let listed: BTreeMap<PathBuf, String> =
+        files.iter().map(|f| (real_file(f), named(f))).collect();
+    let mut levels: BTreeMap<PathBuf, Vec<PathBuf>> = parts_of(&files).into_iter().collect();
+    files
         .into_iter()
         .map(|p| {
-            let scene = Scene::load(&p)?;
-            let file = p
-                .strip_prefix(root)
-                .unwrap_or(&p)
-                .to_string_lossy()
-                .replace('\\', "/");
-            Ok(SceneFile { file, scene })
+            let parts = levels.remove(&p).unwrap_or_default();
+            let (pieces, rest): (Vec<_>, Vec<_>) = parts.into_iter().partition(|f| is_declared(f));
+            let in_pieces = !is_declared(&p) && !pieces.is_empty();
+            let known = |f: &PathBuf| listed.get(&real_file(f)).cloned();
+            SceneFile {
+                file: named(&p),
+                scene: Scene::load(&p),
+                unbaked: Vec::new(),
+                in_pieces,
+                pieces: pieces.iter().filter_map(known).collect(),
+                no_budget: match in_pieces {
+                    true => rest.iter().map(|f| named(f)).collect(),
+                    false => Vec::new(),
+                },
+            }
         })
         .collect()
+}
+
+/// The memory plan of each of `targets`. A scene that does not bake is in none
+/// of them, and has why.
+fn plans(
+    root: &Path,
+    targets: &[(Platform, HwTier)],
+    scenes: &mut [SceneFile],
+) -> Result<Vec<MemoryPlan>, String> {
+    use trino_scene::level::real_file;
+    let mut plans = Vec::new();
+    for (platform, tier) in targets {
+        let (plan, unbaked) = memory::plan_of_the_rest(&root.join("assets"), *platform, *tier)?;
+        plans.push(plan);
+        for (file, why) in unbaked {
+            let file = real_file(&root.join(file));
+            let of = scenes
+                .iter_mut()
+                .find(|s| real_file(&root.join(&s.file)) == file);
+            // (The same on each platform, but for what one alone has.)
+            if let Some(s) = of
+                && !s.unbaked.contains(&why)
+            {
+                s.unbaked.push(why);
+            }
+        }
+    }
+    Ok(plans)
 }
 
 /// A group's bundle from the last bake on `platform`: (bytes once loaded,
@@ -153,21 +234,19 @@ fn report(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {
             other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
         }
     }
-    let assets = root.join("assets");
-    let scenes = scenes(root)?;
+    let manifest = Manifest::load(&root.join("assets/manifest.toml"))?;
+    let mut scenes = scenes(root, &manifest);
+    let plans = plans(root, &targets, &mut scenes)?;
+    let errors: Vec<&String> = scenes.iter().flat_map(SceneFile::errors).collect();
     let extra: Vec<(String, Vec<String>)> = scenes
         .iter()
-        .map(|s| {
-            (
-                format!("scene {}", s.scene.name),
-                groups::scene_groups(&s.scene),
-            )
-        })
+        .filter(|s| !s.in_pieces)
+        .filter_map(|s| s.scene.as_ref().ok())
+        .map(|scene| (format!("scene {}", scene.name), groups::scene_groups(scene)))
         .collect();
-    let mut ok = true;
+    let mut ok = errors.is_empty();
     let mut reports = Vec::new();
-    for (platform, tier) in targets {
-        let plan = memory::plan(&assets, platform, tier)?;
+    for plan in plans {
         let r = PlanReport::new(root, plan, &extra);
         ok &= r.fits();
         reports.push(r);
@@ -176,12 +255,19 @@ fn report(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {
         let list: Vec<serde_json::Value> = reports.iter().map(PlanReport::json).collect();
         println!(
             "{}",
-            serde_json::to_string_pretty(&serde_json::json!({ "ok": ok, "platforms": list }))
-                .unwrap()
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": ok,
+                "errors": errors,
+                "platforms": list,
+            }))
+            .unwrap()
         );
     } else {
         for r in &reports {
             r.print();
+        }
+        for e in &errors {
+            eprintln!("error: {e}");
         }
     }
     Ok(ok)
@@ -306,60 +392,77 @@ impl PlanReport {
     }
 }
 
-/// One scene's problems: its groups against the manifest
-/// (`trino_asset_pipeline::groups::scene_problems`), then every console
-/// tier's RAM with all of them loaded.
-fn scene_problems(
-    file: &str,
-    scene: &Scene,
-    lib: &Library,
-    manifest: &Manifest,
-    plans: &[MemoryPlan],
-) -> Vec<String> {
-    let mut out: Vec<String> = groups::scene_problems(scene, lib, manifest)
-        .into_iter()
-        .map(|p| format!("{file}: {p}"))
-        .collect();
+/// Every console tier whose RAM `scene` does not fit with all its groups loaded.
+fn over_budget(scene: &Scene, plans: &[MemoryPlan]) -> Vec<String> {
     let all = groups::scene_groups(scene);
     let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    for plan in plans {
-        if let Err(e) = plan.check(&refs) {
-            out.push(format!("{file}: {e}"));
-        }
-    }
-    out
+    plans.iter().filter_map(|p| p.check(&refs).err()).collect()
 }
 
 fn check(root: &Path, json: bool) -> Result<bool, String> {
     let manifest = Manifest::load(&root.join("assets/manifest.toml"))?;
     let lib = crate::scene::load_library(root);
-    let scenes = scenes(root)?;
-    let plans: Vec<MemoryPlan> = consoles()
-        .into_iter()
-        .map(|(p, t)| memory::plan(&root.join("assets"), p, t))
-        .collect::<Result<_, _>>()?;
-    let mut problems = Vec::new();
+    let mut scenes = scenes(root, &manifest);
+    let plans = plans(root, &consoles(), &mut scenes)?;
+    // Its groups and assets against the manifest, by file.
+    let of_scene = |s: &SceneFile| match &s.scene {
+        Ok(scene) => groups::scene_problems(scene, &lib, &manifest),
+        Err(_) => Vec::new(),
+    };
+    let own: BTreeMap<&str, Vec<String>> = scenes
+        .iter()
+        .map(|s| (s.file.as_str(), of_scene(s)))
+        .collect();
+    let mut problems = 0;
     let mut rows = Vec::new();
     for s in &scenes {
-        let p = scene_problems(&s.file, &s.scene, &lib, &manifest, &plans);
+        // (A level has what is wrong in its parts: a part with a row of its own
+        // says it there.)
+        let in_a_piece = |p: &String| s.pieces.iter().any(|f| own[f.as_str()].contains(p));
+        let mut p: Vec<String> = own[s.file.as_str()].clone();
+        p.retain(|p| !in_a_piece(p));
+        if let Ok(scene) = s.scene.as_ref()
+            && !s.in_pieces
+        {
+            p.extend(over_budget(scene, &plans));
+        }
+        let mut p: Vec<String> = p.iter().map(|p| format!("{}: {p}", s.file)).collect();
+        p.extend(s.errors().cloned());
+        let none = Scene::new("");
+        let scene = s.scene.as_ref().unwrap_or(&none);
         rows.push(serde_json::json!({
             "file": s.file,
-            "requires": s.scene.requires,
-            "cell_groups": s.scene.cell_groups().into_iter().map(|(c, g)| serde_json::json!({ "cell": c, "groups": g })).collect::<Vec<_>>(),
+            "in_pieces": s.in_pieces,
+            "no_budget": s.no_budget,
+            "requires": scene.requires,
+            "cell_groups": scene.cell_groups().into_iter().map(|(c, g)| serde_json::json!({ "cell": c, "groups": g })).collect::<Vec<_>>(),
             "problems": p,
         }));
         if !json {
             if p.is_empty() {
-                println!("ok  {} (requires {:?})", s.file, s.scene.requires);
+                let pieces = if s.in_pieces {
+                    ", loaded in pieces"
+                } else {
+                    ""
+                };
+                println!("ok  {} (requires {:?}{pieces})", s.file, scene.requires);
             } else {
                 for e in &p {
                     eprintln!("error: {e}");
                 }
             }
+            for part in &s.no_budget {
+                println!(
+                    "note: {} is loaded in pieces and its part {part} is declared by no scene of \
+                     the manifest, so no RAM budget is held to it (add `[scenes.<name>]` with \
+                     that file)",
+                    s.file
+                );
+            }
         }
-        problems.extend(p);
+        problems += p.len();
     }
-    let ok = problems.is_empty();
+    let ok = problems == 0;
     if json {
         println!(
             "{}",
@@ -375,7 +478,7 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
             "{} scene(s), {} group(s), {} problem(s)",
             scenes.len(),
             manifest.group_names().len(),
-            problems.len()
+            problems
         );
     }
     Ok(ok)

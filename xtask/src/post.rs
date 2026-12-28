@@ -242,9 +242,11 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         .map(|(n, d)| (format!("scenes/{n}"), root.join(&d.file), d.bake_grading))
         .collect();
     if let Ok(dir) = std::fs::read_dir(root.join("scenes")) {
+        use trino_scene::level::real_file;
         for e in dir.flatten() {
             let p = e.path();
-            let listed = scenes.iter().any(|(_, f, _)| f == &p);
+            // (The manifest may call it `./scenes/x`.)
+            let listed = scenes.iter().any(|(_, f, _)| real_file(f) == real_file(&p));
             if !listed && p.to_string_lossy().ends_with(".scene.ron") {
                 scenes.push((p.display().to_string(), p, false));
             }

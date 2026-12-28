@@ -4,7 +4,7 @@
 //! the differences kept as overrides.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::library::{Library, PrefabVariant};
 use crate::prefab::{
@@ -419,36 +419,108 @@ enum Whose<'a> {
     Added { at: usize, nth: usize, rest: String },
 }
 
-/// Whose the entity `path` is, in an instance with `overrides` of the prefab
-/// with the tree `root`. `None` when there is none, or a part that no override
-/// can name.
-fn whose<'a>(overrides: &[Override], root: &'a Entity, path: &str) -> Option<Whose<'a>> {
-    let (mut part, mut here) = (root, String::new());
-    let mut left = names(path);
-    while let Some(name) = left.next() {
-        let there = child_path(&here, name);
-        let mut called = part.children.iter().filter(|c| c.name == name);
-        let first = called.next();
-        let is_out = |o: &Override| o.removed && same_part(&o.target, &there);
-        match first {
-            Some(c) if !overrides.iter().any(is_out) => {
-                (part, here) = (c, there);
-                continue;
-            }
-            // (The second of two parts with the name is found by it now.)
-            Some(_) if called.next().is_some() => return None,
-            _ => {}
+/// The overrides of an instance, found by the part they are of.
+struct Said {
+    all: Vec<Option<Override>>,
+    /// Name path of a part -> which of them are of it.
+    of: BTreeMap<String, Vec<usize>>,
+}
+
+impl Said {
+    fn new(overrides: Vec<Override>) -> Said {
+        let mut of: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, o) in overrides.iter().enumerate() {
+            of.entry(target_path(&o.target)).or_default().push(i);
         }
-        let rest = left.collect::<Vec<_>>().join("/");
-        let of_it = overrides.iter().enumerate();
-        let mut of_it = of_it.filter(|(_, o)| same_part(&o.target, &here));
-        let (at, nth) = of_it.find_map(|(at, o)| {
-            let nth = o.added.iter().position(|a| a.name == name)?;
-            Some((at, nth))
-        })?;
-        return Some(Whose::Added { at, nth, rest });
+        let all = overrides.into_iter().map(Some).collect();
+        Said { all, of }
     }
-    Some(Whose::Part(part))
+
+    fn of(&self, part: &str) -> impl Iterator<Item = (usize, &Override)> {
+        let at = self.of.get(part).into_iter().flatten();
+        at.filter_map(|at| Some((*at, self.all[*at].as_ref()?)))
+    }
+
+    /// Whose the entity `path` is, in an instance of the prefab with the tree
+    /// `root`. `None` when there is none, or a part that no override can name.
+    fn whose<'a>(&self, root: &'a Entity, path: &str) -> Option<Whose<'a>> {
+        let (mut part, mut here) = (root, String::new());
+        let mut left = names(path);
+        while let Some(name) = left.next() {
+            let there = child_path(&here, name);
+            let mut called = part.children.iter().filter(|c| c.name == name);
+            match called.next() {
+                Some(c) if !self.of(&there).any(|(_, o)| o.removed) => {
+                    (part, here) = (c, there);
+                    continue;
+                }
+                // (The second of two parts with the name is found by it now.)
+                Some(_) if called.next().is_some() => return None,
+                _ => {}
+            }
+            let rest = left.collect::<Vec<_>>().join("/");
+            let (at, nth) = self.of(&here).find_map(|(at, o)| {
+                let nth = o.added.iter().position(|a| a.name == name)?;
+                Some((at, nth))
+            })?;
+            return Some(Whose::Added { at, nth, rest });
+        }
+        Some(Whose::Part(part))
+    }
+
+    /// `change`, of a part of a variant's tree, as the variant's own: these are
+    /// what it changes in its base, whose tree is `root`. False when the part
+    /// is nowhere.
+    fn merge(&mut self, root: &Entity, mut change: Override) -> bool {
+        let target = target_path(&change.target);
+        let part = match self.whose(root, &target) {
+            None => return false,
+            Some(Whose::Part(part)) => part,
+            // One the variant adds: the change goes in it.
+            Some(Whose::Added { at, nth, rest }) => {
+                let Some(o) = &mut self.all[at] else {
+                    return false;
+                };
+                if change.removed && rest.is_empty() {
+                    o.added.remove(nth);
+                    if o.is_empty() {
+                        self.all[at] = None;
+                    }
+                    return true;
+                }
+                change.target = rest;
+                return apply_overrides(&mut o.added[nth], &[change]).is_empty();
+            }
+        };
+        if change.removed {
+            let gone = |up: &String, _: &mut Vec<usize>| is_under(up, &target);
+            // (`0` is the character after `/`: all under it is before that.)
+            let under = target.clone()..format!("{target}0");
+            for (_, all) in self.of.extract_if(under, gone) {
+                all.into_iter().for_each(|at| self.all[at] = None);
+            }
+        }
+        // All that is said of the part in one: an older one would show where
+        // the new one says nothing any more.
+        let mut one = Override {
+            target: target.clone(),
+            ..Override::default()
+        };
+        let of_it = self.of.remove(&target).unwrap_or_default();
+        let mut said: Vec<Override> = Vec::new();
+        said.extend(of_it.iter().filter_map(|at| self.all[*at].take()));
+        for o in said.into_iter().chain([change]) {
+            one.merge(o, first_kind(part));
+        }
+        one.settle(part);
+        if !one.is_empty() {
+            let at = of_it.first().copied().unwrap_or(self.all.len());
+            self.all.resize_with(self.all.len().max(at + 1), || None);
+            self.all[at] = Some(one);
+            self.of.insert(target, vec![at]);
+        }
+        true
+    }
 }
 
 /// What of the name path `path` is below `up` (`""` for `up` itself), if it
@@ -771,12 +843,14 @@ impl Library {
                 let base = self.prefabs.get(&inst.path).ok_or_else(unknown)?;
                 // (What is said of a part that one of them removes goes too.)
                 changes.sort_by_key(|c| (c.removed, Reverse(c.target.len())));
+                let mut said = Said::new(std::mem::take(&mut inst.overrides));
                 for c in changes {
                     let target = c.target.clone();
-                    if !merge_into(inst, &base.root, c) {
+                    if !said.merge(&base.root, c) {
                         stale.push(target);
                     }
                 }
+                inst.overrides = said.all.into_iter().flatten().collect();
             }
         }
         Ok(Given {
@@ -895,7 +969,7 @@ impl Library {
         let prefab = self.prefabs.get(prefab).ok_or_else(unknown)?;
         let name = scene.draw_name(path).ok_or("no entity at that path")?;
         let root = format!("{name}/{}", prefab.root.name);
-        let all = &instance_at(scene, path)?.overrides;
+        let all = Said::new(instance_at(scene, path)?.overrides.clone());
         let goes = |at: usize, nth: usize| {
             let added = |c: &Change| matches!(c.what, Changed::Added { nth: n, .. } if n == nth);
             alone.is_none_or(|c| c.at == at && added(c))
@@ -915,7 +989,7 @@ impl Library {
                     None => "this scene's",
                     Some(short) => {
                         let below = short.strip_prefix("./").unwrap_or_default();
-                        match whose(all, &prefab.root, below) {
+                        match all.whose(&prefab.root, below) {
                             Some(Whose::Added { at, nth, .. }) if !goes(at, nth) => {
                                 "only in this instance"
                             }
@@ -1028,51 +1102,6 @@ pub(crate) fn instance_at<'a>(
     let entity = scene.get(path).ok_or("no entity at that path")?;
     let instance = entity.prefab.as_ref();
     instance.ok_or_else(|| "entity is not a prefab instance".into())
-}
-
-/// `change`, of a part of a variant's tree, as the variant's own: `inst` is
-/// its base with what it changes, `root` the base's tree. False when the part
-/// is nowhere.
-fn merge_into(inst: &mut PrefabInstance, root: &Entity, mut change: Override) -> bool {
-    let target = target_path(&change.target);
-    let part = match whose(&inst.overrides, root, &target) {
-        None => return false,
-        Some(Whose::Part(part)) => part,
-        // One the variant adds: the change goes in it.
-        Some(Whose::Added { at, nth, rest }) => {
-            let o = &mut inst.overrides[at];
-            if change.removed && rest.is_empty() {
-                o.added.remove(nth);
-                if o.is_empty() {
-                    inst.overrides.remove(at);
-                }
-                return true;
-            }
-            change.target = rest;
-            return apply_overrides(&mut o.added[nth], &[change]).is_empty();
-        }
-    };
-    if change.removed {
-        inst.overrides.retain(|o| !is_under(&o.target, &target));
-    }
-    // All that is said of the part in one: an older one would show where the
-    // new one says nothing any more.
-    let of_it = |o: &Override| same_part(&o.target, &target);
-    let first = inst.overrides.iter().position(of_it);
-    let mut one = Override {
-        target: target.clone(),
-        ..Override::default()
-    };
-    let said = inst.overrides.extract_if(.., |o| of_it(o));
-    for o in said.chain([change]) {
-        one.merge(o, first_kind(part));
-    }
-    one.settle(part);
-    if !one.is_empty() {
-        let at = first.unwrap_or(inst.overrides.len());
-        inst.overrides.insert(at, one);
-    }
-    true
 }
 
 /// Did somebody ask for the same bits? (`NaN` included: a difference that can

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
-use crate::changes::{Patch, Places, Tracked, diff, new_rev};
+use crate::changes::{Difference, Patch, Places, Tracked, diff, new_rev};
 
 const MAX_UNDO: usize = 200;
 /// More than a frame ever makes.
@@ -38,8 +38,8 @@ pub enum DocKind {
 struct Mark {
     scene: Scene,
     places: Places,
-    /// Do they differ? As of the last [`Doc::sync`].
-    differs: bool,
+    /// Where they do, as of the last [`Doc::sync`]: one place of them all.
+    differs: Option<Difference>,
 }
 
 impl Mark {
@@ -47,7 +47,16 @@ impl Mark {
         Mark {
             scene: scene.clone(),
             places: Places::default(),
-            differs: false,
+            differs: None,
+        }
+    }
+
+    /// Ask again, `now` being the scene, which may differ in `places` too.
+    fn look(&mut self, now: &mut Scene, places: &Places) {
+        self.places.merge(places);
+        let still = self.differs.as_ref();
+        if !still.is_some_and(|d| d.holds(now, &mut self.scene)) {
+            self.differs = self.places.difference(now, &mut self.scene);
         }
     }
 
@@ -56,7 +65,7 @@ impl Mark {
     fn catch_up(&mut self, now: &mut Scene) -> Patch {
         let patch = diff(&mut self.scene, now, &self.places);
         self.places = Places::default();
-        self.differs = false;
+        self.differs = None;
         patch.apply(&mut self.scene)
     }
 }
@@ -77,6 +86,8 @@ pub struct Doc {
     /// The scene at the last sync: what `rev` numbers.
     seen: Scene,
     rev: u64,
+    /// The last of them that is not of a move alone.
+    tree_rev: u64,
     /// The last revisions, and where the one after each differs from it.
     log: VecDeque<(u64, Places)>,
     /// How many entities `seen` has.
@@ -93,7 +104,11 @@ pub struct Doc {
 
 /// How many entities `list` holds, all the way down.
 pub fn count(list: &[Entity]) -> usize {
-    list.iter().map(|e| 1 + count(&e.children)).sum()
+    let of = |e: &Entity| {
+        trino_scene::tally::visit();
+        1 + count(&e.children)
+    };
+    list.iter().map(of).sum()
 }
 
 impl Doc {
@@ -104,6 +119,7 @@ impl Doc {
             id: new_rev(),
             seen: scene.clone(),
             rev: new_rev(),
+            tree_rev: new_rev(),
             log: VecDeque::new(),
             entities: count(&scene.entities),
             committed: Mark::new(&scene),
@@ -128,6 +144,12 @@ impl Doc {
     /// scene keeps it to know when to be made again.
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// [`rev`](Self::rev), but the same while entities only move: what is made
+    /// from the tree, and from no position, is kept by it through a drag.
+    pub fn tree_rev(&self) -> u64 {
+        self.tree_rev
     }
 
     /// Where the scene may differ from what it was at `rev`; `None` for a
@@ -160,17 +182,19 @@ impl Doc {
         if patch.is_empty() {
             return;
         }
-        let places = patch.places();
+        let (places, moves) = (patch.places(), patch.only_moves());
         let _ = patch.apply(&mut self.seen);
         if self.log.len() == MAX_LOG {
             self.log.pop_front();
         }
         self.log.push_back((self.rev, places.clone()));
         self.rev = new_rev();
-        self.entities = count(&self.seen.entities);
+        if !moves {
+            self.tree_rev = self.rev;
+            self.entities = count(&self.seen.entities);
+        }
         for mark in [&mut self.committed, &mut self.saved] {
-            mark.places.merge(&places);
-            mark.differs = mark.places.differ(now, &mark.scene);
+            mark.look(now, &places);
         }
         #[cfg(test)]
         self.check();
@@ -182,8 +206,9 @@ impl Doc {
     fn check(&self) {
         if self.entities <= crate::kept::CHECKED {
             assert!(self.seen == self.scene, "an edit was not seen");
+            assert_eq!(self.entities, count(&self.scene.entities));
             for mark in [&self.committed, &self.saved] {
-                assert_eq!(mark.differs, mark.scene != self.scene);
+                assert_eq!(mark.differs.is_some(), mark.scene != self.scene);
             }
         }
     }
@@ -191,7 +216,7 @@ impl Doc {
     /// Does the scene differ from `mark`, edits not synced yet included?
     fn differs(&self, mark: &Mark) -> bool {
         if self.scene.touched().is_empty() {
-            mark.differs
+            mark.differs.is_some()
         } else {
             *self.scene != mark.scene
         }
@@ -333,7 +358,7 @@ impl Doc {
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
         self.sync();
-        if !settled || !self.committed.differs {
+        if !settled || self.committed.differs.is_none() {
             return false;
         }
         self.push_undo();
@@ -439,6 +464,44 @@ mod tests {
         assert_eq!(d.scene.entities.len(), 1);
         assert!(d.redo());
         assert_eq!(d.scene.entities.len(), 2);
+    }
+
+    /// The count of the entities, which says what a scene is too large for,
+    /// follows whatever adds or takes one; the tree's revision too, and it
+    /// stays while entities only move.
+    #[test]
+    fn the_count_of_the_entities_follows_every_edit() {
+        let mut d = doc();
+        let mut last = d.tree_rev();
+        let mut at = |d: &mut Doc, n: usize| {
+            d.sync();
+            assert_eq!(d.entities(), n);
+            assert_ne!(d.tree_rev(), std::mem::replace(&mut last, d.tree_rev()));
+        };
+        assert_eq!(d.entities(), 1);
+        d.scene.entities.push(Entity::new("b"));
+        at(&mut d, 2);
+        let two = vec![Entity::new("c"), Entity::new("d")];
+        d.scene.get_mut(&[1]).unwrap().children = two;
+        at(&mut d, 4);
+        assert!(d.commit(true) && d.undo());
+        at(&mut d, 1);
+        assert!(d.redo());
+        at(&mut d, 4);
+        d.scene.get_mut(&[1]).unwrap().children.pop();
+        at(&mut d, 3);
+        let mut other = Scene::new("t");
+        other.entities = (0..5).map(|i| Entity::new(format!("e{i}"))).collect();
+        d.reload_from(other, String::new());
+        assert_eq!(d.entities(), 5);
+
+        let (rev, tree) = (d.rev(), d.tree_rev());
+        d.scene.own(&[3]).unwrap().transform.pos[0] = 1.0;
+        d.sync();
+        assert!(d.rev() != rev && d.tree_rev() == tree, "a move");
+        d.scene.own(&[3]).unwrap().name = "other".into();
+        d.sync();
+        assert_ne!(d.tree_rev(), tree, "a name");
     }
 
     #[test]

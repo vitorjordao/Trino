@@ -15,16 +15,15 @@ fn level(n: usize) -> Scene {
     s
 }
 
-/// The best of three, against what else the machine runs.
-fn took(mut f: impl FnMut()) -> Duration {
-    let one = |_| {
-        let t = Instant::now();
-        f();
-        t.elapsed()
-    };
-    (0..3).map(one).min().unwrap()
+fn took(f: impl FnOnce()) -> Duration {
+    let t = Instant::now();
+    f();
+    t.elapsed()
 }
 
+/// The least time of each, over rounds that take turns: what else the machine
+/// runs only adds to one. It has a dozen rounds to show that it grows with the
+/// file, which one that grows with its square does in none.
 #[test]
 fn reading_and_saving_grow_with_the_file() {
     let cost = |n: usize| {
@@ -33,13 +32,23 @@ fn reading_and_saving_grow_with_the_file() {
         let read = took(|| assert_eq!(Scene::from_ron(&disk).unwrap().entities.len(), n));
         s.entities[n / 2].transform.pos[0] = -1.0;
         let save = took(|| assert!(s.to_ron_over(&disk).contains("-1.0")));
-        (read, save)
+        [read, save]
     };
-    let (small, large) = (cost(400), cost(3_200));
-    // Eight times the entities: about eight times the time, 64 by the square.
-    for (what, a, b) in [("read", small.0, large.0), ("save", small.1, large.1)] {
-        assert!(b < a * 28, "{what}: {a:?} for 400, {b:?} for 3200");
+    let mut least = [[Duration::MAX; 2]; 2];
+    for round in 1..=12 {
+        for (n, least) in [400, 3_200].into_iter().zip(&mut least) {
+            for (least, now) in least.iter_mut().zip(cost(n)) {
+                *least = now.min(*least);
+            }
+        }
+        let [small, large] = least;
+        // Eight times the entities: about eight times the time, 64 by the
+        // square. (The first rounds may all have met the same load.)
+        if round >= 3 && small.iter().zip(large).all(|(a, b)| b < *a * 28) {
+            return;
+        }
     }
+    panic!("read and saved, 400 entities and 3200: {least:?}");
 }
 
 /// The version is read from the start of the text when it is there, however

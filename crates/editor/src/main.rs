@@ -44,6 +44,7 @@ mod audio;
 mod autosave;
 mod budget;
 mod carried;
+mod census;
 mod changes;
 mod dialogs;
 mod doc;
@@ -95,6 +96,8 @@ mod ui_tests_crawl;
 mod ui_tests_handles;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_kept;
 #[cfg(test)]
 mod ui_tests_large;
 #[cfg(test)]

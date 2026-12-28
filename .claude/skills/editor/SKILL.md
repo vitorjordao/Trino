@@ -510,20 +510,26 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 
 A frame does the work of what is in sight and of what was edited, not of the scene. To keep it so:
 
-- **Write through the narrowest door.** `doc.scene.get_mut(path)` for one entity, `environment_mut()`,
-  `requires_mut()`; anything else that writes to `doc.scene` counts as an edit of everything (right,
-  and slow). `app.lib` gets a new revision on every write: a panel edits a copy and puts it back when it
-  changed, or every frame would be an edit of the library.
+- **Write through the narrowest door.** `doc.scene.own(path)` for one entity but for its children (what a
+  panel asks for on every frame: a level is often one entity that holds the rest), `get_mut(path)` for one
+  with them, `environment_mut()`, `requires_mut()`; anything else that writes to `doc.scene` counts as an
+  edit of everything (right, and slow). `app.lib` gets a new revision on every write: a panel edits a copy
+  and puts it back when it changed, or every frame would be an edit of the library.
 - **What is made from the scene is kept by its content**: `App::content()`, (document, library, baked
   assets). A view is given the content of what it shows (`ViewInput::content`).
 - **No walk over `resolved.items` or the entities on every frame**: `resolved.under(path)` is an
-  entity's items, `Index` has the kinds, the origins and the picking. A list as long as the scene goes
-  through `theme::rows`. What needs whole resolves goes to a thread (`later::Later`), and a thread that
-  needs the scene on every edit keeps its own and is sent `changes::copied` (`autosave.rs`).
-- **A new field of an item** makes its entity's edits resolve the whole scene until it is added to
-  `DrawItem::gives_way` (only when nothing outside the item is made from it).
-- `ui_tests_large.rs` fails when a frame of ten thousand entities does more; every other UI test
-  compares what is kept with what is made anew, on every frame.
+  entity's items, `Index` has the kinds, the origins and the picking. What a panel shows of the whole
+  scene (the cells' names, who has a material) is in `App::census()`, made again when the tree changes and
+  not when an entity moves (`Doc::tree_rev`); the Hierarchy's rows are kept the same way (`Outline`). A
+  list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
+  What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
+  edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+- **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
+  the item is made from it.
+- `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go
+  through and what is compared (`Scene::walk` and an entity's `==` count themselves; a loop of your own says
+  `trino_scene::tally::visit()`), and bounds the time of the rest, loosely. Every other UI test compares
+  what is kept with what is made anew, on every frame.
 
 ## Water (ADR 0015)
 

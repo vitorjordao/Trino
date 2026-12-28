@@ -1,8 +1,9 @@
-//! The Scene view's marks over every item (colliders, pins) of a large
-//! scene, kept as a picture from frame to frame (issue #329). They are tens
-//! of thousands of lines, the same ones until the camera moves: egui would
-//! turn them into triangles again on every frame. What an edit moves leaves
-//! the picture and is drawn over it, so a drag redraws only what is dragged.
+//! The Scene view's marks over the items (colliders, pins, what is selected)
+//! of a large scene, kept as a picture from frame to frame (issue #329). They
+//! are tens of thousands of lines, the same ones until the camera moves: egui
+//! would turn them into triangles again on every frame. What an edit moves
+//! leaves the picture and is drawn over it, so a drag redraws only what is
+//! dragged.
 
 use std::collections::BTreeSet;
 use std::ops::Range;
@@ -30,8 +31,8 @@ pub struct Frame {
     pixels_per_point: f32,
     /// The size of the texture glyphs and discs are read from.
     atlas: [usize; 2],
-    /// The baked assets' generation, the physics cells shown loaded, the
-    /// platform the scene is resolved for.
+    /// The baked assets' generation, the physics cells shown loaded or which
+    /// selection it is, the platform the scene is resolved for.
     of: (u64, u64, Target),
 }
 

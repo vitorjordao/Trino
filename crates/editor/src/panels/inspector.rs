@@ -84,13 +84,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         },
     );
     let group_names = app.groups.names.clone();
-    let mut cell_names: Vec<String> = Vec::new();
-    app.doc.scene.walk(|_, e| {
-        if matches!(e.vis, Some(VisComponent::Cell { .. })) {
-            cell_names.push(e.name.clone());
-        }
-    });
-
+    let census = app.census();
+    let cell_names = &census.cells;
     let impostor_names: Vec<String> = app.lib.impostors.keys().cloned().collect();
     // Collision (issue #66): the models with a `collision` mesh and the
     // project's layers.
@@ -167,12 +162,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         lod_preview,
         ..
     } = app;
-    let Some(e) = doc.scene.get_mut(path) else {
+    let glyph = doc
+        .scene
+        .get(path)
+        .map(crate::panels::hierarchy::entity_glyph);
+    // (Without its children: a level is often one entity that holds the rest.)
+    let Some((mut own, (glyph, color))) = doc.scene.own(path).zip(glyph) else {
         return;
     };
+    let e = &mut *own;
 
     // Header: icon, name, visibility.
-    let (glyph, color) = crate::panels::hierarchy::entity_glyph(e);
     card().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyph).size(22.0).color(color));
@@ -1005,7 +1005,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 egui::ComboBox::from_id_salt(("portal-cell", label))
                                     .selected_text(value.as_str())
                                     .show_ui(ui, |ui| {
-                                        for name in &cell_names {
+                                        for name in cell_names {
                                             if ui.selectable_label(value == name, name).clicked() {
                                                 *value = name.clone();
                                             }
@@ -1236,12 +1236,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             },
         );
     });
+    drop(own);
     ui.add_space(8.0);
     // Text view (what the file stores) — the AI-facing side of the entity.
     egui::CollapsingHeader::new(RichText::new(format!("{}  RON", icon::CODE)).color(c::TEXT_WEAK))
         .id_salt("entity-ron")
         .show(ui, |ui| {
-            let text = ron::ser::to_string_pretty(&*e, ron::ser::PrettyConfig::default())
+            let config = ron::ser::PrettyConfig::default();
+            let text = (doc.scene.get(path))
+                .and_then(|e| ron::ser::to_string_pretty(e, config).ok())
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::multiline(&mut text.as_str())
@@ -2423,7 +2426,7 @@ pub fn primitive_editor(ui: &mut egui::Ui, p: &mut Primitive) -> bool {
 }
 
 fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
-    let users = app.material_users(logical);
+    let users = app.census().with_material(logical);
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
     let thumb = app.material_thumbs.get(logical).map(|(_, t)| t.clone());
     let Some(mut def) = app.lib.materials.get(logical).cloned() else {
@@ -2465,12 +2468,7 @@ fn prefab_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         logical.trim_start_matches("prefabs/"),
         "Prefab",
     );
-    let mut instances = 0;
-    app.doc.scene.walk(|_, e| {
-        if e.prefab.as_ref().is_some_and(|p| p.path == logical) {
-            instances += 1;
-        }
-    });
+    let instances = app.census().instances(logical);
     card().show(ui, |ui| {
         ui.label(
             RichText::new(format!(
@@ -3167,6 +3165,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
         .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation)
         .and_then(|p| p.as_ref().ok())
         .cloned();
+    let census = app.census();
     let scene = &mut app.doc.scene;
     let open_memory = theme::component(
         ui,
@@ -3183,9 +3182,9 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
                     *scene.requires_mut() = next;
                 }
             });
-            let cells = scene.cell_groups();
+            let cells = &census.cell_groups;
             if !cells.is_empty() {
-                for (cell, groups) in &cells {
+                for (cell, groups) in cells {
                     ui.label(
                         RichText::new(format!(
                             "{}  {cell} streams {}",
@@ -3204,8 +3203,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
                         .color(c::WARN),
                 );
             }
-            let all = trino_asset_pipeline::groups::scene_groups(scene);
-            let refs: Vec<&str> = all.iter().map(String::as_str).collect();
+            let refs: Vec<&str> = census.groups.iter().map(String::as_str).collect();
             if let Some(plans) = &plans {
                 ui.horizontal_wrapped(|ui| {
                     // Rows as tall as the text when the tiers wrap.

@@ -262,8 +262,14 @@ mod tests {
                     match dice.roll(24) {
                         0..=11 => {
                             w.change(old.scene.get_mut(&path).unwrap(), &mut dice);
-                            let new = old.scene.get(&path).unwrap().clone();
-                            *doc.scene.get_mut(&path).unwrap() = new;
+                            let mut new = old.scene.get(&path).unwrap().clone();
+                            let under = &doc.scene.get(&path).unwrap().children;
+                            if *under == new.children && dice.roll(2) == 0 {
+                                new.children.clear();
+                                *doc.scene.own(&path).unwrap() = new;
+                            } else {
+                                *doc.scene.get_mut(&path).unwrap() = new;
+                            }
                         }
                         12..=13 => {
                             // Handed out, and nothing done with it.

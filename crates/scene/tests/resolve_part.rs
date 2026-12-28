@@ -154,6 +154,99 @@ fn what_reaches_further_is_left_to_the_whole() {
     assert!(try_part(warned, &[1, 1], |e| e.transform.pos[0] = 4.0));
 }
 
+/// What an entity, or one it holds, is warned about does not stop the short
+/// way while it stays the same: a material and a prefab that are not there, a
+/// prop that names a missing entity, a problem another entity said first.
+#[test]
+fn a_part_with_the_same_warnings_is_enough() {
+    use trino_scene::{PropValue, PropsComponent};
+    let to = |name: &str| {
+        let door = PropsComponent::new("door");
+        Some(door.with("to", PropValue::Entity(name.into())))
+    };
+    let mut s = scene();
+    let house = s.get_mut(&[0, 1]).unwrap();
+    house.model.as_mut().unwrap().material = Some("materials/none".into());
+    house.children[0].props = to("nobody");
+    house.children[1].prefab = Some(PrefabInstance::new("prefabs/none"));
+    // (Relative to a prefab, and in none: said of each.)
+    s.get_mut(&[1, 0]).unwrap().props = to("./x");
+    s.get_mut(&[1, 1]).unwrap().props = to("./x");
+    let all = resolve_for(&s, &lib(), 1.0, Target::Pc);
+    assert_eq!(all.warnings.len(), 5, "{:#?}", all.warnings);
+    let moved = |e: &mut Entity| e.transform.pos[0] = 4.0;
+    for path in [
+        &[0, 1][..],
+        &[0, 1, 0],
+        &[0],
+        &[1, 0],
+        &[1, 1],
+        &[1],
+        &[0, 2],
+    ] {
+        assert!(try_part(s.clone(), path, moved), "{path:?}");
+    }
+    // One goes, one comes in its place, one more comes.
+    assert!(!try_part(s.clone(), &[0, 1], |e| {
+        e.children[1].prefab = Some(PrefabInstance::new("prefabs/lamp"));
+    }));
+    assert!(!try_part(s.clone(), &[0], |e| {
+        let house = &mut e.children[1];
+        house.model.as_mut().unwrap().material = Some("materials/other".into());
+    }));
+    assert!(!try_part(s, &[0, 1], |e| {
+        e.children[0].prefab = Some(PrefabInstance::new("prefabs/none"));
+    }));
+}
+
+/// A portal between cells that are not there is ignored with a warning, which
+/// goes when the portal does.
+#[test]
+fn a_portal_with_a_warning_is_left_to_the_whole() {
+    let mut s = scene();
+    s.get_mut(&[0, 1, 0]).unwrap().vis = Some(trino_scene::VisComponent::Portal {
+        size: [1.0; 3],
+        a: "nowhere".into(),
+        b: "here".into(),
+    });
+    let all = resolve_for(&s, &lib(), 1.0, Target::Pc);
+    assert_eq!(all.warnings.len(), 1, "{:#?}", all.warnings);
+    assert!(!try_part(s.clone(), &[0, 1], |e| e.children[0].vis = None));
+    assert!(!try_part(s.clone(), &[0, 1, 0], |e| e.vis = None));
+    assert!(try_part(s, &[0, 2], |e| e.transform.pos[0] = 4.0));
+}
+
+/// A problem of a prefab's file is said once, by the first instance: moving
+/// that one or another is a part's work.
+#[test]
+fn a_problem_said_by_the_first_instance_stays_its_own() {
+    use trino_scene::{PropValue, PropsComponent};
+    let mut root = Entity::new("gate");
+    let door = PropsComponent::new("door");
+    root.props = Some(door.with("to", PropValue::Entity("town/square".into())));
+    let mut lib = lib();
+    lib.prefabs.insert("prefabs/gate".into(), Prefab::new(root));
+    let mut s = Scene::new("s");
+    for i in 0..3 {
+        let mut e = Entity::new(format!("gate-{i}"));
+        e.prefab = Some(PrefabInstance::new("prefabs/gate"));
+        s.entities.push(e);
+    }
+    let first = resolve_for(&s, &lib, 1.0, Target::Pc);
+    assert!(!first.props_errors.is_empty());
+    for i in 0..3 {
+        let mut out = first.clone();
+        let mut s = s.clone();
+        s.entities[i].transform.pos[2] = 5.0;
+        let part = resolve_part(&mut out, &s, &lib, 1.0, Target::Pc, &[i]);
+        assert!(part.is_some(), "{i}: {:#?}", first.warnings);
+        assert!(out == resolve_for(&s, &lib, 1.0, Target::Pc));
+        // Hidden, the next one says it.
+        s.entities[i].visible = false;
+        assert!(resolve_part(&mut out, &s, &lib, 1.0, Target::Pc, &[i]).is_none());
+    }
+}
+
 /// An entity inside a cell keeps the cell; the cell itself is the whole's.
 #[test]
 fn a_part_stays_in_its_cell() {

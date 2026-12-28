@@ -65,12 +65,14 @@ pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{
     BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride,
 };
-pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
+pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
+/// v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
+/// `Flags`, `Struct`, `Block`, `Curve`.
 /// v13: several blocks of props on an entity, each on or off (`blocks`, issue
 /// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
 /// ADR 0096). v11: what a prefab instance can change in a part grows (its place, its
@@ -99,7 +101,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 13;
+pub const SCENE_VERSION: u32 = 14;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -1980,7 +1982,8 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v12 is v13 without `blocks` (issue #325), v11 is v12 without exact
+            // v13 is v14 without the types of issue #326, v12 is v13 without
+            // `blocks` (issue #325), v11 is v12 without exact
             // rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
             // is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
             // semantic slot colors and outlines (issue
@@ -1988,7 +1991,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=12 => {
+            2..=13 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2013,7 +2016,9 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(uses_blocks) {
+        if uses(uses_types) {
+            14
+        } else if uses(uses_blocks) {
             13
         } else if uses(uses_quat) {
             12
@@ -2332,6 +2337,18 @@ pub(crate) fn uses_blocks(e: &Entity) -> bool {
         || e.props.as_ref().is_some_and(|p| !p.enabled)
         || overrides.into_iter().any(|o| !o.blocks.is_empty())
         || e.children.iter().any(uses_blocks)
+}
+
+/// Does it, or something under it, use a type of field that v14 added?
+pub(crate) fn uses_types(e: &Entity) -> bool {
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    let changed = overrides.flat_map(|o| {
+        o.props
+            .iter()
+            .chain(o.blocks.iter().flat_map(|b| &b.fields))
+    });
+    let own = e.blocks().flat_map(|b| &b.fields);
+    own.chain(changed).any(|f| f.value.is_new_type()) || e.children.iter().any(uses_types)
 }
 
 /// `new` as text over the text it came from: see [`Scene::to_ron_over`].
@@ -2739,7 +2756,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 13));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 14));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

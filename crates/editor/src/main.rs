@@ -81,6 +81,8 @@ mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]
+mod ui_tests_props;
+#[cfg(test)]
 mod ui_tests_shell;
 mod unity;
 mod update;

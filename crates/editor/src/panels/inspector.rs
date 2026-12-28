@@ -129,23 +129,19 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // Props (issue #175): the project's schema, and what its references and
     // asset paths offer.
     let schema = app.lib.props_schema.clone();
-    let prop_choices = match &schema {
-        None => Default::default(),
-        Some(_) => props::Choices {
-            entities: props::entity_choices(
-                &app.resolved,
-                app.doc
-                    .is_prefab()
-                    .then(|| app.doc.scene.entities.first().map(|e| e.name.as_str()))
-                    .flatten(),
-            ),
-            assets: model_names
-                .iter()
-                .map(|(n, _)| n.clone())
-                .chain(sprite_names.iter().cloned())
-                .chain(sound_names.iter().cloned())
-                .collect(),
+    let prop_choices = props::Choices {
+        scene: &app.resolved,
+        prefab_root: {
+            let root = app.doc.scene.entities.first();
+            let root = root.filter(|_| app.doc.is_prefab());
+            root.map(|e| e.name.clone())
         },
+        assets: model_names
+            .iter()
+            .map(|(n, _)| n.clone())
+            .chain(sprite_names.iter().cloned())
+            .chain(sound_names.iter().cloned())
+            .collect(),
     };
     let collider_choices = ColliderChoices {
         models: &collision_models,

@@ -296,9 +296,9 @@ pub fn props_assets(
     let mut out = Vec::new();
     for item in resolve_for(scene, lib, 0.0, target).items {
         for (at, p) in item.blocks_at() {
-            for f in &p.fields {
-                for a in f.value.assets() {
-                    out.push((at.clone(), f.key.clone(), a.to_string(), item.cell));
+            for (key, v) in p.fields.iter().flat_map(|f| f.leaves()) {
+                for a in v.assets() {
+                    out.push((at.clone(), key.to_string(), a.to_string(), item.cell));
                 }
             }
         }

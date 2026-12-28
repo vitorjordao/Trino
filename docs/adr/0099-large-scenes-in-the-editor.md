@@ -11,7 +11,9 @@ file. With ten thousand entities a file took over a minute to open and three and
 
 The budgets of the issue, for 10,000 entities: 4 ms for an idle frame, 16 ms for a frame of a drag,
 3 s to open, 1 s to save. The machine below is faster than those the editor is used on, so the goal
-here was three times less than each.
+here was three times less than each. The issue does not say a drag of what: here the 16 ms are for a
+drag of one entity, or of a selection of ordinary size. A drag that moves the whole level is measured
+against them too, and is over (see Measures).
 
 ## Decision
 
@@ -86,7 +88,7 @@ quarter of an hour. The same program measured both.
 | idle, all selected | 7.2 → 2.8 | 20.9 → 2.1 | 99.6 → 2.6 |  |
 | the list of a reference open | 7.2 → 2.8 | 24.4 → 1.3 | 116 → 2.1 |  |
 | drag one | 10.5 → 3.7 | 37.3 → 2.5 | 204 → 4.0 | 16 |
-| drag each one, all selected | 12.4 → 5.2 | 53.1 → 9.9 | 735 → 38.3 |  |
+| drag each one, all selected | 12.4 → 5.2 | 53.1 → 9.9 | 735 → 38.3 | 16, **over** |
 | edit a field | 9.9 → 3.8 | 35.9 → 2.6 | 203 → 4.1 |  |
 | undo it | 10.7 → 5.1 | 40.6 → 10.6 | 175 → 43.1 |  |
 | hide one, or show it | 9.6 → 5.1 | 39.9 → 10.4 | 176 → 39.8 |  |
@@ -95,7 +97,7 @@ quarter of an hour. The same program measured both.
 | save | 580 → 14.9 | 8,999 → 60.6 | 221,104 → 303 | 1,000 |
 | 200 undo steps of one moved entity | 132 MB → 37 KB | 527 MB → 37 KB | 2,633 MB → 37 KB | |
 | idle, the root of all selected | 2.9 | 1.8 | 2.9 | 4 |
-| drag the root of all | 4.6 | 5.8 | 20.0 |  |
+| drag the root of all | 4.6 | 5.8 | 20.0 | 16, **over** |
 
 The last two rows are of the same level under one root, and have no "before"; nor have those of the
 Scene view's tools (ADR 0101) and of the lists of ADR 0098:
@@ -115,13 +117,18 @@ Scene view's tools (ADR 0101) and of the lists of ADR 0098:
 | a material carried over the models | 2.9 | 2.1 | 2.9 |
 | the list of the blocks open | 3.1 | 1.7 | 2.5 |
 
-How far each is from its budget, at 10,000 entities: opening, with the first frame, 26 times under;
-a frame of a drag 4 times; the save 3.3 times; an idle frame 1.4 to 2 times. The goal of three times
-is not met by the idle frame, and it has nothing left to do with the scene: with 500 entities it takes
-no less. In a quieter minute, on an earlier commit, it was 1.2 to 1.4 ms.
+How far each is from its budget, at 10,000 entities: opening, with the first frame, 26 times under; a
+frame of a drag of one entity 4 times; the save 3.3 times; an idle frame 1.4 to 2 times. The goal of
+three times is not met by the idle frame, and it has nothing left to do with the scene: with 500
+entities it takes no less. In a quieter minute, on an earlier commit, it was 1.2 to 1.4 ms.
 
-Dragging a root that holds the whole level moves every entity of it, and each frame places all of them
-again: 20 ms and 24 MB. The same drag with each entity selected by itself takes 38.
+**Two drags are over the 16 ms at 10,000 entities**: that of a root that holds the whole level (20.0 ms
+and 24 MB a frame) and that of every entity selected by itself (38.3 ms). Both move all ten thousand, so
+each frame places every one of them again and nothing can be kept from the one before. This is accepted:
+a whole level is moved once in a while, to put it in its place, and the drag is slow then, not wrong. To
+get under would take a second way to place entities (moving the items there are instead of resolving
+them), which would have to agree with the resolver always. In a scene of 2,000 entities, which is more
+than an ordinary selection, the same two drags move them all in 5.8 and 9.9 ms.
 
 By the clock on the wall a frame of a drag took 36 to 79 ms at that load, against 9 to 64 with 500
 entities; 12 to 71 against 13 to 23 with the load at 23 to 34; and 7.4 ms in the quieter minute. The
@@ -131,7 +138,8 @@ The frame that ends an edit (the row "edit a field") sends the copy for a crash 
 scene in it, 14 MB, it took 13.2 ms at 10,000 entities, not 4.
 
 An edit that reaches the whole scene (hide, rename, add, delete, a prop) resolves it all once: about
-40 ms with ten thousand entities. Dragging a prop's number does it on every frame.
+40 ms with ten thousand entities. Dragging a prop's number does it on every frame, so that drag is over
+the 16 ms as well; it is not done yet.
 
 Half of that, and of a frame while the camera turns, is egui making 69 MB of triangles of the marks:
 the same triangles took 5 to 25 ms from one run to the next, so those rows move by as much. (The
@@ -141,14 +149,14 @@ In a scene of more than 200 entities the items the Game view shows are resolved 
 
 ## Consequences
 
-- `crates/editor/src/ui_tests_large.rs` counts the work of a frame (items resolved, rows laid out,
+- `crates/editor/src/ui_tests_large.rs` guards the budgets by the work of a frame and not by its
+  milliseconds, which a busy machine would fail. It counts that work (items resolved, rows laid out,
   marks made, entities compared, entities a walk went through, bytes asked for) at 2,000 and 10,000
-  entities, so the budgets hold on a busy machine: a drag of the Move tool resolves the one item, no
-  walk goes over the scene, and a frame of the larger scene asks for no more bytes than one of the
-  smaller. `trino_scene::tally` has the two counters of the scene's own code: every walk over a scene
-  and every `==` of two entities tell it, whoever asks, in builds with debug assertions. The same is
-  counted of the transform tools, the views without faces, a material carried over the models and the
-  list of blocks.
+  entities: a drag of the Move tool resolves the one item, no walk goes over the scene, and a frame of
+  the larger scene asks for no more bytes than one of the smaller. `trino_scene::tally` has the two
+  counters of the scene's own code: every walk over a scene and every `==` of two entities tell it,
+  whoever asks, in builds with debug assertions. The same is counted of the transform tools, the views
+  without faces, a material carried over the models and the list of blocks.
 - What it does not count: a loop over the resolved items, or a walk of somebody's own over the entities
   that does not say `trino_scene::tally::visit()`, when it asks for no memory. For those one more test
   holds a frame of 10,000 entities to twice the thread time of the same frame of 2,000, the least of
@@ -163,6 +171,11 @@ In a scene of more than 200 entities the items the Game view shows are resolved 
   project's schema of them, exact rotations and overrides of both. The thread's copies of the open
   scenes are compared the same way, in the tests that keep unsaved edits and after random ones
   (`autosave.rs`).
+- A view is not drawn again until something that changes its picture does (`viewport.rs::RenderKey`, and
+  `App::rev` on every frame of what plays, on the PC or on the console the Game view shows). Before, with
+  the animations on, it was drawn on every painted frame, which hid what the key left out: the grid, the
+  end of a LOD preview, of a caption and of a selection's glow, the clips paused, and what only the
+  console plays. Those have their tests in `ui_tests_kept.rs`.
 - In a scene of more than 300 entities a screen reader sees the Hierarchy rows in sight, not all.
 - In a scene of more than 200 items the pin of what is selected, and the name of what is under the
   pointer, are drawn over the other pins, not in their turn.

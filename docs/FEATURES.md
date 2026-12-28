@@ -247,8 +247,8 @@ tabs. With several entities selected the Inspector edits what they share, shows 
 marks what is not at its default ([ADR 0109](adr/0109-several-entities-at-once.md)).
 Every action writes a text file, so `git diff` shows it and an agent can do the same.
 A scene of ten thousand entities opens in a tenth of a second and saves in a third; a frame
-of a drag takes 4 ms of processor time ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures)
-has the table).
+of a drag of one entity takes 4 ms of processor time, and 20 to 38 ms when the drag moves the whole
+level ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures) has the table).
 
 <img src="media/editor-budget-960x600.png" width="760" alt="The editor with the Game view simulating the N64 and its budget HUD: CPU versus RSP time and the reasons draws leave the RSP." />
 

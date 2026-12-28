@@ -5948,14 +5948,14 @@ impl eframe::App for App {
         let dt = self.ripple_tick.elapsed().as_secs_f32();
         self.ripple_tick = Instant::now();
         self.ripples.update(dt.min(0.1));
-        let clocked = |i: &Index| i.has(index::FLOWS | index::SCROLLS);
-        let has_anim = clocked(&self.index)
-            || (!self.game_is_pc && !self.game_behind && clocked(&self.index_game))
-            || self.kept.plays(&self.resolved)
+        let moves = |index: &Index, kept: &Kept, of: &Resolved| {
+            index.has(index::FLOWS | index::SCROLLS) || kept.plays(of)
+        };
+        // (A console may show what the PC does not.)
+        let of_console = !self.game_is_pc && !self.game_behind;
+        let has_anim = moves(&self.index, &self.kept, &self.resolved)
+            || (of_console && moves(&self.index_game, &self.kept_game, &self.resolved_game))
             || !self.ripples.is_empty();
-        if self.lod_preview.is_some() {
-            self.rev += 1; // the preview distance moves without a scene edit
-        }
         if self.animate && has_anim {
             self.rev += 1; // animated content re-renders every frame
             ctx.request_repaint();

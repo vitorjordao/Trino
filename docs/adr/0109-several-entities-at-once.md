@@ -87,8 +87,10 @@ processor in its most expensive frame (five runs of the test, a development buil
 | opening | 0.7 to 1.0 ms |
 | a word typed | 0.7 ms |
 
-The budget is 16 ms for the whole frame; what the rest of the editor takes on such a scene is ADR 0099's. The test
-counts the work too, which a slow machine does not change: one list, one filter, under 200 rows.
+That is the field's part of a frame. The budget is 16 ms for the whole of it, and the rest of the editor alone takes
+about 100 to 130 ms of the processor on such a scene, with this change and without it (the same build, no window, nothing
+open): making that fit is issue #329's. The test counts the work too, which a slow machine does not change: one list,
+one filter, under 200 rows.
 
 ### 5. Values on the clipboard are text, and say what they are
 

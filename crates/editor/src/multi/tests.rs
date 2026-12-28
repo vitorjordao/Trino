@@ -729,6 +729,7 @@ fn values_are_copied_and_pasted_by_kind() {
         let part = Part::Component(key.to_string());
         let text = copy(&from, &part).unwrap();
         assert!(ron::from_str::<Entity>(&text).is_err(), "{key}: no entity");
+        assert!(!text.contains('\r'), "{key}: the same text on every system");
         let p = paste(&mut d.scene, &paths, &part, &text, None).unwrap();
         assert_eq!((p.done, p.left), (1, 1), "{key}");
     }

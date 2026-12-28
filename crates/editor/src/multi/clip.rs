@@ -101,8 +101,9 @@ values! {
 /// The values of `part` of `e` as text.
 pub fn copy(e: &Entity, part: &Part) -> Result<String, String> {
     let values = Values::of(e, part).ok_or("it is gone")?;
-    ron::ser::to_string_pretty(&values, ron::ser::PrettyConfig::default())
-        .map_err(|e| e.to_string())
+    // (The same text on every system: ron's own lines end in `\r\n` on Windows.)
+    let config = ron::ser::PrettyConfig::default().new_line("\n");
+    ron::ser::to_string_pretty(&values, config).map_err(|e| e.to_string())
 }
 
 /// What a paste did.

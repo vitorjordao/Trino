@@ -1,6 +1,7 @@
 //! Materials and the asset browser (issue #336): a material dragged from
 //! Assets onto a surface in the Scene view, a slot of the Inspector and a
-//! row of the Hierarchy; one material per submesh; the folder tree.
+//! row of the Hierarchy; one material per submesh; the folder tree. What a
+//! view takes a material on is held to its picture, pixel by pixel.
 //!
 //! Like the other UI tests here: `--ignored --test-threads=1`.
 
@@ -13,64 +14,105 @@ use trino_scene::{Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
 use crate::app::{App, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::ui_tests::{
-    assets_label, click, evidence, find, leave_temp_project, pick, temp_project_app_with,
+    assets_label, click, evidence, find, leave_temp_project, pick, temp_project_app_timed,
+    temp_project_app_with,
 };
 use crate::ui_tests_shell::scene_proj;
 
-/// A 4 x 2 m slab facing up in two materials: `left` (x < 0), `right`.
-fn write_slab(project: &std::path::Path) {
+/// A model of two quads, each a submesh with its own material, and its entry
+/// in the manifest. A quad faces where its corners go around
+/// counter-clockwise.
+fn write_quads(project: &std::path::Path, name: &str, quads: [(&str, [[f32; 3]; 4]); 2]) {
     let mut bin: Vec<u8> = Vec::new();
-    let xs = [(-2.0f32, 0.0f32), (0.0, 2.0)];
-    for (a, b) in xs {
-        for p in [[a, 0.0, -1.0], [a, 0.0, 1.0], [b, 0.0, 1.0], [b, 0.0, -1.0]] {
-            p.iter().for_each(|v| bin.extend(v.to_le_bytes()));
-        }
-    }
-    for _ in 0..4 {
-        [0.0f32, 1.0, 0.0]
+    let mut put = |v: Vec3| {
+        [v.x, v.y, v.z]
             .iter()
-            .for_each(|v| bin.extend(v.to_le_bytes()));
+            .for_each(|v| bin.extend(v.to_le_bytes()))
+    };
+    let corners = quads.map(|(_, q)| q.map(|[x, y, z]| Vec3::new(x, y, z)));
+    corners.iter().flatten().for_each(|p| put(*p));
+    for [a, b, c, _] in corners {
+        let up = (b - a).cross(c - a).normalized();
+        (0..4).for_each(|_| put(up));
     }
     for i in [0u16, 1, 2, 0, 2, 3] {
         bin.extend(i.to_le_bytes());
     }
     let dir = project.join("assets/shared/models");
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("slab.bin"), &bin).unwrap();
+    std::fs::write(dir.join(format!("{name}.bin")), &bin).unwrap();
+    let bounds = |q: [Vec3; 4], f: fn(f32, f32) -> f32| {
+        let v = q.into_iter().reduce(|a, b| {
+            let (x, y, z) = (f(a.x, b.x), f(a.y, b.y), f(a.z, b.z));
+            Vec3::new(x, y, z)
+        });
+        let v = v.unwrap();
+        format!("[{:?}, {:?}, {:?}]", v.x, v.y, v.z)
+    };
+    let positions = [0, 1].map(|i| {
+        let (min, max) = (bounds(corners[i], f32::min), bounds(corners[i], f32::max));
+        format!(
+            r#"{{"bufferView": {i}, "componentType": 5126, "count": 4, "type": "VEC3", "min": {min}, "max": {max}}}"#
+        )
+    });
     let gltf = format!(
         r#"{{"asset": {{"version": "2.0"}}, "scene": 0, "scenes": [{{"nodes": [0]}}],
 "nodes": [{{"mesh": 0}}],
-"materials": [{{"name": "left"}}, {{"name": "right"}}],
+"materials": [{{"name": "{}"}}, {{"name": "{}"}}],
 "meshes": [{{"primitives": [
-  {{"attributes": {{"POSITION": 0, "NORMAL": 2}}, "indices": 3, "material": 0}},
-  {{"attributes": {{"POSITION": 1, "NORMAL": 2}}, "indices": 3, "material": 1}}]}}],
-"buffers": [{{"uri": "slab.bin", "byteLength": {}}}],
+  {{"attributes": {{"POSITION": 0, "NORMAL": 2}}, "indices": 4, "material": 0}},
+  {{"attributes": {{"POSITION": 1, "NORMAL": 3}}, "indices": 4, "material": 1}}]}}],
+"buffers": [{{"uri": "{name}.bin", "byteLength": {}}}],
 "bufferViews": [
   {{"buffer": 0, "byteOffset": 0, "byteLength": 48}},
   {{"buffer": 0, "byteOffset": 48, "byteLength": 48}},
   {{"buffer": 0, "byteOffset": 96, "byteLength": 48}},
-  {{"buffer": 0, "byteOffset": 144, "byteLength": 12}}],
+  {{"buffer": 0, "byteOffset": 144, "byteLength": 48}},
+  {{"buffer": 0, "byteOffset": 192, "byteLength": 12}}],
 "accessors": [
-  {{"bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3", "min": [-2, 0, -1], "max": [0, 0, 1]}},
-  {{"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3", "min": [0, 0, -1], "max": [2, 0, 1]}},
+  {}, {},
   {{"bufferView": 2, "componentType": 5126, "count": 4, "type": "VEC3"}},
-  {{"bufferView": 3, "componentType": 5123, "count": 6, "type": "SCALAR"}}]}}"#,
-        bin.len()
+  {{"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC3"}},
+  {{"bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR"}}]}}"#,
+        quads[0].0,
+        quads[1].0,
+        bin.len(),
+        positions[0],
+        positions[1],
     );
-    std::fs::write(dir.join("slab.gltf"), gltf).unwrap();
+    std::fs::write(dir.join(format!("{name}.gltf")), gltf).unwrap();
     let manifest = project.join("assets/manifest.toml");
     let mut text = std::fs::read_to_string(&manifest).unwrap();
-    text.push_str("\n[models.slab]\nfile = \"models/slab.gltf\"\nsubmeshes = true\n");
+    text.push_str(&format!(
+        "\n[models.{name}]\nfile = \"models/{name}.gltf\"\nsubmeshes = true\n"
+    ));
     std::fs::write(&manifest, text).unwrap();
+}
+
+/// `slab`, 4 x 2 m facing up in two halves, `left` (x < 0) and `right`;
+/// `sheet`, 2 x 2 m with two sides, `top` and `bottom`.
+fn write_models(project: &std::path::Path) {
+    let up = |a: f32, b: f32| [[a, 0.0, -1.0], [a, 0.0, 1.0], [b, 0.0, 1.0], [b, 0.0, -1.0]];
+    let halves = [("left", up(-2.0, 0.0)), ("right", up(0.0, 2.0))];
+    write_quads(project, "slab", halves);
+    let mut down = up(-1.0, 1.0);
+    down.reverse();
+    write_quads(project, "sheet", [("top", up(-1.0, 1.0)), ("bottom", down)]);
 }
 
 /// The editor on a project with the slab high above everything, seen from
 /// above: as an entity, and as the part `Bench/seat` of the prefab `bench`.
 fn slab_app() -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    slab_app_with(&["props/metal/rust", "props/bark", "walls/brick"])
+}
+
+/// [`slab_app`] with these materials next to the engine's.
+fn slab_app_with(
+    materials: &[&str],
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
     let (mut h, tmp, repo) = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, p| {
-        write_slab(p);
-        // Materials in folders, next to the ones that are in none.
-        for name in ["props/metal/rust", "props/bark", "walls/brick"] {
+        write_models(p);
+        for name in materials {
             let file = p.join(format!("assets/materials/{name}.material.ron"));
             std::fs::create_dir_all(file.parent().unwrap()).unwrap();
             std::fs::write(file, MaterialDef::default().to_ron()).unwrap();
@@ -103,8 +145,14 @@ fn slab_app() -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::Pa
 }
 
 /// Drag the Assets tile named `tile` to `to`, with `held` down at the drop.
-/// (Searched for first: the grid scrolls.)
 fn drag_tile(h: &mut Harness<'static, App>, tile: &str, to: egui::Pos2, held: egui::Modifiers) {
+    carry_tile(h, tile, to, held);
+    drop_tile(h, to, held);
+}
+
+/// [`drag_tile`] up to the drop. (The tile is searched for first: the grid
+/// scrolls.)
+fn carry_tile(h: &mut Harness<'static, App>, tile: &str, to: egui::Pos2, held: egui::Modifiers) {
     h.state_mut().assets_filter = tile.into();
     h.run_steps(3);
     let from = assets_label(h, tile).center() + egui::vec2(0.0, -40.0);
@@ -119,6 +167,9 @@ fn drag_tile(h: &mut Harness<'static, App>, tile: &str, to: egui::Pos2, held: eg
     h.event_modifiers(egui::Event::PointerMoved(to), held);
     h.run_steps(1);
     evidence(h, &format!("drag-{tile}.png"));
+}
+
+fn drop_tile(h: &mut Harness<'static, App>, to: egui::Pos2, held: egui::Modifiers) {
     h.event_modifiers(
         egui::Event::PointerButton {
             pos: to,
@@ -395,5 +446,650 @@ fn the_asset_browser_follows_the_folders() {
     h.state_mut().assets_tab = AssetTab::Models;
     h.run_steps(3);
     assert!(h.query_by_label_contains("All folders").is_none());
+    leave_temp_project(&repo);
+}
+
+/// Unlit materials of one color, whatever the model's own are.
+fn add_colors(h: &mut Harness<'static, App>) {
+    let materials = &mut h.state_mut().lib.materials;
+    for (name, emissive, double_sided) in [
+        ("red", [255, 0, 0], false),
+        ("blue", [0, 0, 255], false),
+        ("red-both", [255, 0, 0], true),
+    ] {
+        let def = MaterialDef {
+            tint: [0, 0, 0, 255],
+            emissive,
+            double_sided,
+            shading: trino_scene::ShadingDef::Unlit,
+            ..MaterialDef::default()
+        };
+        materials.insert(format!("materials/{name}"), def);
+    }
+}
+
+/// `path` at `pos` with a material for each submesh.
+fn painted(name: &str, path: &str, pos: [f32; 3], materials: &[&str]) -> Entity {
+    let mut m = ModelComponent::new(path);
+    m.materials = materials.iter().map(|m| format!("materials/{m}")).collect();
+    let mut e = Entity::new(name).with_model(m);
+    e.transform.pos = pos;
+    e
+}
+
+/// Where a material would land is where its surface shows: every few pixels
+/// of the Scene view (or the Game view), what [`Viewport::surface_at`] finds
+/// has the material whose color is in the picture there. Returns how many
+/// pixels were red and how many blue.
+fn takes_what_shows(h: &Harness<'static, App>, game: bool, case: &str) -> (usize, usize) {
+    let app = h.state();
+    let mut input = app.view_input();
+    let (view, camera) = match game {
+        true => {
+            input.resolved = &app.resolved_game;
+            let camera = app.doc.scene.environment.core_camera();
+            (&app.game_view, camera)
+        }
+        false => (&app.scene_view, app.scene_view.cam.camera()),
+    };
+    let (w, tall) = view.internal_size();
+    let pixels = view.pixels();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w as f32, tall as f32));
+    let proj = crate::gizmo::Proj::new(&camera, (w, tall), rect);
+    let color = |x: u32, y: u32| {
+        let i = ((y * w + x) * 4) as usize;
+        match (pixels[i] > 170, pixels[i + 2] > 170) {
+            (true, false) => "red",
+            (false, true) => "blue",
+            _ => "",
+        }
+    };
+    let (mut red, mut blue) = (0, 0);
+    let step = (w / 110).max(3);
+    for y in (2..tall - 2).step_by(step as usize) {
+        for x in (2..w - 2).step_by(step as usize) {
+            let shows = color(x, y);
+            let around = (0..9).map(|k| color(x + k % 3 - 1, y + k / 3 - 1));
+            if around.into_iter().any(|c| c != shows) {
+                continue; // an edge: which side the pixel took is chance
+            }
+            let at = egui::pos2(x as f32 + 0.5, y as f32 + 0.5);
+            let hit = view.surface_at(&proj, &input, at, false);
+            let takes = hit.map_or(String::new(), |on| {
+                let on = on.unwrap_or_else(|why| panic!("{case}, {x} {y}: {why}"));
+                let model = app.doc.scene.get(&on.path).unwrap().model.clone().unwrap();
+                let own = on.slot.and_then(|(i, _)| model.materials.get(i).cloned());
+                own.or(model.material).unwrap()
+            });
+            let takes = takes.trim_start_matches("materials/");
+            let takes = takes.trim_end_matches("-both");
+            assert_eq!(takes, shows, "{case}, {x} {y}");
+            red += (shows == "red") as usize;
+            blue += (shows == "blue") as usize;
+        }
+    }
+    println!("{case}: {red} red, {blue} blue");
+    (red, blue)
+}
+
+/// Mirrored, seen from behind, half double-sided, with a list too short, at
+/// a LOD level, posed: a material goes on what the Scene view shows.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_scene_view_takes_a_material_where_it_shows_one() {
+    use trino_scene::{AnimComponent, AnimGraphComponent, LodDef};
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    add_colors(&mut h);
+    h.state_mut().scene_view.show_grid = false;
+    h.state_mut().doc.scene.environment = Default::default();
+    let above = (Vec3::new(0.0, 67.0, -2.0), Vec3::new(0.0, 60.0, 1.0));
+    let below = (Vec3::new(0.0, 53.0, -2.0), Vec3::new(0.0, 60.0, 1.0));
+    let near = (Vec3::new(2.2, 61.6, -2.4), Vec3::new(0.0, 60.9, 0.0));
+    let mut look = |case: &str, (eye, at): (Vec3, Vec3), entities: Vec<Entity>| {
+        let app = h.state_mut();
+        app.doc.scene.entities = entities;
+        app.scene_view.cam.look_from(eye, at);
+        h.run_steps(12);
+        let seen = takes_what_shows(&h, false, case);
+        evidence(&mut h, &format!("shows-{}.png", case.replace(' ', "-")));
+        seen
+    };
+    let at = [0.0, 60.0, 0.0];
+    let slab = |materials: &[&str]| painted("slab", "models/slab", at, materials);
+    let sheet = || painted("sheet", "models/sheet", at, &["red", "blue"]);
+    let mirrored = |mut e: Entity| {
+        e.transform.scale = [-1.0, 1.0, 1.0];
+        e
+    };
+    let both = |seen: (usize, usize)| seen.0 > 50 && seen.1 > 50;
+    let red = |seen: (usize, usize)| seen.0 > 50 && seen.1 == 0;
+    let blue = |seen: (usize, usize)| seen.0 == 0 && seen.1 > 50;
+
+    let halves = || slab(&["red", "blue"]);
+    assert!(both(look("slab", above, vec![halves()])));
+    assert_eq!(look("slab from behind", below, vec![halves()]), (0, 0));
+    assert!(both(look("mirrored slab", above, vec![mirrored(halves())])));
+    let behind = look("mirrored slab from behind", below, vec![mirrored(halves())]);
+    assert_eq!(behind, (0, 0));
+    assert!(red(look("mirrored sheet", above, vec![mirrored(sheet())])));
+    let under = look("mirrored sheet from below", below, vec![mirrored(sheet())]);
+    assert!(blue(under));
+    let mut turned = mirrored(halves());
+    turned.transform.set_rot([25.0, 40.0, -15.0]);
+    turned.transform.scale = [1.4, 1.0, -0.6];
+    assert!(both(look("turned and mirrored", above, vec![turned])));
+    let half = look("one side of two", below, vec![slab(&["red-both", "blue"])]);
+    assert!(red(half), "{half:?}");
+    assert!(red(look("a short list", above, vec![slab(&["red"])])));
+
+    // Culled from here, and over the one that shows; then a lighter model.
+    let far = |path: Option<&str>| LodDef {
+        distance: 2.0,
+        path: path.map(String::from),
+        impostor: None,
+        platforms: Default::default(),
+    };
+    let mut over = painted("over", "models/slab", [0.0, 61.0, 0.0], &["red", "red"]);
+    over.model.as_mut().unwrap().lod = vec![far(None)];
+    let under = || slab(&["blue", "blue"]);
+    assert!(blue(look("culled", above, vec![over.clone(), under()])));
+    let m = over.model.as_mut().unwrap();
+    m.lod = vec![far(Some("models/sheet"))];
+    m.materials.clear();
+    m.material = Some("materials/red".into());
+    let lighter = look("a lighter model", above, vec![over.clone(), under()]);
+    assert!(both(lighter), "{lighter:?}");
+
+    // Posed: the clip's first frame, which is not how the model rests, and
+    // a graph playing.
+    let walker = |path: &str, clip: Option<&str>| {
+        let mut e = painted("walker", path, at, &[]);
+        let m = e.model.as_mut().unwrap();
+        m.material = Some("materials/red".into());
+        m.anim = clip.map(|clip| AnimComponent {
+            clip: clip.into(),
+            speed: 0.0,
+        });
+        e
+    };
+    for (path, clip) in [("models/strider", "run"), ("models/robot", "walk")] {
+        let seen = look(clip, near, vec![walker(path, Some(clip))]);
+        assert!(red(seen), "{path}: {seen:?}");
+    }
+    let mut graph = walker("models/strider", None);
+    graph.anim_graph = Some(AnimGraphComponent {
+        graph: "anim/strider".into(),
+        state: None,
+        params: Default::default(),
+        root_motion: false,
+    });
+    assert!(red(look("a graph", near, vec![graph])));
+    leave_temp_project(&repo);
+}
+
+/// The Game view shows less than the Scene view, and a console's profile
+/// draws the inside of a mirrored model, as the console does.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_game_view_takes_a_material_where_it_shows_one() {
+    use trino_platform_pc::SimProfile;
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    add_colors(&mut h);
+    let env = &mut h.state_mut().doc.scene.environment;
+    *env = Default::default();
+    env.camera.eye = [0.0, 67.0, -2.0];
+    env.camera.target = [0.0, 60.0, 1.0];
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
+    let mut look = |case: &str, profile: SimProfile, entities: Vec<Entity>| {
+        let app = h.state_mut();
+        app.doc.scene.entities = entities;
+        let base = trino_core::HwTier::Base;
+        app.game_view.set_profile_tier(profile, base, &app.project);
+        h.run_steps(6);
+        let seen = takes_what_shows(&h, true, case);
+        evidence(&mut h, &format!("game-{}.png", case.replace(' ', "-")));
+        seen
+    };
+    let at = [0.0, 60.0, 0.0];
+    let mut sheet = painted("sheet", "models/sheet", at, &["red", "blue"]);
+    sheet.transform.scale = [-1.0, 1.0, 1.0];
+    let pc = look("pc", SimProfile::Native, vec![sheet.clone()]);
+    assert!(pc.0 > 50 && pc.1 == 0, "{pc:?}");
+    let n64 = look("n64", SimProfile::N64, vec![sheet]);
+    assert!(n64.0 == 0 && n64.1 > 50, "the inside: {n64:?}");
+
+    // The camera is in a room, and another one has the red slab: over the
+    // blue one, and out of view.
+    let room = |name: &str, pos: [f32; 3]| {
+        let mut e = Entity::new(name);
+        e.transform.pos = pos;
+        e.vis = Some(trino_scene::VisComponent::Cell {
+            size: [2.0; 3],
+            groups: Vec::new(),
+        });
+        e
+    };
+    let mut other = room("other", [0.0, 30.0, 0.0]);
+    let red = painted("red", "models/slab", [0.0, 32.0, 0.0], &["red", "red"]);
+    other.children.push(red);
+    let blue = painted("blue", "models/slab", at, &["blue", "blue"]);
+    let all = vec![room("room", [0.0, 67.0, -2.0]), other, blue];
+    let seen = look("rooms", SimProfile::Native, all);
+    assert!(seen.0 == 0 && seen.1 > 50, "{seen:?}");
+    leave_temp_project(&repo);
+}
+
+/// The lines the Console got since it had `from`.
+fn said_since(h: &Harness<'static, App>, from: usize) -> Vec<String> {
+    let all = h.state().log.entries.iter().skip(from);
+    all.map(|e| e.text.clone()).collect()
+}
+
+/// Drop `autumn` at `to`: nothing is written, and the toast has all of
+/// `words`.
+fn refused(h: &mut Harness<'static, App>, to: egui::Pos2, held: egui::Modifiers, words: &[&str]) {
+    let was = (h.state().doc.scene.clone(), h.state().log.entries.len());
+    drag_tile(h, "autumn", to, held);
+    let lines = said_since(h, was.1);
+    let one = |l: &String| words.iter().all(|w| l.contains(w));
+    assert!(lines.iter().any(one), "{words:?}: {lines:?}");
+    assert_eq!(h.state().doc.scene, was.0, "{words:?}");
+}
+
+/// The line around `rect` in `color`, as a row that takes a drop has it.
+fn framed(h: &mut Harness<'static, App>, rect: egui::Rect, color: egui::Color32) -> bool {
+    let image = h.render().unwrap();
+    let y = rect.center().y as u32;
+    (rect.min.x as u32..rect.min.x as u32 + 3).any(|x| {
+        let p = image.get_pixel(x, y).0;
+        let near = |a: u8, b: u8| a.abs_diff(b) < 30;
+        near(p[0], color.r()) && near(p[1], color.g()) && near(p[2], color.b())
+    })
+}
+
+/// Where a drop would paint something else than what is under the pointer, or
+/// write what does not show, nothing is written and the reason is said.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_drop_that_would_not_show_is_refused_with_the_reason() {
+    use trino_scene::{LodDef, Variant};
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let none = egui::Modifiers::NONE;
+    let edit = |h: &mut Harness<'static, App>, f: &dyn Fn(&mut Entity)| {
+        let app = h.state_mut();
+        f(&mut app.lib.prefabs.get_mut("prefabs/bench").unwrap().root);
+        // (A selection of nothing: the frame after it draws the new parts.)
+        app.cmds.push(Cmd::Select(None));
+        h.run_steps(4);
+    };
+    let left = on_screen(&h, -1.0, 60.0, 0.0);
+    let right = on_screen(&h, 1.0, 60.0, 0.0);
+    let (seat_left, seat_right) = (
+        on_screen(&h, -1.0, 60.0, 3.0),
+        on_screen(&h, 1.0, 60.0, 3.0),
+    );
+
+    // The seat has a material on one of its two submeshes.
+    edit(&mut h, &|root| {
+        let m = root.children[0].model.as_mut().unwrap();
+        m.materials = vec!["materials/stone".into(), String::new()];
+    });
+    let says = ["submesh 0 of `seat`", "prefabs/bench", "open the prefab"];
+    refused(&mut h, seat_left, none, &says);
+    refused(&mut h, seat_right, egui::Modifiers::ALT, &says);
+    drag_tile(&mut h, "autumn", seat_right, none);
+    let bench = |h: &Harness<'static, App>| {
+        let scene = &h.state().doc.scene;
+        scene.get(&find(scene, "bench")).unwrap().prefab.clone()
+    };
+    assert_eq!(bench(&h).unwrap().overrides.len(), 1, "the other takes one");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(bench(&h).unwrap().overrides.len(), 0);
+
+    // Two seats: the one hit is the second, and an override is the first's.
+    edit(&mut h, &|root| {
+        root.children[0].model.as_mut().unwrap().materials.clear();
+        let mut second = root.children[0].clone();
+        root.children[0].transform.pos = [0.0, 0.0, 40.0];
+        second.transform.pos = [0.0; 3];
+        root.children.push(second);
+    });
+    let says = ["two parts of prefabs/bench are called `seat`"];
+    refused(&mut h, seat_right, none, &says);
+    edit(&mut h, &|root| {
+        root.children.remove(0);
+    });
+
+    // The bench is its parts: a row stands for a root that has no model.
+    let filter = |h: &mut Harness<'static, App>, name: &str| {
+        h.state_mut().hierarchy_filter = name.into();
+        h.run_steps(3);
+        let row = h.query_all_by_label_contains(name).map(|n| n.rect());
+        row.into_iter()
+            .find(|r| r.max.x < 400.0 && r.min.y > 140.0)
+            .expect("its row")
+    };
+    let row = filter(&mut h, "bench");
+    let says = [
+        "the root of prefabs/bench has no model",
+        "one of its parts in the Scene view",
+    ];
+    refused(&mut h, row.center(), none, &says);
+    // It does not light up either, as a row that takes one does.
+    let accent = crate::theme::c::ACCENT;
+    carry_tile(&mut h, "autumn", row.center(), none);
+    assert!(!framed(&mut h, row, accent));
+    drop_tile(&mut h, row.center(), none);
+    let row = filter(&mut h, "slab");
+    carry_tile(&mut h, "autumn", row.center(), none);
+    assert!(framed(&mut h, row, accent));
+    drop_tile(&mut h, row.center(), none);
+    assert_eq!(
+        model(&h, "slab").material.as_deref(),
+        Some("materials/autumn")
+    );
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.state_mut().hierarchy_filter.clear();
+    h.run_steps(3);
+
+    // What the PC draws has its own: the entity's would not show.
+    let vary = |h: &mut Harness<'static, App>, f: &dyn Fn(&mut Entity)| {
+        let scene = &mut h.state_mut().doc.scene;
+        let slab = find(scene, "slab");
+        f(scene.get_mut(&slab).unwrap());
+        h.run_steps(4);
+    };
+    vary(&mut h, &|e| {
+        e.platforms.pc = Some(Variant {
+            material: Some("materials/stone".into()),
+            ..Variant::default()
+        })
+    });
+    let says = ["the PC variant of `slab`", "Inspector › Platforms"];
+    refused(&mut h, left, egui::Modifiers::ALT, &says);
+    let row = filter(&mut h, "slab");
+    refused(&mut h, row.center(), none, &says);
+    h.state_mut().hierarchy_filter.clear();
+    h.run_steps(3);
+    // A crate with one surface, and the PC's slab with two.
+    vary(&mut h, &|e| {
+        e.model.as_mut().unwrap().path = "models/crate".into();
+        e.platforms.pc = Some(Variant {
+            model: Some("models/slab".into()),
+            ..Variant::default()
+        })
+    });
+    let says = ["is another model, models/slab", "Inspector › Platforms"];
+    refused(&mut h, right, none, &says);
+
+    // From far it is something else that is drawn.
+    let far = |h: &mut Harness<'static, App>, impostor: Option<&str>, path: Option<&str>| {
+        vary(h, &|e| {
+            e.platforms.pc = None;
+            let m = e.model.as_mut().unwrap();
+            m.path = "models/slab".into();
+            m.materials = vec!["materials/stone".into(); 2];
+            m.lod = vec![LodDef {
+                distance: 2.0,
+                path: path.map(String::from),
+                impostor: impostor.map(String::from),
+                platforms: Default::default(),
+            }];
+        });
+    };
+    far(&mut h, None, Some("models/sheet"));
+    let near = on_screen(&h, 0.5, 60.0, 0.0);
+    refused(&mut h, near, none, &["a lighter model", "hold Alt"]);
+    drag_tile(&mut h, "autumn", near, egui::Modifiers::ALT);
+    let whole = model(&h, "slab");
+    assert_eq!(whole.material.as_deref(), Some("materials/autumn"));
+    assert!(whole.materials.is_empty());
+    let known = h.state().lib.impostors.keys().next().cloned();
+    far(&mut h, Some(&known.expect("a baked impostor")), None);
+    refused(&mut h, near, none, &["an impostor", "go nearer"]);
+    leave_temp_project(&repo);
+}
+
+/// While the scene plays, the Game view shows the game and not the
+/// document: nothing there takes a material, and nothing says it would.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_running_game_takes_no_material() {
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let none = egui::Modifiers::NONE;
+    // (The two views share their place.)
+    let middle = scene_proj(&h).rect.center();
+    let app = h.state_mut();
+    app.game_view.set_profile_tier(
+        trino_platform_pc::SimProfile::Native,
+        trino_core::HwTier::Base,
+        &app.project,
+    );
+    let camera = &mut app.doc.scene.environment.camera;
+    camera.eye = [-1.0, 67.0, -1.0];
+    camera.target = [-1.0, 60.0, 0.0];
+    app.cmds.push(Cmd::FocusTab(Tab::Game));
+    h.run_steps(4);
+    // The outline of the surface it would go on, in the materials' color.
+    let outlined = |h: &mut Harness<'static, App>| {
+        let image = h.render().unwrap();
+        let area = egui::Rect::from_center_size(middle, egui::vec2(560.0, 400.0));
+        let c = crate::theme::c::MATERIAL;
+        let near = |a: u8, b: u8| a.abs_diff(b) < 12;
+        let is = |p: [u8; 4]| near(p[0], c.r()) && near(p[1], c.g()) && near(p[2], c.b());
+        let all = image.enumerate_pixels();
+        all.filter(|(x, y, p)| area.contains(egui::pos2(*x as f32, *y as f32)) && is(p.0))
+            .count()
+    };
+    let at_rest = outlined(&mut h);
+    carry_tile(&mut h, "autumn", middle, none);
+    let lit = outlined(&mut h);
+    assert!(lit > at_rest + 100, "{at_rest}, then {lit}");
+    drop_tile(&mut h, middle, none);
+    assert_eq!(model(&h, "slab").materials, ["materials/autumn", ""]);
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.state_mut().cmds.push(Cmd::PlayHere);
+    h.run_steps(6);
+    assert!(h.state().game_view.play.is_some());
+    let at_rest = outlined(&mut h);
+    carry_tile(&mut h, "autumn", middle, none);
+    let lit = outlined(&mut h);
+    assert!(lit <= at_rest + 20, "{at_rest}, then {lit}");
+    drop_tile(&mut h, middle, none);
+    refused(&mut h, middle, none, &["the game running", "stop it"]);
+    assert!(model(&h, "slab").materials.is_empty());
+    h.state_mut().cmds.push(Cmd::StopPlayHere);
+    h.run_steps(4);
+    drag_tile(&mut h, "autumn", middle, none);
+    assert_eq!(model(&h, "slab").materials, ["materials/autumn", ""]);
+    leave_temp_project(&repo);
+}
+
+/// The Inspector of an instance takes a material on a part, here or in the
+/// prefab.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_fields_of_a_prefabs_parts_take_a_drop() {
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let none = egui::Modifiers::NONE;
+    let bench = find(&h.state().doc.scene, "bench");
+    h.state_mut().cmds.push(Cmd::Select(Some(bench.clone())));
+    h.run_steps(4);
+    let own = |h: &Harness<'static, App>| {
+        let e = h.state().doc.scene.get(&bench).unwrap();
+        let all = &e.prefab.as_ref().unwrap().overrides;
+        let of = |o: &trino_scene::Override| (o.target.clone(), o.material.clone());
+        all.iter().map(of).collect::<Vec<_>>()
+    };
+    let parts = |h: &Harness<'static, App>| {
+        let root = &h.state().lib.prefabs["prefabs/bench"].root;
+        root.children[0].model.clone().unwrap().material
+    };
+    let field = h.get_by_label("Material of seat here").rect().center();
+    drag_tile(&mut h, "autumn", field, none);
+    let here = vec![("seat".to_string(), Some("materials/autumn".to_string()))];
+    assert_eq!(own(&h), here);
+    assert_eq!(parts(&h), None);
+
+    click(&mut h, "Edit parts (all instances)");
+    let header = |h: &Harness<'static, App>| {
+        let all = h.query_all_by_label("seat").map(|n| n.rect());
+        all.max_by(|a, b| a.min.y.total_cmp(&b.min.y)).unwrap()
+    };
+    let at = header(&h).center();
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.run_steps(1);
+    h.drop_at(at);
+    h.run_steps(4);
+    evidence(&mut h, "prefab-parts.png");
+    let field = h.get_by_label("Material of the prefab's seat");
+    field.scroll_to_me();
+    h.run_steps(4);
+    let field = h.get_by_label("Material of the prefab's seat");
+    let to = field.rect().center();
+    drag_tile(&mut h, "stone", to, none);
+    assert_eq!(parts(&h).as_deref(), Some("materials/stone"));
+    assert_eq!(own(&h), here, "the instance keeps its own");
+    leave_temp_project(&repo);
+}
+
+/// A thumbnail shows each submesh in its material, as the views do.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_thumbnail_has_the_materials_of_its_submeshes() {
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    add_colors(&mut h);
+    let app = h.state_mut();
+    let slab = painted("slab", "models/slab", [0.0; 3], &["red", "blue"]);
+    app.doc.scene.entities = vec![slab];
+    h.run_steps(3);
+    let app = h.state_mut();
+    let image = app.thumbs.items(&app.resolved.items, &app.project);
+    let count = |f: fn(&egui::Color32) -> bool| image.pixels.iter().filter(|p| f(p)).count();
+    let red = count(|p| p.r() > 170 && p.b() < 90);
+    let blue = count(|p| p.b() > 170 && p.r() < 90);
+    assert!(red > 100 && blue > 100, "{red} red, {blue} blue");
+    leave_temp_project(&repo);
+}
+
+/// A material is on a model and not in the scene: its tile is dragged, and
+/// offers nothing else.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_material_tile_is_dragged_and_not_added() {
+    // (Frames of 1/60 s: at the default step two clicks are no double click.)
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_timed(size, 1.0 / 60.0, |_, _| {}) else {
+        return;
+    };
+    let button = |h: &mut Harness<'static, App>, at, button, pressed| {
+        h.event(egui::Event::PointerButton {
+            pos: at,
+            button,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+    };
+    // What the tile says, what a double click on it does, and its menu.
+    let mut ask = |tab: AssetTab, tile: &str| {
+        h.state_mut().assets_tab = tab;
+        h.state_mut().assets_filter = tile.into();
+        // (A second after the clicks before, or these go on from them; and
+        // long enough on the tile for its tooltip.)
+        h.run_steps(90);
+        let at = assets_label(&h, tile).center() + egui::vec2(0.0, -40.0);
+        h.hover_at(at);
+        h.run_steps(60);
+        let adds = h.query_by_label_contains("Double-click to add").is_some();
+        let drags = h.query_by_label_contains("Drag onto a surface").is_some();
+        let was = (h.state().doc.scene.clone(), h.state().log.entries.len());
+        for pressed in [true, false, true, false] {
+            button(&mut h, at, egui::PointerButton::Primary, pressed);
+        }
+        h.run_steps(4);
+        let added = h.state().doc.scene != was.0;
+        let lines = said_since(&h, was.1);
+        button(&mut h, at, egui::PointerButton::Secondary, true);
+        button(&mut h, at, egui::PointerButton::Secondary, false);
+        h.run_steps(3);
+        h.get_by_label_contains("Copy logical path");
+        // (The Inspector has a button of that name for what can be added.)
+        let mut offers = h.query_all_by_label_contains("Add to scene");
+        let menu = offers.next().is_some();
+        drop(offers);
+        egui::Popup::close_all(&h.ctx);
+        h.run_steps(2);
+        (adds, drags, added, menu, lines)
+    };
+    let (adds, drags, added, menu, _) = ask(AssetTab::Models, "crate");
+    assert_eq!((adds, drags, added, menu), (true, false, true, true));
+    let (adds, drags, added, menu, lines) = ask(AssetTab::Materials, "autumn");
+    assert_eq!((adds, drags, added, menu), (false, true, false, false));
+    assert_eq!(lines, [""; 0], "nothing failed");
+    leave_temp_project(&repo);
+}
+
+/// The library reads a folder with any name, and a new material can be made
+/// in it; the dialog opens with nothing to complain about.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_new_material_goes_in_any_folder_there_is() {
+    let Some((mut h, tmp, repo)) = slab_app_with(&["Old Props/v1.2/bark"]) else {
+        return;
+    };
+    click(&mut h, "v1.2 1");
+    let folder = &h.state().assets_folders[&AssetTab::Materials];
+    assert_eq!(folder, "Old Props/v1.2");
+    let plus = |h: &Harness<'static, App>| {
+        let on_bar = |r: &egui::Rect| r.min.y > 760.0 && r.max.y < 860.0;
+        let all = h.query_all_by_label(crate::theme::icon::PLUS);
+        all.map(|n| n.rect()).find(on_bar).expect("the button")
+    };
+    let at = plus(&h).center();
+    h.hover_at(at);
+    h.run_steps(1);
+    h.drag_at(at);
+    h.drop_at(at);
+    h.run_steps(4);
+    h.get_by_label_contains("New material");
+    evidence(&mut h, "new-material-in-a-folder.png");
+    let wrong =
+        |h: &Harness<'static, App>| h.query_by_label_contains("lowercase letters").is_some();
+    assert!(!wrong(&h), "as it opens");
+    // A new name keeps the rule.
+    h.event(egui::Event::Text("Moss".into()));
+    h.run_steps(3);
+    assert!(wrong(&h));
+    h.key_press_modifiers(egui::Modifiers::NONE, egui::Key::Enter);
+    h.run_steps(3);
+    assert!(h.state().dialog.is_some(), "not made");
+    for _ in 0..4 {
+        h.key_press(egui::Key::Backspace);
+    }
+    h.event(egui::Event::Text("moss".into()));
+    h.run_steps(3);
+    assert!(!wrong(&h));
+    h.key_press(egui::Key::Enter);
+    h.run_steps(12);
+    assert!(h.state().dialog.is_none(), "made");
+    let file = "assets/materials/Old Props/v1.2/moss.material.ron";
+    assert!(tmp.path().join(file).is_file());
+    let made = "materials/Old Props/v1.2/moss";
+    assert!(h.state().lib.materials.contains_key(made));
     leave_temp_project(&repo);
 }

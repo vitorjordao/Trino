@@ -1248,7 +1248,7 @@ fn part_source_editor(
     } else {
         target.to_string()
     };
-    egui::CollapsingHeader::new(RichText::new(label).size(12.0))
+    egui::CollapsingHeader::new(RichText::new(&label).size(12.0))
         .id_salt(("part-src", target))
         .show(ui, |ui| {
             let before = e.transform;
@@ -1278,6 +1278,8 @@ fn part_source_editor(
                                 }
                             }
                         });
+                    let of = format!("Material of the prefab's {label}");
+                    named_combo(&combo.response, &of);
                     if let Some(name) = material_dropped(ui, &combo.response) {
                         changed |= m.material.as_ref() != Some(&name);
                         m.material = Some(name);
@@ -1326,7 +1328,7 @@ fn override_editor(
             let name = (ui.available_width() - after).clamp(40.0, 110.0);
             ui.add_sized(
                 [name, 20.0],
-                egui::Label::new(RichText::new(label).size(12.0)).truncate(),
+                egui::Label::new(RichText::new(&label).size(12.0)).truncate(),
             );
             let mut vis = o.visible.unwrap_or(e.visible);
             if ui.checkbox(&mut vis, "").on_hover_text("Visible").changed() {
@@ -1355,6 +1357,7 @@ fn override_editor(
                                 }
                             }
                         });
+                    named_combo(&combo.response, &format!("Material of {label} here"));
                     if let Some(name) = material_dropped(ui, &combo.response) {
                         o.material = Some(name);
                     }
@@ -1435,8 +1438,14 @@ fn material_picker(
             }
         })
         .response;
-    combo.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
+    named_combo(&combo, name);
     material_dropped(ui, &combo).or(picked)
+}
+
+/// What a combo picks, for who does not see the words beside it (screen
+/// readers, the UI tests).
+fn named_combo(combo: &egui::Response, name: &str) {
+    combo.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
 }
 
 /// The material dropped on `resp`, which shows that it takes one.

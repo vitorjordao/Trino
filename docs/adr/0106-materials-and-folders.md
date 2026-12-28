@@ -16,10 +16,13 @@ kind. And a project that shades its models in its own code sees the engine's mat
 `dress.rs` has it apart from the interface: a `Target` is an entity, a part of the prefab it is an
 instance of or none, and a submesh or none.
 
-- **What is under the pointer** is found with the model's box first and its triangles after, the nearest
-  hit first, back faces only where they are drawn. The triangle gives the submesh. While the
-  material is over the view its outline shows and a label says what will be written: `materials/wood on
-  bench/seat`.
+- **What is under the pointer** is what the view draws there, found with the model's box first and its
+  triangles after, the nearest hit first. The triangle gives the submesh. Drawn means: in the pose it
+  has in the view, at the LOD level seen from there, not in a cell out of view, with back faces only on
+  the submeshes that show them, and with a mirrored model's outside where the target draws it
+  (`Caps::any_scale`; a console profile shows its inside). `Viewport::sight` picks the level and the cells
+  for the picture and for the pointer alike, so that the two cannot part. While the material is over the
+  view its outline shows and a label says what will be written: `materials/wood on bench/seat`.
 - **A model with several submeshes** takes it on the one hit; `Alt` on the whole model. The list is made
   as long as the model has submeshes and not longer than it needs: what is not set is `""`, which keeps
   the entity's `material`.
@@ -29,11 +32,26 @@ instance of or none, and a submesh or none.
   is dropped on. On empty space nothing is written.
 - Each drop is one step to undo, like any other edit.
 
+A drop that would write something other than what is under the pointer, or something that would not
+show, writes nothing, and the label and then a toast say why and where to change it (`dress::check`):
+
+- **a submesh of a prefab's part that has its own material there.** An override has one `material` for the
+  part and no list, and that material goes on the *other* submeshes;
+- **a part whose name another part has**, itself or on the way to it: an override finds its part by name, and
+  finds the first;
+- **an entity or a part with a variant for the view's platform that decides the material**: the variant's own
+  `material`, or another `model`, whose submeshes the entity's list is not for. The message names the
+  variant (the Web's may be the PC's) and points at Inspector › Platforms;
+- **a model drawn as an impostor, or as a lighter model** that has one material where the entity has a list
+  (`Alt`, the whole model, is taken there);
+- **the row of an instance whose prefab's root has no model.** That row does not light up either;
+- **the Game view while Play here runs**: it shows the game's entities, not the document's.
+
 ### 2. A list written for another model is said, not mended
 
 `materials` may have more or fewer entries than the model has submeshes: the model was replaced, or its
-artist merged two. The game draws it (extra entries do nothing, missing ones are `""`), so opening the file
-changes nothing. The Inspector says it and has a button that makes the list fit.
+artist merged two. The game draws it (extra entries do nothing, and a submesh past the end of the list is
+not drawn), so opening the file changes nothing. The Inspector says it and has a button that makes the list fit.
 
 ### 3. Folders follow the logical paths
 
@@ -42,6 +60,9 @@ project: the path is the name everything refers to, and the tree is only a way t
 picked limits the grid and the search, and is where a new material starts. Each kind of asset has its own.
 Moving an asset to another folder is renaming it, with every file and line of code that names it, and is
 not done here.
+
+The library reads a folder with any name. A new material or prefab may go in one that is there whatever it
+is called, and only what is new in its path has to be lowercase letters, digits, `-` and `_`.
 
 ### 4. A project's own shading in the Scene view: no
 
@@ -89,6 +110,7 @@ could then compile the same source, in its own process, and none of the above ap
 
 ## Tests
 
-`crates/editor/src/ui_tests_materials.rs` (the drop on each kind of surface, with the picture it gives; the
-Inspector's slots; the folders), and the unit tests of `dress.rs`, `panels/assets.rs` and
+`crates/editor/src/ui_tests_materials.rs` (the drop on each kind of surface, with the picture it gives; what
+is under the pointer against the view's own picture, every few pixels, mirrored, from behind, at a LOD level,
+posed and with a cell out of view; each refusal; the Inspector's slots; the folders), and the unit tests of `dress.rs`, `panels/assets.rs` and
 `trino_asset_pipeline::manifest::edit::valid_path`.

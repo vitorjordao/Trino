@@ -258,9 +258,17 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 c::ACCENT.gamma_multiply(t_sel),
             );
         }
-        // Drop target highlight.
+        // Drop target highlight: a material goes on a model, the others on
+        // any row.
         let over = resp.dnd_hover_payload::<RowDrag>().is_some()
-            || resp.dnd_hover_payload::<AssetPayload>().is_some();
+            || (resp.dnd_hover_payload::<AssetPayload>()).is_some_and(|p| match *p {
+                AssetPayload::Material(_) => {
+                    let platform = app.scene_view.target();
+                    let on = crate::dress::Target::row(&app.doc.scene, &row.path, platform);
+                    crate::dress::check(&app.doc.scene, &app.lib, &on).is_ok()
+                }
+                _ => true,
+            });
         if !row.ghost && over {
             painter.rect_stroke(
                 rect,

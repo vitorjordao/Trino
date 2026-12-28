@@ -161,9 +161,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   one with it is v12 (v10).
 - **A material goes on the surface it is dropped on** (editor, GitHub #336,
   [ADR 0106](docs/adr/0106-materials-and-folders.md)): dragged from Assets onto a model in the Scene view
-  it is that submesh's (Alt: the whole model's), and on a prefab's part this instance's. The Inspector has
-  a slot for each submesh and takes drops too. Assets shows the folders of the logical paths, and a new
-  material may be named with one (`props/bark`).
+  it is that submesh's (Alt: the whole model's), and on a prefab's part this instance's. Where it would not
+  show, a platform's variant or the prefab having its own there, nothing is written and the editor says
+  what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
+  the logical paths, and a new material may be named with one (`props/bark`).
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,

@@ -205,6 +205,8 @@ pub enum ViewAction {
     Drop(AssetPayload, Vec3),
     /// This material goes on that model.
     PutMaterial(crate::dress::Target, String),
+    /// It was dropped on something that takes none: why.
+    Refused(String),
     ToggleAnimate,
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
@@ -334,6 +336,31 @@ pub fn target_of(profile: SimProfile) -> trino_scene::Target {
         SimProfile::N64 => trino_scene::Target::N64,
         SimProfile::N3ds => trino_scene::Target::N3ds,
         SimProfile::Web => trino_scene::Target::Web,
+    }
+}
+
+/// From where a view looks, for what is drawn of a scene.
+struct Sight {
+    /// Where its LOD levels are measured from.
+    eye: Vec3,
+    /// The quality preset's LOD bias (#55; 1 on the consoles).
+    bias: f32,
+    /// The interior cells in view.
+    cells: u64,
+}
+
+impl Sight {
+    /// What is drawn of `item`: the LOD level the game picks from here (or at
+    /// the Inspector's preview distance, for the entity being tuned). `None`
+    /// is in a cell out of view.
+    fn pick(&self, input: &ViewInput, item: &trino_scene::DrawItem) -> Option<LodPick> {
+        if !trino_core::vis::in_view(item.cell, self.cells) {
+            return None;
+        }
+        Some(match input.lod_preview {
+            Some((owner, d)) if item.owner == owner && !item.from_prefab => item.lod_at(d),
+            _ => item.lod_from_biased(self.eye, self.bias),
+        })
     }
 }
 
@@ -620,6 +647,27 @@ impl Viewport {
         }
     }
 
+    /// From where this view draws the scene. The Game view leaves out the
+    /// cells out of view like the game does; the Scene view shows everything
+    /// (it is for editing), and near-orthographic, when it draws from far
+    /// away, LOD still measures from the orbit eye.
+    fn sight(&self, input: &ViewInput) -> Sight {
+        let (eye, cells) = match self.kind {
+            ViewKind::Scene => (self.cam.eye(), u64::MAX),
+            ViewKind::Game => {
+                let camera = input.scene.environment.core_camera();
+                let (w, h) = self.renderer.internal_size();
+                let screen = trino_core::Vec2::new(w as f32, h as f32);
+                (camera.eye, input.resolved.visible_cells(&camera, screen))
+            }
+        };
+        Sight {
+            eye,
+            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            cells,
+        }
+    }
+
     // ------------------------------------------------------------ render --
 
     fn render(&mut self, input: &ViewInput, size: (u32, u32)) {
@@ -642,14 +690,10 @@ impl Viewport {
         // and replays it per eye; every other profile ignores it).
         r.set_stereo(stereo.as_ref());
         // The Scene view may draw near-orthographic: a far camera over a
-        // scaled-down world (`RenderCam`); LOD still measures from the
-        // orbit eye.
-        let (rc, lod_eye) = match self.kind {
-            ViewKind::Scene => (self.cam.render_cam(), self.cam.eye()),
-            ViewKind::Game => {
-                let camera = env.core_camera();
-                (RenderCam::plain(camera), camera.eye)
-            }
+        // scaled-down world (`RenderCam`).
+        let rc = match self.kind {
+            ViewKind::Scene => self.cam.render_cam(),
+            ViewKind::Game => RenderCam::plain(env.core_camera()),
         };
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
@@ -724,17 +768,7 @@ impl Viewport {
             .as_ref()
             .map(|(p, t)| (p.clone(), t.elapsed().as_secs_f32()));
         let mut tris = 0;
-        // The Game view culls interior cells like the game does; the Scene
-        // view shows everything (it is for editing).
-        let visible = match self.kind {
-            ViewKind::Game => {
-                let (w, h) = self.renderer.internal_size();
-                input
-                    .resolved
-                    .visible_cells(&camera, trino_core::Vec2::new(w as f32, h as f32))
-            }
-            ViewKind::Scene => u64::MAX,
-        };
+        let sight = self.sight(input);
         let (w, h) = self.renderer.internal_size();
         let r = &mut *self.renderer;
         // The scene's lights (issue #176): the ones the previewed target
@@ -742,7 +776,7 @@ impl Viewport {
         let lit = {
             let camera = match self.kind {
                 ViewKind::Scene => trino_core::Camera3 {
-                    eye: lod_eye,
+                    eye: sight.eye,
                     target: self.cam.target,
                     fov_y: self.cam.fov,
                     ..trino_core::Camera3::DEFAULT
@@ -752,7 +786,7 @@ impl Viewport {
             let view =
                 trino_core::LightView::new(&camera, trino_core::Vec2::new(w as f32, h as f32));
             let mut lamps = trino_core::LightPicker::new();
-            let sources = input.resolved.light_sources(visible);
+            let sources = input.resolved.light_sources(sight.cells);
             lamps.pick(&view, r.caps(), f32::INFINITY, sources);
             let (lights, shadows) = rc.lamps(&lamps);
             r.set_local_lights(&lights);
@@ -760,17 +794,9 @@ impl Viewport {
             lights.len()
         };
         let mut lod = crate::budget::LodCounts::default();
-        // The previewed quality preset's LOD bias (#55; 1 on the consoles).
-        let bias = trino_core::Renderer::lod_bias(&*r);
         for item in &input.resolved.items {
-            if !trino_core::vis::in_view(item.cell, visible) {
+            let Some(pick) = sight.pick(input, item) else {
                 continue;
-            }
-            // LOD as the game sees it, from this view's camera (or at the
-            // Inspector's preview distance for the entity being tuned).
-            let pick = match input.lod_preview {
-                Some((owner, d)) if item.owner == owner && !item.from_prefab => item.lod_at(d),
-                _ => item.lod_from_biased(lod_eye, bias),
             };
             if !item.lod.is_empty() {
                 match pick {
@@ -838,7 +864,7 @@ impl Viewport {
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
             if let Some(g) = &item.glow
-                && trino_core::vis::in_view(item.cell, visible)
+                && trino_core::vis::in_view(item.cell, sight.cells)
             {
                 let p = place(&item.matrix).transform_point(trino_core::Vec3::ZERO);
                 let g = trino_core::Glow {
@@ -898,6 +924,94 @@ impl Viewport {
             lamps: lit,
             times: r.frame_times(),
         };
+    }
+
+    /// The model whose surface shows under `pos`, and which of its submeshes
+    /// (none with `whole`): what a material dropped there goes on. It is
+    /// looked for in what this view draws, triangle by triangle: a wall
+    /// behind a fence is hit through the gaps, and what is not in the picture
+    /// (a LOD level that culls, a cell out of view, a face from behind) is
+    /// not there. `Err` is why it takes no material from here.
+    pub(crate) fn surface_at(
+        &self,
+        proj: &Proj,
+        input: &ViewInput,
+        pos: Pos2,
+        whole: bool,
+    ) -> Option<Result<crate::dress::Target, String>> {
+        use trino_scene::DrawItem;
+        if !proj.rect.contains(pos) {
+            return None;
+        }
+        let (o, d) = proj.ray(pos);
+        let sight = self.sight(input);
+        let any_scale = trino_core::Renderer::caps(&*self.renderer).any_scale;
+        let boxed = |item| {
+            let item: &DrawItem = item;
+            let own = item.model.as_ref()?.0;
+            let (drawn, impostor) = match sight.pick(input, item)? {
+                LodPick::Model(id) => (id, false),
+                LodPick::Impostor(_) => (own, true),
+                LodPick::None => return None,
+            };
+            let asset = input.project.model_by_id(drawn)?;
+            // (A pose takes the triangles out of the box they rest in.)
+            let t = match asset.joints {
+                0 => gizmo::ray_obb(o, d, &item.matrix, asset.min, asset.max)?,
+                _ => 0.0,
+            };
+            Some((t, item, asset, impostor))
+        };
+        let mut boxes: Vec<_> = input.resolved.items.iter().filter_map(boxed).collect();
+        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut best: Option<(f32, usize, usize, &DrawItem, bool, bool)> = None;
+        for (t, item, asset, impostor) in boxes {
+            if best.is_some_and(|(near, ..)| near < t) {
+                break; // every box from here on begins behind that surface
+            }
+            let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
+                continue;
+            };
+            let own = item.model.as_ref().is_some_and(|(id, _)| id.0 == asset.id);
+            let drawn = crate::dress::Drawn {
+                matrix: &item.matrix,
+                anim: item.params.anim.filter(|_| input.animate),
+                // (As `DrawItem::draw_with`: a LOD level has one material.)
+                surfaces: if own { &item.surfaces } else { &[] },
+                double_sided: item.params.double_sided,
+                any_scale,
+            };
+            if let Some((t, sub)) = crate::dress::ray_mesh(o, d, &mesh, &drawn)
+                && best.is_none_or(|(near, ..)| t < near)
+            {
+                best = Some((t, sub, mesh.submesh_count(), item, own, impostor));
+            }
+        }
+        let (_, sub, submeshes, item, own, impostor) = best?;
+        if impostor {
+            return Some(Err(format!(
+                "`{}` is a picture of itself from this far (an impostor): go nearer",
+                item.name
+            )));
+        }
+        // What is there has the entity's `material`: the whole model's.
+        if !own && !whole && !item.surfaces.is_empty() {
+            return Some(Err(format!(
+                "`{}` is a lighter model from this far, and has a material for each submesh: \
+                 go nearer, or hold Alt for the whole model",
+                item.name
+            )));
+        }
+        let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
+        Some(part.and_then(|part| {
+            let target = crate::dress::Target {
+                path: item.owner.clone(),
+                part,
+                slot: (own && !whole).then_some((sub, submeshes)),
+                platform: self.target(),
+            };
+            crate::dress::check(input.scene, input.lib, &target).map(|()| target)
+        }))
     }
 
     // -------------------------------------------------------------- show --
@@ -1392,7 +1506,11 @@ impl Viewport {
             if let AssetPayload::Material(l) = &*payload {
                 // Alt: every submesh of the model.
                 let whole = ui.input(|i| i.modifiers.alt);
-                match surface_at(&proj, input, m, whole) {
+                let on = match playing {
+                    true => Some(Err("this is the game running: stop it first".to_string())),
+                    false => self.surface_at(&proj, input, m, whole),
+                };
+                match on {
                     Some(Ok(target)) => {
                         let stroke = Stroke::new(1.5, c::MATERIAL);
                         outline(&painter, &proj, input, &target.path, stroke);
@@ -1402,7 +1520,12 @@ impl Viewport {
                             actions.push(ViewAction::PutMaterial(target, l.clone()));
                         }
                     }
-                    Some(Err(why)) => note(m, format!("{} {why}", icon::WARNING), c::WARN),
+                    Some(Err(why)) => {
+                        note(m, format!("{} {why}", icon::WARNING), c::WARN);
+                        if dropped {
+                            actions.push(ViewAction::Refused(why));
+                        }
+                    }
                     None => note(m, "Drop it on a model".into(), c::TEXT_WEAK),
                 }
             } else {
@@ -2679,53 +2802,6 @@ fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {
         }
     }
     best.map(|(_, p)| p.clone())
-}
-
-/// The model whose surface is under `pos`, and which of its submeshes (none
-/// with `whole`): what a material dropped there goes on. The mesh itself is
-/// asked, in its bind pose, and not its box: a wall behind a fence is hit
-/// through the gaps. `Err` is a model that can take no material from here.
-fn surface_at(
-    proj: &Proj,
-    input: &ViewInput,
-    pos: Pos2,
-    whole: bool,
-) -> Option<Result<crate::dress::Target, String>> {
-    if !proj.rect.contains(pos) {
-        return None;
-    }
-    let (o, d) = proj.ray(pos);
-    let items = input.resolved.items.iter();
-    let mut boxes: Vec<(f32, &trino_scene::DrawItem, &crate::project::ModelAsset)> = items
-        .filter_map(|item| {
-            let asset = input.project.model_by_id(item.model.as_ref()?.0)?;
-            let t = gizmo::ray_obb(o, d, &item.matrix, asset.min, asset.max)?;
-            Some((t, item, asset))
-        })
-        .collect();
-    boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let mut best: Option<(f32, usize, &trino_scene::DrawItem, usize)> = None;
-    for (t, item, asset) in boxes {
-        if best.is_some_and(|(near, ..)| near < t) {
-            break; // every box from here on begins behind that surface
-        }
-        let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
-            continue;
-        };
-        let both = item.params.double_sided || item.surfaces.iter().any(|s| s.double_sided);
-        if let Some((t, sub)) = crate::dress::ray_mesh(o, d, &mesh, &item.matrix, both)
-            && best.is_none_or(|(near, ..)| t < near)
-        {
-            best = Some((t, sub, item, mesh.submesh_count()));
-        }
-    }
-    let (_, sub, item, submeshes) = best?;
-    let part = crate::dress::owner_of(input.scene, input.lib, &item.owner, &item.name);
-    Some(part.map(|part| crate::dress::Target {
-        path: item.owner.clone(),
-        slot: (submeshes > 1 && !whole && part.is_none()).then_some((sub, submeshes)),
-        part,
-    }))
 }
 
 fn outline(

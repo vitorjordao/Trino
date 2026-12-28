@@ -644,12 +644,16 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
     );
 
     // Unity opens a prefab on a double-click (Prefab Mode); anything else
-    // a scene can hold is added to it.
+    // a scene can hold is added to it. A material is on a model, not in the
+    // scene.
     let prefab = match &t.sel {
         Some(AssetSel::Prefab(l)) => Some(l.clone()),
         _ => None,
     };
+    let material = matches!(t.payload, Some(AssetPayload::Material(_)));
+    let adds = t.payload.clone().filter(|_| !material);
     let resp = resp.on_hover_text(match (&t.payload, &prefab) {
+        _ if material => format!("{}\nDrag onto a surface · Alt: the whole model", t.name),
         (_, Some(_)) => format!(
             "{}\nDouble-click to open · drag onto a view to place",
             t.name
@@ -668,7 +672,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
     if resp.double_clicked() {
         if let Some(l) = prefab {
             app.cmds.push(Cmd::EditPrefab(l));
-        } else if let Some(p) = &t.payload {
+        } else if let Some(p) = &adds {
             app.cmds.push(Cmd::AddAsset(p.clone(), None));
         }
     }
@@ -699,7 +703,6 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
                 });
         }
     }
-    let payload = t.payload.clone();
     let sel = t.sel.clone();
     let logical = t.logical.clone();
     resp.context_menu(|ui| {
@@ -725,7 +728,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
                 }
             });
         }
-        if let Some(p) = &payload
+        if let Some(p) = &adds
             && ui.button(format!("{}  Add to scene", icon::PLUS)).clicked()
         {
             app.cmds.push(Cmd::AddAsset(p.clone(), None));

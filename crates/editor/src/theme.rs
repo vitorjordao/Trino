@@ -347,7 +347,6 @@ pub fn toggle_icon(ui: &mut egui::Ui, on: bool, glyph: &str, tooltip: &str) -> e
     ui.add(b).on_hover_text(tooltip)
 }
 
-/// Accent-filled primary button.
 /// What a drag released over `resp` carries, when it is a `T`.
 /// (`dnd_release_payload` takes a payload of any other type too, and gives
 /// `None`: a widget that accepts two kinds would lose the second.)
@@ -357,6 +356,7 @@ pub fn dropped<T: std::any::Any + Send + Sync>(resp: &egui::Response) -> Option<
         .flatten()
 }
 
+/// Accent-filled primary button.
 pub fn primary_button(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     ui.add(
         egui::Button::new(

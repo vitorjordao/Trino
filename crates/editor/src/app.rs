@@ -17,7 +17,7 @@ use trino_scene::{
     SpriteComponent, resolve,
 };
 
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, Named};
 use crate::doc::{Doc, DocKind};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
@@ -2199,7 +2199,7 @@ impl App {
                 self.doc.selected = Some(new);
             }
             Cmd::MakePrefab(path, name) => {
-                if !pipeline::manifest::edit::valid_path(&name) {
+                if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
@@ -2284,13 +2284,8 @@ impl App {
             }
             // On an entity, a material is its model's.
             Cmd::AddAssetUnder(AssetPayload::Material(l), path) => {
-                let e = self.doc.scene.get(&path);
-                let instance = e.is_some_and(|e| e.model.is_none() && e.prefab.is_some());
-                let target = crate::dress::Target {
-                    path,
-                    part: instance.then(String::new),
-                    slot: None,
-                };
+                let platform = self.scene_view.target();
+                let target = crate::dress::Target::row(&self.doc.scene, &path, platform);
                 self.run(Cmd::PutMaterial(target, l), ctx)?;
             }
             Cmd::PutMaterial(target, material) => {
@@ -2355,7 +2350,7 @@ impl App {
                 self.mark_lib_changed();
             }
             Cmd::NewMaterial(name, def, assign) => {
-                if !pipeline::manifest::edit::valid_path(&name) {
+                if Named::of(&name, "materials", self.lib.materials.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid material name"));
                 }
                 let logical = format!("materials/{name}");
@@ -5989,6 +5984,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                         ViewAction::PutMaterial(target, material) => {
                             app.cmds.push(Cmd::PutMaterial(target, material))
                         }
+                        ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));

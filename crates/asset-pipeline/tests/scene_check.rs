@@ -855,6 +855,13 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
             ]),
         ]))"#,
     );
+    write(
+        root,
+        "prefabs/loop.prefab.ron",
+        r#"(version: 11, root: (name: "loop", children: [
+            (name: "again", prefab: Some((path: "prefabs/loop"))),
+        ]))"#,
+    );
     let post =
         |over: &str| format!(r#", prefab: Some((path: "prefabs/post", overrides: [({over})]))"#);
     let props = |value: &str| {
@@ -917,6 +924,21 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
             props(r#"Entity("nowhere")"#),
         ),
         (
+            "a reference that only a prefab's part may have",
+            "props `to` refers to `./lid`",
+            props(r#"Entities(["./lid", "./lid"])"#),
+        ),
+        (
+            "a prefab that is not there",
+            "`prefabs/none`",
+            r#", prefab: Some((path: "prefabs/none"))"#.into(),
+        ),
+        (
+            "a prefab that has itself",
+            "rock/loop/again: prefab cycle",
+            r#", prefab: Some((path: "prefabs/loop"))"#.into(),
+        ),
+        (
             "a reference of a console alone",
             "[n64] rock: props `to` refers to",
             props(r#"Entity("shed")"#),
@@ -961,11 +983,63 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
         assert_eq!(said(&body, &body), both, "{what}: both");
         // Hidden, it is in no draw list and still in the file: found another
         // way than the one that is seen.
-        if body.contains("overrides") && !body.contains("visible") {
+        if body.contains("prefab: ") && !body.contains("visible") {
             let hidden = format!(", visible: false{body}");
             assert_eq!(said(&body, &hidden), both, "{what}: one hidden");
+            assert_eq!(said("", &hidden), from_ref(&south), "{what}: hidden");
         }
     }
+}
+
+/// What only a console's variant breaks is of the entity that has it, whatever
+/// another of that name has on every platform. What is wrong in a prefab's own
+/// file is of no entity, and a console that shows it first in another instance
+/// has nothing to add.
+#[test]
+fn what_a_console_adds_is_told_by_its_entity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let material = r#"material: Some("materials/none")"#;
+    let everywhere = format!(r#", model: Some((path: "models/crate", {material}))"#);
+    let model = r#", model: Some((path: "models/crate"))"#;
+    let on_n64 = format!("{model}, platforms: (n64: Some(({material})))");
+    let said = |north: &str, south: &str| -> Vec<(String, String)> {
+        two_rocks(root, north, south);
+        let all = check(root).problems.into_iter();
+        all.map(|p| {
+            let file = p.file.as_deref().and_then(Path::file_name);
+            let file = file.unwrap_or_default().to_string_lossy().into_owned();
+            (file, p.message)
+        })
+        .collect()
+    };
+    let of = |all: &[(String, String)], file: &str, start: &str| -> usize {
+        let here = all.iter().filter(|(f, _)| f == file);
+        here.filter(|(_, m)| m.starts_with(start)).count()
+    };
+    let all = said(&everywhere, &on_n64);
+    assert_eq!(of(&all, "north.scene.ron", "rock: "), 1, "{all:#?}");
+    assert_eq!(of(&all, "south.scene.ron", "[n64] rock: "), 1, "{all:#?}");
+    assert_eq!(of(&all, "north.scene.ron", "[n64]"), 0, "{all:#?}");
+
+    write(
+        root,
+        "prefabs/post.prefab.ron",
+        r#"(version: 11, root: (name: "post", children: [(name: "bell")]))"#,
+    );
+    write(
+        root,
+        "prefabs/tall.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/post", overrides: [
+            (target: "bel", hidden: true),
+        ]))"#,
+    );
+    let tall = r#", prefab: Some((path: "prefabs/tall"))"#;
+    let not_n64 = format!("{tall}, platforms: (n64: Some((disabled: true)))");
+    let all = said(&not_n64, tall);
+    // (In the variant's file, and at the first instance that shows it.)
+    let gone = |f: &str| of(&all, f, "prefab `prefabs/tall`: override target `bel`");
+    assert_eq!((gone("north.scene.ron"), all.len()), (1, 2), "{all:#?}");
 }
 
 /// The type of a kind's key across the files of a level: against another scene
@@ -1094,6 +1168,34 @@ fn a_part_of_two_levels_says_which_of_them_has_the_problem() {
     assert!(own.levels.is_empty() && !own.shared, "{own:?}");
 }
 
+/// One entity with the same mistake two times has two problems, in one level or
+/// in more, and each names all the levels that have it.
+#[test]
+fn a_mistake_twice_in_one_entity_names_the_same_levels() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    two_rocks(
+        root,
+        "",
+        r#", model: Some((path: "models/crate", materials: ["materials/none", "materials/none"]))"#,
+    );
+    let one = check(root).problems;
+    let slots = one.len();
+    assert!(slots >= 2, "{one:#?}");
+    for name in ["lake", "valley"] {
+        let text = format!(
+            r#"(version: 17, name: "{name}", parts: ["bay/south", "bay/north"], entities: [])"#
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    }
+    let r = check(root);
+    assert_eq!(r.problems.len(), slots, "{:#?}", r.problems);
+    let levels = ["bay", "lake", "valley"].map(|n| root.join(format!("scenes/{n}.scene.ron")));
+    for p in &r.problems {
+        assert_eq!(p.levels, levels, "{p}");
+    }
+}
+
 /// A part that is no scene is wrong in its own file, once; one that is not
 /// there, or is no part, is wrong in the list.
 #[test]
@@ -1122,6 +1224,60 @@ fn a_part_that_does_not_parse_is_the_parts_mistake() {
         "{gone:?}"
     );
     assert!(r.files.iter().all(|f| f.is_file()), "{:?}", r.files);
+}
+
+/// A level that does not parse has its parts still: they are not taken for
+/// scenes of their own, with mistakes they have not got, and it is said that
+/// nobody looked at them. In another level they are checked as ever. A part that
+/// is not even text is wrong in its own file, like one that does not parse.
+#[test]
+fn a_level_that_does_not_parse_has_no_false_mistakes_in_its_parts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let gate = r#", props: Some((kind: "k", fields: [(key: "to", value: Entity("lever"))]))"#;
+    two_rocks(root, "", gate);
+    let bay = root.join("scenes/bay.scene.ron");
+    // (The comma after the list is what is missing.)
+    let text = r#"(version: 17, name: "bay", parts: ["bay/north", "bay/south"] entities: [(name: "lever")])"#;
+    std::fs::write(&bay, text).unwrap();
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let own = &r.problems[0];
+    assert_eq!(own.file.as_ref(), Some(&bay));
+    assert!(own.message.starts_with("scene parse error"), "{own}");
+    let unchecked = "(its parts are not checked in it until this is mended)";
+    assert!(own.message.ends_with(unchecked), "{own}");
+    assert_eq!(r.files, from_ref(&bay), "what was looked at");
+    // A scene with no parts has nothing to add.
+    let alone = root.join("scenes/alone.scene.ron");
+    std::fs::write(&alone, "(version: 11").unwrap();
+    let r = check(root);
+    let own = r.problems.iter().find(|p| p.file.as_ref() == Some(&alone));
+    assert!(!own.unwrap().message.contains("parts"), "{own:?}");
+    std::fs::remove_file(&alone).unwrap();
+
+    // Another level lists one of them, and the broken one too.
+    let lake = r#"(version: 17, name: "lake", parts: ["bay", "bay/south"], entities: [])"#;
+    write(root, "scenes/lake.scene.ron", lake);
+    let r = check(root);
+    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
+    let own = r.problems.iter().filter(|p| p.file.as_ref() == Some(&bay));
+    assert_eq!(own.count(), 1, "once, from both: {:#?}", r.problems);
+    let gate = r.problems.iter().find(|p| p.message.contains("`lever`"));
+    let gate = gate.unwrap();
+    assert_eq!(gate.levels, [root.join("scenes/lake.scene.ron")]);
+    assert!(gate.shared, "the bay has it too");
+
+    let south = root.join("scenes/bay/south.scene.ron");
+    std::fs::write(&bay, text.replace("] entities", "], entities")).unwrap();
+    std::fs::remove_file(root.join("scenes/lake.scene.ron")).unwrap();
+    std::fs::write(&south, b"(version: 13, name: \"\xff\")").unwrap();
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let own = &r.problems[0];
+    assert_eq!(own.file.as_ref(), Some(&south));
+    assert!(own.message.starts_with("cannot read: "), "{own}");
+    assert_eq!(own.levels, [bay]);
 }
 
 /// A level another one lists is refused there and is a level still: its own
@@ -1274,4 +1430,68 @@ fn a_part_listed_by_a_link_has_its_level_checked() {
     let r = check(root);
     assert_eq!(r.problems, []);
     assert_eq!(r.scenes.len(), 1, "{:?}", r.scenes);
+}
+
+/// A level under another name. Beside it, it is that level: its parts are in one.
+/// In another folder the names of its list lead to other files, and those are
+/// checked like any.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_level_is_that_level_only_with_the_same_parts() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/tags.ron", TAGS);
+    let level =
+        r#"(version: 17, name: "l", parts: ["p"], entities: [(name: "own", tags: ["dor"])])"#;
+    write(root, "scenes/l.scene.ron", level);
+    let part = |file: &str, tag: &str| {
+        let text = format!(r#"(version: 11, name: "p", entities: [(name: "p", tags: ["{tag}"])])"#);
+        write(root, file, &text);
+    };
+    part("scenes/p.scene.ron", "hazrad");
+    symlink("l.scene.ron", root.join("scenes/again.scene.ron")).unwrap();
+    let r = check(root);
+    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
+    assert!(r.problems.iter().all(|p| !p.shared), "{:#?}", r.problems);
+    assert_eq!((r.scenes.len(), r.files.len()), (1, 2));
+
+    std::fs::remove_file(root.join("scenes/again.scene.ron")).unwrap();
+    part("scenes/sub/p.scene.ron", "hasard");
+    symlink("../l.scene.ron", root.join("scenes/sub/l.scene.ron")).unwrap();
+    let r = check(root);
+    let said = |what: &str| -> Vec<String> {
+        let all = r.problems.iter().filter(|p| p.message.contains(what));
+        all.map(|p| {
+            let file = p.file.as_ref().unwrap().strip_prefix(root).unwrap();
+            format!("{} {}", file.display(), p.shared)
+        })
+        .collect()
+    };
+    assert_eq!(said("`hazrad`"), ["scenes/p.scene.ron false"]);
+    assert_eq!(said("`hasard`"), ["scenes/sub/p.scene.ron false"]);
+    assert_eq!(said("`dor`"), ["scenes/l.scene.ron false"], "one file");
+    assert_eq!((r.scenes.len(), r.files.len()), (2, 3));
+
+    // With the same part there, reached by a link too, it is the same level; and
+    // so is a link to a scene that has none.
+    let sub = root.join("scenes/sub/p.scene.ron");
+    std::fs::remove_file(&sub).unwrap();
+    symlink("../p.scene.ron", &sub).unwrap();
+    let r = check(root);
+    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
+    assert!(r.problems.iter().all(|p| !p.shared), "{:#?}", r.problems);
+    assert_eq!((r.scenes.len(), r.files.len()), (1, 2));
+
+    // Two levels that list one file by two names: its mistake is one.
+    write(
+        root,
+        "scenes/other.scene.ron",
+        r#"(version: 17, name: "other", parts: ["sub/p"], entities: [])"#,
+    );
+    let r = check(root);
+    let tag = r.problems.iter().filter(|p| p.message.contains("`hazrad`"));
+    let tag: Vec<_> = tag.collect();
+    assert_eq!(tag.len(), 1, "{:#?}", r.problems);
+    assert_eq!(tag[0].levels.len(), 2, "{:#?}", tag[0]);
 }

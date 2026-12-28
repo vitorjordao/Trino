@@ -9,12 +9,13 @@
 //! thread, over the files as they are on disk: after each save, for the file
 //! saved, and by the button for all of them.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText};
-use trino_asset_pipeline::scene_check::{Checker, Level, Problem, in_levels, scene_files};
+use trino_asset_pipeline::scene_check::{
+    Checker, Level, Problem, in_levels, scene_files, seen_again,
+};
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
@@ -61,12 +62,11 @@ impl Checked {
         });
         self.scenes.retain(|f| !new.scenes.contains(f));
         // What is said of a part in one more level is one row.
-        let kept: Vec<Option<usize>> = {
+        let kept = {
             let parts = self.rows.iter().enumerate();
             let parts = parts.filter(|(_, r)| !r.levels.is_empty());
-            let parts: HashMap<_, usize> = parts.map(|(i, r)| (r.same(), i)).collect();
-            let new = new.rows.iter();
-            new.map(|r| parts.get(&r.same()).copied()).collect()
+            let parts = parts.map(|(i, r)| (i, r.same()));
+            seen_again(parts, new.rows.iter().map(Row::same))
         };
         for (row, kept) in new.rows.into_iter().zip(kept) {
             match kept {
@@ -455,6 +455,48 @@ mod tests {
         assert_eq!(read("alone"), names(&["alone"]));
     }
 
+    /// What the check knows of a part in two levels gets to the rows: which of
+    /// them has the problem, and that there is another.
+    #[test]
+    fn a_row_has_the_levels_the_check_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |file: &str, text: &str| {
+            let file = root.join(format!("scenes/{file}.scene.ron"));
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        let part = r#"(version: 13, name: "gate", entities: [(name: "gate", props: Some((
+            kind: "gate", fields: [(key: "to", value: Entity("lever"))],
+        )))])"#;
+        write("parts/gate", part);
+        let level = |name: &str, own: &str| {
+            let text = format!(
+                r#"(version: 17, name: "{name}", parts: ["parts/gate"], entities: [{own}])"#
+            );
+            write(name, &text);
+        };
+        let rows = || {
+            let mut p = Problems::default();
+            p.check(root, &Library::default(), scene_files(root));
+            while !p.poll(root) {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            p.checked.unwrap().rows
+        };
+        level("lake", "");
+        let lake = PathBuf::from("scenes/lake.scene.ron");
+        let of = |rows: &[Row]| -> Vec<(Vec<PathBuf>, bool)> {
+            rows.iter().map(|r| (r.levels.clone(), r.shared)).collect()
+        };
+        assert_eq!(of(&rows()), [(vec![lake.clone()], false)]);
+        level("bay", r#"(name: "lever")"#);
+        let rows = rows();
+        assert_eq!(of(&rows), [(vec![lake], true)], "the bay has a lever");
+        let place = rows[0].place(Path::new("scenes/parts/gate.scene.ron"));
+        assert_eq!(place, "(in the level scenes/lake.scene.ron)");
+    }
+
     /// A save checks one file: what was said of the others stays while they
     /// are there, and what was said of it and of the prefabs is what is said
     /// now.
@@ -557,6 +599,20 @@ mod tests {
         assert_eq!(all.rows, both);
         // The bay again: the lever is there now, and the tag is wrong in both.
         all.take(check(bay, &[row("a tag", &[bay], true)]), there);
+        assert_eq!(all.rows, [row("a tag", &[bay, lake], true)]);
+        // The same mistake twice in one entity is two rows, of both levels.
+        let twice = |level: &str| [row("a tag", &[level], true), row("a tag", &[level], true)];
+        all.take(check(bay, &twice(bay)), there);
+        all.take(check(lake, &twice(lake)), there);
+        let both = row("a tag", &[bay, lake], true);
+        assert_eq!(all.rows, [both.clone(), both]);
+        all.take(check(bay, &[row("a tag", &[bay], true)]), there);
+        let both = [
+            row("a tag", &[bay, lake], true),
+            row("a tag", &[lake], true),
+        ];
+        assert_eq!(all.rows, both, "mended once, in the bay");
+        all.take(check(lake, &[row("a tag", &[lake], true)]), there);
         assert_eq!(all.rows, [row("a tag", &[bay, lake], true)]);
         // Mended for one of them, and then for the other.
         all.take(check(lake, &[]), there);

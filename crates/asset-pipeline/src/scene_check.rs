@@ -3,7 +3,7 @@
 //! path of that entity (issue #335, ADR 0104). The command prints them; the
 //! editor's Problems tab lists them and a click selects the entity.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 
 use trino_scene::level::real_file;
@@ -61,6 +61,20 @@ impl Problem {
         let (file, across) = (self.file.as_deref(), self.across.as_deref());
         (self.level, file, &self.entity, &self.message, across)
     }
+}
+
+/// Of each of `new`, which of `old` it is once more: the index of the equal one.
+/// What `old` has twice is two things (one entity may have a mistake two
+/// times), and the second of `new` is the second of them.
+pub fn seen_again<K: std::hash::Hash + Eq>(
+    old: impl Iterator<Item = (usize, K)>,
+    new: impl Iterator<Item = K>,
+) -> Vec<Option<usize>> {
+    let mut known: HashMap<K, VecDeque<usize>> = HashMap::new();
+    for (i, key) in old {
+        known.entry(key).or_default().push_back(i);
+    }
+    new.map(|key| known.get_mut(&key)?.pop_front()).collect()
 }
 
 impl std::fmt::Display for Problem {
@@ -140,10 +154,14 @@ pub struct Checker<'a> {
     /// The project's levels in several files, found when the first file is
     /// asked for.
     levels: Option<Levels>,
-    /// The scenes that were checked, a level by its own file, and all of
-    /// [`Report::files`], as the disk has them ([`real_file`]).
-    checked: HashSet<PathBuf>,
-    looked: HashSet<PathBuf>,
+    /// The scenes that were asked for, each with the folder its parts are looked
+    /// for in, and the ones that were checked, by all their files. Paths as the
+    /// disk has them ([`real_file`]), here and below.
+    asked: HashSet<(PathBuf, PathBuf)>,
+    checked: HashSet<Vec<PathBuf>>,
+    /// All of [`Report::files`], under the name each has there: a file that is
+    /// reached by another path too is that one.
+    looked: HashMap<PathBuf, PathBuf>,
     pub report: Report,
 }
 
@@ -153,6 +171,9 @@ struct Levels {
     root: PathBuf,
     /// A part -> the levels that list it.
     of: HashMap<PathBuf, Vec<PathBuf>>,
+    /// The levels in it, by all their files: a link beside a level is that
+    /// level, and one in another folder has the parts that are there.
+    known: HashSet<Vec<PathBuf>>,
     /// The folders whose scenes were read already.
     folders: HashSet<PathBuf>,
 }
@@ -165,6 +186,7 @@ impl Levels {
         let mut levels = Levels {
             root: real_file(root),
             of: HashMap::new(),
+            known: HashSet::new(),
             folders: folders.into_iter().map(real_file).collect(),
         };
         levels.read(&files);
@@ -173,8 +195,15 @@ impl Levels {
 
     fn read(&mut self, files: &[PathBuf]) {
         for (level, parts) in trino_scene::level::parts_of(files) {
-            for part in parts {
-                let of = self.of.entry(real_file(&part)).or_default();
+            let all: Vec<PathBuf> = std::iter::once(&level)
+                .chain(&parts)
+                .map(|f| real_file(f))
+                .collect();
+            if !self.known.insert(all.clone()) {
+                continue;
+            }
+            for part in all.into_iter().skip(1) {
+                let of = self.of.entry(part).or_default();
                 if !of.contains(&level) {
                     of.push(level.clone());
                 }
@@ -431,8 +460,9 @@ impl<'a> Checker<'a> {
             manifest,
             kinds: KindTypes::default(),
             levels: None,
+            asked: HashSet::new(),
             checked: HashSet::new(),
-            looked: HashSet::new(),
+            looked: HashMap::new(),
             report,
         };
         for (logical, prefab) in &lib.prefabs {
@@ -527,7 +557,7 @@ impl<'a> Checker<'a> {
         }
         let mut at = 0;
         while at < next.len() {
-            if self.checked.insert(real_file(&next[at])) {
+            if self.ask(&next[at]) {
                 let alone = self.level_file(&next[at]);
                 next.extend(alone);
             }
@@ -540,65 +570,90 @@ impl<'a> Checker<'a> {
         levels.of(self.root, file)
     }
 
+    /// The scene at `file` is asked for. False when it was, under any name in
+    /// its folder.
+    fn ask(&mut self, file: &Path) -> bool {
+        let folder = real_file(file.parent().unwrap_or(Path::new("")));
+        self.asked.insert((real_file(file), folder))
+    }
+
     /// `file` is in the report. False when it was.
     fn look(&mut self, file: &Path) -> bool {
-        let new = self.looked.insert(real_file(file));
-        if new {
+        let mut new = false;
+        self.looked.entry(real_file(file)).or_insert_with(|| {
+            new = true;
             self.report.files.push(file.to_path_buf());
-        }
+            file.to_path_buf()
+        });
         new
     }
 
-    /// The scene whose own file is `file`, with its parts. Returns the ones
+    /// The name `file` has in the report: the one it was first looked at by.
+    fn named(&self, file: &Path) -> PathBuf {
+        let known = self.looked.get(&real_file(file));
+        known.map_or_else(|| file.to_path_buf(), PathBuf::clone)
+    }
+
+    /// The scene whose own file is at `path`, with its parts. Returns the ones
     /// among those that are levels, which are not in it.
-    fn level_file(&mut self, file: &Path) -> Vec<PathBuf> {
-        self.look(file);
-        let text = std::fs::read_to_string(file).map_err(|e| format!("cannot read: {e}"));
-        let level = match text.and_then(|t| trino_scene::level::Level::open(file, &t)) {
+    fn level_file(&mut self, path: &Path) -> Vec<PathBuf> {
+        let mut again = !self.look(path);
+        let file = self.named(path);
+        let before = self.report.problems.len();
+        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read: {e}"));
+        let level = match text.and_then(|t| trino_scene::level::Level::open(path, &t)) {
             Ok(level) => level,
-            Err(message) => {
-                self.whole(file, message);
+            Err(why) => {
+                self.unread(&file, why);
+                if again {
+                    self.once(before);
+                }
                 return Vec::new();
             }
         };
-        let before = self.report.problems.len();
+        let files = level.files(path);
+        // (A link in another folder to a scene that has no parts, or the same.)
+        let real: Vec<PathBuf> = files.iter().map(|f| real_file(f)).collect();
+        if !self.checked.insert(real) {
+            return Vec::new();
+        }
         // The parts in the level, each with whether it is in another too.
         let mut parts: HashMap<PathBuf, bool> = HashMap::new();
-        let mut again = false;
         for part in level.parts.iter().filter(|p| p.file.is_file()) {
             let new = self.look(&part.file);
             if part.broken.is_none() || part.own_problem().is_some() {
                 again |= !new;
                 let shared = self.levels_of(&part.file).len() > 1;
-                parts.insert(part.file.clone(), shared);
+                parts.insert(self.named(&part.file), shared);
             }
         }
         for part in &level.parts {
             match (part.own_problem(), &part.broken) {
-                (Some(why), _) => self.whole(&part.file, why.into()),
-                (None, Some(why)) => self.whole(file, why.clone()),
+                (Some(why), _) => self.unread(&self.named(&part.file), why.into()),
+                (None, Some(why)) => self.whole(&file, why.clone()),
                 (None, None) => {}
             }
         }
         let alone = level.parts.iter().filter(|p| p.is_level());
         let alone = alone.map(|p| p.file.clone()).collect();
-        let files = level.files(file);
+        let files: Vec<PathBuf> = files.iter().map(|f| self.named(f)).collect();
         let places = trino_scene::level::places(&level.scene).into_iter();
         let roots: Vec<(PathBuf, usize)> = match level.parts.is_empty() {
             true => Vec::new(),
             false => places.map(|(f, at)| (files[f].clone(), at)).collect(),
         };
-        self.placed(
+        let items = self.placed(
             Places {
-                file,
+                file: &file,
                 roots: &roots,
                 files: &files,
             },
             &level.flat(),
         );
+        self.report.scenes.push((path.to_path_buf(), items));
         for p in &mut self.report.problems[before..] {
             if let Some(shared) = p.file.as_ref().and_then(|f| parts.get(f)) {
-                p.levels.push(file.to_path_buf());
+                p.levels.push(path.to_path_buf());
                 p.shared = *shared;
             }
         }
@@ -608,15 +663,26 @@ impl<'a> Checker<'a> {
         alone
     }
 
+    /// The text of `file` is no scene, and `why`. What it lists as its parts is
+    /// in it still, and alone would seem to have mistakes it has not: it is not
+    /// checked, and that is said.
+    fn unread(&mut self, file: &Path, why: String) {
+        let level = trino_scene::level::parts_of(&[file.to_path_buf()]);
+        let parts = match level.is_empty() {
+            true => "",
+            false => " (its parts are not checked in it until this is mended)",
+        };
+        self.whole(file, format!("{why}{parts}"));
+    }
+
     /// The problems from `new` on that were said already are the same ones, in
-    /// one more level: a part of two levels has its own mistakes once.
+    /// one more level: a mistake of a part is one problem of all its levels.
     fn once(&mut self, new: usize) {
         let new = self.report.problems.split_off(new);
         let old = &mut self.report.problems;
-        let known: Vec<Option<usize>> = {
-            let old = old.iter().enumerate();
-            let old: HashMap<_, usize> = old.map(|(i, p)| (p.same(), i)).collect();
-            new.iter().map(|p| old.get(&p.same()).copied()).collect()
+        let known = {
+            let old = old.iter().enumerate().map(|(i, p)| (i, p.same()));
+            seen_again(old, new.iter().map(Problem::same))
         };
         for (p, known) in new.into_iter().zip(known) {
             match known {
@@ -644,11 +710,14 @@ impl<'a> Checker<'a> {
     /// `scene`, which `file` has or will have.
     pub fn scene(&mut self, file: &Path, scene: &Scene) {
         self.look(file);
-        self.checked.insert(real_file(file));
-        self.placed(Places::one(file), scene);
+        self.ask(file);
+        self.checked.insert(vec![real_file(file)]);
+        let items = self.placed(Places::one(&self.named(file)), scene);
+        self.report.scenes.push((file.to_path_buf(), items));
     }
 
-    fn placed(&mut self, places: Places, scene: &Scene) {
+    /// What is wrong in `scene`. Returns how many items it draws.
+    fn placed(&mut self, places: Places, scene: &Scene) -> usize {
         let lib = self.lib;
         let mut found = FileProblems {
             places,
@@ -705,8 +774,7 @@ impl<'a> Checker<'a> {
             }
         }
         self.report.problems.append(&mut found.out);
-        let drawn = (places.file.to_path_buf(), r.items.len());
-        self.report.scenes.push(drawn);
+        r.items.len()
     }
 }
 
@@ -752,5 +820,41 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Two problems are one when they are at one place, whatever their text; and
+    /// two that are the same in everything are two.
+    #[test]
+    fn what_is_seen_again_is_the_same_one_at_the_same_place() {
+        let at = |entity: usize| Problem {
+            level: Level::Error,
+            file: Some("scenes/part.scene.ron".into()),
+            entity: Some(vec![entity]),
+            name: "rock".into(),
+            message: "rock: wrong".into(),
+            resolved: false,
+            across: None,
+            levels: vec!["scenes/bay.scene.ron".into()],
+            shared: true,
+        };
+        let pairs = |old: &[Problem], new: &[Problem]| {
+            let old = old.iter().enumerate().map(|(i, p)| (i, p.same()));
+            seen_again(old, new.iter().map(Problem::same))
+        };
+        let both = [at(0), at(1)];
+        assert_eq!(pairs(&both, &[at(1)]), [Some(1)]);
+        assert_eq!(pairs(&both, &[at(2), at(0)]), [None, Some(0)]);
+        let twice = [at(0), at(0)];
+        assert_eq!(pairs(&twice, &twice), [Some(0), Some(1)]);
+        assert_eq!(pairs(&both, &twice), [Some(0), None]);
+        // In whichever levels each was seen.
+        let mut lake = at(1);
+        lake.levels = vec!["scenes/lake.scene.ron".into()];
+        assert_eq!(pairs(&both, &[lake]), [Some(1)]);
     }
 }

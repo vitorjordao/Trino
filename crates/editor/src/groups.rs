@@ -205,7 +205,9 @@ pub fn payload_logical(p: &crate::viewport::AssetPayload) -> Option<&str> {
         crate::viewport::AssetPayload::Model(l) | crate::viewport::AssetPayload::Sprite(l) => {
             Some(l)
         }
-        crate::viewport::AssetPayload::Prefab(_) => None,
+        crate::viewport::AssetPayload::Prefab(_) | crate::viewport::AssetPayload::Material(_) => {
+            None
+        }
     }
 }
 

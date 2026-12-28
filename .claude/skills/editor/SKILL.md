@@ -345,6 +345,20 @@ Keys worth knowing (F1 lists all):
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
+- A material dragged from Assets goes on the surface under the pointer (`dress.rs`, ADR 0106): the
+  submesh hit, or the whole model with Alt; on a prefab's part, as this instance's override. Also on
+  a row of the Hierarchy and on the Inspector's material fields. `dress::check` is why one takes none
+  (a variant or a prefab's list decides there, two parts with one name): a toast says it. A new rule of
+  what a view draws (a cull, a LOD level, a side) goes in `Viewport::sight` or `dress::Drawn`, which the
+  pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
+  What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
+  (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
+- Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
+- Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
+  `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
+  `dnd_release_payload::<T>()` throws a payload of another type away: use `theme::dropped::<T>()`.
+- What draws an item in a view is `DrawItem::draw_with` (submesh materials, liquid, outline), never
+  `draw_model_matrix` with its params.
 
 The Game view shows a **budget HUD** (tris, sprites, texture bytes vs the console's
 `Caps`; under the N64 profile also **N64 3D time** — this frame's T&L work through the
@@ -452,6 +466,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
 | `budget.rs` | Game-view budget HUD rows from `FrameStats` vs `Caps` |

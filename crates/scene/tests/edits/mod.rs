@@ -10,9 +10,10 @@ use std::path::Path;
 
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
-    AnimComponent, BlockOverride, BlockRef, ColliderComponent, Entity, LampShadowDef, Library,
-    LightComponent, MaterialDef, ModelComponent, Override, Prefab, PrefabInstance, PropField,
-    PropValue, PropsComponent, Scene, SpriteComponent, Target, Variant, VisComponent,
+    AnimComponent, BlockOverride, BlockRef, CameraComponent, ColliderComponent, Entity,
+    LampShadowDef, Library, LightComponent, MaterialDef, ModelComponent, Override,
+    ParticlesComponent, Prefab, PrefabInstance, PropField, PropValue, PropsComponent, Scene,
+    SpriteComponent, Target, Variant, VisComponent,
 };
 
 /// xorshift64.
@@ -155,7 +156,7 @@ pub fn world() -> World {
 impl World {
     /// Change `e`, and nothing outside of it.
     pub fn change(&self, e: &mut Entity, dice: &mut Dice) {
-        match dice.roll(34) {
+        match dice.roll(38) {
             0..=4 => e.transform.pos[dice.roll(3)] = dice.number(),
             5..=6 => e.transform.rot[dice.roll(3)] = dice.number() * 9.0,
             7..=8 => e.transform.scale[dice.roll(3)] = 0.25 + dice.roll(12) as f32 * 0.25,
@@ -285,6 +286,23 @@ impl World {
                 if let Some(p) = e.blocks_mut().last() {
                     p.enabled = !p.enabled;
                 }
+            }
+            30..=31 => {
+                let effect = dice.mostly(&["particles/a", "particles/b"], "sprites/none");
+                let p = ParticlesComponent {
+                    playing: dice.roll(2) == 0,
+                    ..ParticlesComponent::new(effect)
+                };
+                e.particles = (dice.roll(4) > 0).then_some(p);
+            }
+            32..=33 => {
+                // (One of 0 degrees has a warning.)
+                let c = CameraComponent {
+                    fov: dice.roll(9) as f32 * 10.0,
+                    far: (dice.roll(2) == 0).then_some(50.0),
+                    ..Default::default()
+                };
+                e.camera = (dice.roll(4) > 0).then_some(c);
             }
             _ => {
                 let own = (std::mem::take(&mut e.children), e.name.clone());

@@ -61,6 +61,8 @@ const FULL: [&str; 2] = [
         glow: Some((radius: 2.0, color: (1, 2, 3, 4), mode: Always)),
         light: Some((kind: Spot(inner: 10.0, outer: 20.0), color: (1, 2, 3), intensity: 2.0,
             radius: 3.0, shadow: Some((strength: 0.5, bias: 0.1, softness: 3, near: 0.2)))),
+        particles: Some((effect: "particles/a", playing: false)),
+        camera: Some((fov: 40.0, near: 0.1, far: Some(20.0))),
         character: Some((height: 1.0, radius: 0.2, max_slope_deg: 30.0, step_height: 0.1)),
         outline: Some((color: (1, 2, 3), radius: 2.0, pixels: 3.0)),
         anim_graph: Some((graph: "anim/a", state: "s", params: {"p": 1.0}, root_motion: false)),
@@ -82,6 +84,8 @@ const FULL: [&str; 2] = [
         glow: Some((radius: 3.0, color: (5, 6, 7, 8), mode: Baked)),
         light: Some((kind: Spot(inner: 11.0, outer: 21.0), color: (4, 5, 6), intensity: 3.0,
             radius: 4.0, shadow: Some((strength: 0.6, bias: 0.2, softness: 4, near: 0.3)))),
+        particles: Some((effect: "particles/b", playing: true)),
+        camera: Some((fov: 50.0, near: 0.2)),
         character: Some((height: 1.1, radius: 0.3, max_slope_deg: 31.0, step_height: 0.2)),
         outline: Some((color: (4, 5, 6), radius: 3.0, pixels: 4.0)),
         anim_graph: Some((graph: "anim/b", params: {"p": 2.0}, root_motion: true)),
@@ -189,6 +193,8 @@ const RICH: &str = r#"(name: "r", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5
     vis: Some(Cell(size: (1.0, 2.0, 3.0), groups: ["g", "f"])),
     light: Some((kind: Spot(inner: 10.0, outer: 20.0), radius: 3.0)),
     sound: Some((path: "sounds/a", radius: 3.0)),
+    particles: Some((effect: "particles/a", playing: false)),
+    camera: Some((fov: 40.0, near: 0.1, far: Some(20.0))),
     anim_graph: Some((graph: "anim/a", state: "s", params: {"p": 1.0, "q": 0.0})),
     props: Some((kind: "k", fields: [(key: "n", value: I32(1)), (key: "l", value: I32s([1, 2, 3])),
         (key: "f", value: Flags(["x", "y"])), (key: "t", value: Texts(["one", "two"])),
@@ -309,6 +315,15 @@ fn edits() -> Vec<Leaf> {
             };
             *outer = 80.0;
         }),
+        ("particles.effect", |e| {
+            e.particles.as_mut().unwrap().effect = "particles/z".into()
+        }),
+        ("particles.playing", |e| {
+            e.particles.as_mut().unwrap().playing = true
+        }),
+        ("camera.fov", |e| e.camera.as_mut().unwrap().fov = 91.0),
+        ("camera.near", |e| e.camera.as_mut().unwrap().near = 0.9),
+        ("camera.far", |e| e.camera.as_mut().unwrap().far = None),
         ("sound", |e| e.sound = None),
         ("glow", |e| e.glow = Some(Default::default())),
         ("anim_graph.state", |e| {
@@ -586,6 +601,8 @@ fn a_reset_puts_each_back_to_its_own_defaults() {
     let mut d = doc(&[
         r#"(name: "a", model: Some((path: "models/crate", tint: Some((1, 2, 3, 4)))),
             sound: Some((path: "sounds/beep", radius: 2.0)), light: Some((radius: 2.0)),
+            particles: Some((effect: "particles/a", playing: false)),
+            camera: Some((fov: 40.0, near: 0.1, far: Some(20.0))),
             props: Some((kind: "patrol", fields: [(key: "speed", value: F32(4.0))])))"#,
         r#"(name: "b", model: Some((path: "models/robot", tint: Some((5, 6, 7, 8)))),
             sound: Some((path: "sounds/jump", radius: 3.0)),
@@ -593,7 +610,7 @@ fn a_reset_puts_each_back_to_its_own_defaults() {
         r#"(name: "c")"#,
     ]);
     let block = blocks::block_at("patrol", 0);
-    let paths = ["model", "sound", "light"].map(At::of);
+    let paths = ["model", "sound", "light", "particles", "camera"].map(At::of);
     asked(
         &mut d,
         |_| {},
@@ -615,6 +632,9 @@ fn a_reset_puts_each_back_to_its_own_defaults() {
         );
     }
     assert_eq!(a.light, Some(LightComponent::default()));
+    let effect = trino_scene::ParticlesComponent::new("particles/a");
+    assert_eq!(a.particles, Some(effect), "the effect stays");
+    assert_eq!(a.camera, Some(Default::default()));
     assert_eq!((b.light, &c), (None, &Entity::new("c")), "none is made");
 
     // The one shown has the default, and another has not.
@@ -1650,6 +1670,8 @@ fn values_are_copied_and_pasted_by_kind() {
         "shadow",
         "anim_graph",
         "outline",
+        "particles",
+        "camera",
     ] {
         assert!(!left.contains(&At::of(at)), "{at} came whole");
     }

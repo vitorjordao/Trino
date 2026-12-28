@@ -29,8 +29,8 @@ use trino_scene::prefab::{BlockOverride, TransformOverride};
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
     AnimComponent, AnimGraphComponent, ColliderComponent, Entity, LampShadowDef, LightComponent,
-    LightKindDef, ModelComponent, OutlineComponent, PrefabInstance, ShapeDef, SoundComponent,
-    SpriteComponent, Transform, VisComponent,
+    LightKindDef, ModelComponent, OutlineComponent, ParticlesComponent, PrefabInstance, ShapeDef,
+    SoundComponent, SpriteComponent, Transform, VisComponent,
 };
 
 use crate::changes::Tracked;
@@ -63,6 +63,8 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
         shadow,
         glow,
         light,
+        particles,
+        camera,
         character,
         outline,
         anim_graph,
@@ -78,7 +80,7 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
         };
     }
     fields::write_set(&was.tags, tags, &mut to.tags, at("tags"), said);
-    each! { transform visible sprite model prefab collider sound vis shadow glow light character platforms }
+    each! { transform visible sprite model prefab collider sound vis shadow glow light particles camera character platforms }
     // An outline is around a model, and a graph moves the one it is made for:
     // no other gets one, and one that has a graph of its own keeps it.
     if to.outline.is_some() || to.model.is_some() {
@@ -117,6 +119,8 @@ pub fn differ(a: &Entity, b: &Entity, out: &mut dyn FnMut(At)) {
         shadow,
         glow,
         light,
+        particles,
+        camera,
         character,
         outline,
         anim_graph,
@@ -133,7 +137,7 @@ pub fn differ(a: &Entity, b: &Entity, out: &mut dyn FnMut(At)) {
     }
     fields::differ_set(tags, &b.tags, at("tags"), out);
     each! {
-        transform visible sprite model prefab collider sound vis shadow glow light character
+        transform visible sprite model prefab collider sound vis shadow glow light particles camera character
         outline anim_graph platforms
     }
     blocks::differ(a, b, out);
@@ -200,11 +204,14 @@ impl Watch {
 
 /// The components `e` may have, by their key in the file, and whether it has
 /// each. (A transform, tags and `visible` are of every entity.)
-pub fn components(e: &Entity) -> [(&'static str, bool); 12] {
+pub fn components(e: &Entity) -> [(&'static str, bool); 14] {
     macro_rules! has {
         ($($key:ident)*) => { [$((stringify!($key), e.$key.is_some())),*] };
     }
-    has! { model sprite prefab collider character shadow anim_graph outline glow light sound vis }
+    has! {
+        model sprite prefab collider character shadow anim_graph outline glow light sound vis
+        particles camera
+    }
 }
 
 /// What the Inspector did with the active entity in a frame.
@@ -597,6 +604,11 @@ fn defaults(e: &Entity) -> [Entity; 2] {
     new.shadow = e.shadow.map(|_| Default::default());
     new.glow = e.glow.as_ref().map(|_| Default::default());
     new.light = e.light.as_ref().map(|_| LightComponent::default());
+    new.particles = e
+        .particles
+        .as_ref()
+        .map(|p| ParticlesComponent::new(&p.effect));
+    new.camera = e.camera.map(|_| Default::default());
     new.character = e.character.as_ref().map(|_| Default::default());
     new.outline = e.outline.as_ref().map(|_| OutlineComponent::default());
     new.anim_graph = e.anim_graph.as_ref().map(|g| AnimGraphComponent {
@@ -665,7 +677,7 @@ pub fn portal(a: String, b: String) -> VisComponent {
 
 /// The fields that name something or say which one an entity is: a new one has
 /// none to be put back to, and a reset leaves them alone.
-const NO_DEFAULT: [&str; 12] = [
+const NO_DEFAULT: [&str; 13] = [
     "visible",
     "tags",
     "model.path",
@@ -673,6 +685,7 @@ const NO_DEFAULT: [&str; 12] = [
     "prefab",
     "prefab.path",
     "sound.path",
+    "particles.effect",
     "collider.shape.mesh",
     "vis.a",
     "vis.b",

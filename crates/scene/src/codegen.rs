@@ -538,7 +538,71 @@ pub fn to_rust_graded(
         }
     }
     lights_table(&mut out, &lights);
+    carried_tables(&mut out, scene, lib, &resolved);
     (out, warnings)
+}
+
+/// The nodes' particle effects and cameras (issue #339, ADR 0107): a table
+/// each, only in the module of a scene that has any. One that has them on
+/// another platform alone, or on a console's bigger tier, gets the table empty,
+/// so that a game names it whatever the platform.
+fn carried_tables(out: &mut String, scene: &Scene, lib: &Library, resolved: &crate::Resolved) {
+    let exported = |r: &crate::Resolved| -> [bool; 2] {
+        let mut has = [false; 2];
+        for i in r.items.iter().filter(|i| i.exported()) {
+            has[0] |= i.particles.is_some();
+            has[1] |= i.camera.is_some();
+        }
+        has
+    };
+    let written = scene.entities.iter().any(crate::carried::uses)
+        || lib.prefabs.values().any(|p| crate::carried::uses(&p.root));
+    let mut has = exported(resolved);
+    if written && has != [true; 2] {
+        for t in Target::EVERY {
+            let there = exported(&resolve_for(scene, lib, 0.0, t));
+            has = [has[0] | there[0], has[1] | there[1]];
+        }
+    }
+    let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
+    if has[0] {
+        let _ = writeln!(
+            out,
+            "\n// The nodes' particle effects: a `particles::EffectPlayer` plays them.\n\
+             pub static EFFECTS: trino_core::SceneEffects = trino_core::SceneEffects::List(&["
+        );
+        for e in crate::bake::scene_effects(&items) {
+            let path = items[e.node as usize].particles.as_ref();
+            let path = path.map_or("", |p| p.effect.as_str());
+            let _ = writeln!(
+                out,
+                "    trino_core::SceneEffect {{ node: {}, effect: trino_core::BlobId({:#010x}) /* {} */, playing: {} }},",
+                e.node,
+                e.effect.0,
+                esc(path).replace("*/", "* /"),
+                e.playing
+            );
+        }
+        let _ = writeln!(out, "]);");
+    }
+    if has[1] {
+        let _ = writeln!(
+            out,
+            "\n// The nodes' cameras: `CAMERAS.of(node)`, then `at` the node's matrix.\n\
+             pub static CAMERAS: trino_core::SceneCameras = trino_core::SceneCameras::List(&["
+        );
+        for c in crate::bake::scene_cameras(&items) {
+            let _ = writeln!(
+                out,
+                "    trino_core::SceneCamera {{ node: {}, fov_y: {}, near: {}, far: {} }},",
+                c.node,
+                f(c.fov_y),
+                f(c.near),
+                f(c.far)
+            );
+        }
+        let _ = writeln!(out, "]);");
+    }
 }
 
 /// The lights the nodes carry (issue #176, ADR 0088). Every module has

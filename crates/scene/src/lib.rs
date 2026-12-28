@@ -35,6 +35,7 @@ pub mod anim;
 pub mod authored;
 pub mod bake;
 pub mod budget;
+mod carried;
 pub mod codegen;
 pub mod curve;
 pub mod i18n;
@@ -58,6 +59,7 @@ pub mod tuning;
 pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
+pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
@@ -75,7 +77,8 @@ pub use resolve::{
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
+/// v15: a particle effect and a camera on an entity (`particles`, `camera`,
+/// issue #339, ADR 0107). v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
 /// `Flags`, `Struct`, `Block`, `Curve`.
 /// v13: several blocks of props on an entity, each on or off (`blocks`, issue
 /// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
@@ -105,7 +108,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 14;
+pub const SCENE_VERSION: u32 = 15;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -1230,6 +1233,12 @@ pub struct Entity {
     /// A point or spot light that follows it (issue #176, ADR 0088).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<LightComponent>,
+    /// A particle effect that follows it (issue #339, ADR 0107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub particles: Option<ParticlesComponent>,
+    /// Another camera of the scene, where it is (issue #339, ADR 0107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraComponent>,
     /// A character's body (issue #66): the controller the game builds
     /// for this spawn point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1286,6 +1295,8 @@ impl Entity {
             shadow: None,
             glow: None,
             light: None,
+            particles: None,
+            camera: None,
             character: None,
             outline: None,
             anim_graph: None,
@@ -1999,6 +2010,7 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
+            // v14 is v15 without the components of issue #339,
             // v13 is v14 without the types of issue #326, v12 is v13 without
             // `blocks` (issue #325), v11 is v12 without exact
             // rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
@@ -2008,7 +2020,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=13 => {
+            2..=14 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2033,7 +2045,9 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(uses_types) {
+        if uses(carried::uses) {
+            15
+        } else if uses(uses_types) {
             14
         } else if uses(uses_blocks) {
             13
@@ -2062,8 +2076,8 @@ impl Scene {
 
     /// Every asset the scene names, by logical path (`models/boar`,
     /// `sprites/hud`, `sounds/water`), each once, sorted: its entities'
-    /// sprites, models (with their LOD levels and platform variants) and
-    /// sounds, and the assets its `props` name. Prefab instances' assets
+    /// sprites, models (with their LOD levels and platform variants),
+    /// sounds and particle effects, and the assets its `props` name. Prefab instances' assets
     /// live in the prefab files.
     pub fn asset_refs(&self) -> Vec<String> {
         fn walk(e: &Entity, out: &mut Vec<String>) {
@@ -2077,6 +2091,9 @@ impl Scene {
             }
             if let Some(s) = &e.sound {
                 out.push(s.path.clone());
+            }
+            if let Some(p) = &e.particles {
+                out.push(p.effect.clone());
             }
             for p in e.blocks() {
                 for f in &p.fields {
@@ -2782,7 +2799,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 14));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 15));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

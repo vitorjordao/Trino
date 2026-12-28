@@ -84,8 +84,8 @@ so undo, which coalesces a drag or a text into one step, needs nothing else.
 
 A field of props has the one its schema says, and a new element of a list of structures the ones of a new
 group. A component has its type's `Default`, with the choices the entity made: the numbers of a cone are held to
-a new cone's, and the kind to a new light's. A mesh, a sound, a graph, a prefab, the rooms of a portal, a tag name
-something: they have no default and no mark, and a reset leaves them alone. A block without a schema has none either.
+a new cone's, and the kind to a new light's. A mesh, a sound, an effect, a graph, a prefab, the rooms of a
+portal, a tag name something: they have no default and no mark, and a reset leaves them alone. A block without a schema has none either.
 
 "Reset" asks for the default, it does not copy the active entity's: each entity goes back to **its own** defaults. So
 "Reset sound to its defaults" leaves each its sound, one without the component is given none, and it is offered (and

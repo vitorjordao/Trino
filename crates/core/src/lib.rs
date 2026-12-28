@@ -80,6 +80,7 @@ pub mod save;
 pub mod scalar;
 pub mod scene;
 pub mod scene_light;
+pub mod scene_table;
 pub mod services;
 pub mod shadow;
 pub mod sky_table;
@@ -200,6 +201,9 @@ pub use scene::{
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
+};
+pub use scene_table::{
+    SceneCamera, SceneCameras, SceneEffect, SceneEffects, SceneRecord, SceneTable,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,

@@ -18,12 +18,12 @@ use std::mem::discriminant;
 
 use trino_scene::curve::KeyDef;
 use trino_scene::{
-    AnimComponent, AnimGraphComponent, BlockOverride, BlockRef, CharacterComponent,
-    ColliderComponent, ColliderOverride, CurveProp, GlowComponent, GlowModeDef, LampShadowDef,
-    LightComponent, LightKindDef, LodAt, LodDef, LodPlatforms, ModelComponent, OutlineComponent,
-    Override, PlatformVariants, PrefabInstance, PropField, PropValue, RampDirDef, ShadowCastDef,
-    ShadowComponent, ShapeDef, SlotColorDef, SoundComponent, SpriteComponent, Target, Transform,
-    TransformOverride, Variant, VisComponent,
+    AnimComponent, AnimGraphComponent, BlockOverride, BlockRef, CameraComponent,
+    CharacterComponent, ColliderComponent, ColliderOverride, CurveProp, GlowComponent, GlowModeDef,
+    LampShadowDef, LightComponent, LightKindDef, LodAt, LodDef, LodPlatforms, ModelComponent,
+    OutlineComponent, Override, ParticlesComponent, PlatformVariants, PrefabInstance, PropField,
+    PropValue, RampDirDef, ShadowCastDef, ShadowComponent, ShapeDef, SlotColorDef, SoundComponent,
+    SpriteComponent, Target, Transform, TransformOverride, Variant, VisComponent,
 };
 
 /// Where a field is: its path (`light.radius`, `transform.pos.0`) as a
@@ -127,7 +127,7 @@ macro_rules! whole {
 whole! {
     bool, u8, i32, String, [u8; 3], [u8; 4], BlockRef,
     // (A choice of one, or of none.)
-    Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>,
+    Option<String>, Option<bool>, Option<LodAt>, Option<[u8; 4]>, Option<f32>,
     GlowModeDef, RampDirDef, ShadowCastDef,
     trino_scene::curve::TangentDef, trino_scene::curve::WrapDef,
 }
@@ -184,6 +184,8 @@ fields! {
     GlowComponent { radius, color, sprite, mode }
     SoundComponent { path, radius, volume }
     LightComponent { kind, color, intensity, radius, shadow }
+    ParticlesComponent { effect, playing }
+    CameraComponent { fov, near, far }
     LampShadowDef { strength, bias, softness, near }
     ColliderComponent { shape, offset, trigger, layer, one_way }
     LodDef { distance, path, impostor, platforms }
@@ -227,6 +229,8 @@ impl Part for OutlineComponent {}
 impl Part for GlowComponent {}
 impl Part for SoundComponent {}
 impl Part for LightComponent {}
+impl Part for ParticlesComponent {}
+impl Part for CameraComponent {}
 impl Part for LampShadowDef {}
 impl Part for ColliderComponent {}
 impl Part for ModelComponent {}

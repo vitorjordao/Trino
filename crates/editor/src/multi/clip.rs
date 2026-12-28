@@ -5,9 +5,10 @@
 use serde::{Deserialize, Serialize};
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
-    AnimGraphComponent, CharacterComponent, ColliderComponent, Entity, GlowComponent,
-    LightComponent, ModelComponent, OutlineComponent, PrefabInstance, PropsComponent,
-    ShadowComponent, SoundComponent, SpriteComponent, Transform, VisComponent,
+    AnimGraphComponent, CameraComponent, CharacterComponent, ColliderComponent, Entity,
+    GlowComponent, LightComponent, ModelComponent, OutlineComponent, ParticlesComponent,
+    PrefabInstance, PropsComponent, ShadowComponent, SoundComponent, SpriteComponent, Transform,
+    VisComponent,
 };
 
 use super::blocks::Which;
@@ -93,6 +94,8 @@ values! {
     Shadow(ShadowComponent) shadow,
     Glow(GlowComponent) glow,
     Light(LightComponent) light,
+    Particles(ParticlesComponent) particles,
+    Camera(CameraComponent) camera,
     Character(CharacterComponent) character,
     Outline(OutlineComponent) outline,
     AnimGraph(AnimGraphComponent) anim_graph,

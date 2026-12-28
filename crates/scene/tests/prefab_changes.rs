@@ -947,7 +947,9 @@ fn an_instance_becomes_a_variant() {
         },
     ]);
     let before = made(&s, &lib);
-    let p = lib.make_variant(&mut s, &[0], "prefabs/mine").unwrap();
+    let given = lib.make_variant(&mut s, &[0], "prefabs/mine").unwrap();
+    assert_eq!((given.stale.len(), given.unfit.len()), (0, 0));
+    let p = given.content;
     assert_eq!(p.base.as_ref().unwrap().path, POST);
     assert!(p.absolute_refs().is_empty(), "{:?}", p.absolute_refs());
     let i = s.entities[0].prefab.as_ref().unwrap();

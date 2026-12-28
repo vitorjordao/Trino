@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use crate::anim::{bare, bare_ser};
+use crate::changes::target_path;
 use crate::{
     ColliderComponent, Entity, LightComponent, ModelComponent, ShadowComponent, Transform,
 };
@@ -544,12 +545,38 @@ impl Override {
     pub fn problems(&self, prefab_root: &Entity) -> Vec<String> {
         let mut out = self.props_problems(prefab_root);
         out.extend(self.part_problems(prefab_root));
+        out.extend(self.look_problems(prefab_root));
         out
     }
 
-    /// What of it changes nothing: it removes a component the part does not
-    /// have (any more), gives a material to a part without a model, or removes
-    /// the root.
+    /// A material, or a tint, that it gives to a part without a model. Every
+    /// version could write that, and bakes it as nothing: a check says it, and
+    /// no bake stops for it (ADR 0103 §5).
+    pub fn look_problems(&self, prefab_root: &Entity) -> Vec<String> {
+        let Some(part) = find_by_name_path_ref(prefab_root, &self.target) else {
+            return Vec::new(); // a stale target: reported on its own
+        };
+        let has_model = match &self.model {
+            Some(Swap::Replace(_)) => true,
+            Some(Swap::Remove) => false,
+            None => part.model.is_some(),
+        };
+        let given = [
+            ("a material", self.material.is_some()),
+            ("a tint", self.tint.is_some()),
+        ];
+        let given = given.into_iter().filter(|(_, is)| *is && !has_model);
+        let say = |(what, _)| {
+            format!(
+                "override of `{}` gives {what} to a part without a model",
+                self.target
+            )
+        };
+        given.map(say).collect()
+    }
+
+    /// What of it removes nothing: a component the part does not have (any
+    /// more), or the root.
     pub fn part_problems(&self, prefab_root: &Entity) -> Vec<String> {
         let Some(part) = find_by_name_path_ref(prefab_root, &self.target) else {
             return Vec::new(); // a stale target: reported on its own
@@ -568,24 +595,6 @@ impl Override {
                 self.light == Some(Swap::Remove) && part.light.is_none(),
             ),
         ];
-        let model = match &self.model {
-            Some(Swap::Replace(_)) => true,
-            Some(Swap::Remove) => false,
-            None => part.model.is_some(),
-        };
-        let over = [
-            ("a material", self.material.is_some()),
-            ("a tint", self.tint.is_some()),
-        ];
-        let over = over.into_iter().filter(|(_, is)| *is && !model);
-        let over: Vec<String> = over
-            .map(|(what, _)| {
-                format!(
-                    "override of `{}` gives {what} to a part without a model",
-                    self.target
-                )
-            })
-            .collect();
         let gone = gone
             .into_iter()
             .filter(|(_, stale)| *stale)
@@ -601,7 +610,7 @@ impl Override {
              hide it"
                 .to_string()
         });
-        gone.chain(over).chain(root).collect()
+        gone.chain(root).collect()
     }
 
     /// What is wrong with this override's props against the entity it
@@ -706,6 +715,43 @@ pub fn ambiguous_overrides(
     }
     for c in &e.children {
         ambiguous_overrides(c, &name, prefabs, out);
+    }
+}
+
+/// The materials and the tints that the instances in `e` and below it give to
+/// parts without a model ([`Override::look_problems`]). Messages as in
+/// [`ambiguous_overrides`].
+pub fn looks_of_nothing(
+    e: &Entity,
+    parent: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let name = if parent.is_empty() {
+        e.name.clone()
+    } else {
+        format!("{parent}/{}", e.name)
+    };
+    if let Some(inst) = &e.prefab
+        && let Some(prefab) = prefabs.get(&inst.path)
+    {
+        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+            looks_of_nothing(a, &at, prefabs, out);
+        }
+        for o in &inst.overrides {
+            // (Two overrides of one part: the other may give it the model.)
+            let gives = |other: &Override| {
+                let model = matches!(other.model, Some(Swap::Replace(_)));
+                model && target_path(&other.target) == target_path(&o.target)
+            };
+            let wrong = o.look_problems(&prefab.root);
+            if !wrong.is_empty() && !inst.overrides.iter().any(gives) {
+                out.extend(wrong.into_iter().map(|p| format!("{name}: {p}")));
+            }
+        }
+    }
+    for c in &e.children {
+        looks_of_nothing(c, &name, prefabs, out);
     }
 }
 

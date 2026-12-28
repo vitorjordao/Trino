@@ -3,83 +3,13 @@
 //! one name, an instance closed in the wrong place, a cell a portal names,
 //! what is said twice, and everything no override can say.
 
-use trino_scene::prefab::{ambiguous_overrides, first_block_overrides};
+use trino_scene::prefab::{ambiguous_overrides, first_block_overrides, looks_of_nothing};
 use trino_scene::{
     Entity, Library, Prefab, Scene, authored, resolve, rotation_errors, rotation_mismatches,
 };
 
-const POST: &str = "prefabs/post";
-
-/// post ─ arm ─ lamp
-///      └ base
-const PARTS: &str = r#"(name: "post", model: Some((path: "models/post")), children: [
-    (name: "arm", model: Some((path: "models/arm")), props: Some((kind: "swing", fields: [
-        (key: "reach", value: F32(2.0)), (key: "lamp", value: Entity("./arm/lamp"))])), children: [
-        (name: "lamp", model: Some((path: "models/lamp"))),
-    ]),
-    (name: "base", model: Some((path: "models/base"))),
-])"#;
-
-fn prefab(root: &str) -> Prefab {
-    Prefab::from_ron(&format!("(version: 14, root: {root})")).unwrap()
-}
-
-fn variant(base: &str, overrides: &str) -> Prefab {
-    let text = format!("(version: 14, base: (path: \"{base}\", overrides: [{overrides}]))");
-    Prefab::from_ron(&text).unwrap()
-}
-
-fn library() -> Library {
-    let mut lib = Library::default();
-    lib.insert_prefab(POST, prefab(PARTS));
-    lib
-}
-
-fn scene(entities: &str) -> Scene {
-    let text = format!("(version: 16, name: \"s\", entities: [{entities}])");
-    Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}: {text}"))
-}
-
-fn instance(name: &str, path: &str, overrides: &str) -> String {
-    format!("(name: \"{name}\", prefab: Some((path: \"{path}\", overrides: [{overrides}])))")
-}
-
-/// `a`, an instance of the post.
-fn post(overrides: &str) -> Scene {
-    scene(&instance("a", POST, overrides))
-}
-
-/// What is drawn: names, places and models.
-fn drawn(s: &Scene, lib: &Library) -> Vec<String> {
-    let items = resolve(s, lib, 0.0).items.into_iter();
-    let models = items.filter_map(|i| Some((i.name, i.matrix.m, i.model?.1)));
-    models.map(|(n, m, p)| format!("{n} {m:?} {p}")).collect()
-}
-
-fn warnings(s: &Scene, lib: &Library) -> Vec<String> {
-    let warnings = resolve(s, lib, 0.0).warnings;
-    // Of what is drawn, both say the same.
-    assert_eq!(warnings, authored(s, lib).problems);
-    warnings
-}
-
-fn changes(s: &Scene, at: usize) -> Vec<String> {
-    let all = s.entities[at].prefab.as_ref().unwrap().changes();
-    all.iter().map(|c| c.to_string()).collect()
-}
-
-/// `s` with the instance at `at` opened, `edit`ed (the parts' root) and
-/// closed: what is to be told of it.
-fn edited(
-    s: &mut Scene,
-    lib: &Library,
-    at: usize,
-    edit: impl FnOnce(&mut Entity),
-) -> Result<Vec<String>, String> {
-    let opened = lib.open_instance(s, &[at]).unwrap();
-    edit(&mut s.entities[at].children[opened.at]);
-    Ok(lib.close_instance(s, &opened)?.notes)
-}
+mod prefabs;
+use prefabs::*;
 
 // ---- an instance of a prefab inside one of itself
 
@@ -225,7 +155,7 @@ fn an_instance_is_closed_where_it_is_and_nowhere_else() {
     s.entities.remove(0);
     let moved = s.clone();
     let e = lib.close_instance(&mut s, &opened).unwrap_err();
-    assert!(e.contains("`a` is not open at the path"), "{e}");
+    assert!(e.contains("`a` is not at the path it was opened at"), "{e}");
     assert_eq!(s, moved);
     opened.path = vec![0];
     assert!(lib.close_instance(&mut s, &opened).unwrap().changed);
@@ -692,19 +622,6 @@ fn variants_are_the_same_whatever_came_first() {
 
 // ---- an instance in the place of an entity
 
-/// `text`'s first entities become instances of the post.
-fn replaced(lib: &Library, text: &str, n: usize) -> (Scene, Vec<Vec<String>>) {
-    let mut s = scene(text);
-    let paths: Vec<Vec<usize>> = (0..n).map(|i| vec![i]).collect();
-    let done = lib.replace_with(&mut s, &paths, POST, true).unwrap();
-    (s, done.into_iter().map(|d| d.lost).collect())
-}
-
-fn by_hand(name: &str, lamp: &str) -> String {
-    let parts = PARTS.replace("\"post\"", &format!("\"{name}\""));
-    parts.replace("./arm/lamp", lamp)
-}
-
 /// Two copies that name each other: each name leads where it did, once.
 #[test]
 fn copies_that_name_each_other_still_do() {
@@ -983,7 +900,20 @@ fn a_material_on_nothing_is_said_and_not_given() {
         "a: override of `hook` gives a tint to a part without a model",
         "a: override of `` gives a material to a part without a model",
     ];
-    assert_eq!(warnings(&s, &lib), want);
+    let notes = |s: &Scene| {
+        let mut out = Vec::new();
+        looks_of_nothing(&s.entities[0], "", &lib.prefabs, &mut out);
+        out
+    };
+    assert_eq!(notes(&s), want);
+    assert_eq!(warnings(&s, &lib), [""; 0]);
+    let hidden = |text: String| {
+        scene(&format!(
+            "(name: \"b\", visible: false, children: [{text}])"
+        ))
+    };
+    let inner = hidden(instance("a", POST, &format!("(target: \"hook\", {tint})")));
+    assert_eq!(notes(&inner), [format!("b/{}", want[0])]);
     let was = s.clone();
     let change = s.entities[0].prefab.as_ref().unwrap().changes().remove(0);
     let e = lib.apply_change_to_prefab(&mut s, &[0], &change);
@@ -992,7 +922,9 @@ fn a_material_on_nothing_is_said_and_not_given() {
     // With a model of the instance's own it has one.
     let model = r#"model: Some(Replace((path: "models/x")))"#;
     let s = post(&format!("(target: \"hook\", {model}, {tint})"));
-    assert_eq!(warnings(&s, &lib), [""; 0]);
+    let mut out = Vec::new();
+    looks_of_nothing(&s.entities[0], "", &lib.prefabs, &mut out);
+    assert_eq!((warnings(&s, &lib), out), (vec![], vec![]));
 }
 
 /// What an instance says of nothing is told of a hidden one, of one in a

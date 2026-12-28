@@ -859,3 +859,68 @@ fn what_an_entity_carries_is_checked_wherever_it_is() {
     let want = "[web] m: unknown material `materials/gone`";
     assert_eq!(of(&r, "s.scene.ron"), [(Some(&[0][..]), want)]);
 }
+
+/// A tint, or a material, given to a part without a model did nothing in every
+/// version, and a scene with one was baked. It still is, to the same bytes:
+/// `scene check` warns, once, in the file that says it.
+#[test]
+fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
+    use trino_asset_pipeline::model::bake_scene_with_bounds;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let hook = r#"(version: 9, root: (name: "post", children: [(name: "hook")]))"#;
+    write(root, "prefabs/post.prefab.ron", hook);
+    let scene = |prefab: &str, overrides: &str| {
+        format!(
+            "(version: 9, name: \"s\", entities: [(name: \"a\", prefab: Some((path: \
+             \"prefabs/{prefab}\", overrides: [{overrides}])))])"
+        )
+    };
+    let baked = || {
+        let at = root.join("assets");
+        let file = "scenes/s.scene.ron";
+        bake_scene_with_bounds(&at, file, Default::default(), trino_scene::Target::Pc).unwrap()
+    };
+    write(root, "scenes/s.scene.ron", &scene("post", ""));
+    let plain = baked();
+    for given in [
+        "tint: Some((1, 2, 3, 255))",
+        "material: Some(\"materials/x\")",
+    ] {
+        let over = format!("(target: \"hook\", {given})");
+        write(root, "scenes/s.scene.ron", &scene("post", &over));
+        assert_eq!(baked(), plain, "{given}");
+        let r = check(root);
+        let [p] = &r.problems[..] else {
+            panic!("{:?}", r.problems);
+        };
+        assert_eq!(
+            (p.level, p.entity.as_deref()),
+            (Level::Warning, Some(&[0][..]))
+        );
+        assert!(p.message.starts_with("a: override of `hook` gives a "));
+        // Of a variant, in its own file and not in the scene's.
+        let red = format!("(version: 14, base: (path: \"prefabs/post\", overrides: [{over}]))");
+        write(root, "prefabs/red.prefab.ron", &red);
+        write(root, "scenes/s.scene.ron", &scene("red", ""));
+        assert_eq!(baked(), plain, "{given}");
+        let r = check(root);
+        assert_eq!((r.errors().count(), r.warnings().count()), (0, 1));
+        assert_eq!(of(&r, "red.prefab.ron").len(), 1);
+        std::fs::remove_file(root.join("prefabs/red.prefab.ron")).unwrap();
+    }
+    // What only the newer files can say does stop it.
+    let over = "(target: \"hook\", light: Some(Remove))";
+    let new = scene("post", over).replace("version: 9", "version: 16");
+    write(root, "scenes/s.scene.ron", &new);
+    let at = root.join("assets");
+    let e = bake_scene_with_bounds(
+        &at,
+        "scenes/s.scene.ron",
+        Default::default(),
+        trino_scene::Target::Pc,
+    );
+    assert!(e.unwrap_err().contains("removes its light"));
+    assert_eq!(check(root).errors().count(), 1);
+}

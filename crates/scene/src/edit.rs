@@ -7,9 +7,9 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::changes::{
     Changed, NO_NAME, absolute, child_path, each_ref, first_kind, first_places, instance_at, like,
-    nameable, own_differences, pairs, relative, same_but_name, swap,
+    nameable, own_differences, pairs, relative, same, same_but_name, swap, target_path,
 };
-use crate::prefab::{Override, PrefabInstance, Swap};
+use crate::prefab::{Override, PrefabInstance, Swap, find_by_name_path_ref};
 use crate::{Entity, Library, ModelComponent, Scene};
 
 /// What an edit of an instance did ([`Library::edit_instance`]).
@@ -33,8 +33,13 @@ pub struct Opened {
     /// The entity as it was, and its name path.
     closed: Entity,
     name: String,
-    /// The parts as they were opened.
+    /// The parts as they were opened, and with their names as the files write
+    /// them.
     tree: Entity,
+    was: Entity,
+    /// The prefab's own then: what the edit is an edit of, whatever becomes of
+    /// the prefab in the meantime.
+    prefab: Entity,
 }
 
 impl Library {
@@ -52,13 +57,25 @@ impl Library {
         edited: &Entity,
     ) -> Result<Edited, String> {
         let (was, _) = self.expand(inst)?;
-        let root = &self.prefabs[&inst.path].root;
-        let mut edit = Edit::new(root, &inst.overrides);
-        edit.part(edited, &was, root, "")?;
-        let (overrides, notes) = edit.done();
-        let changed = overrides != inst.overrides;
-        inst.overrides = overrides;
-        Ok(Edited { changed, notes })
+        edit(inst, &self.prefabs[&inst.path].root, &was, edited)
+    }
+
+    /// What `inst` says that the prefab it is of now has nothing for, `was`
+    /// having said some of it already.
+    fn amiss(&self, inst: &PrefabInstance, was: &[Override]) -> Vec<String> {
+        let Some(prefab) = self.prefabs.get(&inst.path) else {
+            return vec![format!("`{}` is not a prefab here", inst.path)];
+        };
+        if let Some(why) = self.broken(&inst.path) {
+            return vec![format!("prefab `{}`: {why}", inst.path)];
+        }
+        let of = |o: &Override| match find_by_name_path_ref(&prefab.root, &o.target) {
+            None => vec![format!("`{}` is not in `{}`", o.target, inst.path)],
+            Some(_) => o.problems(&prefab.root),
+        };
+        let before: Vec<String> = was.iter().flat_map(of).collect();
+        let now = inst.overrides.iter().flat_map(of);
+        now.filter(|a| !before.contains(a)).collect()
     }
 
     /// Open the instance at `path` in its scene: its parts are entities like
@@ -67,7 +84,10 @@ impl Library {
     /// scene has to see it closed.
     pub fn open_instance(&self, scene: &mut Scene, path: &[usize]) -> Result<Opened, String> {
         let name = scene.draw_name(path).ok_or("no entity at that path")?;
-        let (mut tree, _) = self.expand(instance_at(scene, path)?)?;
+        let instance = instance_at(scene, path)?;
+        let (was, _) = self.expand(instance)?;
+        let prefab = self.prefabs[&instance.path].root.clone();
+        let mut tree = was.clone();
         let root = format!("{name}/{}", tree.name);
         each_ref(&mut tree, false, &mut |r, nested| {
             if !nested {
@@ -84,6 +104,8 @@ impl Library {
             closed,
             name,
             tree,
+            was,
+            prefab,
         })
     }
 
@@ -92,7 +114,13 @@ impl Library {
     /// ([`edit_instance`](Self::edit_instance)).
     ///
     /// - What an instance can not have of its own is an error, and the entity
-    ///   is what it was when it was opened, its own children too.
+    ///   is what it was when it was opened, its own children too: **everything
+    ///   done while it was open is gone**. A tool keeps a copy of the entity
+    ///   before it closes, to give the person their work back beside the reason.
+    /// - A prefab that changed in the library in the meantime changes nothing of
+    ///   the edit: what is said is what somebody changed in the parts as they
+    ///   were opened, and the rest follows the new one. A change that the new
+    ///   one has no place for is in [`Edited::notes`].
     /// - An entity at [`Opened::path`] that is not the opened one (something
     ///   before it came or went, it is closed already) is an error, and
     ///   nothing in the scene is touched: with the right path it can be closed
@@ -125,17 +153,49 @@ impl Library {
         if parts != *tree {
             // (The entity may have another name by now.)
             let roots = [name, &opened.name].map(|n| format!("{n}/{}", tree.name));
-            each_ref(&mut parts, false, &mut |r, nested| {
-                let short = roots.iter().find_map(|root| relative(r, root));
-                if !nested && let Some(short) = short {
-                    *r = short;
-                }
-            });
-            edited = self.edit_instance(&mut instance, &parts)?;
+            let from_root = |parts: &mut Entity| {
+                each_ref(parts, false, &mut |r, nested| {
+                    let short = roots.iter().find_map(|root| relative(r, root));
+                    if !nested && let Some(short) = short {
+                        *r = short;
+                    }
+                });
+            };
+            from_root(&mut parts);
+            let mut was = opened.was.clone();
+            if *name == opened.name {
+                // (Written from the scene's root by hand: it still leads there.)
+                from_root(&mut was);
+            }
+            let before = instance.overrides.clone();
+            edited = edit(&mut instance, &opened.prefab, &was, &parts)?;
+            let now = self.prefabs.get(&instance.path);
+            if now.is_none_or(|now| now.root != opened.prefab) {
+                let amiss = self.amiss(&instance, &before).into_iter();
+                let of_new = |a| format!("the prefab changed while it was open: {a}");
+                edited.notes.extend(amiss.map(of_new));
+            }
         }
         entity.prefab = Some(instance);
         Ok(edited)
     }
+}
+
+/// Give `inst`, which had the parts `was`, the parts `edited`. `root` is its
+/// prefab's tree.
+fn edit(
+    inst: &mut PrefabInstance,
+    root: &Entity,
+    was: &Entity,
+    edited: &Entity,
+) -> Result<Edited, String> {
+    let mut edit = Edit::new(root, &inst.overrides);
+    edit.part(edited, was, root, "")?;
+    let (overrides, notes) = edit.done();
+    let mut both = overrides.iter().zip(&inst.overrides);
+    let changed = overrides.len() != inst.overrides.len() || !both.all(|(now, was)| same(now, was));
+    inst.overrides = overrides;
+    Ok(Edited { changed, notes })
 }
 
 impl Opened {
@@ -143,8 +203,9 @@ impl Opened {
     fn name_now(&self, scene: &Scene) -> Result<String, String> {
         let gone = || {
             format!(
-                "`{}` is not open at the path it was opened at: it was closed, or something \
-                 before it came or went",
+                "`{}` is not at the path it was opened at, or can not be told from another: it \
+                 was closed, something before it came or went, or it has another name now and \
+                 there is still an entity with the old one beside it",
                 self.name
             )
         };
@@ -155,7 +216,9 @@ impl Opened {
             Some(parent) => &parent.children,
             None => &scene.entities,
         };
-        let called = siblings.iter().filter(|e| e.name == self.closed.name);
+        // (An instance beside it is not the open one, whatever its name.)
+        let called = |e: &&Entity| e.name == self.closed.name && e.prefab.is_none();
+        let called = siblings.iter().filter(called);
         let is_open = entity.prefab.is_none();
         let has_parts = entity.children.iter().any(|c| c.name == self.tree.name);
         let is_it = match (entity.name == self.closed.name, has_parts) {
@@ -207,12 +270,6 @@ struct Edit<'a> {
     out: Vec<String>,
     back: Vec<String>,
     own: Vec<String>,
-}
-
-/// A target as the name path of the part it finds.
-fn target_path(target: &str) -> String {
-    let names: Vec<&str> = target.split('/').filter(|s| !s.is_empty()).collect();
-    names.join("/")
 }
 
 impl<'a> Edit<'a> {
@@ -365,7 +422,7 @@ impl<'a> Edit<'a> {
                 if now.is_none() {
                     now = renamed(&new).map(|at| new.remove(at));
                 }
-                if now != Some(c) {
+                if !now.is_some_and(|now| same(now, c)) {
                     own.push((k - there.len(), now));
                 }
                 continue;
@@ -373,9 +430,11 @@ impl<'a> Edit<'a> {
             let part = child_path(target, &c.name);
             match now {
                 Some(now) if can_name(i) => self.part(now, c, &theirs.children[i], &part)?,
-                Some(now) if now == c => {}
+                Some(now) if same(now, c) => {}
                 None if can_name(i) => {
-                    if let Some(to) = renamed(&new).map(|at| new[at]) {
+                    // (With nothing in it there is no telling: one out, one in.)
+                    let empty = *c == Entity::new(&*c.name);
+                    if let Some(to) = renamed(&new).filter(|_| !empty).map(|at| new[at]) {
                         return Err(format!(
                             "`{part}` can not be called `{}` in one instance: rename it in the \
                              prefab",
@@ -396,7 +455,7 @@ impl<'a> Edit<'a> {
         for e in new {
             // (A part taken out before and put back as the prefab has it.)
             let of_theirs = firsts.get(e.name.as_str());
-            let back = of_theirs.filter(|i| gone.contains(i) && theirs.children[**i] == *e);
+            let back = of_theirs.filter(|i| gone.contains(i) && same(&theirs.children[**i], e));
             let path = child_path(target, &e.name);
             match back {
                 Some(i) => {

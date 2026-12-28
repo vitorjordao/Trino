@@ -3,13 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+use trino_core::{Mat34, VisVolume};
+
 use crate::changes::{
-    Change, child_path, each_ref, first_places, is_relative, nameable, own_differences, pairs,
-    relative,
+    Change, below, child_path, each_ref, first_places, fitting, is_relative, nameable,
+    own_differences, pairs, relative,
 };
 use crate::prefab::{Override, PrefabInstance};
 use crate::resolve::name_matches;
-use crate::{Entity, Library, Scene, Transform, VisComponent, authored};
+use crate::{Entity, Library, Scene, Transform, VisComponent, resolve};
 
 /// What putting an instance in an entity's place does
 /// ([`Library::replace_with`]).
@@ -20,7 +22,8 @@ pub struct Replaced {
     /// What the instance changes in the prefab to be what the entity was.
     pub changes: Vec<Change>,
     /// What an instance can not have of its own (the prefab's is there now),
-    /// and what the entity, an instance already, said of parts it had not.
+    /// what the entity, an instance already, said that changed nothing, and
+    /// the portals that join other cells now.
     pub lost: Vec<String>,
 }
 
@@ -45,8 +48,17 @@ struct Names<'a> {
     /// Name path -> the root of its prefab when it is an instance, for each
     /// of the others.
     others: HashMap<String, Vec<Option<&'a str>>>,
-    /// The cells, as a portal looks for them, and what they are called after.
-    cells: Vec<(String, String)>,
+}
+
+/// A portal looks for a cell by its name, and takes the first one drawn that
+/// has it: what it was written -> what to write.
+type Doors = HashMap<String, String>;
+
+/// The cells a scene draws, in the order a portal looks for them, and the
+/// portals, each with the two it joins.
+struct Rooms {
+    cells: Vec<(String, Mat34, VisVolume)>,
+    portals: HashMap<String, Vec<Option<[usize; 2]>>>,
 }
 
 impl Library {
@@ -75,17 +87,56 @@ impl Library {
         // First where everything goes, then every name in the scene, once,
         // and only then what is there.
         let names = self.names(scene, paths, root)?;
+        let mut has_portals = false;
+        let prefabs = self.prefabs.values().map(|p| &p.root);
+        for e in scene.entities.iter().chain(prefabs) {
+            visit(e, &mut |e| has_portals |= cells_of(e).is_some());
+        }
+        if !has_portals {
+            return self.put(scene, paths, &names, logical, keep, &Doors::new());
+        }
+        // Which cell a portal finds depends on the order of all of them, and
+        // that on what goes where: try, look, and give a longer name to those
+        // that would lead to another one.
+        let before = Rooms::of(scene, self);
+        let written = names.written(scene);
+        let mut doors = Doors::new();
+        loop {
+            let mut after = scene.clone();
+            let mut done = self.put(&mut after, paths, &names, logical, keep, &doors)?;
+            let now = Rooms::of(&after, self);
+            let more = names.astray(&written, &doors, &before, &now);
+            if more.is_empty() {
+                names.say(&before, &now, &mut done);
+                *scene = after;
+                return Ok(done);
+            }
+            doors.extend(more);
+        }
+    }
+
+    /// Everything where it goes, with the portals called as `doors` says.
+    fn put(
+        &self,
+        scene: &mut Scene,
+        paths: &[Vec<usize>],
+        names: &Names,
+        logical: &str,
+        keep: bool,
+        doors: &Doors,
+    ) -> Result<Vec<Replaced>, String> {
+        let root = &self.prefabs[logical].root;
         let mut trees = Vec::new();
         for (name, moved) in &names.moved {
             for m in moved {
-                trees.push((name, m, names.tree(name, m)));
+                trees.push((name, m, names.tree(name, m, doors)));
             }
         }
         let asked = paths.iter().enumerate().rev();
         let asked: HashMap<&[usize], usize> = asked.map(|(i, p)| (&p[..], i)).collect();
         trees.sort_by_key(|(_, m, _)| asked.get(&m.path[..]).copied());
         for e in &mut scene.entities {
-            each_entity(e, &mut |e| names.portal(e));
+            each_entity(e, &mut |e| rename(e, doors));
             each_ref(e, false, &mut |r, _| {
                 if !is_relative(r) {
                     *r = names.follow(r);
@@ -138,7 +189,6 @@ impl Library {
             root: &root.name,
             moved: BTreeMap::new(),
             others: HashMap::new(),
-            cells: Vec::new(),
         };
         for path in &tops {
             let entity = scene.get(path).ok_or("no entity at that path")?;
@@ -152,11 +202,13 @@ impl Library {
             };
             match &entity.prefab {
                 Some(i) => {
-                    let (tree, stale) = self.expand(i).map_err(|e| format!("{name}: {e}"))?;
+                    let (tree, _) = self.expand(i).map_err(|e| format!("{name}: {e}"))?;
                     moved.was = Some(tree.name.clone());
                     moved.tree = tree;
+                    let old = &self.prefabs[&i.path].root;
+                    let (_, stale, unfit) = fitting(i.overrides.clone(), old);
                     let said = |s| format!("what it changed in `{s}`, which `{}` has not", i.path);
-                    moved.lost = stale.into_iter().map(said).collect();
+                    moved.lost = stale.into_iter().map(said).chain(unfit).collect();
                 }
                 None => {
                     // Its place and whether it shows stay on the instance: the
@@ -178,14 +230,6 @@ impl Library {
             path.push(i);
             self.others(e, "", &mut path, &tops, &mut names.others);
             path.pop();
-        }
-        // (Reading the whole scene is only for one with a cell that moves.)
-        let mut moved = names.moved.values().flatten();
-        if moved.any(|m| has_cell(&m.tree)) {
-            let all = authored(scene, self).entities.into_iter();
-            let cells = all.filter(|e| e.shown && is_cell(&e.entity));
-            let cells: Vec<_> = cells.map(|e| (names.follow(&e.name), e.name)).collect();
-            names.cells = cells.into_iter().map(|(new, old)| (old, new)).collect();
         }
         Ok(names)
     }
@@ -217,6 +261,14 @@ impl Names<'_> {
     /// Where the name path `r` of the scene leads after. One that leads
     /// nowhere, or to several entities, stays.
     fn follow(&self, r: &str) -> String {
+        let mut to = self.leads(r);
+        match (to.pop_first(), to.is_empty()) {
+            (Some(one), true) => one,
+            _ => r.to_string(),
+        }
+    }
+
+    fn leads(&self, r: &str) -> BTreeSet<String> {
         let mut to = BTreeSet::new();
         let ends = r.match_indices('/').map(|(at, _)| at).chain([r.len()]);
         for at in ends {
@@ -229,19 +281,16 @@ impl Names<'_> {
             let mut others = others.filter(|root| rest.is_empty() || **root == Some(first));
             to.extend(others.next().map(|_| r.to_string()));
         }
-        match (to.pop_first(), to.is_empty()) {
-            (Some(one), true) => one,
-            _ => r.to_string(),
-        }
+        to
     }
 
     /// The tree of `m`, at `name`, with its names as they are after: its own
     /// from its root.
-    fn tree(&self, name: &str, m: &Moved) -> Entity {
+    fn tree(&self, name: &str, m: &Moved, doors: &Doors) -> Entity {
         let root = format!("{name}/{}", self.root);
         let mut tree = m.tree.clone();
         tree.children.retain(|c| !m.stay.contains(&c.name));
-        each_entity(&mut tree, &mut |e| self.portal(e));
+        each_entity(&mut tree, &mut |e| rename(e, doors));
         each_ref(&mut tree, false, &mut |r, nested| {
             if is_relative(r) {
                 return; // (An instance's own, from its root as before.)
@@ -255,18 +304,115 @@ impl Names<'_> {
         tree
     }
 
-    /// Have a portal name the cells it did.
-    fn portal(&self, e: &mut Entity) {
-        let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis else {
-            return;
-        };
-        for name in [a, b] {
-            let was = self.cells.iter().position(|(c, _)| name_matches(c, name));
-            let now = self.cells.iter().position(|(_, c)| name_matches(c, name));
-            if let Some(cell) = was.filter(|_| was != now) {
-                *name = self.cells[cell].1.clone();
+    /// Every name of a cell in a portal that can be written again: in the
+    /// scene, and in what goes in an instance. (The others are in a prefab's
+    /// file.)
+    fn written(&self, scene: &Scene) -> BTreeSet<String> {
+        let mut all = BTreeSet::new();
+        let trees = self.moved.values().flatten().map(|m| &m.tree);
+        for e in scene.entities.iter().chain(trees) {
+            visit(e, &mut |e| {
+                all.extend(cells_of(e).into_iter().flatten().cloned());
+            });
+        }
+        all
+    }
+
+    /// Is the cell `now` of the scene after the cell `was` of the scene
+    /// before? By its name; of several with that one, by its place too.
+    fn is_cell(&self, before: &Rooms, was: usize, after: &Rooms, now: usize) -> bool {
+        let ((was, place, size), (name, there, vis)) = (&before.cells[was], &after.cells[now]);
+        let to = self.leads(was);
+        let named = to.contains(name) || to.is_empty() && was == name;
+        let mut called = after.cells.iter().filter(|(n, ..)| n == name);
+        let alone = called.nth(1).is_none();
+        named && (alone || size == vis && near(place, there))
+    }
+
+    /// The names in `written` that lead to another cell after, with the ones
+    /// that lead to theirs. One in `doors` already had its turn.
+    fn astray(
+        &self,
+        written: &BTreeSet<String>,
+        doors: &Doors,
+        before: &Rooms,
+        after: &Rooms,
+    ) -> Doors {
+        let mut more = Doors::new();
+        for name in written.iter().filter(|n| !doors.contains_key(*n)) {
+            let Some(was) = before.cell(name) else {
+                continue;
+            };
+            let is_it =
+                |now: Option<usize>| now.is_some_and(|now| self.is_cell(before, was, after, now));
+            if !is_it(after.cell(name)) {
+                let mut to = self.leads(&before.cells[was].0).into_iter();
+                let to = to.find(|to| is_it(after.cell(to)));
+                more.extend(to.map(|to| (name.clone(), to)));
             }
         }
+        more
+    }
+
+    /// Tell of each portal that joins another cell after.
+    fn say(&self, before: &Rooms, after: &Rooms, done: &mut [Replaced]) {
+        let mut portals: Vec<_> = before.portals.iter().collect();
+        portals.sort_by_key(|(name, _)| *name);
+        for (name, all) in portals {
+            let to = self.follow(name);
+            let there = after.portals.get(&to).map_or(&[][..], |all| all);
+            for (was, now) in all.iter().zip(there) {
+                let Some(was) = was else { continue };
+                for side in 0..2 {
+                    let now = now.map(|now| now[side]);
+                    if now.is_some_and(|now| self.is_cell(before, was[side], after, now)) {
+                        continue;
+                    }
+                    let cell = &before.cells[was[side]].0;
+                    let now = match now {
+                        Some(now) => format!("`{}`", after.cells[now].0),
+                        None => "no cell".into(),
+                    };
+                    // (Of the entity it is in, or its cell was.)
+                    let of = |n: &str| done.iter().position(|d| below(n, &d.entity).is_some());
+                    let at = of(name).or_else(|| of(cell)).unwrap_or(0);
+                    if let Some(d) = done.get_mut(at) {
+                        let said = format!(
+                            "{}: the portal `{to}` joined the cell `{cell}`, and joins {now} now",
+                            d.entity
+                        );
+                        d.lost.push(said);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl Rooms {
+    fn of(scene: &Scene, lib: &Library) -> Rooms {
+        let mut rooms = Rooms {
+            cells: Vec::new(),
+            portals: HashMap::new(),
+        };
+        for i in resolve(scene, lib, 0.0).items {
+            // (One that found no cell is ignored: it is no portal there.)
+            let joins = match i.vis {
+                Some(VisVolume::Portal { a, b, .. }) => Some([a, b].map(usize::from)),
+                Some(cell) => {
+                    rooms.cells.push((i.name, i.matrix, cell));
+                    continue;
+                }
+                None => None,
+            };
+            rooms.portals.entry(i.name).or_default().push(joins);
+        }
+        rooms
+    }
+
+    /// The cell a portal finds by `name`.
+    fn cell(&self, name: &str) -> Option<usize> {
+        self.cells.iter().position(|(c, ..)| name_matches(c, name))
     }
 }
 
@@ -305,12 +451,39 @@ fn is_there(e: &Entity, path: &str) -> bool {
     true
 }
 
-fn is_cell(e: &Entity) -> bool {
-    matches!(e.vis, Some(VisComponent::Cell { .. }))
+/// The names of the two cells a portal joins.
+fn cells_of(e: &Entity) -> Option<[&String; 2]> {
+    match &e.vis {
+        Some(VisComponent::Portal { a, b, .. }) => Some([a, b]),
+        _ => None,
+    }
 }
 
-fn has_cell(e: &Entity) -> bool {
-    is_cell(e) || e.children.iter().any(has_cell)
+/// Have a portal call its cells as `doors` says.
+fn rename(e: &mut Entity, doors: &Doors) {
+    if let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis {
+        for name in [a, b] {
+            if let Some(to) = doors.get(name) {
+                name.clone_from(to);
+            }
+        }
+    }
+}
+
+/// Is it the same place, but for what a sum of floats may lose?
+fn near(a: &Mat34, b: &Mat34) -> bool {
+    let mut both = a.m.iter().flatten().zip(b.m.iter().flatten());
+    both.all(|(a, b)| (a - b).abs() <= 1e-4 * a.abs().max(1.0))
+}
+
+/// [`each_entity`], to look only.
+fn visit(e: &Entity, f: &mut dyn FnMut(&Entity)) {
+    f(e);
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    let added = overrides.flat_map(|o| &o.added);
+    for c in added.chain(&e.children) {
+        visit(c, f);
+    }
 }
 
 /// `e`, what is under it, and what the instances in it add.

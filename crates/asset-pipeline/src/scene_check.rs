@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use trino_scene::prefab::{Prefab, ambiguous_overrides, first_block_overrides};
+use trino_scene::prefab::{Prefab, ambiguous_overrides, first_block_overrides, looks_of_nothing};
 use trino_scene::props::KindTypes;
 use trino_scene::{
     Entity, Library, Scene, Target, resolve_for, rotation_errors, rotation_mismatches,
@@ -328,12 +328,14 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// Said and not refused: the file does something, on the first part.
+    /// Said and not refused: the file does something, on the first part, or
+    /// says a thing that every version took for nothing.
     fn notes(&self, found: &mut FileProblems) {
         let mut out = Vec::new();
         for e in &found.scene.entities {
             ambiguous_overrides(e, "", &self.lib.prefabs, &mut out);
             first_block_overrides(e, "", &self.lib.prefabs, &mut out);
+            looks_of_nothing(e, "", &self.lib.prefabs, &mut out);
             rotation_mismatches(e, "", &self.lib.prefabs, &mut out);
         }
         for n in out {

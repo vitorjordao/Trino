@@ -47,6 +47,8 @@ mod doc;
 mod game_process;
 mod gizmo;
 mod groups;
+#[cfg(test)]
+mod large_scene;
 mod launcher;
 #[cfg(test)]
 mod layout_audit;

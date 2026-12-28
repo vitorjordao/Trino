@@ -1,0 +1,384 @@
+//! The editor on a large level (issue #329): a generated scene, the time and
+//! the work of what a person does with it, with no window.
+//!
+//! ```text
+//! TRINO_LARGE=500,2000,10000 cargo test --release -p trino-editor large_scene_table -- \
+//!     --ignored --nocapture --test-threads=1
+//! ```
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+use std::time::Instant;
+
+use eframe::egui;
+use egui_kittest::Harness;
+use trino_scene::{
+    ColliderComponent, Entity, ModelComponent, PropField, PropValue, PropsComponent, Scene,
+    ShapeDef,
+};
+
+use crate::app::{App, Cmd};
+use crate::ui_tests::{leave_temp_project, temp_project_app_timed};
+
+/// Counts what the tests allocate, by thread: the bytes it asked for (a copy
+/// of the scene is a lot of them, however fast the machine), and those it
+/// holds.
+pub struct Counting;
+
+thread_local! {
+    static ASKED: Cell<u64> = const { Cell::new(0) };
+    static HELD: Cell<isize> = const { Cell::new(0) };
+}
+
+fn note(size: usize) {
+    let _ = ASKED.try_with(|a| a.set(a.get() + size as u64));
+    let _ = HELD.try_with(|h| h.set(h.get() + size as isize));
+}
+
+fn freed(size: usize) {
+    let _ = HELD.try_with(|h| h.set(h.get() - size as isize));
+}
+
+// SAFETY: every call goes to `System` unchanged; the counters allocate nothing.
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        note(l.size());
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        freed(l.size());
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, new: usize) -> *mut u8 {
+        freed(l.size());
+        note(new);
+        unsafe { System.realloc(p, l, new) }
+    }
+}
+
+#[global_allocator]
+static HEAP: Counting = Counting;
+
+/// The bytes this thread has asked for so far.
+pub fn asked() -> u64 {
+    ASKED.with(Cell::get)
+}
+
+/// The bytes this thread asked for and did not give back.
+pub fn held() -> isize {
+    HELD.with(Cell::get)
+}
+
+/// The time this thread has had a processor for, which what else the machine
+/// runs changes little; the clock on the wall elsewhere than on Linux.
+pub fn busy() -> std::time::Duration {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe extern "C" {
+            fn clock_gettime(clock: i32, to: *mut [i64; 2]) -> i32;
+        }
+        const THREAD_CPUTIME: i32 = 3;
+        let mut t = [0i64; 2];
+        // SAFETY: `t` is a `timespec` of a 64-bit Linux, written whole.
+        if unsafe { clock_gettime(THREAD_CPUTIME, &mut t) } == 0 {
+            return std::time::Duration::new(t[0] as u64, t[1] as u32);
+        }
+    }
+    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
+    START.elapsed()
+}
+
+/// The entity the measures select, move and edit: near the end of the scene,
+/// so nothing gets it for free by stopping at the first difference.
+pub const PROBE: &str = "probe";
+
+const MODELS: [&str; 4] = [
+    "models/crate",
+    "models/rock",
+    "models/pillar",
+    "models/wall",
+];
+
+/// A level of `n` entities in groups of fifty: a model on one in five, a
+/// collider on three in ten, data on one in two.
+pub fn level(n: usize) -> Scene {
+    let side = (n as f32).sqrt().ceil() as usize;
+    let mut scene = Scene::new("large");
+    let mut group = Entity::new("group-000");
+    for i in 0..n {
+        if i % 50 == 0 {
+            if i > 0 {
+                let next = Entity::new(format!("group-{:03}", i / 50));
+                scene.entities.push(std::mem::replace(&mut group, next));
+            }
+            continue; // the group is an entity itself
+        }
+        let (x, z) = ((i % side) as f32, (i / side) as f32);
+        let mut e = Entity::new(format!("part-{i:05}")).at([x * 3.0, 0.0, z * 3.0]);
+        e.transform.rot[1] = (i % 8) as f32 * 45.0;
+        // (Shifted past the groups' own places, for the counts to be exact.)
+        let k = i - i / 50 - 1;
+        let of = |share: usize, per: usize| (k * share / per) != ((k + 1) * share / per);
+        if of(n / 5, n - n / 50) {
+            e.model = Some(ModelComponent::new(MODELS[i % MODELS.len()]));
+        }
+        if of(n * 3 / 10, n - n / 50) {
+            e.collider = Some(ColliderComponent {
+                shape: ShapeDef::Box {
+                    size: [1.0, 2.0, 1.0],
+                },
+                ..Default::default()
+            });
+        }
+        if of(n / 2, n - n / 50) {
+            let field = |key: &str, value| PropField {
+                key: key.into(),
+                value,
+            };
+            e.props = Some(PropsComponent {
+                kind: "patrol".into(),
+                fields: vec![
+                    field("speed", PropValue::F32(1.5)),
+                    field("sight", PropValue::F32(4.0)),
+                    field("door", PropValue::Entity("group-000/part-00001".into())),
+                ],
+            });
+        }
+        if i == n - 2 {
+            e.name = PROBE.into();
+        }
+        group.children.push(e);
+    }
+    scene.entities.push(group);
+    scene
+}
+
+/// (The first scene has a `warp`: a kind the schema lacks fails the bake.)
+const SCHEMA: &str = r#"(version: 1, kinds: [
+    (kind: "patrol", fields: [
+        (key: "speed", default: F32(1.1), min: 0.0, max: 6.0),
+        (key: "sight", default: F32(4.0), min: 0.5, max: 8.0),
+        (key: "door", default: Entity("")),
+    ]),
+    (kind: "warp", fields: [
+        (key: "to", default: Entity("")),
+        (key: "lift", default: F32(0.25)),
+        (key: "keep_speed", default: Bool(false)),
+    ]),
+])"#;
+
+/// The editor open on a project whose `scenes/large.scene.ron` is `level(n)`,
+/// still showing its first scene.
+pub fn editor(n: usize) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    let opened = temp_project_app_timed(egui::vec2(1600.0, 1000.0), 1.0 / 60.0, |_, to| {
+        std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
+        std::fs::write(to.join("scenes/large.scene.ron"), level(n).to_ron()).unwrap();
+    })?;
+    let project = &opened.0.state().project;
+    assert!(MODELS.iter().all(|m| project.models.contains_key(*m)));
+    Some(opened)
+}
+
+pub const LARGE: &str = "scenes/large.scene.ron";
+
+/// The probe's path.
+pub fn probe(scene: &Scene) -> Vec<usize> {
+    crate::ui_tests::find(scene, PROBE)
+}
+
+#[test]
+fn the_generated_level_has_what_it_says() {
+    for n in [500, 2_000, 10_000] {
+        let s = level(n);
+        let (mut all, mut models, mut colliders, mut props) = (0, 0, 0, 0);
+        s.walk(|_, e| {
+            all += 1;
+            models += usize::from(e.model.is_some());
+            colliders += usize::from(e.collider.is_some());
+            props += usize::from(e.props.is_some());
+        });
+        assert_eq!(
+            (all, models, colliders, props),
+            (n, n / 5, n * 3 / 10, n / 2)
+        );
+        assert_eq!(Scene::from_ron(&s.to_ron()).unwrap(), s);
+    }
+}
+
+/// Run it until the view is still: the camera arrives, the flash of a
+/// selection ends, and what a thread makes meanwhile comes.
+pub fn settle(h: &mut Harness<'static, App>) {
+    let since = Instant::now();
+    let mut still = 0;
+    while still < 5 || since.elapsed().as_secs_f32() < 0.9 {
+        let eye = h.state().scene_view.cam.eye();
+        h.step();
+        still = match h.state().scene_view.cam.eye() == eye {
+            true => still + 1,
+            false => 0,
+        };
+    }
+    h.run_steps(3);
+}
+
+/// Milliseconds by the clock on the wall and of this thread's work, and
+/// megabytes asked for.
+type Cost = [f64; 3];
+
+fn cost(f: impl FnOnce()) -> Cost {
+    let (wall, cpu, a) = (Instant::now(), busy(), asked());
+    f();
+    let ms = |d: std::time::Duration| d.as_secs_f64() * 1e3;
+    let mb = (asked() - a) as f64 / 1e6;
+    [ms(wall.elapsed()), ms(busy() - cpu), mb]
+}
+
+/// The median of each of the three.
+fn median(costs: Vec<Cost>) -> Cost {
+    std::array::from_fn(|k| {
+        let mut all: Vec<f64> = costs.iter().map(|c| c[k]).collect();
+        all.sort_by(f64::total_cmp);
+        all[all.len() / 2]
+    })
+}
+
+/// `runs` frames, `edit` before each: the frame, and the triangles egui makes
+/// of what it drew (the window's work, which a harness leaves out).
+fn frames(
+    h: &mut Harness<'static, App>,
+    runs: usize,
+    mut edit: impl FnMut(&mut App, usize),
+) -> (Cost, Cost) {
+    let (mut frame, mut triangles) = (Vec::new(), Vec::new());
+    for i in 0..runs {
+        edit(h.state_mut(), i);
+        frame.push(cost(|| h.step()));
+        let shapes = h.output().shapes.clone();
+        triangles.push(cost(|| drop(h.ctx.tessellate(shapes, 1.0))));
+    }
+    (median(frame), median(triangles))
+}
+
+/// The bytes the undo steps of two hundred moves of one entity hold.
+fn undo_memory(n: usize) -> isize {
+    let mut doc = crate::doc::Doc::scene("x".into(), level(n), String::new());
+    let path = probe(&doc.scene);
+    let before = held();
+    for i in 0..200 {
+        doc.scene.get_mut(&path).unwrap().transform.pos[0] = i as f32 + 0.5;
+        assert!(doc.commit(true));
+    }
+    held() - before
+}
+
+/// The numbers of `docs/adr/0099-large-scenes-in-the-editor.md`, for the sizes
+/// in `TRINO_LARGE` (`500,2000,10000`); without it, nothing.
+#[test]
+#[ignore = "a measure: run alone, in release, with TRINO_LARGE and --nocapture"]
+fn large_scene_table() {
+    let sizes = std::env::var("TRINO_LARGE").unwrap_or_default();
+    println!();
+    for n in sizes.split(',').filter_map(|n| n.parse::<usize>().ok()) {
+        let row = |what: &str, [wall, cpu, mb]: Cost| {
+            println!("| {n} | {what} | {wall:.2} ms | {cpu:.2} ms | {mb:.3} MB |");
+        };
+        let both = |what: &str, (frame, triangles): (Cost, Cost)| {
+            row(what, frame);
+            row(&format!("{what}: triangles"), triangles);
+        };
+        let Some((mut h, _tmp, repo)) = editor(n) else {
+            return;
+        };
+        // The file read and parsed, and the frame that shows it.
+        h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+        row("open", cost(|| h.step()));
+        row("first frame", cost(|| h.step()));
+        assert_eq!(h.state().doc.scene.name, "large");
+        h.run_steps(6);
+        settle(&mut h);
+        both("idle, nothing selected", frames(&mut h, 31, |_, _| ()));
+        let path = probe(&h.state().doc.scene);
+        h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+        settle(&mut h);
+        both("idle, one selected", frames(&mut h, 31, |_, _| ()));
+        h.hover_at(egui::pos2(700.0, 400.0)); // in the Scene view
+        h.run_steps(3);
+        both("the pointer over the view", frames(&mut h, 31, |_, _| ()));
+        crate::ui_tests::click(&mut h, "Prop door");
+        both(
+            "the list of a reference open",
+            frames(&mut h, 15, |_, _| ()),
+        );
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+        h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+        settle(&mut h);
+
+        // A drag: the button is down, the entity moves on every frame.
+        let shift = |a: &mut App, i: usize| {
+            let e = a.doc.scene.get_mut(&path).unwrap();
+            e.transform.pos[1] = 1.0 + i as f32 * 0.25;
+        };
+        let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
+        h.drag_at(empty);
+        h.step();
+        both("drag", frames(&mut h, 31, shift));
+        h.drop_at(empty);
+        h.run_steps(3);
+        assert!(h.state().doc.can_undo());
+        // One value typed in the Inspector: an undo step each.
+        let edit = |a: &mut App, i: usize| shift(a, 100 + i);
+        both("edit a field", frames(&mut h, 15, edit));
+        // (What reaches further: the whole scene is resolved again.)
+        let hide = |a: &mut App, i: usize| {
+            a.doc.scene.get_mut(&path).unwrap().visible = i % 2 == 1;
+        };
+        both("hide one, or show it", frames(&mut h, 16, hide));
+        let undo = |a: &mut App, _: usize| a.cmds.push(Cmd::Undo);
+        both("undo", frames(&mut h, 9, undo));
+        h.state_mut().cmds.push(Cmd::Select(None));
+        settle(&mut h);
+        let light = |a: &mut App, i: usize| {
+            a.doc.scene.environment.light.ambient = 0.2 + i as f32 * 0.01;
+        };
+        h.drag_at(empty);
+        h.step();
+        both("drag a value of the scene's", frames(&mut h, 15, light));
+        h.drop_at(empty);
+        settle(&mut h);
+        let orbit = |a: &mut App, _: usize| a.scene_view.cam.orbit(egui::vec2(3.0, 0.0));
+        both("the camera turns", frames(&mut h, 15, orbit));
+        let held = undo_memory(n) as f64 / 1e6;
+        println!("| {n} | 200 undo steps hold | | | {held:.3} MB |");
+
+        shift(h.state_mut(), 200);
+        row("save", cost(|| h.state_mut().save_doc().unwrap()));
+
+        h.state_mut().cmds.push(Cmd::SelectAll);
+        settle(&mut h);
+        both("idle, all selected", frames(&mut h, 9, |_, _| ()));
+        let mut each = Vec::new();
+        let scene = &h.state().doc.scene;
+        scene.walk(|p, e| each.extend(e.children.is_empty().then(|| p.to_vec())));
+        h.state_mut().doc.select_many(each.clone());
+        settle(&mut h);
+        both("idle, each one selected", frames(&mut h, 9, |_, _| ()));
+        let shift = |a: &mut App, i: usize| {
+            for path in &each {
+                a.doc.scene.get_mut(path).unwrap().transform.pos[1] = 1.0 + i as f32 * 0.25;
+            }
+        };
+        h.drag_at(empty);
+        h.step();
+        both("drag each one", frames(&mut h, 9, shift));
+        h.drop_at(empty);
+        h.run_steps(3);
+        h.state_mut().cmds.push(Cmd::Select(None));
+        let game = crate::app::Tab::Game;
+        h.state_mut().cmds.push(Cmd::FocusTab(game));
+        h.run_steps(12);
+        both("idle, the Game view", frames(&mut h, 9, |_, _| ()));
+        drop(h);
+        leave_temp_project(&repo);
+    }
+}

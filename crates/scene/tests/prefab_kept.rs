@@ -443,6 +443,13 @@ fn a_part_removed_takes_no_more_than_what_was_under_it() {
     let mut s = scene(&instance("a", RED, out));
     lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
     assert_eq!(says(&lib, RED), [left[0], left[1], "arm: removed"]);
+    // And of what the instance says of a part that it takes out itself.
+    lib.insert_prefab(RED, variant(POST, ""));
+    let mut s = scene(&instance("a", RED, &format!("{rest}, {out}")));
+    lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    let mut said = says(&lib, RED);
+    said.sort();
+    assert_eq!(said, ["arm: removed", left[1], left[0]]);
 }
 
 /// Of a thing said twice, what else was said of the part stays where it was

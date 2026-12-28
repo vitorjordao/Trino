@@ -246,6 +246,7 @@ impl<'a> Checker<'a> {
             out: Vec::new(),
         };
         self.written(&mut found, &HashSet::new());
+        self.undeclared(&mut found);
         // What the editor says of it when it is the document.
         let shown = resolve_for(&scene, self.lib, 0.0, Target::Pc);
         for p in &mut found.out {
@@ -268,6 +269,7 @@ impl<'a> Checker<'a> {
                 let mut out = Vec::new();
                 rotation_errors(e, name, &lib.prefabs, &mut out);
                 trino_scene::props::entity_problems(e, name, lib, &mut out);
+                out.extend(trino_scene::carried_problems(e, name));
                 if let Some(t) = &lib.tags {
                     let wrong = t.check(&e.tags).into_iter();
                     out.extend(wrong.map(|p| format!("{name}: {p}")));
@@ -285,6 +287,17 @@ impl<'a> Checker<'a> {
             if !said.contains(w.as_str()) {
                 found.error(None, w);
             }
+        }
+    }
+
+    /// The effects of the file, and of the prefabs it instances, that the
+    /// manifest does not declare.
+    fn undeclared(&self, found: &mut FileProblems) {
+        let Some(manifest) = &self.manifest else {
+            return;
+        };
+        for (at, w) in crate::groups::effect_problems(found.scene, self.lib, manifest) {
+            found.error(Some(&at), w);
         }
     }
 
@@ -329,17 +342,18 @@ impl<'a> Checker<'a> {
         };
         let r = resolve_for(scene, lib, 0.0, Target::Pc);
         let drawn: HashSet<&str> = r.warnings.iter().map(String::as_str).collect();
-        for t in [
-            Target::N64,
-            Target::N3ds,
-            Target::N64Expanded,
-            Target::N3dsNew,
-        ] {
-            // Only what the console's variants add to the PC's list.
-            let console = resolve_for(scene, lib, 0.0, t);
-            for (i, w) in console.warnings.iter().enumerate() {
-                if !drawn.contains(w.as_str()) {
-                    found.error(console.warned(i), format!("[{}] {w}", t.key()));
+        // What an entity carries is the same everywhere: `written` says what
+        // is wrong with it, of no platform.
+        let mut carried = HashSet::new();
+        each(&scene.entities, &mut Vec::new(), "", &mut |_, name, e| {
+            carried.extend(trino_scene::carried_problems(e, name))
+        });
+        for t in Target::EVERY.into_iter().filter(|t| *t != Target::Pc) {
+            // Only what the platform's variants add to the PC's list.
+            let there = resolve_for(scene, lib, 0.0, t);
+            for (i, w) in there.warnings.iter().enumerate() {
+                if !drawn.contains(w.as_str()) && !carried.contains(w) {
+                    found.error(there.warned(i), format!("[{}] {w}", t.key()));
                 }
             }
         }
@@ -357,10 +371,8 @@ impl<'a> Checker<'a> {
             for w in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(None, w);
             }
-            for (at, w) in crate::groups::effect_problems(scene, lib, manifest) {
-                found.error(Some(&at), w);
-            }
         }
+        self.undeclared(&mut found);
         self.notes(&mut found);
         self.written(&mut found, &drawn);
         for item in &r.items {

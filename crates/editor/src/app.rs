@@ -17,7 +17,7 @@ use trino_scene::{
     SpriteComponent, resolve,
 };
 
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, Named};
 use crate::doc::{Doc, DocKind};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
@@ -43,6 +43,8 @@ pub enum Tab {
     /// What the assets take of each console's RAM, by group (issue #56).
     Memory,
     Console,
+    /// What is wrong with the scene, one row each (issue #335).
+    Problems,
     /// The UI screens (`ui/*.ui.ron`, issue #58).
     Ui,
     /// Accessibility (issue #60): semantic palettes, the views' color-vision
@@ -73,13 +75,14 @@ impl Tab {
     }
 
     /// Every tab, in the Window menu's order.
-    pub const ALL: [Tab; 18] = [
+    pub const ALL: [Tab; 19] = [
         Tab::Scene,
         Tab::Game,
         Tab::Hierarchy,
         Tab::Inspector,
         Tab::Assets,
         Tab::Console,
+        Tab::Problems,
         Tab::Animation,
         Tab::Ui,
         Tab::Mixer,
@@ -107,6 +110,7 @@ impl Tab {
             Tab::Quality => (icon::SPEEDOMETER, "Quality"),
             Tab::Memory => (icon::MEMORY, "Memory"),
             Tab::Console => (icon::TERMINAL, "Console"),
+            Tab::Problems => (icon::WARNING, "Problems"),
             Tab::Ui => (icon::LAYOUT, "UI"),
             Tab::Accessibility => (icon::EYE, "Accessibility"),
             Tab::Localization => (icon::TRANSLATE, "Localization"),
@@ -161,6 +165,8 @@ pub enum Cmd {
     /// Asset dropped on a hierarchy row: create it as that entity's child,
     /// at the parent's origin.
     AddAssetUnder(AssetPayload, Vec<usize>),
+    /// This material goes on that model (a drop).
+    PutMaterial(crate::dress::Target, String),
     SaveMaterial(String),
     /// Ring a ripple out on the water surface of the entity at this path.
     DropRipple(Vec<usize>),
@@ -452,7 +458,7 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 }
 
 /// A document's file text as its scene (a prefab is a one-root scene).
-fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
+pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
         DocKind::Prefab { logical } => Prefab::from_ron(text).map(|p| {
@@ -616,6 +622,13 @@ pub struct App {
     pub parked: Option<Doc>,
     /// Other open scenes (tabs), not in front.
     pub open_docs: Vec<Doc>,
+    /// The Problems tab (issue #335).
+    pub problems: crate::panels::problems::Problems,
+    /// Unsaved edits kept on the side (`crate::autosave`): a person's
+    /// session, or `TRINO_EDITOR_AUTOSAVE`.
+    pub autosave: Option<crate::autosave::Autosave>,
+    /// What an editor that died left, until it is dealt with.
+    pub left: Vec<crate::autosave::Left>,
     /// Command palette (Ctrl+K): open + query.
     pub palette: Option<String>,
     /// A clip being recorded for the docs: the pointer and caption drawn
@@ -681,11 +694,13 @@ pub struct App {
     pub hierarchy_revealed: Option<Vec<usize>>,
     pub assets_tab: crate::panels::assets::AssetTab,
     pub assets_filter: String,
+    /// The folder each tab of Assets shows (none: all of them).
+    pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
     pub animate: bool,
-    anim_start: Instant,
+    pub anim_start: Instant,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
@@ -706,7 +721,7 @@ pub struct App {
     game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
-    asset_events: Receiver<Vec<u32>>,
+    pub(crate) asset_events: Receiver<Vec<u32>>,
     _asset_watcher: Box<dyn std::any::Any>,
     file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
@@ -846,6 +861,7 @@ impl App {
         log_load_errors(&mut log, &project);
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
+        lib.model_submeshes = project.model_submeshes();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -909,6 +925,7 @@ impl App {
                 Doc::scene(scene_path, Scene::new(name), String::new())
             }
         };
+        let (autosave, left) = crate::autosave::open(&root, &mut log);
         // Dev hook (screenshots/tests): TRINO_EDITOR_SELECT=<name>[,<name>…]
         // selects them (the first is active) and frames it in the Scene view.
         let mut cmds = Vec::new();
@@ -1192,6 +1209,7 @@ impl App {
             hierarchy_revealed: None,
             assets_tab,
             assets_filter: String::new(),
+            assets_folders: HashMap::new(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
@@ -1251,6 +1269,9 @@ impl App {
                 _ => None,
             },
             open_docs: Vec::new(),
+            problems: Default::default(),
+            autosave,
+            left,
             // Dev hook: TRINO_EDITOR_PALETTE=<query> opens the palette.
             palette: std::env::var("TRINO_EDITOR_PALETTE").ok(),
             play_here_on_start: matches!(
@@ -1380,6 +1401,7 @@ impl App {
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
+            lib: &self.lib,
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -1555,6 +1577,7 @@ impl App {
         self.scene_view.upload(&self.project, &all);
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
+        self.lib.model_submeshes = self.project.model_submeshes();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -1669,6 +1692,7 @@ impl App {
                     // `Auto` colliders follow model edits; impostor LOD
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
+                    self.lib.model_submeshes = self.project.model_submeshes();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -1885,6 +1909,23 @@ impl App {
                         .log
                         .toast(Level::Error, format!("{}: {e}", p.display())),
                 }
+            } else if s == trino_scene::tags::TAGS_FILE {
+                // The project's tags (issue #335): the Inspector offers them.
+                let read = text.as_deref().map(trino_scene::tags::TagList::from_ron);
+                match read.transpose() {
+                    Ok(tags) => {
+                        if tags != self.lib.tags {
+                            self.lib.tags = tags;
+                            self.log.toast(
+                                Level::Ok,
+                                format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                            );
+                        }
+                    }
+                    Err(e) => self
+                        .log
+                        .toast(Level::Error, format!("{}: {e}", p.display())),
+                }
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
                     Ok(Some(logical)) => {
@@ -1993,7 +2034,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
+    pub(crate) fn run(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
         match cmd {
             Cmd::Select(path) => {
                 // Selecting an entity or nothing leaves the asset shown in
@@ -2237,7 +2278,7 @@ impl App {
                 self.doc.selected = Some(new);
             }
             Cmd::MakePrefab(path, name) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
@@ -2320,6 +2361,17 @@ impl App {
                 self.dialog_error = None;
                 self.dialog = Some(d);
             }
+            // On an entity, a material is its model's.
+            Cmd::AddAssetUnder(AssetPayload::Material(l), path) => {
+                let platform = self.scene_view.target();
+                let target = crate::dress::Target::row(&self.doc.scene, &path, platform);
+                self.run(Cmd::PutMaterial(target, l), ctx)?;
+            }
+            Cmd::PutMaterial(target, material) => {
+                crate::dress::put(&mut self.doc.scene, &self.lib, &target, &material)?;
+                let on = target.label(&self.doc.scene);
+                self.log.info(format!("{material} on {on}"));
+            }
             Cmd::AddAssetUnder(payload, parent) => {
                 self.run(Cmd::AddAsset(payload, None), ctx)?;
                 // Re-target the Create just queued at the requested parent.
@@ -2354,6 +2406,9 @@ impl App {
                         e.transform.pos = [144.0, 104.0, 0.0];
                         e
                     }
+                    AssetPayload::Material(l) => {
+                        return Err(format!("{l} is a material: drop it on a model"));
+                    }
                 };
                 if let (AssetPayload::Prefab(l), DocKind::Prefab { logical }) =
                     (&payload, &self.doc.kind)
@@ -2374,7 +2429,7 @@ impl App {
                 self.mark_lib_changed();
             }
             Cmd::NewMaterial(name, def, assign) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if Named::of(&name, "materials", self.lib.materials.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid material name"));
                 }
                 let logical = format!("materials/{name}");
@@ -2673,7 +2728,10 @@ impl App {
                 }
                 let mut scene = Scene::new(name);
                 let mut ground = Entity::new("spawn");
-                ground.tags.push("spawn".into());
+                // (Not where the project's tag list would refuse it.)
+                if self.lib.tags.as_ref().is_none_or(|t| t.has("spawn")) {
+                    ground.tags.push("spawn".into());
+                }
                 scene.entities.push(ground);
                 // The scene in front stays open in its tab, edits and all.
                 self.show_scene(Doc::scene(path, scene, String::new()));
@@ -2980,7 +3038,7 @@ impl App {
 
     /// Whether `path` is a scene in front, parked under a prefab or in a
     /// tab.
-    fn scene_is_open(&self, path: &Path) -> bool {
+    pub(crate) fn scene_is_open(&self, path: &Path) -> bool {
         (self.doc.path == path && !self.doc.is_prefab())
             || self.parked.as_ref().is_some_and(|d| d.path == path)
             || self.open_docs.iter().any(|d| d.path == path)
@@ -2988,7 +3046,7 @@ impl App {
 
     /// Bring `doc` to front: the scene that was there stays open in its
     /// tab, with its edits and its Scene view.
-    fn show_scene(&mut self, doc: Doc) {
+    pub(crate) fn show_scene(&mut self, doc: Doc) {
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -3021,8 +3079,10 @@ impl App {
 
     /// Write every open document that has unsaved edits.
     pub fn save_all(&mut self) -> Result<(), String> {
+        let mut saved = Vec::new();
         if self.doc.dirty() {
             self.save_doc()?;
+            saved.push(self.doc.path.clone());
         }
         let mut lost = Vec::new();
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
@@ -3032,7 +3092,12 @@ impl App {
         }
         for (path, lost) in lost {
             self.warn_lost(&path, &lost);
+            saved.push(path);
         }
+        if !saved.is_empty() {
+            self.check_files(saved);
+        }
+        self.keep_unsaved();
         self.flush_pending();
         Ok(())
     }
@@ -3055,7 +3120,18 @@ impl App {
             format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
         );
         self.warn_lost(&path, &lost);
+        self.check_saved();
+        self.keep_unsaved();
         Ok(())
+    }
+
+    /// Keep the edits no file has, now (a save has just made them fewer, a
+    /// recovery more).
+    pub fn keep_unsaved(&mut self) {
+        if let Some(keep) = &mut self.autosave {
+            let others = self.parked.iter().chain(&self.open_docs);
+            keep.look(std::iter::once(&self.doc).chain(others));
+        }
     }
 
     fn handle_paste(&mut self, ctx: &egui::Context) {
@@ -3068,6 +3144,7 @@ impl App {
         let typed = !ctx.egui_wants_keyboard_input()
             && !flying
             && self.closing.is_none()
+            && self.left.is_empty()
             && self.dialog.is_none()
             && self.palette.is_none()
             && self.game_view.play.is_none();
@@ -3324,7 +3401,7 @@ impl App {
                         self.cmds.push(Cmd::Open(Dialog::new_scene()));
                     }
                     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
-                        self.cmds.push(Cmd::Open(Dialog::new_material()));
+                        self.cmds.push(Cmd::Open(Dialog::new_material("")));
                     }
                     if ui
                         .button(format!("{}  Fake Object…  (Shift+A)", icon::GHOST))
@@ -3925,15 +4002,18 @@ impl App {
                     ui.label(RichText::new(format!("{} {w}", icon::WARNING)).color(c::WARN));
                 }
                 if !self.resolved.warnings.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {} scene issue(s)",
-                            icon::WARNING,
-                            self.resolved.warnings.len()
-                        ))
-                        .color(c::WARN),
-                    )
-                    .on_hover_text(self.resolved.warnings.join("\n"));
+                    let text = RichText::new(format!(
+                        "{} {} scene issue(s)",
+                        icon::WARNING,
+                        self.resolved.warnings.len()
+                    ));
+                    let label = egui::Label::new(text.color(c::WARN));
+                    let r = ui
+                        .add(label.sense(egui::Sense::click()))
+                        .on_hover_text(self.resolved.warnings.join("\n"));
+                    if r.clicked() {
+                        self.cmds.push(Cmd::FocusTab(Tab::Problems));
+                    }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some(last) = self.log.last() {
@@ -4095,7 +4175,7 @@ impl App {
         add(
             "New material…".into(),
             "Create",
-            Cmd::Open(Dialog::new_material()),
+            Cmd::Open(Dialog::new_material("")),
         );
         add(
             "Export scene to game code…".into(),
@@ -4707,13 +4787,17 @@ impl App {
                 self.close_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Leave::Launcher => self.close_project = true,
+            Leave::Launcher => {
+                self.close_confirmed = true;
+                self.close_project = true;
+            }
             Leave::Tab => {
                 if let Some(i) = self.closing_tab_index() {
                     let d = self.open_docs.remove(i);
                     self.log.info(format!("closed {}", d.path.display()));
                 }
                 self.closing_tab = None;
+                self.keep_unsaved();
             }
             // After an update: the new editor on this project, then out.
             Leave::Restart => {
@@ -5009,9 +5093,10 @@ impl App {
         // (RMB is checked too: a flight the view didn't see end, because
         // another tab took its place, must not mute the shortcuts.)
         let flying = self.scene_view.flying() && ctx.input(|i| i.pointer.secondary_down());
-        // (Nor under the "unsaved changes" question: it must be answered
-        // first, and its Esc is its own.)
-        if ctx.egui_wants_keyboard_input() || flying || self.closing.is_some() {
+        // (Nor under the "unsaved changes" and "recover" questions: they must
+        // be answered first, and their Esc is their own.)
+        let asking = self.closing.is_some() || !self.left.is_empty();
+        if ctx.egui_wants_keyboard_input() || flying || asking {
             return;
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -5748,8 +5833,10 @@ impl eframe::App for App {
         self.scene_picker_window(&ctx);
         crate::update::frame(self, &ctx);
         self.leave_window(&ctx);
+        crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        self.poll_problems(&ctx);
         self.update_title(&ctx);
         #[cfg(test)]
         if let Some(demo) = &self.demo {
@@ -5762,6 +5849,7 @@ impl eframe::App for App {
         if settled {
             self.flush_pending();
         }
+        crate::autosave::frame(self, &ctx);
 
         if self.log.show_toasts(&ctx) {
             ctx.request_repaint();
@@ -5781,6 +5869,18 @@ impl eframe::App for App {
         self.flush_pending();
         if let Some(child) = self.play.take() {
             child.stop();
+        }
+        // The copies go when somebody said what to do with the edits. The
+        // window may also end with nobody asked: the display server went
+        // away, macOS' Quit.
+        let answered = self.close_confirmed || !self.any_dirty();
+        if !answered {
+            self.keep_unsaved();
+        }
+        match self.autosave.take() {
+            Some(keep) if answered => keep.end(),
+            Some(keep) => keep.leave(),
+            None => {}
         }
     }
 }
@@ -5854,6 +5954,7 @@ fn default_dock(width: f32) -> egui_dock::DockState<Tab> {
             Tab::Memory,
             Tab::Accessibility,
             Tab::Console,
+            Tab::Problems,
         ],
     );
     dock
@@ -5876,6 +5977,12 @@ impl egui_dock::TabViewer for TabView<'_> {
                 t = format!("{t}  {} {w}", icon::WARNING);
             }
         }
+        if *tab == Tab::Problems {
+            let n = self.app.problems_count();
+            if n > 0 {
+                t = format!("{t}  {n}");
+            }
+        }
         t.into()
     }
 
@@ -5888,6 +5995,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Scene
             | Tab::Game
             | Tab::Console
+            | Tab::Problems
             | Tab::Assets
             | Tab::Mixer
             | Tab::Quality
@@ -5972,6 +6080,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     physics_cells: app.physics_cells,
                     props_schema: app.lib.props_schema.as_ref(),
                     prefab: app.doc.is_prefab(),
+                    lib: &app.lib,
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,
@@ -6026,6 +6135,10 @@ impl egui_dock::TabViewer for TabView<'_> {
                         ViewAction::Drop(payload, at) => {
                             app.cmds.push(Cmd::AddAsset(payload, Some(at)))
                         }
+                        ViewAction::PutMaterial(target, material) => {
+                            app.cmds.push(Cmd::PutMaterial(target, material))
+                        }
+                        ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));
@@ -6055,6 +6168,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Memory => crate::panels::memory::ui(app, ui),
             Tab::Accessibility => crate::panels::access::ui(app, ui),
             Tab::Console => app.log.ui(ui),
+            Tab::Problems => crate::panels::problems::ui(app, ui),
             Tab::Ui => crate::panels::ui_screens::ui(app, ui),
             Tab::Localization => crate::panels::localization::ui(app, ui),
             Tab::Project => crate::panels::shipping::ui(app, ui),

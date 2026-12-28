@@ -10,8 +10,8 @@ use super::gizmo::{
     AXIS_COLORS, Gizmo, GizmoMode, Handle, RING, VIEW_RING_PX, dist_to_segment, plane_axes,
 };
 use super::group::{Edits, Group};
-use super::handle::{Along, PointDrag};
-use super::snap::Snap;
+use super::handle::{self, Along, PointDrag};
+use super::snap::{Snap, moved};
 use super::turn::{self, M3, V3, between, v3, vec3};
 use crate::gizmo::Proj;
 use crate::ops;
@@ -134,8 +134,8 @@ impl Spin {
 /// An in-progress gizmo drag.
 pub struct Drag {
     pub handle: Handle,
-    /// Axis handles are shared by move and scale: which one this drag is.
-    mode: GizmoMode,
+    /// The tool it is of. (Axis handles are shared by move and scale.)
+    pub mode: GizmoMode,
     /// The gizmo turns with the entity (local axes).
     local: bool,
     group: Group,
@@ -177,7 +177,7 @@ impl Drag {
         let along = match handle {
             Handle::Axis(k) => Some(Along::Line(axes[k])),
             Handle::Plane(k) => Some(Along::Plane(axes[k])),
-            Handle::Free | Handle::Vertex => Some(Along::Plane(proj.forward())),
+            Handle::Free | Handle::Vertex => Some(handle::screen(proj)),
             Handle::Ring(_) | Handle::ViewRing | Handle::Uniform => None,
         };
         let held = match along {
@@ -291,7 +291,7 @@ impl Drag {
                         _ => a.to_vec(),
                     };
                     let to = self.active + (to - h.at);
-                    let to = snap.position(self.active, to, &axes);
+                    let to = snap.position(self.active, to, &moved(self.active, to, axes));
                     self.change = Change::Placed(turn::IDENTITY, between(self.active, to));
                 }
             }

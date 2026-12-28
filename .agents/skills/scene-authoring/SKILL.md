@@ -332,6 +332,15 @@ props: Some((
 - **Types:** `I32`, `F32`, `Bool`, `Text`, `Vec2`, `Vec3`, `Color((r, g, b, a))`, `Asset("path")`,
   `Entity("path")`; lists: `I32s`, `F32s`, `Bools`, `Texts`, `Vec2s`, `Vec3s`, `Colors`, `Assets`,
   `Entities`. Keys and kinds up to 255 bytes. Floats finite.
+- **Types that need the schema** (scene v14, prefab v12, TSCN v18, ADR 0098): `Enum("walk")`,
+  `Enums([..])` and `Flags(["fire", "wind"])` name the field's `options: ["idle", "walk"]`;
+  `Struct([(key: "range", value: F32(2.5))])` and `Structs([[..], [..]])` have its `fields: [(key: ..,
+  default: ..)]` (four deep at most); `Block((entity: "gate", nth: 1))` and `Blocks([..])` point at the
+  second block of the kind `block: "door"` on `gate`. `Curve((post: Loop, keys: [(time: 0.0, value: 1.0),
+  (time: 2.0, value: 0.0)]))` is the body of a `.curve.ron`; it and structures need no schema. The game reads
+  the option's position (`get_enum`), a bit each (`get_flags`), `get_struct`, `get_list(..).fields(i)`,
+  `get_block`, `get_curve`: **never reorder `options`**, add at the end. Messages go to the end of the path:
+  `guard: props `stops[1].wait` is bool, but the schema has it as f32`.
 - **References** are name paths from the scene root (`gameplay/warp-exit`, as the game's
   `find` sees them). Inside a prefab instance the path goes through the instance and the
   prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
@@ -348,6 +357,12 @@ props: Some((
   scene of the project.
 - **Prefab overrides:** `(target: "bulb", props: [(key: "rate", value: F32(9.0))])`: a value of
   an existing key, same type.
+- **Several blocks** (scene v13, prefab v11, TSCN v17, ADR 0097): `blocks: [(kind: "mover", fields: [..]),
+  (kind: "trigger", enabled: false), (kind: "trigger", fields: [..])]` **instead of** `props`, in the order
+  the game reads them. Override of one: `(target: "bell", blocks: [(kind: "trigger", nth: 1, fields:
+  [(key: "n", value: I32(3))])])`, `nth` from 0 (`props: [..]` there is whichever block is first: with
+  several, name it). Read `baked.blocks(node)`, `block(node, "trigger", 1)`,
+  `block.enabled()`. Messages name one as `post [trigger #2]` (the second).
 - **Baked:** a scene with props bakes as TSCN v11 (the writer picks the lowest version that holds the
   scene: turned boxes alone are v10, neither is the v9 blob it always was). `scene export` writes `PROPS_BYTES` and `PROPS` (a `PropsSection`) beside `NODES`,
   the same bytes. Read with `BakedScene::props(node)` / `PROPS.props(node)`:
@@ -365,7 +380,11 @@ props: Some((
   its own `Bool` and walks `trino_core::path::Path::new(list, shape, closed)`. With the file, every kind and key must be in it and every
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
-  editor writes. Without the file, the first entity of a kind defines the types.
+  editor writes. Without the file, the first entity of a kind defines the types. A tool of the project may
+  write the file (`trino_scene::schema::PropsSchema`, `to_ron`, `problems`; the format is stable).
+- **Tags (`assets/tags.ron`, ADR 0104):** `(version: 1, tags: [(name: "player", help: "..")])`. With the
+  file, `scene check` refuses a tag that is not in it (and names the closest one); add a new tag
+  there first. Without it a tag is any text.
 
 ### Collision (issue #66, ADR 0035)
 

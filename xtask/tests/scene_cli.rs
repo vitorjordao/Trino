@@ -104,6 +104,27 @@ fn project(dir: &Path) {
     .unwrap();
 }
 
+/// With no file named the check reads the scenes in subfolders of `scenes/`:
+/// a mistake in one of them fails it.
+#[test]
+fn scene_check_reads_the_subfolders_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path());
+    let p = tmp.path().to_str().unwrap();
+    let deep = tmp.path().join("scenes/world/one");
+    std::fs::create_dir_all(&deep).unwrap();
+    let fine = "(version: 2, name: \"cave\", entities: [(name: \"marker\")])";
+    std::fs::write(deep.join("cave.scene.ron"), fine).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains(", 2 scene(s)"));
+    let broken = fine.replace("name: \"marker\"", "prefab: Some((path: \"gone\"))");
+    std::fs::write(deep.join("cave.scene.ron"), broken).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(!o.status.success());
+    assert!(text(&o.stderr).contains("cave.scene.ron"));
+}
+
 /// `scene check|export` follow the selected project (`--project`, as every
 /// other command does): they used to read the engine's own `scenes/` and
 /// `assets/` whatever project was selected, so a relative scene path of an
@@ -575,6 +596,39 @@ fn scene_check_holds_every_props_to_the_schema() {
     );
 }
 
+/// `assets/tags.ron` (issue #335): a misspelt tag fails the check, with the
+/// name it is closest to, only when the project lists its tags.
+#[test]
+fn scene_check_holds_the_tags_to_the_projects_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 11, name: "a", entities: [
+                (name: "gate", tags: ["door"], children: [(name: "spikes", tags: ["hazrad"])]),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(ok, "no list, no rule: {err}");
+    let list = tmp.path().join("assets/tags.ron");
+    let write = |t: &str| std::fs::write(&list, t).unwrap();
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazard", help: "Hurts")])"#);
+    let (ok, err) = check();
+    let want = "gate/spikes: tag `hazrad` is not in assets/tags.ron (did you mean `hazard`?)";
+    assert!(!ok && err.contains(want), "{err}");
+    assert!(!err.contains("`door`"), "{err}");
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazrad")])"#);
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+}
+
 /// What an instance gives a part is held to the schema, hidden or not, once;
 /// a target that names two parts is a warning and nothing more (issue #175).
 #[test]
@@ -625,6 +679,203 @@ fn scene_check_reads_what_instances_change() {
     assert!(ok, "{err}");
     let said = "twins: the override of `leg` changes the first of 2 parts named `leg`";
     assert!(err.contains("warning: ") && err.contains(said), "{err}");
+}
+
+/// Every check of `props` holds for each block of an entity with several, and
+/// says which (issue #325): the manifest, the kinds of two scenes, the
+/// schema, an instance's change, hidden entities too.
+#[test]
+fn scene_check_names_the_block() {
+    let tmp = tempfile::tempdir().unwrap();
+    let blocks = |v: &str| {
+        format!(
+            r#"blocks: [(kind: "sfx", fields: [(key: "play", value: Asset("sounds/pop"))]),
+                (kind: "warp", fields: [(key: "lift", value: F32(0.5))]),
+                (kind: "warp", enabled: false, fields: [{v}])]"#
+        )
+    };
+    let bad = r#"(key: "lift", value: I32(1)), (key: "cue", value: Asset("sounds/popp"))"#;
+    let a = format!(
+        r#"(version: 13, name: "a", entities: [(name: "pad", {})])"#,
+        blocks("")
+    );
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "pad2", {}),
+            (name: "s-1", prefab: Some((path: "prefabs/spawner", overrides: [
+                (target: "nozzle", blocks: [(kind: "coin", nth: 1, enabled: false)])])))])"#,
+        blocks(bad)
+    );
+    props_project(tmp.path(), &[("a.scene.ron", &a), ("b.scene.ron", &b)]);
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for want in [
+        "b.scene.ron: pad2 [warp #2]: props `lift` is i32, but `pad [warp]` in ",
+        "pad2 [warp #2]: props `cue` names the asset `sounds/popp`",
+        "s-1: override of `nozzle` changes its block `coin #2`, which the prefab does not have",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+    // With a schema, in what is hidden too.
+    std::fs::write(
+        tmp.path().join("assets/props.schema.ron"),
+        r#"(version: 1, kinds: [(kind: "sfx", fields: [(key: "play", default: Asset(""))]),
+            (kind: "warp", fields: [(key: "lift", default: F32(0.5), max: 1.0)]),
+            (kind: "spawner", fields: [(key: "what", default: Asset(""))])])"#,
+    )
+    .unwrap();
+    let far = r#"(key: "lift", value: F32(2.0))"#;
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "off", visible: false, {})])"#,
+        blocks(far)
+    );
+    std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    let (ok, err) = check();
+    let want = "off [warp #2]: props `lift` is 2, out of the schema's range";
+    assert!(!ok && err.matches(want).count() == 1, "{err}");
+    // An instance's change of a block that is gone, hidden or not: said once.
+    // And one that names no block, where there are several, is a warning.
+    let post = r#"(version: 11, root: (name: "post", blocks: [
+        (kind: "warp", fields: [(key: "lift", value: F32(0.5))]), (kind: "warp")]))"#;
+    std::fs::write(tmp.path().join("prefabs/post.prefab.ron"), post).unwrap();
+    let instance = |name: &str, visible: bool, change: &str| {
+        format!(
+            r#"(name: "{name}", visible: {visible}, prefab: Some((path: "prefabs/post", overrides: [
+                (target: "", {change})])))"#
+        )
+    };
+    let gone = r#"blocks: [(kind: "warp", nth: 2, enabled: false)]"#;
+    let first = r#"props: [(key: "lift", value: F32(0.7))]"#;
+    let write = |entities: &[String]| {
+        let b = format!(
+            r#"(version: 13, name: "b", entities: [{}])"#,
+            entities.join(", ")
+        );
+        std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    };
+    write(&[
+        instance("seen", true, gone),
+        instance("unseen", false, gone),
+        instance("far", false, first),
+    ]);
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for name in ["seen", "unseen"] {
+        let want = format!("b.scene.ron: {name}: override of `` changes its block `warp #3`");
+        assert_eq!(err.matches(&want).count(), 1, "{want}: {err}");
+    }
+    let want = "far: the `props` of the override of `` change the first of its 2 blocks";
+    let said = |err: &str| {
+        let line = err.lines().find(|l| l.contains(want));
+        line.is_some_and(|l| l.starts_with("warning: "))
+    };
+    assert!(said(&err), "{err}");
+    write(&[instance("far", false, first)]);
+    let (ok, err) = check();
+    assert!(ok && said(&err), "a warning refuses nothing: {err}");
+}
+
+/// Issue #326: what is wrong with a choice, a flag, a field of a structure, a
+/// reference to a block or a curve is said with the entity and the path of
+/// the key, and so is an asset or a reference inside a structure.
+#[test]
+fn scene_check_names_the_field_in_a_structure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scene = |fields: &str| {
+        format!(
+            r#"(version: 14, name: "a", entities: [
+                (name: "yard", children: [(name: "guard", props: Some((kind: "guard", fields: [{fields}])))]),
+                (name: "gate", visible: false, props: Some((kind: "door"))),
+                (name: "s-1", prefab: Some((path: "prefabs/spawner"))),
+            ])"#
+        )
+    };
+    props_project(tmp.path(), &[]);
+    let write = |to: &str, text: &str| std::fs::write(tmp.path().join(to), text).unwrap();
+    let schema = |opens: &str| {
+        format!(
+            r#"(version: 1, kinds: [
+                (kind: "door"),
+                (kind: "guard", fields: [
+                    (key: "mode", default: Enum("walk"), options: ["idle", "walk"]),
+                    (key: "hurt_by", default: Flags([]), options: ["fire"]),
+                    (key: "stops", default: Structs([]), fields: [
+                        (key: "wait", default: F32(1.0), min: 0.0),
+                        (key: "cue", default: Asset("")),
+                        (key: "to", default: Entity("")),
+                        (key: "opens", default: Block((entity: "")), block: "{opens}"),
+                    ]),
+                    (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+                ]),
+            ])"#
+        )
+    };
+    write("assets/props.schema.ron", &schema("door"));
+    let prefab = |to: &str| {
+        format!(
+            r#"(version: 12, root: (name: "spawner", props: Some((kind: "guard", fields: [
+                (key: "stops", value: Structs([[], [(key: "to", value: Entity("{to}"))]]))]))))"#
+        )
+    };
+    write("prefabs/spawner.prefab.ron", &prefab("."));
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let good = r#"(key: "mode", value: Enum("idle")), (key: "hurt_by", value: Flags(["fire"])),
+        (key: "stops", value: Structs([[(key: "cue", value: Asset("sounds/pop"))]]))"#;
+    write("scenes/a.scene.ron", &scene(good));
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+    for (field, want) in [
+        (
+            r#"(key: "mode", value: Enum("fly"))"#,
+            "`mode` is `fly`, which is not one of the schema's options (idle, walk)",
+        ),
+        (
+            r#"(key: "hurt_by", value: Flags(["mud"]))"#,
+            "`hurt_by` is `mud`, which is not one",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[], [(key: "wait", value: F32(-1.0))]]))"#,
+            "`stops[1].wait` is -1, out of the schema's range",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "cue", value: Asset("sounds/popp"))]]))"#,
+            "`stops[0].cue` names the asset `sounds/popp`",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "opens", value: Block((entity: "gate")))]]))"#,
+            "`stops[0].opens` refers to `gate`, which is not in the scene",
+        ),
+        (
+            r#"(key: "fade", value: Curve((keys: [])))"#,
+            "`fade`: a curve needs at least one key",
+        ),
+    ] {
+        write("scenes/a.scene.ron", &scene(field));
+        let (ok, err) = check();
+        let want = format!("a.scene.ron: yard/guard: props {want}");
+        assert!(!ok && err.contains(&want), "{want}: {err}");
+    }
+    write("scenes/a.scene.ron", &scene(good));
+    write("prefabs/spawner.prefab.ron", &prefab("yard/guard"));
+    let (ok, err) = check();
+    let want =
+        "part `spawner`: props `stops[1].to` refers to `yard/guard`, a path from the scene root";
+    assert!(!ok && err.contains(want), "{err}");
+    write("prefabs/spawner.prefab.ron", &prefab("."));
+    write("assets/props.schema.ron", &schema("gate"));
+    let (ok, err) = check();
+    assert!(
+        !ok && err.contains("`gate` is not a kind of this schema"),
+        "{err}"
+    );
 }
 
 /// Two rotations in one transform are a warning, a `quat` that is none is an

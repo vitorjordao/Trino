@@ -286,7 +286,8 @@ pub fn scene_groups(scene: &Scene) -> Vec<String> {
 
 /// Every `Asset` (and `Assets`) value of the entities' `props` as `target`
 /// resolves the scene, prefab parts and instance overrides included: (the
-/// entity's name path, the key, the asset path, the entity's cell).
+/// entity's name path (with the block, when it has several), the key, the
+/// asset path, the entity's cell).
 pub fn props_assets(
     scene: &Scene,
     lib: &Library,
@@ -294,10 +295,11 @@ pub fn props_assets(
 ) -> Vec<(String, String, String, u8)> {
     let mut out = Vec::new();
     for item in resolve_for(scene, lib, 0.0, target).items {
-        let Some(props) = &item.props else { continue };
-        for f in &props.fields {
-            for a in f.value.assets() {
-                out.push((item.name.clone(), f.key.clone(), a.to_string(), item.cell));
+        for (at, p) in item.blocks_at() {
+            for (key, v) in p.fields.iter().flat_map(|f| f.leaves()) {
+                for a in v.assets() {
+                    out.push((at.clone(), key.to_string(), a.to_string(), item.cell));
+                }
             }
         }
     }
@@ -345,7 +347,7 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
     let mut from_props: Vec<String> = Vec::new();
     for target in Target::EVERY {
         for item in resolve_for(scene, lib, 0.0, target).items {
-            for f in item.props.iter().flat_map(|p| &p.fields) {
+            for f in item.blocks().flat_map(|p| &p.fields) {
                 for a in f.value.assets().into_iter().filter(|a| !a.is_empty()) {
                     add(a, item.cell);
                     from_props.push(a.to_string());

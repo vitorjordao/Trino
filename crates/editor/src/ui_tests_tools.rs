@@ -531,7 +531,7 @@ fn vertex_and_surface_snap_by_toggle_and_by_key() {
 
 /// Press the green arrow of the active entity and go up, the button still
 /// down at the end. How the arrow goes on the screen, a pixel long.
-fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
+pub(crate) fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
     let (g, p) = (gizmo(h), proj(h));
     let px = |k: f32| {
         p.project(g.origin + Vec3::new(0.0, g.len * k, 0.0))
@@ -802,6 +802,22 @@ fn a_value_held_is_written_when_the_focus_goes() {
         }
         panic!("still measuring");
     };
+    // What was written before reloads the project when its bake is done, at any
+    // moment, and measures again: a press then may land beside the widget. It
+    // is made again, and only then.
+    let hold = |h: &mut Harness<'static, App>,
+                told: bool,
+                drag: &dyn Fn(&Harness<'static, App>) -> [Pos2; 2],
+                wrote: &dyn Fn() -> bool| {
+        for _ in 0..5 {
+            measured(h);
+            let loaded = h.state().project.generation;
+            lose_the_focus_holding(h, drag(h), told);
+            if wrote() || h.state().project.generation == loaded {
+                break;
+            }
+        }
+    };
     for told in [true, false] {
         let sound = "music/theme";
         let clear = Cmd::SetAudioKey(sound.into(), "quality", None);
@@ -814,11 +830,14 @@ fn a_value_held_is_written_when_the_focus_goes() {
             now.is_some_and(|(_, i)| i.logical == sound && i.quality.is_none())
         });
         h.get_by_label("Vorbis quality").scroll_to_me();
-        measured(&mut h);
         assert_eq!(written(sound, "quality"), None);
-        let slider = h.get_by_label("Vorbis quality").rect();
-        let at = |x: f32| Pos2::new(slider.min.x + x, slider.center().y);
-        lose_the_focus_holding(&mut h, [at(8.0), at(60.0)], told);
+        let slide = |h: &Harness<'static, App>| {
+            let slider = h.get_by_label("Vorbis quality").rect();
+            [8.0, 60.0].map(|x| Pos2::new(slider.min.x + x, slider.center().y))
+        };
+        hold(&mut h, told, &slide, &|| {
+            written(sound, "quality").is_some()
+        });
         let quality = written(sound, "quality");
         assert!(quality.is_some_and(|q| q > 1.0), "{told}: {quality:?}");
 
@@ -831,11 +850,13 @@ fn a_value_held_is_written_when_the_focus_goes() {
             now.is_some_and(|(_, i, _)| i.logical == photo && i.settings.min_psnr == Some(before))
         });
         let shown = format!("{before:.1} dB");
-        let of = |h: &Harness<'static, App>| h.get_by_value(&shown).rect();
         h.get_by_value(&shown).scroll_to_me();
-        measured(&mut h);
-        let from = of(&h).center();
-        lose_the_focus_holding(&mut h, [from, from + Vec2::new(60.0, 0.0)], told);
+        let pull = |h: &Harness<'static, App>| {
+            let from = h.get_by_value(&shown).rect().center();
+            [from, from + Vec2::new(60.0, 0.0)]
+        };
+        let wrote = || written(photo, "min_psnr") != Some(before);
+        hold(&mut h, told, &pull, &wrote);
         let after = written(photo, "min_psnr").unwrap();
         assert!(after > before + 1.0, "{told}: {before} to {after}");
     }

@@ -42,6 +42,9 @@ pub struct Library {
     /// What the project's `props` hold (`assets/props.schema.ron`, issue
     /// #175); `None` without the file, and nothing is checked against it.
     pub props_schema: Option<crate::schema::PropsSchema>,
+    /// The tags an entity may have (`assets/tags.ron`, issue #335); `None`
+    /// without the file, and a tag is any text.
+    pub tags: Option<crate::tags::TagList>,
     /// Files that failed to parse (path: error) — shown, never fatal.
     pub errors: Vec<String>,
 }
@@ -86,6 +89,10 @@ impl Library {
         }
         match crate::schema::PropsSchema::load(root) {
             Ok(s) => lib.props_schema = s,
+            Err(e) => lib.errors.push(e),
+        }
+        match crate::tags::TagList::load(root) {
+            Ok(t) => lib.tags = t,
             Err(e) => lib.errors.push(e),
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {
@@ -196,8 +203,9 @@ impl Library {
     /// prefab (Unity's *Apply overrides*): the prefab changes for every
     /// instance, this instance's overrides are cleared. Returns the prefab's
     /// logical path and new content for the caller to save. Stale overrides
-    /// (targets renamed away) are dropped and reported in the error-free
-    /// path as part of the returned list.
+    /// (targets renamed away, blocks of props a part does not have any more)
+    /// are dropped and reported in the error-free path as part of the
+    /// returned list.
     pub fn apply_overrides_to_prefab(
         &mut self,
         scene: &mut Scene,
@@ -215,7 +223,9 @@ impl Library {
             .prefabs
             .get_mut(&instance.path)
             .ok_or_else(|| format!("unknown prefab `{}`", instance.path))?;
-        let stale = apply_overrides(&mut prefab.root, &instance.overrides);
+        let mut stale = apply_overrides(&mut prefab.root, &instance.overrides);
+        let blocks = instance.overrides.iter();
+        stale.extend(blocks.flat_map(|o| o.stale_blocks(&prefab.root)));
         instance.overrides.clear();
         Ok((instance.path.clone(), prefab.clone(), stale))
     }

@@ -589,24 +589,21 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
         .collect();
     let _ = writeln!(
         out,
-        "\n// Typed game data of the nodes (`props`): one entry per node that has any,\n\
-         // its index in `NODES`. Read it with `PROPS.props(node)`; entity fields are\n\
-         // node indices into `NODES`."
+        "\n// Typed game data of the nodes (`props`): one entry per block, in order, with\n\
+         // its node's index in `NODES`. Read a node's first with `PROPS.props(node)` and\n\
+         // all of them with `PROPS.blocks(node)`; entity fields are node indices into\n\
+         // `NODES`."
     );
     for n in &resolved.props {
         let at = names.get(n.node as usize).copied().unwrap_or("?");
-        let fields: Vec<String> = n
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.key, crate::props::describe(&f.value)))
-            .collect();
         let _ = writeln!(
             out,
-            "// node {} \"{}\" kind \"{}\": {}",
+            "// node {} \"{}\" kind \"{}\"{}: {}",
             n.node,
             esc(at).replace('\n', " "),
             esc(&n.kind).replace('\n', " "),
-            fields.join(", ").replace('\n', " ")
+            if n.enabled { "" } else { " (disabled)" },
+            crate::props::describe_fields(&n.fields).replace('\n', " ")
         );
     }
     let _ = writeln!(

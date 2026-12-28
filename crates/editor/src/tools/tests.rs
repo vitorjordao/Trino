@@ -12,7 +12,7 @@ use super::group::Frame;
 use super::snap::{Snap, Steps};
 use super::targets::Work;
 use super::{Held, Look, Pivot, Space, Tools};
-use crate::gizmo::Proj;
+use crate::gizmo::{OrbitCam, Proj, axis_view};
 use crate::ops;
 use crate::project::{ModelAsset, Project};
 use crate::viewport::ViewInput;
@@ -48,6 +48,8 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
             (min[k], max[k]) = (min[k].min(v), max[k].max(v));
         }
     }
+    let mut reach = vec![None; mesh.joint_count()];
+    mesh.joint_reach(&mut reach);
     let logical = format!("models/{name}");
     ModelAsset {
         name: name.into(),
@@ -57,8 +59,10 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         joints: 0,
         joint_names: Vec::new(),
         clips: Vec::new(),
+        submeshes: Vec::new(),
         min,
         max,
+        reach,
         center: [0.0; 3],
         radius: 1.0,
         source: String::new(),
@@ -151,6 +155,7 @@ impl World {
             scene_path: std::path::Path::new(""),
             physics_cells: u64::MAX,
             props_schema: self.lib.props_schema.as_ref(),
+            lib: &self.lib,
             prefab: false,
             access: (&self.palettes, Default::default()),
             captions: None,
@@ -198,6 +203,21 @@ pub(super) fn view(eye: Vec3, target: Vec3) -> Proj {
     };
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
     Proj::new(&cam, (800, 600), rect)
+}
+
+/// The six views along an axis from `dist` metres, parallel and in
+/// perspective: which axis, and the view.
+pub(super) fn axis_views(target: Vec3, dist: f32) -> Vec<(usize, Proj)> {
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let views = [true, false].map(|ortho| {
+        (0..6).map(move |side| {
+            let mut cam = OrbitCam::default();
+            (cam.yaw, cam.pitch) = axis_view(side, 0.6);
+            (cam.target, cam.dist, cam.ortho) = (target, dist, ortho);
+            (side % 3, Proj::new(&cam.camera(), (800, 600), rect))
+        })
+    });
+    views.into_iter().flatten().collect()
 }
 
 fn vertex() -> Held {
@@ -1159,5 +1179,40 @@ fn big_scene_drag_times() {
         let mean = started.elapsed() / 200;
         println!("{name}: first {first:?}, then {mean:?} a place, worst {worst:?}");
         println!("    {:?}", tools.work);
+    }
+}
+
+/// The middle of the Move tool in the front view from 40 m: nothing along the
+/// view, neither what the sums leave there nor a step of the grid.
+#[test]
+fn a_move_in_an_axis_view_keeps_the_depth() {
+    let pos = [0.1, 0.2, 0.123_456_7];
+    for (axis, proj) in axis_views(Vec3::ZERO, 40.0) {
+        for grid in [false, true] {
+            let mut w = World::new(vec![drawn("a", "box", pos)]);
+            let steps = Steps {
+                length: 0.5,
+                grid,
+                ..Steps::default()
+            };
+            let held = Held {
+                snap: Snap { on: grid, steps },
+                ..Held::default()
+            };
+            let mut tools = Tools::default();
+            let from = proj.project(Vec3::new(pos[0], pos[1], pos[2])).unwrap();
+            let input = w.input(&[0], &[]);
+            let mode = GizmoMode::Translate;
+            let g = tools.gizmo(mode, &proj, &input).unwrap();
+            assert!(tools.begin(&g, mode, (Handle::Free, None), &proj, &input, from));
+            let to = from + Vec2::new(110.0, 65.0);
+            let edits = tools.drag(&proj, &input, to, &held).unwrap();
+            w.scene.entities[0].transform = edits[0].1;
+            let now = w.scene.entities[0].transform.pos;
+            for k in 0..3 {
+                let same = now[k].to_bits() == pos[k].to_bits();
+                assert_eq!(same, k == axis, "{now:?} from {axis}, grid {grid}");
+            }
+        }
     }
 }

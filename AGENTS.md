@@ -641,12 +641,35 @@ since #122.
     with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
     bake and the export refuse what it does not allow. It is never baked and fills nothing in.
     Without it: as before, and no Props section in the Inspector.
-  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - Editor: `panels/props.rs`, `tools/prop_gizmo.rs::drawn` (metres, not scaled by the entity unless the
+    gizmo says so).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
   - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
     whole canonical text. `lost_comments` is what the editor then says it lost.
   - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
+- **Several blocks of props (2026-12-27, ADR 0097, issue #325):** one block is `Entity::props`, several
+  are `Entity::blocks` (scene v13, prefab v11): read `Entity::blocks()` / `DrawItem::blocks()`, never
+  `props` alone; write `set_blocks`. TSCN v17 only for a node with several or a disabled one: an entry per
+  block in the props section, the disabled flag in the top bit of the kind's length. `BlockOverride` names
+  a block by (kind, nth from 0). Tests: `crates/scene/tests/blocks.rs`.
+- **Tag list, Problems tab, kept edits (2026-12-27, ADR 0104, issue #335):** no format changes.
+  - `assets/tags.ron` (`trino_scene::tags`, `Library::tags`), optional: with it `scene check` refuses
+    any other tag and the Inspector's "+ tag" menu offers the list. The bake does not ask.
+  - `trino_asset_pipeline::scene_check` (`Checker`, `Problem`) **is** `cargo xtask scene check`; a new
+    rule goes there, so that the terminal and the editor say the same. `Resolved::warned(i)` is whose
+    warning `i` is: warn while the entity is visited, or through `warn_of`.
+  - Editor: `panels/problems.rs` (Window › Problems; each save checks the saved file on a thread, a click
+    leads to the entity), `autosave.rs` (`target/editor/autosave/<session>/`, a held file lock says the
+    editor lives; the next start offers what a dead one left). `TRINO_EDITOR_AUTOSAVE=<seconds>|off`;
+    scripted runs keep nothing.
+  - Tests: `crates/asset-pipeline/tests/scene_check.rs`, `crates/editor/src/ui_tests_problems.rs`.
+- **More types of props (2026-12-27, ADR 0098, issue #326):** `Enum`, `Flags`, `Struct`, `Block`, `Curve`
+  (+ `Enums`, `Structs`, `Blocks`); scene v14, prefab v12, TSCN v18 only for a scene that uses one. Names in
+  RON, the option's index or bit in the blob (`options` of the schema: new ones at the end). A structure's
+  fields are records of the same table, level by level, `last` on the final one: the writer is
+  `props::write_section`, the validator reads each record once. `PropFields` reads a block and a structure.
+  Editor: `panels/props.rs`, tests in `ui_tests_props.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that
@@ -664,11 +687,20 @@ since #122.
 - **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
   light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
   - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
-    `ViewAction::SetShape` with whole values, one undo step.
+    `ViewAction::SetShape` with whole values, one undo step. It stays its own tool's until the button is up
+    (`Tools::busy`), whatever key is pressed.
+  - A dot on a line seen end on goes nowhere (`handle::can_go`): test a new one in the six axis views too
+    (`tools/tests.rs::axis_views`).
   - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
     label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
     what differs is another field of the block named by its key.
   - Tests: `tools/knobs/tests.rs`, `ui_tests_handles.rs`, `crates/scene/tests/props_schema.rs`.
+- **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
+  from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
+  a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
+  what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
+  editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
+  by decision: write `*.material.ron` files, or play the open scene.
 - **Paths (2026-12-28, ADR 0108, issue #338, its points not yet dragged):** `trino_core::path::Path` over a
   `const`, a slice or a baked `Vec3s`: straight or centripetal Catmull-Rom, open or closed, by segment or by
   distance, the same bits on every target.

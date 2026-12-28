@@ -2,12 +2,13 @@
 //! there are, that they go with the mouse, what they write and when a drag
 //! on one ends. The forms' own sums are in [`super::super::volume`].
 
+use trino_scene::schema::PropsSchema;
 use trino_scene::{
-    Entity, Override, Prefab, PrefabInstance, PropsComponent, RampDirDef, Transform,
+    BlockOverride, Entity, Override, Prefab, PrefabInstance, PropsComponent, RampDirDef, Transform,
 };
 
 use super::super::snap::Steps;
-use super::super::tests::{World, drawn, view};
+use super::super::tests::{World, axis_views, drawn, view};
 use super::*;
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
@@ -29,6 +30,7 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
 fn guard(fields: &[(&str, PropValue)]) -> Option<PropsComponent> {
     Some(PropsComponent {
         kind: "guard".into(),
+        enabled: true,
         fields: fields
             .iter()
             .map(|(k, v)| PropField::new(*k, v.clone()))
@@ -61,6 +63,8 @@ fn input<'a>(w: &'a World, sel: Option<&'a [usize]>) -> ViewInput<'a> {
 }
 
 const ABOUT: Vec3 = Vec3::new(0.0, 1.0, 0.0);
+/// The first entity selected.
+const SEL: Option<&[usize]> = Some(&[0]);
 
 fn things_of(w: &World, sel: Option<&[usize]>, proj: &Proj) -> Vec<Thing> {
     things(&input(w, sel), proj, ABOUT)
@@ -146,6 +150,15 @@ fn views() -> [Proj; 3] {
 /// Entities with every kind of dot, each under a parent that turns, scales
 /// and mirrors.
 fn one_of_each() -> World {
+    one_of_each_under(Transform {
+        pos: [0.5, 0.5, 0.0],
+        rot: [10.0, 35.0, 5.0],
+        scale: [-1.5, 1.0, 0.8],
+        ..Transform::default()
+    })
+}
+
+fn one_of_each_under(transform: Transform) -> World {
     let mut all = Vec::new();
     for (name, shape) in [
         (
@@ -159,7 +172,7 @@ fn one_of_each() -> World {
             "capsule",
             ShapeDef::Capsule {
                 radius: 0.4,
-                height: 2.0,
+                height: 6.0,
             },
         ),
         (
@@ -205,25 +218,32 @@ fn one_of_each() -> World {
         ("speed", PropValue::F32(3.0)),
     ]);
     all.push(e);
-    let mut parent = Entity::new("parent").at([0.5, 0.5, 0.0]);
-    parent.transform = Transform {
-        rot: [10.0, 35.0, 5.0],
-        scale: [-1.5, 1.0, 0.8],
-        ..parent.transform
-    };
+    let mut e = Entity::new("zone");
+    e.props = Some(block(
+        "zone",
+        &[
+            ("size", PropValue::Vec3([2.0, 1.0, 1.5])),
+            ("center", PropValue::Vec3([0.1, 0.3, 0.2])),
+        ],
+    ));
+    all.push(e);
+    let mut parent = Entity::new("parent");
+    parent.transform = transform;
     parent.children = all;
     world(vec![parent])
 }
 
-/// Every dot of every kind, from three sides: taken to where its number
-/// would be another, it is there, under the mouse, and the file says so.
-/// Back where it began, the file has its bits.
+/// Every dot of every kind, from three sides and along each axis: taken to
+/// where its number would be another, it is there, under the mouse, and the
+/// file says so. Back where it began, the file has its bits. The ones seen
+/// end on stay.
 #[test]
 fn every_dot_goes_with_the_mouse() {
-    let mut seen = 0;
-    for proj in views() {
+    let (mut seen, mut still, mut shared) = (0, 0, 0);
+    let along = axis_views(ABOUT, 14.0).into_iter().map(|v| v.1);
+    for proj in views().into_iter().chain(along) {
         let first = one_of_each();
-        let mut all: Vec<Option<Vec<usize>>> = (0..8).map(|i| Some(vec![0, i])).collect();
+        let mut all: Vec<Option<Vec<usize>>> = (0..9).map(|i| Some(vec![0, i])).collect();
         all.push(None);
         for sel in all {
             let sel = sel.as_deref();
@@ -231,48 +251,84 @@ fn every_dot_goes_with_the_mouse() {
             assert!(!before.is_empty(), "{sel:?}");
             for (i, t) in before.iter().enumerate() {
                 for (dot, at) in t.dots() {
+                    let mut tools = Tools::default();
+                    let held = Held::default();
+                    if !t.can_go(dot, at, &proj) {
+                        let p = proj.project(at).unwrap();
+                        let mouse = holding(p, p + Vec2::new(9.0, 5.0), true);
+                        let input = input(&first, sel);
+                        let (shown, _) = tools.shape(&proj, &input, ABOUT, &mouse, &held);
+                        assert!(shown.on() && shown.hot != Some((i, dot)), "{dot:?}");
+                        still += 1;
+                        continue;
+                    }
+                    // (Farther the more it goes toward the eye.)
+                    let far = |all: Vec<Vec3>| {
+                        let from = proj.project(at).unwrap();
+                        let px = |to: Vec3| (proj.project(to).unwrap() - from).length();
+                        let to = all.into_iter().find(|to| px(*to) >= 9.0);
+                        to.unwrap_or_else(|| panic!("{sel:?} {dot:?}"))
+                    };
+                    let farther =
+                        |out: Vec3| far([0.4, 0.8, 1.6, 3.2].map(|by| at + out * by).to_vec());
                     let to = match (dot, &t.kind) {
                         (Dot::Of(Part::Center), _) => {
                             let (u, v) = across(proj.forward());
                             at + u * 0.4 - v * 0.3
                         }
                         (Dot::Of(_), Kind::Collider { volume, .. } | Kind::Prop { volume, .. }) => {
-                            at + turn::unit(at - volume.at(Part::Center)) * 0.4
+                            farther(turn::unit(at - volume.at(Part::Center)))
                         }
-                        (Dot::Reach(dir), _) => at + dir * 0.7,
+                        (Dot::Reach(dir), _) => farther(dir),
                         (Dot::Cone { outer, side }, Kind::Light { lit, .. }) => {
-                            let LightKind::Spot { dir, .. } = lit.kind else {
+                            let LightKind::Spot {
+                                dir,
+                                inner: i,
+                                outer: o,
+                            } = lit.kind
+                            else {
                                 panic!("a cone of a point light");
                             };
-                            let a = if outer { 42.0f32 } else { 9.0 }.to_radians();
-                            lit.pos + (dir * a.cos() + side * a.sin()) * lit.radius
+                            let to = |a: f32| {
+                                let (s, c) = a.to_radians().sin_cos();
+                                lit.pos + (dir * c + side * s) * lit.radius
+                            };
+                            // The first angle that is far enough, either way:
+                            // seen edge on, the arc turns back farther on.
+                            let (now, most) = if outer {
+                                (o, 90.0)
+                            } else {
+                                (i, o.to_degrees())
+                            };
+                            let now = now.to_degrees().round();
+                            let near = (1..90).flat_map(|d| [now - d as f32, now + d as f32]);
+                            let near = near.filter(|a| (1.0..=most).contains(a));
+                            far(near.map(to).collect())
                         }
                         (Dot::Sun, Kind::Sun { about, far, .. }) => {
                             let [x, y, z] = sun_dir(-20.0, 50.0);
                             // (On the side the dot is on.)
                             let d = Vec3::new(x, y, z);
                             let front = (at - *about).dot(proj.forward()) <= 0.0;
-                            if (d.dot(proj.forward()) >= 0.0) != front {
-                                continue;
-                            }
-                            *about - d * *far
+                            let same = (d.dot(proj.forward()) >= 0.0) == front;
+                            *about - d * if same { *far } else { -*far }
                         }
                         other => panic!("{other:?}"),
                     };
                     let (Some(p), Some(q)) = (proj.project(at), proj.project(to)) else {
                         panic!("{dot:?} is in view");
                     };
-                    // (A line seen end on goes nowhere, and says so.)
-                    if (q - p).length() < 9.0 {
-                        continue;
-                    }
                     let mut w = one_of_each();
-                    let mut tools = Tools::default();
-                    // (Two dots at one place: the nearest is the first.)
-                    let held = Held::default();
                     let mouse = holding(p, p + (q - p) * 0.5, true);
                     let (shown, edit) = tools.shape(&proj, &input(&w, sel), ABOUT, &mouse, &held);
-                    if shown.hot != Some((i, dot)) {
+                    let hot = shown.hot.unwrap();
+                    if hot != (i, dot) {
+                        // (Another thing's, at the same place: the first.)
+                        let mut others = things_of(&first, sel, &proj)[hot.0].dots().into_iter();
+                        let at = others.find(|d| d.0 == hot.1).unwrap().1;
+                        assert!(hot.0 != i, "{sel:?} {dot:?} {hot:?}");
+                        assert!((proj.project(at).unwrap() - p).length() < 2.0 * ONE_PLACE_PX);
+                        shared += 1;
                         continue;
                     }
                     edit.unwrap().apply(&mut w.scene);
@@ -301,8 +357,8 @@ fn every_dot_goes_with_the_mouse() {
             }
         }
     }
-    // (51 dots from three sides, less the ones end on or behind another.)
-    assert!(seen > 100, "{seen}");
+    // (66 dots, from fifteen sides.)
+    assert_eq!((seen, still, shared), (932, 55, 3));
 }
 
 /// A dot for each number the file has, and for nothing else.
@@ -324,6 +380,7 @@ fn what_has_dots() {
     // The guard: a ball and its offset; the offset of none; a point; a box
     // with none. No path (its points are another tool's), no speed.
     assert_eq!(count(7), [7, 1, 6]);
+    assert_eq!(count(8), [7], "a box and its offset");
     // A parent has none of its children's.
     assert!(things_of(&w, Some(&[0]), &proj).is_empty());
     // The sun where nothing is selected; a prefab has none.
@@ -424,6 +481,132 @@ fn an_instance_has_the_dots_of_its_overrides() {
     assert_eq!(w.scene.entities[0], want);
 }
 
+fn block(kind: &str, fields: &[(&str, PropValue)]) -> PropsComponent {
+    PropsComponent {
+        kind: kind.into(),
+        ..guard(fields).unwrap()
+    }
+}
+
+/// Of an entity with several blocks each has its dots, a second of one kind
+/// too, around its own offset; a drag writes the block it is of.
+#[test]
+fn each_block_has_its_own_dots() {
+    let zone = |x: f32| {
+        block(
+            "zone",
+            &[
+                ("size", PropValue::Vec3([1.0; 3])),
+                ("center", PropValue::Vec3([x, 0.0, 0.0])),
+            ],
+        )
+    };
+    let plain = block("nobody", &[("size", PropValue::Vec3([1.0; 3]))]);
+    let sel: Option<&[usize]> = Some(&[0]);
+    let face = Dot::Of(Part::Face(0, true));
+    // One in `props` and the rest in `blocks`, or all of them there.
+    for apart in [true, false] {
+        let mut e = Entity::new("e");
+        let all = [zone(0.0), plain.clone(), zone(3.0)];
+        if apart {
+            e.props = Some(all[0].clone());
+            e.blocks = all[1..].to_vec();
+        } else {
+            e.set_blocks(all.to_vec());
+        }
+        let mut w = world(vec![e.clone()]);
+        let centers: Vec<f32> = things_of(&w, sel, &views()[0])
+            .iter()
+            .map(|t| match &t.kind {
+                Kind::Prop { volume, .. } => volume.at(Part::Center).x,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(centers, [0.0, 3.0]);
+        let x = Vec3::new(0.5, 0.0, 0.0);
+        take(&mut w, sel, 1, face, x, &steps(0.5));
+        let mut want = e;
+        let second = want.blocks_mut().nth(2).unwrap();
+        second.fields[0].value = PropValue::Vec3([1.5, 1.0, 1.0]);
+        second.fields[1].value = PropValue::Vec3([3.25, 0.0, 0.0]);
+        assert_eq!(w.scene.entities[0], want);
+    }
+}
+
+/// An instance names a block by its kind and which of them it is: its dots
+/// write that, and of two that say one thing the last, which has its way.
+#[test]
+fn an_instances_blocks_have_dots() {
+    let zone = |size: f32| block("zone", &[("size", PropValue::Vec3([size; 3]))]);
+    let mut root = Entity::new("tower");
+    root.set_blocks(vec![zone(1.0), zone(2.0)]);
+    let mut e = Entity::new("here");
+    let mut instance = PrefabInstance::new("prefabs/tower");
+    let by = |nth: usize, size: f32| BlockOverride {
+        kind: "zone".into(),
+        nth,
+        fields: zone(size).fields,
+        ..Default::default()
+    };
+    instance.overrides = vec![Override {
+        props: zone(3.0).fields,
+        blocks: vec![by(1, 4.0), by(0, 7.0), by(7, 6.0)],
+        ..Default::default()
+    }];
+    e.prefab = Some(instance);
+    let mut w = world(vec![e]);
+    let prefab = Prefab::new(root);
+    w.lib.prefabs.insert("prefabs/tower".into(), prefab);
+    w.resolve();
+    let sel: Option<&[usize]> = Some(&[0]);
+    let sizes = |w: &World| -> Vec<f32> {
+        let all = things_of(w, sel, &views()[0]);
+        let size = |t: &Thing| match &t.kind {
+            Kind::Prop {
+                volume:
+                    Volume {
+                        form: Form::Box(size),
+                        ..
+                    },
+                ..
+            } => size[0],
+            other => panic!("{other:?}"),
+        };
+        all.iter().map(size).collect()
+    };
+    // (The first block's size is the 7 that is said last.)
+    assert_eq!(sizes(&w), [4.0, 7.0]);
+    let mut want = w.scene.entities[0].clone();
+    for (i, x) in [(0, 5.0), (1, 8.0)] {
+        let face = Dot::Of(Part::Face(0, true));
+        let by = Vec3::new(0.5, 0.0, 0.0);
+        take(&mut w, sel, i, face, by, &steps(0.5));
+        let o = &mut want.prefab.as_mut().unwrap().overrides[0];
+        let size = [x, x - 1.0, x - 1.0];
+        o.blocks[i].fields[0].value = PropValue::Vec3(size);
+        assert_eq!(w.scene.entities[0], want);
+    }
+}
+
+/// A key written twice in a block has dots once: on the first, which is the
+/// one the game reads.
+#[test]
+fn a_key_there_twice_has_dots_once() {
+    let mut e = Entity::new("e");
+    let twice = [
+        ("area", PropValue::Vec3([1.0; 3])),
+        ("area", PropValue::Vec3([4.0; 3])),
+    ];
+    e.props = guard(&twice);
+    let sel: Option<&[usize]> = Some(&[0]);
+    let mut w = world(vec![e.clone()]);
+    assert_eq!(things_of(&w, sel, &views()[0]).len(), 1);
+    let face = Dot::Of(Part::Face(0, true));
+    take(&mut w, sel, 0, face, Vec3::new(0.5, 0.0, 0.0), &steps(0.5));
+    e.props.as_mut().unwrap().fields[0].value = PropValue::Vec3([2.0, 1.0, 1.0]);
+    assert_eq!(w.scene.entities[0], e);
+}
+
 /// Take the first dot like `dot` of the selection's thing `i` by `by`.
 fn take(w: &mut World, sel: Option<&[usize]>, i: usize, dot: Dot, by: Vec3, held: &Held) -> Edit {
     let proj = view(Vec3::new(2.0, 3.0, -9.0), Vec3::new(0.0, 0.5, 0.0));
@@ -491,7 +674,7 @@ fn a_dot_writes_its_numbers_only() {
         ("area", PropValue::Vec3([1.0; 3])),
     ]);
     let mut w = world(vec![e]);
-    let one = |k: &str, v: PropValue| Value::Props(vec![(k.to_string(), v)]);
+    let one = |k: &str, v: PropValue| Value::Props(0, vec![(k.to_string(), v)]);
     let edit = take(&mut w, sel, 0, side, x(0.9), &steps(0.5));
     assert_eq!(edit.value, one("sight", PropValue::F32(3.0)));
     let edit = take(&mut w, sel, 0, side, x(9.0), &steps(0.5));
@@ -744,15 +927,29 @@ fn a_dots_drag_ends_with_what_it_holds() {
     let (_, edit) = tools.shape(&proj, &other, ABOUT, &holding(p, q, false), &held);
     assert!(edit.is_none() && !tools.dragging());
     // An undo ends either kind of drag.
-    let (_, mut tools, ..) = begun();
+    let (w, mut tools, ..) = begun();
     tools.end();
-    assert!(!tools.dragging() && tools.cancel_shape().is_none());
+    assert!(!tools.dragging() && tools.cancel_shape(&proj, &input(&w, SEL), ABOUT).is_none());
     // Esc.
     let (mut w, mut tools, ..) = begun();
     assert_ne!(w.scene.entities[0], a);
-    tools.cancel_shape().unwrap().apply(&mut w.scene);
+    let was = tools.cancel_shape(&proj, &input(&w, SEL), ABOUT);
+    was.unwrap().apply(&mut w.scene);
     assert_eq!(w.scene.entities, [a.clone(), b.clone()]);
     assert!(!tools.dragging());
+    // Esc once it is another entity's place, or another number: nothing.
+    let changes: [fn(&mut Scene); 3] = [
+        |s| drop(s.entities.remove(0)),
+        |s| s.entities[0].collider.as_mut().unwrap().offset[1] = 3.0,
+        |s| s.entities[0].transform.pos[1] = 3.0,
+    ];
+    for change in changes {
+        let (mut w, mut tools, ..) = begun();
+        change(&mut w.scene);
+        w.resolve();
+        let was = tools.cancel_shape(&proj, &input(&w, SEL), ABOUT);
+        assert!(was.is_none() && !tools.dragging());
+    }
 }
 
 /// The way a dot goes is from where its entity was: moved meanwhile, or its
@@ -796,28 +993,382 @@ fn a_dots_drag_ends_when_its_entity_moves() {
     }
 }
 
-/// A canceled drag of a prop puts back the field it changed.
+/// A canceled drag puts back the file's numbers, the odd ones too.
 #[test]
-fn a_canceled_prop_is_as_it_was() {
+fn a_canceled_drag_leaves_the_files_bits() {
+    let prop = |sight: f32| {
+        let mut e = Entity::new("e");
+        e.props = guard(&[
+            ("sight", PropValue::F32(sight)),
+            ("eyes", PropValue::Vec3([0.0, 1.0, 9.0])),
+        ]);
+        e
+    };
+    let solid = |shape: ShapeDef| {
+        let mut e = Entity::new("e");
+        e.collider = collides(shape, [0.0, 1.0, 0.123_456_7]);
+        e
+    };
+    let capsule = ShapeDef::Capsule {
+        radius: 1.0,
+        height: 0.5,
+    };
+    let size = [-2.0, 1.234_567_8, 2.0];
+    let proj = views()[0];
+    for e in [
+        prop(2.0),
+        prop(-2.0),
+        solid(ShapeDef::Sphere { radius: -2.0 }),
+        solid(ShapeDef::Box { size }),
+        solid(capsule),
+    ] {
+        let mut w = world(vec![e.clone()]);
+        let dots = things_of(&w, SEL, &proj)[0].dots();
+        for (dot, at) in dots {
+            let mut tools = Tools::default();
+            let p = proj.project(at).unwrap();
+            // (One of the two ways changes something: a capsule as short as
+            // its caps takes them no nearer.)
+            let mut changed = false;
+            for (i, way) in [(0, 40.0), (1, -30.0)] {
+                let mouse = holding(p, p + Vec2::new(way, way * 0.5), i == 0);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &Held::default());
+                changed |= w.scene.entities[0] != e;
+            }
+            assert!(changed, "{dot:?}");
+            let was = tools.cancel_shape(&proj, &input(&w, SEL), ABOUT);
+            was.unwrap().apply(&mut w.scene);
+            w.resolve();
+            assert_eq!(w.scene.entities[0], e, "{dot:?}");
+        }
+    }
+}
+
+/// In a view along an axis the two ends of that axis are over the center on
+/// the screen, or some pixels from it. A press there takes the offset,
+/// whichever way the mouse then goes, and moves it square to the view.
+#[test]
+fn the_offset_is_taken_in_every_axis_view() {
+    // (Upright, and with its X where the world's Z is.)
+    for turned in [0.0, 90.0] {
+        let mut w = one_of_each_under(Transform {
+            pos: [0.5, 0.5, 0.0],
+            rot: [0.0, turned, 0.0],
+            ..Transform::default()
+        });
+        let first = w.scene.clone();
+        for ((axis, proj), i) in axis_views(ABOUT, 12.0)
+            .into_iter()
+            .flat_map(|v| [0, 1, 2, 3, 4, 7, 8].map(|i| (v, i)))
+        {
+            let path = [0, i];
+            let sel = Some(&path[..]);
+            w.scene = first.clone();
+            w.resolve();
+            let volume = |w: &World| match &things_of(w, sel, &proj)[0].kind {
+                Kind::Collider { volume, .. } | Kind::Prop { volume, .. } => *volume,
+                other => panic!("{other:?}"),
+            };
+            let was = volume(&w);
+            let at = was.at(Part::Center);
+            let own = if turned == 90.0 { 2 - axis } else { axis };
+            for k in 0..36 {
+                let way = Vec2::angled((k as f32 * 10.0).to_radians());
+                let from =
+                    proj.project(at).unwrap() + way.rot90() * if k % 2 == 0 { 0.0 } else { 3.0 };
+                w.scene = first.clone();
+                w.resolve();
+                let mut tools = Tools::default();
+                let path = [from, from + way * 7.0, from + way * 40.0];
+                let what = format!("{i} from {axis}, {k}");
+                let edit = drag(&mut w, &mut tools, sel, &proj, &Held::default(), &path);
+                assert!(edit.is_some(), "{what}");
+                let now = volume(&w);
+                assert_eq!(now.form, was.form, "{what}");
+                assert_eq!(
+                    now.center[own].to_bits(),
+                    was.center[own].to_bits(),
+                    "{what}"
+                );
+                let gone = proj.project(now.at(Part::Center)).unwrap() - proj.project(at).unwrap();
+                assert!((gone - way * 40.0).length() < 1.0, "{what}: {gone:?}");
+            }
+        }
+    }
+}
+
+/// With no offset there are only the two ends in the middle: a press there is
+/// on a dot, and moves nothing.
+#[test]
+fn a_dot_seen_end_on_stays() {
+    let mut e = Entity::new("e");
+    e.props = guard(&[("area", PropValue::Vec3([2.0; 3]))]);
+    let w = world(vec![e]);
+    for (axis, proj) in axis_views(Vec3::ZERO, 12.0) {
+        for off in [0.0, 3.0] {
+            let mut tools = Tools::default();
+            let p = proj.project(Vec3::ZERO).unwrap() + Vec2::new(off, 0.0);
+            let mouse = holding(p, p + Vec2::new(9.0, 40.0), true);
+            let input = input(&w, SEL);
+            let held = Held::default();
+            let (shown, edit) = tools.shape(&proj, &input, ABOUT, &mouse, &held);
+            assert!(shown.on() && shown.hot.is_none(), "from {axis}");
+            assert!(edit.is_none() && !tools.dragging(), "from {axis}");
+        }
+    }
+}
+
+/// A size of zero has all its dots at one place: the way the mouse goes says
+/// which is meant, and the offset is what is left. The same when the button
+/// was held a while first.
+#[test]
+fn dots_at_one_place_go_the_mouses_way() {
+    let mut ball = Entity::new("ball");
+    ball.props = guard(&[
+        ("sight", PropValue::F32(0.0)),
+        ("eyes", PropValue::Vec3([0.0, 1.0, 0.0])),
+    ]);
+    let mut flat = Entity::new("flat");
+    let size = PropValue::Vec3([4.0, 0.0, 4.0]);
+    let center = PropValue::Vec3([0.0, 1.0, 0.0]);
+    flat.props = Some(block("zone", &[("size", size), ("center", center)]));
+    // From the front, X to the right.
+    let proj = view(Vec3::new(0.0, 1.0, -9.0), Vec3::new(0.0, 1.0, 0.0));
+    let p = proj.project(Vec3::new(0.0, 1.0, 0.0)).unwrap();
+    let right = proj.project(Vec3::new(1.0, 1.0, 0.0)).unwrap() - p;
+    assert!(right.x > 20.0 && right.y.abs() < 0.1);
+    for (e, way, opens) in [
+        (&ball, Vec2::new(40.0, 6.0), true),
+        (&ball, Vec2::new(-40.0, -6.0), true),
+        (&ball, Vec2::new(3.0, 40.0), true),
+        (&ball, Vec2::new(3.0, -40.0), true),
+        (&ball, Vec2::new(30.0, 30.0), false),
+        (&ball, Vec2::new(-30.0, 25.0), false),
+        (&flat, Vec2::new(5.0, -40.0), true),
+        (&flat, Vec2::new(5.0, 40.0), true),
+        (&flat, Vec2::new(40.0, 5.0), false),
+        (&flat, Vec2::new(-40.0, 5.0), false),
+    ] {
+        for waits in [false, true] {
+            let mut w = world(vec![e.clone()]);
+            let mut tools = Tools::default();
+            let held = Held::default();
+            if waits {
+                for (i, by) in [0.0, 0.05].into_iter().enumerate() {
+                    let mouse = holding(p, p + way * by, i == 0);
+                    let edit = frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+                    assert!(edit.is_none() && tools.dragging(), "not said yet");
+                }
+            }
+            for (i, by) in [0.2, 1.0].into_iter().enumerate() {
+                let mouse = holding(p, p + way * by, i == 0 && !waits);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &held).unwrap();
+            }
+            let was = &e.props.as_ref().unwrap().fields;
+            let now = &w.scene.entities[0].props.as_ref().unwrap().fields;
+            assert_eq!(now[0] != was[0], opens, "{} {way:?}", e.name);
+            // (A face takes the center along.)
+            let moves = !opens || e.name == "flat";
+            assert_eq!(now[1] != was[1], moves, "{} {way:?}", e.name);
+        }
+    }
+}
+
+/// Each field of a gizmo keeps its own range, and a size without one is
+/// never under nothing.
+#[test]
+fn each_field_has_its_own_limits() {
+    let up = |y: f32| Vec3::new(0.0, y, 0.0);
     let mut e = Entity::new("e");
     e.props = guard(&[
         ("sight", PropValue::F32(2.0)),
         ("eyes", PropValue::Vec3([0.0, 1.0, 0.0])),
     ]);
-    let sel: Option<&[usize]> = Some(&[0]);
-    let proj = views()[0];
-    for part in [Part::Radius(0, true), Part::Center] {
-        let mut w = world(vec![e.clone()]);
-        let mut tools = Tools::default();
-        let dots = things_of(&w, sel, &proj)[0].dots();
-        let at = dots.iter().find(|(d, _)| *d == Dot::Of(part)).unwrap().1;
-        let p = proj.project(at).unwrap();
-        let mouse = holding(p, p + Vec2::new(40.0, 0.0), true);
-        frame(&mut w, &mut tools, sel, &proj, mouse, &Held::default()).unwrap();
-        assert_ne!(w.scene.entities[0], e);
-        tools.cancel_shape().unwrap().apply(&mut w.scene);
-        assert_eq!(w.scene.entities[0], e, "{part:?}");
+    let mut w = world(vec![e]);
+    let vec3 = |k: &str, v: [f32; 3]| (k.to_string(), PropValue::Vec3(v));
+    let center = Dot::Of(Part::Center);
+    let edit = take(&mut w, SEL, 0, center, up(2.6), &steps(0.1));
+    let Value::Props(0, eyes) = &edit.value else {
+        panic!("{edit:?}")
+    };
+    // (It goes in the plane of the screen, so the others change as well.)
+    assert!(
+        matches!(eyes[..], [(ref k, PropValue::Vec3([_, y, _]))] if k == "eyes" && y == 3.0),
+        "{eyes:?}"
+    );
+
+    let mut e = Entity::new("e");
+    let fields = [
+        ("size", PropValue::Vec3([1.0; 3])),
+        ("center", PropValue::Vec3([0.0; 3])),
+    ];
+    e.props = Some(block("zone", &fields));
+    let mut w = world(vec![e]);
+    let top = Dot::Of(Part::Face(1, true));
+    let edit = take(&mut w, SEL, 0, top, up(-2.5), &steps(0.5));
+    let want = vec![
+        vec3("size", [1.0, 0.0, 1.0]),
+        vec3("center", [0.0, -0.5, 0.0]),
+    ];
+    assert_eq!(edit.value, Value::Props(0, want));
+}
+
+/// A variant's scale is the look of one platform: the collider is where it
+/// was, and so are its dots, the entity's own and those of a prefab's part.
+#[test]
+fn a_variants_scale_moves_no_dot() {
+    let shape = ShapeDef::Box {
+        size: [1.0, 2.0, 3.0],
+    };
+    let dots = |own: bool, stretched: bool| {
+        let mut e = Entity::new("e").at([1.0, 0.0, 0.0]);
+        e.transform.scale = [2.0, 1.0, 0.5];
+        e.collider = collides(shape.clone(), [0.5, 0.0, 0.0]);
+        if stretched {
+            e.platforms.pc = Some(trino_scene::Variant {
+                scale: Some([3.0, 3.0, 0.1]),
+                ..Default::default()
+            });
+        }
+        let mut w = world(vec![]);
+        if own {
+            w.scene.entities = vec![e];
+        } else {
+            let mut root = Entity::new("root");
+            root.children = vec![e.clone()];
+            let mut over: Override = ron::from_str(r#"(target: "e")"#).unwrap();
+            over.collider = e.collider.map(ColliderOverride::Replace);
+            over.transform.scale = Some([1.5, 1.0, 1.0]);
+            let mut instance = PrefabInstance::new("prefabs/p");
+            instance.overrides = vec![over];
+            let mut e = Entity::new("here");
+            e.prefab = Some(instance);
+            w.lib.prefabs.insert("prefabs/p".into(), Prefab::new(root));
+            w.scene.entities = vec![e];
+        }
+        w.resolve();
+        let item = w.resolved.items.last().unwrap();
+        let solid = item.collider.unwrap().world_aabb(&item.matrix);
+        let all = things_of(&w, SEL, &views()[0]);
+        assert_eq!(all.len(), 1);
+        let dots = all[0].dots();
+        assert!(near(
+            dots[0].1,
+            solid.center() + Vec3::new(solid.half().x, 0.0, 0.0),
+            1e-4
+        ));
+        dots
+    };
+    for own in [true, false] {
+        for (a, b) in dots(own, true).into_iter().zip(dots(own, false)) {
+            assert!(a.0 == b.0 && near(a.1, b.1, 1e-4), "{a:?} {b:?}");
+        }
     }
+}
+
+/// Where only colliders are drawn a dot lands on the others', not on the one
+/// it is of.
+#[test]
+fn a_dot_does_not_land_on_its_own_collider() {
+    let cube = ShapeDef::Box { size: [1.0; 3] };
+    let mut e = Entity::new("zone");
+    e.collider = collides(cube.clone(), [0.0; 3]);
+    let mut wall = Entity::new("wall").at([2.3, 0.0, 0.0]);
+    wall.collider = collides(cube, [0.0; 3]);
+    let proj = view(Vec3::new(-1.0, 2.0, -9.0), Vec3::new(1.0, 0.5, 0.0));
+    let px = |x: f32, y: f32, z: f32| proj.project(Vec3::new(x, y, z)).unwrap();
+    let width = |to: Pos2, held: Held| {
+        let mut w = world(vec![e.clone(), wall.clone()]);
+        let mut tools = Tools {
+            look: super::super::Look::Colliders,
+            ..Tools::default()
+        };
+        let path = [px(0.5, 0.0, 0.0), to];
+        drag(&mut w, &mut tools, SEL, &proj, &held, &path).unwrap();
+        match w.scene.entities[0].collider.as_ref().unwrap().shape {
+            ShapeDef::Box { size } => size[0],
+            _ => panic!(),
+        }
+    };
+    let on = |vertex: bool| Held {
+        vertex,
+        surface: !vertex,
+        ..Held::default()
+    };
+    for vertex in [true, false] {
+        // Over its own near side, and a corner of it: as with no snap.
+        let own = if vertex {
+            px(-0.5, 0.5, -0.5) + Vec2::new(2.0, 1.0)
+        } else {
+            px(0.1, 0.2, -0.5)
+        };
+        assert_eq!(width(own, on(vertex)), width(own, Held::default()));
+        // Over the wall's: there.
+        let to = if vertex {
+            px(1.8, 0.5, -0.5)
+        } else {
+            px(1.95, 0.2, -0.5)
+        };
+        let want = if vertex { 2.3 } else { 2.45 };
+        assert!((width(to, on(vertex)) - want).abs() < 0.01);
+    }
+}
+
+/// A light past what the Inspector allows goes from what it draws.
+#[test]
+fn an_odd_light_goes_from_what_it_draws() {
+    let lamp = |radius: f32, inner: f32, outer: f32| {
+        let mut e = Entity::new("lamp");
+        e.light = Some(LightComponent {
+            kind: LightKindDef::Spot { inner, outer },
+            radius,
+            ..Default::default()
+        });
+        let t = things_of(&world(vec![e]), SEL, &views()[0]).remove(0);
+        assert!(matches!(t.kind, Kind::Light { .. }));
+        t
+    };
+    let now = |t: Thing| match t.kind {
+        Kind::Light { def, .. } => match def.kind {
+            LightKindDef::Spot { inner, outer } => (def.radius, inner, outer),
+            LightKindDef::Point => panic!(),
+        },
+        other => panic!("{other:?}"),
+    };
+    let off = Snap::default();
+    let reach = |t: &Thing, by: f32| {
+        let (dot, at) = t.dots()[0];
+        now(t.dragged(dot, at + Vec3::new(0.0, 0.0, by), &off, false)).0
+    };
+    let far = lamp(2000.0, 20.0, 30.0);
+    assert_eq!((reach(&far, -0.5), reach(&far, 0.5)), (1999.5, 2000.0));
+    let long = lamp(1.234_567_8, 20.0, 30.0);
+    assert_eq!(reach(&long, 0.0), 1.234_567_8);
+    // One that reaches nowhere: only its reach, which opens it.
+    for radius in [0.0, -1.0] {
+        let none = lamp(radius, 20.0, 30.0);
+        assert_eq!(none.dots().len(), 1);
+        assert_eq!((reach(&none, 0.0), reach(&none, 0.5)), (radius, 0.5));
+    }
+    // Cones: drawn to 90 degrees, and the inner no wider than the outer.
+    let cone = |t: &Thing, outer: bool, deg: f32| {
+        let wanted = |d: &Dot| matches!(d, Dot::Cone { outer: o, .. } if *o == outer);
+        let (dot, _) = t.dots().into_iter().find(|(d, _)| wanted(d)).unwrap();
+        let Dot::Cone { side, .. } = dot else {
+            panic!()
+        };
+        let (s, c) = deg.to_radians().sin_cos();
+        let to = Vec3::new(0.0, 0.0, 1.0) * c + side * s;
+        // (In hundredths of a degree.)
+        let (_, inner, outer) = now(t.dragged(dot, to, &off, false));
+        (inner, outer)
+    };
+    let wide = lamp(1.0, 20.0, 120.0);
+    assert_eq!(cone(&wide, true, 80.0), (20.0, 80.0));
+    assert_eq!(cone(&wide, true, 100.0), (20.0, 90.0));
+    assert_eq!(cone(&wide, false, 100.0), (90.0, 120.0));
+    assert_eq!(cone(&lamp(1.0, 0.1, 0.5), true, 0.6), (0.1, 0.6));
+    assert_eq!(cone(&lamp(1.0, 50.0, 40.0), false, 60.0), (40.0, 40.0));
 }
 
 /// Shift pressed halfway through: the center the drag had moved goes back.
@@ -826,6 +1377,7 @@ fn both_sides_from_the_middle_of_a_drag() {
     let mut e = Entity::new("e");
     e.props = Some(PropsComponent {
         kind: "zone".into(),
+        enabled: true,
         fields: vec![
             PropField::new("size", PropValue::Vec3([1.0; 3])),
             PropField::new("center", PropValue::Vec3([0.0; 3])),
@@ -941,7 +1493,7 @@ fn a_held_dot_says_its_number() {
     assert_eq!(says(0, 0, 0), "X 2.00");
     assert_eq!(says(0, 0, 6), "Offset 0.20 0.50 -0.10");
     assert_eq!(says(1, 0, 0), "Radius 0.80");
-    assert_eq!(says(2, 0, 0), "Height 2.00");
+    assert_eq!(says(2, 0, 0), "Height 6.00");
     assert_eq!(says(2, 0, 2), "Radius 0.40");
     assert_eq!(says(5, 0, 0), "Reach 3.00 m");
     assert_eq!(says(6, 0, 1), "Cone 35.0°");

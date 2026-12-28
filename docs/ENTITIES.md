@@ -196,7 +196,7 @@ ECS:
 
 A scene entity can carry typed fields the editor authors: a `kind` (the name of the
 behaviour that reads them) and values of type `i32`, `f32`, `bool`, text, `Vec2`, `Vec3`,
-color, asset handle, entity reference, or a list of one. They ride in the baked scene (and in
+color, asset handle, entity reference, or a list of one, and those of ADR 0098 below. They ride in the baked scene (and in
 the exported code) as a separate section indexed by node, not in `SceneNode`, so an
 entity without props costs nothing and the `entity_layout` sizes do not change.
 
@@ -216,6 +216,48 @@ if let Some(p) = baked.props(node) {       // or `PROPS.props(node)` in exported
 - Getters are strict about the type; the default belongs to the game. `BakedScene::parse`
   does not validate the section (code is heap on the N64); reads are bounds-checked and a
   reference past the scene's nodes reads as unset. Call `validate_props()` in a test.
+- An entity may have **several blocks**, in the order of the file, each a kind with its own
+  fields, a kind more than once, each on or off
+  ([ADR 0097](adr/0097-several-blocks.md)). `props(node)` is the first:
+
+  ```rust,ignore
+  for block in baked.blocks(node) {              // or `PROPS.blocks(node)`
+      if !block.enabled() {
+          continue;                              // what "off" means is the game's
+      }
+      match block.kind() {
+          "mover" => { /* block.get_f32("speed") */ }
+          "trigger" => { /* block.get_ref("opens") */ }
+          _ => {}
+      }
+  }
+  let second = baked.block(node, "trigger", 1);  // by kind and which of it
+  ```
+
+- **Choices, flags, structures, block references and curves**
+  ([ADR 0098](adr/0098-more-types-of-props.md)). The scene has names; the game reads the position of the
+  option in the project's `assets/props.schema.ron`, or a bit for each flag:
+
+  ```rust,ignore
+  let mode = match guard.get_enum("mode") {       // options: ["idle", "walk", "run"]
+      Some(0) => Mode::Idle,
+      Some(2) => Mode::Run,
+      _ => Mode::Walk,
+  };
+  let burns = guard.get_flags("hurt_by").unwrap_or(0) & 1 != 0; // the first option
+  let range = guard.get_struct("eye").and_then(|eye| eye.get_f32("range"));
+  if let Some(stops) = guard.get_list("stops") {
+      for stop in (0..stops.len()).filter_map(|i| stops.fields(i)) {
+          // the fields of one stop: stop.get_vec3("at"), stop.get_f32("wait")
+      }
+  }
+  let door = guard.get_block("opens");            // the block itself: its node, its fields
+  let fade = guard.get_curve("fade");             // fade.evaluate(t), as `Curve::evaluate`
+  ```
+
+  A structure (`PropFields`) has the getters of a block. **The order of `options` is part of what is
+  baked**: add new ones at the end. A game that keeps the type in its own code can write the schema file
+  from it: what such a tool can rely on is in `trino_scene::schema`.
 - This is data only. There is no component registration, query or scheduler (ADR 0049
   still holds); the logic that uses a kind is a function the game calls from `update`.
 

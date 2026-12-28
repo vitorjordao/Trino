@@ -117,6 +117,14 @@ fn multiple(v: f64, step: f32) -> f64 {
     (v / step).round() * step + 0.0
 }
 
+/// The ones of `axes` on which `to` is not where `from` is. The others are
+/// not dragged, and [`Snap::position`] would put them on the grid too: a view
+/// along an axis moves nothing along it.
+pub fn moved(from: Vec3, to: Vec3, axes: impl IntoIterator<Item = Vec3>) -> Vec<Vec3> {
+    let by = to - from;
+    axes.into_iter().filter(|a| a.dot(by) != 0.0).collect()
+}
+
 impl Snap {
     fn to(&self, v: f32, step: f32) -> f32 {
         if self.on {
@@ -196,6 +204,16 @@ mod tests {
                 ..Steps::default()
             },
         }
+    }
+
+    /// On the grid a drag along the ground leaves a height off it alone.
+    #[test]
+    fn an_axis_not_dragged_along_is_left_out() {
+        let (from, to) = (Vec3::new(0.1, 0.3, 0.1), Vec3::new(0.9, 0.3, 0.2));
+        let axes = moved(from, to, [X, Y, Z]);
+        assert_eq!(axes, [X, Z]);
+        let at = snap(0.5, true).position(from, to, &axes);
+        assert_eq!((at.x, at.y, at.z), (1.0, 0.3, 0.0));
     }
 
     #[test]

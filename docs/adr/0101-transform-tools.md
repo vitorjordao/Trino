@@ -41,6 +41,10 @@ and lights (#331) and for path points (#338) come next and need the same parts.
   then, nobody may say so. The scene's file written by another program during a drag is not loaded over
   what the drag moved, as with any unsaved edit; when nothing moved yet it is, and the drag goes on only
   with an entity that is still as it took it.
+- **A drag is its own tool's to the end** (since ADR 0102): another tool's key with the button down is for the
+  next drag. The button up ends it whatever the tool is.
+- **In a view along an axis of the world the middle of the Move tool leaves that axis alone**, to the bit, with
+  the grid on too (since ADR 0102): the sums from an eye 2 km away left some tenths of a millimetre there.
 
 ### 2. Steps belong to the project, then to the session
 

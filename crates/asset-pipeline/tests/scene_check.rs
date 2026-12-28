@@ -1,0 +1,569 @@
+//! `scene check` as data (issue #335): each problem knows its file and the
+//! entity to select, and the project's tag list is held to.
+
+use std::path::Path;
+
+use trino_asset_pipeline::scene_check::{Checker, Level, Report, scene_files};
+use trino_scene::Library;
+
+fn write(root: &Path, file: &str, text: &str) {
+    let path = root.join(file);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+fn check(root: &Path) -> Report {
+    let lib = Library::load(root);
+    let mut check = Checker::new(root, &lib);
+    for file in scene_files(root) {
+        check.scene_file(&file);
+    }
+    check.report
+}
+
+/// (entity, message) of every problem of one file.
+fn of<'a>(r: &'a Report, file: &str) -> Vec<(Option<&'a [usize]>, &'a str)> {
+    let here = r.problems.iter().filter(|p| {
+        let named = p.file.as_ref().and_then(|f| f.file_name());
+        named.is_some_and(|n| n == file)
+    });
+    here.map(|p| (p.entity.as_deref(), p.message.as_str()))
+        .collect()
+}
+
+const TAGS: &str = r#"(version: 1, tags: [(name: "door", help: "Opens"), (name: "hazard")])"#;
+
+const YARD: &str = r#"(version: 11, name: "yard", entities: [
+    (name: "shed", tags: ["door"], children: [
+        (name: "spikes", tags: ["hazrad"]),
+        (name: "spikes", tags: ["hazard", "Lamp"]),
+    ]),
+    (name: "off", visible: false, tags: ["dor"]),
+])"#;
+
+#[test]
+fn a_tag_is_held_to_the_list_only_when_there_is_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "scenes/yard.scene.ron", YARD);
+    write(
+        root,
+        "prefabs/trap.prefab.ron",
+        r#"(version: 9, root: (name: "trap", children: [(name: "teeth", tags: ["hazards"])]))"#,
+    );
+    assert_eq!(check(root).problems, [], "without the file a tag is text");
+
+    write(root, "assets/tags.ron", TAGS);
+    let r = check(root);
+    let list = "is not in assets/tags.ron";
+    let want = |at: &[usize], what: &str| (Some(at.to_vec()), what.to_string());
+    let got = |file: &str| {
+        let all = of(&r, file).into_iter();
+        all.map(|(e, m)| (e.map(<[usize]>::to_vec), m.to_string()))
+            .collect::<Vec<_>>()
+    };
+    // Two children of one name, a hidden entity: each message is its own
+    // entity's.
+    let near = |t: &str, n: &str| format!("tag `{t}` {list} (did you mean `{n}`?)");
+    assert_eq!(
+        got("yard.scene.ron"),
+        [
+            want(
+                &[0, 0],
+                &format!("shed/spikes: {}", near("hazrad", "hazard"))
+            ),
+            want(&[0, 1], &format!("shed/spikes: tag `Lamp` {list}")),
+            want(&[1], &format!("off: {}", near("dor", "door"))),
+        ]
+    );
+    assert_eq!(
+        got("trap.prefab.ron"),
+        [want(
+            &[0, 0],
+            &format!("trap/teeth: {}", near("hazards", "hazard"))
+        )]
+    );
+    assert!(r.problems.iter().all(|p| p.level == Level::Error));
+
+    // A list that does not load is one problem, and checks nothing.
+    write(root, "assets/tags.ron", "(version: 1, tags: [(");
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+    assert!(r.problems[0].message.contains("tags.ron"));
+}
+
+#[test]
+fn every_problem_leads_to_its_entity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "prefabs/lamp.prefab.ron",
+        r#"(version: 9, root: (name: "post", children: [
+            (name: "bulb", model: Some((path: "models/bulb", material: Some("materials/none"))))]))"#,
+    );
+    // Siblings of one name: the second is the broken one. A name with `: `
+    // in it, a part of an instance, a reference, a variant of one console,
+    // a rotation written in two ways.
+    write(
+        root,
+        "scenes/a.scene.ron",
+        r#"(version: 12, name: "a", entities: [
+            (name: "crate"),
+            (name: "crate", model: Some((path: "models/crate", material: Some("materials/gone")))),
+            (name: "group: left", children: [
+                (name: "ghost", prefab: Some((path: "prefabs/none"))),
+            ]),
+            (name: "street", children: [(name: "corner"), (name: "lit", prefab: Some((path: "prefabs/lamp")))]),
+            (name: "guard", props: Some((kind: "guard", fields: [(key: "post", value: Entity("nobody"))]))),
+            (name: "guard", props: Some((kind: "guard", fields: [(key: "post", value: Entity("noone"))]))),
+            (name: "sign", model: Some((path: "models/sign")),
+                platforms: (n64: Some((material: Some("materials/flat"))))),
+            (name: "turned", transform: (pos: (0, 0, 0), rot: (0, 90, 0),
+                quat: (0, 0, 0, 1), scale: (1, 1, 1))),
+            (name: "off", visible: false, transform: (pos: (0, 0, 0), rot: (0, 0, 0),
+                quat: (0, 0, 0, 0), scale: (1, 1, 1))),
+        ])"#,
+    );
+    let r = check(root);
+    assert_eq!(r.scenes.len(), 1, "{:?}", r.problems);
+    let found = of(&r, "a.scene.ron");
+    let at = |part: &str| {
+        let mut hits = found.iter().filter(|(_, m)| m.contains(part));
+        let hit = hits.next().unwrap_or_else(|| panic!("{part}: {found:#?}"));
+        hit.0.unwrap_or_else(|| panic!("{part} has no entity"))
+    };
+    assert_eq!(at("materials/gone"), [1]);
+    assert_eq!(at("prefabs/none"), [2, 0]);
+    assert_eq!(at("materials/none"), [3, 1], "a part is its instance's");
+    assert_eq!(at("`nobody`"), [4]);
+    assert_eq!(at("`noone`"), [5]);
+    assert_eq!(at("[n64] sign: unknown material"), [6]);
+    assert_eq!(at("turned: "), [7]);
+    assert_eq!(at("off: "), [8]);
+    assert!(found.iter().all(|(e, _)| e.is_some()), "{found:#?}");
+    let live = |part: &str| {
+        r.problems
+            .iter()
+            .any(|p| p.resolved && p.message.contains(part))
+    };
+    assert!(live("materials/gone") && !live("[n64]") && !live("turned: "));
+    let warned: Vec<_> = r.warnings().map(|p| p.entity.clone()).collect();
+    assert_eq!(warned, [Some(vec![7])], "said and not refused");
+
+    // One that does not parse is a problem of its file, with no entity.
+    write(root, "scenes/b.scene.ron", "(version: 11,");
+    let r = check(root);
+    let broken = of(&r, "b.scene.ron");
+    assert_eq!(broken.len(), 1, "{broken:?}");
+    assert_eq!(broken[0].0, None);
+    let printed = r.problems.iter().map(|p| p.to_string());
+    let named = printed.filter(|p| p.contains("b.scene.ron"));
+    assert!(
+        named.clone().all(|p| p.matches("b.scene.ron").count() == 1),
+        "{:?}",
+        named.collect::<Vec<_>>()
+    );
+    assert_eq!(r.scenes.len(), 1, "only what could be read counts");
+}
+
+/// What is wrong may have `: ` and `/` in it like a name: a child is not
+/// taken for its parent, and a part is still its instance's.
+#[test]
+fn a_nested_entity_is_not_taken_for_its_parent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let turned =
+        "transform: (pos: (0, 0, 0), rot: (0, 90, 0), quat: (0, 0, 0, 1), scale: (1, 1, 1))";
+    write(
+        root,
+        "scenes/a.scene.ron",
+        &format!(
+            r#"(version: 12, name: "a", entities: [
+            (name: "yard", children: [
+                (name: "plain", {turned}),
+                (name: "gate: north", children: [(name: "hinge", {turned})]),
+                (name: "lamp", prefab: Some((path: "prefabs/lamp", overrides: [
+                    (target: "bulb", hidden: true)]))),
+            ]),
+        ])"#
+        ),
+    );
+    write(
+        root,
+        "prefabs/lamp.prefab.ron",
+        &format!(
+            r#"(version: 10, root: (name: "post", children: [(name: "bulb"), (name: "bulb"), (name: "cap", {turned})]))"#
+        ),
+    );
+    let r = check(root);
+    let found = of(&r, "a.scene.ron");
+    let at = |start: &str| {
+        let mut hits = found.iter().filter(|(_, m)| m.starts_with(start));
+        hits.next()
+            .unwrap_or_else(|| panic!("{start}: {found:#?}"))
+            .0
+    };
+    assert_eq!(at("yard/plain: "), Some(&[0, 0][..]));
+    assert_eq!(at("yard/gate: north/hinge: "), Some(&[0, 1, 0][..]));
+    assert_eq!(at("yard/lamp: the override"), Some(&[0, 2][..]));
+    let part = of(&r, "lamp.prefab.ron");
+    assert_eq!(part.len(), 1, "{part:?}");
+    assert_eq!(part[0].0, Some(&[0, 2][..]));
+}
+
+/// A kind's key with two types in two scenes is found only by a check of
+/// both, and says so. What a prefab's own document shows in the editor is
+/// marked like a scene's.
+#[test]
+fn a_problem_says_who_else_finds_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (file, value) in [("a", "I32(1)"), ("b", "Bool(true)")] {
+        let text = format!(
+            r#"(version: 11, name: "{file}", entities: [
+            (name: "door", props: Some((kind: "door", fields: [(key: "to", value: {value})])))])"#
+        );
+        write(root, &format!("scenes/{file}.scene.ron"), &text);
+    }
+    write(
+        root,
+        "prefabs/lamp.prefab.ron",
+        r#"(version: 10, root: (name: "post", transform: (pos: (0, 0, 0), rot: (0, 0, 0),
+            quat: (0, 0, 0, 0), scale: (1, 1, 1))))"#,
+    );
+    let r = check(root);
+    let across: Vec<_> = r.problems.iter().filter(|p| p.across.is_some()).collect();
+    assert_eq!(across.len(), 1, "{:#?}", r.problems);
+    assert_eq!(across[0].across, Some(root.join("scenes/a.scene.ron")));
+    assert!(across[0].message.starts_with("door: props `to`"));
+    let lib = Library::load(root);
+    let mut one = Checker::new(root, &lib);
+    one.scene_file(&root.join("scenes/b.scene.ron"));
+    assert!(one.report.problems.iter().all(|p| p.across.is_none()));
+
+    let prefab = r.problems.iter().filter(|p| {
+        let file = p.file.as_ref().unwrap();
+        file.ends_with("lamp.prefab.ron")
+    });
+    let prefab: Vec<_> = prefab.collect();
+    assert!(!prefab.is_empty(), "{:#?}", r.problems);
+    assert!(prefab.iter().any(|p| p.resolved), "{prefab:#?}");
+}
+
+/// A message about one block of several (`post [door #2]: ..`, ADR 0097)
+/// leads to the entity that has it, and so does what an instance changes in a
+/// block its prefab has not, hidden or not.
+#[test]
+fn a_problem_of_a_block_leads_to_its_entity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/manifest.toml", "version = 1\n");
+    write(
+        root,
+        "prefabs/gate.prefab.ron",
+        r#"(version: 11, root: (name: "gate", props: Some((kind: "door"))))"#,
+    );
+    let gone = r#"prefab: Some((path: "prefabs/gate", overrides: [
+        (target: "", blocks: [(kind: "door", nth: 1, enabled: false)])]))"#;
+    let scene = |name: &str, lift: &str, more: &str| {
+        let text = format!(
+            r#"(version: 13, name: "{name}", entities: [(name: "yard", children: [
+                (name: "post", blocks: [(kind: "door"), (kind: "door", fields: [
+                    (key: "lift", value: {lift}), (key: "cue", value: Asset("sounds/none"))])]),
+                {more}])])"#
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    };
+    scene("a", "F32(0.5)", "");
+    let more = format!(r#"(name: "seen", {gone}), (name: "off", visible: false, {gone})"#);
+    scene("b", "I32(1)", &more);
+    let r = check(root);
+    let b = of(&r, "b.scene.ron");
+    let at = |want: &str| {
+        let mut of_it = b.iter().filter(|(_, m)| m.contains(want));
+        let first = of_it.next().unwrap_or_else(|| panic!("{want}: {b:?}"));
+        assert!(of_it.next().is_none(), "{want} said twice: {b:?}");
+        first.0
+    };
+    assert_eq!(at("post [door #2]: props `lift` is i32"), Some(&[0, 0][..]));
+    assert_eq!(at("names the asset `sounds/none`"), Some(&[0, 0][..]));
+    assert_eq!(at("yard/seen: override of"), Some(&[0, 1][..]));
+    assert_eq!(at("yard/off: override of"), Some(&[0, 2][..]));
+    // A prefab says it too, whether a scene uses it or not.
+    let wrap = format!(r#"(version: 11, root: (name: "wrap", children: [(name: "in", {gone})]))"#);
+    write(root, "prefabs/wrap.prefab.ron", &wrap);
+    let r = check(root);
+    let said = of(&r, "wrap.prefab.ron");
+    let want =
+        "wrap/in: override of `` changes its block `door #2`, which the prefab does not have";
+    assert_eq!(said, [(Some(&[0, 0][..]), want)]);
+    let clash = r.problems.iter().find(|p| p.message.contains("is i32"));
+    let other = clash.unwrap().across.as_ref().unwrap();
+    assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
+}
+
+/// What is malformed by itself is said of what is hidden as of what is drawn,
+/// in the same words and once: in a scene, in a prefab no scene uses, in what
+/// an instance changes; with the project's schema and without.
+#[test]
+fn what_is_hidden_is_said_as_when_it_is_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/manifest.toml", "version = 1\n");
+    let schema = r#"(version: 1, kinds: [(kind: "guard", fields: [
+        (key: "mode", default: Enum("walk"), options: ["idle", "walk"]),
+        (key: "eye", default: Struct([]), fields: [(key: "range", default: F32(1.0))]),
+        (key: "stops", default: Structs([]), fields: [
+            (key: "wait", default: F32(1.0)),
+            (key: "ease", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+        ]),
+        (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+        (key: "opens", default: Block((entity: "")), block: "guard"),
+    ])])"#;
+    let good = r#"(kind: "guard", fields: [
+        (key: "mode", value: Enum("walk")), (key: "eye", value: Struct([])),
+        (key: "stops", value: Structs([])), (key: "opens", value: Block((entity: ""))),
+        (key: "fade", value: Curve((keys: [(time: 0.0, value: 1.0)])))])"#;
+    // (No schema is needed for a structure and a curve.)
+    let plain = r#"(kind: "guard", fields: [(key: "eye", value: Struct([])),
+        (key: "stops", value: Structs([])), (key: "fade", value: Curve((keys: [(time: 0.0, value: 1.0)])))])"#;
+    let needs = "needs assets/props.schema.ron, which says what it can be";
+    let mode = format!("`mode` {needs}");
+    let opens = format!("`opens` {needs}");
+    let both = [
+        (
+            r#"(key: "fade", value: Curve((keys: [])))"#,
+            "`fade`: a curve needs at least one key",
+        ),
+        (
+            r#"(key: "fade", value: Curve((keys: [(time: 1.0, value: 0.0), (time: 0.0, value: 0.0)])))"#,
+            "`fade`: key 1: time 0 is not after key 0 (1)",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "ease", value: Curve((keys: [])))]]))"#,
+            "`stops[0].ease`: a curve needs at least one key",
+        ),
+        (
+            r#"(key: "eye", value: Struct([(key: "range", value: F32(1.0)), (key: "range", value: F32(1.0))]))"#,
+            "`eye` has the key `range` twice",
+        ),
+        (
+            r#"(key: "eye", value: Struct([(key: "range", value: F32(NaN))]))"#,
+            "`eye.range` is not a finite number (NaN or infinity)",
+        ),
+    ];
+    let alone = [
+        (r#"(key: "mode", value: Enum("walk"))"#, mode.as_str()),
+        (
+            r#"(key: "opens", value: Block((entity: "")))"#,
+            opens.as_str(),
+        ),
+    ];
+    let run = |own: &str, field: &str, want: &str| {
+        let block = format!(r#"(kind: "guard", fields: [{field}])"#);
+        let scene = |visible: bool| {
+            format!(
+                r#"(version: 14, name: "a", entities: [
+                    (name: "bare"),
+                    (name: "yard", visible: {visible}, children: [
+                        (name: "g", props: Some({block})),
+                        (name: "many", blocks: [(kind: "door"), {block}]),
+                        (name: "p", prefab: Some((path: "prefabs/post", overrides: [
+                            (target: "eye", props: [{field}])]))),
+                    ]),
+                ])"#
+            )
+        };
+        let post = format!(
+            r#"(version: 12, root: (name: "post", children: [(name: "eye", props: Some({own}))]))"#
+        );
+        write(root, "prefabs/post.prefab.ron", &post);
+        let unused = format!(
+            r#"(version: 12, root: (name: "unused", children: [(name: "in", props: Some({block}))]))"#
+        );
+        write(root, "prefabs/unused.prefab.ron", &unused);
+        let mut both = Vec::new();
+        for visible in [true, false] {
+            write(root, "scenes/a.scene.ron", &scene(visible));
+            let r = check(root);
+            let said = |file: &str| -> Vec<(Option<Vec<usize>>, String)> {
+                let all = of(&r, file).into_iter();
+                // (The schema of this test has no doors.)
+                let all = all.filter(|(_, m)| !m.contains("`door`"));
+                let mut all: Vec<_> = all
+                    .map(|(e, m)| (e.map(<[usize]>::to_vec), m.to_string()))
+                    .collect();
+                all.sort();
+                all
+            };
+            assert_eq!(
+                said("a.scene.ron"),
+                [
+                    (Some(vec![1, 0]), format!("yard/g: props {want}")),
+                    (Some(vec![1, 1]), format!("yard/many [guard]: props {want}")),
+                    (Some(vec![1, 2]), format!("yard/p/post/eye: props {want}")),
+                ],
+                "{want}, visible: {visible}"
+            );
+            assert_eq!(
+                said("unused.prefab.ron"),
+                [(Some(vec![0, 0]), format!("unused/in: props {want}"))],
+                "{want}"
+            );
+            assert_eq!(said("post.prefab.ron"), []);
+            both.push(r.errors().count());
+        }
+        assert_eq!(both[0], both[1], "{want}");
+    };
+    write(root, "assets/props.schema.ron", schema);
+    for (field, want) in both {
+        run(good, field, want);
+    }
+    std::fs::remove_file(root.join("assets/props.schema.ron")).unwrap();
+    for (field, want) in both {
+        run(plain, field, want);
+    }
+    for (field, want) in alone {
+        // (What the prefab has would say it too: it is said of that file.)
+        let r = {
+            let text = format!(
+                r#"(version: 14, name: "a", entities: [
+                    (name: "g", visible: false, props: Some((kind: "guard", fields: [{field}])))])"#
+            );
+            write(root, "scenes/a.scene.ron", &text);
+            write(
+                root,
+                "prefabs/post.prefab.ron",
+                r#"(version: 12, root: (name: "post"))"#,
+            );
+            std::fs::remove_file(root.join("prefabs/unused.prefab.ron")).ok();
+            check(root)
+        };
+        let want = format!("g: props {want}");
+        assert_eq!(of(&r, "a.scene.ron"), [(Some(&[0][..]), want.as_str())]);
+    }
+}
+
+/// What is wrong in one of the types of issue #326 (a choice, flags, a field of
+/// a structure in a list, a reference to a block, a curve) is said once and
+/// leads to the entity that has it, hidden or not. Without the project's schema
+/// a name means nothing, and a field of a structure has one type in the project.
+#[test]
+fn a_problem_in_a_structure_leads_to_its_entity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/manifest.toml", "version = 1\n");
+    let guard = |name: &str, more: &str, field: &str| {
+        format!(r#"(name: "{name}", {more} props: Some((kind: "guard", fields: [{field}])))"#)
+    };
+    let scene = |name: &str, guards: &[String]| {
+        let text = format!(
+            r#"(version: 14, name: "{name}", entities: [
+                (name: "yard", children: [{}]),
+                (name: "gate", props: Some((kind: "door"))),
+            ])"#,
+            guards.join(", ")
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    };
+    let at = |r: &Report, file: &str, want: &str| {
+        let all = of(r, file);
+        let mut of_it = all.iter().filter(|(_, m)| m.contains(want));
+        let first = of_it.next().unwrap_or_else(|| panic!("{want}: {all:?}"));
+        assert!(of_it.next().is_none(), "{want} said twice: {all:?}");
+        first.0.map(<[usize]>::to_vec)
+    };
+
+    let schema = root.join("assets/props.schema.ron");
+    write(
+        root,
+        "assets/props.schema.ron",
+        r#"(version: 1, kinds: [(kind: "door"), (kind: "guard", fields: [
+            (key: "mode", default: Enum("walk"), options: ["idle", "walk"]),
+            (key: "hurt_by", default: Flags([]), options: ["fire"]),
+            (key: "stops", default: Structs([]), fields: [
+                (key: "wait", default: F32(1.0), min: 0.0),
+                (key: "cue", default: Asset("")),
+                (key: "opens", default: Block((entity: "")), block: "door"),
+            ]),
+            (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+        ])])"#,
+    );
+    let hidden = "visible: false,";
+    let cases = [
+        (
+            "",
+            r#"(key: "mode", value: Enum("fly"))"#,
+            "`mode` is `fly`",
+        ),
+        (
+            "",
+            r#"(key: "hurt_by", value: Flags(["mud"]))"#,
+            "`hurt_by` is `mud`",
+        ),
+        (
+            "",
+            r#"(key: "stops", value: Structs([[], [(key: "wait", value: F32(-1.0))]]))"#,
+            "`stops[1].wait` is -1",
+        ),
+        (
+            "",
+            r#"(key: "stops", value: Structs([[(key: "cue", value: Asset("sounds/none"))]]))"#,
+            "`stops[0].cue` names the asset `sounds/none`",
+        ),
+        (
+            "",
+            r#"(key: "stops", value: Structs([[(key: "opens", value: Block((entity: "gate", nth: 1)))]]))"#,
+            "`stops[0].opens` refers to `gate`, which has no block `door #2`",
+        ),
+        (
+            "",
+            r#"(key: "fade", value: Curve((keys: [])))"#,
+            "`fade`: a curve needs",
+        ),
+        (
+            hidden,
+            r#"(key: "stops", value: Structs([[(key: "wait", value: F32(-2.0))]]))"#,
+            "`stops[0].wait` is -2",
+        ),
+        (
+            hidden,
+            r#"(key: "mode", value: Enum("swim"))"#,
+            "`mode` is `swim`",
+        ),
+    ];
+    // (Siblings of one name: it alone leads to the first of them. What is said
+    // of an asset has nothing else, so that one is named.)
+    let guards = cases.iter().map(|(more, field, want)| {
+        let name = if want.contains("asset") {
+            "cue"
+        } else {
+            "guard"
+        };
+        guard(name, more, field)
+    });
+    scene("a", &guards.collect::<Vec<_>>());
+    let r = check(root);
+    for (i, (_, _, want)) in cases.iter().enumerate() {
+        assert_eq!(at(&r, "a.scene.ron", want), Some(vec![0, i]), "{want}");
+    }
+    assert_eq!(r.errors().count(), cases.len(), "{:?}", r.problems);
+
+    std::fs::remove_file(schema).unwrap();
+    let wait = |v: &str| {
+        let field = format!(r#"(key: "stops", value: Structs([[(key: "wait", value: {v})]]))"#);
+        guard("late", "", &field)
+    };
+    let mode = guard("early", "", r#"(key: "mode", value: Enum("walk"))"#);
+    scene("a", &[wait("F32(1.0)")]);
+    scene("b", &[mode, wait("I32(1)")]);
+    let r = check(root);
+    let needs = "`mode` needs assets/props.schema.ron";
+    assert_eq!(at(&r, "b.scene.ron", needs), Some(vec![0, 0]));
+    let clash = "props `stops.wait` is i32, but `yard/late` in ";
+    assert_eq!(at(&r, "b.scene.ron", clash), Some(vec![0, 1]));
+    let clash = r.problems.iter().find(|p| p.message.contains(clash));
+    let other = clash.unwrap().across.as_ref().unwrap();
+    assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
+}

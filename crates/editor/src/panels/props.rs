@@ -7,40 +7,62 @@
 
 use eframe::egui::{self, RichText};
 use trino_core::Mat34;
-use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema, PropsSchema};
+use trino_scene::curve::{KeyDef, TangentDef, WrapDef};
+use trino_scene::props::{block_label, numbered};
+use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema, PROPS_SCHEMA_FILE, PropsSchema};
 use trino_scene::{
-    ColliderOverride, DrawItem, Entity, Override, PrefabInstance, PropField, PropValue,
-    PropsComponent, Resolved,
+    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Override,
+    PrefabInstance, PropField, PropValue, PropsComponent, Resolved,
 };
 
 use crate::theme::{self, c, icon};
 use crate::tools::prop_gizmo;
 
-/// What the reference and asset pickers offer.
-#[derive(Default)]
-pub struct Choices {
-    /// Name paths as a prop writes them (`gameplay/exit`, `./post`).
-    pub entities: Vec<String>,
+/// What the reference and asset pickers offer. The scene's names are worked
+/// out while a list is open and not at every frame: there may be ten thousand
+/// entities with several blocks each.
+pub struct Choices<'a> {
     /// Logical paths (`models/boar`).
     pub assets: Vec<String>,
+    pub scene: &'a Resolved,
+    /// The root's name in a prefab's own document: references are relative
+    /// to it there.
+    pub prefab_root: Option<String>,
 }
 
-/// The references an entity of `resolved` can write. In a prefab's own
-/// document they are relative to its root.
-pub fn entity_choices(resolved: &Resolved, prefab_root: Option<&str>) -> Vec<String> {
-    let nodes = resolved.items.iter().filter(|i| i.exported());
-    let mut names: Vec<String> = match prefab_root {
-        None => nodes.map(|i| i.name.clone()).collect(),
-        Some(root) => nodes
-            .filter_map(|i| match i.name.strip_prefix(root)? {
-                "" => Some(".".to_string()),
-                rest => Some(format!(".{rest}")),
-            })
-            .collect(),
-    };
-    names.sort();
-    names.dedup();
-    names
+impl Choices<'_> {
+    /// The nodes a reference can name, as it names them (`gameplay/exit`,
+    /// `./post`).
+    fn nodes(&self) -> impl Iterator<Item = (String, &DrawItem)> {
+        let nodes = self.scene.items.iter().filter(|i| i.exported());
+        nodes.filter_map(move |i| match &self.prefab_root {
+            None => Some((i.name.clone(), i)),
+            Some(root) => match i.name.strip_prefix(root.as_str())? {
+                "" => Some((".".to_string(), i)),
+                rest => Some((format!(".{rest}"), i)),
+            },
+        })
+    }
+
+    fn entities(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.nodes().map(|(name, _)| name).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+
+    /// The blocks of `kind` a reference can point at, in the scene's order.
+    fn blocks(&self, kind: &str) -> Vec<BlockRef> {
+        let mut all = Vec::new();
+        for (entity, item) in self.nodes() {
+            let of_kind = numbered(item.blocks()).filter(|(_, p)| p.kind == kind);
+            all.extend(of_kind.map(|(nth, _)| BlockRef {
+                entity: entity.clone(),
+                nth,
+            }));
+        }
+        all
+    }
 }
 
 pub(super) fn warn(ui: &mut egui::Ui, text: &str) {
@@ -106,26 +128,144 @@ fn vector(ui: &mut egui::Ui, v: &mut [f32], f: &FieldSchema, name: &str) {
     }
 }
 
-fn picker(ui: &mut egui::Ui, v: &mut String, options: &[String], name: &str, unset: bool) {
-    let shown = if v.is_empty() { "(none)" } else { v.as_str() }.to_string();
+/// From how many options a list has a search box: a project has over a hundred
+/// kinds, a scene thousands of entities.
+const SEARCH_FROM: usize = 16;
+
+/// What closes a list of `n` options: a click in the search box does not.
+fn closes(n: usize) -> egui::PopupCloseBehavior {
+    if n >= SEARCH_FROM {
+        egui::PopupCloseBehavior::CloseOnClickOutside
+    } else {
+        egui::PopupCloseBehavior::CloseOnClick
+    }
+}
+
+/// The options `0..n` of a list that is open, each its text and a word of
+/// help, `now` the chosen one; the one clicked, which closes it. With many
+/// there is a search box, and only the rows in view are laid out.
+fn choose<'a>(
+    ui: &mut egui::Ui,
+    n: usize,
+    option: impl Fn(usize) -> (&'a str, &'a str),
+    now: &str,
+) -> Option<usize> {
+    let mut picked = None;
+    let mut row = |ui: &mut egui::Ui, i: usize| {
+        let (label, help) = option(i);
+        let mut r = ui.selectable_label(label == now, label);
+        if !help.is_empty() {
+            r = r.on_hover_text(help);
+        }
+        if r.clicked() {
+            picked = Some(i);
+        }
+    };
+    if n < SEARCH_FROM {
+        (0..n).for_each(|i| row(ui, i));
+    } else {
+        // (A menu's rows are as wide as it lets them be: the whole window.)
+        ui.set_width(300.0);
+        let id = ui.id().with("search");
+        // (Kept while the list is open: the words of the last time are gone.)
+        let pass = ui.ctx().cumulative_pass_nr();
+        let kept: Option<(String, u64)> = ui.data(|d| d.get_temp(id));
+        let kept = kept.filter(|(_, last)| pass <= last + 1);
+        let opened = kept.is_none();
+        let mut text = kept.map_or(String::new(), |(text, _)| text);
+        let r = theme::search_box(ui, &mut text, "Search...");
+        if opened {
+            r.request_focus();
+        }
+        r.widget_info(|| {
+            egui::WidgetInfo::labeled(egui::WidgetType::TextEdit, true, "Search options")
+        });
+        let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
+        let has = |i: &usize| {
+            let lower = option(*i).0.to_lowercase();
+            words.iter().all(|w| lower.contains(w))
+        };
+        let found: Vec<usize> = (0..n).filter(has).collect();
+        if found.is_empty() {
+            ui.weak("Nothing with that name");
+        }
+        let tall = ui.spacing().interact_size.y;
+        egui::ScrollArea::vertical().max_height(280.0).show_rows(
+            ui,
+            tall,
+            found.len(),
+            |ui, rows| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                rows.for_each(|i| row(ui, found[i]));
+            },
+        );
+        ui.data_mut(|d| d.insert_temp(id, (text, pass)));
+    }
+    if picked.is_some() {
+        ui.close();
+    }
+    picked
+}
+
+fn kind_option(schema: &PropsSchema, i: usize) -> (&str, &str) {
+    (&schema.kinds[i].kind, &schema.kinds[i].help)
+}
+
+/// The menu of the kinds of `schema`: a new block of the one clicked.
+pub fn kinds_menu(ui: &mut egui::Ui, schema: &PropsSchema) -> Option<PropsComponent> {
+    let n = schema.kinds.len();
+    let config = egui::containers::menu::MenuConfig::new().close_behavior(closes(n));
+    let button =
+        egui::containers::menu::SubMenuButton::new(format!("{}  Props", icon::LIST_BULLETS));
+    let (_, open) = button
+        .config(config)
+        .ui(ui, |ui| choose(ui, n, |i| kind_option(schema, i), ""));
+    let i = open?.inner?;
+    Some(schema.kinds[i].new_props())
+}
+
+/// A list that opens under `now`, its `options` worked out while it is open:
+/// the place and the text of the one picked, or no one for "(none)", which is
+/// there when `unset`.
+fn combo(
+    ui: &mut egui::Ui,
+    now: &str,
+    options: &dyn Fn() -> Vec<String>,
+    name: &str,
+    unset: bool,
+) -> Option<Option<(usize, String)>> {
     let w = ui.available_width() - 8.0;
     let r = egui::ComboBox::from_id_salt(name)
-        .selected_text(shown)
+        .selected_text(if now.is_empty() { "(none)" } else { now })
         .width(w.max(40.0))
         .truncate()
+        .height(340.0)
+        // (`choose` closes it; a click in its search box does not.)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
-            if unset && ui.selectable_label(v.is_empty(), "(none)").clicked() {
-                v.clear();
+            let mut options = options();
+            if unset && ui.selectable_label(now.is_empty(), "(none)").clicked() {
+                ui.close();
+                return Some(None);
             }
-            for o in options {
-                if ui.selectable_label(v == o, o).clicked() {
-                    v.clone_from(o);
-                }
-            }
-        })
-        .response;
-    let name = name.to_string();
-    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, &name));
+            let i = choose(ui, options.len(), |i| (options[i].as_str(), ""), now)?;
+            Some(Some((i, options.swap_remove(i))))
+        });
+    let label = || egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name);
+    r.response.widget_info(label);
+    r.inner?
+}
+
+fn picker(
+    ui: &mut egui::Ui,
+    v: &mut String,
+    options: &dyn Fn() -> Vec<String>,
+    name: &str,
+    unset: bool,
+) {
+    if let Some(picked) = combo(ui, v, options, name, unset) {
+        *v = picked.map(|(_, text)| text).unwrap_or_default();
+    }
 }
 
 /// A list, an element per row, each with its remove button.
@@ -162,12 +302,211 @@ fn list<T: Clone>(
     });
 }
 
-/// The widgets of one value whose type is the schema's.
-fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, choices: &Choices) {
+/// A combo box of an enumeration `T`.
+fn pick<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, all: &[(T, &str)], name: &str, w: f32) {
+    let shown = all.iter().find(|(x, _)| x == v).map_or("Slope", |x| x.1);
+    egui::ComboBox::from_id_salt(name)
+        .selected_text(shown)
+        .width(w)
+        .truncate()
+        .show_ui(ui, |ui| {
+            for (x, label) in all {
+                if ui.selectable_label(x == v, *label).clicked() {
+                    *v = *x;
+                }
+            }
+        })
+        .response
+        .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
+}
+
+/// A reference to a block of the kind `kind`.
+fn block_ref(ui: &mut egui::Ui, v: &mut BlockRef, kind: &str, choices: &Choices, name: &str) {
+    let label = |b: &BlockRef| match b.nth {
+        _ if b.entity.is_empty() => String::new(),
+        0 => b.entity.clone(),
+        n => format!("{} #{}", b.entity, n + 1),
+    };
+    let options = || -> Vec<String> { choices.blocks(kind).iter().map(label).collect() };
+    if let Some(picked) = combo(ui, &label(v), &options, name, true) {
+        let to = picked.map(|(i, _)| choices.blocks(kind).swap_remove(i));
+        *v = to.unwrap_or_default();
+    }
+}
+
+/// A list of structures: the fields of each, and its place.
+fn structures(
+    ui: &mut egui::Ui,
+    l: &mut Vec<Vec<PropField>>,
+    f: &FieldSchema,
+    path: &str,
+    choices: &Choices,
+) {
+    let n = l.len();
+    let mut asked = None;
+    for (i, group) in l.iter_mut().enumerate() {
+        let at = format!("{path} {i}");
+        ui.push_id(i, |ui| {
+            theme::prop(ui, &format!("  {i}"), |ui| {
+                let mut button = |glyph, what: &str, ask| {
+                    if theme::named_icon_button(ui, glyph, &format!("{what} Prop {at}")).clicked() {
+                        asked = Some((i, ask));
+                    }
+                };
+                button(icon::X, "Remove", Ask::Remove);
+                if i > 0 {
+                    button(icon::ARROW_UP, "Move up", Ask::Move(i - 1));
+                }
+                if i + 1 < n {
+                    button(icon::ARROW_DOWN, "Move down", Ask::Move(i + 1));
+                }
+            });
+            ui.indent("fields", |ui| {
+                rows(ui, group, &f.fields, &at, choices, &|_| Vec::new(), None)
+            });
+        });
+    }
+    if let Some((i, ask)) = asked {
+        let group = l.remove(i);
+        if let Ask::Move(to) = ask {
+            l.insert(to, group);
+        }
+    }
+    theme::prop(ui, "", |ui| {
+        if ui
+            .small_button(format!("{} Add to {path}", icon::PLUS))
+            .clicked()
+        {
+            l.push(f.new_group());
+        }
+        if n > 0 && ui.small_button(format!("Clear {path}")).clicked() {
+            l.clear();
+        }
+    });
+}
+
+/// A curve as a table of its keys, with its shape above.
+fn curve(ui: &mut egui::Ui, v: &mut CurveProp, path: &str) {
+    const WRAPS: [(WrapDef, &str); 3] = [
+        (WrapDef::Clamp, "Clamp"),
+        (WrapDef::Loop, "Loop"),
+        (WrapDef::PingPong, "PingPong"),
+    ];
+    const TANGENTS: [(TangentDef, &str); 4] = [
+        (TangentDef::Auto, "Auto"),
+        (TangentDef::Flat, "Flat"),
+        (TangentDef::Linear, "Linear"),
+        (TangentDef::Step, "Step"),
+    ];
+    let name = |what: &str| format!("Prop {path} {what}");
+    match v.keys() {
+        Ok(keys) => {
+            let c = trino_core::Curve::new(&keys, v.pre.into(), v.post.into());
+            let (from, to) = c.span();
+            let at = |i: usize| from + (to - from) * i as f32 / 64.0;
+            let ys: Vec<f32> = (0..=64).map(|i| c.evaluate(at(i))).collect();
+            let low = ys.iter().copied().fold(f32::INFINITY, f32::min);
+            let high = ys.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            let size = egui::vec2(ui.available_width() - 4.0, 44.0);
+            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().rect_filled(rect, 3.0, c::BG2);
+            let tall = (high - low).max(f32::MIN_POSITIVE);
+            let spot = |(i, y): (usize, &f32)| {
+                let x = rect.left() + rect.width() * i as f32 / 64.0;
+                egui::pos2(
+                    x,
+                    rect.bottom() - 3.0 - (y - low) / tall * (rect.height() - 6.0),
+                )
+            };
+            let line: Vec<egui::Pos2> = ys.iter().enumerate().map(spot).collect();
+            ui.painter().line(line, egui::Stroke::new(1.5, c::PROPS));
+        }
+        Err(e) => warn(ui, &format!("props `{path}`: {e}")),
+    }
+    theme::prop(ui, "  before", |ui| {
+        pick(ui, &mut v.pre, &WRAPS, &name("before"), 90.0)
+    });
+    theme::prop(ui, "  after", |ui| {
+        pick(ui, &mut v.post, &WRAPS, &name("after"), 90.0)
+    });
+    let mut gone = None;
+    let many = v.keys.len() > 1;
+    for (i, k) in v.keys.iter_mut().enumerate() {
+        let name = |what: &str| format!("Prop {path} {i} {what}");
+        ui.push_id(i, |ui| {
+            theme::prop(ui, &format!("  key {i}"), |ui| {
+                // (Two numbers and the button.)
+                let rest = 32.0 + 2.0 * ui.spacing().item_spacing.x;
+                let w = ((ui.available_width() - rest) / 2.0).max(24.0);
+                for (x, what) in [(&mut k.time, "time"), (&mut k.value, "value")] {
+                    let drag = theme::drag(x).speed(0.02).max_decimals(3);
+                    named(ui.add_sized([w, 22.0], drag), &name(what)).on_hover_text(what);
+                }
+                if many
+                    && theme::named_icon_button(ui, icon::X, &format!("Remove key {i} of {path}"))
+                        .clicked()
+                {
+                    gone = Some(i);
+                }
+            });
+            for (t, label, what) in [
+                (&mut k.in_tangent, "  in", "in"),
+                (&mut k.out, "  out", "out"),
+            ] {
+                theme::prop(ui, label, |ui| {
+                    // (A slope is a number of its own, beside the choice.)
+                    let slope = match *t {
+                        TangentDef::Slope(s) => s,
+                        _ => 0.0,
+                    };
+                    let mut all = TANGENTS.to_vec();
+                    all.push((TangentDef::Slope(slope), "Slope"));
+                    pick(ui, t, &all, &name(what), 70.0);
+                    if let TangentDef::Slope(s) = t {
+                        named(
+                            ui.add(theme::drag(s).speed(0.02)),
+                            &name(&format!("{what} slope")),
+                        );
+                    }
+                });
+            }
+        });
+    }
+    if let Some(i) = gone {
+        v.keys.remove(i);
+    }
+    theme::prop(ui, "", |ui| {
+        if ui
+            .small_button(format!("{} Add a key to {path}", icon::PLUS))
+            .clicked()
+        {
+            let last = v.keys.last();
+            v.keys.push(KeyDef {
+                time: last.map_or(0.0, |k| k.time + 1.0),
+                value: last.map_or(0.0, |k| k.value),
+                in_tangent: TangentDef::Auto,
+                out: TangentDef::Auto,
+            });
+        }
+    });
+}
+
+/// Turn the flag `o` of `options` on or off in `have`: those of the schema in
+/// its order, whatever was clicked first, then the ones it does not have.
+fn set_flag(have: &mut Vec<String>, options: &[String], o: &str, on: bool) {
+    let was = std::mem::take(have);
+    let is = |p: &&String| if *p == o { on } else { was.contains(p) };
+    *have = options.iter().filter(is).cloned().collect();
+    have.extend(was.into_iter().filter(|p| !options.contains(p)));
+}
+
+/// The widgets of one value whose type is the schema's. `path` is its key,
+/// after those of the structures it is in (`stops 2 wait`).
+fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choices: &Choices) {
     use PropValue::*;
     let key = f.key.as_str();
     // (The row's label is the key: the widget's own name tells them apart.)
-    let name = format!("Prop {key}");
+    let name = format!("Prop {path}");
     let name = name.as_str();
     let row = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
         ui.push_id(key, |ui| {
@@ -198,51 +537,111 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, choices: &Choice
         Color(x) => row(ui, &mut |ui| {
             theme::color_rgba(ui, x);
         }),
-        Asset(x) => row(ui, &mut |ui| picker(ui, x, &choices.assets, name, false)),
-        Entity(x) => row(ui, &mut |ui| picker(ui, x, &choices.entities, name, true)),
+        Asset(x) => row(ui, &mut |ui| {
+            picker(ui, x, &|| choices.assets.clone(), name, false)
+        }),
+        Entity(x) => row(ui, &mut |ui| {
+            picker(ui, x, &|| choices.entities(), name, true)
+        }),
+        Enum(x) => row(ui, &mut |ui| {
+            picker(ui, x, &|| f.options.clone(), name, false)
+        }),
+        Flags(x) => row(ui, &mut |ui| {
+            ui.horizontal_wrapped(|ui| {
+                for o in &f.options {
+                    let mut on = x.contains(o);
+                    let r = ui.checkbox(&mut on, o);
+                    if r.changed() {
+                        set_flag(x, &f.options, o, on);
+                    }
+                    let label = format!("{name} {o}");
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, &label)
+                    });
+                }
+                // (What the file has and the schema doesn't goes when asked.)
+                x.retain(|o| {
+                    f.options.contains(o)
+                        || !ui.small_button(format!("Remove {o} from {path}")).clicked()
+                });
+            });
+        }),
+        Struct(x) => {
+            theme::prop(ui, key, |_| {});
+            ui.push_id(key, |ui| {
+                ui.indent("fields", |ui| {
+                    rows(ui, x, &f.fields, path, choices, &|_| Vec::new(), None)
+                });
+            });
+        }
+        Block(x) => row(ui, &mut |ui| block_ref(ui, x, &f.block, choices, name)),
+        Curve(x) => {
+            theme::prop(ui, key, |ui| {
+                let n = x.keys.len();
+                ui.label(RichText::new(format!("{n} keys")).color(c::TEXT_FAINT));
+            });
+            ui.push_id(key, |ui| curve(ui, x, path));
+        }
+        Enums(x) => {
+            title(ui, x.len());
+            let first = f.options.first().cloned().unwrap_or_default();
+            list(ui, x, first, path, |ui, x, n| {
+                picker(ui, x, &|| f.options.clone(), n, false)
+            });
+        }
+        Blocks(x) => {
+            title(ui, x.len());
+            list(ui, x, BlockRef::default(), path, |ui, x, n| {
+                block_ref(ui, x, &f.block, choices, n)
+            });
+        }
+        Structs(x) => {
+            title(ui, x.len());
+            ui.push_id(key, |ui| structures(ui, x, f, path, choices));
+        }
         I32s(x) => {
             title(ui, x.len());
-            list(ui, x, 0, key, |ui, x, n| number(ui, x, f, n, false));
+            list(ui, x, 0, path, |ui, x, n| number(ui, x, f, n, false));
         }
         F32s(x) => {
             title(ui, x.len());
-            list(ui, x, 0.0, key, |ui, x, n| number(ui, x, f, n, false));
+            list(ui, x, 0.0, path, |ui, x, n| number(ui, x, f, n, false));
         }
         Bools(x) => {
             title(ui, x.len());
-            list(ui, x, false, key, |ui, x, _| {
+            list(ui, x, false, path, |ui, x, _| {
                 ui.checkbox(x, "");
             });
         }
         Texts(x) => {
             title(ui, x.len());
-            list(ui, x, String::new(), key, text);
+            list(ui, x, String::new(), path, text);
         }
         Vec2s(x) => {
             title(ui, x.len());
-            list(ui, x, [0.0; 2], key, |ui, x, n| vector(ui, x, f, n));
+            list(ui, x, [0.0; 2], path, |ui, x, n| vector(ui, x, f, n));
         }
         Vec3s(x) => {
             title(ui, x.len());
-            list(ui, x, [0.0; 3], key, |ui, x, n| vector(ui, x, f, n));
+            list(ui, x, [0.0; 3], path, |ui, x, n| vector(ui, x, f, n));
         }
         Colors(x) => {
             title(ui, x.len());
-            list(ui, x, [255; 4], key, |ui, x, _| {
+            list(ui, x, [255; 4], path, |ui, x, _| {
                 theme::color_rgba(ui, x);
             });
         }
         Assets(x) => {
             title(ui, x.len());
             let first = choices.assets.first().cloned().unwrap_or_default();
-            list(ui, x, first, key, |ui, x, n| {
-                picker(ui, x, &choices.assets, n, false)
+            list(ui, x, first, path, |ui, x, n| {
+                picker(ui, x, &|| choices.assets.clone(), n, false)
             });
         }
         Entities(x) => {
             title(ui, x.len());
-            list(ui, x, String::new(), key, |ui, x, n| {
-                picker(ui, x, &choices.entities, n, true)
+            list(ui, x, String::new(), path, |ui, x, n| {
+                picker(ui, x, &|| choices.entities(), n, true)
             });
         }
     }
@@ -305,84 +704,170 @@ fn hint(f: &FieldSchema) -> String {
     lines.join("\n")
 }
 
-/// The rows of `p`: the schema's fields in its order, then what the file has
-/// and the schema doesn't.
-fn fields(
+/// The rows of the fields `have` of a block or a structure: the schema's in
+/// its order, then what the file has and the schema doesn't. `check` says what
+/// is wrong with one (a structure's are said with it), `place` where the
+/// entity of a block is in the view.
+fn rows(
     ui: &mut egui::Ui,
-    p: &mut PropsComponent,
-    kind: &KindSchema,
+    have: &mut Vec<PropField>,
+    want: &[FieldSchema],
+    path: &str,
     choices: &Choices,
+    check: &dyn Fn(&PropField) -> Vec<String>,
     place: Option<Mat34>,
 ) {
-    for f in &kind.fields {
-        let Some(at) = p.fields.iter().position(|x| x.key == f.key) else {
+    let inner = |key: &str| match path {
+        "" => key.to_string(),
+        path => format!("{path} {key}"),
+    };
+    for f in want {
+        let path = inner(&f.key);
+        let Some(at) = have.iter().position(|x| x.key == f.key) else {
             theme::prop(ui, &f.key, |ui| {
                 if ui
-                    .small_button(format!("{} Set {}", icon::PLUS, f.key))
+                    .small_button(format!("{} Set {path}", icon::PLUS))
                     .on_hover_text(hint(f))
                     .clicked()
                 {
-                    p.fields.push(PropField::new(&f.key, f.default.clone()));
+                    have.push(PropField::new(&f.key, f.new_value()));
                 }
                 ui.label(RichText::new("not in the file").color(c::TEXT_FAINT));
             });
             continue;
         };
-        let field = &mut p.fields[at];
+        let field = &mut have[at];
         if field.value.ty() == f.ty() {
-            ui.scope(|ui| value(ui, &mut field.value, f, choices))
+            ui.scope(|ui| value(ui, &mut field.value, f, &path, choices))
                 .response
                 .on_hover_text(hint(f));
-            lengths(ui, f, &p.fields[at].value, &p.fields, place);
+            lengths(ui, f, &have[at].value, have, place);
         } else {
             as_written(ui, field);
             if ui
-                .small_button(format!("Set {} to its default", f.key))
+                .small_button(format!("Set {path} to its default"))
                 .clicked()
             {
-                field.value = f.default.clone();
+                field.value = f.new_value();
             }
         }
-        if let Some(w) = kind.check(&p.fields[at]) {
+        for w in check(&have[at]) {
             warn(ui, &w);
         }
     }
     let mut gone = None;
-    for (i, f) in p.fields.iter().enumerate() {
-        if kind.field(&f.key).is_none() {
+    for (i, f) in have.iter().enumerate() {
+        if !want.iter().any(|w| w.key == f.key) {
             as_written(ui, f);
-            warn(ui, &kind.check(f).unwrap_or_default());
-            if ui.small_button(format!("Remove {}", f.key)).clicked() {
+            for w in check(f) {
+                warn(ui, &w);
+            }
+            if ui
+                .small_button(format!("Remove {}", inner(&f.key)))
+                .clicked()
+            {
                 gone = Some(i);
             }
         }
     }
     if let Some(i) = gone {
-        p.fields.remove(i);
+        have.remove(i);
     }
 }
 
-/// An entity's Props component; `place` is where the entity is in the view.
-/// Returns true to remove it.
-pub fn component(
+/// What the buttons of a block ask for.
+#[derive(Clone, Copy)]
+enum Ask {
+    Remove,
+    /// To this position.
+    Move(usize),
+}
+
+/// An entity's blocks of props, a section each, in the order the game reads
+/// them. Without a schema their values are shown as the file has them.
+/// `place` is where the entity is in the view.
+pub fn blocks(
+    ui: &mut egui::Ui,
+    e: &mut Entity,
+    schema: Option<&PropsSchema>,
+    choices: &Choices,
+    place: Option<Mat34>,
+) {
+    let labels: Vec<String> = numbered(e.blocks())
+        .map(|(nth, p)| block_label(&p.kind, nth))
+        .collect();
+    let mut asked = None;
+    for (i, p) in e.blocks_mut().enumerate() {
+        // (The first keeps the name the section always had: whether it is
+        // open is remembered by it.)
+        let id = match i {
+            0 => "c-props".to_string(),
+            i => format!("c-props-{i}"),
+        };
+        let off = if p.enabled { "" } else { ", off" };
+        let title = format!("Props ({}{off})", labels[i]);
+        theme::component(ui, &id, icon::LIST_BULLETS, c::PROPS, &title, |ui| {
+            let at = (i, labels.len());
+            if let Some(ask) = component(ui, p, schema, choices, &labels[i], at, place) {
+                asked = Some((i, ask));
+            }
+        });
+    }
+    if let Some((i, ask)) = asked {
+        let mut blocks: Vec<_> = e.blocks().cloned().collect();
+        let block = blocks.remove(i);
+        if let Ask::Move(to) = ask {
+            blocks.insert(to, block);
+        }
+        e.set_blocks(blocks);
+    }
+}
+
+/// One block, the `at.0`th of `at.1`.
+fn component(
+    ui: &mut egui::Ui,
+    p: &mut PropsComponent,
+    schema: Option<&PropsSchema>,
+    choices: &Choices,
+    label: &str,
+    at: (usize, usize),
+    place: Option<Mat34>,
+) -> Option<Ask> {
+    match schema {
+        Some(schema) => with_schema(ui, p, schema, choices, place),
+        None => {
+            let kind = egui::Label::new(p.kind.as_str()).truncate();
+            theme::prop(ui, "Kind", |ui| ui.add(kind));
+            for f in &p.fields {
+                as_written(ui, f);
+            }
+            let why = format!("To edit the values, describe the kind in {PROPS_SCHEMA_FILE}");
+            let why = RichText::new(why).size(11.5).color(c::TEXT_FAINT);
+            ui.add(egui::Label::new(why).wrap());
+        }
+    }
+    buttons(ui, p, label, at)
+}
+
+/// A block's kind and fields, as the schema has them.
+fn with_schema(
     ui: &mut egui::Ui,
     p: &mut PropsComponent,
     schema: &PropsSchema,
     choices: &Choices,
     place: Option<Mat34>,
-) -> bool {
+) {
     let mut to = None;
     theme::prop(ui, "Kind", |ui| {
         egui::ComboBox::from_id_salt("props-kind")
             .selected_text(p.kind.as_str())
             .truncate()
+            .height(340.0)
+            .close_behavior(closes(schema.kinds.len()))
             .show_ui(ui, |ui| {
-                for k in &schema.kinds {
-                    let same = k.kind == p.kind;
-                    if ui.selectable_label(same, &k.kind).clicked() && !same {
-                        to = Some(k);
-                    }
-                }
+                let n = schema.kinds.len();
+                let k = choose(ui, n, |i| kind_option(schema, i), &p.kind);
+                to = k.map(|i| &schema.kinds[i]).filter(|k| k.kind != p.kind);
             })
             .response
             .widget_info(|| {
@@ -390,7 +875,7 @@ pub fn component(
             });
     });
     if let Some(k) = to {
-        *p = with_kind(p, k);
+        *p = with_kind(p, schema.kind(&p.kind), k);
     }
     match schema.kind(&p.kind) {
         Some(k) => {
@@ -398,7 +883,8 @@ pub fn component(
                 let help = RichText::new(&k.help).size(11.5).color(c::TEXT_FAINT);
                 ui.add(egui::Label::new(help).wrap());
             }
-            fields(ui, p, k, choices, place);
+            let check = |f: &PropField| k.check_all(f);
+            rows(ui, &mut p.fields, &k.fields, "", choices, &check, place);
         }
         None => {
             for w in schema.check(p) {
@@ -409,15 +895,68 @@ pub fn component(
             }
         }
     }
-    ui.small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-        .clicked()
 }
 
-/// `p` as another kind: its fields, with the values that carry over.
-fn with_kind(p: &PropsComponent, k: &KindSchema) -> PropsComponent {
+/// On or off, up, down and out: what any block has.
+fn buttons(
+    ui: &mut egui::Ui,
+    p: &mut PropsComponent,
+    label: &str,
+    at: (usize, usize),
+) -> Option<Ask> {
+    let mut ask = None;
+    ui.horizontal_wrapped(|ui| {
+        let r = ui
+            .checkbox(&mut p.enabled, "Enabled")
+            .on_hover_text("The game reads a block that is off too, and that it is off");
+        let name = format!("Enable {label}");
+        let on = p.enabled;
+        r.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, &name));
+        let (i, n) = at;
+        if i > 0
+            && theme::named_icon_button(ui, icon::ARROW_UP, &format!("Move {label} up")).clicked()
+        {
+            ask = Some(Ask::Move(i - 1));
+        }
+        if i + 1 < n
+            && theme::named_icon_button(ui, icon::ARROW_DOWN, &format!("Move {label} down"))
+                .clicked()
+        {
+            ask = Some(Ask::Move(i + 1));
+        }
+        let remove = RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR);
+        let r = ui.small_button(remove);
+        if n > 1 {
+            let name = format!("Remove {label}");
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+        }
+        if r.clicked() {
+            ask = Some(Ask::Remove);
+        }
+    });
+    ask
+}
+
+/// `p`, of the kind `old`, as another one: its fields, with the values that
+/// mean the same there. One that is off stays off.
+fn with_kind(p: &PropsComponent, old: Option<&KindSchema>, k: &KindSchema) -> PropsComponent {
     let mut new = k.new_props();
+    new.enabled = p.enabled;
     for f in &mut new.fields {
-        if let Some(v) = p.get(&f.key).filter(|v| v.ty() == f.value.ty()) {
+        let same = |v: &&PropValue| {
+            let field = PropField::new(f.key.as_str(), (*v).clone());
+            // (A reference names no kind: that is the schema's.)
+            let refers =
+                |(_, v): (_, &PropValue)| matches!(v, PropValue::Block(_) | PropValue::Blocks(_));
+            let points_at = |k: Option<&KindSchema>| {
+                k.and_then(|k| k.field(&f.key))
+                    .map(|f| (f.block.clone(), f.fields.clone()))
+            };
+            v.ty() == f.value.ty()
+                && k.check_all(&field).is_empty()
+                && (!field.leaves().into_iter().any(refers) || points_at(old) == points_at(Some(k)))
+        };
+        if let Some(v) = p.get(&f.key).filter(same) {
             f.value = v.clone();
         }
     }
@@ -427,7 +966,7 @@ fn with_kind(p: &PropsComponent, k: &KindSchema) -> PropsComponent {
 /// What the override editor needs from the project.
 pub struct Parts<'a> {
     pub schema: Option<&'a PropsSchema>,
-    pub choices: &'a Choices,
+    pub choices: &'a Choices<'a>,
     pub collider: crate::panels::inspector::ColliderChoices<'a>,
     /// What the instance has in the view.
     pub items: &'a [DrawItem],
@@ -484,47 +1023,10 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
         }
     }
     place(ui, &mut t.scale, "Own scale", base.scale, 0.01);
-    // Props by key: the ones the part has.
-    let kind = e.props.as_ref().and_then(|p| parts.schema?.kind(&p.kind));
-    for f in e.props.iter().flat_map(|p| &p.fields) {
-        let at = o.props.iter().position(|x| x.key == f.key);
-        match (own(ui, at.is_some(), &format!("Own {}", f.key)), at) {
-            (Some(true), None) => o.props.push(f.clone()),
-            (Some(false), Some(i)) => {
-                o.props.remove(i);
-            }
-            _ => {}
-        }
-        let Some(mine) = o.props.iter_mut().find(|x| x.key == f.key) else {
-            continue;
-        };
-        match kind.and_then(|k| k.field(&f.key)) {
-            Some(s) if s.ty() == mine.value.ty() => {
-                value(ui, &mut mine.value, s, parts.choices);
-                if s.gizmo
-                    .as_ref()
-                    .is_some_and(|g| g.shape == GizmoShape::Path)
-                {
-                    // (The part's block as the game reads it: with what the
-                    // instance changes.)
-                    let read = |x: &PropField| {
-                        let own = o.props.iter().find(|y| y.key == x.key);
-                        own.unwrap_or(x).clone()
-                    };
-                    let block = e.props.iter().flat_map(|p| &p.fields);
-                    let block: Vec<PropField> = block.map(read).collect();
-                    let v = block.iter().find(|x| x.key == f.key).map(|x| &x.value);
-                    if let Some(v) = v {
-                        lengths(ui, s, v, &block, parts.place(&o.target));
-                    }
-                }
-            }
-            _ => as_written(ui, mine),
-        }
-        let mine = o.props.iter().find(|x| x.key == f.key);
-        if let Some(w) = mine.and_then(|m| kind?.check(m)) {
-            warn(ui, &w);
-        }
+    // Props by key: the ones the part has, block by block.
+    let many = e.blocks().count() > 1;
+    for (i, (nth, p)) in numbered(e.blocks()).enumerate() {
+        block_overrides(ui, p, (i, nth, many), o, parts);
     }
     if let Some(on) = own(ui, o.shadow.is_some(), "Own shadow") {
         o.shadow = on.then(|| e.shadow.unwrap_or_default());
@@ -578,6 +1080,123 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
     }
 }
 
+/// What the instance changes in the block `p` of a part: its `at.0`th, the
+/// `at.1`th of its kind, `at.2` when the part has others. The only block's
+/// fields are the override's `props`; with several each has its own list, and
+/// `props` a file already has, which is the first block's, moves there when
+/// somebody changes that block.
+fn block_overrides(
+    ui: &mut egui::Ui,
+    p: &PropsComponent,
+    at: (usize, usize, bool),
+    o: &mut Override,
+    parts: &Parts,
+) {
+    let (i, nth, many) = at;
+    let kind = parts.schema.and_then(|s| s.kind(&p.kind));
+    let label = block_label(&p.kind, nth);
+    let mine = |b: &BlockOverride| b.kind == p.kind && b.nth == nth;
+    let of = if many {
+        format!("{label} ")
+    } else {
+        String::new()
+    };
+    // Its entry in the override, made when asked for.
+    let entry = |o: &mut Override| {
+        o.blocks.iter().position(mine).unwrap_or_else(|| {
+            o.blocks.push(BlockOverride {
+                kind: p.kind.clone(),
+                nth,
+                ..BlockOverride::default()
+            });
+            o.blocks.len() - 1
+        })
+    };
+    let tidy = |o: &mut Override| o.blocks.retain(|b| !mine(b) || !b.is_empty());
+    let before = (many && i == 0 && !o.props.is_empty()).then(|| o.clone());
+    ui.push_id(("own-block", i), |ui| {
+        if many {
+            ui.label(RichText::new(&label).size(12.0).color(c::PROPS));
+        }
+        let has = |o: &Override| o.blocks.iter().find(|b| mine(b)).and_then(|b| b.enabled);
+        if many || has(o).is_some() {
+            if let Some(on) = own(ui, has(o).is_some(), &format!("Own {of}enabled")) {
+                let k = entry(o);
+                o.blocks[k].enabled = on.then_some(p.enabled);
+                tidy(o);
+            }
+            if let Some(b) = o.blocks.iter_mut().find(|b| mine(b))
+                && let Some(on) = &mut b.enabled
+            {
+                ui.checkbox(on, format!("Enable {label} here"));
+            }
+        }
+        for f in &p.fields {
+            let place = |fields: &[PropField]| fields.iter().position(|x| x.key == f.key);
+            let in_props = (i == 0).then(|| place(&o.props)).flatten();
+            let in_block = o.blocks.iter().position(mine);
+            let in_block = in_block.and_then(|k| Some((k, place(&o.blocks[k].fields)?)));
+            let on = in_props.is_some() || in_block.is_some();
+            match own(ui, on, &format!("Own {of}{}", f.key)) {
+                Some(true) if many => {
+                    let k = entry(o);
+                    o.blocks[k].fields.push(f.clone());
+                }
+                Some(true) => o.props.push(f.clone()),
+                Some(false) => {
+                    if let Some(at) = in_props {
+                        o.props.remove(at);
+                    }
+                    if let Some((k, at)) = in_block {
+                        o.blocks[k].fields.remove(at);
+                        tidy(o);
+                    }
+                }
+                None => {}
+            }
+            // (The one that wins: a block's own list is applied last.)
+            let own_fields = o
+                .blocks
+                .iter_mut()
+                .filter(|b| mine(b))
+                .flat_map(|b| &mut b.fields);
+            let first = o.props.iter_mut().filter(|_| i == 0);
+            let Some(field) = own_fields.chain(first).find(|x| x.key == f.key) else {
+                continue;
+            };
+            let of = kind.and_then(|k| k.field(&f.key));
+            let of = of.filter(|s| s.ty() == field.value.ty());
+            match of {
+                Some(s) => value(ui, &mut field.value, s, &f.key, parts.choices),
+                None => as_written(ui, field),
+            }
+            let wrong = kind.map_or(Vec::new(), |k| k.check_all(field));
+            if let Some(s) = of.filter(|s| s.gizmo.is_some()) {
+                // (The block as the game reads it: with all the instance
+                // changes there.)
+                let read = |x: &PropField| {
+                    let own = o.fields_of(i == 0, &p.kind, nth);
+                    own.filter(|y| y.key == x.key).last().unwrap_or(x).clone()
+                };
+                let block: Vec<PropField> = p.fields.iter().map(read).collect();
+                if let Some(now) = block.iter().find(|x| x.key == f.key) {
+                    lengths(ui, s, &now.value, &block, parts.place(&o.target));
+                }
+            }
+            for w in wrong {
+                warn(ui, &w);
+            }
+        }
+    });
+    if before.is_some_and(|b| b != *o) && !o.props.is_empty() {
+        let k = entry(o);
+        let mut fields = std::mem::take(&mut o.props);
+        let own = &mut o.blocks[k].fields;
+        fields.retain(|f| own.iter().all(|x| x.key != f.key));
+        own.splice(0..0, fields);
+    }
+}
+
 /// How many things an override changes that [`part_overrides`] shows.
 pub fn count(o: &Override) -> usize {
     let t = &o.transform;
@@ -588,6 +1207,10 @@ pub fn count(o: &Override) -> usize {
         .filter(|on| *on)
         .count()
         + o.props.len()
+        + o.blocks
+            .iter()
+            .map(|b| b.fields.len() + usize::from(b.enabled.is_some()))
+            .sum::<usize>()
 }
 
 /// The overrides of `inst` that change nothing: no part has their name, or
@@ -630,11 +1253,13 @@ mod tests {
             ])])"#,
         )
         .unwrap();
-        let old = PropsComponent::new("a")
+        let mut old = PropsComponent::new("a")
             .with("speed", PropValue::F32(7.0))
             .with("size", PropValue::F32(7.0))
             .with("gone", PropValue::Bool(true));
-        let new = with_kind(&old, schema.kind("b").unwrap());
+        old.enabled = false;
+        let mut new = with_kind(&old, None, schema.kind("b").unwrap());
+        assert!(!std::mem::replace(&mut new.enabled, true), "still off");
         assert_eq!(
             new,
             PropsComponent::new("b")
@@ -642,5 +1267,43 @@ mod tests {
                 .with("size", PropValue::I32(2))
                 .with("new", PropValue::Bool(true))
         );
+    }
+
+    /// A name the other kind has no option for, a number out of its range and
+    /// a reference to a block of another kind mean nothing there.
+    #[test]
+    fn another_kind_takes_no_value_that_means_something_else() {
+        let kind = |name: &str, options: &str, door: &str, max: f32| {
+            format!(
+                r#"(kind: "{name}", fields: [
+                    (key: "mode", default: Enum("walk"), options: [{options}]),
+                    (key: "opens", default: Block((entity: "")), block: "{door}"),
+                    (key: "steps", default: Structs([]), fields: [
+                        (key: "to", default: Block((entity: "")), block: "{door}")]),
+                    (key: "speed", default: F32(1.0), max: {max:?}),
+                ])"#
+            )
+        };
+        let schema = PropsSchema::from_ron(&format!(
+            r#"(version: 1, kinds: [{}, {}, {}, (kind: "door", fields: []), (kind: "bell", fields: [])])"#,
+            kind("a", r#""walk", "run""#, "door", 9.0),
+            kind("like", r#""run", "walk""#, "door", 9.0),
+            kind("other", r#""walk", "swim""#, "bell", 5.0),
+        ))
+        .unwrap();
+        let at = BlockRef {
+            entity: "gate".into(),
+            nth: 1,
+        };
+        let to = PropField::new("to", PropValue::Block(at.clone()));
+        let old = PropsComponent::new("a")
+            .with("mode", PropValue::Enum("run".into()))
+            .with("opens", PropValue::Block(at))
+            .with("steps", PropValue::Structs(vec![vec![to]]))
+            .with("speed", PropValue::F32(7.0));
+        let as_kind = |k: &str| with_kind(&old, schema.kind("a"), schema.kind(k).unwrap());
+        assert_eq!(as_kind("like").fields, old.fields);
+        let other = schema.kind("other").unwrap();
+        assert_eq!(as_kind("other"), other.new_props());
     }
 }

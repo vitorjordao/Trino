@@ -5,24 +5,27 @@
 //! shows.
 //!
 //! A dot is there for a number the file has: an instance's own values, not
-//! its prefab's, and no center for a field without an offset. Nothing here
-//! runs with another tool, or beyond the sun's one dot with no selection.
+//! its prefab's, and no center for a field without an offset. One on a line
+//! seen end on is faint and stays where it is. Nothing here runs with another
+//! tool, or beyond the sun's one dot with no selection.
 
+use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::PI;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use trino_core::{LightKind, LocalLight, Mat34, Vec3};
-use trino_scene::schema::{FieldSchema, GizmoShape, PropsSchema};
+use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema};
 use trino_scene::{
-    ColliderComponent, ColliderOverride, DrawItem, LightComponent, LightKindDef, PropField,
-    PropValue, Scene, ShapeDef,
+    ColliderComponent, ColliderOverride, DrawItem, Entity, LightComponent, LightKindDef, PropField,
+    PropValue, PropsComponent, Scene, ShapeDef,
 };
 
 use super::drag::label;
 use super::handle::{self, Along, PointDrag};
 use super::snap::Snap;
 use super::targets::{self, Targets};
-use super::volume::{AXES, Form, Limits, Part, Volume, tidy};
+use super::volume::{AXES, Form, Limits, Part, Volume, held, tidy};
 use super::{Held, Tools, prop_gizmo, turn};
 use crate::gizmo::Proj;
 use crate::ops;
@@ -33,6 +36,12 @@ use crate::viewport::ViewInput;
 /// Inspector's.
 const REACH: (f32, f32) = (0.05, 1000.0);
 const CONE: (f32, f32) = (1.0, 90.0);
+/// Dots as near as this are one place: which one is meant is said by the way
+/// the mouse goes, less than 32 degrees off the dot's own (the cosine).
+const ONE_PLACE_PX: f32 = 2.0;
+const ITS_WAY: f32 = 0.85;
+/// How far the mouse goes before that is said.
+const SAID_PX: f32 = 4.0;
 /// How far the sun's dot is from what the view looks at, on the screen.
 pub const SUN_PX: f32 = 120.0;
 
@@ -50,7 +59,9 @@ pub enum Place {
 pub enum Value {
     Collider(ColliderComponent),
     Light(LightComponent),
-    Props(Vec<(String, PropValue)>),
+    /// Fields of one list of them: which of the entity's blocks, in order; of
+    /// an override 0 is its `props`, and then come its `blocks`.
+    Props(usize, Vec<(String, PropValue)>),
     /// The way the scene's sun shines.
     Sun([f32; 3]),
 }
@@ -64,12 +75,21 @@ pub struct Edit {
     pub value: Value,
 }
 
-fn put(fields: &mut [PropField], values: Vec<(String, PropValue)>) {
-    for (key, value) in values {
-        if let Some(f) = fields.iter_mut().find(|f| f.key == key) {
-            f.value = value;
+/// The list of fields a prop of `e` is in, and whether the last of two with
+/// one key is the one that counts (the first does in a block, as the game
+/// reads it).
+fn fields(e: &mut Entity, place: Place, list: usize) -> Option<(&mut [PropField], bool)> {
+    let fields = match place {
+        Place::Own => return Some((&mut e.blocks_mut().nth(list)?.fields, false)),
+        Place::Part(i) => {
+            let o = e.prefab.as_mut()?.overrides.get_mut(i)?;
+            match list.checked_sub(1) {
+                None => &mut o.props,
+                Some(block) => &mut o.blocks.get_mut(block)?.fields,
+            }
         }
-    }
+    };
+    Some((fields, true))
 }
 
 impl Edit {
@@ -81,28 +101,28 @@ impl Edit {
         let Some(e) = scene.get_mut(&self.path) else {
             return;
         };
-        match self.place {
-            Place::Own => match self.value {
-                Value::Collider(c) => e.collider = Some(c),
-                Value::Light(l) => e.light = Some(l),
-                Value::Props(values) => {
-                    if let Some(p) = &mut e.props {
-                        put(&mut p.fields, values);
-                    }
-                }
-                Value::Sun(_) => {}
-            },
-            Place::Part(i) => {
-                let instance = e.prefab.as_mut();
-                let Some(o) = instance.and_then(|p| p.overrides.get_mut(i)) else {
+        match (self.value, self.place) {
+            (Value::Props(list, values), place) => {
+                let Some((fields, last)) = fields(e, place, list) else {
                     return;
                 };
-                match self.value {
-                    Value::Collider(c) => o.collider = Some(ColliderOverride::Replace(c)),
-                    Value::Props(values) => put(&mut o.props, values),
-                    Value::Light(_) | Value::Sun(_) => {}
+                for (key, value) in values {
+                    let mut same = fields.iter_mut().filter(|f| f.key == key);
+                    let f = if last { same.next_back() } else { same.next() };
+                    if let Some(f) = f {
+                        f.value = value;
+                    }
                 }
             }
+            (Value::Collider(c), Place::Own) => e.collider = Some(c),
+            (Value::Collider(c), Place::Part(i)) => {
+                let instance = e.prefab.as_mut();
+                if let Some(o) = instance.and_then(|p| p.overrides.get_mut(i)) {
+                    o.collider = Some(ColliderOverride::Replace(c));
+                }
+            }
+            (Value::Light(l), Place::Own) => e.light = Some(l),
+            (Value::Light(_), Place::Part(_)) | (Value::Sun(_), _) => {}
         }
     }
 }
@@ -123,6 +143,8 @@ enum Kind {
         model: Option<Volume>,
     },
     Prop {
+        /// Which list of fields it is in ([`Value::Props`]), and its kind.
+        block: (usize, String),
         key: String,
         name: String,
         color: Color32,
@@ -224,52 +246,48 @@ fn collider(def: &ColliderComponent, frame: Mat34, item: &DrawItem) -> Kind {
     }
 }
 
-/// The dots of the props `own` (the ones the file has there) of `item`.
-fn props(
-    schema: &PropsSchema,
+/// The dots of the field `f`, one of those the file has there (`own`), of
+/// the `block` that `item` resolved to.
+fn prop(
+    kind: &KindSchema,
+    block: &PropsComponent,
     own: &[PropField],
+    f: &PropField,
     item: &DrawItem,
-    place: Place,
-    out: &mut Vec<Thing>,
-) {
-    let Some(block) = &item.props else { return };
-    let Some(kind) = schema.kind(&block.kind) else {
-        return;
-    };
-    for f in own {
-        let Some((s, g)) = kind
-            .field(&f.key)
-            .and_then(|s| Some((s, s.gizmo.as_ref()?)))
-        else {
-            continue;
-        };
-        let Some(volume) = prop_gizmo::volume(g, &f.value, &block.fields, &item.matrix) else {
-            continue;
-        };
-        let point = g.shape == GizmoShape::Point;
-        let offset = g.offset.clone().filter(|key| {
-            !point && prop_gizmo::offset(g, own).is_some() && kind.field(key).is_some()
-        });
-        let of_center = if point {
-            Some(s)
-        } else {
-            offset.as_ref().and_then(|key| kind.field(key))
-        };
-        out.push(Thing {
-            place,
-            kind: Kind::Prop {
-                key: f.key.clone(),
-                name: prop_gizmo::label(g, &f.key).to_string(),
-                color: prop_gizmo::color(g),
-                offset,
-                volume,
-                limits: Limits {
-                    size: limits(Some(s), 0.0),
-                    center: limits(of_center, f32::MIN),
-                },
-            },
-        });
+    (place, list): (Place, usize),
+) -> Option<Thing> {
+    let s = kind.field(&f.key)?;
+    let g = s.gizmo.as_ref()?;
+    // (An override of another type than the prefab's changes nothing.)
+    if block.get(&f.key)?.ty() != f.value.ty() {
+        return None;
     }
+    let volume = prop_gizmo::volume(g, &f.value, &block.fields, &item.matrix)?;
+    let point = g.shape == GizmoShape::Point;
+    let offset = g
+        .offset
+        .clone()
+        .filter(|key| !point && prop_gizmo::offset(g, own).is_some() && kind.field(key).is_some());
+    let of_center = if point {
+        Some(s)
+    } else {
+        offset.as_ref().and_then(|key| kind.field(key))
+    };
+    Some(Thing {
+        place,
+        kind: Kind::Prop {
+            block: (list, block.kind.clone()),
+            key: f.key.clone(),
+            name: prop_gizmo::label(g, &f.key).to_string(),
+            color: prop_gizmo::color(g),
+            offset,
+            volume,
+            limits: Limits {
+                size: limits(Some(s), 0.0),
+                center: limits(of_center, f32::MIN),
+            },
+        },
+    })
 }
 
 /// The items of the entity at `path`, its own and its prefab's parts. (They
@@ -319,30 +337,101 @@ fn things(input: &ViewInput, proj: &Proj, about: Vec3) -> Vec<Thing> {
             },
         });
     }
-    if let (Some(schema), Some(p)) = (input.props_schema, &e.props) {
-        props(schema, &p.fields, item, Place::Own, &mut out);
+    if let Some(schema) = input.props_schema {
+        for (list, (p, block)) in e.blocks().zip(item.blocks()).enumerate() {
+            let Some(kind) = schema.kind(&p.kind) else {
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            // (Of a key written twice, the first: it is the one that is read.)
+            let read = p.fields.iter().filter(|f| seen.insert(f.key.as_str()));
+            out.extend(
+                read.filter_map(|f| prop(kind, block, &p.fields, f, item, (Place::Own, list))),
+            );
+        }
     }
-    // What an instance gives its parts, which are below its prefab's root.
-    let parts: Vec<&DrawItem> = items.filter(|i| i.from_prefab).collect();
-    let (Some(instance), Some(root)) = (&e.prefab, parts.first()) else {
-        return out;
+    out.extend(of_parts(input, e, items));
+    out
+}
+
+/// The space the collider of an instance's part is in: not of the scale that
+/// a variant for this platform gives the part, which colliders do not have.
+fn part_frame(input: &ViewInput, instance: &Entity, below: &str, item: &DrawItem) -> Mat34 {
+    let mut m = item.matrix;
+    let Some(p) = &instance.prefab else { return m };
+    let prefab = input.lib.prefabs.get(&p.path);
+    let part = prefab.and_then(|f| trino_scene::prefab::find_by_name_path_ref(&f.root, below));
+    let Some(part) = part else { return m };
+    let variant = part.platforms.get(trino_scene::Target::Pc);
+    let Some(drawn) = variant.and_then(|v| v.scale) else {
+        return m;
     };
-    for (i, o) in instance.overrides.iter().enumerate() {
+    let own = p
+        .overrides
+        .iter()
+        .filter(|o| o.target.trim_matches('/') == below);
+    let own = own.fold(part.transform, |t, o| o.transform.over(t)).scale;
+    for row in &mut m.m {
+        for k in (0..3).filter(|k| drawn[*k] != 0.0) {
+            row[k] *= own[k] / drawn[k];
+        }
+    }
+    m
+}
+
+/// What an instance gives its parts, which are below its prefab's root.
+fn of_parts<'a>(
+    input: &ViewInput,
+    e: &'a Entity,
+    items: impl Iterator<Item = &'a DrawItem>,
+) -> Vec<Thing> {
+    let mut out = Vec::new();
+    let mut root = None;
+    let mut parts = BTreeMap::new();
+    let overrides = e.prefab.iter().flat_map(|p| &p.overrides).enumerate();
+    for item in items.filter(|i| i.from_prefab && overrides.clone().next().is_some()) {
+        let root = *root.get_or_insert(item.name.as_str());
+        if let Some(below) = item.name.strip_prefix(root) {
+            parts.entry(below.trim_start_matches('/')).or_insert(item);
+        }
+    }
+    // Last to first: of two that say the same thing, the last has its way.
+    let mut said = BTreeSet::new();
+    for (i, o) in overrides.collect::<Vec<_>>().into_iter().rev() {
         let below = o.target.trim_matches('/');
-        let item = parts.iter().find(|p| {
-            let rest = p.name.strip_prefix(root.name.as_str());
-            rest.is_some_and(|r| r.trim_start_matches('/') == below)
-        });
-        let Some(item) = item else { continue };
+        let Some(item) = parts.get(below) else {
+            continue;
+        };
         let place = Place::Part(i);
-        if let Some(ColliderOverride::Replace(def)) = &o.collider {
-            let kind = collider(def, item.matrix, item);
+        if let Some(schema) = input.props_schema {
+            let first = (0, item.blocks().next(), 0, &o.props);
+            let named = o.blocks.iter().enumerate().map(|(k, b)| {
+                let mut all = item.blocks().enumerate().filter(|(_, p)| p.kind == b.kind);
+                let (at, block) = all.nth(b.nth).unzip();
+                (at.unwrap_or_default(), block, k + 1, &b.fields)
+            });
+            let lists: Vec<_> = std::iter::once(first).chain(named).collect();
+            for (at, block, list, own) in lists.into_iter().rev() {
+                let Some((block, kind)) = block.and_then(|b| Some((b, schema.kind(&b.kind)?)))
+                else {
+                    continue;
+                };
+                for f in own.iter().rev() {
+                    if said.insert((below, Some(at), f.key.as_str())) {
+                        out.extend(prop(kind, block, own, f, item, (place, list)));
+                    }
+                }
+            }
+        }
+        if let Some(over) = &o.collider
+            && said.insert((below, None, ""))
+            && let ColliderOverride::Replace(def) = over
+        {
+            let kind = collider(def, part_frame(input, e, below, item), item);
             out.push(Thing { place, kind });
         }
-        if let Some(schema) = input.props_schema {
-            props(schema, &o.props, item, place, &mut out);
-        }
     }
+    out.reverse();
     out
 }
 
@@ -375,6 +464,10 @@ impl Thing {
                     LightKind::Spot { dir, inner, outer } => {
                         let (u, v) = across(dir);
                         let mut out = vec![(Dot::Reach(dir), lit.pos + dir * lit.radius)];
+                        // (One that reaches nowhere has no cone to see.)
+                        if lit.radius <= 0.0 {
+                            return out;
+                        }
                         // (The inner ones between the outer: a cone may be of
                         // one angle.)
                         let half = std::f32::consts::FRAC_1_SQRT_2;
@@ -401,25 +494,32 @@ impl Thing {
     fn along(&self, dot: Dot, at: Vec3, proj: &Proj) -> Along {
         match (dot, &self.kind) {
             (Dot::Of(p), Kind::Collider { volume, .. } | Kind::Prop { volume, .. }) => {
-                volume.along(p, proj.forward())
+                volume.along(p, handle::screen(proj))
             }
             (Dot::Reach(dir), _) => Along::Line(dir),
             (Dot::Cone { side, .. }, Kind::Light { lit, .. }) => {
                 let LightKind::Spot { dir, .. } = lit.kind else {
                     return Along::Plane(proj.forward());
                 };
-                // On the plane that holds the cone's axis; seen edge on, the
-                // way the edge opens.
-                let plane = turn::unit(dir.cross(side));
-                let view = turn::unit(at - proj.eye);
-                if plane.dot(view).abs() > 0.25 {
-                    return Along::Plane(plane);
-                }
+                // The way the edge opens.
                 let to = at - lit.pos;
                 let opens = side * to.dot(dir) - dir * to.dot(side);
                 Along::Line(turn::unit(opens))
             }
             _ => Along::Plane(proj.forward()),
+        }
+    }
+
+    /// The way out of the thing that a dot goes. A center has none.
+    fn out(&self, dot: Dot) -> Option<Vec3> {
+        match (dot, &self.kind) {
+            (
+                Dot::Of(Part::Face(k, plus) | Part::Radius(k, plus)),
+                Kind::Collider { volume, .. } | Kind::Prop { volume, .. },
+            ) => volume.out(k, plus),
+            (Dot::Reach(dir), _) => Some(dir),
+            (Dot::Cone { side, .. }, _) => Some(side),
+            _ => None,
         }
     }
 
@@ -459,10 +559,14 @@ impl Thing {
                 *volume = volume.dragged(part, to, snap, both, limits);
             }
             (Dot::Reach(dir), Kind::Light { def, lit }) => {
-                let far = turn::dot(turn::between(lit.pos, to), turn::v3(dir));
+                // (Its length is near one, not one: seen in a long reach.)
+                let v = turn::v3(dir);
+                let far = turn::dot(turn::between(lit.pos, to), v) / turn::dot(v, v).max(1e-9);
                 let far = tidy(f64::from(snap.length(far as f32)), 1.0);
-                def.radius = far.max(REACH.0).min(REACH.1);
-                lit.radius = def.radius;
+                let far = held(far, REACH, lit.radius);
+                if far != tidy(f64::from(lit.radius), 1.0) {
+                    (def.radius, lit.radius) = (far, far);
+                }
             }
             (Dot::Cone { outer, side }, Kind::Light { def, lit }) => {
                 let to = to - lit.pos;
@@ -475,15 +579,18 @@ impl Thing {
                     },
                 ) = (&mut def.kind, &mut lit.kind)
                 {
-                    let angle = to.dot(side).atan2(to.dot(*dir)).to_degrees();
-                    let angle = tidy(f64::from(snap.angle(angle)), 100.0);
+                    let angle = snap.angle(to.dot(side).atan2(to.dot(*dir)).to_degrees());
+                    let angle = ((f64::from(angle) * 100.0).round() / 100.0) as f32;
+                    // As drawn: a hand-written one may be anything.
+                    let drawn = o.max(0.0).min(CONE.1);
                     if outer {
-                        *o = angle.max(CONE.0).min(CONE.1);
+                        *o = held(angle, CONE, drawn);
                         *i = i.min(*o);
+                        *lit_o = o.to_radians();
                     } else {
-                        *i = angle.max(0.0).min(*o);
+                        *i = angle.max(0.0).min(drawn);
                     }
-                    (*lit_i, *lit_o) = (i.to_radians(), o.to_radians());
+                    *lit_i = i.to_radians().max(0.0).min(*lit_o);
                 }
             }
             (Dot::Sun, Kind::Sun { about, dir, .. }) => {
@@ -507,7 +614,14 @@ impl Thing {
     fn same(&self, other: &Thing) -> bool {
         self.place == other.place
             && match (&self.kind, &other.kind) {
-                (Kind::Prop { key: a, .. }, Kind::Prop { key: b, .. }) => a == b,
+                (
+                    Kind::Prop {
+                        block: a, key: k, ..
+                    },
+                    Kind::Prop {
+                        block: b, key: l, ..
+                    },
+                ) => a == b && k == l,
                 (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
             }
     }
@@ -532,6 +646,7 @@ impl Thing {
             Kind::Light { def, .. } => Value::Light(def.clone()),
             Kind::Sun { dir, .. } => Value::Sun(*dir),
             Kind::Prop {
+                block,
                 key,
                 offset,
                 volume,
@@ -554,7 +669,7 @@ impl Thing {
                 if let Some(key) = center {
                     out.push((key.clone(), PropValue::Vec3(volume.center)));
                 }
-                Value::Props(out)
+                Value::Props(block.0, out)
             }
         }
     }
@@ -599,6 +714,11 @@ impl Thing {
         }
     }
 
+    /// Can the mouse take this dot anywhere, seen from here?
+    fn can_go(&self, dot: Dot, at: Vec3, proj: &Proj) -> bool {
+        handle::can_go(proj, at, self.along(dot, at, proj))
+    }
+
     fn draw(&self, painter: &egui::Painter, proj: &Proj, hot: Option<Dot>) {
         let color = self.color();
         let line = |a: Vec3, b: Vec3, s: Stroke| crate::viewport::line(painter, proj, a, b, s);
@@ -620,6 +740,8 @@ impl Thing {
             Kind::Prop { .. } | Kind::Light { .. } => {}
         }
         for (dot, at) in self.dots() {
+            let still = !self.can_go(dot, at, proj);
+            let color = color.gamma_multiply(if still { 0.35 } else { 1.0 });
             handle::draw_dot(painter, proj, at, color);
             if hot == Some(dot)
                 && let Some(p) = proj.project(at)
@@ -628,6 +750,77 @@ impl Thing {
             }
         }
     }
+}
+
+/// A dot under the mouse.
+struct Under {
+    thing: usize,
+    dot: Dot,
+    /// Where it is, in the world and on the screen.
+    at: Vec3,
+    px: Pos2,
+    /// See [`Thing::can_go`].
+    goes: bool,
+    /// Others are at the same place.
+    shared: bool,
+}
+
+/// The dot that a press at `mouse` takes when the mouse then goes `way`: the
+/// nearest that can go anywhere. Where several are at one place (a size of
+/// zero, a small thing from far away) it is the one that goes that way, and
+/// a center when none does.
+fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2) -> Option<Under> {
+    let mut all = Vec::new();
+    for (thing, t) in things.iter().enumerate() {
+        for (dot, at) in t.dots() {
+            if handle::over_dot(proj, at, mouse)
+                && let Some(px) = proj.project(at)
+            {
+                all.push(Under {
+                    thing,
+                    dot,
+                    at,
+                    px,
+                    goes: t.can_go(dot, at, proj),
+                    shared: false,
+                });
+            }
+        }
+    }
+    if all.iter().any(|u| u.goes) {
+        all.retain(|u| u.goes);
+    }
+    // (Of two as near, the first.)
+    let far = |u: &Under| (u.px - mouse).length();
+    let first = all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?.px;
+    all.retain(|u| (u.px - first).length() < ONE_PLACE_PX);
+    all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let shared = all.len() > 1 && all[0].goes;
+    let mut meant = 0;
+    if shared && way != Vec2::ZERO {
+        let center = all
+            .iter()
+            .position(|u| things[u.thing].out(u.dot).is_none());
+        meant = center.unwrap_or_default();
+        let mut best = center.map_or(-1.0, |_| ITS_WAY);
+        // How much of `way` is the dot's own. (Also back along it where that
+        // is not the center's: the reach of a spot whose cone is narrow.)
+        let its = |u: &Under| {
+            let out = things[u.thing].out(u.dot)? * proj.world_per_px(u.at, 20.0);
+            let goes = proj.project(u.at + out)? - u.px;
+            let its = goes.normalized().dot(way.normalized());
+            let back = center.is_none() && its < 0.0;
+            Some(if back { its * -0.99 } else { its })
+        };
+        for (i, u) in all.iter().enumerate() {
+            if let Some(its) = its(u).filter(|v| *v > best) {
+                (best, meant) = (its, i);
+            }
+        }
+    }
+    let mut meant = all.swap_remove(meant);
+    meant.shared = shared;
+    Some(meant)
 }
 
 /// Where the mouse's ray meets the ball around `at`, on its near side or its
@@ -640,8 +833,31 @@ fn on_ball(proj: &Proj, mouse: Pos2, at: Vec3, far: f32, front: bool) -> Vec3 {
     near + d * if front { -deep } else { deep }
 }
 
+/// The point of an arc (`at` an angle) that is the nearest to the mouse on
+/// the screen, going there from the angle `from`: seen edge on, an arc has two
+/// that are as near.
+fn on_arc(proj: &Proj, mouse: Pos2, at: impl Fn(f32) -> Vec3, from: f32) -> Vec3 {
+    let far = |a: f32| {
+        let p = proj.project(at(a)).filter(|_| (-PI..=PI).contains(&a));
+        p.map_or(f32::MAX, |p| (p - mouse).length())
+    };
+    let (mut best, mut step) = ((far(from), from), 0.05);
+    while step > 1e-5 {
+        let [a, b] = [best.1 + step, best.1 - step].map(|a| (far(a), a));
+        let next = if b.0 < a.0 { b } else { a };
+        if next.0 < best.0 {
+            best = next;
+        } else {
+            step *= 0.5;
+        }
+    }
+    at(best.1)
+}
+
 enum Grab {
     Point(PointDrag),
+    /// Along the arc a cone opens on: from the mouse to the dot.
+    Arc(Vec2),
     /// Over a ball: from the mouse to the dot, and the side it is on.
     Ball {
         shift: Vec2,
@@ -663,20 +879,35 @@ pub struct Hold {
     dot: Dot,
     grab: Grab,
     start: Pos2,
+    /// Which of several dots at one place it is has not been said yet.
+    unsaid: bool,
     /// Everything it can land on, once it asked.
     targets: Option<Targets>,
     mark: Option<Vec3>,
 }
 
 impl Hold {
-    fn begin(proj: &Proj, input: &ViewInput, thing: &Thing, dot: Dot, mouse: Pos2) -> Option<Hold> {
+    /// Take the dot `u` of `thing` with the button that went down at `mouse`.
+    fn begin(
+        proj: &Proj,
+        input: &ViewInput,
+        thing: &Thing,
+        u: &Under,
+        mouse: Pos2,
+    ) -> Option<Hold> {
+        if !u.goes {
+            return None;
+        }
         let path = input.selected.unwrap_or_default();
-        let (_, at) = thing.dots().into_iter().find(|(d, _)| *d == dot)?;
+        let (dot, at) = (u.dot, u.at);
         let grab = match &thing.kind {
             Kind::Sun { about, .. } => Grab::Ball {
                 shift: proj.project(at)? - mouse,
                 front: (at - *about).dot(proj.forward()) <= 0.0,
             },
+            Kind::Light { .. } if matches!(dot, Dot::Cone { .. }) => {
+                Grab::Arc(proj.project(at)? - mouse)
+            }
             _ => Grab::Point(PointDrag::begin(
                 proj,
                 mouse,
@@ -694,6 +925,7 @@ impl Hold {
             dot,
             grab,
             start: mouse,
+            unsaid: false,
             targets: None,
             mark: None,
         })
@@ -723,6 +955,22 @@ impl Hold {
                 return;
             }
             (Grab::Point(p), None) => p.to(proj, mouse),
+            (Grab::Arc(shift), None) => match (&self.was.kind, self.dot) {
+                (Kind::Light { lit, .. }, Dot::Cone { outer, side }) => {
+                    let LightKind::Spot {
+                        dir,
+                        inner: i,
+                        outer: o,
+                    } = lit.kind
+                    else {
+                        return;
+                    };
+                    let at = |a: f32| lit.pos + (dir * a.cos() + side * a.sin()) * lit.radius;
+                    let from = if outer { o } else { i };
+                    Some(on_arc(proj, mouse + *shift, at, from))
+                }
+                _ => None,
+            },
             (Grab::Ball { shift, front }, None) => match self.was.kind {
                 Kind::Sun { about, far, .. } => {
                     Some(on_ball(proj, mouse + *shift, about, far, *front))
@@ -767,14 +1015,15 @@ pub struct Mouse {
 #[derive(Default)]
 pub struct Shown {
     things: Vec<Thing>,
-    /// The dot under the mouse, or held.
+    /// The dot that a press takes, or the one held.
     hot: Option<(usize, Dot)>,
+    on: bool,
 }
 
 impl Shown {
-    /// Is the mouse on a dot?
-    pub fn hot(&self) -> bool {
-        self.hot.is_some()
+    /// Is the mouse on a dot, one that goes nowhere too?
+    pub fn on(&self) -> bool {
+        self.on
     }
 }
 
@@ -791,7 +1040,7 @@ impl Tools {
     ) -> (Shown, Option<Edit>) {
         let mut shown = Shown {
             things: things(input, proj, about),
-            hot: None,
+            ..Shown::default()
         };
         self.work.dotted += shown.things.len();
         if self
@@ -801,19 +1050,30 @@ impl Tools {
         {
             self.end_dot();
         }
-        if self.hold.is_none() {
-            // The dot nearest to the mouse, or to where the button went down.
-            let near = |at: Pos2| {
-                let dots = shown.things.iter().enumerate();
-                dots.flat_map(|(i, t)| t.dots().into_iter().map(move |(d, p)| (i, d, p)))
-                    .filter(|(_, _, p)| handle::over_dot(proj, *p, at))
-                    .filter_map(|(i, d, p)| Some(((proj.project(p)? - at).length(), i, d)))
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, i, d)| (i, d))
-            };
-            shown.hot = mouse.press.or(mouse.over).and_then(near);
-            if let (Some((i, dot)), Some(at), true) = (shown.hot, mouse.press, mouse.starts) {
-                self.hold = Hold::begin(proj, input, &shown.things[i], dot, at);
+        // (A button held a while before the mouse goes: the way it goes says
+        // then which dot is meant.)
+        let gone = |from: Pos2| mouse.at.map_or(Vec2::ZERO, |at| at - from);
+        let said = |from: Pos2| gone(from).length() >= SAID_PX;
+        let again = self.hold.as_ref().filter(|h| h.unsaid && said(h.start));
+        let again = again.map(|h| h.start);
+        if again.is_some() {
+            self.hold = None;
+        }
+        if self.hold.is_none()
+            && let Some(at) = again.or(mouse.press).or(mouse.over)
+        {
+            let way = again.or(mouse.press).map_or(Vec2::ZERO, gone);
+            let u = under(&shown.things, proj, at, way);
+            shown.on = u.is_some();
+            if let Some(u) = u.filter(|u| u.goes) {
+                shown.hot = Some((u.thing, u.dot));
+                if again.is_some() || (mouse.starts && mouse.press.is_some()) {
+                    let thing = &shown.things[u.thing];
+                    self.hold = Hold::begin(proj, input, thing, &u, at);
+                    if let Some(h) = &mut self.hold {
+                        h.unsaid = u.shared && !said(at);
+                    }
+                }
             }
         }
         let edit = match mouse.at {
@@ -825,6 +1085,7 @@ impl Tools {
             if let Some(i) = shown.things.iter().position(|t| t.same(&h.was)) {
                 shown.things[i] = h.now.clone();
                 shown.hot = Some((i, h.dot));
+                shown.on = true;
             }
         }
         if !mouse.down {
@@ -846,7 +1107,7 @@ impl Tools {
         let Tools {
             hold, shapes, work, ..
         } = self;
-        let h = hold.as_mut()?;
+        let h = hold.as_mut().filter(|h| !h.unsaid)?;
         let lands = matches!(h.dot, Dot::Of(_) | Dot::Reach(_)) && mouse != h.start;
         let land = if lands && (held.vertex || held.surface) {
             let project = input.project;
@@ -870,15 +1131,17 @@ impl Tools {
         Some(h.edit())
     }
 
-    /// End the drag of a dot and put its numbers back: the file's.
-    pub fn cancel_shape(&mut self) -> Option<Edit> {
+    /// End the drag of a dot and put its numbers back: the file's. Nothing
+    /// where they are no longer the ones it left.
+    pub fn cancel_shape(&mut self, proj: &Proj, input: &ViewInput, about: Vec3) -> Option<Edit> {
         let h = self.hold.as_ref()?;
         let was = Edit {
             value: h.was.value(h.dot),
             ..h.edit()
         };
+        let holds = h.holds(input, &things(input, proj, about));
         self.end_dot();
-        Some(was)
+        holds.then_some(was)
     }
 
     fn end_dot(&mut self) {

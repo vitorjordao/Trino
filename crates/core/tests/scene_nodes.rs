@@ -423,8 +423,10 @@ fn baked_scene_rejects_bad_blobs() {
     // `props.rs`), v12 (a surface per submesh, `submesh_materials.rs`),
     // v13 (emissive strength and metal, `material_surface.rs`), v14
     // (decals, clamped and scrolling textures, `scroll_decal_wrap.rs`), v15
-    // (stylized liquids, `liquid.rs` of the scene crate) and v16 (lights).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 17] {
+    // (stylized liquids, `liquid.rs` of the scene crate), v16 (lights), v17
+    // (several blocks of props, `blocks.rs` there) and v18 (more types of
+    // field, `props_types.rs` there).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 19] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(

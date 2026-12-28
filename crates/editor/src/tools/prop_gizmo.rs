@@ -54,7 +54,7 @@ pub fn volume(
     let mut center = offset(gizmo, block).unwrap_or_default();
     let mut frame = frame(gizmo, entity);
     let form = match (gizmo.shape, value) {
-        (GizmoShape::Sphere, PropValue::F32(r)) => Form::Ball(r.abs()),
+        (GizmoShape::Sphere, PropValue::F32(r)) => Form::Ball(*r),
         (GizmoShape::Box, PropValue::Vec3(size)) => Form::Box(*size),
         (GizmoShape::Point, PropValue::Vec3(p)) => {
             let from = frame.transform_point(place(center));
@@ -162,12 +162,8 @@ pub fn drawn(gizmo: &PropGizmo, value: &PropValue, block: &[PropField], entity: 
             }
         }
         // Out along +Z, half as far again as its side.
-        Form::Box([_, _, size]) if gizmo.arrow => {
-            let tip = center + Vec3::new(0.0, 0.0, size * 0.75);
-            out.arrows.push([at(center), at(tip)]);
-        }
-        Form::Ball(r) if gizmo.arrow => {
-            let tip = center + Vec3::new(0.0, 0.0, r * 1.5);
+        Form::Box(_) | Form::Ball(_) if gizmo.arrow => {
+            let tip = center + Vec3::new(0.0, 0.0, v.half(2) * 1.5);
             out.arrows.push([at(center), at(tip)]);
         }
         _ => {}

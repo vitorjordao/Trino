@@ -298,17 +298,29 @@ pub fn component_open<R>(
         .inner_margin(Margin::symmetric(10, 8))
         .show(ui, |ui| {
             ui.set_width(ui.available_width() - 2.0);
-            let header = egui::CollapsingHeader::new(
-                RichText::new(format!("{glyph}  {title}"))
-                    .color(tint)
-                    .family(bold()),
-            )
-            .id_salt(id)
-            .default_open(open);
-            header.show(ui, |ui| {
-                ui.add_space(4.0);
-                out = Some(add(ui));
-            });
+            // A title that does not fit is cut, and whole under the pointer
+            // (and for a screen reader).
+            let room = ui.available_width() - ui.spacing().indent - ui.spacing().button_padding.x;
+            let text = RichText::new(format!("{glyph}  {title}"))
+                .color(tint)
+                .family(bold());
+            let text = egui::WidgetText::from(text).into_galley(
+                ui,
+                Some(egui::TextWrapMode::Truncate),
+                room,
+                egui::TextStyle::Button,
+            );
+            let cut = text.elided;
+            let header = egui::CollapsingHeader::new(text)
+                .id_salt(id)
+                .default_open(open)
+                .show(ui, |ui| {
+                    ui.add_space(4.0);
+                    out = Some(add(ui));
+                });
+            if cut {
+                header.header_response.on_hover_text(title);
+            }
         });
     ui.add_space(6.0);
     out
@@ -345,6 +357,15 @@ pub fn toggle_icon(ui: &mut egui::Ui, on: bool, glyph: &str, tooltip: &str) -> e
         b.frame_when_inactive(false)
     };
     ui.add(b).on_hover_text(tooltip)
+}
+
+/// What a drag released over `resp` carries, when it is a `T`.
+/// (`dnd_release_payload` takes a payload of any other type too, and gives
+/// `None`: a widget that accepts two kinds would lose the second.)
+pub fn dropped<T: std::any::Any + Send + Sync>(resp: &egui::Response) -> Option<std::sync::Arc<T>> {
+    egui::DragAndDrop::has_payload_of_type::<T>(&resp.ctx)
+        .then(|| resp.dnd_release_payload::<T>())
+        .flatten()
 }
 
 /// Accent-filled primary button.
@@ -494,13 +515,23 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
         .inner_margin(Margin::symmetric(8, 2))
         .stroke(Stroke::new(1.0, c::BORDER))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::MAGNIFYING_GLASS).color(c::TEXT_FAINT));
+                // (Room for the button that clears it: past the box's width
+                // it pushed what stands beside the box to another row.)
+                let clear = match text.is_empty() {
+                    true => 0.0,
+                    false => {
+                        let s = ui.spacing();
+                        (15.0 + 2.0 * s.button_padding.x).max(26.0) + s.item_spacing.x
+                    }
+                };
                 let r = ui.add(
                     egui::TextEdit::singleline(text)
                         .hint_text(hint)
                         .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY),
+                        .desired_width(ui.available_width() - clear),
                 );
                 if !text.is_empty() && icon_button(ui, icon::X, "Clear").clicked() {
                     text.clear();

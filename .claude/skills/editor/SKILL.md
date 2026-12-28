@@ -75,6 +75,17 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   Cancel). Closing a background tab with edits asks the same way (`Leave::Tab`),
   never a silent save. While the question shows, the scene's shortcuts wait. Scripted
   runs (`!scenes::interactive()`) are never held.
+- **Problems** (`panels/problems.rs`, Window › Problems, ADR 0104): what is wrong with the open
+  document as it is edited, plus `scene check` over the file at each save (on a thread) and over
+  every scene under `scenes/` with **Check all scenes**. A click selects and frames the entity, opening its scene or
+  prefab first. The rules are `trino_asset_pipeline::scene_check`, the ones of `cargo xtask scene
+  check`: add a rule there, never in the panel.
+- **Edits kept on the side** (`autosave.rs`, ADR 0104): the documents with unsaved edits are written
+  as each edit ends to `target/editor/autosave/<session>/`, never over the scene. After a crash the next
+  start asks to recover them (unsaved, one undo step) or discard them.
+  `TRINO_EDITOR_AUTOSAVE=<seconds>|off` sets how long an edit still in the hand may wait (20);
+  a scripted run keeps nothing unless it is set. A window that ends without the "unsaved changes"
+  question answered (`App::on_exit` with `close_confirmed` false) keeps the copy.
 - **One project per process:** File › Open Project goes back to the launcher, and the
   project picked there opens in a new editor process (`main.rs::respawn`). The first
   project's worker threads (bakes, memory plans) read paths relative to the working
@@ -304,8 +315,9 @@ Keys worth knowing (F1 lists all):
   - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
 - **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
   gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
-  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. Another number with a dot is a
-  `Kind` (what it is, `dots`, `along`, `dragged`, `value`, `text`); another form is a `volume::Form`.
+  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
+  on and stays: turn the view. Another number with a dot is a `Kind` (what it is, `dots`, `along`, `out`,
+  `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
   before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
@@ -316,6 +328,11 @@ Keys worth knowing (F1 lists all):
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
   from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a handle in the six views along an axis too**, parallel and in perspective
+  (`tools/tests.rs::axis_views`): there two ends of a shape lie over its center, a line is a point, and from
+  2 km away the sums leave digits. Three slanted views passed while no offset could be grabbed in the front view.
+- **A key can come in the middle of a drag**: `Viewport` asks `Tools::busy` for the tool of the drag, not
+  `Viewport::gizmo`, until the button is up.
 - **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
   mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
   turned passed while they turned against the mouse (the world is left-handed); one with the entity in
@@ -343,6 +360,20 @@ Keys worth knowing (F1 lists all):
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
+- A material dragged from Assets goes on the surface under the pointer (`dress.rs`, ADR 0106): the
+  submesh hit, or the whole model with Alt; on a prefab's part, as this instance's override. Also on
+  a row of the Hierarchy and on the Inspector's material fields. `dress::check` is why one takes none
+  (a variant or a prefab's list decides there, two parts with one name): a toast says it. A new rule of
+  what a view draws (a cull, a LOD level, a side) goes in `Viewport::sight` or `dress::Drawn`, which the
+  pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
+  What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
+  (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
+- Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
+- Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
+  `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
+  `dnd_release_payload::<T>()` throws a payload of another type away: use `theme::dropped::<T>()`.
+- What draws an item in a view is `DrawItem::draw_with` (submesh materials, liquid, outline), never
+  `draw_model_matrix` with its params.
 
 The Game view shows a **budget HUD** (tris, sprites, texture bytes vs the console's
 `Caps`; under the N64 profile also **N64 3D time** — this frame's T&L work through the
@@ -450,6 +481,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
 | `budget.rs` | Game-view budget HUD rows from `FrameStats` vs `Caps` |

@@ -827,8 +827,9 @@ mod tests {
             ("a copy after it", &[1, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[1, 1])),
             ("a copy of the other", &[2, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[3, 1])),
             ("put under another", &[3], |s| { let e = s.entities.remove(3); s.entities[0].children.push(e) }, Some(&[0, 0])),
-            ("another put before it while those around what holds it change places", &[1, 1], |s| {
-                s.entities.swap(0, 2);
+            ("another put before it in an edit of the list above", &[1, 1], |s| {
+                s.entities[0].name = "n".into();
+                s.entities.push(Entity::new("m"));
                 let mut other = s.entities[1].children[1].clone();
                 other.transform.pos[0] = 7.0;
                 s.entities[1].children.insert(1, other);

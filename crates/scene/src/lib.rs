@@ -2219,21 +2219,8 @@ impl Scene {
     /// Move the entity at `from` under `new_parent` (`None` = root),
     /// refusing to move an entity into its own subtree. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
-        if let Some(p) = new_parent
-            && p.starts_with(from)
-        {
-            return None;
-        }
-        // Removing `from` shifts later siblings; fix up the target path.
-        let mut target = new_parent.map(|p| p.to_vec());
-        if let Some(t) = target.as_mut() {
-            let depth = from.len() - 1;
-            if t.len() > depth && t[..depth] == from[..depth] && t[depth] > from[depth] {
-                t[depth] -= 1;
-            }
-        }
-        let entity = self.remove(from)?;
-        self.insert(target.as_deref(), entity)
+        self.move_to(&[from.to_vec()], new_parent, usize::MAX)?
+            .pop()
     }
 
     /// Depth-first visit of every entity with its index path.

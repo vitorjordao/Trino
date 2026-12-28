@@ -13,6 +13,7 @@ use trino_scene::{Entity, Prefab, PropField, PropValue, PropsComponent, Scene, t
 
 use crate::app::{App, Cmd};
 use crate::large_scene::settle;
+use crate::panels::hierarchy::Outline;
 use crate::ui_tests::{click, evidence, leave_temp_project, temp_project_app_timed};
 
 type Window = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
@@ -497,6 +498,9 @@ fn a_search_over_ten_thousand_is_made_once() {
     };
     h.state_mut().hierarchy_filter = "tag:hazard field:speed>49".into();
     // Once to look, and once over the rows there are.
+    let start = std::time::Instant::now();
+    Outline::default().follow(h.state_mut());
+    println!("a search over ten thousand: {:.1?}", start.elapsed());
     let first = visited(&mut h);
     assert!((entities..=entities * 3).contains(&first), "{first}");
     h.run_steps(2);
@@ -520,7 +524,19 @@ fn a_search_over_ten_thousand_is_made_once() {
     h.state_mut().cmds.push(Cmd::SelectMatching);
     h.run_steps(2);
     assert_eq!(h.state().doc.selection().len(), 2_499);
-    // Carried with a row of it, all of them, to the end of another group.
+    // All of them to another group, which has 25 already.
+    let was = h.state().doc.scene.clone();
+    let paths = h.state().doc.selection();
+    let to = Some(vec![3]);
+    let at = usize::MAX;
+    h.state_mut().cmds.push(Cmd::Move { paths, to, at });
+    let start = std::time::Instant::now();
+    h.run_steps(2);
+    println!("2,499 moved: {:.1?} in two frames", start.elapsed());
+    let scene = &h.state().doc.scene;
+    assert_eq!(scene.entities[3].children.len(), 99 - 25 + 2_499);
+    undo(&mut h);
+    assert!(h.state().doc.scene == was, "one step back");
     drop(h);
     leave_temp_project(&repo);
 }

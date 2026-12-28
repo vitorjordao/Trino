@@ -561,6 +561,7 @@ mod tests {
         assert_eq!(found("tag:enemy*"), "Boar 1, boar-2");
         assert_eq!(found("tag:*-b*r"), "Boar 1");
         assert_eq!(found("tag:*-b*o*x"), "");
+        assert_eq!(found("tag:*-bo"), "", "whole, to its end");
         assert_eq!(found("KIND:Patrol"), "Boar 1, boar-2");
         assert_eq!(found("kind:trigger"), "");
         assert_eq!(found("kind:trigger* 2 tag:enemy"), "boar-2");
@@ -597,6 +598,7 @@ mod tests {
         let one = "Boar 1";
         assert_eq!(found("field:speed"), "Boar 1, boar-2");
         assert_eq!(found("field:Speed>3"), one);
+        assert_eq!(found("field:speed>3.5"), "");
         assert_eq!(found("field:speed>=3.5"), one);
         assert_eq!(found("field:speed<3.5"), "boar-2");
         assert_eq!(found("field:speed<=2"), "boar-2");

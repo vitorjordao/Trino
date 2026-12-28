@@ -253,14 +253,11 @@ impl Outline {
     fn edge(&self, at: usize, level: usize, top: usize) -> Option<(Place, usize)> {
         let below = self.lines.get(at);
         let above = at.checked_sub(1).and_then(|i| self.lines.get(i));
-        // (Nothing goes among the parts of a prefab.)
-        if below.is_some_and(|l| l.part.is_some()) {
-            return None;
-        }
         let high = above.map_or(0, |l| l.path.len() - 1);
         let low = below.map_or(0, |l| l.depth).max(top);
         let level = level.min(high).max(low);
-        // After the one above at that level, or before the one below.
+        // After the one above at that level, or before the one below. (Among the
+        // parts of a prefab it is neither: they are a level under the instance.)
         let (path, after) = match above {
             Some(l) if high >= level => (&l.path[..=level], 1),
             _ => (&below?.path[..], 0),

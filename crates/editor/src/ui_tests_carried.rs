@@ -102,6 +102,29 @@ fn camera_at(name: &str, pos: [f32; 3], far: Option<f32>) -> Entity {
     e
 }
 
+/// The edges the Scene view painted this frame of what cameras see.
+fn camera_edges(h: &Harness<'static, App>) -> usize {
+    let color = crate::theme::c::CAMERA.gamma_multiply(0.8);
+    let of = |s: &&egui::epaint::ClippedShape| {
+        matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
+    };
+    h.output().shapes.iter().filter(of).count()
+}
+
+/// Whether the Scene view has `glyph` where the entity named `name` is.
+fn pinned(h: &Harness<'static, App>, name: &str, glyph: &str) -> bool {
+    let of = |i: &&trino_scene::DrawItem| i.name == name;
+    let item = h.state().resolved.items.iter().find(of).unwrap();
+    let at = item.matrix.transform_point(Vec3::ZERO);
+    let at = scene_proj(h).project(at).unwrap();
+    h.output().shapes.iter().any(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == glyph => {
+            (t.pos + t.galley.size() * 0.5).distance(at) < 2.0
+        }
+        _ => false,
+    })
+}
+
 /// Where two pictures of a view `w` pixels wide differ by more than a shade.
 fn changed(a: &[u8], b: &[u8], w: u32) -> Option<Rect> {
     let mut out: Option<Rect> = None;
@@ -271,6 +294,10 @@ fn an_effect_is_dropped_into_the_scene() {
     assert_eq!(made.transform.pos, [1.5, 0.0, -1.0]);
     undo(&mut h);
     assert_eq!(h.state().doc.scene.entities.len(), 1);
+    // One in a folder: a `/` in a name would be another level of the tree.
+    let made = crate::panels::hierarchy::new_effect("fx/torch", [0.0; 3]);
+    assert_eq!(made.name, "torch");
+    assert_eq!(made.particles.unwrap().effect, "particles/fx/torch");
     no_errors(&h);
     leave_temp_project(&repo);
 }
@@ -507,6 +534,16 @@ fn the_view_goes_back_to_what_it_was() {
         back(&mut h, "the X");
     }
     h.state_mut().scene_view.cam.ortho = false;
+
+    // A flight that goes on by itself for a moment ends there.
+    let was = h.state().scene_view.cam;
+    let ahead = Vec3::new(0.0, 0.0, 1.0);
+    h.state_mut().scene_view.cam.fly_step(ahead, 0.25, true);
+    look(&mut h, "eye");
+    h.run_steps(6);
+    assert_eq!(through(&h), Some(vec![1]), "it flew away");
+    cmd(&mut h, Cmd::LookThrough(None));
+    h.state_mut().scene_view.cam = was;
 
     // From another camera it goes back to the view's own, not to the first.
     let own = cam(&h);
@@ -955,10 +992,16 @@ fn the_selected_camera_has_a_picture() {
     let mut camera = crate::panels::hierarchy::new_camera([0.0, 0.0, -4.0]);
     camera.transform.pos[1] = 0.8;
     camera.camera.as_mut().unwrap().far = Some(9.0);
+    let mut waits = Entity::new("waits").at([-2.0, 0.0, 0.0]);
+    waits.particles = Some(ParticlesComponent {
+        playing: false,
+        ..ParticlesComponent::new("particles/campfire")
+    });
     let all = vec![
         crate_at("near", [0.0, 0.0, 0.0]),
         crate_at("far", [3.0, 0.4, 8.0]),
         camera,
+        waits,
     ];
     let Some((mut h, _tmp, repo)) = editor(all, WIDE) else {
         return;
@@ -968,9 +1011,15 @@ fn the_selected_camera_has_a_picture() {
     let alone = h.state().scene_view.pixels();
     select(&mut h, &["near"]);
     assert!(picture(&h).is_none(), "it is no camera");
+    // Each has a pin of its kind, and only the selected one its lines.
+    assert!(pinned(&h, "camera", icon::VIDEO_CAMERA));
+    assert!(pinned(&h, "waits", icon::SPARKLE));
+    assert_eq!(camera_edges(&h), 0);
 
     select(&mut h, &["camera"]);
     h.run_steps(3);
+    // (Four edges, the frame at `far` and the mark over it.)
+    assert_eq!(camera_edges(&h), 4 + 4 + 3);
     evidence(&mut h, "camera-picture.png");
     let (small, w) = picture(&h).expect("a picture");
     // (What was just selected glows for a while, by the clock.)

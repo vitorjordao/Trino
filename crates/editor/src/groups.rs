@@ -219,17 +219,17 @@ impl Groups {
 /// chip takes (prefabs have no groups: their parts' assets do).
 pub fn payload_logical(p: &crate::viewport::AssetPayload) -> Option<&str> {
     match p {
-        crate::viewport::AssetPayload::Model(l) | crate::viewport::AssetPayload::Sprite(l) => {
-            Some(l)
-        }
+        crate::viewport::AssetPayload::Model(l)
+        | crate::viewport::AssetPayload::Sprite(l)
+        | crate::viewport::AssetPayload::Effect(l) => Some(l),
         crate::viewport::AssetPayload::Prefab(_) | crate::viewport::AssetPayload::Material(_) => {
             None
         }
     }
 }
 
-/// What a tile without a scene payload (a sound, a track, a particle
-/// effect) carries while dragged onto a group chip.
+/// What a tile without a scene payload (a sound, a track) carries while
+/// dragged onto a group chip.
 #[derive(Clone, Debug)]
 pub struct GroupDrag(pub String);
 

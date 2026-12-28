@@ -27,7 +27,7 @@ use crate::ui_tests::{
 };
 
 /// The unit crate; its origin is the middle of its bottom.
-fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
+pub(crate) fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
     let mut e = Entity::new(name).at(pos);
     e.model = Some(ModelComponent {
         path: "models/crate".into(),
@@ -42,7 +42,7 @@ fn placed(mut e: Entity, rot: [f32; 3], scale: [f32; 3]) -> Entity {
 }
 
 /// The editor on a scene of `entities`, seen from the front and above.
-fn editor(
+pub(crate) fn editor(
     entities: Vec<Entity>,
     size: Vec2,
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
@@ -63,7 +63,7 @@ fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
     &h.state().scene_view.tools
 }
 
-fn select(h: &mut Harness<'static, App>, names: &[&str]) {
+pub(crate) fn select(h: &mut Harness<'static, App>, names: &[&str]) {
     let mut paths: Vec<Vec<usize>> = names
         .iter()
         .map(|n| find(&h.state().doc.scene, n))
@@ -143,7 +143,7 @@ fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
     h.run_steps(3);
 }
 
-fn no_errors(h: &Harness<'static, App>) {
+pub(crate) fn no_errors(h: &Harness<'static, App>) {
     assert_eq!(h.state().log.counts().1, 0);
 }
 

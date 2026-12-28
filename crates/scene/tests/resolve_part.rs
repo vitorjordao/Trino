@@ -5,9 +5,9 @@ mod edits;
 
 use edits::{Dice, TARGETS, world};
 use trino_scene::{
-    AnimComponent, ColliderComponent, Entity, Library, MaterialDef, ModelComponent, Prefab,
-    PrefabInstance, Resolved, Scene, Target, resolve_environment, resolve_for, resolve_into,
-    resolve_part,
+    AnimComponent, CameraComponent, ColliderComponent, Entity, Library, MaterialDef,
+    ModelComponent, ParticlesComponent, Prefab, PrefabInstance, Resolved, Scene, Target,
+    resolve_environment, resolve_for, resolve_into, resolve_part,
 };
 
 fn lib() -> Library {
@@ -98,6 +98,11 @@ fn a_part_is_enough_for_an_entitys_own_changes() {
         e.tags.push("tall".into());
     }));
     assert!(try_part(scene(), &[1, 2], |e| e.collider = None));
+    // An effect and a camera are the entity's own, once it is a node.
+    assert!(try_part(scene(), &[1, 2], |e| {
+        e.particles = Some(ParticlesComponent::new("particles/smoke"));
+        e.camera = Some(CameraComponent::default());
+    }));
 }
 
 #[test]

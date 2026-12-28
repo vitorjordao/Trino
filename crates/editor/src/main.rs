@@ -43,6 +43,7 @@ mod app;
 mod audio;
 mod autosave;
 mod budget;
+mod carried;
 mod changes;
 mod dialogs;
 mod doc;
@@ -86,6 +87,8 @@ mod ui_screens;
 mod ui_tests;
 #[cfg(test)]
 mod ui_tests_anim;
+#[cfg(test)]
+mod ui_tests_carried;
 #[cfg(test)]
 mod ui_tests_crawl;
 #[cfg(test)]

@@ -511,15 +511,21 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
 /// The newest captured picture, whole: the runner writes them in order, so
 /// the one before the last is complete.
 fn newest(dir: &Path) -> Option<(PathBuf, Vec<u8>)> {
+    let path = pictures(dir).into_iter().rev().nth(1)?;
+    let bytes = std::fs::read(&path).ok()?;
+    Some((path, bytes))
+}
+
+/// The pictures of a run so far, in the order they were taken.
+fn pictures(dir: &Path) -> Vec<PathBuf> {
     let mut all: Vec<_> = std::fs::read_dir(dir)
-        .ok()?
+        .into_iter()
+        .flatten()
         .flatten()
         .map(|f| f.path())
         .collect();
     all.sort();
-    let path = all.into_iter().rev().nth(1)?;
-    let bytes = std::fs::read(&path).ok()?;
-    Some((path, bytes))
+    all
 }
 
 /// The acceptance of issue #328 with a real game: a project made from the
@@ -582,10 +588,15 @@ fn a_template_game_opens_on_the_edited_scene_and_follows_it() {
             std::thread::sleep(Duration::from_millis(30));
         }
     };
-    // Two pictures in a row that are the same: the game holds.
+    // Two pictures in a row that are the same, both drawn after the call: the
+    // game holds. (A slow editor leaves several pictures of each step, the
+    // same too; and a thread of the runner's writes them, with at most eight
+    // on their way: six in its queue, one before it and one after.)
     let still = |h: &mut Ui, what: &str| -> Vec<u8> {
         let t = Instant::now();
-        let mut last = newest(&shots);
+        let old = pictures(&shots).len() + 8;
+        let newest = |dir: &Path| (pictures(dir).len() > old + 1).then(|| newest(dir))?;
+        let mut last = None;
         loop {
             assert!(t.elapsed().as_secs() < 60, "never still: {what}");
             h.run_steps(1);

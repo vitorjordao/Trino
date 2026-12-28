@@ -189,7 +189,7 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         // The file saved is checked on a thread too, and read once here: the
         // watcher asks whether it is what was written.
         settle(&mut h);
-        h.state_mut().save_doc().unwrap();
+        h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap();
         let file = h.state().doc.disk_text.len() as u64;
         assert!(h.state().problems.running());
         let from = std::time::Instant::now();
@@ -557,7 +557,7 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
     assert_ne!(come(&mut h), first);
     // To a small scene, whose budgets are made in the frame, and back: they
     // are never shown for the large one.
-    h.state_mut().save_doc().unwrap();
+    h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap();
     let small = "scenes/interior.scene.ron";
     h.state_mut().cmds.push(Cmd::OpenScene(small.into()));
     h.run_steps(3);

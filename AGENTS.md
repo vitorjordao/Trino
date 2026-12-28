@@ -736,6 +736,12 @@ since #122.
     that names something and is not in `multi::NO_DEFAULT`.
   - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
   - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
+- **Copies, moves and searches of entities (2026-12-28, ADR 0110, issue #333):** no format changes.
+  `trino_scene::clip` copies entities as text, pastes, duplicates and moves them (`Scene::{move_to, take,
+  duplicate}`): a reference among the copies is to the copy, any other stays. They take the `Library`: a
+  portal may name a cell inside an instance. `trino_scene::search` is the
+  Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
+  an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

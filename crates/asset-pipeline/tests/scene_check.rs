@@ -958,6 +958,12 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
         assert_eq!(said("", &body), [south.clone()], "{what}: the second");
         let both = [north.clone(), south.clone()];
         assert_eq!(said(&body, &body), both, "{what}: both");
+        // Hidden, it is in no draw list and still in the file: found another
+        // way than the one that is seen.
+        if body.contains("overrides") && !body.contains("visible") {
+            let hidden = format!(", visible: false{body}");
+            assert_eq!(said(&body, &hidden), both, "{what}: one hidden");
+        }
     }
 }
 
@@ -970,25 +976,37 @@ fn a_clash_of_types_is_in_the_file_of_the_part() {
     let n = |value: &str| {
         format!(r#", props: Some((kind: "k", fields: [(key: "n", value: {value})]))"#)
     };
-    let other = |value: &str| {
+    let other = |name: &str, value: &str| {
         let text = format!(
-            r#"(version: 11, name: "a", entities: [(name: "first"{})])"#,
+            r#"(version: 11, name: "{name}", entities: [(name: "{name}"{})])"#,
             n(value)
         );
-        write(root, "scenes/a.scene.ron", &text);
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+        root.join(format!("scenes/{name}.scene.ron"))
     };
-    other("F32(1.0)");
+    let first = other("a", "F32(1.0)");
     two_rocks(root, "", &n("I32(1)"));
     let r = check(root);
     assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
     let clash = &r.problems[0];
     let south = root.join("scenes/bay/south.scene.ron");
-    assert_eq!(clash.file, Some(south));
+    assert_eq!(clash.file.as_ref(), Some(&south));
     assert_eq!(clash.entity, Some(vec![1]));
-    assert_eq!(clash.across, Some(root.join("scenes/a.scene.ron")));
+    assert_eq!(clash.across.as_ref(), Some(&first));
+
+    // Read after the level, the other scene has the problem, beside the part.
+    std::fs::remove_file(&first).unwrap();
+    let last = other("z", "F32(1.0)");
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let clash = &r.problems[0];
+    assert_eq!(clash.file.as_ref(), Some(&last));
+    assert_eq!(clash.across.as_ref(), Some(&south));
+    let names = format!("`rock` in {}", south.display());
+    assert!(clash.message.contains(&names), "{clash}");
 
     // The level's own entity and a part's: `resolve` says it, of the part.
-    other("I32(1)");
+    std::fs::remove_file(&last).unwrap();
     let level = format!(
         r#"(version: 17, name: "bay", parts: ["bay/north", "bay/south"], entities: [
             (name: "own"{}),
@@ -998,10 +1016,10 @@ fn a_clash_of_types_is_in_the_file_of_the_part() {
     two_rocks(root, "", &n("F32(1.0)"));
     write(root, "scenes/bay.scene.ron", &level);
     let r = check(root);
-    let inside = r.problems.iter().filter(|p| p.across.is_none());
-    assert_eq!(inside.count(), 1, "{:#?}", r.problems);
-    let across: Vec<_> = r.problems.iter().filter_map(|p| p.across.clone()).collect();
-    assert_eq!(across, [root.join("scenes/a.scene.ron")]);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let clash = &r.problems[0];
+    assert_eq!(clash.file.as_ref(), Some(&south));
+    assert_eq!(clash.across, None);
 }
 
 /// A part in two levels: each says what it breaks, and a mistake of the part's

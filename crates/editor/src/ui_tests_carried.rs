@@ -435,6 +435,14 @@ fn the_scene_view_looks_through_a_camera() {
     }
     let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
     e.camera.as_mut().unwrap().far = Some(9.0);
+    // (The Colliders view shows all there is: there a box takes it.)
+    h.state_mut().scene_view.tools.look = crate::tools::Look::Colliders;
+    cmd(&mut h, Cmd::Select(None));
+    let from = at_back - Vec2::splat(90.0);
+    crate::ui_tests_tools::drag(&mut h, &[from, at_back + Vec2::splat(60.0)]);
+    let boxed = h.state().doc.selection();
+    assert!(boxed.contains(&vec![1]), "{boxed:?}");
+    h.state_mut().scene_view.tools.look = crate::tools::Look::Shaded;
     cmd(&mut h, Cmd::Select(Some(path.clone())));
     let set = |h: &mut Harness<'static, App>, pos, rot| {
         let e = h.state_mut().doc.scene.get_mut(&path).unwrap();
@@ -465,6 +473,7 @@ fn the_scene_view_looks_through_a_camera() {
     });
     h.run_steps(6);
     assert_eq!(through(&h), None);
+    assert_eq!(h.state().doc.followed(), None, "nothing to look for");
     let own = h.state().scene_view.cam.eye() - eye;
     assert!(own.dot(own) > 1e-3 && own.dot(own) < 4.0, "{own:?}");
     assert_eq!(h.state().doc.scene, scene);
@@ -767,6 +776,19 @@ fn the_view_goes_where_its_camera_goes() {
     undo(&mut h);
     undo(&mut h);
 
+    // A prefab left while the view is through its camera: the scene has its
+    // own view back, and nothing to say of a camera.
+    let view = |h: &Harness<'static, App>| h.state().scene_view.cam.goal();
+    let (own, said_so) = (view(&h), h.state().log.entries.len());
+    cmd(&mut h, Cmd::EditPrefab("prefabs/rig".into()));
+    look(&mut h, "back");
+    assert_eq!(through(&h), Some(vec![0, 1]));
+    cmd(&mut h, Cmd::ExitPrefab);
+    assert_eq!((through(&h), view(&h)), (None, own));
+    let since = h.state().log.entries.iter().skip(said_so);
+    let since: Vec<_> = since.map(|e| e.text.clone()).collect();
+    assert!(!since.iter().any(|t| t.contains("no longer")), "{since:?}");
+
     // The second camera of the prefab, by its name in the command palette.
     h.key_press_modifiers(Modifiers::COMMAND, egui::Key::K);
     h.run_steps(3);
@@ -849,11 +871,22 @@ fn through_a_camera_the_picture_is_the_games() {
     look(&mut h, "eye");
     assert!(is_crate(&at(&h, near), 0));
     assert_eq!(at(&h, next), empty(&h), "a room it does not see");
+    // ... nor picked.
+    let picked = |h: &mut Harness<'static, App>| {
+        let (w, _) = size(h);
+        let i = seen_at(h, "eye", size(h), Vec3::new(next[0], next[1], next[2])) / 4;
+        let p = Vec2::new((i % w as usize) as f32, (i / w as usize) as f32);
+        press_at(h, scene_proj(h).rect.min + p, 1);
+        h.state().doc.selected.clone()
+    };
+    assert_ne!(picked(&mut h), Some(vec![2, 0]));
     for i in [1, 2] {
         h.state_mut().doc.scene.get_mut(&[i]).unwrap().vis = None;
     }
     h.run_steps(3);
     assert!(is_crate(&at(&h, next), 0));
+    assert_eq!(picked(&mut h), Some(vec![2, 0]));
+    cmd(&mut h, Cmd::Select(None));
     // A glow past its `far` goes out, one before it does not.
     let far = |h: &mut Harness<'static, App>, far: Option<f32>| {
         let e = h.state_mut().doc.scene.get_mut(&[3]).unwrap();
@@ -994,6 +1027,21 @@ fn the_effects_go_by_the_switches_and_the_scene() {
         h.query_by_label_contains("The project has no effect")
             .is_none()
     );
+
+    // A slow one is played on between two births, with nothing in the air.
+    let fast = h.state().particles.clone();
+    let fire = h.state_mut().particles.get_mut("campfire").unwrap();
+    (fire.rate, fire.life) = (0.7, (0.05, 0.05));
+    wait_for(&mut h, "the glow to end", |app| !app.scene_view.flashing());
+    let drawn = h.state().scene_view.stats.renders;
+    let between = (0..20).filter(|_| {
+        h.run_steps(1);
+        alive(&h) == 0
+    });
+    assert!(between.count() > 5);
+    assert_eq!(h.state().scene_view.stats.renders, drawn + 20);
+    h.state_mut().particles = fast;
+    h.run_steps(16);
 
     // The next scene's waits: at once there is nothing in the air.
     assert!(alive(&h) > 10);

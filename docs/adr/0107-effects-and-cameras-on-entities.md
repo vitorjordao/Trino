@@ -135,7 +135,7 @@ from the project's files, the 64 nearest to the eye of those that play something
   stands in, not a mode with controls of its own: the view's camera is put beside it on each frame, so an
   edit of the entity, or its undo, moves the picture, and the first orbit, pan, zoom or flight goes on from
   there as the view's own. The bar's X and Stop looking through go back to the view as it was before,
-  near-orthographic if it was; another scene, or a prefab opened, does the same first. Nothing done to the
+  near-orthographic if it was; another scene, or a prefab opened or left, does the same first. Nothing done to the
   view edits the camera; Align With View does, when asked, and gives another entity the camera's place and
   roll. On the camera itself it has nothing to do. What the picture leaves out (past `far`, in a room not
   seen) a click or a box does not select either, and a wireframe has no lines of it.
@@ -174,4 +174,6 @@ pictures too small to judge. So was a panel of its own: the corner needs no layo
 - A project that exports scenes to code and has none of these changes nothing.
 - `trino_scene::Entity` and `DrawItem` have two more fields: a tool that names every field of either ends
   its literal in `..`.
+- An effect whose sprite the project lacks plays all the same: nothing of it shows, and a view is drawn on
+  every frame for it, as for any effect that plays.
 - A camera does not follow, blend or react: moving between two of them is the game's, as is choosing one.

@@ -23,7 +23,11 @@ people working on two ends of a level, and about opening one end of it.
   the root: a level and its parts move together, and a reader needs no project folder to find them.
 - **One level deep.** A part with parts of its own is refused, with the two files in the message. A tree of
   files would need an answer to whose environment and whose order counts at each step, and a level of a
-  game is a list.
+  game is a list. The refused one is still a level: every tool that goes through a project's scenes goes
+  through it too, by itself, instead of leaving it out because somebody listed it.
+- **A part is a file, not a spelling.** `a/./b`, a path from the root and a link lead to the same file as
+  `a/b`, and wherever two paths are compared the files they lead to are (`level::real_file`): a level cannot
+  list one part twice under two names, and a part reached through a link is still a part.
 - The level's file is written v17 only when it lists parts. The parts keep the version they need.
 
 ### 2. Joined in one place, as if they were one file
@@ -46,8 +50,19 @@ whose entities did not change comes out with the text it had.
 
 `Entity("yard/lever")` leads to the entity of that name in the level, whatever file it is in, like
 in one file. `scene check` reads a level whole and says each problem in the file and at the place where it is
-written. Asked for a part, it checks the levels that list it: alone, a part may name what it has not got,
-and that is not a mistake. A part that no level lists is a scene like any other.
+written: by the entity's place and not by its name, since two parts may each have a `rock`. Asked for a part,
+it checks the levels that list it: alone, a part may name what it has not got, and that is not a mistake. A
+part that no level lists is a scene like any other.
+
+- **Where a level is looked for:** under the project's `scenes/`, and in every folder above the part up to
+  the project's own. A level lists files of its folder or below it, so those are all the places of the
+  project that can list this one, but for a link from somewhere else. A file outside the project is checked
+  alone.
+- **A part of several levels** is right in one and wrong in another. Its problems name the levels that have
+  them (`(in the level scenes/bay.scene.ron)`), in the terminal and in the editor's Problems tab, and one that
+  all of them have is said once. A part of one level says nothing of it.
+- **A part that is not a scene file's text** is a mistake in that file, said there once however many levels
+  list it. A part that is missing, or may not be one, is a mistake in the list.
 
 Two roots with one name in two parts are fine until something refers to them, and then the reference is
 refused, as in one file: a level has a hundred rocks called `rock`.
@@ -60,7 +75,17 @@ A console that wants to load a level in pieces declares each piece as a scene of
 indices, cells and the physics grid would cross them. A piece baked alone may not refer to another piece,
 since the other may not be loaded, and the bake says so.
 
+So the manifest says how a level is loaded, and `cargo xtask assets check` and `assets report` hold each scene to
+a console's RAM by it:
+
+- A level whose parts are not declared is loaded whole: its file, with the groups of all its parts.
+- **A level with a declared part, and not declared itself, is loaded in pieces.** Its whole is never in RAM, so it
+  is held to no budget as one; each declared piece is, wherever its file is. The check of the groups (does
+  something draw what no group loads) still goes through the level whole.
+- A level declared beside its pieces is loaded whole somewhere, and is held to the budget too.
+
 ## Not done
 
 - A part placed somewhere else than where it was made, or twice: that is a prefab.
+- The budget of collision triangles (`cargo xtask physics check`) by pieces: it still counts the whole level.
 - A lock that says who edits a part. The files are text, and the project's version control says it.

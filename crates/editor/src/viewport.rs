@@ -796,6 +796,8 @@ impl Viewport {
             .map(|(p, t)| (p.clone(), t.elapsed().as_secs_f32()));
         let mut tris = 0;
         let sight = self.sight(input);
+        // The wireframe and the colliders-only views draw no model's faces.
+        let look = self.look();
         let (w, h) = self.renderer.internal_size();
         let r = &mut *self.renderer;
         // The scene's lights (issue #176): the ones the previewed target
@@ -821,8 +823,6 @@ impl Viewport {
             lights.len()
         };
         let mut lod = crate::budget::LodCounts::default();
-        // The wireframe and the colliders-only views draw no model's faces.
-        let look = self.look();
         let shown = input.resolved.items.iter();
         for item in shown.filter(|_| look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {

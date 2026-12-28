@@ -804,6 +804,8 @@ mod tests {
         d.select_many(vec![vec![2], vec![0]]);
         let sel = d.selection();
         assert!(sel.contains(&vec![0]) && sel.contains(&vec![2]) && !sel.contains(&vec![1]));
+        // (A frame goes by between the selection and an edit.)
+        assert!(!d.commit(true));
         d.scene.entities.truncate(1);
         d.commit(true);
         assert!(d.undo());

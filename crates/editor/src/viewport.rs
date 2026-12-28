@@ -20,6 +20,7 @@ use eframe::egui::{
 };
 use eframe::egui_wgpu::RenderState;
 use trino_asset_pipeline::MeshData;
+use trino_asset_pipeline::particles::ParticlesDef;
 use trino_core::{
     Color, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
@@ -27,6 +28,7 @@ use trino_core::{
 use trino_platform_pc::{AoView, PcRenderer, PostView, ShadowView, SimProfile, StereoView};
 use trino_scene::{DrawItem, Resolved, Scene, Target, Transform};
 
+use crate::carried::{self, Effects, Through};
 use crate::gizmo::{self, AxisEvent, OrbitCam, Proj, RenderCam};
 use crate::index::{self, Index};
 use crate::overlay::{Frame, Into, Items, Overlay};
@@ -101,6 +103,8 @@ pub enum AssetPayload {
     Sprite(String),
     /// Goes on the model it is dropped on (issue #336).
     Material(String),
+    /// A particle effect (issue #339).
+    Effect(String),
 }
 
 impl AssetPayload {
@@ -109,7 +113,8 @@ impl AssetPayload {
             AssetPayload::Model(s)
             | AssetPayload::Prefab(s)
             | AssetPayload::Sprite(s)
-            | AssetPayload::Material(s) => s,
+            | AssetPayload::Material(s)
+            | AssetPayload::Effect(s) => s,
         }
     }
 }
@@ -165,6 +170,10 @@ pub struct ViewInput<'a> {
     pub prefab: bool,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
+    /// The project's particle effects, and whether the entities' play
+    /// (issue #339).
+    pub particles: &'a std::collections::BTreeMap<String, ParticlesDef>,
+    pub effects: bool,
     /// The project's semantic colors and the Accessibility tab's
     /// simulation (issue #96): slot colors in its color-vision mode,
     /// outlines while its high contrast is on.
@@ -230,6 +239,9 @@ pub enum ViewAction {
     /// It was dropped on something that takes none: why.
     Refused(String),
     ToggleAnimate,
+    ToggleEffects,
+    /// Look through this camera of the scene, or through none.
+    LookThrough(Option<carried::CameraAt>),
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
     OpenBudget,
@@ -253,6 +265,9 @@ pub struct Stats {
     /// The lights in the frame (issue #176), for the tests.
     #[cfg_attr(not(test), allow(dead_code))]
     pub lamps: usize,
+    /// The pictures this view drew so far, for the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub renders: u32,
     /// Where the renderer's CPU time went (the Profiler's live row).
     pub times: trino_platform_pc::renderer::PcFrameTimes,
 }
@@ -281,7 +296,7 @@ pub struct Viewport {
     /// uses): green = solid, yellow = trigger.
     pub show_colliders: bool,
     collider_marks: Overlay<Body>,
-    pin_marks: Overlay<(Vec3, bool)>,
+    pin_marks: Overlay<(Vec3, usize)>,
     /// The boxes of the models selected: which, where, and of the active one.
     outlines: Overlay<(ModelId, trino_core::Mat34, bool)>,
     collision: Option<CollisionLine>,
@@ -329,6 +344,13 @@ pub struct Viewport {
     /// The axes, the pivot, what a drag snaps to, and the drag.
     pub tools: Tools,
     look_rendered: Look,
+    effects: Effects,
+    /// Scene view: it looks through a camera of the scene.
+    through: Option<Through>,
+    /// Scene view: the picture of the selected camera, as the last frame had
+    /// it (its item and its size), and its texture.
+    picture: Option<(usize, (u16, u16))>,
+    picture_texture: Option<(egui::TextureId, (u16, u16))>,
     /// The wireframe view's edges, from its first frame on.
     wire: Option<Wire>,
     /// The lines the last frame drew (the wireframe view).
@@ -336,6 +358,9 @@ pub struct Viewport {
     uploaded_gen: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
+    /// Why the last frame was drawn, for a test that expected none.
+    #[cfg(test)]
+    pub drawn_for: String,
     last_selected: Option<Vec<usize>>,
     grid: ModelId,
     pub stats: Stats,
@@ -389,14 +414,23 @@ struct Sight {
     bias: f32,
     /// The interior cells in view.
     cells: u64,
+    /// The item of the scene's camera it looks through: what lies past its
+    /// `far` is not drawn.
+    through: Option<usize>,
 }
 
 impl Sight {
     /// What is drawn of `item`: the LOD level the game picks from here (or at
     /// the Inspector's preview distance, for the entity being tuned). `None`
-    /// is in a cell out of view.
+    /// is in a cell out of view, or past a camera's `far`.
     fn pick(&self, input: &ViewInput, item: &trino_scene::DrawItem) -> Option<LodPick> {
         if !trino_core::vis::in_view(item.cell, self.cells) {
+            return None;
+        }
+        if let Some(from) = self.through.map(|i| &input.resolved.items[i])
+            && let Some(view) = &from.camera
+            && !item.shown_by(from, view, &input.lib.model_bounds)
+        {
             return None;
         }
         Some(match input.lod_preview {
@@ -410,7 +444,7 @@ impl Sight {
 /// everything that changes the picture (but the modes [`Viewport`] keeps a
 /// `_rendered` of): a still view is not drawn again later, and what is left out
 /// stays on screen as it was.
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct RenderKey {
     /// The scene's content; what plays, flows or scrolls has a new one on
     /// every frame.
@@ -428,11 +462,59 @@ struct RenderKey {
     lod_preview: Option<(Vec<usize>, f32)>,
 }
 
+/// The interior cells `camera` sees, in a picture of `size`.
+fn cells_in_view(input: &ViewInput, camera: &trino_core::Camera3, (w, h): (u32, u32)) -> u64 {
+    let screen = trino_core::Vec2::new(w as f32, h as f32);
+    input.resolved.visible_cells(camera, screen)
+}
+
+/// One picture of the scene: the view's own, or the selected camera's.
+struct Shot<'a> {
+    rc: RenderCam,
+    /// The camera in the world: what picks the lights.
+    camera: trino_core::Camera3,
+    light: Light,
+    sight: &'a Sight,
+    size: (u32, u32),
+    /// What it draws of the models.
+    look: Look,
+    /// The entity that was just selected, and for how long.
+    flash: Option<(Vec<usize>, f32)>,
+}
+
+/// What a [`Shot`] drew.
+#[derive(Default)]
+struct Drew {
+    tris: usize,
+    lod: crate::budget::LodCounts,
+    lamps: usize,
+}
+
 impl Viewport {
     /// The last picture drawn, for tests.
     #[cfg(test)]
     pub fn pixels(&self) -> Vec<u8> {
         self.renderer.read_offscreen()
+    }
+
+    /// The last picture of the selected camera and its width, for tests.
+    #[cfg(test)]
+    pub fn camera_picture(&self) -> Option<(Vec<u8>, usize)> {
+        let (_, (w, h)) = self.picture?;
+        let px = self.renderer.read_target(&carried::PICTURE.sized(w, h))?;
+        Some((px, usize::from(w)))
+    }
+
+    /// The size of the texture egui shows it with, for tests.
+    #[cfg(test)]
+    pub fn camera_texture(&self) -> Option<(u16, u16)> {
+        self.picture_texture.map(|t| t.1)
+    }
+
+    /// Particles of the scene's effects alive in this view, for tests.
+    #[cfg(test)]
+    pub fn particles_alive(&self) -> usize {
+        self.effects.len()
     }
 
     pub fn new(render_state: RenderState, kind: ViewKind, profile: SimProfile) -> Self {
@@ -489,11 +571,17 @@ impl Viewport {
             gizmo: GizmoMode::Translate,
             tools: Tools::default(),
             look_rendered: Look::default(),
+            effects: Effects::default(),
+            through: None,
+            picture: None,
+            picture_texture: None,
             wire: None,
             wire_lines: 0,
             uploaded_gen: u64::MAX,
             rendered: None,
             flash: None,
+            #[cfg(test)]
+            drawn_for: String::new(),
             last_selected: None,
             grid,
             #[cfg(test)]
@@ -508,6 +596,7 @@ impl Viewport {
                 post: false,
                 shadow_tier: trino_core::ShadowTier::None,
                 lamps: 0,
+                renders: 0,
                 times: Default::default(),
             },
             hover: None,
@@ -755,20 +844,101 @@ impl Viewport {
     /// (it is for editing), and near-orthographic, when it draws from far
     /// away, LOD still measures from the orbit eye.
     fn sight(&self, input: &ViewInput) -> Sight {
-        let (eye, cells) = match self.kind {
-            ViewKind::Scene => (self.cam.eye(), u64::MAX),
-            ViewKind::Game => {
-                let camera = input.scene.environment.core_camera();
-                let (w, h) = self.renderer.internal_size();
-                let screen = trino_core::Vec2::new(w as f32, h as f32);
-                (camera.eye, input.resolved.visible_cells(&camera, screen))
+        let through = self.through.as_ref();
+        let (eye, cells) = match (self.kind, through) {
+            (ViewKind::Scene, None) => (self.cam.eye(), u64::MAX),
+            _ => {
+                let camera = self.camera(input);
+                let size = self.renderer.internal_size();
+                (camera.eye, cells_in_view(input, &camera, size))
             }
         };
         Sight {
             eye,
             bias: trino_core::Renderer::lod_bias(&*self.renderer),
             cells,
+            through: through.map(|t| t.item),
         }
+    }
+
+    /// The camera this view shows the scene from.
+    fn camera(&self, input: &ViewInput) -> trino_core::Camera3 {
+        match (self.kind, &self.through) {
+            (ViewKind::Scene, Some(t)) => t.camera,
+            (ViewKind::Scene, None) => self.cam.camera(),
+            (ViewKind::Game, _) => input.scene.environment.core_camera(),
+        }
+    }
+
+    /// Whether what was just selected still glows.
+    pub fn flashing(&self) -> bool {
+        let glow = |(_, since): &(_, Instant)| since.elapsed().as_secs_f32() < 0.6;
+        self.flash.as_ref().is_some_and(glow)
+    }
+
+    /// Look through this camera of the scene; `None`: no longer, the view is
+    /// what it was before.
+    pub fn look_through(&mut self, to: Option<Through>) {
+        self.rendered = None;
+        let last = self.through.take();
+        self.through = match (to, last) {
+            (Some(to), Some(last)) => Some(to.instead_of(&last)),
+            (Some(to), None) => Some(to),
+            (None, last) => {
+                self.cam = last.map_or(self.cam, |t| t.own());
+                None
+            }
+        };
+    }
+
+    /// The camera this view looks through.
+    pub fn through(&self) -> Option<&Through> {
+        self.through.as_ref()
+    }
+
+    /// The camera looked through is of the entity at `path` now, or gone
+    /// (`None`): then the view stays where it is, and this says why.
+    pub fn keep_looking(
+        &mut self,
+        path: Option<&[usize]>,
+        scene: &trino_scene::Scene,
+        resolved: &Resolved,
+    ) -> Result<(), String> {
+        let Some(t) = &mut self.through else {
+            return Ok(());
+        };
+        let kept = t.keep(path, scene, resolved);
+        let kept = kept.map_err(|why| format!("no longer looking through {}: {why}", t.name()));
+        if kept.is_err() {
+            self.through = None;
+            self.rendered = None;
+        }
+        kept
+    }
+
+    /// Be where the camera looked through is now, unless somebody moved the
+    /// view: from there on it is the view's own again.
+    fn follow_camera(&mut self, input: &ViewInput) {
+        let Some(t) = &mut self.through else {
+            return;
+        };
+        if t.left(&self.cam) {
+            self.through = None;
+            self.rendered = None;
+        } else {
+            t.follow(input.resolved, &mut self.cam);
+        }
+    }
+
+    /// The selected camera to show a small picture of: its item, and where.
+    fn picture_of(&self, input: &ViewInput, view: Rect) -> Option<(usize, Rect)> {
+        let path = input.selected?;
+        if self.kind == ViewKind::Game || !input.index.has(index::CAMERA) {
+            return None;
+        }
+        let item = carried::camera_of(input.resolved, path)?;
+        let through = self.through.as_ref().map(|t| t.item);
+        (through != Some(item)).then_some((item, carried::picture_place(view)?))
     }
 
     /// What this view draws of the models: the Game view all of them.
@@ -797,30 +967,43 @@ impl Viewport {
         };
         let r = &mut *self.renderer;
         r.begin_frame(Color::rgb(clear[0], clear[1], clear[2]));
+        // Water surfaces flow with the preview clock; ripples dropped from
+        // the material inspector ring out.
+        r.set_water(input.water.0, input.water.1);
+        r.set_linear_light(env.core_linear_light().as_ref());
+        r.set_linear_blend(env.core_linear_blend().as_ref());
+        // What the selected camera sees, before any draw of this view.
+        if let Some((item, (w, h))) = self.picture {
+            self.draw_picture(input, env, item, (w, h));
+        }
+        let r = &mut *self.renderer;
         // Stereo before any draw (the 3DS profile records the top screen
         // and replays it per eye; every other profile ignores it).
         r.set_stereo(stereo.as_ref());
         // The Scene view may draw near-orthographic: a far camera over a
         // scaled-down world (`RenderCam`).
-        let rc = match self.kind {
-            ViewKind::Scene => self.cam.render_cam(),
-            ViewKind::Game => RenderCam::plain(env.core_camera()),
+        let rc = match (self.kind, &self.through) {
+            (ViewKind::Scene, None) => self.cam.render_cam(),
+            (ViewKind::Scene, Some(t)) => RenderCam::plain(t.camera),
+            (ViewKind::Game, _) => RenderCam::plain(env.core_camera()),
         };
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
         r.set_camera(&camera);
         let light = env.core_light();
-        let fog = match self.kind {
-            ViewKind::Scene => scene_view_fog(light.fog, self.cam.dist),
-            ViewKind::Game => light.fog,
+        // (Through a camera of the scene, the picture is the game's.)
+        let own = self.kind == ViewKind::Scene && self.through.is_none();
+        let fog = match own {
+            true => scene_view_fog(light.fog, self.cam.dist),
+            false => light.fog,
         };
         let light = Light {
             fog: rc.fog(fog),
             ..light
         };
 
-        if self.kind == ViewKind::Scene && self.show_grid {
+        if own && self.show_grid {
             // The grid fades into the background with distance.
             let d = self.cam.dist;
             r.set_light(&Light {
@@ -850,8 +1033,6 @@ impl Viewport {
             ViewKind::Game => AoView::Game,
         });
         r.set_ambient_occlusion(env.core_ao().map(|a| rc.ao(a)).as_ref());
-        r.set_linear_light(env.core_linear_light().as_ref());
-        r.set_linear_blend(env.core_linear_blend().as_ref());
         // The scene's shadows (ADR 0025) at the previewed profile's tier,
         // onto its receivers; the Scene view's menu turns them off or
         // paints them in the debug color.
@@ -870,125 +1051,35 @@ impl Viewport {
         });
         r.set_post(env.core_post().as_ref());
         r.set_shadow_receivers(&input.resolved.receivers());
-        // Water surfaces flow with the preview clock; ripples dropped from
-        // the material inspector ring out.
-        r.set_water(input.water.0, input.water.1);
 
         let flash = self
             .flash
             .as_ref()
             .map(|(p, t)| (p.clone(), t.elapsed().as_secs_f32()));
-        let mut tris = 0;
         let sight = self.sight(input);
         // The wireframe and the colliders-only views draw no model's faces.
         let look = self.look();
         let (w, h) = self.renderer.internal_size();
-        let r = &mut *self.renderer;
-        // The scene's lights (issue #176): the ones the previewed target
-        // picks from this camera, the same picture whatever was drawn before.
-        let lit = {
-            let camera = match self.kind {
-                ViewKind::Scene => trino_core::Camera3 {
-                    eye: sight.eye,
-                    target: self.cam.target,
-                    fov_y: self.cam.fov,
-                    ..trino_core::Camera3::DEFAULT
-                },
-                ViewKind::Game => camera,
-            };
-            let view =
-                trino_core::LightView::new(&camera, trino_core::Vec2::new(w as f32, h as f32));
-            let mut lamps = trino_core::LightPicker::new();
-            let sources = input.resolved.light_sources(sight.cells);
-            lamps.pick(&view, r.caps(), f32::INFINITY, sources);
-            let (lights, shadows) = rc.lamps(&lamps);
-            r.set_local_lights(&lights);
-            r.set_light_shadows(&shadows);
-            lights.len()
+        let seen_from = match own {
+            true => trino_core::Camera3 {
+                eye: sight.eye,
+                target: self.cam.target,
+                fov_y: self.cam.fov,
+                ..trino_core::Camera3::DEFAULT
+            },
+            false => camera,
         };
-        let mut lod = crate::budget::LodCounts::default();
-        let shown = input.resolved.items.iter();
-        for item in shown.filter(|_| look == Look::Shaded) {
-            let Some(pick) = sight.pick(input, item) else {
-                continue;
-            };
-            if !item.lod.is_empty() {
-                match pick {
-                    LodPick::Model(id) if item.model.as_ref().map(|m| m.0) == Some(id) => {
-                        lod.full += 1
-                    }
-                    LodPick::Model(_) => lod.light += 1,
-                    LodPick::Impostor(_) => lod.impostor += 1,
-                    LodPick::None => lod.culled += 1,
-                }
-            }
-            let lod_id = match pick {
-                LodPick::Model(id) => id,
-                LodPick::Impostor(imp) => {
-                    imp.draw(r, &place(&item.matrix), camera.eye, item.params.tint);
-                    tris += 2;
-                    continue;
-                }
-                LodPick::None => continue,
-            };
-            let id = &lod_id;
-            let mut params = view_params(item, &input.access);
-            let mut flashing = None;
-            if !input.animate {
-                params.anim = None;
-            }
-            if let Some((path, age)) = &flash
-                && item.owner.starts_with(path)
-                && *age < 0.6
-            {
-                // Selection flash: a soft accent glow that eases out.
-                let k = (1.0 - age / 0.6).powi(2);
-                // (Over the emissive as it shows: its strength is folded in.)
-                let flash = |emissive: &mut Color, strength: &mut trino_core::EmissiveStrength| {
-                    let lit = strength.get();
-                    *strength = trino_core::EmissiveStrength::ONE;
-                    let add = |v: u8, a: f32| (v as f32 * lit + a * k).min(255.0) as u8;
-                    *emissive = Color::rgb(
-                        add(emissive.r, 70.0),
-                        add(emissive.g, 50.0),
-                        add(emissive.b, 120.0),
-                    );
-                };
-                flash(&mut params.emissive, &mut params.emissive_strength);
-                if !item.surfaces.is_empty() {
-                    let own = flashing.insert(item.clone());
-                    for s in &mut own.surfaces {
-                        flash(&mut s.emissive, &mut s.emissive_strength);
-                    }
-                }
-            }
-            if let Some(m) = input.project.model_by_id(*id) {
-                tris += m.tris;
-            }
-            // As the game draws it: a material for each submesh, a liquid,
-            // and in high contrast the outline's ring first (issue #96).
-            let access = trino_core::scene::NodeAccess {
-                high_contrast: input.access.1.high_contrast,
-                camera: Some(&camera),
-                ..trino_core::scene::NodeAccess::NONE
-            };
-            let item = flashing.as_ref().unwrap_or(item);
-            item.draw_with(r, *id, &place(&item.matrix), &params, &access);
-        }
-        // Glows (issue #64): halos where the previewed target has no bloom.
-        for item in &input.resolved.items {
-            if look == Look::Shaded
-                && let Some(g) = &item.glow
-                && trino_core::vis::in_view(item.cell, sight.cells)
-            {
-                let p = place(&item.matrix).transform_point(trino_core::Vec3::ZERO);
-                let g = trino_core::Glow {
-                    radius: g.radius * rc.scale,
-                    ..*g
-                };
-                trino_core::draw_glow(r, &g, p);
-            }
-        }
+        let shot = Shot {
+            rc,
+            camera: seen_from,
+            light,
+            sight: &sight,
+            size: (w, h),
+            look,
+            flash,
+        };
+        let drew = self.draw_shot(input, &shot);
+        let r = &mut *self.renderer;
         if self.kind == ViewKind::Game {
             for item in &input.resolved.items {
                 if let Some(s) = &item.sprite {
@@ -1032,22 +1123,205 @@ impl Viewport {
             let (device, queue) = (&self.render_state.device, &self.render_state.queue);
             let wire = self.wire.get_or_insert_with(|| Wire::new(device));
             let items = input.resolved.items.iter();
+            // (Through a camera, only what it sees: the own view sees all.)
+            let items = items.filter(|i| own || sight.pick(input, i).is_some());
             let models = items.filter_map(|i| Some((i.model.as_ref()?.0, place(&i.matrix))));
             let picture = (r.offscreen_view(), (w, h));
             self.wire_lines = wire.draw(device, queue, input.project, picture, &camera, models);
         }
         self.stats = Stats {
             items: input.resolved.items.len(),
-            tris,
+            tris: drew.tris,
             ms: started.elapsed().as_secs_f32() * 1000.0,
             frame: r.stats(),
-            lod,
+            lod: drew.lod,
             ao: r.frame_times().ao_passes > 0,
             post: r.frame_times().post_passes > 0,
             shadow_tier: r.shadow_tier(),
-            lamps: lit,
+            lamps: drew.lamps,
+            renders: self.stats.renders.wrapping_add(1),
             times: r.frame_times(),
         };
+    }
+
+    /// Draw the scene's 3D as `shot` sees it, on the target or the screen.
+    fn draw_shot(&mut self, input: &ViewInput, shot: &Shot) -> Drew {
+        let Shot {
+            rc, sight, look, ..
+        } = shot;
+        let camera = rc.camera;
+        let ortho = rc.scale != 1.0;
+        let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
+        let r = &mut *self.renderer;
+        r.set_camera(&camera);
+        r.set_light(&shot.light);
+        // The scene's lights (issue #176): the ones the previewed target
+        // picks from this camera, the same picture whatever was drawn before.
+        let (w, h) = shot.size;
+        let view =
+            trino_core::LightView::new(&shot.camera, trino_core::Vec2::new(w as f32, h as f32));
+        let mut lamps = trino_core::LightPicker::new();
+        let sources = input.resolved.light_sources(sight.cells);
+        lamps.pick(&view, r.caps(), f32::INFINITY, sources);
+        let (lights, shadows) = rc.lamps(&lamps);
+        r.set_local_lights(&lights);
+        r.set_light_shadows(&shadows);
+        let mut drew = Drew {
+            lamps: lights.len(),
+            ..Drew::default()
+        };
+        let lod = &mut drew.lod;
+        let shown = input.resolved.items.iter();
+        for item in shown.filter(|_| *look == Look::Shaded) {
+            let Some(pick) = sight.pick(input, item) else {
+                continue;
+            };
+            if !item.lod.is_empty() {
+                match pick {
+                    LodPick::Model(id) if item.model.as_ref().map(|m| m.0) == Some(id) => {
+                        lod.full += 1
+                    }
+                    LodPick::Model(_) => lod.light += 1,
+                    LodPick::Impostor(_) => lod.impostor += 1,
+                    LodPick::None => lod.culled += 1,
+                }
+            }
+            let lod_id = match pick {
+                LodPick::Model(id) => id,
+                LodPick::Impostor(imp) => {
+                    imp.draw(r, &place(&item.matrix), camera.eye, item.params.tint);
+                    drew.tris += 2;
+                    continue;
+                }
+                LodPick::None => continue,
+            };
+            let id = &lod_id;
+            let mut params = view_params(item, &input.access);
+            let mut flashing = None;
+            if !input.animate {
+                params.anim = None;
+            }
+            if let Some((path, age)) = &shot.flash
+                && item.owner.starts_with(path)
+                && *age < 0.6
+            {
+                // Selection flash: a soft accent glow that eases out.
+                let k = (1.0 - age / 0.6).powi(2);
+                // (Over the emissive as it shows: its strength is folded in.)
+                let flash = |emissive: &mut Color, strength: &mut trino_core::EmissiveStrength| {
+                    let lit = strength.get();
+                    *strength = trino_core::EmissiveStrength::ONE;
+                    let add = |v: u8, a: f32| (v as f32 * lit + a * k).min(255.0) as u8;
+                    *emissive = Color::rgb(
+                        add(emissive.r, 70.0),
+                        add(emissive.g, 50.0),
+                        add(emissive.b, 120.0),
+                    );
+                };
+                flash(&mut params.emissive, &mut params.emissive_strength);
+                if !item.surfaces.is_empty() {
+                    let own = flashing.insert(item.clone());
+                    for s in &mut own.surfaces {
+                        flash(&mut s.emissive, &mut s.emissive_strength);
+                    }
+                }
+            }
+            if let Some(m) = input.project.model_by_id(*id) {
+                drew.tris += m.tris;
+            }
+            // As the game draws it: a material for each submesh, a liquid,
+            // and in high contrast the outline's ring first (issue #96).
+            let access = trino_core::scene::NodeAccess {
+                high_contrast: input.access.1.high_contrast,
+                camera: Some(&camera),
+                ..trino_core::scene::NodeAccess::NONE
+            };
+            let item = flashing.as_ref().unwrap_or(item);
+            item.draw_with(r, *id, &place(&item.matrix), &params, &access);
+        }
+        // Glows (issue #64): halos where the previewed target has no bloom.
+        for item in &input.resolved.items {
+            if *look == Look::Shaded
+                && let Some(g) = &item.glow
+                && sight.pick(input, item).is_some()
+            {
+                let p = place(&item.matrix).transform_point(trino_core::Vec3::ZERO);
+                let g = trino_core::Glow {
+                    radius: g.radius * rc.scale,
+                    ..*g
+                };
+                trino_core::draw_glow(r, &g, p);
+            }
+        }
+        // The entities' effects (issue #339), after what they stand in.
+        if *look == Look::Shaded {
+            self.effects.draw(r, rc);
+        }
+        drew
+    }
+
+    /// Draw what the camera of `item` sees into [`carried::PICTURE`]: the
+    /// scene with its light and fog, without the shadows, the occlusion and
+    /// the post-processing, which no render target has.
+    fn draw_picture(
+        &mut self,
+        input: &ViewInput,
+        env: &trino_scene::Environment,
+        item: usize,
+        (w, h): (u16, u16),
+    ) {
+        let from = &input.resolved.items[item];
+        let Some(view) = from.camera else { return };
+        let camera = view.at(&from.matrix);
+        let size = (u32::from(w), u32::from(h));
+        let clear = Color::rgb(env.clear[0], env.clear[1], env.clear[2]);
+        if !self
+            .renderer
+            .begin_target(&carried::PICTURE.sized(w, h), clear)
+        {
+            return;
+        }
+        let sight = Sight {
+            eye: camera.eye,
+            bias: trino_core::Renderer::lod_bias(&*self.renderer),
+            cells: cells_in_view(input, &camera, size),
+            through: Some(item),
+        };
+        self.draw_shot(
+            input,
+            &Shot {
+                rc: RenderCam::plain(camera),
+                camera,
+                light: env.core_light(),
+                sight: &sight,
+                size,
+                // (The game's picture, whatever this view shows.)
+                look: Look::Shaded,
+                flash: None,
+            },
+        );
+        self.renderer.end_target();
+    }
+
+    /// The picture's texture for egui, once its size is another.
+    fn register_picture(&mut self) {
+        let Some((_, size)) = self.picture else {
+            return;
+        };
+        if self.picture_texture.is_some_and(|t| t.1 == size) {
+            return;
+        }
+        let target = carried::PICTURE.sized(size.0, size.1);
+        let Some(view) = self.renderer.target_view(&target) else {
+            return;
+        };
+        let mut r = self.render_state.renderer.write();
+        if let Some((old, _)) = self.picture_texture.take() {
+            r.free_texture(&old);
+        }
+        let device = &self.render_state.device;
+        let id = r.register_native_texture(device, view, wgpu::FilterMode::Linear);
+        self.picture_texture = Some((id, size));
     }
 
     /// The model whose surface shows under `pos`, and which of its submeshes
@@ -1171,6 +1445,7 @@ impl Viewport {
         // would age the camera between two frames of a test).
         let dt = ui.input(|i| i.stable_dt).min(0.1);
         let cam_moving = self.cam.step(dt);
+        self.follow_camera(input);
 
         if input.project.generation != self.uploaded_gen {
             input.project.upload_all(&mut self.renderer);
@@ -1184,10 +1459,7 @@ impl Viewport {
             self.last_selected = input.selected.map(|s| s.to_vec());
             self.flash = input.selected.map(|s| (s.to_vec(), Instant::now()));
         }
-        let flashing = self
-            .flash
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 0.6);
+        let flashing = self.flashing();
 
         // Layout: Scene fills the panel; Game letterboxes the console image.
         let avail = ui.available_rect_before_wrap();
@@ -1228,7 +1500,10 @@ impl Viewport {
         let cam_key = {
             // The overlay camera: its eye and field of view also change
             // with the projection (and with zoom when orthographic).
-            let cam = self.cam.camera();
+            let cam = match self.kind {
+                ViewKind::Scene => self.camera(input),
+                ViewKind::Game => self.cam.camera(),
+            };
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
@@ -1256,6 +1531,19 @@ impl Viewport {
         let flipping = self.kind == ViewKind::Game
             && self.profile == SimProfile::N3ds
             && self.stereo_view == StereoView::Flip;
+        let picture = self.picture_of(input, avail);
+        let picture_px = picture.map(|(item, place)| {
+            let px = (place.size() * ppp).round();
+            (item, (px.x as u16, px.y as u16))
+        });
+        let picture_changed = picture_px != self.picture;
+        self.picture = picture_px;
+        // The effects play on, wherever this frame is drawn.
+        let scale = self.quality_settings().map_or(1.0, |q| q.particle_scale);
+        let effects = self.play.is_none() && {
+            let seen = (self.sight(input).eye, scale);
+            self.effects.step(input, self.target(), seen, dt)
+        };
         if let Some(session) = self.play.as_mut() {
             // Playing: the game updates and draws every frame, fed by the
             // keyboard (unless a text field has focus).
@@ -1263,9 +1551,9 @@ impl Viewport {
             let typing = ui.ctx().egui_wants_keyboard_input();
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
+            session.particle_scale = scale;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
-            use trino_core::Game as _;
-            session.game.render(&mut *self.renderer);
+            session.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
                 tris: self.renderer.stats().tris as usize,
@@ -1276,6 +1564,7 @@ impl Viewport {
                 post: self.renderer.frame_times().post_passes > 0,
                 shadow_tier: self.renderer.shadow_tier(),
                 lamps: 0,
+                renders: self.stats.renders.wrapping_add(1),
                 times: self.renderer.frame_times(),
             };
             if dynres_live {
@@ -1295,7 +1584,17 @@ impl Viewport {
             || self.stereo_rendered != (self.stereo_view, self.stereo_slider)
             || dynres_live
             || flipping
+            || picture_changed
+            || effects
         {
+            #[cfg(test)]
+            {
+                self.drawn_for = format!(
+                    "{:?} -> {key:?}, flash {flashing}, camera {cam_moving}, resolution \
+                     {dynres_live}, eyes {flipping}, picture {picture_changed}, effects {effects}",
+                    self.rendered
+                );
+            }
             self.ao_rendered = self.ao_view;
             self.shadow_rendered = self.shadow_view;
             self.cvd_rendered = self.cvd_view;
@@ -1311,6 +1610,7 @@ impl Viewport {
             if size_changed {
                 self.reregister();
             }
+            self.register_picture();
             self.rendered = Some(key);
             if dynres_live {
                 // Dynamic resolution follows this view's frames (the
@@ -1320,7 +1620,7 @@ impl Viewport {
                 ui.ctx().request_repaint();
             }
         }
-        if flashing || cam_moving || flipping {
+        if flashing || cam_moving || flipping || effects {
             ui.ctx().request_repaint();
         }
 
@@ -1335,13 +1635,18 @@ impl Viewport {
             Color32::WHITE,
         );
 
-        let camera = match self.kind {
-            ViewKind::Scene => self.cam.camera(),
-            ViewKind::Game => input.scene.environment.core_camera(),
-        };
-        let proj = Proj::new(&camera, internal, image_rect);
+        let proj = Proj::new(&self.camera(input), internal, image_rect);
         let painter = ui.painter_at(image_rect.intersect(avail));
         let mouse = response.hover_pos();
+
+        // Through a camera, a model it does not show is not there to pick.
+        let look = self.tools.look;
+        let sight = self.through.is_some().then(|| self.sight(input));
+        let gone = |i: usize| {
+            let item = &input.resolved.items[i];
+            let shown = |s: &Sight| s.pick(input, item).is_some();
+            look != Look::Colliders && !sight.as_ref().is_none_or(shown)
+        };
 
         // ---- selection + gizmo ------------------------------------------
         let sel_item = input.selected.and_then(|sel| {
@@ -1590,8 +1895,9 @@ impl Viewport {
                 );
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
+                    let items = &input.resolved.items;
                     actions.push(ViewAction::SelectMany(
-                        input.index.inside(&proj, &input.resolved.items, rect),
+                        input.index.inside(&proj, items, &gone, rect),
                         shift || command,
                     ));
                 }
@@ -1632,11 +1938,10 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let look = self.tools.look;
         let pick = |pos: Pos2| -> Option<Vec<usize>> {
             let models = |id| input.project.bounds_of(id);
             let items = &input.resolved.items;
-            input.index.pick(&proj, items, &models, look, pos)
+            input.index.pick(&proj, items, &models, look, &gone, pos)
         };
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
@@ -1679,6 +1984,12 @@ impl Viewport {
             vis_volumes(&painter, &proj, input);
         }
         if self.kind == ViewKind::Scene && !playing {
+            cameras(
+                &painter,
+                &proj,
+                input,
+                self.through.as_ref().map(|t| t.item),
+            );
             lights(&painter, &proj, input);
             props(&painter, &proj, input);
         }
@@ -1754,8 +2065,7 @@ impl Viewport {
                 held: input.index.parts(),
             };
             let key = |i: usize| {
-                let light = input.index.is(i, index::LIGHT);
-                let shown = (input.index.origin(i), light);
+                let shown = (input.index.origin(i), pin_of(input, i));
                 input.index.is(i, index::PIN).then_some(shown)
             };
             let draw = |p: &egui::Painter, i, to| {
@@ -1872,6 +2182,20 @@ impl Viewport {
                     AxisEvent::ToggleOrtho => self.cam.ortho = !self.cam.ortho,
                 }
                 ui.ctx().request_repaint();
+            }
+        }
+        // (Moved by hand in this frame: the banner goes with the next one.)
+        if let Some(t) = &self.through
+            && through_banner(ui, avail, t.name())
+        {
+            actions.push(ViewAction::LookThrough(None));
+        }
+        if let Some((i, place)) = picture {
+            let item = &input.resolved.items[i];
+            let texture = self.picture_texture.map(|t| t.0);
+            if picture_card(ui, place, item, texture) {
+                let camera = carried::camera_at(input.resolved, i);
+                actions.push(ViewAction::LookThrough(Some(camera)));
             }
         }
         let stats = format!(
@@ -2579,8 +2903,9 @@ impl Viewport {
                                 }
                             }
                             ui.separator();
-                            // (Before the grid, the colliders, the clips.)
-                            if self.tools.toolbar(ui, self.gizmo, 3) {
+                            // (Before the grid, the colliders, the clips, the
+                            // effects.)
+                            if self.tools.toolbar(ui, self.gizmo, 4) {
                                 actions.push(ViewAction::SaveSnapSteps);
                             }
                             if theme::toggle_icon(ui, self.show_grid, icon::GRID_FOUR, "Grid (G)")
@@ -2607,6 +2932,28 @@ impl Viewport {
                             .clicked()
                             {
                                 actions.push(ViewAction::ToggleAnimate);
+                            }
+                            let on = input.animate && input.effects;
+                            let tip = "Preview particle effects (with the animations)";
+                            // (No room for it in a narrow window: View › Preview
+                            // particle effects.)
+                            let room = ui.available_width() >= 33.0;
+                            let clicked = room && {
+                                let r = theme::toggle_icon(ui, on, icon::SPARKLE, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Button;
+                                    egui::WidgetInfo::selected(kind, true, on, "Play effects")
+                                });
+                                r.clicked()
+                            };
+                            if clicked {
+                                // (On, they play: whatever held them back.)
+                                if input.animate || !input.effects {
+                                    actions.push(ViewAction::ToggleEffects);
+                                }
+                                if !input.animate {
+                                    actions.push(ViewAction::ToggleAnimate);
+                                }
                             }
                             // The AO menu, when the toolbar has room for it and
                             // the two buttons after it (narrow windows: View ›
@@ -3780,6 +4127,20 @@ pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
     out
 }
 
+/// What the selected cameras see, but for the one looked through.
+fn cameras(painter: &egui::Painter, proj: &Proj, input: &ViewInput, through: Option<usize>) {
+    for i in input.index.picked(index::CAMERA) {
+        let item = &input.resolved.items[i];
+        let Some(view) = item.camera.filter(|_| through != Some(i)) else {
+            continue;
+        };
+        let stroke = Stroke::new(1.2, c::CAMERA.gamma_multiply(0.8));
+        for [a, b] in carried::camera_lines(&view, &item.matrix) {
+            line(painter, proj, a, b, stroke);
+        }
+    }
+}
+
 /// The selected entities' lights: their reach and cone.
 fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     for i in input.index.picked(index::LIGHT) {
@@ -3830,6 +4191,21 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
+/// What a pin says of its entity.
+const PINS: [&str; 4] = [
+    icon::MAP_PIN,
+    icon::LIGHTBULB,
+    icon::VIDEO_CAMERA,
+    icon::SPARKLE,
+];
+
+/// Which of [`PINS`] item `i` has.
+fn pin_of(input: &ViewInput, i: usize) -> usize {
+    let kinds = [index::LIGHT, index::CAMERA, index::EFFECT];
+    let of = kinds.iter().position(|k| input.index.is(i, *k));
+    of.map_or(0, |k| k + 1)
+}
+
 /// The pins of the true empties ([`index::PIN`]).
 fn markers(
     painter: &egui::Painter,
@@ -3838,7 +4214,7 @@ fn markers(
     items: Range<usize>,
     hover: Option<&[usize]>,
 ) {
-    let pins = [icon::MAP_PIN, icon::LIGHTBULB].map(|i| crate::overlay::glyph(painter, i, 11.0));
+    let pins = PINS.map(|i| crate::overlay::glyph(painter, i, 11.0));
     // What a pin at a point covers.
     let seen = painter.clip_rect().expand(12.0);
     for i in items.filter(|i| input.index.is(*i, index::PIN)) {
@@ -3854,7 +4230,7 @@ fn markers(
         }
         let col = if selected { c::ACCENT } else { c::TEXT_WEAK };
         painter.circle(p, 9.0, c::BG0.gamma_multiply(0.8), Stroke::new(1.5, col));
-        let pin = &pins[usize::from(input.index.is(i, index::LIGHT))];
+        let pin = &pins[pin_of(input, i)];
         let at = egui::Align2::CENTER_CENTER.anchor_size(p, pin.size());
         painter.galley(at.min, pin.clone(), col);
         if selected || hovered {
@@ -3872,6 +4248,70 @@ fn pin_name(painter: &egui::Painter, p: Pos2, item: &DrawItem) {
         egui::FontId::proportional(12.0),
         Color32::from_white_alpha(200),
     );
+}
+
+/// The selected camera's picture, in a corner of the view. True to look
+/// through the camera.
+fn picture_card(
+    ui: &mut egui::Ui,
+    place: Rect,
+    item: &DrawItem,
+    texture: Option<egui::TextureId>,
+) -> bool {
+    let over = ui.interact(place, ui.id().with("camera-picture"), Sense::click());
+    let painter = ui.painter_at(place.expand(2.0));
+    painter.rect_filled(place, CornerRadius::ZERO, c::BG0);
+    if let Some(texture) = texture {
+        let whole = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        painter.image(texture, place, whole, Color32::WHITE);
+    }
+    let stroke = Stroke::new(1.0, c::CAMERA.gamma_multiply(0.8));
+    painter.rect_stroke(place, CornerRadius::ZERO, stroke, egui::StrokeKind::Outside);
+    let bar = Rect::from_min_size(place.min, Vec2::new(place.width(), 24.0));
+    painter.rect_filled(bar, CornerRadius::ZERO, c::BG0.gamma_multiply(0.7));
+    let mut bar = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(bar.shrink2(Vec2::new(6.0, 0.0)))
+            .layout(egui::Layout::right_to_left(egui::Align::Center)),
+    );
+    let look = theme::icon_button(&mut bar, icon::EYE, "Look through this camera");
+    let name = item.name.rsplit('/').next().unwrap_or(&item.name);
+    let name = RichText::new(format!("{}  {name}", icon::VIDEO_CAMERA)).size(12.0);
+    bar.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+        ui.add(egui::Label::new(name).truncate().selectable(false));
+    });
+    over.double_clicked() || look.clicked()
+}
+
+/// Says whose camera the view looks through. True to look no longer.
+fn through_banner(ui: &mut egui::Ui, view: Rect, name: &str) -> bool {
+    // (Beside the orientation widget: in a narrow view, short of it.)
+    let right = view.max.x - 48.0 - gizmo::AXIS_WIDGET_RADIUS - 8.0;
+    let size = Vec2::new((right - view.min.x - 10.0).clamp(80.0, 300.0), 28.0);
+    let x = view.center().x.min(right - 0.5 * size.x);
+    let place = Rect::from_center_size(Pos2::new(x, view.min.y + 62.0), size);
+    let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(place));
+    let frame = egui::Frame::new()
+        .fill(c::BG1.gamma_multiply(0.9))
+        .stroke(Stroke::new(1.0, c::CAMERA.gamma_multiply(0.6)))
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(Margin::symmetric(8, 3));
+    frame
+        .show(&mut bar, |ui| {
+            let line = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(line, |ui| {
+                let left = theme::icon_button(ui, icon::X, "Back to the view's own camera");
+                let text = format!("{}  Looking through {name}", icon::VIDEO_CAMERA);
+                let line = egui::Layout::left_to_right(egui::Align::Center);
+                ui.with_layout(line, |ui| {
+                    ui.add(egui::Label::new(text).truncate().selectable(false))
+                        .on_hover_text("Moving the view leaves it too, from the same place");
+                });
+                left.clicked()
+            })
+            .inner
+        })
+        .inner
 }
 
 /// Bounding sphere of an entity subtree (focus / frame selection).

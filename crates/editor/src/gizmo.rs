@@ -503,16 +503,45 @@ impl OrbitCam {
         }
     }
 
+    /// Be there at once (as near `target` as asked, however near that is).
+    pub fn put(&mut self, eye: Vec3, target: Vec3) {
+        self.look_from(eye, target);
+        self.fly_stop();
+        self.target = self.goal_target;
+        (self.yaw, self.pitch) = (self.goal_yaw, self.goal_pitch);
+        self.dist = self.goal_dist;
+    }
+
+    /// Where it is going: another one once somebody moves the view.
+    pub fn goal(&self) -> [f32; 7] {
+        let t = self.goal_target;
+        let ortho = f32::from(u8::from(self.ortho));
+        [
+            t.x,
+            t.y,
+            t.z,
+            self.goal_yaw,
+            self.goal_pitch,
+            self.goal_dist,
+            ortho,
+        ]
+    }
+
     /// The view's rotation as an entity's Euler angles (degrees, the
     /// scene's convention): an object given it faces where the view looks
     /// (its +Z along the view, +Y up). GameObject › Align With View.
     pub fn rotation_deg(&self) -> [f32; 3] {
-        let m = self.camera().view().m;
-        // The view matrix's rows are the camera's right, up and forward:
-        // its transpose is the camera's own rotation.
-        let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
-        turn::to_euler(&rot, [0.0; 3])
+        rotation_of(&self.camera())
     }
+}
+
+/// [`OrbitCam::rotation_deg`] of any camera, its roll with it.
+pub fn rotation_of(camera: &Camera3) -> [f32; 3] {
+    let m = camera.view().m;
+    // The view matrix's rows are the camera's right, up and forward:
+    // its transpose is the camera's own rotation.
+    let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
+    turn::to_euler(&rot, [0.0; 3])
 }
 
 // ----------------------------------------------------------- projection --

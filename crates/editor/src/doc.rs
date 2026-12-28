@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
-use crate::changes::{Difference, Patch, Places, Tracked, diff, new_rev};
+use crate::changes::{Difference, Patch, Places, Tracked, carry, diff, new_rev};
 use crate::selection::Selection;
 
 const MAX_UNDO: usize = 200;
@@ -81,6 +81,9 @@ pub struct Doc {
     pub sel: Selection,
     /// The edit in progress moves things by as much ([`Doc::begin_move`]).
     moving: bool,
+    /// An entity somebody holds on to while the scene is edited
+    /// ([`Doc::follow`]).
+    followed: Option<Vec<usize>>,
     id: u64,
     /// The scene at the last sync: what `rev` numbers.
     seen: Scene,
@@ -115,6 +118,7 @@ impl Doc {
         Doc {
             kind: DocKind::Scene,
             path,
+            followed: None,
             id: new_rev(),
             seen: scene.clone(),
             rev: new_rev(),
@@ -182,6 +186,9 @@ impl Doc {
             return;
         }
         let (places, moves) = (patch.places(), patch.only_moves());
+        if let Some(path) = &self.followed {
+            self.followed = carry(&patch, &mut self.seen, now, path);
+        }
         let _ = patch.apply(&mut self.seen);
         if self.log.len() == MAX_LOG {
             self.log.pop_front();
@@ -197,6 +204,19 @@ impl Doc {
         }
         #[cfg(test)]
         self.check();
+    }
+
+    /// Hold on to the entity at `path`: [`followed`](Self::followed) is where
+    /// it is after any edit, undo, redo and reload.
+    pub fn follow(&mut self, path: Option<Vec<usize>>) {
+        self.sync();
+        self.followed = path;
+    }
+
+    /// Where the entity of [`follow`](Self::follow) is, as of the last sync:
+    /// `None` once it was deleted, or could be more than one.
+    pub fn followed(&self) -> Option<&[usize]> {
+        self.followed.as_deref()
     }
 
     /// Every test that edits a document asks whether what was noted is what
@@ -553,6 +573,34 @@ mod tests {
 
     /// What was handed out and not changed is no edit; a question asked
     /// before the sync counts the edits.
+    #[test]
+    fn what_is_followed_goes_where_edits_take_it() {
+        let mut d = doc();
+        d.scene.entities = ["a", "b", "eye"].map(Entity::new).into();
+        d.commit(true);
+        d.follow(Some(vec![2]));
+        d.scene.entities.remove(0);
+        d.commit(true);
+        assert_eq!(d.followed(), Some(&[1][..]));
+        assert!(d.undo());
+        assert_eq!(d.followed(), Some(&[2][..]));
+        assert!(d.redo());
+        assert_eq!(d.followed(), Some(&[1][..]));
+        d.scene.get_mut(&[1]).unwrap().name = "other".into();
+        d.commit(true);
+        assert_eq!(d.followed(), Some(&[1][..]));
+        // Another program saves the file.
+        let mut scene = d.scene.clone();
+        scene.entities.insert(0, Entity::new("new"));
+        d.reload_from(scene, String::new());
+        assert_eq!(d.followed(), Some(&[2][..]));
+        d.scene.entities.remove(2);
+        d.sync();
+        assert_eq!(d.followed(), None);
+        assert!(d.undo());
+        assert_eq!(d.followed(), None, "let go is let go");
+    }
+
     #[test]
     fn a_revision_is_a_content() {
         let mut d = doc();

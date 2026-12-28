@@ -7,9 +7,9 @@
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
-use trino_scene::tally;
+use trino_scene::{ParticlesComponent, tally};
 
-use crate::app::{App, Cmd, Tally};
+use crate::app::{App, Cmd, Tab, Tally};
 use crate::dress::WALKED;
 use crate::large_scene::{
     LARGE, asked, at_the_probe, busy, carry, editor, made, probe, settle, under_one_root,
@@ -295,6 +295,74 @@ fn a_frame_takes_about_as_long_with_five_times_the_entities() {
         }
     }
     panic!("a frame of 2,000 entities and of 10,000, still and edited: {least:.2?} ms");
+}
+
+/// An effect that waits for the game, and one the project does not have, show
+/// nothing: with one in it, a large scene is as still as without (issue #339).
+/// The views draw no picture and ask for no frame.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_effect_that_shows_nothing_leaves_the_scene_still() {
+    let Some((mut h, _tmp, repo)) = editor(10_000) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    let waits = ParticlesComponent {
+        playing: false,
+        ..ParticlesComponent::new("particles/campfire")
+    };
+    let none = ParticlesComponent::new("particles/none");
+    let plays = ParticlesComponent::new("particles/campfire");
+    let mut frames = Vec::new();
+    for tab in [Tab::Scene, Tab::Game] {
+        h.state_mut().cmds.push(Cmd::FocusTab(tab));
+        for (what, effect) in [
+            ("no effect", None),
+            ("one that waits", Some(&waits)),
+            ("one that is not there", Some(&none)),
+            ("one that plays", Some(&plays)),
+            ("no effect again", None),
+        ] {
+            h.state_mut().doc.scene.entities[0].particles = effect.cloned();
+            settle(&mut h);
+            let asks = |h: &Harness<'static, App>| {
+                let views = h.output().viewport_output.values();
+                views.map(|v| v.repaint_delay).min().unwrap().is_zero()
+            };
+            // (The Game view's numbers come from threads.)
+            let since = std::time::Instant::now();
+            while effect != Some(&plays) && asks(&h) && since.elapsed().as_secs() < 20 {
+                settle(&mut h);
+            }
+            let view = |h: &Harness<'static, App>| match tab {
+                Tab::Game => h.state().game_view.stats.renders,
+                _ => h.state().scene_view.stats.renders,
+            };
+            let (before, mut asked, mut least) = (view(&h), 0, f64::MAX);
+            for _ in 0..20 {
+                let from = busy();
+                h.step();
+                least = least.min((busy() - from).as_secs_f64() * 1e3);
+                asked += usize::from(asks(&h));
+            }
+            let drawn = view(&h) - before;
+            println!("{tab:?}, {what}: {drawn} pictures, {asked} asked for, {least:.2} ms");
+            frames.push((tab, what, drawn, asked));
+        }
+    }
+    for (tab, what, drawn, asked) in frames {
+        // (A thread that ends asks for a frame, whatever is in the scene.)
+        let (want, asks) = match what {
+            "one that plays" => (20, 20..=20),
+            _ => (0, 0..=4),
+        };
+        assert_eq!(drawn, want, "{tab:?}, {what}");
+        assert!(asks.contains(&asked), "{tab:?}, {what}: {asked} asked for");
+    }
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+    leave_temp_project(&repo);
 }
 
 /// The Scene view's tools do the work of what is selected, or of what is under

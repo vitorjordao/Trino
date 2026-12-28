@@ -6,7 +6,9 @@
 use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT, Queryable};
-use trino_scene::{BlockRef, Entity, PropValue, Scene, ShapeDef};
+use trino_scene::{
+    BlockRef, CameraComponent, Entity, ParticlesComponent, PropValue, Scene, ShapeDef,
+};
 
 use crate::app::{App, AssetSel, Cmd, Tab};
 use crate::large_scene::{busy, level};
@@ -329,6 +331,51 @@ fn a_mixed_box_is_ticked_for_all() {
     ] {
         assert!(text.contains(part), "{part} in {text}");
     }
+    leave_temp_project(&repo);
+}
+
+/// The effect and the camera of an entity (issue #339) are edited in all that
+/// have one, and go back to their defaults.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_effect_and_a_camera_are_edited_as_one() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let smoke = ParticlesComponent::new("particles/campfire-smoke");
+    let camera = |fov: f32, far: Option<f32>| CameraComponent {
+        fov,
+        far,
+        ..CameraComponent::default()
+    };
+    for (name, fov) in [("one", 40.0), ("two", 70.0)] {
+        select(&mut h, &[name]);
+        let doc = &mut h.state_mut().doc;
+        let path = doc.sel.active().cloned().unwrap();
+        let e = doc.scene.get_mut(&path).unwrap();
+        (e.particles, e.camera) = (Some(smoke.clone()), Some(camera(fov, None)));
+        h.run_steps(3);
+    }
+    select(&mut h, &["one", "two", "box"]);
+    assert!(h.query_by_label_contains("Not on this one").is_none());
+    assert!(h.query_by_label_contains("Mixed camera.fov").is_some());
+    let has = |h: &App_, want: Option<CameraComponent>, plays: bool| {
+        for n in ["one", "two"] {
+            let e = entity(h, n);
+            let playing = e.particles.map(|p| p.playing);
+            assert_eq!((e.camera, playing), (want, Some(plays)), "{n}");
+        }
+        let e = entity(h, "box");
+        assert!(e.camera.is_none() && e.particles.is_none(), "it has none");
+    };
+    set_value(&mut h, "Camera field of view", 55.0);
+    press(&mut h, "Camera has a far");
+    press(&mut h, "Starts playing");
+    has(&h, Some(camera(55.0, Some(100.0))), false);
+    ask(&mut h, "Changed camera.far", "Reset to default");
+    ask(&mut h, "Changed camera.fov", "Reset to default");
+    ask(&mut h, "Changed particles.playing", "Reset to default");
+    has(&h, Some(CameraComponent::default()), true);
     leave_temp_project(&repo);
 }
 

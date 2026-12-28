@@ -686,6 +686,11 @@ fn a_child_like_the_parts_is_not_the_parts() {
     lib.close_instance(&mut s, &opened).unwrap();
     assert_eq!(s.entities[0].children, children);
     assert_eq!(changes(&s, 0), ["arm: removed", "base: removed"]);
+    // Closed already: the child is no more its parts than it was.
+    let done = s.clone();
+    let e = lib.close_instance(&mut s, &opened).unwrap_err();
+    assert!(e.contains("not at the path it was opened at"), "{e}");
+    assert_eq!(s, done);
 }
 
 /// An empty part has nothing to know it by: one taken out and another empty

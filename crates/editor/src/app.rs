@@ -2179,6 +2179,13 @@ impl App {
                 for s in given.unfit {
                     self.log.warn(format!("changed nothing in the prefab: {s}"));
                 }
+                for s in given.kept {
+                    self.log.warn(format!("stays on the instance: {s}"));
+                }
+                for s in given.breaks {
+                    self.log
+                        .warn(format!("wrong from now on, by this change: {s}"));
+                }
                 self.log.toast(
                     Level::Ok,
                     format!(

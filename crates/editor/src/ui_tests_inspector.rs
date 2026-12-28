@@ -289,6 +289,43 @@ fn a_variant_is_not_opened_and_its_file_stays() {
     assert_eq!(file.base.map(|b| b.overrides.len()), Some(2), "{red}");
     assert!(red.contains("// hidden") && !red.contains("root:"), "{red}");
 
+    // What has no place in one stays, and what breaks by it is told.
+    let parse = |text: &str| trino_scene::Prefab::from_ron(text).unwrap();
+    let arm = r#"(name: "arm", children: [(name: "blade")])"#;
+    let bell = r#"(name: "bell", props: Some((kind: "k", fields: [
+        (key: "to", value: Entity("./foot"))])))"#;
+    let post = format!(
+        r#"(version: 14, root: (name: "post", children: [{arm}, {arm}, {bell}, (name: "foot")]))"#
+    );
+    let one_arm = r#"(version: 14, base: (path: "prefabs/twins", overrides: [
+        (target: "arm", removed: true)]))"#;
+    let lib = &mut h.state_mut().lib;
+    lib.insert_prefab("prefabs/twins", parse(&post));
+    lib.insert_prefab("prefabs/one-arm", parse(one_arm));
+    let hide = |part: &str| trino_scene::Override {
+        target: part.into(),
+        visible: Some(false),
+        ..Default::default()
+    };
+    let instance = h.state_mut().doc.scene.entities[at].prefab.as_mut();
+    *instance.unwrap() = trino_scene::PrefabInstance {
+        path: "prefabs/one-arm".into(),
+        overrides: vec![hide("arm/blade"), hide("foot")],
+    };
+    let said = run(&mut h, Cmd::ApplyOverrides(vec![at]));
+    for want in [
+        "stays on the instance: `arm/blade` can not be changed in `prefabs/one-arm`",
+        "wrong from now on, by this change: post/bell: props `to` refers to `post/foot`",
+    ] {
+        assert!(said.iter().any(|l| l.starts_with(want)), "{said:?}");
+    }
+    let lamp = h.state_mut().doc.scene.entities[at]
+        .prefab
+        .as_mut()
+        .unwrap();
+    assert_eq!(lamp.overrides, [hide("arm/blade")]);
+    *lamp = trino_scene::PrefabInstance::new("prefabs/red-lamp");
+
     // And the file is one before the editor knows (its library says a whole
     // prefab still): it stays, and the instance keeps what it changes.
     let known = trino_scene::Prefab::from_ron(&whole).unwrap();

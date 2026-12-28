@@ -339,6 +339,9 @@ fn what_moves_and_what_is_copied_is_in_one_file() {
     is("lever:1 door:0 lamp:1 yard:1 post:2 rock:3 wall:3", &|s| {
         s.move_to(&[vec![2, 0], vec![9]], None, 0).unwrap();
     });
+    is("lever:1 door:0 lamp:1 yard:1 post:2 rock:3 wall:3", &|s| {
+        s.move_to(&[vec![0, 9], vec![2, 0]], None, 0).unwrap();
+    });
     is(&format!("{all} lever:1"), &|s| {
         assert_eq!(s.reparent(&[2, 0], None), Some(vec![6]));
     });
@@ -576,6 +579,7 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
         r#"name: "the parts, parts: ["north", "valley/river"]"#,
         r#"name: "a, parts: ["north, "valley/river"]"#,
         r#"name: "a", /* parts: ["north", "valley/river"]"#,
+        r#"environment: (parts: ["north", "valley/river"]"#,
     ];
     for body in in_the_list {
         assert_eq!(parts(body), (both.to_vec(), vec![]), "{body}");
@@ -589,6 +593,8 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
         r#"/* /* a */ parts: ["old"] */ name: "a" parts: ["north", "valley/river"]"#,
         r#"name: "a//b" parts: ["north", "valley/river"]"#,
         r#"name: "\"parts\": [" parts: ["north", "valley/river"]"#,
+        r#"name: "a"), parts: ["north", "valley/river"]"#,
+        r##"name: r#"("# parts: ["north", "valley/river"]"##,
     ] {
         assert_eq!(parts(body), (both.to_vec(), names.to_vec()), "{body}");
     }
@@ -600,6 +606,12 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
         r#"/* parts: ["old"] */ name: "a" x: 1"#,
         "// parts: [\"old\"]\nname: \"a\" x: 1",
         "name: \"a, // parts: [\"old\"]\nx: 1",
+        // In a string, or not a field of the scene itself.
+        r#"name: "parts: [old]" x: 1"#,
+        r#"name: "\"parts: [\"old\"]" x: 1"#,
+        r##"name: r#"a", parts: ["old"], "b"# x: 1"##,
+        r#"environment: (parts: ["old"]) x: 1"#,
+        r#"entities: [(name: "a", parts: ["old"])] x: 1"#,
     ] {
         let text = format!(r#"(version: 17, {body}, entities: [(name: "old")])"#);
         assert!(Scene::from_ron(&text).is_err(), "{body}");

@@ -6,7 +6,7 @@
 /// The names in a text's `parts: [ .. ]`.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Listed {
-    /// Its list has no mistake in it, or it has none.
+    /// Its list has no mistake in it, or it has no list.
     Names(Vec<String>),
     /// The mistake is in the list, or hides it. Each of these may be a name.
     Maybe(Vec<String>),
@@ -18,11 +18,23 @@ impl Listed {
     /// Of a `text` that is no scene.
     pub fn of(text: &str) -> Listed {
         let mut rest = Tokens(text);
+        let mut open = 0;
         while let Some(token) = rest.next() {
-            if token == Token::Word(KEY) {
-                let names = list(Tokens(rest.0)).map(Listed::Names);
-                return names.unwrap_or_else(|| Listed::Maybe(any(&bare(rest.0))));
+            match token {
+                // (A field of the scene itself, which one bracket is around.)
+                Token::Word(KEY) if open <= 1 => {
+                    let names = list(Tokens(rest.0)).map(Listed::Names);
+                    return names.unwrap_or_else(|| Listed::Maybe(any(&bare(rest.0))));
+                }
+                Token::Mark('(' | '[' | '{') => open += 1,
+                Token::Mark(')' | ']' | '}') => open -= 1,
+                _ => {}
             }
+        }
+        // Each string, comment and bracket has its end: the text is what it
+        // looks like, and none of them hides a list.
+        if open == 0 && rest.0.is_empty() {
+            return Listed::Names(Vec::new());
         }
         // (A quote too few before the key puts it in a string.)
         let text = bare(text);
@@ -106,6 +118,14 @@ fn after_comment(mut rest: &str) -> Option<&str> {
     Some(rest)
 }
 
+/// The marks of a raw string (`r##"..."##`) that `rest` starts with, and what is
+/// after its first quote.
+fn raw(rest: &str) -> Option<(&str, &str)> {
+    let rest = rest.strip_prefix('r')?;
+    let (marks, text) = rest.split_at(rest.find(|c| c != '#')?);
+    Some((marks, text.strip_prefix('"')?))
+}
+
 #[derive(Debug, PartialEq)]
 enum Token<'a> {
     /// A name, a number.
@@ -116,7 +136,7 @@ enum Token<'a> {
 }
 
 /// The text of a RON file that is still to come, without its comments. A string
-/// or a comment with no end is the end of it.
+/// or a comment with no end is the end of it, and stays there.
 struct Tokens<'a>(&'a str);
 
 impl<'a> Iterator for Tokens<'a> {
@@ -134,8 +154,14 @@ impl<'a> Iterator for Tokens<'a> {
             };
             rest = after.trim_start();
         }
-        let first = rest.chars().next()?;
-        let (token, len) = if first == '"' {
+        let Some(first) = rest.chars().next() else {
+            self.0 = "";
+            return None;
+        };
+        let (token, len) = if let Some((marks, text)) = raw(rest) {
+            let end = text.find(&format!("\"{marks}"))?;
+            (Token::Text(&text[..end]), end + 3 + 2 * marks.len())
+        } else if first == '"' {
             let mut escaped = false;
             let ends = |c: char| {
                 let ends = c == '"' && !escaped;

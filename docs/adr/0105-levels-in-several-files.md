@@ -76,13 +76,14 @@ part that no level lists is a scene like any other.
 - **A part that is not a scene file's text** (it does not parse, or is no text at all) is a mistake in that
   file, said there once however many levels list it. A part that is missing, or may not be one, is a mistake in
   the list.
-- **A level that does not parse has its parts still.** What it lists is read from its text, so the parts are
-  not taken for scenes of their own, with references that lead nowhere. Until the level is mended they are not
-  checked in it, and its error says so. When the mistake is in the list itself, or hides it (a quote too few),
-  the text no longer says what the list was: then every scene whose name is in that stretch of text counts as a
-  part (`level::parts_of`). One that is none waits for the mend with them, which costs a second run of the
-  check; a mistake that is not there costs a search for it. A listed file that is a level is checked by itself
-  here too.
+- **A level that does not parse has its parts still.** What it lists is read from its text, so the parts are not
+  taken for scenes of their own, with references that lead nowhere. Until the level is mended they are not
+  checked in it, and its error says so. The list is the scene's own `parts`: the word in a string, in a comment
+  or in another field is none. When the mistake is in the list itself, or a quote, a bracket or a `*/` that is
+  missing may hide it, the text no longer says what the list was: then every scene whose name is in the stretch
+  of text after the first `parts` counts as a part (`level::parts_of`), wherever that word is. One that is none
+  waits for the mend with them, which costs a second run of the check; a mistake that is not there costs a
+  search for it. A listed file that is a level is checked by itself here too.
 
 Two roots with one name in two parts are fine until something refers to them, and then the reference is
 refused, as in one file: a level has a hundred rocks called `rock`.

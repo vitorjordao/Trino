@@ -48,6 +48,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
   doesn't change.
 
+- **`trino_scene::Transform` and `TransformOverride` have one more field, `quat`** (ADR 0096). Only a
+  tool of the project that builds scenes in Rust sees it: end a literal in `..Default::default()`, and
+  turn an entity with `Transform::set_rot`.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -148,8 +151,19 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `MemoryPolicy::shadow_casters` (64 MB; 16 MB on the Web): a policy that names every field ends in
   `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
+- **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
+  written whole, like any scene with a `r#None` in it. So does a file that starts with `#![enable(..)]`.
+
 ### New
 
+- **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
+  `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
+  from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites
+  both. `trino_scene::authored` gives a project's own bake every entity as written, hidden ones
+  included. A file without `quat` is written as before, with the version it had (v11, prefabs v9);
+  one with it is v12 (v10).
+- **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
+  square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:

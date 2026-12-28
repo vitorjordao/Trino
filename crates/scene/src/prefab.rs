@@ -15,16 +15,21 @@ use serde::{Deserialize, Serialize};
 use crate::anim::{bare, bare_ser};
 use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 
-/// v9: what a nested instance can change in a part grows (issue #175, ADR
+/// v10: an exact rotation beside the angles (`transform.quat`, issue #327,
+/// ADR 0096). v9: what a nested instance can change in a part grows (issue #175, ADR
 /// 0092). v8: a `light` on an entity (issue #176, ADR 0088). v7: an entity's `props` (issue #174, ADR 0053), and an instance's override
 /// of a prop's value. v6: a model's semantic slot colors (`palette`) and an entity's
 /// high-contrast `outline` (issue #96). v5: an entity's `shadow` (issue
 /// #57, ADR 0025: what it casts, whether it receives). v4: the consoles'
 /// hardware tiers' variants and LOD starts (`n64_expanded`, `n3ds_new`,
 /// issue #54). v3: the Web's (`web`, issue #47). v2: entities may carry
-/// per-platform variants (`platforms`, see [`crate::platform`]). v1 to v8
-/// files load unchanged and save as v9.
-pub const PREFAB_VERSION: u32 = 9;
+/// per-platform variants (`platforms`, see [`crate::platform`]). Files of every
+/// version load unchanged, and are written with the lowest one that holds
+/// them, from [`PREFAB_BASE_VERSION`] up, as scenes are.
+pub const PREFAB_VERSION: u32 = 10;
+
+/// The version of a prefab that uses nothing a later one added.
+pub const PREFAB_BASE_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Prefab {
@@ -115,8 +120,16 @@ impl Prefab {
         Ok(p)
     }
 
+    /// The version its file is written with: the lowest that holds it.
+    pub fn file_version(&self) -> u32 {
+        match crate::uses_quat(&self.root) {
+            true => 10,
+            false => PREFAB_BASE_VERSION,
+        }
+    }
+
     pub fn to_ron(&self) -> String {
-        crate::to_ron_pretty(self)
+        crate::with_version(crate::to_ron_pretty(self), self.file_version())
     }
 
     /// The prefab as text over its file's text (`Scene::to_ron_over`).
@@ -202,6 +215,16 @@ pub struct TransformOverride {
         skip_serializing_if = "Option::is_none"
     )]
     pub rot: Option<[f32; 3]>,
+    /// The exact rotation, as in [`Transform`]. The two are one override:
+    /// `rot` without it turns the part to the angles, whatever the prefab
+    /// has, and with only this the angles are worked out from it.
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quat: Option<[f32; 4]>,
     #[serde(
         default,
         deserialize_with = "bare",
@@ -217,11 +240,26 @@ impl TransformOverride {
     }
 
     pub fn over(&self, t: Transform) -> Transform {
+        let (rot, quat) = match (self.rot, self.quat) {
+            (None, None) => (t.rot, t.quat),
+            (Some(rot), quat) => (rot, quat),
+            (None, quat) => {
+                let q = Transform { quat, ..t }.rotation();
+                let e = q.to_euler(trino_core::EulerOrder::Xyz);
+                ([e.x, e.y, e.z].map(f32::to_degrees), quat)
+            }
+        };
         Transform {
             pos: self.pos.unwrap_or(t.pos),
-            rot: self.rot.unwrap_or(t.rot),
+            rot,
+            quat,
             scale: self.scale.unwrap_or(t.scale),
         }
+    }
+
+    /// Take the rotation of `t`, both forms.
+    pub fn set_rotation(&mut self, t: &Transform) {
+        (self.rot, self.quat) = (Some(t.rot), t.quat);
     }
 }
 

@@ -71,7 +71,7 @@ fn old_new_and_broken_scene_files_get_clear_answers() {
 
     for (text, needle) in [
         (r#"(version: 0, name: "x")"#, "no migration path"),
-        (r#"(version: 12, name: "x")"#, "newer than this engine"),
+        (r#"(version: 99, name: "x")"#, "newer than this engine"),
         (r#"(version: 1, name: 5)"#, "scene (v1) parse error"),
         (
             r#"(version: 2, name: "x", entities: 3)"#,
@@ -273,7 +273,7 @@ fn prefab_files_and_overrides() {
     prefab.save(&path).unwrap();
     assert_eq!(Prefab::load(&path).unwrap(), prefab);
     assert!(
-        Prefab::from_ron("(version: 10, root: (name: \"x\"))")
+        Prefab::from_ron("(version: 99, root: (name: \"x\"))")
             .unwrap_err()
             .contains("newer than this engine")
     );

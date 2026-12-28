@@ -1085,11 +1085,18 @@ impl Drag {
             }
             Handle::Ring(k) => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
-                t.rot = rotate_euler(self.start.rot, &self.parent, k, deg);
+                if deg != 0.0 {
+                    // (`rot` may say another rotation than the one drawn.)
+                    t.rot = self.start.angles();
+                    t.set_rot(rotate_euler(t.rot, &self.parent, k, deg));
+                }
             }
             Handle::ViewRing => {
                 let (_, deg) = self.ring_amount(proj, mouse, snap);
-                t.rot = rotate_euler_axis(self.start.rot, &self.parent, self.view_axis, deg);
+                if deg != 0.0 {
+                    t.rot = self.start.angles();
+                    t.set_rot(rotate_euler_axis(t.rot, &self.parent, self.view_axis, deg));
+                }
             }
         }
         t
@@ -2366,6 +2373,56 @@ mod tests {
         assert_eq!(t.rot[0], 0.0);
         assert_eq!(t.rot[1], 0.0);
         assert_eq!(t.rot[2].abs(), 90.0, "{:?}", t.rot);
+        assert_eq!(
+            t.quat, None,
+            "an entity without an exact rotation gets none"
+        );
+
+        // With an exact rotation (issue #327): the drag works it out from the
+        // angles, and back at the start it is the file's, to the bit.
+        let local = Transform {
+            quat: Some([-0.0, 1.0e-20, 0.0, 2.0]),
+            ..local
+        };
+        let drag = Drag {
+            start: local,
+            ..drag
+        };
+        let t = drag.update(&proj, o + Vec2::new(0.0, 40.0), true);
+        let q = trino_core::Quat::from_euler_degrees(t.rot);
+        assert_eq!(t.quat, Some([q.x, q.y, q.z, q.w]));
+        assert_eq!(t.rotation_mismatch(), None);
+        let bits = |t: Transform| t.quat.unwrap().map(f32::to_bits);
+        assert_eq!(bits(drag.update(&proj, start, true)), bits(local));
+        assert_eq!(bits(drag.update(&proj, start, false)), bits(local));
+
+        // `rot` says another rotation than the one drawn: the drag goes on
+        // from what is seen.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
+        let drag = Drag {
+            start: Transform {
+                quat: Some([0.0, 0.0, half, half]),
+                ..local
+            },
+            ..drag
+        };
+        let t = drag.update(&proj, o + Vec2::new(39.95, 2.0), false);
+        let seen = drag.start.rotation().angle(t.rotation()).to_degrees();
+        assert!(seen > 1.0 && seen < 5.0, "{seen}: {t:?}");
+        // Also when it arrives at what `rot` says.
+        for handle in [Handle::Ring(2), Handle::ViewRing] {
+            let rot = drag.update(&proj, o + Vec2::new(0.0, 40.0), true).rot;
+            let start = Transform { rot, ..drag.start };
+            let drag = Drag {
+                start,
+                handle,
+                ..drag
+            };
+            let t = drag.update(&proj, o + Vec2::new(0.0, 40.0), true);
+            assert_eq!(t.rotation_mismatch(), None, "{t:?}");
+            let turned = start.rotation().angle(t.rotation()).to_degrees();
+            assert!((turned - 90.0).abs() < 0.1, "{turned}: {t:?}");
+        }
 
         // Ground-plane move from a camera looking down.
         let cam = Camera3 {

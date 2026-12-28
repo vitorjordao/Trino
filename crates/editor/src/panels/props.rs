@@ -41,7 +41,7 @@ pub fn entity_choices(resolved: &Resolved, prefab_root: Option<&str>) -> Vec<Str
     names
 }
 
-fn warn(ui: &mut egui::Ui, text: &str) {
+pub(super) fn warn(ui: &mut egui::Ui, text: &str) {
     let text = RichText::new(format!("{} {text}", icon::WARNING));
     ui.add(egui::Label::new(text.size(11.5).color(c::WARN)).wrap());
 }
@@ -395,18 +395,31 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
     // Its place, each of the three on its own.
     let t = &mut o.transform;
     let base = &e.transform;
-    for (label, slot, from, speed, suffix) in [
-        ("Own position", &mut t.pos, base.pos, 0.05, ""),
-        ("Own rotation", &mut t.rot, base.rot, 0.5, "\u{b0}"),
-        ("Own scale", &mut t.scale, base.scale, 0.01, ""),
-    ] {
+    let place = |ui: &mut egui::Ui, slot: &mut Option<[f32; 3]>, label: &str, from, speed| {
         if let Some(on) = own(ui, slot.is_some(), label) {
             *slot = on.then_some(from);
         }
         if let Some(v) = slot {
-            theme::vec3_row(ui, &label["Own ".len()..], v, speed, suffix);
+            theme::vec3_row(ui, &label["Own ".len()..], v, speed, "");
+        }
+    };
+    place(ui, &mut t.pos, "Own position", base.pos, 0.05);
+    // (Its two forms are one override.)
+    let turned = t.rot.is_some() || t.quat.is_some();
+    match own(ui, turned, "Own rotation") {
+        Some(true) => t.set_rotation(base),
+        Some(false) => (t.rot, t.quat) = (None, None),
+        None => {}
+    }
+    if t.rot.is_some() || t.quat.is_some() {
+        let shown = t.over(*base);
+        let mut now = shown;
+        super::inspector::rotation_row(ui, "rotation", &mut now, &o.target);
+        if now != shown {
+            t.set_rotation(&now);
         }
     }
+    place(ui, &mut t.scale, "Own scale", base.scale, 0.01);
     // Props by key: the ones the part has.
     let kind = e.props.as_ref().and_then(|p| parts.schema?.kind(&p.kind));
     for f in e.props.iter().flat_map(|p| &p.fields) {
@@ -484,7 +497,8 @@ pub fn part_overrides(ui: &mut egui::Ui, e: &Entity, o: &mut Override, parts: &P
 /// How many things an override changes that [`part_overrides`] shows.
 pub fn count(o: &Override) -> usize {
     let t = &o.transform;
-    [t.pos.is_some(), t.rot.is_some(), t.scale.is_some()]
+    let turned = t.rot.is_some() || t.quat.is_some();
+    [t.pos.is_some(), turned, t.scale.is_some()]
         .into_iter()
         .chain([o.shadow.is_some(), o.collider.is_some()])
         .filter(|on| *on)

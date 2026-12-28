@@ -493,6 +493,7 @@ impl<'s, 'a> Build<'s, 'a> {
                 rot[1] as f32 + 0.0,
                 rot[2] as f32 + 0.0,
             ],
+            quat: None,
             scale: [s[0] as f32, s[1] as f32, s[2] as f32],
         };
         let mut eng = math::mul(parent_eng, &to_mat(&e.transform.matrix()));

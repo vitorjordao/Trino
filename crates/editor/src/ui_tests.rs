@@ -735,7 +735,7 @@ fn platform_variants_reach_the_game_view_and_the_file() {
     let disk = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     let saved = trino_scene::Scene::from_ron(&disk).unwrap();
     let r = saved.get(&rock).unwrap();
-    assert!(disk.contains(&format!("version: {}", trino_scene::SCENE_VERSION)));
+    assert!(disk.contains(&format!("version: {}", trino_scene::SCENE_BASE_VERSION)));
     assert!(r.platforms.n64.as_ref().unwrap().disabled);
     assert_eq!(
         r.platforms.n64.as_ref().unwrap().model.as_deref(),
@@ -5961,6 +5961,25 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     tap(&mut h, "Own shadow");
     want.shadow = Some(Default::default());
     assert_eq!(overrides(&h), [want]);
+    // An exact rotation of its own: turned away and back, it is the one that
+    // was there, to the bit (issue #327).
+    let two = std::f32::consts::SQRT_2;
+    let given = [-0.0, two, 1e-40, two.next_up()];
+    let mut turned = overrides(&h);
+    turned[0].transform.rot = Some([0.0, 90.0, 0.0]);
+    turned[0].transform.quat = Some(given);
+    let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+    e.prefab.as_mut().unwrap().overrides = turned;
+    h.run_steps(4);
+    let bits = |h: &Harness<'static, App>| {
+        let t = overrides(h)[0].transform;
+        (t.rot, t.quat.map(|q| q.map(f32::to_bits)))
+    };
+    let was = bits(&h);
+    set_value(&mut h, "rotation Y", 9.0);
+    assert_ne!(bits(&h).1, was.1);
+    set_value(&mut h, "rotation Y", 90.0);
+    assert_eq!(bits(&h), was);
     for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 1000.0)] {
         h.set_size(size);
         h.run_steps(6);
@@ -6069,6 +6088,90 @@ fn a_save_keeps_the_comments_or_says_which_it_lost() {
     leave_temp_project(&repo);
 }
 
+/// Issue #327: an entity's exact rotation is the file's until somebody turns
+/// it, then both forms change, together and undone together; what else is
+/// saved leaves its bits alone.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_exact_rotation_follows_the_angles_and_keeps_its_bits() {
+    use crate::app::Cmd;
+    const TURNED: &str = r#"(version: 12, name: "yard", entities: [
+    (name: "door", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 90.0, 0.0),
+        quat: (-0.0, 1.4142135, 1e-40, 1.4142137), scale: (1.0, 1.0, 1.0))), // as given
+    (name: "wall"),
+])
+"#;
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, to| {
+        std::fs::write(to.join("scenes/showcase.scene.ron"), TURNED).unwrap();
+    }) else {
+        return;
+    };
+    let file = || std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    let door = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, "door")).unwrap().transform
+    };
+    let bits = |t: trino_scene::Transform| t.quat.unwrap().map(f32::to_bits);
+    let given = door(&h);
+    let line = |t: &str| t.lines().nth(2).unwrap().to_string();
+    // Looked at, tabbed through, and another entity saved.
+    let at = find(&h.state().doc.scene, "door");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    h.get_by_label_contains("Exact rotation");
+    for _ in 0..20 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    let wall = find(&h.state().doc.scene, "wall");
+    h.state_mut().doc.scene.get_mut(&wall).unwrap().visible = false;
+    h.run_steps(3);
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    assert!(file().contains("visible: false"));
+    assert_eq!(line(&file()), line(TURNED));
+    assert_eq!(bits(door(&h)), bits(given));
+
+    // Turned in the Inspector: both forms, as one step.
+    set_value(&mut h, "Rotation Y", 30.0);
+    let turned = door(&h);
+    assert_eq!(turned.rot, [0.0, 30.0, 0.0]);
+    let q = trino_core::Quat::from_euler_degrees(turned.rot);
+    assert_eq!(turned.quat, Some([q.x, q.y, q.z, q.w]));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(door(&h).rot, given.rot);
+    assert_eq!(bits(door(&h)), bits(given));
+    h.state_mut().cmds.push(Cmd::Redo);
+    h.run_steps(3);
+    assert_eq!(door(&h), turned);
+
+    // "90" typed over as "9", then "90": the angles are back where the edits
+    // began, and so are the bits; going on from there works them out again.
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    let before = h.state().doc.scene.clone();
+    set_value(&mut h, "Rotation Y", 9.0);
+    assert_ne!(bits(door(&h)), bits(given));
+    set_value(&mut h, "Rotation Y", 90.0);
+    assert_eq!((door(&h).rot, bits(door(&h))), (given.rot, bits(given)));
+    assert_eq!(h.state().doc.scene, before, "nothing changed in the end");
+    set_value(&mut h, "Rotation Y", 30.0);
+    assert_eq!(door(&h), turned);
+
+    // The door goes, and the wall, turned as it was, takes its place in the
+    // list: the bits the door began with are not the wall's.
+    let s = &mut h.state_mut().doc.scene;
+    s.entities.remove(0);
+    s.entities[0].transform = turned;
+    h.run_steps(1);
+    set_value(&mut h, "Rotation Y", 90.0);
+    let wall = h.state().doc.scene.entities[0].transform;
+    let q = trino_core::Quat::from_euler_degrees([0.0, 90.0, 0.0]);
+    assert_eq!(wall.quat, Some([q.x, q.y, q.z, q.w]));
+    leave_temp_project(&repo);
+}
+
 /// Every widget of the Props section, right and wrong values, at the smallest
 /// window and at the default one: nothing overlaps or runs off (issue #175).
 #[test]
@@ -6104,6 +6207,7 @@ fn prop_gizmos_turn_with_the_entity_and_ignore_its_scale() {
     let t = trino_scene::Transform {
         pos: [1.0, 2.0, 3.0],
         rot: [0.0, 90.0, 0.0],
+        quat: None,
         scale: [3.0, 0.5, 2.0],
     };
     let (m, at) = (t.matrix(), Vec3::new(1.0, 2.0, 3.0));

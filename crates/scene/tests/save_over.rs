@@ -266,3 +266,65 @@ fn a_comment_is_not_what_a_text_says() {
         ["/* yes /* in */ */", "// z"]
     );
 }
+
+/// `ron` writes the variant `None` of an enum as `r#None` (issue #327's
+/// review): a scene with `post` and no tonemap was written whole, and lost
+/// every comment.
+#[test]
+fn a_raw_identifier_is_a_word() {
+    let text = YARD.replace(
+        "    entities: [",
+        "    environment: (post: Some((exposure: 1.5))), // as dusk\n    entities: [",
+    );
+    let mut s = Scene::from_ron(&text).unwrap();
+    assert!(s.to_ron().contains("r#None"), "{}", s.to_ron());
+    s.entities[1].transform.pos[0] = 2.0;
+    let (out, lost) = save(&s, &text);
+    assert_eq!(lost, [""; 0]);
+    assert_eq!(out, text.replace("pos: (1.0,", "pos: (2.0,"));
+    // Written in the file itself too.
+    let text = text.replace("exposure: 1.5", "tonemap: r#None, exposure: 1.5");
+    let (out, lost) = save(&s, &text);
+    assert_eq!(lost, [""; 0]);
+    assert_eq!(out, text.replace("pos: (1.0,", "pos: (2.0,"));
+}
+
+/// A file that says which of RON's extensions it uses keeps saying so, and
+/// its comments.
+#[test]
+fn a_file_with_extensions_saves_in_place() {
+    let text = format!("// by hand\n#![enable(implicit_some)]\n{YARD}").replace(
+        "    entities: [",
+        "    environment: (post: (exposure: 1.5)),\n    entities: [",
+    );
+    let mut s = Scene::from_ron(&text).unwrap();
+    assert!(s.environment.post.is_some());
+    s.entities[1].transform.pos[0] = 2.0;
+    let (out, lost) = save(&s, &text);
+    assert_eq!(lost, [""; 0]);
+    assert_eq!(out, text.replace("pos: (1.0,", "pos: (2.0,"));
+}
+
+/// Every scene the engine has: one entity moved is a few lines changed.
+#[test]
+fn the_engines_own_scenes_save_in_place() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenes");
+    let mut seen = 0;
+    for file in std::fs::read_dir(dir).unwrap().flatten() {
+        let name = file.file_name().into_string().unwrap();
+        if !name.ends_with(".scene.ron") {
+            continue;
+        }
+        let text = std::fs::read_to_string(file.path()).unwrap();
+        let mut s = Scene::from_ron(&text).unwrap();
+        s.entities[0].transform.pos[0] += 1.0;
+        let (out, lost) = save(&s, &text);
+        assert_eq!(lost, [""; 0], "{name}");
+        let had: std::collections::HashSet<&str> = text.lines().collect();
+        let new = out.lines().filter(|l| !had.contains(l)).count();
+        // (A whole `transform`, when it had none, is five.)
+        assert!(new <= 5, "{name}: {new} new lines");
+        seen += 1;
+    }
+    assert!(seen > 5, "{seen} scenes");
+}

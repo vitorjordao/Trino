@@ -600,6 +600,9 @@ fn visit(
     } else {
         format!("{parent_name}/{}", e.name)
     };
+    if let Some(p) = e.transform.quat_problem() {
+        ctx.out.warnings.push(format!("{name}: {p}"));
+    }
     let place = |t: &crate::Transform| Parent2D {
         pos: [
             p2.pos[0] + t.pos[0] * p2.scale[0],

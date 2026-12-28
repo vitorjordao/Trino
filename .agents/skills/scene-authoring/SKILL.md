@@ -479,6 +479,11 @@ and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Pr
 
 - Logical paths, not file paths: `models/crate`, `materials/wood`, `prefabs/tree`.
 - Rotations are degrees in files, radians in `trino_core`.
+- `quat: (x, y, z, w)` beside `rot` in a `transform` (scene v12, prefab v10, ADR 0096) **is** the
+  rotation. Editing only `rot` in the text turns nothing: change both, or delete `quat`. `scene check`
+  warns when they are more than 0.1 degrees apart. In code, `Transform::set_rot` changes both.
+- A tool that reads a scene as written (hidden entities, exact places) uses `trino_scene::authored`,
+  not `resolve`.
 - Removing/renaming a field is a format change: bump the version and add a migration
   (`Scene::from_ron`). Adding an optional defaulted field is not.
 - The editor guards unsaved work: if you edit a scene the editor has dirty, it warns

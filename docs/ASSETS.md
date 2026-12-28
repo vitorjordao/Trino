@@ -593,6 +593,13 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) skill.
   `cargo xtask scene check` validates them, `scene export` writes one as Rust data,
   `scene budget` reports each console's frame cost.
+- **An exact rotation** (scene v12, prefab v10, [ADR 0096](adr/0096-exact-rotation.md)): a
+  transform may have `quat: (x, y, z, w)` after `rot`. It is then the rotation, kept bit for bit;
+  `rot` stays as what people read. Turning the entity in the editor rewrites both. Without `quat`
+  a file is what it was, its version too.
+- **A project's own bake** reads a scene with `trino_scene::authored(&scene, &library)`: every
+  entity, the hidden ones too, with its parent, its exact `transform` and its components, prefab
+  instances already replaced by their parts. `f32`s in the files are exact both ways.
 - **Game data** (`props`, scene v9, prefab v7, TSCN v11, [ADR 0053](adr/0053-scene-props.md)):
   an entity's `props: Some((kind: "warp", fields: [(key: "to", value: Entity("gameplay/exit")),
   (key: "lift", value: F32(0.25))]))`. The bake writes a props section after the physics

@@ -126,8 +126,7 @@ impl Snap {
         }
     }
 
-    /// A size, a radius or a distance: for the handles that drag one (#331).
-    #[cfg_attr(not(test), expect(dead_code, reason = "the next handles' use"))]
+    /// A size, a radius or a distance.
     pub fn length(&self, v: f32) -> f32 {
         self.to(v, self.steps.length)
     }
@@ -139,6 +138,21 @@ impl Snap {
 
     pub fn scale(&self, v: f32) -> f32 {
         self.to(v, self.steps.scale)
+    }
+
+    /// How far a point goes from `from` along the unit vector `axis` when it
+    /// is taken `by` metres: the one axis of [`Snap::position`].
+    pub fn along(&self, from: Vec3, by: f64, axis: [f64; 3]) -> f64 {
+        let step = self.steps.length;
+        if !self.on {
+            return by;
+        }
+        if !self.steps.grid {
+            return multiple(by, step);
+        }
+        let start =
+            f64::from(from.x) * axis[0] + f64::from(from.y) * axis[1] + f64::from(from.z) * axis[2];
+        multiple(start + by, step) - start
     }
 
     /// Where a point dragged from `from` to `to` along `axes` lands: a whole
@@ -156,14 +170,7 @@ impl Snap {
         for a in axes {
             let a = d(*a);
             let dot = |p: [f64; 3]| p[0] * a[0] + p[1] * a[1] + p[2] * a[2];
-            let start = dot(from64);
-            let gone = dot(to64) - start;
-            let step = self.steps.length;
-            let by = if self.steps.grid {
-                multiple(start + gone, step) - start
-            } else {
-                multiple(gone, step)
-            };
+            let by = self.along(from, dot(to64) - dot(from64), a);
             for (o, a) in out.iter_mut().zip(a) {
                 *o += a * by;
             }

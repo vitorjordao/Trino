@@ -27,7 +27,7 @@ use crate::ui_tests::{
 };
 
 /// The unit crate; its origin is the middle of its bottom.
-fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
+pub(crate) fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
     let mut e = Entity::new(name).at(pos);
     e.model = Some(ModelComponent {
         path: "models/crate".into(),
@@ -57,13 +57,13 @@ fn editor(
     Some((h, tmp, repo))
 }
 
-const WIDE: Vec2 = Vec2::new(1600.0, 940.0);
+pub(crate) const WIDE: Vec2 = Vec2::new(1600.0, 940.0);
 
-fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
+pub(crate) fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
     &h.state().scene_view.tools
 }
 
-fn select(h: &mut Harness<'static, App>, names: &[&str]) {
+pub(crate) fn select(h: &mut Harness<'static, App>, names: &[&str]) {
     let mut paths: Vec<Vec<usize>> = names
         .iter()
         .map(|n| find(&h.state().doc.scene, n))
@@ -85,12 +85,12 @@ fn at(h: &Harness<'static, App>, name: &str) -> Vec3 {
     ops::world_position(scene, &find(scene, name)).unwrap()
 }
 
-fn near(a: Vec3, b: Vec3) -> bool {
+pub(crate) fn near(a: Vec3, b: Vec3) -> bool {
     let d = a - b;
     d.dot(d).sqrt() < 2e-3
 }
 
-fn proj(h: &Harness<'static, App>) -> Proj {
+pub(crate) fn proj(h: &Harness<'static, App>) -> Proj {
     // (The view's top-right corner anchors the axis widget.)
     let widget = h.get_by_label("View orientation").rect().center();
     let (iw, ih) = h.state().scene_view.internal_size();
@@ -117,7 +117,7 @@ fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
 }
 
 /// Hold the button from the first place to the last, through the others.
-fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
+pub(crate) fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
     h.hover_at(path[0]);
     h.run_steps(2);
     h.drag_at(path[0]);
@@ -132,7 +132,7 @@ fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
 }
 
 /// One undo puts back `before` and says there is no more; a redo the drag.
-fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
+pub(crate) fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
     let after = h.state().doc.scene.clone();
     assert!(after != *before, "the drag changed something");
     assert!(h.state_mut().doc.undo());
@@ -143,7 +143,7 @@ fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
     h.run_steps(3);
 }
 
-fn no_errors(h: &Harness<'static, App>) {
+pub(crate) fn no_errors(h: &Harness<'static, App>) {
     assert_eq!(h.state().log.counts().1, 0);
 }
 
@@ -272,13 +272,18 @@ fn local_axes_by_button_key_and_menu() {
     let far = d.dot(own);
     assert!(far > 0.3 && near(d, own * far), "{d:?}");
 
-    // The Scale tool's are always the entity's: the button and the menu's
-    // item say they change nothing there.
+    // The Scale and the Shape tool's are always the entity's: the button and
+    // the menu's item say they change nothing there.
     let says = |h: &Harness<'static, App>| {
-        let hint = h.query_all_by_label_contains("No effect on the Scale tool");
+        let hint = h.query_all_by_label_contains("always along the entity's own axes");
         hint.count() > 0
     };
-    for (key, none) in [(Key::W, false), (Key::E, false), (Key::R, true)] {
+    for (key, none) in [
+        (Key::W, false),
+        (Key::E, false),
+        (Key::R, true),
+        (Key::T, true),
+    ] {
         h.key_press(key);
         h.run_steps(2);
         h.hover_at(h.get_by_label("Local axes").rect().center());

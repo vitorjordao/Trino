@@ -614,7 +614,9 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
   fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
   field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
-  `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  `Path`) are optional. A gizmo takes options ([ADR 0102](adr/0102-shape-tool.md)): `gizmo: Box(offset:
+  "center", scaled: true, color: (255, 120, 60), arrow: true, label: "Pushes")`, where `offset` is the key of
+  another `Vec3` field of the kind; in the editor the Shape tool (T) drags all but `Path`. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
   another type and a number out of range; the editor has a field and a gizmo for each. The file is
   not baked, and a default is never filled in.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7

@@ -157,6 +157,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0095](adr/0095-kept-dynamic-meshes.md) | A dynamic mesh the game names with an id and a version stays on the GPU: it is not compared nor sent again until the version changes; the PC and the Web |
 | [0096](adr/0096-exact-rotation.md) | A transform's exact rotation, a quaternion kept bit for bit beside the angles; a file says the lowest version that holds it; `authored`, the scene as written for a project's own bake |
 | [0101](adr/0101-transform-tools.md) | The editor's transform tools: local axes and pivot, steps of the project and the session, the absolute grid, vertex and surface snap, a selection as one body and what a transform cannot hold of it, view modes |
+| [0102](adr/0102-shape-tool.md) | The editor's Shape tool: dots on colliders, lights, the sun and a schema's gizmos that change the numbers the Inspector shows; a gizmo's offset, scale, color, arrow and label in `props.schema.ron` |
 
 ## Plans and history
 

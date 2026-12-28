@@ -31,6 +31,9 @@ use crate::project::Project;
 use crate::theme::{self, c, icon};
 use crate::tools::gizmo::{GizmoMode, Handle};
 use crate::tools::handle;
+use crate::tools::knobs::{self, Mouse, across};
+use crate::tools::prop_gizmo;
+use crate::tools::volume;
 use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
@@ -147,6 +150,8 @@ pub struct ViewInput<'a> {
     /// What the project's props mean (issue #175): the Scene view draws the
     /// selected entities' fields that have a gizmo.
     pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
+    /// `scene` is a prefab's: it has no sun of its own.
+    pub prefab: bool,
     /// The project's semantic colors and the Accessibility tab's
     /// simulation (issue #96): slot colors in its color-vision mode,
     /// outlines while its high contrast is on.
@@ -202,6 +207,8 @@ pub enum ViewAction {
     /// Live gizmo edit of the selection (the app's undo coalesces until
     /// release).
     SetTransforms(Vec<(Vec<usize>, Transform)>),
+    /// The same, of a collider, a light, a prop or the sun (the Shape tool).
+    SetShape(knobs::Edit),
     /// The session's snap steps become the project's (`assets/editor.ron`).
     SaveSnapSteps,
     Drop(AssetPayload, Vec3),
@@ -1128,8 +1135,11 @@ impl Viewport {
         if self.tools.dragging() && ui.input(|i| i.events.iter().any(esc)) {
             ui.input_mut(|i| i.events.retain(|e| !esc(e)));
             actions.extend(self.tools.cancel().map(ViewAction::SetTransforms));
+            actions.extend(self.tools.cancel_shape().map(ViewAction::SetShape));
         }
-        let gizmo = if self.hand || sel_item.is_none() || !editing {
+        let mode = self.gizmo;
+        let shaping = mode == GizmoMode::Shape;
+        let gizmo = if self.hand || sel_item.is_none() || !editing || shaping {
             None
         } else {
             self.tools.gizmo(self.gizmo, &proj, input)
@@ -1139,7 +1149,6 @@ impl Viewport {
         // the one under where the button went down, not where the pointer is
         // by then (a quick drag off a thin handle grabbed its neighbour).
         let press = ui.input(|i| i.pointer.press_origin());
-        let mode = self.gizmo;
         let going = self.tools.dragging();
         let mut over = |at: Option<Pos2>| {
             // (A drag has its handle.)
@@ -1159,7 +1168,23 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
-        if self.tools.dragging() {
+        let dots = (shaping && editing && !self.hand).then(|| {
+            // (Asked before: a response asks the same lock as `input`.)
+            let starts = response.drag_started_by(egui::PointerButton::Primary);
+            let pointer = ui.input(|i| Mouse {
+                press,
+                over: mouse,
+                at: i.pointer.interact_pos(),
+                starts: starts && !i.modifiers.alt,
+                down: i.pointer.primary_down(),
+            });
+            let about = self.cam.target;
+            let (dots, edit) = self.tools.shape(&proj, input, about, &pointer, &held);
+            actions.extend(edit.map(ViewAction::SetShape));
+            dots
+        });
+        let on_dot = dots.as_ref().is_some_and(|d| d.hot());
+        if self.tools.dragging() && !shaping {
             if let Some(m) = ui.input(|i| i.pointer.interact_pos())
                 && let Some(edits) = self.tools.drag(&proj, input, m, &held)
             {
@@ -1341,13 +1366,14 @@ impl Viewport {
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
-        self.hover = if !self.tools.dragging() && hot_handle.is_none() {
+        self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
             mouse.and_then(pick)
         } else {
             None
         };
         if response.clicked_by(egui::PointerButton::Primary)
             && handle.is_none()
+            && !on_dot
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
         {
@@ -1425,6 +1451,10 @@ impl Viewport {
             if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
                 self.tools.feedback(&painter, &proj, m, &held);
             }
+        }
+        if let Some(dots) = &dots {
+            let at = ui.input(|i| i.pointer.interact_pos());
+            self.tools.draw_shape(&painter, &proj, dots, at);
         }
 
         // ---- drag & drop from the Assets panel ------------------------------
@@ -1548,12 +1578,13 @@ impl Viewport {
             && !ui.ctx().egui_wants_keyboard_input()
         {
             use egui::Key;
-            let (q, w, e, r, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
+            let (q, w, e, r, t, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
                 (
                     i.key_pressed(Key::Q),
                     i.key_pressed(Key::W),
                     i.key_pressed(Key::E),
                     i.key_pressed(Key::R),
+                    i.key_pressed(Key::T),
                     i.key_pressed(Key::F),
                     i.key_pressed(Key::G),
                     i.key_pressed(Key::Num1),
@@ -1564,7 +1595,8 @@ impl Viewport {
                 )
             });
             if !ctrl {
-                // Unity's tool keys: Q view, W move, E rotate, R scale.
+                // Unity's tool keys: Q view, W move, E rotate, R scale; T
+                // is its Rect tool's, here the Shape tool's.
                 if q {
                     self.hand = true;
                 }
@@ -1572,6 +1604,7 @@ impl Viewport {
                     (w, GizmoMode::Translate),
                     (e, GizmoMode::Rotate),
                     (r, GizmoMode::Scale),
+                    (t, GizmoMode::Shape),
                 ] {
                     if pressed {
                         self.gizmo = mode;
@@ -2152,6 +2185,11 @@ impl Viewport {
                                 ),
                                 (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate tool (E)"),
                                 (GizmoMode::Scale, icon::CORNERS_OUT, "Scale tool (R)"),
+                                (
+                                    GizmoMode::Shape,
+                                    icon::POLYGON,
+                                    "Shape tool (T): colliders, lights, props, the sun",
+                                ),
                             ] {
                                 if theme::toggle_icon(
                                     ui,
@@ -2988,7 +3026,7 @@ fn controller_overlay(
     );
 }
 
-fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {
+pub fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {
     if let (Some(p), Some(q)) = (proj.project(a), proj.project(b)) {
         painter.line_segment([p, q], s);
     }
@@ -3343,14 +3381,7 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
 /// ring where it stops being at full strength.
 pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
     let mut out = Vec::new();
-    let mut circle = |at: Vec3, u: Vec3, v: Vec3, r: f32| {
-        let n = 48;
-        let p = |i: i32| {
-            let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
-            at + u * (c * r) + v * (s * r)
-        };
-        out.extend((0..n).map(|i| [p(i), p(i + 1)]));
-    };
+    let mut circle = |at, u, v, r| out.extend(volume::circle(at, u, v, r));
     let (x, y, z) = (
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
@@ -3364,9 +3395,7 @@ pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
             circle(at, z, x, r);
         }
         trino_core::LightKind::Spot { dir, inner, outer } => {
-            let side = if dir.y.abs() < 0.9 { y } else { x };
-            let u = side.cross(dir).normalized();
-            let v = dir.cross(u);
+            let (u, v) = across(dir);
             for half in [outer, inner] {
                 circle(at + dir * (r * half.cos()), u, v, r * half.sin());
             }
@@ -3393,54 +3422,6 @@ fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
-/// What the Scene view draws for one field with a gizmo (issue #175), as line
-/// segments in the world. The value is in metres from the entity, turned with
-/// it and never scaled. Nothing for a value that isn't the gizmo's type.
-pub fn prop_lines(
-    gizmo: trino_scene::schema::PropGizmo,
-    value: &trino_scene::PropValue,
-    matrix: &trino_core::Mat34,
-) -> Vec<[Vec3; 2]> {
-    use trino_scene::PropValue;
-    use trino_scene::schema::PropGizmo;
-    let origin = matrix.transform_point(Vec3::ZERO);
-    let axes = [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-        Vec3::new(0.0, 0.0, 1.0),
-    ]
-    .map(|a| (matrix.transform_point(a) - origin).normalized());
-    let at = |p: [f32; 3]| origin + axes[0] * p[0] + axes[1] * p[1] + axes[2] * p[2];
-    match (gizmo, value) {
-        (PropGizmo::Sphere, PropValue::F32(r)) => light_lines(&trino_core::LocalLight::point(
-            origin,
-            trino_core::Color::WHITE,
-            r.abs(),
-        )),
-        (PropGizmo::Box, PropValue::Vec3(size)) => {
-            let corner = |i: usize| {
-                let side = |a: usize| if i >> a & 1 == 1 { 0.5 } else { -0.5 };
-                at([size[0] * side(0), size[1] * side(1), size[2] * side(2)])
-            };
-            (0..8)
-                .flat_map(|i| (0..3).map(move |a| (i, i | 1 << a)))
-                .filter(|(i, j)| i != j)
-                .map(|(i, j)| [corner(i), corner(j)])
-                .collect()
-        }
-        (PropGizmo::Point, PropValue::Vec3(p)) => {
-            let arm = 0.15;
-            let mut out = vec![[origin, at(*p)]];
-            out.extend(axes.map(|a| [at(*p) - a * arm, at(*p) + a * arm]));
-            out
-        }
-        (PropGizmo::Path, PropValue::Vec3s(points)) => {
-            points.windows(2).map(|w| [at(w[0]), at(w[1])]).collect()
-        }
-        _ => Vec::new(),
-    }
-}
-
 /// The selected entities' props that have a gizmo, each named.
 fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     let Some(schema) = input.props_schema else {
@@ -3459,21 +3440,26 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
             continue;
         };
         for f in &p.fields {
-            let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo) else {
+            let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo.as_ref()) else {
                 continue;
             };
-            let lines = prop_lines(g, &f.value, &item.matrix);
-            let stroke = Stroke::new(1.4, c::PROPS.gamma_multiply(0.85));
-            for [a, b] in &lines {
+            let drawn = prop_gizmo::drawn(g, &f.value, &p.fields, &item.matrix);
+            let color = prop_gizmo::color(g);
+            let stroke = Stroke::new(1.4, color.gamma_multiply(0.85));
+            for [a, b] in &drawn.lines {
                 line(painter, proj, *a, *b, stroke);
             }
-            if let Some(at) = lines.last().and_then(|l| proj.project(l[1])) {
+            for [a, b] in &drawn.arrows {
+                arrow(painter, proj, *a, *b, stroke);
+            }
+            let last = drawn.lines.last().or(drawn.arrows.last());
+            if let Some(at) = last.and_then(|l| proj.project(l[1])) {
                 painter.text(
                     at + Vec2::new(4.0, -4.0),
                     egui::Align2::LEFT_BOTTOM,
-                    &f.key,
+                    prop_gizmo::label(g, &f.key),
                     egui::FontId::proportional(11.0),
-                    c::PROPS,
+                    color,
                 );
             }
         }

@@ -659,8 +659,16 @@ since #122.
     positions and scales: the shear a transform cannot hold is left out.
   - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
     snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
-  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - New handles start from `handle.rs` and `Snap`.
   - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
+  light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
+  - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
+    `ViewAction::SetShape` with whole values, one undo step.
+  - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
+    label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
+    what differs is another field of the block named by its key.
+  - Tests: `tools/knobs/tests.rs`, `ui_tests_handles.rs`, `crates/scene/tests/props_schema.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

@@ -20,11 +20,13 @@ use crate::viewport::ViewInput;
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 /// A scene and what its views need of the project.
-struct World {
-    scene: Scene,
-    project: Project,
-    resolved: Resolved,
+pub(super) struct World {
+    pub scene: Scene,
+    pub(super) project: Project,
+    pub resolved: Resolved,
     palettes: trino_scene::access::PalettesDef,
+    /// Its prefabs and its schema of props.
+    pub lib: Library,
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
@@ -72,7 +74,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
     }
 }
 
-fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
+pub(super) fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
     let mut e = Entity::new(name).at(pos);
     e.model = Some(ModelComponent {
         path: format!("models/{model}"),
@@ -84,7 +86,7 @@ fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
 impl World {
     /// `entities`, drawn with a unit box (`box`), a ramp of 45 degrees
     /// (`ramp`, rising along +Z) and a flat unit square (`plane`).
-    fn new(entities: Vec<Entity>) -> World {
+    pub fn new(entities: Vec<Entity>) -> World {
         let mut project = Project::new(std::path::PathBuf::from("."));
         for (name, shape) in [
             ("box", primitive::Shape::Box { size: [1.0; 3] }),
@@ -101,6 +103,7 @@ impl World {
             project,
             resolved: Resolved::default(),
             palettes: Default::default(),
+            lib: Library::default(),
         };
         w.resolve();
         w
@@ -116,15 +119,12 @@ impl World {
         self.project.collision.insert(id, blob.unwrap());
     }
 
-    fn resolve(&mut self) {
-        let lib = Library {
-            model_bounds: self.project.model_bounds(),
-            ..Library::default()
-        };
-        self.resolved = trino_scene::resolve(&self.scene, &lib, 0.0);
+    pub fn resolve(&mut self) {
+        self.lib.model_bounds = self.project.model_bounds();
+        self.resolved = trino_scene::resolve(&self.scene, &self.lib, 0.0);
     }
 
-    fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
+    pub fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
         ViewInput {
             scene: &self.scene,
             resolved: &self.resolved,
@@ -150,7 +150,8 @@ impl World {
             },
             scene_path: std::path::Path::new(""),
             physics_cells: u64::MAX,
-            props_schema: None,
+            props_schema: self.lib.props_schema.as_ref(),
+            prefab: false,
             access: (&self.palettes, Default::default()),
             captions: None,
         }
@@ -188,7 +189,7 @@ impl World {
     }
 }
 
-fn view(eye: Vec3, target: Vec3) -> Proj {
+pub(super) fn view(eye: Vec3, target: Vec3) -> Proj {
     let cam = Camera3 {
         eye,
         target,

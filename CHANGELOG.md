@@ -149,6 +149,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Shape tool in the editor's Scene view** (T; GitHub #331, [ADR 0102](docs/adr/0102-shape-tool.md)): dots that
+  change the size, the radius and the offset of a collider, the reach and the cones of a light, the props with a
+  gizmo, and the way the scene's sun shines (with nothing selected). They take the magnet's steps and land on
+  vertices and surfaces; Shift moves both sides of a box.
+- **Options of a `gizmo` in `assets/props.schema.ron`** (ADR 0102): `Box(offset: "center", scaled: true, color:
+  (255, 120, 60), arrow: true, label: "Pushes")`. A schema without them reads, and is written, as before; an
+  engine from before them refuses one that has them.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

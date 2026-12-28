@@ -209,9 +209,16 @@ impl SceneCamera {
     /// Whether some of a ball in the world is nearer than [`Self::far`], seen
     /// from a node at `m`.
     pub fn reaches(&self, m: &Mat34, center: Vec3, radius: f32) -> bool {
-        let [_, _, forward] = m.turned_axes();
+        if self.far <= 0.0 {
+            return true;
+        }
+        // (A game asks this of every model: the +Z alone, unless it is flat.)
+        let mut forward = m.transform_dir(Vec3::new(0.0, 0.0, 1.0)).normalized();
+        if forward == Vec3::ZERO {
+            forward = m.turned_axes()[2];
+        }
         let depth = (center - m.transform_point(Vec3::ZERO)).dot(forward);
-        self.far <= 0.0 || depth - radius <= self.far
+        depth - radius <= self.far
     }
 
     pub fn to_bytes(&self) -> [u8; SCENE_CAMERA_BYTES] {

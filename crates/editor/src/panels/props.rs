@@ -525,6 +525,15 @@ fn curve(ui: &mut egui::Ui, v: &mut CurveProp, path: &str) {
     });
 }
 
+/// Turn the flag `o` of `options` on or off in `have`: those of the schema in
+/// its order, whatever was clicked first, then the ones it does not have.
+fn set_flag(have: &mut Vec<String>, options: &[String], o: &str, on: bool) {
+    let was = std::mem::take(have);
+    let is = |p: &&String| if *p == o { on } else { was.contains(p) };
+    *have = options.iter().filter(is).cloned().collect();
+    have.extend(was.into_iter().filter(|p| !options.contains(p)));
+}
+
 /// The widgets of one value whose type is the schema's. `path` is its key,
 /// after those of the structures it is in (`stops 2 wait`).
 fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choices: &Choices) {
@@ -575,16 +584,18 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
                     let mut on = x.contains(o);
                     let r = ui.checkbox(&mut on, o);
                     if r.changed() {
-                        // In the order of the schema, whatever was clicked first.
-                        let was = std::mem::take(x);
-                        let is = |p: &&String| if *p == o { on } else { was.contains(p) };
-                        *x = f.options.iter().filter(is).cloned().collect();
+                        set_flag(x, &f.options, o, on);
                     }
                     let label = format!("{name} {o}");
                     r.widget_info(|| {
                         egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, &label)
                     });
                 }
+                // (What the file has and the schema doesn't goes when asked.)
+                x.retain(|o| {
+                    f.options.contains(o)
+                        || !ui.small_button(format!("Remove {o} from {path}")).clicked()
+                });
             });
         }),
         Struct(x) => {

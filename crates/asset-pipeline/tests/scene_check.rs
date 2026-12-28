@@ -303,6 +303,148 @@ fn a_problem_of_a_block_leads_to_its_entity() {
     assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
 }
 
+/// What is malformed by itself is said of what is hidden as of what is drawn,
+/// in the same words and once: in a scene, in a prefab no scene uses, in what
+/// an instance changes; with the project's schema and without.
+#[test]
+fn what_is_hidden_is_said_as_when_it_is_drawn() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/manifest.toml", "version = 1\n");
+    let schema = r#"(version: 1, kinds: [(kind: "guard", fields: [
+        (key: "mode", default: Enum("walk"), options: ["idle", "walk"]),
+        (key: "eye", default: Struct([]), fields: [(key: "range", default: F32(1.0))]),
+        (key: "stops", default: Structs([]), fields: [
+            (key: "wait", default: F32(1.0)),
+            (key: "ease", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+        ]),
+        (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+        (key: "opens", default: Block((entity: "")), block: "guard"),
+    ])])"#;
+    let good = r#"(kind: "guard", fields: [
+        (key: "mode", value: Enum("walk")), (key: "eye", value: Struct([])),
+        (key: "stops", value: Structs([])), (key: "opens", value: Block((entity: ""))),
+        (key: "fade", value: Curve((keys: [(time: 0.0, value: 1.0)])))])"#;
+    // (No schema is needed for a structure and a curve.)
+    let plain = r#"(kind: "guard", fields: [(key: "eye", value: Struct([])),
+        (key: "stops", value: Structs([])), (key: "fade", value: Curve((keys: [(time: 0.0, value: 1.0)])))])"#;
+    let needs = "needs assets/props.schema.ron, which says what it can be";
+    let mode = format!("`mode` {needs}");
+    let opens = format!("`opens` {needs}");
+    let both = [
+        (
+            r#"(key: "fade", value: Curve((keys: [])))"#,
+            "`fade`: a curve needs at least one key",
+        ),
+        (
+            r#"(key: "fade", value: Curve((keys: [(time: 1.0, value: 0.0), (time: 0.0, value: 0.0)])))"#,
+            "`fade`: key 1: time 0 is not after key 0 (1)",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "ease", value: Curve((keys: [])))]]))"#,
+            "`stops[0].ease`: a curve needs at least one key",
+        ),
+        (
+            r#"(key: "eye", value: Struct([(key: "range", value: F32(1.0)), (key: "range", value: F32(1.0))]))"#,
+            "`eye` has the key `range` twice",
+        ),
+        (
+            r#"(key: "eye", value: Struct([(key: "range", value: F32(NaN))]))"#,
+            "`eye.range` is not a finite number (NaN or infinity)",
+        ),
+    ];
+    let alone = [
+        (r#"(key: "mode", value: Enum("walk"))"#, mode.as_str()),
+        (
+            r#"(key: "opens", value: Block((entity: "")))"#,
+            opens.as_str(),
+        ),
+    ];
+    let run = |own: &str, field: &str, want: &str| {
+        let block = format!(r#"(kind: "guard", fields: [{field}])"#);
+        let scene = |visible: bool| {
+            format!(
+                r#"(version: 14, name: "a", entities: [
+                    (name: "bare"),
+                    (name: "yard", visible: {visible}, children: [
+                        (name: "g", props: Some({block})),
+                        (name: "many", blocks: [(kind: "door"), {block}]),
+                        (name: "p", prefab: Some((path: "prefabs/post", overrides: [
+                            (target: "eye", props: [{field}])]))),
+                    ]),
+                ])"#
+            )
+        };
+        let post = format!(
+            r#"(version: 12, root: (name: "post", children: [(name: "eye", props: Some({own}))]))"#
+        );
+        write(root, "prefabs/post.prefab.ron", &post);
+        let unused = format!(
+            r#"(version: 12, root: (name: "unused", children: [(name: "in", props: Some({block}))]))"#
+        );
+        write(root, "prefabs/unused.prefab.ron", &unused);
+        let mut both = Vec::new();
+        for visible in [true, false] {
+            write(root, "scenes/a.scene.ron", &scene(visible));
+            let r = check(root);
+            let said = |file: &str| -> Vec<(Option<Vec<usize>>, String)> {
+                let all = of(&r, file).into_iter();
+                // (The schema of this test has no doors.)
+                let all = all.filter(|(_, m)| !m.contains("`door`"));
+                let mut all: Vec<_> = all
+                    .map(|(e, m)| (e.map(<[usize]>::to_vec), m.to_string()))
+                    .collect();
+                all.sort();
+                all
+            };
+            assert_eq!(
+                said("a.scene.ron"),
+                [
+                    (Some(vec![1, 0]), format!("yard/g: props {want}")),
+                    (Some(vec![1, 1]), format!("yard/many [guard]: props {want}")),
+                    (Some(vec![1, 2]), format!("yard/p/post/eye: props {want}")),
+                ],
+                "{want}, visible: {visible}"
+            );
+            assert_eq!(
+                said("unused.prefab.ron"),
+                [(Some(vec![0, 0]), format!("unused/in: props {want}"))],
+                "{want}"
+            );
+            assert_eq!(said("post.prefab.ron"), []);
+            both.push(r.errors().count());
+        }
+        assert_eq!(both[0], both[1], "{want}");
+    };
+    write(root, "assets/props.schema.ron", schema);
+    for (field, want) in both {
+        run(good, field, want);
+    }
+    std::fs::remove_file(root.join("assets/props.schema.ron")).unwrap();
+    for (field, want) in both {
+        run(plain, field, want);
+    }
+    for (field, want) in alone {
+        // (What the prefab has would say it too: it is said of that file.)
+        let r = {
+            let text = format!(
+                r#"(version: 14, name: "a", entities: [
+                    (name: "g", visible: false, props: Some((kind: "guard", fields: [{field}])))])"#
+            );
+            write(root, "scenes/a.scene.ron", &text);
+            write(
+                root,
+                "prefabs/post.prefab.ron",
+                r#"(version: 12, root: (name: "post"))"#,
+            );
+            std::fs::remove_file(root.join("prefabs/unused.prefab.ron")).ok();
+            check(root)
+        };
+        let want = format!("g: props {want}");
+        assert_eq!(of(&r, "a.scene.ron"), [(Some(&[0][..]), want.as_str())]);
+    }
+}
+
 /// What is wrong in one of the types of issue #326 (a choice, flags, a field of
 /// a structure in a list, a reference to a block, a curve) is said once and
 /// leads to the entity that has it, hidden or not. Without the project's schema

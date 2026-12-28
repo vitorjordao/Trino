@@ -3074,6 +3074,7 @@ impl App {
         let typed = !ctx.egui_wants_keyboard_input()
             && !flying
             && self.closing.is_none()
+            && self.left.is_empty()
             && self.dialog.is_none()
             && self.palette.is_none()
             && self.game_view.play.is_none();
@@ -4724,6 +4725,7 @@ impl App {
                     self.log.info(format!("closed {}", d.path.display()));
                 }
                 self.closing_tab = None;
+                self.keep_unsaved();
             }
             // After an update: the new editor on this project, then out.
             Leave::Restart => {

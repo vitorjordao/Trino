@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText};
-use trino_asset_pipeline::scene_check::{Checker, Level, Problem, scene_files};
+use trino_asset_pipeline::scene_check::{Checker, Level, Problem};
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
@@ -35,7 +35,7 @@ pub struct Checked {
     /// The scenes it read; the project's prefabs come with any of them.
     pub scenes: Vec<PathBuf>,
     pub rows: Vec<Row>,
-    /// A check of every scene of the project.
+    /// It read every scene there is under `scenes/`.
     pub all: bool,
 }
 
@@ -44,17 +44,24 @@ impl Checked {
     /// of its prefabs. What was said of the other scenes stays, and what only
     /// a check of them all can see, until one says otherwise.
     fn take(&mut self, new: Checked) {
-        if new.all {
-            *self = new;
-            return;
-        }
-        let other = |f: &PathBuf| is_scene(f) && !new.scenes.contains(f);
-        self.rows
-            .retain(|r| r.across || r.file.as_ref().is_some_and(other));
+        // (One it would have read and did not is no more.)
+        let gone = |f: &PathBuf| new.all && f.starts_with("scenes");
+        let other = |f: &PathBuf| is_scene(f) && !new.scenes.contains(f) && !gone(f);
+        self.rows.retain(|r| match r.across {
+            true => !new.all && !new.rows.contains(r),
+            false => r.file.as_ref().is_some_and(other),
+        });
         self.scenes.retain(other);
         self.rows.extend(new.rows);
         self.scenes.extend(new.scenes);
     }
+}
+
+/// The scenes under `scenes/`, its subfolders too.
+fn all_scenes(root: &Path) -> Vec<PathBuf> {
+    let mut all = crate::scenes::list(root);
+    all.retain(|s| s.starts_with("scenes"));
+    all
 }
 
 fn is_scene(file: &Path) -> bool {
@@ -133,11 +140,10 @@ impl Problems {
                 check.scene_file(&root.join(s));
             }
             let problems = check.report.problems.into_iter();
-            let all = scene_files(&root);
-            let all = all.iter().map(|s| crate::scenes::normalize(&root, s));
+            let all = all_scenes(&root);
             let _ = say.send(Checked {
                 rows: problems.map(|p| Row::of(p, &root)).collect(),
-                all: all.into_iter().all(|s| scenes.contains(&s)),
+                all: !all.is_empty() && all.iter().all(|s| scenes.contains(s)),
                 scenes,
             });
         });
@@ -263,12 +269,12 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 egui::Button::new(format!("{}  Check all scenes", icon::CHECKS)),
             )
             .on_hover_text(
-                "cargo xtask scene check: every scene and prefab of the project, as they are \
-                 on disk",
+                "cargo xtask scene check, as the files are on disk: the project's prefabs and \
+                 every scene under scenes/, its subfolders too",
             );
         if all.clicked() {
             let root = &app.project.root;
-            let scenes = scene_files(root);
+            let scenes = all_scenes(root);
             app.problems.check(root, &app.lib, scenes);
         }
         let text = match (&app.problems.checked, app.problems.running()) {
@@ -328,6 +334,36 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 mod tests {
     use super::*;
 
+    /// A check speaks for the scenes under `scenes/` when it read them all,
+    /// the ones in subfolders too, and never in a project that has none there.
+    #[test]
+    fn a_check_knows_whether_it_read_every_scene() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |file: &str| {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, Scene::new("one").to_ron()).unwrap();
+        };
+        let check = |scenes: Vec<PathBuf>| {
+            let mut p = Problems::default();
+            p.check(root, &Library::default(), scenes);
+            while !p.poll() {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            p.checked.unwrap()
+        };
+        write("levels/far.scene.ron");
+        assert!(!check(vec!["levels/far.scene.ron".into()]).all);
+        write("scenes/top.scene.ron");
+        write("scenes/world/deep.scene.ron");
+        assert!(!check(vec!["scenes/top.scene.ron".into()]).all);
+        let all = all_scenes(root);
+        let names = ["scenes/top.scene.ron", "scenes/world/deep.scene.ron"];
+        assert_eq!(all, names.map(PathBuf::from));
+        assert!(check(all).all);
+    }
+
     /// A save checks one file: what was said of the others stays, and what
     /// was said of it and of the prefabs is what is said now.
     #[test]
@@ -366,12 +402,21 @@ mod tests {
             rows: Vec::new(),
         };
         all.take(mended(false));
-        assert_eq!(
-            all.rows,
-            [row(b, "kept"), clash(a)],
-            "{a} alone says no more"
-        );
+        assert_eq!(all.rows, [row(b, "kept"), clash(a)], "a alone says no more");
+        // The same clash again is the same row.
+        for _ in 0..2 {
+            all.take(Checked {
+                all: false,
+                scenes: vec![a.into(), b.into()],
+                rows: vec![row(b, "kept"), clash(a)],
+            });
+            assert_eq!(all.rows, [row(b, "kept"), clash(a)]);
+        }
+        // A check of them all speaks for the scenes under `scenes/`, the ones
+        // that are gone too, and not for one kept elsewhere.
+        let far = "levels/far.scene.ron";
+        all.rows.push(row(far, "kept"));
         all.take(mended(true));
-        assert_eq!(all.rows, []);
+        assert_eq!(all.rows, [row(far, "kept")]);
     }
 }

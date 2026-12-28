@@ -77,7 +77,7 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   runs (`!scenes::interactive()`) are never held.
 - **Problems** (`panels/problems.rs`, Window › Problems, ADR 0104): what is wrong with the open
   document as it is edited, plus `scene check` over the file at each save (on a thread) and over
-  every scene with **Check all scenes**. A click selects and frames the entity, opening its scene or
+  every scene under `scenes/` with **Check all scenes**. A click selects and frames the entity, opening its scene or
   prefab first. The rules are `trino_asset_pipeline::scene_check`, the ones of `cargo xtask scene
   check`: add a rule there, never in the panel.
 - **Edits kept on the side** (`autosave.rs`, ADR 0104): the documents with unsaved edits are written

@@ -71,6 +71,9 @@ fn a_click_on_a_problem_leads_to_its_entity() {
     let Some((mut h, _tmp, repo)) =
         temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
             std::fs::write(project.join("scenes/yard.scene.ron"), YARD).unwrap();
+            std::fs::create_dir_all(project.join("scenes/world")).unwrap();
+            let deep = YARD.replace("materials/no-such", "materials/deep");
+            std::fs::write(project.join("scenes/world/w.scene.ron"), deep).unwrap();
         })
     else {
         return;
@@ -101,11 +104,16 @@ fn a_click_on_a_problem_leads_to_its_entity() {
     h.run_steps(3);
     assert_eq!(h.state().problems_count(), before, "mended, and gone");
 
-    // The whole project: the other scene's mistake, in a row that names it.
+    // The whole project, subfolders too: the other scene's mistake, in a row
+    // that names it.
     press(&mut h, egui::accesskit::Role::Button, "Check all scenes");
     wait_for(&mut h, "the check", |a| {
         !a.problems.running() && a.problems.checked.is_some()
     });
+    let deep = all(&h);
+    let deep = deep.iter().find(|r| r.message.contains("materials/deep"));
+    let deep = deep.and_then(|r| r.file.clone());
+    assert_eq!(deep, Some("scenes/world/w.scene.ron".into()));
     click(&mut h, "unknown material `materials/no-such`");
     h.run_steps(6);
     let app = h.state();
@@ -309,10 +317,12 @@ fn a_scripted_or_closed_editor_leaves_no_copy() {
 
     let mut h = start();
     assert_eq!(h.state().left.len(), 1);
-    // The question is the only thing that takes a key.
+    // The question is the only thing that takes a key, or a paste.
     let entities = h.state().doc.scene.entities.len();
     h.state_mut().doc.select_only(Some(vec![0]));
     h.key_press(egui::Key::Delete);
+    h.run_steps(3);
+    h.event(egui::Event::Paste("(name: \"pasted\")".into()));
     h.run_steps(3);
     assert_eq!(h.state().doc.scene.entities.len(), entities);
     press(&mut h, egui::accesskit::Role::Button, "Discard");
@@ -321,6 +331,9 @@ fn a_scripted_or_closed_editor_leaves_no_copy() {
     h.key_press(egui::Key::Delete);
     h.run_steps(3);
     assert_eq!(h.state().doc.scene.entities.len(), entities - 1);
+    h.event(egui::Event::Paste("(name: \"pasted\")".into()));
+    h.run_steps(3);
+    assert_eq!(h.state().doc.scene.entities.len(), entities);
     h.state_mut().cmds.push(Cmd::Quit);
     h.run_steps(3);
     press(&mut h, egui::accesskit::Role::Button, "Don't Save");
@@ -333,8 +346,12 @@ fn a_scripted_or_closed_editor_leaves_no_copy() {
 /// An editor that keeps its edits (a test's is a scripted one, which does
 /// not).
 fn start(size: egui::Vec2) -> Ui {
+    start_every(size, "0.01")
+}
+
+fn start_every(size: egui::Vec2, seconds: &str) -> Ui {
     // SAFETY: --ignored --test-threads=1 only (module docs).
-    unsafe { std::env::set_var("TRINO_EDITOR_AUTOSAVE", "0.01") };
+    unsafe { std::env::set_var("TRINO_EDITOR_AUTOSAVE", seconds) };
     let mut h = Harness::builder()
         .with_size(size)
         .with_step_dt(0.25)
@@ -407,6 +424,72 @@ fn recovering_writes_no_file() {
     let waiting = crate::autosave::left_behind(root);
     let waiting: Vec<_> = waiting.iter().map(|l| l.path.clone()).collect();
     assert_eq!(waiting, [file("lamp")], "for the next start");
+    drop(h);
+
+    // A prefab whose file is gone can not come back, and does not stand in
+    // the way of the other.
+    std::fs::remove_file(root.join(file("tree"))).unwrap();
+    let mut h = start(size);
+    let left: Vec<_> = h.state().left.iter().map(|l| l.path.clone()).collect();
+    assert!(left.contains(&file("tree")) && left.contains(&file("lamp")));
+    press(&mut h, egui::accesskit::Role::Button, "Recover");
+    h.run_steps(4);
+    h.state().autosave.as_ref().unwrap().wait();
+    assert_eq!(h.state().doc.path, file("lamp"));
+    let waiting = crate::autosave::left_behind(root);
+    let waiting: Vec<_> = waiting.iter().map(|l| l.path.clone()).collect();
+    assert_eq!(waiting, [file("tree")], "for a hand to look at");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What the frames may stop after: the window losing the keyboard with a
+/// value still in a field, and a background tab closed with "Don't Save".
+/// Nothing here waits for a round.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_copy_does_not_wait_for_a_round() {
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((h, tmp, repo)) = temp_project_app_with(size, |_, project| {
+        std::fs::write(project.join("scenes/yard.scene.ron"), YARD).unwrap();
+    }) else {
+        return;
+    };
+    drop(h);
+    let mut h = start_every(size, "10000");
+    // What this editor would leave: its index, read past its own lock.
+    let kept = |h: &Ui| {
+        h.state().autosave.as_ref().unwrap().wait();
+        let sessions = std::fs::read_dir(tmp.path().join(crate::autosave::DIR)).unwrap();
+        let index = |s: std::fs::DirEntry| std::fs::read_to_string(s.path().join("index.ron"));
+        let index = sessions.flatten().find_map(|s| index(s).ok());
+        index.unwrap_or_default()
+    };
+    // In the hand: a field has the keyboard.
+    let field = egui::Id::new("a field");
+    h.state_mut().doc.scene.entities[0].transform.pos[0] += 1.0;
+    for _ in 0..2 {
+        h.ctx.memory_mut(|m| m.request_focus(field));
+        h.run_steps(1);
+    }
+    assert_eq!(kept(&h), "");
+    h.ctx.memory_mut(|m| m.request_focus(field));
+    h.event(egui::Event::WindowFocused(false));
+    h.run_steps(1);
+    assert!(kept(&h).contains("showcase"));
+
+    h.event(egui::Event::WindowFocused(true));
+    h.run_steps(3);
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/yard.scene.ron".into()));
+    h.run_steps(3);
+    assert!(kept(&h).contains("showcase"));
+    h.state_mut().cmds.push(Cmd::CloseScene(0));
+    h.run_steps(3);
+    press(&mut h, egui::accesskit::Role::Button, "Don't Save");
+    assert!(h.state().open_docs.is_empty());
+    assert_eq!(kept(&h), "", "dropped, and not offered");
     drop(h);
     leave_temp_project(&repo);
 }

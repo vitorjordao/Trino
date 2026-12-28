@@ -59,14 +59,17 @@ lists: the same rules in the same words, never two versions of them.
 - **Alive or dead is asked of the system, not guessed.** Each editor holds a file lock on its folder,
   and the system lets go of it however the process ends. No process numbers (used again) and no
   heartbeats (a computer that slept). Two editors on one project do not see each other's folder.
-- **As an edit ends** (one that follows another within two seconds waits for that), and every 20 seconds
-  while the hand is still on it. A timer alone would not do: a hidden window draws no frames, and the
-  editor's code runs in frames, so an edit would wait in memory for as long as the game covers the
-  editor. The UI copies the scene; the text is made and written on a thread, whole or not at all.
+- **As an edit ends**, when the window loses the keyboard, and every 20 seconds while the hand is still
+  on it. A timer alone would not do: a hidden window draws no frames, and the editor's code runs in
+  frames, so an edit would wait in memory for as long as the game covers the editor. The UI copies the
+  scene; the text is made and written on a thread, whole or not at all, and of the copies that wait the
+  thread writes only the last.
+- **A disk that refuses** costs no copy that was there, leaves no half file (its room is what the user's
+  own save needs), and does not keep alive the copy of a document that was saved: that one goes first.
 - On the next start the editor asks: recover, discard, or ask again at the next start. Recovered edits are
   **unsaved** and one undo step. It says when the file has changed since. **Recovering writes no file**:
-  leaving a prefab saves it, so of two prefabs only the last one edited comes back, and the other waits
-  for the next start.
+  leaving a prefab saves it, so of two prefabs only the last one edited comes back (of those whose file
+  is still there), and the other waits for the next start.
 - **A copy goes when somebody answered for it.** Closing the editor removes its folder when nothing was
   unsaved or the question about it was answered. When the window ends in another way (the display server
   goes away, macOS' Quit, which does not ask the window) the copy is written once more and stays. A dead

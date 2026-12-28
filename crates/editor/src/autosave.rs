@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
@@ -32,10 +33,6 @@ const LOCK: &str = "lock";
 const VERSION: u32 = 1;
 /// How long an edit may be in memory only, while the hand is still on it.
 pub const EVERY: Duration = Duration::from_secs(20);
-/// A finished edit is kept at once, but for one that follows another within
-/// this. (Not left to a timer: a window that is hidden draws no frames, and
-/// nothing here runs until it shows again.)
-const SETTLED: Duration = Duration::from_secs(2);
 
 #[derive(Serialize, Deserialize, Default)]
 struct Index {
@@ -73,10 +70,10 @@ pub struct Left {
 
 enum Job {
     /// The documents with unsaved edits, all of them: what is not here any
-    /// more was saved.
+    /// more was saved or dropped. One that waits is skipped for a later one.
     Keep(Vec<Snapshot>),
     /// These documents of a dead editor's folder are dealt with. `copied`:
-    /// only if the last `Keep` has them in this editor's folder.
+    /// not before a `Keep` has them in this editor's folder.
     Forget {
         session: PathBuf,
         docs: Vec<PathBuf>,
@@ -99,8 +96,6 @@ pub struct Autosave {
     every: Duration,
     /// When the documents were last looked at.
     last: Instant,
-    /// An edit has ended since.
-    settled: bool,
     /// The document in front and its edits, as they were at the last frame.
     seen: (PathBuf, u64),
     jobs: Sender<Job>,
@@ -119,8 +114,12 @@ fn number(text: &str) -> u64 {
 /// All of `text` or none of it: a reader never sees half a file.
 fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
-    std::fs::write(&new, text)?;
-    std::fs::rename(&new, path)
+    let wrote = std::fs::write(&new, text).and_then(|()| std::fs::rename(&new, path));
+    if wrote.is_err() {
+        // (On a full disk it has the room the user's own save needs.)
+        let _ = std::fs::remove_file(&new);
+    }
+    wrote
 }
 
 fn write_index(dir: &Path, docs: Vec<Entry>) -> std::io::Result<()> {
@@ -157,7 +156,9 @@ impl Autosave {
             lock: Some(hold(&dir).map_err(at)?),
             dir: dir.clone(),
             has: BTreeMap::new(),
+            index: Vec::new(),
             files: 0,
+            owed: Vec::new(),
         };
         let (jobs, work) = channel();
         let (say, errors) = channel();
@@ -168,7 +169,6 @@ impl Autosave {
         Ok(Autosave {
             every,
             last: Instant::now(),
-            settled: false,
             seen: Default::default(),
             jobs,
             errors,
@@ -177,28 +177,23 @@ impl Autosave {
         })
     }
 
-    /// Once a frame, `front` first: look when it is time. How long until the
-    /// next one.
+    /// Once a frame, `front` first: look when an edit has ended or the round
+    /// has come. How long until the next one. (An edit is not left to a
+    /// timer: a window that is hidden draws no frames, and nothing here runs
+    /// until it shows again.)
     pub fn tick<'a>(&mut self, front: &'a Doc, others: impl Iterator<Item = &'a Doc>) -> Duration {
-        if self.seen.1 != front.edits || self.seen.0 != front.path {
+        let ended = self.seen.1 != front.edits || self.seen.0 != front.path;
+        if ended || self.last.elapsed() >= self.every {
             self.seen = (front.path.clone(), front.edits);
-            self.settled = true;
-        }
-        let wait = match self.settled {
-            true => SETTLED.min(self.every),
-            false => self.every,
-        };
-        if self.last.elapsed() >= wait {
             self.look(std::iter::once(front).chain(others));
             return self.every;
         }
-        wait.saturating_sub(self.last.elapsed())
+        self.every.saturating_sub(self.last.elapsed())
     }
 
     /// Keep what `docs` have unsaved, now.
     pub fn look<'a>(&mut self, docs: impl Iterator<Item = &'a Doc>) {
         self.last = Instant::now();
-        self.settled = false;
         let unsaved = docs.filter(|d| d.dirty()).map(|d| Snapshot {
             path: d.path.clone(),
             kind: d.kind.clone(),
@@ -210,7 +205,7 @@ impl Autosave {
 
     /// These documents of a dead editor's folder are dealt with; the folder
     /// goes with its last one. `copied`: they are this editor's now, so not
-    /// before it has its own copy.
+    /// before it has its own copy, however long that takes.
     pub fn forget(&self, session: PathBuf, docs: Vec<PathBuf>, copied: bool) {
         let _ = self.jobs.send(Job::Forget {
             session,
@@ -255,28 +250,69 @@ struct Keeper {
     dir: PathBuf,
     /// Held while this editor lives.
     lock: Option<File>,
-    /// What the folder's index names, and the text of each: the same edits
-    /// are not written twice.
-    has: BTreeMap<PathBuf, (Entry, String)>,
+    /// The copies in the folder and the text of each: the same edits are not
+    /// written twice.
+    has: BTreeMap<PathBuf, (Entry, Arc<str>)>,
+    /// What the index on disk names: those, but after a write that failed.
+    index: Vec<Entry>,
     files: usize,
+    /// Dead editors' documents that are this one's now, waiting for its copy.
+    owed: Vec<(PathBuf, Vec<PathBuf>)>,
 }
 
 impl Keeper {
     fn run(&mut self, work: &Receiver<Job>, say: &Sender<String>) {
         // (The same trouble at every look is said once.)
         let mut trouble = None;
-        while let Ok(job) = work.recv() {
+        // Whether the last `Keep` is in the folder, whole.
+        let mut kept = true;
+        let mut next = None;
+        while let Some(job) = next.take().or_else(|| work.recv().ok()) {
             match job {
-                Job::Keep(unsaved) => {
-                    let new = self.keep(unsaved).err();
+                Job::Keep(mut unsaved) => {
+                    // Edits come faster than a big scene is written.
+                    while next.is_none() {
+                        match work.try_recv() {
+                            Ok(Job::Keep(newer)) => unsaved = newer,
+                            Ok(other) => next = Some(other),
+                            Err(_) => break,
+                        }
+                    }
+                    let unnamed = unsaved.iter().find(|d| d.path.to_str().is_none());
+                    let unnamed = unnamed.map(|d| {
+                        let name = d.path.display();
+                        format!("{name} is not kept: its name is not text")
+                    });
+                    unsaved.retain(|d| d.path.to_str().is_some());
+                    let wrote = self.keep(unsaved);
+                    kept = wrote.is_ok();
+                    if kept {
+                        self.pay();
+                    }
+                    let new = wrote.err().or(unnamed);
                     if let Some(e) = new.as_ref().filter(|_| new != trouble) {
                         let _ = say.send(format!("autosave: {}: {e}", self.dir.display()));
                     }
                     trouble = new;
                 }
-                Job::Forget { copied: true, .. } if trouble.is_some() => {}
-                Job::Forget { session, docs, .. } => forget(&session, &docs),
+                Job::Forget {
+                    session,
+                    docs,
+                    copied,
+                } => {
+                    self.owed.push((session, docs));
+                    if kept || !copied {
+                        self.pay();
+                    }
+                }
                 Job::End(remove) => {
+                    if remove {
+                        // What was recovered is saved now, or dropped.
+                        self.pay();
+                        // (The index first: a free folder with one is
+                        // somebody's to recover.)
+                        let _ = std::fs::remove_file(self.dir.join(INDEX));
+                    }
                     self.lock = None;
                     if remove {
                         let _ = std::fs::remove_dir_all(&self.dir);
@@ -291,29 +327,42 @@ impl Keeper {
         }
     }
 
-    /// The folder has what is in `unsaved`, or what it had and the reason.
+    fn pay(&mut self) {
+        for (session, docs) in self.owed.drain(..) {
+            forget(&session, &docs);
+        }
+    }
+
+    fn drop_file(&self, e: &Entry) {
+        let _ = std::fs::remove_file(self.dir.join(&e.file));
+    }
+
+    /// The folder has what is in `unsaved`. A text that can not be written
+    /// leaves the document's copy before it, and the reason.
     fn keep(&mut self, unsaved: Vec<Snapshot>) -> Result<(), String> {
-        if unsaved.is_empty() && self.has.is_empty() {
+        if unsaved.is_empty() && self.index.is_empty() {
             return Ok(());
         }
         // `cargo clean` takes the folder and its lock from a living editor.
         if !self.dir.join(LOCK).is_file() {
             self.has.clear();
+            self.index.clear();
             self.lock = Some(hold(&self.dir).map_err(|e| e.to_string())?);
         }
+        // What was saved or dropped goes first, and needs no room to: a file
+        // the index names and nobody finds is offered to nobody.
+        let had = std::mem::take(&mut self.has);
+        for (path, copy) in had {
+            match unsaved.iter().any(|d| d.path == path) {
+                true => _ = self.has.insert(path, copy),
+                false => self.drop_file(&copy.0),
+            }
+        }
+        let mut wrote = Ok(());
         let mut now = BTreeMap::new();
         let mut new = Vec::new();
-        let mut wrote = Ok(());
-        let mut unnamed = None;
         for doc in unsaved {
-            if doc.path.to_str().is_none() {
-                unnamed = Some(format!(
-                    "{} is not kept: its name is not text",
-                    doc.path.display()
-                ));
-                continue;
-            }
-            let text = text_of(&doc.kind, &doc.scene, &doc.disk_text);
+            let text: Arc<str> = text_of(&doc.kind, &doc.scene, &doc.disk_text).into();
             let base = number(&doc.disk_text);
             let old = self.has.get(&doc.path);
             if let Some(old) = old.filter(|(e, t)| e.base == base && *t == text) {
@@ -333,36 +382,40 @@ impl Keeper {
                 at: crate::recent::now(),
                 base,
             };
-            new.push(entry.file.clone());
-            wrote = write_whole(&self.dir.join(&entry.file), &text);
-            if wrote.is_err() {
-                break;
+            match write_whole(&self.dir.join(&entry.file), &text) {
+                Ok(()) => {
+                    new.push(entry.clone());
+                    now.insert(doc.path, (entry, text));
+                }
+                Err(e) => {
+                    wrote = Err(e);
+                    if let Some(old) = old {
+                        now.insert(doc.path, old.clone());
+                    }
+                }
             }
-            now.insert(doc.path, (entry, text));
         }
-        let gone = |(path, (e, _)): (&PathBuf, &(Entry, String))| {
-            let stays = now.get(path).is_some_and(|(n, _)| n.file == e.file);
-            (!stays).then(|| e.file.clone())
+        let want: Vec<Entry> = now.values().map(|(e, _)| e.clone()).collect();
+        let named = match (want == self.index, want.is_empty()) {
+            (true, _) => Ok(()),
+            (_, true) => match std::fs::remove_file(self.dir.join(INDEX)) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+            _ => write_index(&self.dir, want.clone()),
         };
-        let mut old: Vec<String> = self.has.iter().filter_map(gone).collect();
-        if wrote.is_ok() && !(new.is_empty() && old.is_empty()) {
-            wrote = match now.is_empty() {
-                // (A full disk has room for that.)
-                true => std::fs::remove_file(self.dir.join(INDEX)),
-                false => write_index(&self.dir, now.values().map(|(e, _)| e.clone()).collect()),
-            };
-        }
         // What the index does not name goes: the old texts, or, when it
         // could not be written, the new ones (written again at the next look).
-        match wrote {
-            Ok(()) => self.has = now,
-            Err(_) => old = new,
+        match named {
+            Ok(()) => {
+                let old = std::mem::replace(&mut self.index, want);
+                let gone = old.iter().filter(|e| !self.index.contains(e));
+                gone.for_each(|e| self.drop_file(e));
+                self.has = now;
+            }
+            Err(_) => new.iter().for_each(|e| self.drop_file(e)),
         }
-        for file in old {
-            let _ = std::fs::remove_file(self.dir.join(file));
-        }
-        wrote.map_err(|e| e.to_string())?;
-        unnamed.map_or(Ok(()), Err)
+        wrote.and(named).map_err(|e| e.to_string())
     }
 }
 
@@ -409,9 +462,13 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
         };
         let mut unread = false;
         for e in index.docs {
-            let Ok(text) = std::fs::read_to_string(session.join(&e.file)) else {
-                unread = true;
-                continue;
+            let text = match std::fs::read_to_string(session.join(&e.file)) {
+                Ok(text) => text,
+                Err(e) => {
+                    // (Not there: saved, and the index not yet written.)
+                    unread |= e.kind() != std::io::ErrorKind::NotFound;
+                    continue;
+                }
             };
             let on_disk = std::fs::read_to_string(root.join(&e.path)).unwrap_or_default();
             // Saved after all, and the editor died before it said so.
@@ -441,12 +498,15 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
 /// which leaves nothing behind.
 fn every() -> Option<Duration> {
     match std::env::var("TRINO_EDITOR_AUTOSAVE") {
-        Ok(v) => match v.trim().parse::<f32>() {
-            Ok(s) if s > 0.0 && s.is_finite() => Some(Duration::from_secs_f32(s)),
-            _ => None,
-        },
+        Ok(v) => seconds(&v),
         Err(_) => crate::scenes::interactive().then_some(EVERY),
     }
+}
+
+fn seconds(v: &str) -> Option<Duration> {
+    // (A day is never, for a session's edits.)
+    let s = v.trim().parse::<f32>().ok().filter(|s| *s > 0.0)?;
+    Some(Duration::from_secs_f32(s.min(86_400.0)))
 }
 
 /// The project opens: what a dead editor left in it, and this one's own
@@ -470,7 +530,13 @@ pub fn frame(app: &mut App, ctx: &egui::Context) {
     let Some(keep) = &mut app.autosave else {
         return;
     };
-    let next = keep.tick(&app.doc, app.parked.iter().chain(&app.open_docs));
+    let others = app.parked.iter().chain(&app.open_docs);
+    // The window may be hidden next, with a value still in the hand.
+    let left = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
+    if ctx.input(|i| i.events.iter().any(left)) {
+        keep.look(std::iter::once(&app.doc).chain(others.clone()));
+    }
+    let next = keep.tick(&app.doc, others);
     // (An editor nobody touches draws no frames: the last edits before a
     // pause are the ones to keep.)
     ctx.request_repaint_after(next);
@@ -563,34 +629,46 @@ fn deal(app: &mut App, ctx: &egui::Context, mut left: Vec<Left>, recover: bool) 
     if recover {
         done.clear();
         // The oldest first: where two sessions left one file, the newest
-        // edits are the ones in the end. Prefabs after the scenes, and of
-        // them only the one edited last: one is open at a time, and leaving
-        // it writes its file, which nobody asked for.
-        left.sort_by_key(|l| (l.prefab.is_some(), l.at));
-        let front = left.last().and_then(|l| l.prefab.clone());
-        for l in left {
-            if l.prefab.is_some() && l.prefab != front {
-                app.log.toast(
-                    Level::Info,
-                    format!(
-                        "{}: kept for the next start (one prefab is open at a time)",
-                        l.path.display()
-                    ),
-                );
-                continue;
-            }
-            match bring_back(app, ctx, &l) {
-                Ok(()) => done.push(l),
-                // It stays where it is, for a hand to look at.
-                Err(e) => app.log.toast(
-                    Level::Error,
-                    format!(
-                        "{} was not recovered: {e} (kept in {})",
-                        l.path.display(),
-                        l.session.display()
-                    ),
+        // edits are the ones in the end.
+        left.sort_by_key(|l| l.at);
+        let (mut prefabs, scenes): (Vec<_>, Vec<_>) =
+            left.into_iter().partition(|l| l.prefab.is_some());
+        let mut bring = |app: &mut App, l: Left| match bring_back(app, ctx, &l) {
+            Ok(()) => done.push(l),
+            // It stays where it is, for a hand to look at.
+            Err(e) => app.log.toast(
+                Level::Error,
+                format!(
+                    "{} was not recovered: {e} (kept in {})",
+                    l.path.display(),
+                    l.session.display()
                 ),
+            ),
+        };
+        for l in scenes {
+            bring(app, l);
+        }
+        // Of the prefabs only one, the last edited of those that still open:
+        // one is open at a time, and leaving it writes its file, which nobody
+        // asked for.
+        while let Some(last) = prefabs.last().map(|l| l.path.clone()) {
+            let (these, others) = prefabs.into_iter().partition(|l| l.path == last);
+            prefabs = others;
+            for l in these {
+                bring(app, l);
             }
+            if app.doc.path == last {
+                break;
+            }
+        }
+        for l in prefabs {
+            app.log.toast(
+                Level::Info,
+                format!(
+                    "{}: kept for the next start (one prefab is open at a time)",
+                    l.path.display()
+                ),
+            );
         }
         // This session's copy first, then the old one goes.
         app.keep_unsaved();
@@ -732,12 +810,7 @@ mod tests {
         let session = a.dir.clone();
         a.look([].into_iter());
         a.wait();
-        let files: Vec<_> = std::fs::read_dir(&session)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .filter(|n| n != LOCK)
-            .collect();
-        assert!(files.is_empty(), "{files:?}");
+        assert_eq!(files(&a), [""; 0]);
         drop(a);
         gone(root, &session);
         // Closed: the folder goes, whatever it had.
@@ -789,16 +862,13 @@ mod tests {
         let refuse = |b: &Autosave, n: usize| std::fs::create_dir(b.dir.join(format!("{n}.new")));
         refuse(&b, 1).unwrap();
         b.look(docs.iter());
-        let recovered = || (left[0].session.clone(), vec![docs[0].path.clone()], true);
-        let (session, paths, copied) = recovered();
-        b.forget(session, paths, copied);
+        b.forget(left[0].session.clone(), vec![docs[0].path.clone()], true);
         b.wait();
         assert!(b.error().is_some_and(|e| e.contains("autosave")));
         assert_eq!(left_behind(root), left, "still the only copy");
-        // Room again: the next look writes it, and the old one goes.
+        // Room again: the next look writes it, and the old one goes with no
+        // second word.
         b.look(docs.iter());
-        let (session, paths, copied) = recovered();
-        b.forget(session, paths, copied);
         b.wait();
         assert_eq!(b.error(), None);
         assert_eq!(left_behind(root), []);
@@ -807,6 +877,7 @@ mod tests {
         docs[0].scene.entities[0].transform.pos[0] = 2.0;
         refuse(&b, 3).unwrap();
         b.look(docs.iter());
+        b.wait();
         b.look(docs.iter().take(0));
         let path = root.join(&docs[0].path);
         std::fs::write(path, docs[0].to_text()).unwrap();
@@ -816,7 +887,100 @@ mod tests {
         gone(root, &session);
     }
 
-    /// The same trouble at each look is said once.
+    fn files(a: &Autosave) -> Vec<String> {
+        let files = std::fs::read_dir(&a.dir).unwrap();
+        let names = files.map(|e| e.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<_> = names.filter(|n| n != LOCK).collect();
+        names.sort();
+        names
+    }
+
+    /// A copy that is refused half way takes no room (the user's own save
+    /// needs it), costs the document no copy it had, and keeps no other
+    /// document's alive that was saved.
+    #[test]
+    fn a_refused_copy_leaves_no_trace() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut docs = [
+            doc(root, "scenes/a.scene.ron", 1.0),
+            doc(root, "scenes/b.scene.ron", 1.0),
+            doc(root, "scenes/c.scene.ron", 1.0),
+        ];
+        let mut a = keep(root, &docs);
+        assert_eq!(files(&a), ["1.ron", "2.ron", "3.ron", INDEX]);
+        // (Written, and not to be given its name.)
+        let refuse = |a: &Autosave, n| {
+            std::fs::create_dir_all(a.dir.join(format!("{n}.ron/full"))).unwrap();
+        };
+        refuse(&a, 4);
+        docs[1].scene.entities[0].transform.pos[0] = 2.0;
+        // `a` was saved: it goes, whatever happens to `b`.
+        a.look(docs.iter().skip(1));
+        a.wait();
+        assert!(a.error().is_some());
+        assert_eq!(files(&a), ["2.ron", "3.ron", "4.ron", INDEX], "no 4.new");
+        std::fs::remove_dir_all(a.dir.join("4.ron")).unwrap();
+        // The index refused: the new text goes too, and so does `c`'s, saved
+        // meanwhile.
+        std::fs::rename(a.dir.join(INDEX), a.dir.join("old")).unwrap();
+        std::fs::create_dir_all(a.dir.join(INDEX).join("full")).unwrap();
+        a.look(docs.iter().skip(1).take(1));
+        a.wait();
+        assert_eq!(files(&a), ["2.ron", INDEX, "old"]);
+        std::fs::remove_dir_all(a.dir.join(INDEX)).unwrap();
+        std::fs::rename(a.dir.join("old"), a.dir.join(INDEX)).unwrap();
+        let before = a.dir.clone();
+        drop(a);
+        let left = left_by_the_dead(root, 1);
+        assert_eq!((&left[0].path, moved(&left[0])), (&docs[1].path, 1.0));
+
+        let a = keep(root, &docs[1..2]);
+        assert_eq!(files(&a), ["1.ron", INDEX]);
+        // Gone from under the index: nothing to offer, and nothing in the way.
+        std::fs::remove_file(a.dir.join("1.ron")).unwrap();
+        let session = a.dir.clone();
+        drop(a);
+        std::fs::remove_dir_all(before).unwrap();
+        gone(root, &session);
+    }
+
+    /// Edits come faster than they are written: the last ones are in the
+    /// folder, and what was asked between them is done in its turn.
+    #[test]
+    fn a_queue_of_edits_ends_with_the_last() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut docs = [doc(root, "scenes/a.scene.ron", 1.0)];
+        drop(keep(root, &docs));
+        let old = left_by_the_dead(root, 1).remove(0);
+        let mut a = Autosave::start(root, EVERY).unwrap();
+        for i in 0..40 {
+            docs[0].scene.entities[0].transform.pos[0] = 10.0 + i as f32;
+            a.look(docs.iter());
+            if i == 20 {
+                a.forget(old.session.clone(), vec![old.path.clone()], true);
+            }
+        }
+        a.wait();
+        assert_eq!(a.error(), None);
+        assert!(!old.session.exists());
+        assert_eq!(files(&a).len(), 2);
+        a.leave();
+        assert_eq!(moved(&left_by_the_dead(root, 1)[0]), 49.0);
+    }
+
+    #[test]
+    fn seconds_of_any_size() {
+        assert_eq!(seconds("20"), Some(EVERY));
+        assert_eq!(seconds("1e20"), Some(Duration::from_secs(86_400)));
+        assert_eq!(seconds("inf"), Some(Duration::from_secs(86_400)));
+        for never in ["off", "0", "-1", "NaN", ""] {
+            assert_eq!(seconds(never), None, "{never}");
+        }
+    }
+
+    /// The same trouble at each look is said once, and keeps nobody waiting.
     #[test]
     #[cfg(unix)]
     fn a_name_that_is_not_text_does_not_cost_the_others_their_copy() {
@@ -828,7 +992,12 @@ mod tests {
         let docs = [odd, doc(root, "scenes/b.scene.ron", 2.0)];
         let mut a = Autosave::start(root, EVERY).unwrap();
         a.look(docs.iter());
+        let dead = Autosave::start(root, EVERY).unwrap();
+        let session = dead.dir.clone();
+        dead.leave();
+        a.forget(session.clone(), vec!["scenes/c.scene.ron".into()], true);
         a.wait();
+        assert!(!session.exists());
         assert!(a.error().is_some_and(|e| e.contains("not text")));
         a.look(docs.iter());
         a.wait();
@@ -866,9 +1035,6 @@ mod tests {
         let hour = Duration::from_secs(3600);
         let mut a = Autosave::start(root, hour).unwrap();
         a.tick(&front, [].into_iter());
-        let ago = |s| Instant::now().checked_sub(Duration::from_secs(s)).unwrap();
-        a.look([].into_iter());
-        a.last = ago(3);
         // In the hand still: at the round.
         front.scene.entities[0].transform.pos[0] = 5.0;
         assert!(a.tick(&front, [].into_iter()) > hour / 2);
@@ -877,11 +1043,9 @@ mod tests {
         assert_eq!(a.tick(&front, [].into_iter()), hour);
         a.wait();
         assert!(a.dir.join(INDEX).exists());
-        // One right after another waits for a moment, not for the round.
+        // One right after another too.
         front.scene.entities[0].transform.pos[0] = 6.0;
         front.commit(true);
-        assert!(a.tick(&front, [].into_iter()) <= SETTLED);
-        a.last = ago(3);
         a.tick(&front, [].into_iter());
         a.wait();
         drop(a);

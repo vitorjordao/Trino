@@ -40,8 +40,11 @@ fn pretty_ron_starts_from_the_one_configuration() {
             }
         }
         // And without its name: `Default::default()` as the argument.
-        let writes = |call: &str| text.matches(call).count();
-        let ron = writes("to_string_pretty(") + writes("to_writer_pretty(")
+        let code: String = (text.lines())
+            .map(|line| line.split("//").next().unwrap().to_owned() + "\n")
+            .collect();
+        let writes = |call: &str| code.matches(call).count();
+        let ron = writes("to_string_pretty(") + writes("writer_pretty(")
             - writes("serde_json::to_string_pretty(")
             - writes("serde_json::to_writer_pretty(");
         let ours = writes("pretty_config()") - writes("fn pretty_config()");

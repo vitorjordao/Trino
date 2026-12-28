@@ -262,7 +262,11 @@ fn what_an_instance_adds_follows_too() {
     let of = |at: usize| {
         let added = &s.entities[at].prefab.as_ref().unwrap().overrides[0].added;
         let fields = &added[0].children[0].props.as_ref().unwrap().fields;
-        let mut all: Vec<String> = fields.iter().flat_map(|f| f.value.refs()).cloned().collect();
+        let mut all: Vec<String> = fields
+            .iter()
+            .flat_map(|f| f.value.refs())
+            .cloned()
+            .collect();
         if let Some(VisComponent::Portal { a, b, .. }) = &added[1].vis {
             all.extend([a.clone(), b.clone()]);
         }

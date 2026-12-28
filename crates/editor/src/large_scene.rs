@@ -271,6 +271,14 @@ fn undo_memory(n: usize) -> isize {
     held() - before
 }
 
+/// What an undo step holds is the edit, whatever the scene has.
+#[test]
+fn two_hundred_undo_steps_hold_two_hundred_moves() {
+    let (small, large) = (undo_memory(500), undo_memory(10_000));
+    assert!(large < 100_000, "{large} bytes");
+    assert!((large - small).abs() < 10_000, "{small} and {large} bytes");
+}
+
 /// The numbers of `docs/adr/0099-large-scenes-in-the-editor.md`, for the sizes
 /// in `TRINO_LARGE` (`500,2000,10000`); without it, nothing.
 #[test]
@@ -339,7 +347,7 @@ fn large_scene_table() {
         h.state_mut().cmds.push(Cmd::Select(None));
         settle(&mut h);
         let light = |a: &mut App, i: usize| {
-            a.doc.scene.environment.light.ambient = 0.2 + i as f32 * 0.01;
+            a.doc.scene.environment_mut().light.ambient = 0.2 + i as f32 * 0.01;
         };
         h.drag_at(empty);
         h.step();

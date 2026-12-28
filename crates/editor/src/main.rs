@@ -42,6 +42,7 @@ mod anim_panel;
 mod app;
 mod audio;
 mod budget;
+mod changes;
 mod dialogs;
 mod doc;
 mod game_process;

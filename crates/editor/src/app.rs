@@ -17,6 +17,7 @@ use trino_scene::{
     SpriteComponent, resolve,
 };
 
+use crate::changes::Noted;
 use crate::dialogs::Dialog;
 use crate::doc::{Doc, DocKind};
 use crate::level_editor::LevelEditor;
@@ -600,7 +601,7 @@ pub fn engine_dir() -> PathBuf {
 
 pub struct App {
     pub project: Project,
-    pub lib: Library,
+    pub lib: Noted<Library>,
     pub doc: Doc,
     /// Scene document (and its camera) parked while a prefab is open.
     pub parked: Option<Doc>,
@@ -677,9 +678,8 @@ pub struct App {
     pub animate: bool,
     anim_start: Instant,
     rev: u64,
-    rev_scene: Option<Scene>,
-    lib_rev: u64,
-    seen_lib_rev: u64,
+    /// The content the views were last told of: (document, library).
+    seen: (u64, u64),
     pub(crate) play: Option<crate::game_process::GameProcess>,
     /// What the Play button runs: the open scene in the scene player
     /// (`Some(true)`), the project's game (`Some(false)`), or, until the
@@ -791,7 +791,7 @@ pub struct App {
     /// The scene's frame from its camera on every target (variants, LOD and
     /// impostors applied; `budget::BUDGET_TARGETS`), with the content key
     /// it is for.
-    pub budgets: Option<(u64, crate::budget::Budgets)>,
+    pub budgets: Option<((u64, u64, u64), crate::budget::Budgets)>,
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -1135,7 +1135,7 @@ impl App {
 
         App {
             project,
-            lib,
+            lib: Noted::new(lib),
             doc,
             parked: None,
             parked_cam: None,
@@ -1180,9 +1180,7 @@ impl App {
             animate: true,
             anim_start: Instant::now(),
             rev: 0,
-            rev_scene: None,
-            lib_rev: 0,
-            seen_lib_rev: 0,
+            seen: (0, 0),
             play: None,
             play_scene: None,
             has_game: has_game(Path::new("")),
@@ -1409,15 +1407,10 @@ impl App {
         n
     }
 
-    /// What the platform budgets depend on: the scene, the library and the
-    /// baked assets.
-    fn budget_key(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.doc.scene.to_ron().hash(&mut h);
-        self.lib_rev.hash(&mut h);
-        self.project.generation.hash(&mut h);
-        h.finish()
+    /// What is made from the scene depends on: the document, the library and
+    /// the baked assets.
+    pub fn content(&self) -> (u64, u64, u64) {
+        (self.doc.rev(), self.lib.rev(), self.project.generation)
     }
 
     /// The scene's frame on the N64, the 3DS, the PC native profile, the
@@ -1443,10 +1436,6 @@ impl App {
                 t,
             )
         })
-    }
-
-    pub fn mark_lib_changed(&mut self) {
-        self.lib_rev += 1;
     }
 
     // ------------------------------------------------------------ files --
@@ -1634,7 +1623,6 @@ impl App {
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
-                        self.mark_lib_changed();
                     }
                     let logicals = self.project.logicals_for_ids(&changed_ids);
                     self.scene_view.upload(&self.project, &logicals);
@@ -1805,7 +1793,6 @@ impl App {
                     Ok(settings) => {
                         if settings != self.lib.physics {
                             self.lib.physics = settings;
-                            self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
                                 format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -1827,7 +1814,6 @@ impl App {
                     Ok(schema) => {
                         if schema != self.lib.props_schema {
                             self.lib.props_schema = schema;
-                            self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
                                 format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -1841,7 +1827,6 @@ impl App {
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
                     Ok(Some(logical)) => {
-                        self.mark_lib_changed();
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
                         if self.doc.path == p
@@ -2063,7 +2048,6 @@ impl App {
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.save_prefab_file(file, &prefab)?;
-                self.mark_lib_changed();
                 for s in stale {
                     self.log.warn(format!("dropped stale override `{s}`"));
                 }
@@ -2084,7 +2068,6 @@ impl App {
                     .clone();
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.save_prefab_file(file, &prefab)?;
-                self.mark_lib_changed();
             }
             Cmd::PlayHere => self.start_play_here(),
             Cmd::RunInBrowser => self.run_in_browser(),
@@ -2200,7 +2183,6 @@ impl App {
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file, prefab.to_ron())?;
-                self.mark_lib_changed();
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
@@ -2324,7 +2306,6 @@ impl App {
                 // The in-memory library already has the edit (views update
                 // live); the file is written once the interaction settles.
                 self.pending_materials.insert(logical);
-                self.mark_lib_changed();
             }
             Cmd::NewMaterial(name, def, assign) => {
                 if !pipeline::manifest::edit::valid_name(&name) {
@@ -2995,13 +2976,12 @@ impl App {
         let lost = self.doc.save()?;
         self.written
             .insert(path.clone(), self.doc.disk_text.clone());
-        if let DocKind::Prefab { logical } = &self.doc.kind {
-            if let Some(root) = self.doc.scene.entities.first() {
-                self.lib
-                    .prefabs
-                    .insert(logical.clone(), Prefab::new(root.clone()));
-            }
-            self.mark_lib_changed();
+        if let DocKind::Prefab { logical } = &self.doc.kind
+            && let Some(root) = self.doc.scene.entities.first()
+        {
+            self.lib
+                .prefabs
+                .insert(logical.clone(), Prefab::new(root.clone()));
         }
         self.log.toast(
             Level::Ok,
@@ -3864,8 +3844,7 @@ impl App {
                      (trino_core::perf::N64_COST); strict mode stops above \
                      Caps::max_3d_us_per_frame.",
                 );
-                let mut n = 0;
-                self.doc.scene.walk(|_, _| n += 1);
+                let n = self.doc.entities();
                 ui.label(
                     RichText::new(format!("{} {n}", icon::TREE_STRUCTURE)).color(c::TEXT_FAINT),
                 );
@@ -5529,6 +5508,8 @@ impl eframe::App for App {
         }
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
+        self.doc.sync();
+        let content = self.content();
         self.resolved = resolve(&self.doc.scene, &self.lib, time);
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
@@ -5548,22 +5529,20 @@ impl eframe::App for App {
                 r
             }
         };
-        if self.rev_scene.as_ref() != Some(&self.doc.scene) || self.lib_rev != self.seen_lib_rev {
+        if self.seen != (content.0, content.1) {
             self.rev += 1;
-            self.rev_scene = Some(self.doc.scene.clone());
-            self.seen_lib_rev = self.lib_rev;
+            self.seen = (content.0, content.1);
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        let key = self.budget_key();
         if self.console_models.0 != self.project.generation {
             self.console_models = (
                 self.project.generation,
                 console_models(&self.project.assets_dir()),
             );
         }
-        if self.budgets.as_ref().map(|b| b.0) != Some(key) {
-            self.budgets = Some((key, self.platform_budgets()));
+        if self.budgets.as_ref().map(|b| b.0) != Some(content) {
+            self.budgets = Some((content, self.platform_budgets()));
         }
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
@@ -5664,6 +5643,7 @@ impl eframe::App for App {
         self.leave_window(&ctx);
         self.shortcuts(&ctx);
         self.run_cmds(&ctx);
+        self.doc.sync();
         self.update_title(&ctx);
         #[cfg(test)]
         if let Some(demo) = &self.demo {

@@ -17,7 +17,7 @@ use crate::groups::GroupDrag;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum AssetTab {
     Models,
     Prefabs,
@@ -33,6 +33,10 @@ struct Tile {
     /// materials, whose assets are what groups hold.
     logical: Option<String>,
     payload: Option<AssetPayload>,
+    /// Its folders and its name: the logical path, without the tab's own
+    /// first word.
+    path: String,
+    /// What the tile says: `path` from the folder shown on.
     name: String,
     sub: String,
     glyph: &'static str,
@@ -159,10 +163,9 @@ fn group_bar(app: &mut App, ui: &mut egui::Ui) {
                 app.groups.filter = group.clone();
             }
             let Some(g) = group else { continue };
-            let dropped = resp
-                .dnd_release_payload::<AssetPayload>()
+            let dropped = crate::theme::dropped::<AssetPayload>(&resp)
                 .and_then(|p| crate::groups::payload_logical(&p).map(String::from))
-                .or_else(|| resp.dnd_release_payload::<GroupDrag>().map(|d| d.0.clone()));
+                .or_else(|| crate::theme::dropped::<GroupDrag>(&resp).map(|d| d.0.clone()));
             if let Some(logical) = dropped {
                 app.cmds.push(Cmd::SetAssetGroups(logical, vec![g]));
             }
@@ -200,7 +203,11 @@ fn search_row(app: &mut App, ui: &mut egui::Ui) {
                 "New fake object (Shift+A)",
                 Some(Dialog::fake_object(&app.project)),
             ),
-            AssetTab::Materials => ("New material", Some(Dialog::new_material())),
+            AssetTab::Materials => {
+                let folder = app.assets_folders.get(&AssetTab::Materials);
+                let folder = folder.map_or("", String::as_str);
+                ("New material", Some(Dialog::new_material(folder)))
+            }
             AssetTab::Particles => {
                 if theme::named_icon_button(ui, icon::PLUS, "New particle effect").clicked() {
                     let mut n = 1;
@@ -231,7 +238,8 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     logical: Some(m.logical.clone()),
                     sel: Some(AssetSel::Model(m.logical.clone())),
                     payload: Some(AssetPayload::Model(m.logical.clone())),
-                    name: m.name.clone(),
+                    path: m.name.clone(),
+                    name: String::new(),
                     sub: format!("{} tris", m.tris),
                     glyph: if m.is_proxy() {
                         icon::GHOST
@@ -258,7 +266,8 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     logical: None,
                     sel: Some(AssetSel::Prefab(l.clone())),
                     payload: Some(AssetPayload::Prefab(l.clone())),
-                    name: l.trim_start_matches("prefabs/").to_string(),
+                    path: l.trim_start_matches("prefabs/").to_string(),
+                    name: String::new(),
                     sub: format!("{parts} part(s)"),
                     glyph: icon::PACKAGE,
                     color: c::PREFAB,
@@ -272,8 +281,9 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 tiles.push(Tile {
                     logical: None,
                     sel: Some(AssetSel::Material(l.clone())),
-                    payload: None,
-                    name: l.trim_start_matches("materials/").to_string(),
+                    payload: Some(AssetPayload::Material(l.clone())),
+                    path: l.trim_start_matches("materials/").to_string(),
+                    name: String::new(),
                     sub: format!("{:?}", d.shading),
                     glyph: icon::PALETTE,
                     color: c::MATERIAL,
@@ -288,7 +298,8 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     logical: Some(s.logical.clone()),
                     sel: Some(AssetSel::Sprite(s.logical.clone())),
                     payload: Some(AssetPayload::Sprite(s.logical.clone())),
-                    name: s.logical.trim_start_matches("sprites/").to_string(),
+                    path: s.logical.trim_start_matches("sprites/").to_string(),
+                    name: String::new(),
                     sub: format!("{}×{}", s.width, s.height),
                     glyph: icon::IMAGE,
                     color: c::SPRITE,
@@ -303,7 +314,8 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     logical: Some(format!("particles/{name}")),
                     sel: Some(AssetSel::Particles(name.clone())),
                     payload: None,
-                    name: name.clone(),
+                    path: name.clone(),
+                    name: String::new(),
                     sub: format!("max {}", d.max),
                     glyph: icon::SPARKLE,
                     color: c::TRIGGER,
@@ -324,7 +336,8 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     logical: Some(l.clone()),
                     sel: Some(AssetSel::Audio(l.clone())),
                     payload: None,
-                    name: l.rsplit('/').next().unwrap_or(l).to_string(),
+                    path: l.clone(),
+                    name: String::new(),
                     sub: if music {
                         "music".into()
                     } else {
@@ -342,7 +355,39 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
             }
         }
     }
-    tiles.retain(|t| needle.is_empty() || t.name.to_lowercase().contains(&needle));
+    let tree = Folder::of(tiles.iter().map(|t| t.path.as_str()));
+    let tab = app.assets_tab;
+    // (A folder whose last file went away shows them all again.)
+    if let Some(f) = app.assets_folders.get(&tab)
+        && !tiles.iter().any(|t| in_folder(&t.path, f).is_some())
+    {
+        app.assets_folders.remove(&tab);
+    }
+    if !tree.below.is_empty() {
+        let width = 150.0f32.min(ui.available_width() * 0.4);
+        egui::Panel::left("asset-folders")
+            .default_size(width)
+            .min_size(80.0)
+            .max_size(ui.available_width() * 0.6)
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                right: 6,
+                ..egui::Margin::ZERO
+            }))
+            .show(ui, |ui| folders(app, ui, tab, &tree));
+    }
+    let folder = app.assets_folders.get(&tab).cloned().unwrap_or_default();
+    tiles.retain_mut(|t| {
+        let Some(name) = in_folder(&t.path, &folder) else {
+            return false;
+        };
+        // A sound's folders are in the tree; the others have a name with
+        // theirs until one is picked.
+        t.name = match tab {
+            AssetTab::Audio => name.rsplit('/').next().unwrap_or(name).to_string(),
+            _ => name.to_string(),
+        };
+        needle.is_empty() || name.to_lowercase().contains(&needle)
+    });
     if app.groups.filter.is_some() {
         tiles.retain(|t| t.logical.as_deref().is_some_and(|l| app.groups.shows(l)));
     }
@@ -393,6 +438,106 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 ui.add_space(8.0);
             }
         });
+}
+
+/// What `folder` holds of `path`: the rest of it. All of it for no folder.
+fn in_folder<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
+    if folder.is_empty() {
+        return Some(path);
+    }
+    path.strip_prefix(folder)?.strip_prefix('/')
+}
+
+/// The folders of a tab's logical paths, and how many assets are in each and
+/// below it.
+#[derive(Default, Debug, PartialEq)]
+struct Folder {
+    count: usize,
+    below: std::collections::BTreeMap<String, Folder>,
+}
+
+impl Folder {
+    fn of<'a>(paths: impl Iterator<Item = &'a str>) -> Folder {
+        let mut root = Folder::default();
+        for path in paths {
+            root.count += 1;
+            let mut at = &mut root;
+            let mut names = path.split('/').peekable();
+            while let Some(name) = names.next() {
+                if names.peek().is_none() {
+                    break; // the asset itself
+                }
+                at = at.below.entry(name.to_string()).or_default();
+                at.count += 1;
+            }
+        }
+        root
+    }
+}
+
+/// The folder tree beside the grid (issue #336): a click shows that folder
+/// alone.
+fn folders(app: &mut App, ui: &mut egui::Ui, tab: AssetTab, tree: &Folder) {
+    let now = app.assets_folders.get(&tab).cloned().unwrap_or_default();
+    let mut to = None;
+    egui::ScrollArea::vertical()
+        .id_salt("asset-folders")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let all = format!("{}  All folders {}", icon::FOLDER_OPEN, tree.count);
+            if folder_row(ui, now.is_empty(), all).clicked() {
+                to = Some(String::new());
+            }
+            folder_rows(ui, tab, &now, "", tree, &mut to);
+        });
+    match to {
+        Some(f) if f.is_empty() => {
+            app.assets_folders.remove(&tab);
+        }
+        Some(f) => {
+            app.assets_folders.insert(tab, f);
+        }
+        None => {}
+    }
+}
+
+fn folder_rows(
+    ui: &mut egui::Ui,
+    tab: AssetTab,
+    now: &str,
+    at: &str,
+    folder: &Folder,
+    to: &mut Option<String>,
+) {
+    for (name, below) in &folder.below {
+        let path = match at {
+            "" => name.clone(),
+            _ => format!("{at}/{name}"),
+        };
+        let text = format!("{}  {name} {}", icon::FOLDER, below.count);
+        let row = |ui: &mut egui::Ui| {
+            if folder_row(ui, now == path, text).clicked() {
+                *to = Some(path.clone());
+            }
+        };
+        if below.below.is_empty() {
+            // (As far in as a folder with an arrow.)
+            ui.horizontal(|ui| {
+                ui.add_space(ui.spacing().indent);
+                row(ui);
+            });
+            continue;
+        }
+        let id = ui.make_persistent_id(("asset-folder", tab, &path));
+        egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, true)
+            .show_header(ui, row)
+            .body(|ui| folder_rows(ui, tab, now, &path, below, to));
+    }
+}
+
+fn folder_row(ui: &mut egui::Ui, on: bool, text: String) -> egui::Response {
+    let text = RichText::new(text).size(12.0);
+    ui.add(egui::Button::selectable(on, text).truncate())
 }
 
 fn count(e: &trino_scene::Entity, n: &mut usize) {
@@ -615,4 +760,27 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn folders_follow_the_logical_paths() {
+        let paths = ["wood", "props/bark", "props/metal/rust", "walls/brick"];
+        let tree = Folder::of(paths.into_iter());
+        assert_eq!(tree.count, 4);
+        let below: Vec<_> = tree.below.iter().map(|(n, f)| (&**n, f.count)).collect();
+        assert_eq!(below, [("props", 2), ("walls", 1)]);
+        assert_eq!(tree.below["props"].below["metal"].count, 1);
+        assert_eq!(Folder::of(["a", "b"].into_iter()).below.len(), 0);
+
+        assert_eq!(in_folder("props/bark", ""), Some("props/bark"));
+        assert_eq!(in_folder("props/bark", "props"), Some("bark"));
+        assert_eq!(in_folder("props/metal/rust", "props/metal"), Some("rust"));
+        // Not a folder that begins with the same letters.
+        assert_eq!(in_folder("props-old/bark", "props"), None);
+        assert_eq!(in_folder("props", "props"), None);
+    }
 }

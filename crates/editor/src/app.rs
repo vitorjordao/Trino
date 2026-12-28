@@ -161,6 +161,8 @@ pub enum Cmd {
     /// Asset dropped on a hierarchy row: create it as that entity's child,
     /// at the parent's origin.
     AddAssetUnder(AssetPayload, Vec<usize>),
+    /// This material goes on that model (a drop).
+    PutMaterial(crate::dress::Target, String),
     SaveMaterial(String),
     /// Ring a ripple out on the water surface of the entity at this path.
     DropRipple(Vec<usize>),
@@ -671,6 +673,8 @@ pub struct App {
     pub hierarchy_revealed: Option<Vec<usize>>,
     pub assets_tab: crate::panels::assets::AssetTab,
     pub assets_filter: String,
+    /// The folder each tab of Assets shows (none: all of them).
+    pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
@@ -834,6 +838,7 @@ impl App {
         log_load_errors(&mut log, &project);
         let mut lib = Library::load(&root);
         lib.model_bounds = project.model_bounds();
+        lib.model_submeshes = project.model_submeshes();
         lib.impostors = pipeline::impostor::baked(&project.assets_dir());
         for e in &lib.errors {
             log.error(e.clone());
@@ -1175,6 +1180,7 @@ impl App {
             hierarchy_revealed: None,
             assets_tab,
             assets_filter: String::new(),
+            assets_folders: HashMap::new(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
@@ -1360,6 +1366,7 @@ impl App {
             scene_path: &self.doc.path,
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
+            lib: &self.lib,
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -1535,6 +1542,7 @@ impl App {
         self.scene_view.upload(&self.project, &all);
         self.game_view.upload(&self.project, &all);
         self.lib.model_bounds = self.project.model_bounds();
+        self.lib.model_submeshes = self.project.model_submeshes();
         if failed {
             // (The reason is the Console's last error: a missing master, a
             // manifest that does not parse.)
@@ -1631,6 +1639,7 @@ impl App {
                     // `Auto` colliders follow model edits; impostor LOD
                     // levels follow a fresh bake (its blobs changed).
                     self.lib.model_bounds = self.project.model_bounds();
+                    self.lib.model_submeshes = self.project.model_submeshes();
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
@@ -2190,7 +2199,7 @@ impl App {
                 self.doc.selected = Some(new);
             }
             Cmd::MakePrefab(path, name) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if !pipeline::manifest::edit::valid_path(&name) {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
@@ -2273,6 +2282,22 @@ impl App {
                 self.dialog_error = None;
                 self.dialog = Some(d);
             }
+            // On an entity, a material is its model's.
+            Cmd::AddAssetUnder(AssetPayload::Material(l), path) => {
+                let e = self.doc.scene.get(&path);
+                let instance = e.is_some_and(|e| e.model.is_none() && e.prefab.is_some());
+                let target = crate::dress::Target {
+                    path,
+                    part: instance.then(String::new),
+                    slot: None,
+                };
+                self.run(Cmd::PutMaterial(target, l), ctx)?;
+            }
+            Cmd::PutMaterial(target, material) => {
+                crate::dress::put(&mut self.doc.scene, &self.lib, &target, &material)?;
+                let on = target.label(&self.doc.scene);
+                self.log.info(format!("{material} on {on}"));
+            }
             Cmd::AddAssetUnder(payload, parent) => {
                 self.run(Cmd::AddAsset(payload, None), ctx)?;
                 // Re-target the Create just queued at the requested parent.
@@ -2307,6 +2332,9 @@ impl App {
                         e.transform.pos = [144.0, 104.0, 0.0];
                         e
                     }
+                    AssetPayload::Material(l) => {
+                        return Err(format!("{l} is a material: drop it on a model"));
+                    }
                 };
                 if let (AssetPayload::Prefab(l), DocKind::Prefab { logical }) =
                     (&payload, &self.doc.kind)
@@ -2327,7 +2355,7 @@ impl App {
                 self.mark_lib_changed();
             }
             Cmd::NewMaterial(name, def, assign) => {
-                if !pipeline::manifest::edit::valid_name(&name) {
+                if !pipeline::manifest::edit::valid_path(&name) {
                     return Err(format!("`{name}` is not a valid material name"));
                 }
                 let logical = format!("materials/{name}");
@@ -3277,7 +3305,7 @@ impl App {
                         self.cmds.push(Cmd::Open(Dialog::new_scene()));
                     }
                     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
-                        self.cmds.push(Cmd::Open(Dialog::new_material()));
+                        self.cmds.push(Cmd::Open(Dialog::new_material("")));
                     }
                     if ui
                         .button(format!("{}  Fake Object…  (Shift+A)", icon::GHOST))
@@ -4046,7 +4074,7 @@ impl App {
         add(
             "New material…".into(),
             "Create",
-            Cmd::Open(Dialog::new_material()),
+            Cmd::Open(Dialog::new_material("")),
         );
         add(
             "Export scene to game code…".into(),
@@ -5884,6 +5912,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     scene_path: &app.doc.path,
                     physics_cells: app.physics_cells,
                     props_schema: app.lib.props_schema.as_ref(),
+                    lib: &app.lib,
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,
@@ -5956,6 +5985,9 @@ impl egui_dock::TabViewer for TabView<'_> {
                         }
                         ViewAction::Drop(payload, at) => {
                             app.cmds.push(Cmd::AddAsset(payload, Some(at)))
+                        }
+                        ViewAction::PutMaterial(target, material) => {
+                            app.cmds.push(Cmd::PutMaterial(target, material))
                         }
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
                         ViewAction::OpenBudget => {

@@ -66,8 +66,16 @@ impl Dialog {
         }
     }
 
-    pub fn new_material() -> Self {
-        Self::new_material_from(MaterialDef::default())
+    /// A new material, in `folder` of `assets/materials` (`""` is itself).
+    pub fn new_material(folder: &str) -> Self {
+        Dialog::NewMaterial {
+            name: match folder {
+                "" => String::new(),
+                _ => format!("{folder}/"),
+            },
+            def: MaterialDef::default(),
+            assign: None,
+        }
     }
 
     pub fn new_material_from(def: MaterialDef) -> Self {
@@ -163,7 +171,10 @@ impl Dialog {
             ui.set_width(420.0);
             ui.label(RichText::new(title).heading());
             ui.add_space(8.0);
-            let valid = |s: &str| trino_asset_pipeline::manifest::edit::valid_name(s);
+            use trino_asset_pipeline::manifest::edit;
+            // A material's or a prefab's file may be in folders.
+            let folders = matches!(self, Dialog::NewMaterial { .. } | Dialog::MakePrefab { .. });
+            let valid = |s: &str| if folders { edit::valid_path(s) } else { edit::valid_name(s) };
             // Enter confirms the dialog from its name (or with no field
             // active). In another field of a dialog that has a name, Enter
             // ends that field's edit: a size typed into a fake object must
@@ -183,7 +194,8 @@ impl Dialog {
                     }
                 });
                 if !name.is_empty() && !valid(name) {
-                    ui.label(RichText::new("lowercase letters, digits, - and _ only").size(11.5).color(c::ERROR));
+                    let more = if folders { ", / between folders" } else { "" };
+                    ui.label(RichText::new(format!("lowercase letters, digits, - and _ only{more}")).size(11.5).color(c::ERROR));
                 }
             };
             let confirm = match self {

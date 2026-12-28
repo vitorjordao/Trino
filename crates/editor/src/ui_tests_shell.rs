@@ -784,7 +784,7 @@ impl Clip {
 }
 
 /// The Scene view's picture on screen and its projection.
-fn scene_proj(h: &Harness<'static, App>) -> crate::gizmo::Proj {
+pub(crate) fn scene_proj(h: &Harness<'static, App>) -> crate::gizmo::Proj {
     let widget = h.get_by_label("View orientation").rect().center();
     let (iw, ih) = h.state().scene_view.internal_size();
     let rect = egui::Rect::from_min_size(

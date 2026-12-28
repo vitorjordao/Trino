@@ -65,6 +65,9 @@ pub struct ModelAsset {
     /// The joints' names (glTF nodes, TMDL order): what layer masks name.
     pub joint_names: Vec<String>,
     pub clips: Vec<String>,
+    /// What each submesh is called (its glTF material), in the order of
+    /// `ModelComponent::materials`; empty for a model that is one.
+    pub submeshes: Vec<String>,
     /// Bind-pose AABB (model space).
     pub min: [f32; 3],
     pub max: [f32; 3],
@@ -171,6 +174,12 @@ impl Project {
     /// A baked collision mesh by its blob id.
     pub fn collision_mesh(&self, id: u32) -> Option<trino_core::physics::MeshCollider<'_>> {
         trino_core::physics::MeshCollider::parse(self.collision.get(&id)?).ok()
+    }
+
+    /// How many submeshes each model has (`Library::model_submeshes`).
+    pub fn model_submeshes(&self) -> BTreeMap<String, usize> {
+        let count = |m: &ModelAsset| (m.logical.clone(), m.submeshes.len());
+        self.models.values().map(count).collect()
     }
 
     /// Bind-pose AABB per model logical path (`Auto` scene colliders).
@@ -306,7 +315,19 @@ impl Project {
                 (Some(p), true) => pipeline::joint_names(p, &opts).unwrap_or_default(),
                 _ => Vec::new(),
             };
+            let submeshes = match mesh.submesh_count() {
+                0 => Vec::new(),
+                n => {
+                    let names = src_path.as_deref().map(pipeline::material_names);
+                    let names = names.unwrap_or_default();
+                    let of = |i| names.get(mesh.submesh(i)?.material as usize).cloned();
+                    (0..n)
+                        .map(|i| of(i).unwrap_or_else(|| "default".into()))
+                        .collect()
+                }
+            };
             let asset = ModelAsset {
+                submeshes,
                 verts: mesh.vertex_count,
                 tris: mesh.index_count / 3,
                 joints: mesh.joint_count(),
@@ -809,7 +830,8 @@ impl Thumbnailer {
         r.set_light(&DEFAULT_LIGHT);
         for item in items {
             if let Some((id, _)) = &item.model {
-                r.draw_model_matrix(*id, &item.matrix, Material::VertexLit, &item.params);
+                let access = trino_core::scene::NodeAccess::NONE;
+                item.draw_with(r, *id, &item.matrix, &item.params, &access);
             }
         }
         r.end_frame();

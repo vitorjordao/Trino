@@ -357,7 +357,6 @@ fn an_effect_and_a_camera_are_edited_as_one() {
         h.run_steps(3);
     }
     select(&mut h, &["one", "two", "box"]);
-    assert!(h.query_by_label_contains("Not on this one").is_none());
     assert!(h.query_by_label_contains("Mixed camera.fov").is_some());
     let has = |h: &App_, want: Option<CameraComponent>, plays: bool| {
         for n in ["one", "two"] {

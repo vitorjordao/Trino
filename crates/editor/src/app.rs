@@ -1971,7 +1971,7 @@ impl App {
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
                         if self.doc.path == p
-                            && self.doc.disk_text != text.clone().unwrap_or_default()
+                            && *self.doc.disk_text != *text.as_deref().unwrap_or_default()
                         {
                             self.external_doc_change(&p, text.clone());
                         }
@@ -2033,7 +2033,7 @@ impl App {
         } else {
             return;
         };
-        if text == doc.disk_text {
+        if *text == *doc.disk_text {
             return;
         }
         if doc.dirty() {
@@ -3108,7 +3108,7 @@ impl App {
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         for d in others.filter(|d| d.dirty()) {
             lost.push((d.path.clone(), d.save()?));
-            self.written.insert(d.path.clone(), d.disk_text.clone());
+            self.written.insert(d.path.clone(), d.disk_text.to_string());
         }
         for (path, lost) in lost {
             self.warn_lost(&path, &lost);
@@ -3126,7 +3126,7 @@ impl App {
         let path = self.doc.path.clone();
         let lost = self.doc.save()?;
         self.written
-            .insert(path.clone(), self.doc.disk_text.clone());
+            .insert(path.clone(), self.doc.disk_text.to_string());
         if let DocKind::Prefab { logical } = &self.doc.kind
             && let Some(root) = self.doc.scene.entities.first()
         {
@@ -4918,7 +4918,7 @@ impl App {
                 let d = &mut app.open_docs[i];
                 let lost = d.save()?;
                 let path = d.path.clone();
-                app.written.insert(path.clone(), d.disk_text.clone());
+                app.written.insert(path.clone(), d.disk_text.to_string());
                 app.warn_lost(&path, &lost);
                 Ok(())
             }

@@ -15,6 +15,7 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
@@ -85,7 +86,7 @@ pub struct Doc {
     /// How many times an edit has ended, an undo or a redo too.
     pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
-    pub disk_text: String,
+    pub disk_text: Arc<str>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -111,7 +112,7 @@ impl Doc {
             selected: None,
             extra: Vec::new(),
             edits: 0,
-            disk_text,
+            disk_text: disk_text.into(),
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -301,7 +302,7 @@ impl Doc {
         std::fs::write(&self.path, &text)
             .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
         let lost = trino_scene::lost_comments(&self.disk_text, &text);
-        self.disk_text = text;
+        self.disk_text = text.into();
         self.sync();
         let _ = self.saved.catch_up(self.scene.take_touched().1);
         Ok(lost)
@@ -313,7 +314,7 @@ impl Doc {
         self.sync();
         self.push_undo();
         let _ = self.saved.catch_up(self.scene.take_touched().1);
-        self.disk_text = text;
+        self.disk_text = text.into();
         self.prune_selection();
     }
 
@@ -537,7 +538,7 @@ mod tests {
         d.save().unwrap();
         assert!(!d.dirty(), "saving makes the document clean");
         let on_disk = std::fs::read_to_string(&d.path).unwrap();
-        assert_eq!(on_disk, d.disk_text);
+        assert_eq!(*on_disk, *d.disk_text);
         assert_eq!(Scene::from_ron(&on_disk).unwrap(), d.scene);
 
         // An external edit replaces the scene, prunes a stale selection and

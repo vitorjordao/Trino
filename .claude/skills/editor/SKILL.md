@@ -454,7 +454,8 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   assets). A view is given the content of what it shows (`ViewInput::content`).
 - **No walk over `resolved.items` or the entities on every frame**: `resolved.under(path)` is an
   entity's items, `Index` has the kinds, the origins and the picking. A list as long as the scene goes
-  through `theme::rows`. What needs whole resolves goes to a thread (`later::Later`).
+  through `theme::rows`. What needs whole resolves goes to a thread (`later::Later`), and a thread that
+  needs the scene on every edit keeps its own and is sent `changes::copied` (`autosave.rs`).
 - **A new field of an item** makes its entity's edits resolve the whole scene until it is added to
   `DrawItem::gives_way` (only when nothing outside the item is made from it).
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more; every other UI test

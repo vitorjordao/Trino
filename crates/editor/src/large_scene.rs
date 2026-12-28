@@ -177,6 +177,11 @@ pub fn editor(n: usize) -> Option<(Harness<'static, App>, tempfile::TempDir, std
     })?;
     let project = &opened.0.state().project;
     assert!(MODELS.iter().all(|m| project.models.contains_key(*m)));
+    // Unsaved edits are kept on the side, as in a person's session.
+    let mut opened = opened;
+    let every = crate::autosave::EVERY;
+    let keep = crate::autosave::Autosave::start(opened.1.path(), every).unwrap();
+    opened.0.state_mut().autosave = Some(keep);
     Some(opened)
 }
 
@@ -357,6 +362,10 @@ fn large_scene_table() {
         settle(&mut h);
         let orbit = |a: &mut App, _: usize| a.scene_view.cam.orbit(egui::vec2(3.0, 0.0));
         both("the camera turns", frames(&mut h, 15, orbit));
+        let mut copy = None;
+        let scene: &Scene = &h.state().doc.scene;
+        row("a copy of the scene", cost(|| copy = Some(scene.clone())));
+        drop(copy);
         let held = undo_memory(n) as f64 / 1e6;
         println!("| {n} | 200 undo steps hold | | | {held:.3} MB |");
 

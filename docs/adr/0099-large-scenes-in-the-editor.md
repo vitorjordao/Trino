@@ -37,14 +37,20 @@ here was three times less than each.
    thousand balls are 0.1 ms, and there is nothing to rebuild while an entity is dragged.
 5. **The Hierarchy lays out the rows in sight** (and the one being renamed, dragged or scrolled to),
    above 300 entities. Other lists as long as a scene (the entities a reference field offers, the
-   draws a platform's budget names) do the same (`theme::rows`), and the names a reference offers are
-   made again only when one may have changed.
+   draws a platform's budget names) do the same (egui's `show_rows`, `theme::rows`), and the names a
+   reference offers are made again only when one may have changed.
 6. **The marks of the Scene view are a picture** (`overlay.rs`), above 200 items: colliders and pins
    are painted once into a texture and shown as one rectangle until the camera moves. What is
    selected, and so may be dragged, is left out of it and drawn over it.
 7. **What takes many whole resolves comes from a thread** (`later.rs`), above 200 entities and once the
    scene stops changing: the platform budgets (one per platform) and the problems of the asset groups.
    The ones before stay until then.
+8. **The copy for a crash sends what changed** (`autosave.rs`, ADR 0104). Its thread has the scenes of
+   the open documents. As an edit ends, the UI gives it the entities that changed since it last did,
+   the same places the undo step is made from; the whole scene only when a document opens, when what
+   changed is the list of the top entities, or when it is more than a quarter of the scene. That costs
+   the memory of one more copy of each open scene. The Problems tab's check after a save reads the files
+   on a thread of its own, and nothing it shows walks the scene on a frame.
 
 ## Measures
 
@@ -53,37 +59,44 @@ here was three times less than each.
 generated level of groups of fifty, with a model on one entity in five, a collider on three in ten
 and data on one in two. Ryzen 7 7700 (eight cores), Radeon RX 7800 XT, release. The times are the
 processor time of the editor's thread, in milliseconds, with the triangles egui makes of the frame.
-The machine was busy with other work all along, which makes them longer than on a quiet one: the load
-average was 25 to 41 for "before" and 19 to 24 for "after". Each is the median of three runs, each run's the
-median of 9 to 31 frames; "before" at 10,000 is one run, which took a quarter of an hour. The same
-program measured both.
+"Before" is the engine before this work; "after" has the blocks of props, the Problems tab and the kept
+edits of ADRs 0097 and 0104 in it, and an autosave running. The machine was busy with other work all
+along, which makes the times longer than on a quiet one: the load average was 25 to 41 for "before" and
+24 to 28 for "after". Each is the median of three runs, each run's the median of 9 to 31 frames;
+"before" at 10,000 is one run, which took a quarter of an hour. The same program measured both.
 
 | ms (before → after) | 500 | 2,000 | 10,000 | budget |
 |---|---:|---:|---:|---:|
-| open | 202 → 6.1 | 3,055 → 17.1 | 75,456 → 71.7 | 3,000 |
-| first frame after it | 19.0 → 5.7 | 74.9 → 11.2 | 425 → 44.8 |  |
-| idle, nothing selected | 6.2 → 3.3 | 21.2 → 2.6 | 96.8 → 2.7 | 4 |
-| idle, one selected | 6.3 → 2.6 | 21.2 → 1.9 | 101 → 1.8 | 4 |
-| idle, all selected | 7.2 → 3.3 | 20.9 → 2.7 | 99.6 → 5.5 |  |
-| the list of a reference open | 7.2 → 3.3 | 24.4 → 1.9 | 116 → 1.9 |  |
-| drag one | 10.5 → 3.9 | 37.3 → 2.9 | 204 → 4.4 | 16 |
-| drag each one, all selected | 12.4 → 6.4 | 53.1 → 13.5 | 735 → 52.8 |  |
-| edit a field | 9.9 → 3.9 | 35.9 → 2.9 | 203 → 4.4 |  |
-| undo it | 10.7 → 5.5 | 40.6 → 13.0 | 175 → 46.3 |  |
-| hide one, or show it | 9.6 → 5.5 | 39.9 → 13.1 | 176 → 47.4 |  |
-| drag a value of the scene's | 15.6 → 3.8 | 68.4 → 3.2 | 319 → 5.0 |  |
-| the camera turns | 7.4 → 4.5 | 19.8 → 8.3 | 76.1 → 13.8 |  |
-| save | 580 → 15.4 | 8,999 → 61.5 | 221,104 → 322 | 1,000 |
-| 200 undo steps of one moved entity | 132 MB → 36 KB | 527 MB → 36 KB | 2,633 MB → 36 KB | |
+| open | 202 → 6.9 | 3,055 → 18.6 | 75,456 → 81.7 | 3,000 |
+| first frame after it | 19.0 → 5.3 | 74.9 → 11.8 | 425 → 44.7 |  |
+| idle, nothing selected | 6.2 → 2.9 | 21.2 → 1.8 | 96.8 → 2.4 | 4 |
+| idle, one selected | 6.3 → 3.0 | 21.2 → 1.9 | 101 → 1.4 | 4 |
+| idle, all selected | 7.2 → 3.2 | 20.9 → 2.8 | 99.6 → 4.9 |  |
+| the list of a reference open | 7.2 → 2.9 | 24.4 → 1.8 | 116 → 2.3 |  |
+| drag one | 10.5 → 3.6 | 37.3 → 2.7 | 204 → 4.4 | 16 |
+| drag each one, all selected | 12.4 → 6.2 | 53.1 → 13.1 | 735 → 52.8 |  |
+| edit a field | 9.9 → 4.2 | 35.9 → 2.7 | 203 → 4.5 |  |
+| undo it | 10.7 → 5.8 | 40.6 → 10.6 | 175 → 55.0 |  |
+| hide one, or show it | 9.6 → 5.7 | 39.9 → 13.2 | 176 → 51.8 |  |
+| drag a value of the scene's | 15.6 → 3.9 | 68.4 → 3.4 | 319 → 4.9 |  |
+| the camera turns | 7.4 → 4.5 | 19.8 → 9.0 | 76.1 → 12.9 |  |
+| save | 580 → 14.3 | 8,999 → 60.3 | 221,104 → 304 | 1,000 |
+| 200 undo steps of one moved entity | 132 MB → 37 KB | 527 MB → 37 KB | 2,633 MB → 37 KB | |
 
-How far each is from its budget, at 10,000 entities: opening, with the first frame, 25 times under;
-a frame of a drag 3.6 times; the save 3.1 times; an idle frame 1.5 to 2.2 times. The goal of three
-times is not met by the idle frame, and it has nothing left to do with the scene: with a hundred
-entities it takes the same (2.1 to 2.2 ms in those runs). The least of the runs is 1.4 ms, 2.9 times
-under.
+How far each is from its budget, at 10,000 entities: opening, with the first frame, 24 times under;
+a frame of a drag 3.6 times; the save 3.3 times; an idle frame 1.7 to 2.9 times. The goal of three
+times is not met by the idle frame, and it has nothing left to do with the scene: with 500 entities it
+takes no less. In a quieter minute it was 1.2 to 1.4 ms, 2.9 to 3.5 times under.
 
-An edit that reaches the whole scene (hide, rename, add, delete, a prop) resolves it all once: 47 ms
-with ten thousand entities. Dragging a prop's number does it on every frame.
+By the clock on the wall a frame of a drag took 18 to 28 ms at that load, against 11 to 30 with 500
+entities, and 7.4 ms in the quieter minute: the rest is waiting for a processor and for the threads
+the renderer draws the view with.
+
+The frame that ends an edit (the row "edit a field") sends the copy for a crash (8). With the whole
+scene in it, 14 MB, it took 13.2 ms at 10,000 entities, not 4.5.
+
+An edit that reaches the whole scene (hide, rename, add, delete, a prop) resolves it all once: about
+50 ms with ten thousand entities. Dragging a prop's number does it on every frame.
 
 ## Consequences
 
@@ -95,11 +108,13 @@ with ten thousand entities. Dragging a prop's number does it on every frame.
   `crates/scene/tests/resolve_part.rs` compares it with a whole one after thousands of random edits;
   in test builds the editor compares the two on **every frame of every UI test** of a scene of up to
   1,000 entities; and `kept.rs` walks random edits, undo, redo, saves, reloads and library changes
-  beside a copy of the old document.
+  beside a copy of the old document. The random edits cover blocks of props, exact rotations and
+  overrides of both. The thread's copies of the open scenes are compared the same way, in the
+  tests that keep unsaved edits and after random ones (`autosave.rs`).
 - In a scene of more than 300 entities a screen reader sees the Hierarchy rows in sight, not all.
 - In a scene of more than 200 items the pin of what is selected, and the name of what is under the
   pointer, are drawn over the other pins, not in their turn.
-- While the camera turns the marks are drawn every frame (14 ms with 10,000 entities), which is the
+- While the camera turns the marks are drawn every frame (13 ms with 10,000 entities), which is the
   slowest thing left. It has no budget in the issue.
 - One file per level holds: the fallback of #337 (a level in several files) is not needed for the
   editor's sake at this size.

@@ -39,11 +39,11 @@ fn frame(h: &mut Harness<'static, App>, edit: impl FnOnce(&mut App)) -> Did {
 
 /// The work of a frame is that of what is in sight and of what was edited.
 /// The whole scene is resolved when it opens, and never again: idle, while
-/// an entity is dragged (the first frame of it too), after a value is typed,
-/// and on undo and redo. A still frame of ten thousand entities asks for the
+/// an entity is dragged (the first frame of it too, and the one that ends it),
+/// after a value is typed, on undo and redo, and after a save. A still frame of ten thousand entities asks for the
 /// bytes one of two thousand does; one that draws the scene again, for less
 /// than a copy of it; and the scene is copied once it stopped changing, for
-/// the thread of the budgets.
+/// the thread of the budgets: not for the one that keeps the unsaved edits.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
@@ -91,12 +91,24 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
         h.drag_at(empty);
         h.step();
-        for i in 0..8 {
+        // (Longer than a document remembers its revisions.)
+        for i in 0..20 {
             check("a drag", &frame(&mut h, |a| shift(a, i)), 1, 0);
         }
-        h.drop_at(empty);
+        // The frame that ends it sends the copy for a crash. (One event, or
+        // the harness draws more than one.)
+        h.event(egui::Event::PointerButton {
+            pos: empty,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        let edits = h.state().doc.edits;
+        check("the end of a drag", &frame(&mut h, |a| shift(a, 30)), 1, 0);
+        assert_eq!(h.state().doc.edits, edits + 1);
+        h.remove_cursor();
         h.run_steps(3);
-        for i in 20..24 {
+        for i in 40..44 {
             check("a value typed", &frame(&mut h, |a| shift(a, i)), 1, 0);
         }
         // (A command is done after the frame's resolve: seen on the next.)
@@ -108,6 +120,21 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
             check("undo and redo", &two[0], 0, given);
             check("undo and redo", &two[1], 1, 0);
         }
+        // The file saved is checked on a thread too, and read once here: the
+        // watcher asks whether it is what was written.
+        settle(&mut h);
+        h.state_mut().save_doc().unwrap();
+        let file = h.state().doc.disk_text.len() as u64;
+        assert!(h.state().problems.running());
+        let from = std::time::Instant::now();
+        while h.state().problems.running() {
+            assert!(from.elapsed().as_secs() < 120, "the check never ends");
+            check("after a save", &frame(&mut h, |_| ()), 0, file);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(h.state().problems.checked.is_some());
+        check("checked", &frame(&mut h, |_| ()), 0, 0);
+        h.state().autosave.as_ref().unwrap().wait();
         drop(h);
         leave_temp_project(&repo);
     }
@@ -292,6 +319,7 @@ fn walk(kept: bool) -> Option<Vec<Vec<u8>>> {
         let rows = y.map(|y| 4 * (y * width + x.start)..4 * (y * width + x.end));
         shown.push(rows.flat_map(|r| image.as_raw()[r].to_vec()).collect());
     }
+    h.state().autosave.as_ref().unwrap().wait();
     drop(h);
     leave_temp_project(&repo);
     Some(shown)

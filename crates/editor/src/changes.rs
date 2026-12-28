@@ -101,6 +101,12 @@ impl Places {
         (!whole).then(|| self.tops())
     }
 
+    /// Is it worth going to each of its entities, in a scene of `entities`?
+    /// (Many, each on its own, take longer than all together.)
+    pub fn few(&self, entities: usize) -> bool {
+        self.paths.len() <= entities / 4
+    }
+
     /// The paths with no other of them above.
     fn tops(&self) -> Vec<&[usize]> {
         let mut tops: Vec<&[usize]> = Vec::new();
@@ -320,6 +326,33 @@ fn list_mut<'a>(scene: &'a mut Scene, parent: &[usize]) -> Option<&'a mut Vec<En
         [] => Some(&mut scene.entities),
         p => scene.get_mut(p).map(|e| &mut e.children),
     }
+}
+
+/// The way for a scene that was `to`, and is it still outside `places`, to
+/// become it again: a copy of all that is in them. `None` when that is every
+/// entity, or many of them: copy the scene then.
+pub fn copied(to: &Scene, places: &Places, entities: usize) -> Option<Patch> {
+    let paths = places.entities().filter(|_| places.few(entities))?;
+    let mut out = Vec::with_capacity(paths.len() + 1);
+    if places.head {
+        out.push(Edit::Head(Box::new(Scene {
+            entities: Vec::new(),
+            name: to.name.clone(),
+            requires: to.requires.clone(),
+            environment: to.environment.clone(),
+            version: to.version,
+        })));
+    }
+    for path in paths {
+        let (&at, parent) = path.split_last()?;
+        out.push(Edit::List {
+            parent: parent.to_vec(),
+            at,
+            take: 1,
+            put: vec![to.get(path)?.clone()],
+        });
+    }
+    Some(Patch(out))
 }
 
 /// What turns `from` into `to`, which are equal outside `places`. (Both are

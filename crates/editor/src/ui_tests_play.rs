@@ -116,6 +116,17 @@ fn allow(h: &mut Ui) {
         .allow(Path::new(""), &command(), true, &mut a.log);
 }
 
+/// Press the Console's Allow, until the click lands: a line that arrives
+/// between the look and the click (an asset baked again) moves the button.
+fn press_allow(h: &mut Ui) {
+    let t = Instant::now();
+    while !said(h.state(), "after each save: ") {
+        assert!(t.elapsed().as_secs() < 30, "Allow does nothing");
+        click(h, "Allow");
+        h.run_steps(5);
+    }
+}
+
 /// An edit of the open scene, not saved.
 fn nudge(h: &mut Ui) {
     h.state_mut().doc.scene.entities[0].transform.pos[1] += 0.25;
@@ -514,7 +525,7 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     let toast = |t: &&str| t.contains("a command to run after each save");
     assert!(h.state().log.toasts().iter().any(toast));
     crate::layout_audit::assert_clean(&mut h, SIZE, true, "the question in the Console");
-    click(&mut h, "Allow");
+    press_allow(&mut h);
     wait_for(&mut h, "the command", |a| said(a, "after the save: done"));
     assert!(said(h.state(), "baking scenes/showcase.scene.ron"));
     assert_eq!(order(), "bake\n");
@@ -612,8 +623,7 @@ fn allow_permits_the_command_that_was_shown() {
         "trino.toml",
         "[project]\nname = \"kart\"\n[editor]\nafter_save = [\"./other.sh\"]\n",
     );
-    click(&mut h, "Allow");
-    h.run_steps(5);
+    press_allow(&mut h);
     assert!(said(h.state(), "after each save: ./bake.sh {files}"));
     assert!(!h.state().after_save.busy());
     nudge(&mut h);

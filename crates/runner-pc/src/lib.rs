@@ -1207,7 +1207,7 @@ impl Host {
             )
             .unwrap_or_else(|e| panic!("asset bake failed: {e}"));
         }
-        let play = play::PlayHost::of(&cfg);
+        let play = play::PlayHost::of(cfg);
         upload_assets(
             &cfg.baked_dir(),
             &mut renderer,

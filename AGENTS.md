@@ -687,6 +687,12 @@ since #122.
     snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
   - New handles (colliders, paths) start from `handle.rs` and `Snap`.
   - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
+  from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
+  a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
+  what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
+  editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
+  by decision: write `*.material.ron` files, or play the open scene.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

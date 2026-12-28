@@ -46,6 +46,7 @@ mod autosave;
 mod budget;
 mod dialogs;
 mod doc;
+mod dress;
 mod game_process;
 mod gizmo;
 mod groups;
@@ -81,6 +82,8 @@ mod ui_tests_anim;
 mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_materials;
 #[cfg(test)]
 mod ui_tests_play;
 #[cfg(test)]

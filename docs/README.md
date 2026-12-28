@@ -161,6 +161,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0100](adr/0100-play-the-game-on-the-open-scene.md) | The editor plays the project's game on the open scene: `Platform::play_link` (what to open, the files that changed, Pause and Step) as plain data, variables and a control file for a host, and a project's command after a save that runs only once the person allows it |
 | [0101](adr/0101-transform-tools.md) | The editor's transform tools: local axes and pivot, steps of the project and the session, the absolute grid, vertex and surface snap, a selection as one body and what a transform cannot hold of it, view modes |
 | [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
+| [0106](adr/0106-materials-and-folders.md) | A material dropped on a surface in the Scene view, a slot for each submesh, folders in the asset browser; why the Scene view does not run a project's own shading |
 
 ## Plans and history
 

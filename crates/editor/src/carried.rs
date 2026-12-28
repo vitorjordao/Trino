@@ -29,7 +29,8 @@ pub struct Effects {
 impl Effects {
     /// `dt` seconds later, as `target` plays them, seen from `eye` (and
     /// `scale`: the quality's share of the particles). Whether the picture is
-    /// another one for it.
+    /// another one for it: not when none of them plays (each waits for the
+    /// game, say), but once more when the last particle is gone.
     pub fn step(&mut self, input: &ViewInput, target: Target, seen: (Vec3, f32), dt: f32) -> bool {
         let on = input.effects && input.animate && input.index.has(index::EFFECT);
         if !on || self.of != input.scene_path {
@@ -42,7 +43,8 @@ impl Effects {
             // (What it says, the Problems tab and the Inspector say too.)
             let _ = self.playback.step(input.particles, items, target, seen, dt);
         }
-        std::mem::replace(&mut self.shown, on) || on
+        let plays = on && !self.playback.is_idle();
+        std::mem::replace(&mut self.shown, plays) || plays
     }
 
     /// Draw them with `cam`'s world.

@@ -72,6 +72,8 @@ mod pacing;
 mod palette;
 mod panels;
 mod parts;
+#[cfg(test)]
+mod parts_dice;
 mod play;
 mod preview;
 mod profiler;

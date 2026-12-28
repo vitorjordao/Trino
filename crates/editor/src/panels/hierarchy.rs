@@ -763,7 +763,7 @@ fn moved_with(app: &App, path: &[usize]) -> Vec<Vec<usize>> {
 fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: Rect) {
     let part = whose.checked_sub(1);
     let active = usize::from(app.doc.active_part()) == whose;
-    let broken = part.and_then(|i| app.doc.part(i)?.broken.clone());
+    let broken = part.and_then(|i| app.doc.part_out(i));
     // (Beside its eye, which is a button of its own.)
     let eye = part.filter(|_| broken.is_none());
     let mut head = rect;
@@ -847,7 +847,10 @@ fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: 
         if r.clicked() {
             app.cmds.push(Cmd::PutAway(i, row.visible));
         }
-        r.on_hover_text("Out of the views while you work on another part; nothing is lost");
+        r.on_hover_text(
+            "Hides it while you work on another part. It stays in memory, and is saved, played \
+             and exported with the others",
+        );
     }
     if let Some(p) = theme::dropped::<RowDrag>(&resp) {
         app.cmds.push(Cmd::MoveToFile(moved_with(app, &p.0), whose));
@@ -856,7 +859,7 @@ fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: 
         app.cmds.push(Cmd::ActiveFile(whose));
     }
     let file = match part {
-        Some(i) => app.doc.part(i).map(|p| p.file.clone()),
+        Some(i) => app.doc.part_file(i),
         None => Some(app.doc.path.clone()),
     };
     let file = file.unwrap_or_default();

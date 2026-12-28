@@ -24,7 +24,7 @@ use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
-use crate::parts::Written;
+use crate::parts::{Outside, Written};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
 use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
@@ -1861,8 +1861,10 @@ impl App {
             {
                 continue; // our own write, or content we already loaded
             }
-            if let Some(t) = &text {
-                self.written.insert(p.clone(), t.clone());
+            match &text {
+                Some(t) => _ = self.written.insert(p.clone(), t.clone()),
+                // (Back with the same text, that is news.)
+                None => _ = self.written.remove(&p),
             }
             let s = p.to_string_lossy().replace('\\', "/");
             // The Accessibility checklist reads the manifest, the string
@@ -2029,21 +2031,22 @@ impl App {
                     Ok(Some(logical)) => {
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
-                        if self.doc.path == p
-                            && *self.doc.disk_text != *text.as_deref().unwrap_or_default()
-                        {
-                            self.external_doc_change(&p, text.clone());
-                        }
+                        self.external_doc_change(&p);
                         self.log.toast(
                             Level::Ok,
                             format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
                         );
                     }
                     Ok(None) => {}
-                    Err(e) => self.log.toast(Level::Error, e),
+                    Err(e) => {
+                        self.log.toast(Level::Error, e);
+                        // (Said already. A prefab open here is not what its
+                        // file has now.)
+                        let _ = self.doc.outside(&p);
+                    }
                 }
             } else if s.ends_with(".scene.ron") {
-                self.external_doc_change(&p, text);
+                self.external_doc_change(&p);
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
@@ -2074,41 +2077,34 @@ impl App {
         }
     }
 
-    /// `path` has another text on disk: the documents it is of (a scene's own
-    /// tab and a level it is a part of) follow.
-    fn external_doc_change(&mut self, path: &Path, text: Option<String>) {
-        let Some(text) = text else {
-            return;
-        };
+    /// `path` changed on disk: the documents it is of (a scene's own tab and a
+    /// level it is a part of, by this name or a link's) follow.
+    fn external_doc_change(&mut self, path: &Path) {
+        let real = crate::parts::real(path);
         // (Those in a background tab too: switching back to one must not show,
         // and later save, the old content.)
         let docs = std::iter::once(&mut self.doc)
             .chain(&mut self.parked)
             .chain(&mut self.open_docs);
-        for doc in docs.filter(|d| d.holds(path)) {
-            if doc.text_on_disk(path) == Some(text.as_str()) {
+        for doc in docs {
+            let Some(file) = [path, &real].into_iter().find(|f| doc.holds(f)) else {
                 continue;
-            }
-            if doc.edited(path) {
-                self.log.toast(
+            };
+            let name = path.display();
+            let (level, said) = match doc.outside(file) {
+                Outside::Same => continue,
+                Outside::Read => (Level::Ok, format!("{name} reloaded (external change)")),
+                Outside::Left(why) => (Level::Warn, why),
+                Outside::Gone => (
                     Level::Warn,
-                    format!(
-                        "{} changed on disk, but you have unsaved edits: Save keeps yours, \
-                         File › Revert loads the file's",
-                        path.display()
-                    ),
-                );
-                continue;
-            }
-            match doc.reload_file(path, &text) {
-                Ok(()) => self.log.toast(
-                    Level::Ok,
-                    format!("{} reloaded (external change)", path.display()),
+                    format!("{name} is not on disk any more: Save writes what is open here"),
                 ),
-                Err(e) => self
-                    .log
-                    .toast(Level::Error, format!("external change is invalid: {e}")),
-            }
+                Outside::Broken(e) => (
+                    Level::Error,
+                    format!("external change is invalid: {e} (no save goes over it)"),
+                ),
+            };
+            self.log.toast(level, said);
         }
     }
 
@@ -2887,11 +2883,12 @@ impl App {
                         self.doc.path.display()
                     ));
                 }
-                let old = std::mem::replace(&mut self.doc.path, path.clone());
+                let old = self.doc.path.clone();
+                self.doc.is_at(path.clone());
                 let named = std::mem::replace(&mut self.doc.scene.name, name);
                 if let Err(e) = self.save_doc() {
                     self.doc.scene.name = named;
-                    self.doc.path = old;
+                    self.doc.is_at(old);
                     return Err(e);
                 }
                 if let Some(cam) = self.scene_cams.remove(&old) {
@@ -3254,7 +3251,7 @@ impl App {
         for w in written {
             self.written.insert(w.file.clone(), w.text.to_string());
             self.warn_lost(&w.file, &w.lost);
-            self.external_doc_change(&w.file, Some(w.text.to_string()));
+            self.external_doc_change(&w.file);
         }
     }
 
@@ -3282,6 +3279,9 @@ impl App {
                 false => format!("{} saved {}", icon::FLOPPY_DISK, files.join(", ")),
             },
         );
+        for why in self.doc.never_saved() {
+            self.log.toast(Level::Warn, format!("not saved: {why}"));
+        }
         self.note_written(written);
         self.check_saved();
         self.keep_unsaved();
@@ -6030,6 +6030,9 @@ impl eframe::App for App {
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
         self.doc.sync();
+        for news in std::mem::take(&mut self.doc.news) {
+            self.log.toast(Level::Warn, news);
+        }
         self.poll_problems(&ctx);
         self.update_title(&ctx);
         #[cfg(test)]

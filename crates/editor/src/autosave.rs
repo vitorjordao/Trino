@@ -1181,6 +1181,7 @@ mod tests {
                         let mut disk = front.scene.clone();
                         w.arrange(&mut disk, &mut dice);
                         let text = disk.to_ron();
+                        std::fs::write(&path, &text).unwrap();
                         front.reload_from(disk, text);
                     }
                     _ => other.scene.entities[0].transform.pos[1] = step as f32,

@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
-use crate::changes::{Patch, Places, Tracked, diff, new_rev};
-use crate::parts::{Files, Written, changed};
+use crate::changes::{Patch, Places, Tracked, diff, new_rev, same_head};
+use crate::parts::{Files, Parts, same_parts, same_roots};
 
 const MAX_UNDO: usize = 200;
 /// More than a frame ever makes.
@@ -38,18 +38,39 @@ pub enum DocKind {
 /// A scene the edited one is compared with, and where they may differ.
 struct Mark {
     scene: Scene,
+    /// Its parts, besides their entities.
+    parts: Parts,
     places: Places,
-    /// Do they differ? As of the last [`Doc::sync`].
+    /// Do the scenes differ? As of the last [`Doc::sync`].
     differs: bool,
+    /// By what the files say: in a level, the order between the roots of two
+    /// files is in none of them.
+    by_file: bool,
 }
 
 impl Mark {
-    fn new(scene: &Scene) -> Mark {
+    fn new(scene: &Scene, parts: &Parts, by_file: bool) -> Mark {
         Mark {
             scene: scene.clone(),
+            parts: parts.clone(),
             places: Places::default(),
             differs: false,
+            by_file,
         }
+    }
+
+    /// Look again where it may differ from `now`.
+    fn look(&mut self, now: &Scene) {
+        self.differs = self.places.differ(now, &self.scene);
+        if self.differs && self.by_file && self.places.may_be_order() {
+            // (The places stay: an entity is not at the same index.)
+            self.differs = !same_roots(now, &self.scene);
+        }
+    }
+
+    fn is(&self, now: &Scene) -> bool {
+        let but_order = || same_head(now, &self.scene) && same_roots(now, &self.scene);
+        self.scene == *now || self.by_file && but_order()
     }
 
     /// It becomes `now`, by changing only what differs. What comes back
@@ -62,8 +83,9 @@ impl Mark {
     }
 }
 
-/// An undo or redo step: what takes the scene there, and the selection.
-type Step = (Patch, Option<Vec<usize>>);
+/// An undo or redo step: what takes the scene there, the selection, and the
+/// parts as they were there.
+type Step = (Patch, Option<Vec<usize>>, Parts);
 
 pub struct Doc {
     pub kind: DocKind,
@@ -83,13 +105,20 @@ pub struct Doc {
     /// How many entities `seen` has.
     entities: usize,
     committed: Mark,
+    /// What its files have, all of them, as far as it is known: an edit
+    /// changes nothing of it, a change outside does.
     saved: Mark,
     /// How many times an edit has ended, an undo or a redo too.
     pub edits: u64,
-    /// File text we last wrote/read (echo guard for the file watcher).
+    /// The text of its own file when it was last read here, or written.
     pub disk_text: Arc<str>,
-    /// The parts of a level in several files ([`crate::parts`]).
+    /// The parts of a level in several files, and what else the files have
+    /// ([`crate::parts`]).
     pub files: Files,
+    /// Another number whenever what is known of the files changes.
+    disk_rev: u64,
+    /// What a person has to be told of the files, not said yet.
+    pub news: Vec<String>,
     /// The names of the parts put away: neither drawn nor listed.
     pub away: BTreeSet<String>,
     /// The part new roots go in, by name; empty for the document's own file.
@@ -105,6 +134,11 @@ pub fn count(list: &[Entity]) -> usize {
 
 impl Doc {
     pub fn scene(path: PathBuf, scene: Scene, disk_text: String) -> Self {
+        Doc::with(path, scene, disk_text, Files::default())
+    }
+
+    /// The same with the `files` of its parts.
+    pub(crate) fn with(path: PathBuf, scene: Scene, disk_text: String, files: Files) -> Self {
         Doc {
             kind: DocKind::Scene,
             path,
@@ -113,14 +147,16 @@ impl Doc {
             rev: new_rev(),
             log: VecDeque::new(),
             entities: count(&scene.entities),
-            committed: Mark::new(&scene),
-            saved: Mark::new(&scene),
+            committed: Mark::new(&scene, files.shown(), false),
+            saved: Mark::new(&scene, files.shown(), true),
             scene: Tracked::new(scene),
             selected: None,
             extra: Vec::new(),
             edits: 0,
             disk_text: disk_text.into(),
-            files: Files::default(),
+            files,
+            disk_rev: new_rev(),
+            news: Vec::new(),
             away: BTreeSet::new(),
             active: String::new(),
             undo: Vec::new(),
@@ -180,7 +216,7 @@ impl Doc {
         self.entities = count(&self.seen.entities);
         for mark in [&mut self.committed, &mut self.saved] {
             mark.places.merge(&places);
-            mark.differs = mark.places.differ(now, &mark.scene);
+            mark.look(now);
         }
         #[cfg(test)]
         self.check();
@@ -202,31 +238,56 @@ impl Doc {
         if self.entities <= crate::kept::CHECKED {
             assert!(self.seen == self.scene, "an edit was not seen");
             for mark in [&self.committed, &self.saved] {
-                assert_eq!(mark.differs, mark.scene != self.scene);
+                assert_eq!(mark.differs, !mark.is(&self.scene));
             }
         }
     }
 
-    /// The scene its files have.
-    pub(crate) fn saved_scene(&self) -> &Scene {
-        &self.saved.scene
+    /// What its files have.
+    pub(crate) fn saved(&self) -> (&Scene, &Parts) {
+        (&self.saved.scene, &self.saved.parts)
     }
 
-    /// `saved` is what its files have, whatever is here.
-    pub(crate) fn compare_with(&mut self, saved: &Scene) {
+    /// `scene` and `parts` are what its files have, whatever is here.
+    pub(crate) fn compare_with(&mut self, scene: &Scene, parts: &Parts) {
         self.sync();
-        self.saved = Mark::new(saved);
+        self.saved = Mark::new(scene, parts, true);
         self.saved.places = Places::everywhere();
-        self.saved.differs = self.saved.places.differ(&self.scene, saved);
+        self.saved.look(&self.scene);
+        self.files_moved();
+    }
+
+    /// Its files have what is here.
+    pub(crate) fn saved_as_it_is(&mut self) {
+        self.sync();
+        let _ = self.saved.catch_up(self.scene.take_touched().1);
+        self.saved.parts = self.files.shown().clone();
+        self.files_moved();
+    }
+
+    /// Something else is known of its files.
+    pub(crate) fn files_moved(&mut self) {
+        self.disk_rev = new_rev();
+    }
+
+    /// What [`Doc::unsaved`] depends on, as numbers.
+    pub fn unsaved_of(&self) -> [u64; 3] {
+        [self.id, self.rev, self.disk_rev]
     }
 
     /// Does the scene differ from `mark`, edits not synced yet included?
     fn differs(&self, mark: &Mark) -> bool {
-        if self.scene.touched().is_empty() {
-            mark.differs
-        } else {
-            *self.scene != mark.scene
-        }
+        let scenes = match self.scene.touched().is_empty() {
+            true => mark.differs,
+            false => !mark.is(&self.scene),
+        };
+        scenes || !same_parts(self.files.shown(), &mark.parts)
+    }
+
+    /// Does the document differ from what its files have, as far as that can
+    /// be compared?
+    pub(crate) fn differs_from_saved(&self) -> bool {
+        self.differs(&self.saved)
     }
 
     /// Open a prefab for editing as a one-root scene.
@@ -305,8 +366,10 @@ impl Doc {
         }
     }
 
+    /// Is anything here not what the files have? No with nothing to lose, yes
+    /// while a file lacks an edit, is gone, or has a text that is not shown.
     pub fn dirty(&self) -> bool {
-        self.differs(&self.saved)
+        self.differs(&self.saved) || self.own_is_lost()
     }
 
     /// The text a save writes in the document's own file. What didn't change
@@ -317,63 +380,51 @@ impl Doc {
     }
 
     /// Edits kept from a session that died, over the file as it is: an
-    /// undoable step, and unsaved.
+    /// undoable step, and unsaved. (Whoever asked for them was told that they
+    /// replace what the file has.)
     pub fn recover(&mut self, scene: Scene) {
-        self.commit(true);
-        *self.scene = scene;
-        self.sync();
-        self.push_undo();
-        self.prune_selection();
+        let parts = self.files.shown().clone();
+        self.step_to(scene, parts);
+        self.goes_over_own();
     }
 
-    /// Write to disk the files that changed ([`changed`]).
-    pub fn save(&mut self) -> Result<Vec<Written>, String> {
-        let (files, disk) = (self.files.clone(), self.disk_text.clone());
-        let texts = changed(&self.kind, &self.path, &self.scene, &disk, &files);
-        let texts: Vec<_> = texts
-            .into_iter()
-            .map(|c| {
-                let lost = trino_scene::lost_comments(c.was, &c.text);
-                (c.file, c.part, c.text, lost)
-            })
-            .collect();
-        let mut written = Vec::with_capacity(texts.len());
-        for (file, part, text, lost) in texts {
-            if let Some(parent) = file.parent() {
-                std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            }
-            std::fs::write(&file, &text)
-                .map_err(|e| format!("cannot write {}: {e}", file.display()))?;
-            let text: Arc<str> = text.into();
-            match part {
-                Some(name) => {
-                    let part = Arc::make_mut(&mut self.files).get_mut(name);
-                    part.expect("one of them").text = text.to_string();
-                }
-                None => self.disk_text = text.clone(),
-            }
-            written.push(Written { file, text, lost });
-        }
-        self.sync();
-        let _ = self.saved.catch_up(self.scene.take_touched().1);
-        Ok(written)
-    }
-
-    /// Replace content from disk (external edit), as an undoable step.
+    /// Replace the content by what the document's own file has now, `text`, as
+    /// an undoable step.
     pub fn reload_from(&mut self, scene: Scene, text: String) {
         *self.scene = scene;
         self.sync();
         self.push_undo();
-        let _ = self.saved.catch_up(self.scene.take_touched().1);
-        self.disk_text = text.into();
+        self.own_read(text.into());
+        self.saved_as_it_is();
         self.prune_selection();
+    }
+
+    /// The document becomes `scene` with `parts`: an undoable step, the edit in
+    /// flight one before it.
+    pub(crate) fn step_to(&mut self, scene: Scene, parts: Parts) {
+        self.commit(true);
+        *self.scene = scene;
+        self.show(parts);
+        self.sync();
+        self.push_undo();
+        self.prune_selection();
+    }
+
+    /// The parts are `parts` from now on.
+    fn show(&mut self, parts: Parts) {
+        // (What a part's file asks for is of the content, and in no entity.)
+        if !same_parts(self.files.shown(), &parts) {
+            self.seen_otherwise();
+        }
+        self.files.show(parts);
     }
 
     /// The scene as it is becomes the committed one, the way back a step.
     fn push_undo(&mut self) {
         self.edits += 1;
         let back = self.committed.catch_up(self.scene.take_touched().1);
-        self.undo.push((back, self.selected.clone()));
+        let parts = std::mem::replace(&mut self.committed.parts, self.files.shown().clone());
+        self.undo.push((back, self.selected.clone(), parts));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -384,7 +435,7 @@ impl Doc {
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
         self.sync();
-        if !settled || !self.committed.differs {
+        if !settled || !self.differs(&self.committed) {
             return false;
         }
         self.push_undo();
@@ -420,27 +471,30 @@ impl Doc {
         let (_, now) = self.scene.take_touched();
         let edit = diff(now, &mut self.committed.scene, &self.committed.places);
         if !edit.is_empty()
-            && let Some((below, _)) = self.undo.last_mut()
+            && let Some((below, ..)) = self.undo.last_mut()
         {
             // The step under it leads from the committed scene as well, and
             // will be taken from the edit.
             *below = edit.clone().then(std::mem::take(below));
         }
         let edit = self.scene.apply(edit);
-        let (back, selected) = self.go(step);
-        self.undo.push((back.then(edit), selected));
+        let (back, selected, parts) = self.go(step);
+        self.undo.push((back.then(edit), selected, parts));
         true
     }
 
     /// Take the scene, all of it committed, where `step` leads. What comes
     /// back leads here.
-    fn go(&mut self, (patch, selected): Step) -> Step {
+    fn go(&mut self, (patch, selected, parts): Step) -> Step {
         self.edits += 1;
         let listed = self.scene.parts.clone();
-        let back = (self.scene.apply(patch), self.selected.take());
+        let here = self.files.shown().clone();
+        let back = (self.scene.apply(patch), self.selected.take(), here);
+        self.show(parts);
         self.sync();
         self.listed_again(&listed);
         let _ = self.committed.catch_up(self.scene.take_touched().1);
+        self.committed.parts = self.files.shown().clone();
         self.selected = selected;
         self.extra.clear();
         self.prune_selection();

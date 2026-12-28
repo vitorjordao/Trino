@@ -117,6 +117,8 @@ impl Kept {
             && let Some(paths) = places.entities()
             // (Many at once, each on its own, take longer than all together.)
             && paths.len() <= doc.entities() / 4
+            // (One that went to a part put away is not to be drawn.)
+            && !paths.iter().any(|p| doc.is_away(p))
             && (!places.head() || resolve_environment(out, &doc.scene))
             && let Some(parts) = self.parts(out, &paths, (doc, lib), target)
         {
@@ -243,7 +245,7 @@ mod tests {
             let mut w = world();
             let mut lib_rev = new_rev();
             let first = w.scene.clone();
-            let file = dir.path().join("a.scene.ron");
+            let file = dir.path().join(format!("{seed}.scene.ron"));
             let mut doc = Doc::scene(file, first.clone(), String::new());
             let mut old = Copies {
                 scene: first.clone(),
@@ -290,6 +292,7 @@ mod tests {
                         22 => {
                             let mut disk = old.saved.clone();
                             w.arrange(&mut disk, &mut dice);
+                            std::fs::write(&doc.path, disk.to_ron()).unwrap();
                             doc.reload_from(disk.clone(), disk.to_ron());
                             old.reload(disk);
                         }

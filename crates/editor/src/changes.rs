@@ -101,6 +101,16 @@ impl Places {
         (!whole).then(|| self.tops())
     }
 
+    /// Can the roots be the same ones in another order, of two scenes that
+    /// differ in each of these places?
+    pub fn may_be_order(&self) -> bool {
+        let Some(paths) = self.entities().filter(|_| !self.head) else {
+            return !self.head;
+        };
+        // (One moves another. And an edit, of one, asks for no more.)
+        paths.len() > 1 && paths.iter().all(|p| p.len() == 1)
+    }
+
     /// Is it worth going to each of its entities, in a scene of `entities`?
     /// (Many, each on its own, take longer than all together.)
     pub fn few(&self, entities: usize) -> bool {
@@ -138,7 +148,8 @@ impl Places {
     }
 }
 
-fn same_head(a: &Scene, b: &Scene) -> bool {
+/// Are the two equal, but for their entities?
+pub fn same_head(a: &Scene, b: &Scene) -> bool {
     // Every field but the entities: a new one does not compile until it is
     // here.
     let Scene {

@@ -37,6 +37,8 @@ pub const GRAPH: Kinds = 1 << 6;
 pub const FLOWS: Kinds = 1 << 7;
 /// A texture that scrolls.
 pub const SCROLLS: Kinds = 1 << 8;
+/// What shows more while it is selected: a light's reach, a block's gizmos.
+const TOLD: Kinds = LIGHT | PROPS;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Entry {
@@ -121,6 +123,11 @@ pub struct Index {
     /// The selected entities, the active one first, and each one's items.
     selection: Vec<Vec<usize>>,
     parts: Vec<Range<usize>>,
+    /// The items of them that show more for being selected: [`TOLD`], each
+    /// once, in the scene's order.
+    told: Vec<usize>,
+    /// Which of the selections since it began this is.
+    chosen: u64,
 }
 
 impl Index {
@@ -137,12 +144,14 @@ impl Index {
                         *slot = new;
                     }
                 }
+                self.tell();
             }
             Work::All => {
                 self.entries.clear();
                 self.entries.extend(items.iter().map(entry));
                 self.selection.clear();
                 self.parts.clear();
+                self.told.clear();
             }
         }
         self.any = self.entries.iter().fold(0, |any, e| any | e.kinds);
@@ -167,12 +176,24 @@ impl Index {
         // from the start would each go all over the memory.
         let mut order: Vec<usize> = (0..self.selection.len()).collect();
         order.sort_by(|a, b| self.selection[*a].cmp(&self.selection[*b]));
+        self.chosen += 1;
         self.parts = vec![0..0; order.len()];
         let mut from = 0;
         for n in order {
             self.parts[n] = resolved.under_from(from, &self.selection[n]);
             from = self.parts[n].start;
         }
+        self.tell();
+    }
+
+    fn tell(&mut self) {
+        let mut told = std::mem::take(&mut self.told);
+        told.clear();
+        told.extend(self.parts.iter().cloned().flatten());
+        told.retain(|i| self.is(*i, TOLD));
+        told.sort_unstable();
+        told.dedup();
+        self.told = told;
     }
 
     /// Each selected entity's items, the active one's first.
@@ -180,14 +201,16 @@ impl Index {
         &self.parts
     }
 
-    /// The items of the selection that are one of `kinds`, each once, in the
-    /// scene's order.
-    pub fn picked(&self, kinds: Kinds) -> Vec<usize> {
-        let mut all: Vec<usize> = self.parts.iter().cloned().flatten().collect();
-        all.retain(|i| self.is(*i, kinds));
-        all.sort_unstable();
-        all.dedup();
-        all
+    /// Another number whenever [`parts`](Self::parts) may be others.
+    pub fn chosen(&self) -> u64 {
+        self.chosen
+    }
+
+    /// The items of the selection that are one of `kinds` ([`TOLD`]), each
+    /// once, in the scene's order.
+    pub fn picked(&self, kinds: Kinds) -> impl Iterator<Item = usize> + '_ {
+        let told = self.told.iter().copied();
+        told.filter(move |i| self.is(*i, kinds))
     }
 
     pub fn is(&self, i: usize, kinds: Kinds) -> bool {
@@ -375,7 +398,21 @@ mod tests {
             let covered = |i: &usize| extra.iter().chain([&active]).any(|p| under(p, *i));
             let lights = |i: &usize| items[*i].light.is_some();
             let lit: Vec<usize> = (0..items.len()).filter(covered).filter(lights).collect();
-            assert_eq!(index.picked(LIGHT), lit);
+            assert!(index.picked(LIGHT).eq(lit));
+            // One of them edited since, and nothing else resolved.
+            let Some(at) = index.parts()[0].clone().next() else {
+                continue;
+            };
+            let mut resolved = resolved.clone();
+            let light = resolved.items[at].light.take();
+            resolved.items[at].light = match light {
+                Some(_) => None,
+                None => Some(trino_scene::LightComponent::default().core()),
+            };
+            let part = std::iter::once(at..at + 1).collect();
+            index.follow(&Work::Parts(part), &resolved, &scene, &models);
+            let is = index.picked(LIGHT).any(|i| i == at);
+            assert_eq!(is, resolved.items[at].light.is_some());
         }
         assert!(hits > 500 && boxed > 300, "{hits} hits, {boxed} boxed");
         assert!(solid > 100, "{solid} colliders");

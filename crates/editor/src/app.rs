@@ -17,6 +17,7 @@ use trino_scene::{
     SpriteComponent, resolve,
 };
 
+use crate::census::Census;
 use crate::changes::Noted;
 use crate::dialogs::{Dialog, Named};
 use crate::doc::{Doc, DocKind};
@@ -694,9 +695,13 @@ pub struct App {
     pub log: Log,
     pub cmds: Vec<Cmd>,
     pub dialog: Option<Dialog>,
-    pub collapsed: HashSet<Vec<usize>>,
+    pub collapsed: Noted<HashSet<Vec<usize>>>,
     /// Prefab instances expanded in the hierarchy (collapsed by default).
-    pub expanded: HashSet<Vec<usize>>,
+    pub expanded: Noted<HashSet<Vec<usize>>>,
+    /// The rows of the hierarchy.
+    pub outline: crate::panels::hierarchy::Outline,
+    /// What the panels show of the whole scene, and the tree it is of.
+    census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
     pub hierarchy_filter: String,
     /// The document the Hierarchy's search was typed in (it is cleared
@@ -725,6 +730,8 @@ pub struct App {
     pub names: crate::panels::props::Names,
     /// `resolved_game` is a copy of `resolved`.
     game_is_pc: bool,
+    /// It is of a frame before, when the Game view was last seen.
+    game_behind: bool,
     /// What the views look up in `resolved`, and in `resolved_game` when it
     /// is not a copy.
     index: Index,
@@ -1227,8 +1234,10 @@ impl App {
             log,
             cmds,
             dialog: None,
-            collapsed: HashSet::new(),
-            expanded: HashSet::new(),
+            collapsed: Noted::new(HashSet::new()),
+            expanded: Noted::new(HashSet::new()),
+            outline: Default::default(),
+            census: Default::default(),
             renaming: None,
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
@@ -1247,6 +1256,7 @@ impl App {
             kept_game: Kept::default(),
             names: Default::default(),
             game_is_pc: false,
+            game_behind: true,
             index: Index::default(),
             index_game: Index::default(),
             #[cfg(test)]
@@ -1421,7 +1431,6 @@ impl App {
             rev: self.rev,
             scene_rev: self.scene_rev,
             content: self.kept.content(),
-            time: self.time(),
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
             budgets: self.budgets.as_ref().map(|b| &b.1),
@@ -1429,7 +1438,7 @@ impl App {
             water: (self.water_time(), self.ripples.as_slice()),
             audio: self.audio.totals.as_ref().map(|(_, t)| t),
             quality: Some(&self.quality.table),
-            memory: self.groups.ready_plans(),
+            memory: (self.groups.ready_plans()).map(|p| (p, &self.census.1.groups[..])),
             stereo_preview: self.game_view.stereo_view != trino_platform_pc::StereoView::Off,
             ships: self.ships,
             scene_path: &self.doc.path,
@@ -1474,15 +1483,14 @@ impl App {
         self.ripples.spawn(at, 0.12);
     }
 
-    /// Entities using a material (inspector "shared by N").
-    pub fn material_users(&self, logical: &str) -> usize {
-        let mut n = 0;
-        self.doc.scene.walk(|_, e| {
-            if e.model.as_ref().and_then(|m| m.material.as_deref()) == Some(logical) {
-                n += 1;
-            }
-        });
-        n
+    /// What the panels show of the whole scene, as it is.
+    pub fn census(&mut self) -> std::sync::Arc<Census> {
+        self.doc.sync();
+        let of = self.doc.tree_rev();
+        if self.census.0 != of {
+            self.census = (of, std::sync::Arc::new(Census::of(&self.doc.scene)));
+        }
+        self.census.1.clone()
     }
 
     /// What is made from the scene depends on: the document, the library and
@@ -1491,11 +1499,47 @@ impl App {
         (self.doc.rev(), self.lib.rev(), self.project.generation)
     }
 
+    /// Bring what the Game view shows up to the scene; `work` is what brought
+    /// `resolved` there since the last time.
+    fn follow_game(&mut self, mut work: Work) {
+        if std::mem::take(&mut self.game_behind) {
+            work = Work::All;
+        }
+        let graphs = self.index.has(index::GRAPH);
+        match self.game_view.target() {
+            trino_scene::Target::Pc => {
+                if !std::mem::replace(&mut self.game_is_pc, true) {
+                    work = Work::All;
+                    self.kept_game.forget();
+                }
+                let out = &mut self.resolved_game;
+                self.kept.copy(&self.resolved, out, &work);
+                #[cfg(test)]
+                if out.items.len() <= crate::kept::CHECKED {
+                    assert!(*out == self.resolved, "stale after {work:?}");
+                }
+            }
+            t => {
+                self.game_is_pc = false;
+                // (Edits of this frame included, when a tab asks for it.)
+                self.doc.sync();
+                let (content, time) = (self.content(), self.time());
+                let (from, out) = ((&self.doc, &*self.lib), &mut self.resolved_game);
+                let work = self.kept_game.refresh(out, content, from, time, t);
+                let models = |id| self.project.bounds_of(id);
+                self.index_game.follow(&work, out, &self.doc.scene, &models);
+                if graphs {
+                    self.graph_play.apply(&mut out.items);
+                }
+            }
+        }
+    }
+
     /// Bring `resolved` up to the scene as it is, edits of this frame
     /// included.
     fn resolve_now(&mut self) {
         let work = self.resolve_kept();
-        if self.game_is_pc {
+        if self.game_is_pc && !self.game_behind {
             let to = &mut self.resolved_game;
             self.kept.copy(&self.resolved, to, &work);
         }
@@ -1538,15 +1582,17 @@ impl App {
 
     /// `budgets` for the scene as it is, or on their way for a large one.
     fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
+        // (Before the small scenes' way out: going back to a large one from a
+        // small one is another document as well.)
+        if self.budget_job.turn_to(self.doc.id()) {
+            self.budgets = None;
+        }
         let have = self.budgets.as_ref().map(|b| b.0);
         if self.resolved.items.len() <= crate::later::IN_FRAME {
             if have != Some(content) {
                 self.budgets = Some((content, self.platform_budgets()));
             }
             return;
-        }
-        if self.budget_job.turn_to(self.doc.id()) {
-            self.budgets = None;
         }
         let made = self.budget_job.frame(ctx, content, have, || {
             let (scene, lib) = (self.doc.scene.clone(), self.lib.clone());
@@ -1622,9 +1668,10 @@ impl App {
                 .scene
                 .get(above)
                 .is_some_and(|e| e.prefab.is_some());
-            if instance {
+            // (Only when it is not: the rows are made again.)
+            if instance && !self.expanded.contains(above) {
                 self.expanded.insert(above.to_vec());
-            } else {
+            } else if !instance && self.collapsed.contains(above) {
                 self.collapsed.remove(above);
             }
         }
@@ -5766,7 +5813,7 @@ impl eframe::App for App {
         {
             self.tally = Tally::default();
         }
-        let mut work = self.resolve_kept();
+        let work = self.resolve_kept();
         let content = self.content();
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
@@ -5781,25 +5828,13 @@ impl eframe::App for App {
         if graphs {
             let _ = self.graph_play.step(&mut self.resolved.items, dt);
         }
-        match self.game_view.target() {
-            trino_scene::Target::Pc => {
-                if !std::mem::replace(&mut self.game_is_pc, true) {
-                    work = Work::All;
-                    self.kept_game.forget();
-                }
-                self.kept
-                    .copy(&self.resolved, &mut self.resolved_game, &work);
-            }
-            t => {
-                self.game_is_pc = false;
-                let (from, out) = ((&self.doc, &*self.lib), &mut self.resolved_game);
-                let work = self.kept_game.refresh(out, content, from, time, t);
-                let models = |id| self.project.bounds_of(id);
-                self.index_game.follow(&work, out, &self.doc.scene, &models);
-                if graphs {
-                    self.graph_play.apply(&mut out.items);
-                }
-            }
+        // (Nobody sees it while another tab is over it, and a large scene
+        // costs as much again.)
+        let small = self.doc.entities() <= crate::later::IN_FRAME;
+        if small || self.game_view.shown(&ctx) {
+            self.follow_game(work);
+        } else {
+            self.game_behind = true;
         }
         if self.seen != (content.0, content.1) {
             self.rev += 1;
@@ -5827,7 +5862,9 @@ impl eframe::App for App {
         let dt = self.ripple_tick.elapsed().as_secs_f32();
         self.ripple_tick = Instant::now();
         self.ripples.update(dt.min(0.1));
-        let has_anim = self.index.has(index::FLOWS)
+        let clocked = |i: &Index| i.has(index::FLOWS | index::SCROLLS);
+        let has_anim = clocked(&self.index)
+            || (!self.game_is_pc && !self.game_behind && clocked(&self.index_game))
             || self.kept.plays(&self.resolved)
             || !self.ripples.is_empty();
         if self.lod_preview.is_some() {
@@ -6135,6 +6172,10 @@ impl egui_dock::TabViewer for TabView<'_> {
                         &app.project.assets_dir(),
                         app.project.generation,
                     );
+                    app.census();
+                }
+                if kind == ViewKind::Game && app.game_behind {
+                    app.follow_game(Work::All);
                 }
                 let (resolved, index) = match kind {
                     ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
@@ -6156,7 +6197,6 @@ impl egui_dock::TabViewer for TabView<'_> {
                     rev: app.rev,
                     scene_rev: app.scene_rev,
                     content: kept.content(),
-                    time: app.anim_start.elapsed().as_secs_f32(),
                     animate: app.animate,
                     lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
                     budgets: app.budgets.as_ref().map(|b| &b.1),
@@ -6164,7 +6204,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     water: (app.water_time(), app.ripples.as_slice()),
                     audio: app.audio.totals.as_ref().map(|(_, t)| t),
                     quality: Some(&app.quality.table),
-                    memory: app.groups.ready_plans(),
+                    memory: (app.groups.ready_plans()).map(|p| (p, &app.census.1.groups[..])),
                     stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
                     ships: app.ships,
                     scene_path: &app.doc.path,
@@ -6213,7 +6253,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                         }
                         ViewAction::SetTransforms(edits) => {
                             for (path, t) in edits {
-                                if let Some(e) = app.doc.scene.get_mut(&path) {
+                                if let Some(mut e) = app.doc.scene.own(&path) {
                                     e.transform = t;
                                 }
                             }

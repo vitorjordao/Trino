@@ -18,6 +18,7 @@ use trino_scene::{
 };
 
 use crate::app::{App, Cmd};
+use crate::tools::Look;
 use crate::ui_tests::{leave_temp_project, temp_project_app_timed};
 
 /// Counts what the tests allocate, by thread: the bytes it asked for (a copy
@@ -161,6 +162,9 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
         (key: "sight", default: F32(4.0), min: 0.5, max: 8.0),
         (key: "door", default: Entity("")),
     ]),
+    (kind: "guard", fields: [
+        (key: "post", default: Block((entity: "")), block: "patrol"),
+    ]),
     (kind: "warp", fields: [
         (key: "to", default: Entity("")),
         (key: "lift", default: F32(0.25)),
@@ -190,6 +194,45 @@ pub const LARGE: &str = "scenes/large.scene.ron";
 /// The probe's path.
 pub fn probe(scene: &Scene) -> Vec<usize> {
     crate::ui_tests::find(scene, PROBE)
+}
+
+/// Select the probe and look at it from near, with a block that refers to
+/// another one: where on screen its middle is, which the Move tool drags
+/// anywhere.
+pub fn at_the_probe(h: &mut Harness<'static, App>) -> egui::Pos2 {
+    let path = probe(&h.state().doc.scene);
+    let app = h.state_mut();
+    app.cmds.push(Cmd::Select(Some(path.clone())));
+    let e = app.doc.scene.get_mut(&path).unwrap();
+    if !e.blocks().any(|b| b.kind == "guard") {
+        let mut blocks: Vec<_> = e.blocks().cloned().collect();
+        let post = PropValue::Block(Default::default());
+        blocks.push(PropsComponent::new("guard").with("post", post));
+        e.set_blocks(blocks);
+    }
+    let at = crate::ops::world_position(&app.doc.scene, &path).unwrap();
+    let eye = at + trino_core::Vec3::new(3.0, 9.0, -14.0);
+    app.scene_view.cam.look_from(eye, at);
+    settle(h);
+    let proj = crate::ui_tests_shell::scene_proj(h);
+    proj.project(at).expect("the probe in the view")
+}
+
+/// Put all there is under one entity, and select it.
+pub fn under_one_root(h: &mut Harness<'static, App>) {
+    let scene = &mut h.state_mut().doc.scene;
+    let mut root = Entity::new("root");
+    root.children = std::mem::take(&mut scene.entities);
+    scene.entities.push(root);
+    h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
+    settle(h);
+}
+
+/// Go on dragging something from the Assets panel into the view.
+pub fn carry(h: &mut Harness<'static, App>, material: &str, to: egui::Pos2) {
+    let payload = crate::viewport::AssetPayload::Material(material.into());
+    egui::DragAndDrop::set_payload(&h.ctx, payload);
+    h.hover_at(to);
 }
 
 #[test]
@@ -255,9 +298,19 @@ fn frames(
     runs: usize,
     mut edit: impl FnMut(&mut App, usize),
 ) -> (Cost, Cost) {
+    frames_of(h, runs, |h, i| edit(h.state_mut(), i))
+}
+
+/// [`frames`], what comes before each done to the window (one event at most:
+/// each has a frame).
+fn frames_of(
+    h: &mut Harness<'static, App>,
+    runs: usize,
+    mut before: impl FnMut(&mut Harness<'static, App>, usize),
+) -> (Cost, Cost) {
     let (mut frame, mut triangles) = (Vec::new(), Vec::new());
     for i in 0..runs {
-        edit(h.state_mut(), i);
+        before(h, i);
         frame.push(cost(|| h.step()));
         let shapes = h.output().shapes.clone();
         triangles.push(cost(|| drop(h.ctx.tessellate(shapes, 1.0))));
@@ -330,7 +383,7 @@ fn large_scene_table() {
 
         // A drag: the button is down, the entity moves on every frame.
         let shift = |a: &mut App, i: usize| {
-            let e = a.doc.scene.get_mut(&path).unwrap();
+            let mut e = a.doc.scene.own(&path).unwrap();
             e.transform.pos[1] = 1.0 + i as f32 * 0.25;
         };
         let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
@@ -383,7 +436,7 @@ fn large_scene_table() {
         both("idle, each one selected", frames(&mut h, 9, |_, _| ()));
         let shift = |a: &mut App, i: usize| {
             for path in &each {
-                a.doc.scene.get_mut(path).unwrap().transform.pos[1] = 1.0 + i as f32 * 0.25;
+                a.doc.scene.own(path).unwrap().transform.pos[1] = 1.0 + i as f32 * 0.25;
             }
         };
         h.drag_at(empty);
@@ -396,6 +449,88 @@ fn large_scene_table() {
         h.state_mut().cmds.push(Cmd::FocusTab(game));
         h.run_steps(12);
         both("idle, the Game view", frames(&mut h, 9, |_, _| ()));
+
+        // The Scene view's tools, on the one entity.
+        // (Shown: the undos above may have left it hidden.)
+        h.state_mut().doc.scene.get_mut(&path).unwrap().visible = true;
+        h.state_mut()
+            .cmds
+            .push(Cmd::FocusTab(crate::app::Tab::Scene));
+        h.run_steps(12);
+        let along = |mid: egui::Pos2, i: usize| mid + egui::vec2(7.0, 4.0) * (i % 24) as f32;
+        for (what, vertex, surface) in [
+            ("the Move tool", false, false),
+            ("the Move tool over surfaces", false, true),
+            ("the Move tool by a vertex", true, false),
+        ] {
+            let tools = &mut h.state_mut().scene_view.tools;
+            (tools.vertex, tools.surface) = (vertex, surface);
+            let mid = at_the_probe(&mut h);
+            h.hover_at(mid);
+            h.run_steps(3);
+            h.drag_at(mid);
+            h.step();
+            // (The first of them goes through what the drag can land on.)
+            let first = frames_of(&mut h, 1, |h, _| h.hover_at(along(mid, 2)));
+            row(&format!("{what}: it starts"), first.0);
+            both(
+                what,
+                frames_of(&mut h, 24, |h, i| h.hover_at(along(mid, i))),
+            );
+            assert!(h.state().scene_view.tools.dragging());
+            h.drop_at(mid);
+            h.run_steps(3);
+        }
+        let tools = &mut h.state_mut().scene_view.tools;
+        (tools.vertex, tools.pivot) = (false, crate::tools::Pivot::Center);
+        let mid = at_the_probe(&mut h);
+        both(
+            "edit a field, the pivot at the center",
+            frames(&mut h, 15, edit),
+        );
+        for look in [Look::Wireframe, Look::Colliders] {
+            h.state_mut().scene_view.tools.look = look;
+            settle(&mut h);
+            let what = look.label().to_lowercase();
+            let over = |h: &mut Harness<'static, App>, i| h.hover_at(along(mid, i));
+            both(
+                &format!("{what}, the pointer over it"),
+                frames_of(&mut h, 24, over),
+            );
+            both(&format!("{what}, edit a field"), frames(&mut h, 15, edit));
+            both(
+                &format!("{what}, the camera turns"),
+                frames(&mut h, 15, orbit),
+            );
+        }
+        h.state_mut().scene_view.tools.look = Look::Shaded;
+        settle(&mut h);
+        let over = |h: &mut Harness<'static, App>, i| carry(h, "materials/none", along(mid, i));
+        both(
+            "a material carried over the view",
+            frames_of(&mut h, 24, over),
+        );
+        egui::DragAndDrop::clear_payload(&h.ctx);
+        crate::ui_tests::click(&mut h, "Prop post");
+        both("the list of the blocks open", frames(&mut h, 15, |_, _| ()));
+        h.key_press(egui::Key::Escape);
+        h.run_steps(3);
+
+        // The level under one entity, as a level often is.
+        under_one_root(&mut h);
+        both(
+            "idle, the root of all selected",
+            frames(&mut h, 31, |_, _| ()),
+        );
+        h.drag_at(empty);
+        h.step();
+        let shift = |a: &mut App, i: usize| {
+            let mut root = a.doc.scene.own(&[0]).unwrap();
+            root.transform.pos[1] = 1.0 + i as f32 * 0.25;
+        };
+        both("drag the root of all", frames(&mut h, 15, shift));
+        h.drop_at(empty);
+        settle(&mut h);
         drop(h);
         leave_temp_project(&repo);
     }

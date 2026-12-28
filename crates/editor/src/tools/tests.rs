@@ -143,7 +143,6 @@ impl World {
             content: Default::default(),
             scene_rev: 0,
             rev: 1,
-            time: 0.0,
             animate: false,
             lod_preview: None,
             budgets: None,
@@ -541,6 +540,32 @@ fn the_center_is_the_middle_of_what_is_drawn() {
     input.scene_rev += 1;
     center(&mut tools, &input);
     assert_eq!(tools.work.gathered, 2 * once);
+}
+
+/// The center is that of what is selected now: another selection of the same
+/// scene, or the same with one more.
+#[test]
+fn the_center_follows_the_selection() {
+    let w = World::new(vec![
+        drawn("a", "box", [0.0; 3]),
+        drawn("b", "box", [4.0, 0.0, 0.0]),
+        drawn("c", "box", [8.0, 0.0, 0.0]),
+    ]);
+    let proj = view(Vec3::new(0.0, 2.0, -20.0), Vec3::ZERO);
+    let mut tools = Tools {
+        pivot: Pivot::Center,
+        ..Default::default()
+    };
+    let mut center = |active: usize, extra: &[Vec<usize>]| {
+        let path = [active];
+        let g = tools.gizmo(GizmoMode::Translate, &proj, &w.input(&path, extra));
+        g.unwrap().origin.x
+    };
+    assert_eq!(center(0, &[]), 0.0);
+    assert_eq!(center(1, &[]), 4.0);
+    assert_eq!(center(1, &[vec![0]]), 2.0);
+    assert_eq!(center(1, &[vec![0], vec![2]]), 4.0);
+    assert_eq!(center(1, &[vec![2]]), 6.0);
 }
 
 /// The space decides the gizmo's axes.

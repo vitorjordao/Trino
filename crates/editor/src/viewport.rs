@@ -126,7 +126,6 @@ pub struct ViewInput<'a> {
     pub scene_rev: u64,
     /// The content `resolved` is of.
     pub content: crate::kept::Content,
-    pub time: f32,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
     /// were this far away (both views), to see each switch live.
@@ -143,7 +142,7 @@ pub struct ViewInput<'a> {
     pub quality: Option<&'a trino_core::PresetTable>,
     /// The asset memory plans per console tier (the HUD's assets RAM line,
     /// issue #56).
-    pub memory: Option<&'a [trino_asset_pipeline::memory::MemoryPlan]>,
+    pub memory: Option<(&'a [trino_asset_pipeline::memory::MemoryPlan], &'a [String])>,
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
@@ -276,6 +275,8 @@ pub struct Viewport {
     pub show_colliders: bool,
     collider_marks: Overlay<Body>,
     pin_marks: Overlay<(Vec3, bool)>,
+    /// The boxes of the models selected: which, where, and of the active one.
+    outlines: Overlay<(ModelId, trino_core::Mat34, bool)>,
     collision: Option<CollisionLine>,
     /// Scene view: the screen-space AO as the scene sets it, forced on
     /// (defaults when the scene has none), off, or the occlusion alone.
@@ -331,6 +332,9 @@ pub struct Viewport {
     last_selected: Option<Vec<usize>>,
     grid: ModelId,
     pub stats: Stats,
+    /// Pictures of the scene drawn so far.
+    #[cfg(test)]
+    pub pictures: usize,
     hover: Option<Vec<usize>>,
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
@@ -393,7 +397,7 @@ impl Sight {
 /// What a rendered frame depended on: (content rev, size, asset generation,
 /// camera, animation time, the accessibility simulation's mode and
 /// contrast). Same key = skip the render.
-type RenderKey = (u64, (u32, u32), u64, [f32; 7], f32, (u8, bool));
+type RenderKey = (u64, (u32, u32), u64, [f32; 7], (u8, bool));
 
 impl Viewport {
     /// The last picture drawn, for tests.
@@ -431,6 +435,7 @@ impl Viewport {
             show_colliders: true,
             collider_marks: Overlay::default(),
             pin_marks: Overlay::default(),
+            outlines: Overlay::default(),
             collision: None,
             ao_view: AoView::Game,
             ao_rendered: AoView::Game,
@@ -462,6 +467,8 @@ impl Viewport {
             flash: None,
             last_selected: None,
             grid,
+            #[cfg(test)]
+            pictures: 0,
             stats: Stats {
                 items: 0,
                 tris: 0,
@@ -635,10 +642,23 @@ impl Viewport {
         Some(input.scene.environment.graded(&lut))
     }
 
+    /// Was it drawn in the last frame, or in this one? (Not while another tab
+    /// is over it.)
+    pub fn shown(&self, ctx: &egui::Context) -> bool {
+        ctx.cumulative_frame_nr() <= self.drawn + 1
+    }
+
     /// The marks laid out in the last frame, of items that may have one.
     #[cfg(test)]
     pub fn marks_made(&self) -> usize {
-        self.collider_marks.made + self.pin_marks.made
+        self.collider_marks.made + self.pin_marks.made + self.outlines.made
+    }
+
+    /// The budget's line of the colliders, as it was last made.
+    #[cfg(test)]
+    pub fn kept_collision_line(&self) -> Option<&str> {
+        let (_, line) = self.collision.as_ref()?;
+        line.as_ref().map(|l| l.0.as_str())
     }
 
     /// The entity under the pointer.
@@ -652,6 +672,7 @@ impl Viewport {
     pub fn keep_marks(&mut self, over: usize) {
         self.collider_marks.live = over;
         self.pin_marks.live = over;
+        self.outlines.live = over;
     }
 
     /// Internal resolution of this view's renderer.
@@ -1180,15 +1201,12 @@ impl Viewport {
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
-        let clocked = input.index.has(index::FLOWS | index::SCROLLS);
-        let moving = input.animate && clocked;
-        let anim_time = if moving { input.time } else { 0.0 };
+        // (What plays, flows or scrolls has a new `rev` on every frame.)
         let key = (
             input.rev,
             internal,
             input.project.generation,
             cam_key,
-            anim_time,
             // The simulation's mode and contrast pick slot colors and
             // outlines (issue #96).
             (input.access.1.cvd as u8, input.access.1.high_contrast),
@@ -1254,6 +1272,10 @@ impl Viewport {
             self.look_rendered = self.tools.look;
             self.stereo_rendered = (self.stereo_view, self.stereo_slider);
             self.render(input, internal);
+            #[cfg(test)]
+            {
+                self.pictures += 1;
+            }
             if size_changed {
                 self.reregister();
             }
@@ -1301,7 +1323,7 @@ impl Viewport {
         // The button may have been let go where nobody said so: behind
         // another tab, in another window. A drag does not outlive that.
         let frame = ui.ctx().cumulative_frame_nr();
-        let hidden = frame > self.drawn + 1;
+        let hidden = !self.shown(ui.ctx());
         self.drawn = frame;
         let away = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
         if hidden || ui.input(|i| i.events.iter().any(away)) {
@@ -1602,14 +1624,45 @@ impl Viewport {
             outline(&painter, &proj, input, part, stroke);
         }
         if !playing {
-            let mut active = input.selected.is_some();
-            for part in input.index.parts() {
-                let stroke = match std::mem::take(&mut active) {
-                    true => Stroke::new(1.6, c::ACCENT),
-                    false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
-                };
-                outline(&painter, &proj, input, part.clone(), stroke);
-            }
+            // The items of what is selected, one part after the other: a
+            // level is often one entity that holds the rest.
+            let parts = input.index.parts();
+            let mut all = 0;
+            let ends: Vec<usize> = parts
+                .iter()
+                .map(|p| {
+                    all += p.len();
+                    all
+                })
+                .collect();
+            let nth = |i: usize| {
+                let part = ends.partition_point(|end| *end <= i);
+                let item = parts[part].end - (ends[part] - i);
+                (item, part == 0 && input.selected.is_some())
+            };
+            let key = |i: usize| {
+                let (i, active) = nth(i);
+                let item = &input.resolved.items[i];
+                Some((item.model.as_ref()?.0, item.matrix, active))
+            };
+            let draw = |p: &egui::Painter, run: Range<usize>, _| {
+                for (i, active) in run.map(nth) {
+                    let stroke = match active {
+                        true => Stroke::new(1.6, c::ACCENT),
+                        false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
+                    };
+                    outline(p, &proj, input, i..i + 1, stroke);
+                }
+            };
+            let of = (of.0, input.index.chosen(), of.2);
+            let shown = (Frame::new(&painter, &proj, of), input.content);
+            let items = Items {
+                all,
+                selected: None,
+                held: &[],
+            };
+            let to = (&painter, &self.render_state);
+            self.outlines.show(to, shown, items, key, draw);
         }
         if !playing {
             let frame = Frame::new(&painter, &proj, of);
@@ -1789,7 +1842,7 @@ impl Viewport {
                 input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
-                input.memory.map(|m| (m, input.scene)),
+                input.memory,
                 collision,
             );
             if let Some(lines) = lines {
@@ -1888,7 +1941,7 @@ impl Viewport {
         budgets: Option<(&crate::budget::Budgets, crate::budget::Ships)>,
         tmem: Option<&std::collections::BTreeMap<u32, Option<u32>>>,
         audio: Option<&crate::audio::Totals>,
-        memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &Scene)>,
+        memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &[String])>,
         collision: Option<(String, crate::budget::Level)>,
     ) -> Option<Rect> {
         let ships = budgets.map_or(crate::budget::Ships::ALL, |b| b.1);
@@ -1937,11 +1990,10 @@ impl Viewport {
             SimProfile::N3ds => Some(trino_asset_pipeline::Platform::N3ds),
             _ => None,
         };
-        let assets_ram = memory.zip(console).and_then(|((plans, scene), console)| {
+        let assets_ram = memory.zip(console).and_then(|((plans, groups), console)| {
             let plan = plans
                 .iter()
                 .find(|p| p.platform == console && p.tier == self.tier)?;
-            let groups = trino_asset_pipeline::groups::scene_groups(scene);
             let refs: Vec<&str> = groups.iter().map(String::as_str).collect();
             let (line, level) = crate::budget::assets_ram_line(target.label(), plan, &refs);
             let color = match level {

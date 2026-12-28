@@ -1113,7 +1113,8 @@ mod tests {
             for step in 0..200 {
                 let at = dice.path(&front.scene);
                 match dice.roll(16) {
-                    0..=8 => w.change(front.scene.get_mut(&at).unwrap(), &mut dice),
+                    0..=4 => w.change(front.scene.get_mut(&at).unwrap(), &mut dice),
+                    5..=8 => w.change(&mut front.scene.own(&at).unwrap(), &mut dice),
                     9 => w.arrange(&mut front.scene, &mut dice),
                     10 => w.set(&mut front.scene, &mut dice),
                     11 => _ = front.undo(),

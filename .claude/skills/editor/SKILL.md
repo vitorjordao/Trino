@@ -319,8 +319,8 @@ Keys worth knowing (F1 lists all):
   on and stays: turn the view. **A path's points** (ADR 0108 §6, `tools/points.rs`): drag one; Shift + click
   or drag the line adds one there; Ctrl + click a point, or Delete with the mouse on it, deletes it. The view says
   what a click would do while Shift or Ctrl is held. A path's point comes before a center at its place, and
-  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is, `dots`,
-  `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
+  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is,
+  `dots`, `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
   before the closure. Only a UI test finds it: the tools' own tests have no `Context`.

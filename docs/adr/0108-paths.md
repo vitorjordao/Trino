@@ -29,7 +29,7 @@ Only `+ - * /`, comparisons and the core's `sqrt`: the same bits on every target
 - An open path begins and ends as if it went on straight. A closed one has no seam.
 - **A point written twice is a corner.** The curve comes to it heading straight from the point before and leaves
   straight for the next one, with a segment of length zero between. It is how one path has a sharp turn among
-  smooth ones, with no field for it, and the test holds it. (It was first written here that the two are one place;
+  smooth ones, with no field for it, and a test holds it. (It was first written here that the two are one place;
   they are not.)
 - Points are less than 1e18 m from each other. The square of much more is past what an `f32` holds, and the curve
   and the lengths are then not numbers; a check on each call would cost every path for one that nobody makes.
@@ -106,8 +106,8 @@ and it puts the point in the middle, where few are wanted.
 
 The place under the mouse is looked for on the lines the view draws and then on the curve itself, on the
 screen: half way there is not half way in the world. (`Path::segment` works a cubic out once for all of its
-places.) A point put in on a smooth segment is on the curve, which
-then goes through one point more and changes a little near it.
+places.) A point put in on a smooth segment is on the curve, which then goes through one point more and changes a
+little near it.
 
 ## Not done
 

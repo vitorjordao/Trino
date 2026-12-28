@@ -292,8 +292,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own
   changes, and follows it. For tools, `trino_scene` lists an instance's changes one at a time, gives one to
   the prefab and leaves the others, and puts instances in the place of entities, saying what is different.
-  Unpacking an instance keeps the references between its parts: they led nowhere.
-  Baked scenes are what they were.
+  Unpacking an instance keeps the references between its parts: they led nowhere. The editor does not open
+  a variant yet: its file is edited as text.
+  Baked scenes are what they were. `scene check` finds more: a material or a tint given to a part without a
+  model, and what a hidden instance removes that is not there.
+  For code that uses `trino_scene`: prefabs go in a `Library` with `insert_prefab`; `Library::variants` says
+  which are variants and what is wrong with them; `Override::stale_blocks` and `Override::collider_problem`
+  are gone, `Override::problems` and `part_problems` say what they did.
 - **Particle effects and cameras in scenes** (GitHub #339,
   [ADR 0107](docs/adr/0107-effects-and-cameras-on-entities.md)): `particles: Some((effect:
   "particles/embers"))` and `camera: Some((fov: 45.0, far: Some(20.0)))` on an entity or a prefab's part.

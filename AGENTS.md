@@ -1132,9 +1132,14 @@ since #122.
   - A variant is a `Prefab` with a `base`: `Prefab::root` is worked out by `Library::derive_variants`. Put
     prefabs in with `Library::insert_prefab`, never in the map by hand; check a file by `Prefab::as_written`.
   - `changes.rs`: `PrefabInstance::{changes, take}`, `Library::{apply_change_to_prefab,
-    apply_overrides_to_prefab, edit_instance, open_instance, close_instance, make_variant, replace_with}`; `prefab_as_scene` around an edit of a prefab's own
-    document (`./x` is from its root there).
-  - Tests: `crates/scene/tests/prefab_changes.rs`.
+    apply_overrides_to_prefab, make_variant}`; `prefab_as_scene` around an edit of a prefab's own document
+    (`./x` is from its root there). `edit.rs`: `Library::{edit_instance, open_instance, close_instance}`, whose
+    `Edited::notes` a tool shows. `replace.rs`: `Library::replace_with`.
+  - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
+    file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
+  - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
+  - Tests: `crates/scene/tests/prefab_changes.rs`, `prefab_edges.rs`, and `prefab_random.rs` (a thousand worlds
+    from seeds: run it with more `SEEDS` after a change here).
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.

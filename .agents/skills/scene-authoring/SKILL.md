@@ -470,7 +470,8 @@ Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
   components; `material` and `tint` go over the new model.
 - `removed: true`: the part and what is under it are not in this instance.
 - `added: [(name: "blade", ..)]`: entities under the part, after its own children. `./x` in their props
-  is from the prefab's root. No other override can target one: edit it where it is written.
+  is from the prefab's root. No other override can target one: edit it where it is written. An instance of
+  the same prefab can be one of them; in the prefab's own file it is a cycle.
 
 **A variant** is a prefab file with a `base` and no `root`. It follows its base, but where it has its own:
 
@@ -481,6 +482,8 @@ Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
 ```
 
 An instance of it names parts as an instance of the base does (`gate/post/arm`: the root's name is the base's).
+The editor does not open a variant yet: edit its file as text. `scene check` says what is wrong with one in its
+own file, not in the scenes that use it.
 
 ## Loop
 

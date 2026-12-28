@@ -204,7 +204,7 @@ fn a_variant_is_not_opened_and_its_file_stays() {
     let Some((mut h, tmp, repo)) = made else {
         return;
     };
-    fn run(h: &mut egui_kittest::Harness<crate::App>, cmd: Cmd) -> Vec<String> {
+    fn run(h: &mut egui_kittest::Harness<crate::app::App>, cmd: Cmd) -> Vec<String> {
         let from = h.state().log.entries.len();
         h.state_mut().cmds.push(cmd);
         h.run_steps(4);

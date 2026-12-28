@@ -409,10 +409,19 @@ impl Doc {
         gone
     }
 
+    /// How what another program wrote gets here, for the end of a sentence.
+    pub fn how_to_load(&self) -> &'static str {
+        let text = std::fs::read_to_string(&self.path).unwrap_or_default();
+        match crate::app::parse_doc(&self.kind, &text) {
+            Ok(_) => "File › Revert loads what the file has",
+            Err(_) => "what the file has can not be read until it is corrected",
+        }
+    }
+
     /// May a save write over what the file has? Not over another program's text
     /// that the person was not told a save replaces, and only when it is a save
     /// they asked for. The error tells them.
-    fn may_write(&mut self, by: Saving) -> Result<(), String> {
+    pub fn may_write(&mut self, by: Saving) -> Result<(), String> {
         let how = match (self.theirs, by) {
             (Theirs::No, _) | (Theirs::Told | Theirs::Warned, Saving::Asked) => return Ok(()),
             (_, Saving::Asked) => "Save again to replace them",
@@ -423,9 +432,9 @@ impl Doc {
             false => Theirs::Warned,
         };
         Err(format!(
-            "{} not saved: it has another program's changes, which these edits were not made on. \
-             {how}, File › Revert loads them",
-            self.path.display()
+            "{} has another program's changes, which are not in what is shown here. {how}; {}",
+            self.path.display(),
+            self.how_to_load()
         ))
     }
 
@@ -441,7 +450,7 @@ impl Doc {
     /// only way there is, so that no save forgets what [`refuse`](Self::refuse)
     /// was told.
     pub fn save(&mut self, by: Saving) -> Result<Vec<String>, String> {
-        self.may_write(by)?;
+        self.may_write(by).map_err(|e| format!("not saved: {e}"))?;
         if let DocKind::Prefab { logical } = &self.kind {
             // (It may be one since it was opened.)
             let there = std::fs::read_to_string(&self.path).unwrap_or_default();
@@ -900,6 +909,13 @@ mod tests {
             assert!(d.save(OnTheWay).unwrap_err().contains("File › Save"));
         }
         assert!(there(&d));
+        // A write that fails leaves it refused.
+        std::fs::remove_file(&d.path).unwrap();
+        std::fs::create_dir(&d.path).unwrap();
+        assert!(d.save(Asked).unwrap_err().contains("cannot write"));
+        std::fs::remove_dir(&d.path).unwrap();
+        write(&d);
+        assert!(d.save(OnTheWay).is_err() && there(&d));
         d.save(Asked).unwrap();
         assert!(!there(&d));
         d.save(OnTheWay).unwrap();
@@ -947,6 +963,16 @@ mod tests {
         let _ = d.move_file(dir.path().join("z.scene.ron"));
         d.save(OnTheWay).unwrap();
         assert!(std::fs::read_to_string(here).unwrap() == "theirs");
+
+        // Revert is offered for what it can load.
+        for (text, revert) in [("theirs", false), (&*Scene::new("theirs").to_ron(), true)] {
+            std::fs::write(&d.path, text).unwrap();
+            d.refuse();
+            let said = d.save(Asked).unwrap_err();
+            assert_eq!(said.contains("File › Revert"), revert, "{said}");
+            assert_eq!(said.contains("until it is corrected"), !revert, "{said}");
+            assert!(!said.contains("edits"), "there are none: {said}");
+        }
 
         // Its own text again, or theirs taken: nothing is in the way.
         for take in [true, false] {

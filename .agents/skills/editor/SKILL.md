@@ -400,7 +400,8 @@ Keys worth knowing (F1 lists all):
   first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
   file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
   something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
-  on the way to does not happen.
+  on the way to does not happen; Play asks `Doc::may_write` with nothing to save too. The text of a prefab's
+  file is read with `prefab_text`, to open it as to write over it: the library keeps the last good one.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.

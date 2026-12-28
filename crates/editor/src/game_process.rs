@@ -32,7 +32,9 @@ const LAST_WORDS: Duration = Duration::from_millis(500);
 /// (`exec > >(tee bake.log)`): it is ended ([`GameProcess::leaves_nothing`])
 /// once nothing came for this long, or at [`QUIETS`] times this if it never
 /// stops printing.
+#[cfg(unix)]
 const QUIET: Duration = Duration::from_secs(1);
+#[cfg(unix)]
 const QUIETS: u32 = 10;
 
 pub struct GameProcess {
@@ -58,7 +60,9 @@ pub struct GameProcess {
     leaves_nothing: bool,
     /// When it was seen to have ended, before it is reaped, and how long
     /// what it left may be quiet: [`QUIET`].
+    #[cfg(unix)]
     over: Option<Instant>,
+    #[cfg(unix)]
     quiet: Duration,
     /// Something still held the pipes when they were given up.
     cut: bool,
@@ -305,7 +309,9 @@ impl GameProcess {
             first_error: None,
             last: None,
             leaves_nothing: false,
+            #[cfg(unix)]
             over: None,
+            #[cfg(unix)]
             quiet: QUIET,
             cut: false,
             ended: None,

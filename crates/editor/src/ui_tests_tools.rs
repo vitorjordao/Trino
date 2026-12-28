@@ -64,15 +64,12 @@ pub(crate) fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
 }
 
 pub(crate) fn select(h: &mut Harness<'static, App>, names: &[&str]) {
-    let mut paths: Vec<Vec<usize>> = names
+    let paths: Vec<Vec<usize>> = names
         .iter()
         .map(|n| find(&h.state().doc.scene, n))
         .collect();
-    let active = paths.remove(0);
-    h.state_mut().cmds.push(Cmd::Select(Some(active)));
-    h.run_steps(3);
-    h.state_mut().doc.extra = paths;
-    h.run_steps(2);
+    h.state_mut().cmds.push(Cmd::SelectMany(paths));
+    h.run_steps(5);
 }
 
 fn transform(h: &Harness<'static, App>, name: &str) -> Transform {
@@ -105,7 +102,7 @@ pub(crate) fn proj(h: &Harness<'static, App>) -> Proj {
 fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
     let proj = proj(h);
     let doc = &h.state().doc;
-    let sel = doc.selected.clone().unwrap();
+    let sel = doc.sel.active().cloned().unwrap();
     let t = tools(h);
     let own = t.space == Space::Local || h.state().scene_view.gizmo == GizmoMode::Scale;
     let frame = if own {
@@ -415,7 +412,10 @@ fn snap_steps_of_the_session_and_of_the_project() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(h.query_by_label("Move step").is_none(), "closed");
-    assert!(h.state().doc.selected.is_some(), "and that is all Esc did");
+    assert!(
+        h.state().doc.sel.active().is_some(),
+        "and that is all Esc did"
+    );
     let x = moved(&mut h);
     assert_eq!(x, 1.2, "a multiple of the step, not of the way");
 
@@ -595,7 +595,7 @@ fn a_drag_ends_with_what_it_dragged() {
     // (And with no drag Esc is the selection's again.)
     h.key_press(Key::Escape);
     h.run_steps(2);
-    assert_eq!(h.state().doc.selected, None);
+    assert_eq!(h.state().doc.sel.active(), None);
 
     // Ctrl+Z.
     select(&mut h, &["a"]);
@@ -1092,7 +1092,8 @@ fn wireframe_and_colliders_only() {
         h.drop_at(at);
         h.run_steps(3);
         let doc = &h.state().doc;
-        doc.selected
+        doc.sel
+            .active()
             .as_ref()
             .map(|p| doc.scene.get(p).unwrap().name.clone())
     };

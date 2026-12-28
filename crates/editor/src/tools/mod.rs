@@ -12,6 +12,7 @@
 //! | [`gizmo`], [`drag`] | the handles drawn, and a drag on one |
 //! | [`knobs`] | the Shape tool: dots on colliders, lights, props and the sun |
 //! | [`volume`] | a box, a ball, a capsule or a place, and what a dot does to it |
+//! | [`points`] | a path: its line, a point moved, put in and taken out |
 //! | [`prop_gizmo`] | the gizmos a project's schema gives its props |
 //! | [`targets`] | the vertices and the surfaces a drag lands on |
 //! | [`wire`] | the wireframe view |
@@ -26,6 +27,7 @@ pub mod gizmo;
 pub mod group;
 pub mod handle;
 pub mod knobs;
+pub mod points;
 pub mod prop_gizmo;
 pub mod snap;
 pub mod targets;

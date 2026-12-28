@@ -676,6 +676,16 @@ since #122.
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Play the game on the open scene (2026-12-28, ADR 0100, issue #328):** `docs/PLAY_FROM_EDITOR.md` is the
+  contract.
+  - `Platform::play_link` (`trino_core::play_link`, `None` by default): what to open, `next_change`, `clock`
+    (Pause, Step). The host's side is `trino_platform_pc::play_link` (variables, control file, both ends) and
+    `runner-pc/src/play.rs` (`PlayHost`). No link in a package, a recording, a replay or online play.
+  - `asset-pipeline/src/watch.rs::watch_project` names the files that changed; the editor and the game bake
+    into one folder in turns (`record::turn`) and `write_if_changed` replaces a file whole.
+  - Editor: `play_game.rs` (what Play runs, from where), `after_save.rs` (`[editor] after_save`, the person's
+    Allow; every place that writes a scene or a prefab calls `AfterSave::saved`).
+  - Tests: `crates/runner-pc/tests/play_link.rs` (with `--features watch`), `crates/editor/src/ui_tests_play.rs`.
 - **Transform tools in the editor (2026-12-27, ADR 0101, issue #332):** `crates/editor/src/tools/`.
   - World or local axes (X), the active entity or the center as the pivot (Z), and the whole selection
     turned and stretched as one body (`group.rs`). A turn writes positions and rotations, a stretch
@@ -701,6 +711,31 @@ since #122.
   what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
   editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
   by decision: write `*.material.ron` files, or play the open scene.
+- **Paths (2026-12-28, ADR 0108, issue #338):** `trino_core::path::Path` over a
+  `const`, a slice or a baked `Vec3s`: straight or centripetal Catmull-Rom, open or closed, by segment or by
+  distance, the same bits on every target.
+  - `gizmo: Path(closed: .., smooth: ..)` (`schema::GizmoSwitch`: `true`, `false` or a `Bool` field's key).
+    `tools/prop_gizmo.rs::path` is the one the Scene view draws and the Inspector measures: the points are
+    placed in the world first, since a curve does not survive an uneven scale.
+  - The Shape tool moves its points, adds one (Shift on the line) and deletes one (Ctrl + click, Delete over it):
+    `tools/points.rs` has the sums, `tools/knobs.rs` the gestures. A path's point comes before a center at its
+    place. What the view takes a key for it also takes the key's repeats and next taps for, and the Delete
+    after a Ctrl + click (`Viewport::{deleting, deleted_at}`): they would be the entity's.
+  - A point written twice is a corner in a smooth path. `Path::segment` is one segment for many places on it.
+  - Lengths are measured where the entity is, hidden or not: axes under a stretched parent are not square.
+  - Tests: `crates/core/tests/path.rs`, `tools/{prop_gizmo,points}.rs`, `tools/knobs/tests.rs`,
+    `ui_tests_paths.rs`.
+- **The Inspector on several entities (2026-12-28, ADR 0109, issue #330):** no format changes. The panels
+  edit the active entity; `multi::Edit` gives what changed from the copy kept before them, leaf by leaf and never
+  the whole value, to the others selected (`crates/editor/src/multi/`), so a panel has no second form. The
+  selection is `Doc::sel`, set whole. A button that is no edit of a value asks `marks.each(|e| ..)`, done to each
+  with its own values. A new component or field:
+  - is listed in `multi/fields.rs` (its macros destructure, so the build asks) and in `multi::{write, differ}`;
+  - has its row drawn with `marks.row("component.field")` (`panels/marks.rs`), which gives the ≠, the bar of what
+    is not the default and the menu of its label. `multi/tests.rs` fails on a path that is no field, and on one
+    that names something and is not in `multi::NO_DEFAULT`.
+  - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
+  - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

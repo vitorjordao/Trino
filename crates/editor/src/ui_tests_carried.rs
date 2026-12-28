@@ -424,7 +424,7 @@ fn the_scene_view_looks_through_a_camera() {
         e.camera.as_mut().unwrap().far = Some(far);
         h.run_steps(3);
         press_at(&mut h, at, 1);
-        assert_eq!(h.state().doc.selected, want, "far {far}");
+        assert_eq!(h.state().doc.sel.active().cloned(), want, "far {far}");
         let doc = &mut h.state_mut().doc;
         doc.select_only(None);
         h.run_steps(2);
@@ -877,7 +877,7 @@ fn through_a_camera_the_picture_is_the_games() {
         let i = seen_at(h, "eye", size(h), Vec3::new(next[0], next[1], next[2])) / 4;
         let p = Vec2::new((i % w as usize) as f32, (i / w as usize) as f32);
         press_at(h, scene_proj(h).rect.min + p, 1);
-        h.state().doc.selected.clone()
+        h.state().doc.sel.active().cloned()
     };
     assert_ne!(picked(&mut h), Some(vec![2, 0]));
     for i in [1, 2] {
@@ -1209,7 +1209,7 @@ fn the_selected_camera_has_a_picture() {
     // A click on it is not one on the scene; its button looks through.
     let place = crate::carried::picture_place(scene_proj(&h).rect).unwrap();
     press_at(&mut h, place.center(), 1);
-    assert_eq!(h.state().doc.selected, Some(path.clone()));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(path.clone()));
     press_at(&mut h, place.right_top() + Vec2::new(-18.0, 12.0), 1);
     assert_eq!(through(&h), Some(path));
     assert!(picture(&h).is_none(), "the view is its picture");

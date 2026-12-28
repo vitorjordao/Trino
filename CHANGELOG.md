@@ -66,6 +66,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **Play in the editor asks the project's game to open the open scene**
+  ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
+  the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from
+  its own beginning, as before, and the button repeats the last choice in that project.
+- **A running game reloads what the editor has already baked.** Both bake into `target/assets/pc`; the one
+  that came second found nothing to write and did not reload. Two programs that bake into one folder now
+  also take turns, and a baked file is replaced whole.
+- **A program that prints without end no longer fills the editor's memory** (Play, Run in Browser): the
+  Console counts the lines it does not show. Output that is not UTF-8 is read on: it closed the pipe, and
+  the game died of its next line.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -187,6 +197,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   engine from before them refuses one that has them. For tools in Rust: `trino_scene::schema::PropGizmo` was an
   enum of the four shapes and is a struct with the options; the shapes are `GizmoShape`, in its field `shape`
   (`GizmoShape::Box.into()` is a gizmo without options).
+- **A game can be played from the editor on the open scene** ([PLAY_FROM_EDITOR.md](docs/PLAY_FROM_EDITOR.md),
+  [ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). `Platform::play_link` gives it
+  the scene and the point to start at (the scene's own, the Scene view's focus, the selected entity), each
+  file saved while it runs, and a clock for the editor's Pause (F9) and Step (F10). It is plain data, so a
+  game with levels of its own uses it too; `RunConfig::watch` names their folders. The `showcase` template
+  takes part. `None` on the consoles, the Web and in a package.
+- **`[editor] after_save` in `trino.toml`**: a command of the project's that the editor runs after a scene or
+  prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
+  Allow is pressed there. Play waits for it, and does not start when it fails.
+- **Pause and Step in Play here**, with the same keys.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;
@@ -229,8 +249,29 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   show, a platform's variant or the prefab having its own there, nothing is written and the editor says
   what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
   the logical paths, and a new material may be named with one (`props/bark`).
+- **The Inspector edits every entity selected** (editor, GitHub #330,
+  [ADR 0109](docs/adr/0109-several-entities-at-once.md)): what they differ in shows a dash, and what an edit
+  changes (an axis, an element of a list, a tag) is written to all, with nothing beside it, as one step to undo.
+  A position, an angle or a scale dragged, or stepped with the arrow keys, moves each entity's own; typed, it is
+  the same in all. A reset puts each back to its own defaults. References to entities, blocks and assets are searched by
+  typing, take what is dragged from the Hierarchy or from Assets, and have a button that goes to what they name.
+  The elements of a list are dragged into order and copied. What is not at its default is marked, and goes back
+  by field, by block or by component. The values of a block or of a component are copied and pasted between
+  entities.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
+- **A path through points, straight or smooth** (every target, GitHub #338,
+  [ADR 0108](docs/adr/0108-paths.md)): `trino_core::path::Path` over a `const` or over the points of an
+  entity's data in a baked scene. It says where it is by segment and by the distance along it, where it
+  is heading, and how long it is, with the same bits on every target.
+- **Closed and smooth paths in the editor** (GitHub #338, ADR 0108): `gizmo: Path(closed: "loop", smooth: true)`
+  in `assets/props.schema.ron`, each `true`, `false` or the key of a `Bool` field. The Scene view draws the
+  curve a game walks, and the Inspector shows its length and each segment's. A schema without them reads, and
+  is written, as before; an engine from before them refuses one that has them.
+- **A path's points in the Scene view** (editor, GitHub #338, ADR 0108): with the Shape tool (T) drag a point;
+  Shift + click or drag the path's line to add one there; Ctrl + click a point, or press Delete with the
+  mouse on it, to delete it. Each is one undo step, and the magnet's steps, the grid and the vertex and
+  surface snap apply.
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:
@@ -280,9 +321,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   names a wrong one down to `stops[1].wait`, hidden or not, the Inspector edits each, and `get_enum`, `get_flags`,
   `get_struct`, `get_block` and `get_curve` read them with no allocation. `assets/props.schema.ron` can be
   written by a project's own tool: its format is stable. A scene that uses none keeps its bytes. A
-  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. What the engine writes of
-  a scene, a prefab, a material, a schema or a UI screen ends its lines with `\n` on Windows too (it was
-  `\r\n` there); saving over a file whose lines end with `\r\n` in place still keeps them.
+  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. Every RON text
+  the engine writes ends its lines with `\n` on Windows too (it was `\r\n` there); saving over a scene or a
+  prefab whose lines end with `\r\n` in place still keeps them, and an animation graph is written whole, its
+  opening comments too. A tool that writes RON of its own starts from
+  `trino_scene::pretty_config()`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

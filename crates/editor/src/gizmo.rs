@@ -492,6 +492,17 @@ impl OrbitCam {
         self.goal_yaw = d.x.atan2(-d.z);
     }
 
+    /// Where the view is going, once its ease has ended.
+    pub fn settled(&self) -> OrbitCam {
+        OrbitCam {
+            target: self.goal_target,
+            yaw: self.goal_yaw,
+            pitch: self.goal_pitch,
+            dist: self.goal_dist,
+            ..*self
+        }
+    }
+
     /// Be there at once (as near `target` as asked, however near that is).
     pub fn put(&mut self, eye: Vec3, target: Vec3) {
         self.look_from(eye, target);

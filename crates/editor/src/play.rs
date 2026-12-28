@@ -285,6 +285,10 @@ pub struct PlaySession {
     pub players: PlayersSim,
     pub recording: Option<Recording>,
     pub replay: Option<ReplayView>,
+    /// Pause and Step (a replay has its own, the scrubber's:
+    /// [`PlaySession::paused`]).
+    held: bool,
+    due: u32,
     /// The scene's name (recordings carry it: `scene/<name>`).
     pub scene_name: String,
     effects: Effects,
@@ -361,6 +365,8 @@ impl PlaySession {
             players: PlayersSim::from_env(),
             recording: None,
             replay: None,
+            held: false,
+            due: 0,
             scene_name: scene.name.clone(),
         })
     }
@@ -372,6 +378,30 @@ impl PlaySession {
         self.last = now;
         self.frames += 1;
         dt
+    }
+
+    pub fn paused(&self) -> bool {
+        self.replay.as_ref().map_or(self.held, |r| !r.playing)
+    }
+
+    /// Hold the game as it is, or let it go on.
+    pub fn set_paused(&mut self, on: bool) {
+        match &mut self.replay {
+            Some(r) => r.playing = !on,
+            None => (self.held, self.due) = (on, 0),
+        }
+    }
+
+    /// One frame more (a sixtieth of a second, or the replay's next), held
+    /// before and after it.
+    pub fn step_once(&mut self) {
+        if !self.paused() {
+            self.set_paused(true);
+        }
+        match self.replay.as_ref().map(|r| r.pos + 1) {
+            Some(next) => self.seek(next),
+            None => self.due += 1,
+        }
     }
 
     /// The name a recording of this scene carries (`scene/<name>`).
@@ -397,6 +427,14 @@ impl PlaySession {
             }
             return;
         }
+        let dt = match (self.held, self.due) {
+            (false, _) => dt,
+            (true, 0) => return,
+            (true, _) => {
+                self.due -= 1;
+                trino_core::play_link::STEP_SECONDS
+            }
+        };
         let players = self.players.poll(down, self.frames);
         Self::advance(&mut self.game, &mut self.platform, &players, dt);
         self.effects.step(&self.game, self.particle_scale, dt);
@@ -701,6 +739,67 @@ mod tests {
         r.seek(300);
         assert_eq!(trino_core::Game::state_hash(r.game.as_ref()), end);
         assert_eq!(r.replay.as_ref().unwrap().diverged, None);
+    }
+
+    /// Pause holds the game and what it records; Step is one sixtieth of a
+    /// second, held again after it. A replay's Step is its next frame.
+    #[test]
+    fn pause_holds_and_step_goes_one_frame_on() {
+        let mut s = showcase_session();
+        let hash = |s: &PlaySession| trino_core::Game::state_hash(s.game.as_ref());
+        let forward = |k| k == egui::Key::W;
+        s.begin_recording();
+        s.step(forward, 1.0 / 60.0);
+        s.set_paused(true);
+        let held = hash(&s);
+        for _ in 0..5 {
+            s.step(forward, 1.0 / 60.0);
+        }
+        assert_eq!((hash(&s), s.recorded()), (held, Some(1)));
+        s.step_once();
+        for _ in 0..5 {
+            s.step(forward, 0.1);
+        }
+        assert!(s.paused() && hash(&s) != held);
+        assert_eq!(s.recorded(), Some(2), "one frame, not five");
+        // From a running game, Step holds it.
+        s.set_paused(false);
+        s.step(forward, 1.0 / 60.0);
+        s.step_once();
+        s.step(forward, 1.0 / 60.0);
+        s.step(forward, 1.0 / 60.0);
+        assert!(s.paused());
+        assert_eq!(s.recorded(), Some(4));
+        let end = hash(&s);
+        let bytes = s.end_recording().unwrap();
+        let dts: Vec<f32> = {
+            let mut r = showcase_session();
+            r.load_replay(&bytes, "test").unwrap();
+            r.replay
+                .as_ref()
+                .unwrap()
+                .frames
+                .iter()
+                .map(|f| f.dt)
+                .collect()
+        };
+        assert!(
+            dts.iter().all(|dt| (dt - 1.0 / 60.0).abs() < 1e-6),
+            "{dts:?}"
+        );
+
+        let mut r = showcase_session();
+        r.load_replay(&bytes, "test").unwrap();
+        r.step_once();
+        assert!(r.paused());
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1);
+        r.step(|_| false, 0.0);
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1, "held");
+        r.set_paused(false);
+        for _ in 0..3 {
+            r.step(|_| false, 0.0);
+        }
+        assert_eq!(hash(&r), end);
     }
 
     /// A two-player recording of the showcase scene for screenshots and

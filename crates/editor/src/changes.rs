@@ -644,7 +644,10 @@ fn among(a: &mut [Entity], b: &mut [Entity], i: usize) -> Option<usize> {
     let (whole, mut own) = (a[i].clone(), own_of(&mut a[i]));
     let mut find = |same: &mut dyn FnMut(&mut Entity) -> bool, twins: bool| {
         let mut of = |l: &mut [Entity]| -> Vec<usize> {
-            let same = l.iter_mut().enumerate().filter_map(|(k, e)| same(e).then_some(k));
+            let same = l
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(k, e)| same(e).then_some(k));
             same.collect()
         };
         let (was, now) = (of(a), of(b));
@@ -814,39 +817,166 @@ mod tests {
         type Edit = fn(&mut Scene);
         let edits: [(&str, &[usize], Edit, Option<&[usize]>); 23] = [
             ("nothing", &[1, 1], |_| (), Some(&[1, 1])),
-            ("renamed", &[3], |s| s.entities[3].name = "x".into(), Some(&[3])),
-            ("moved", &[3], |s| s.entities[3].transform.pos[0] = 9.0, Some(&[3])),
-            ("what holds it renamed", &[1, 1], |s| s.entities[1].name = "x".into(), Some(&[1, 1])),
-            ("one before deleted", &[3], |s| drop(s.entities.remove(0)), Some(&[2])),
-            ("one before put", &[1, 1], |s| s.entities.insert(0, Entity::new("n")), Some(&[2, 1])),
-            ("one beside it put", &[1, 1], |s| s.entities[1].children.insert(0, Entity::new("n")), Some(&[1, 2])),
-            ("one after deleted", &[1, 1], |s| drop(s.entities.remove(2)), Some(&[1, 1])),
+            (
+                "renamed",
+                &[3],
+                |s| s.entities[3].name = "x".into(),
+                Some(&[3]),
+            ),
+            (
+                "moved",
+                &[3],
+                |s| s.entities[3].transform.pos[0] = 9.0,
+                Some(&[3]),
+            ),
+            (
+                "what holds it renamed",
+                &[1, 1],
+                |s| s.entities[1].name = "x".into(),
+                Some(&[1, 1]),
+            ),
+            (
+                "one before deleted",
+                &[3],
+                |s| drop(s.entities.remove(0)),
+                Some(&[2]),
+            ),
+            (
+                "one before put",
+                &[1, 1],
+                |s| s.entities.insert(0, Entity::new("n")),
+                Some(&[2, 1]),
+            ),
+            (
+                "one beside it put",
+                &[1, 1],
+                |s| s.entities[1].children.insert(0, Entity::new("n")),
+                Some(&[1, 2]),
+            ),
+            (
+                "one after deleted",
+                &[1, 1],
+                |s| drop(s.entities.remove(2)),
+                Some(&[1, 1]),
+            ),
             ("deleted", &[3], |s| drop(s.entities.remove(3)), None),
-            ("deleted, another like it after it", &[1, 1], |s| drop(s.entities[1].children.remove(1)), None),
-            ("deleted with what holds it", &[1, 1], |s| drop(s.entities.remove(1)), None),
-            ("a copy after it", &[1, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[1, 1])),
-            ("a copy of the other", &[2, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[3, 1])),
-            ("put under another", &[3], |s| { let e = s.entities.remove(3); s.entities[0].children.push(e) }, Some(&[0, 0])),
-            ("another put before it in an edit of the list above", &[1, 1], |s| {
-                s.entities[0].name = "n".into();
-                s.entities.push(Entity::new("m"));
-                let mut other = s.entities[1].children[1].clone();
-                other.transform.pos[0] = 7.0;
-                s.entities[1].children.insert(1, other);
-            }, Some(&[1, 2])),
+            (
+                "deleted, another like it after it",
+                &[1, 1],
+                |s| drop(s.entities[1].children.remove(1)),
+                None,
+            ),
+            (
+                "deleted with what holds it",
+                &[1, 1],
+                |s| drop(s.entities.remove(1)),
+                None,
+            ),
+            (
+                "a copy after it",
+                &[1, 1],
+                |s| {
+                    let e = s.entities[1].clone();
+                    s.entities.insert(2, e)
+                },
+                Some(&[1, 1]),
+            ),
+            (
+                "a copy of the other",
+                &[2, 1],
+                |s| {
+                    let e = s.entities[1].clone();
+                    s.entities.insert(2, e)
+                },
+                Some(&[3, 1]),
+            ),
+            (
+                "put under another",
+                &[3],
+                |s| {
+                    let e = s.entities.remove(3);
+                    s.entities[0].children.push(e)
+                },
+                Some(&[0, 0]),
+            ),
+            (
+                "another put before it in an edit of the list above",
+                &[1, 1],
+                |s| {
+                    s.entities[0].name = "n".into();
+                    s.entities.push(Entity::new("m"));
+                    let mut other = s.entities[1].children[1].clone();
+                    other.transform.pos[0] = 7.0;
+                    s.entities[1].children.insert(1, other);
+                },
+                Some(&[1, 2]),
+            ),
             // (It stays where it is in the world, so its own place is another.)
-            ("put under another that is elsewhere", &[3], |s| {
-                let mut e = s.entities.remove(3);
-                e.transform.pos[0] = -4.0;
-                s.entities[1].children.insert(0, e)
-            }, Some(&[1, 0])),
-            ("what holds it under another", &[2, 1], |s| { let e = s.entities.remove(2); s.entities[0].children.push(e) }, Some(&[0, 0, 1])),
-            ("another put under it", &[3], |s| { let e = s.entities.remove(0); s.entities[2].children.push(e) }, Some(&[2])),
-            ("another order", &[1, 1], |s| s.entities.swap(1, 2), Some(&[2, 1])),
-            ("the first last", &[3], |s| s.entities.rotate_left(1), Some(&[2])),
-            ("all moved", &[1, 1], |s| s.entities.iter_mut().for_each(|e| e.transform.pos[0] += 4.0), Some(&[1, 1])),
-            ("taken out, what held it deleted", &[1, 1], |s| { let mut e = s.entities.remove(1); s.entities.push(e.children.remove(1)) }, Some(&[3])),
-            ("another in its place", &[3], |s| s.entities[3] = Entity::new("z"), None),
+            (
+                "put under another that is elsewhere",
+                &[3],
+                |s| {
+                    let mut e = s.entities.remove(3);
+                    e.transform.pos[0] = -4.0;
+                    s.entities[1].children.insert(0, e)
+                },
+                Some(&[1, 0]),
+            ),
+            (
+                "what holds it under another",
+                &[2, 1],
+                |s| {
+                    let e = s.entities.remove(2);
+                    s.entities[0].children.push(e)
+                },
+                Some(&[0, 0, 1]),
+            ),
+            (
+                "another put under it",
+                &[3],
+                |s| {
+                    let e = s.entities.remove(0);
+                    s.entities[2].children.push(e)
+                },
+                Some(&[2]),
+            ),
+            (
+                "another order",
+                &[1, 1],
+                |s| s.entities.swap(1, 2),
+                Some(&[2, 1]),
+            ),
+            (
+                "the first last",
+                &[3],
+                |s| s.entities.rotate_left(1),
+                Some(&[2]),
+            ),
+            (
+                "all moved",
+                &[1, 1],
+                |s| {
+                    s.entities
+                        .iter_mut()
+                        .for_each(|e| e.transform.pos[0] += 4.0)
+                },
+                Some(&[1, 1]),
+            ),
+            (
+                "taken out, what held it deleted",
+                &[1, 1],
+                |s| {
+                    let mut e = s.entities.remove(1);
+                    s.entities.push(e.children.remove(1))
+                },
+                Some(&[3]),
+            ),
+            (
+                "another in its place",
+                &[3],
+                |s| s.entities[3] = Entity::new("z"),
+                None,
+            ),
         ];
         for (what, path, edit, want) in edits {
             assert_eq!(carried(&s, path, edit).as_deref(), want, "{what}");
@@ -854,13 +984,25 @@ mod tests {
         // Two of one name side by side: in another order each keeps its own,
         // and the one left is not the one deleted.
         let mut twins = Scene::new("t");
-        twins.entities = [0.0, 9.0].map(|x| Entity::new("eye").at([x, 0.0, 0.0])).into();
-        assert_eq!(carried(&twins, &[0], |s| s.entities.swap(0, 1)), Some(vec![1]));
+        twins.entities = [0.0, 9.0]
+            .map(|x| Entity::new("eye").at([x, 0.0, 0.0]))
+            .into();
+        assert_eq!(
+            carried(&twins, &[0], |s| s.entities.swap(0, 1)),
+            Some(vec![1])
+        );
         assert_eq!(carried(&twins, &[0], |s| drop(s.entities.remove(0))), None);
-        assert_eq!(carried(&twins, &[1], |s| drop(s.entities.remove(0))), Some(vec![0]));
+        assert_eq!(
+            carried(&twins, &[1], |s| drop(s.entities.remove(0))),
+            Some(vec![0])
+        );
         // Moved together by as much as there is between them, nothing tells
         // the first from the second: it is let go, not passed on.
-        let both = |s: &mut Scene| s.entities.iter_mut().for_each(|e| e.transform.pos[0] += 9.0);
+        let both = |s: &mut Scene| {
+            s.entities
+                .iter_mut()
+                .for_each(|e| e.transform.pos[0] += 9.0)
+        };
         assert_eq!(carried(&twins, &[0], both), None);
         assert_eq!(carried(&twins, &[1], both), Some(vec![1]));
     }

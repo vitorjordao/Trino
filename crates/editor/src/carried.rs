@@ -224,10 +224,7 @@ impl Through {
         view.ortho = false;
         let ahead = (self.camera.target - self.camera.eye).normalized();
         // (As far as it was, not as it is: each frame would round it.)
-        view.put(
-            self.camera.eye,
-            self.camera.eye + ahead * self.own.dist,
-        );
+        view.put(self.camera.eye, self.camera.eye + ahead * self.own.dist);
         self.put = Some(view.goal());
     }
 }

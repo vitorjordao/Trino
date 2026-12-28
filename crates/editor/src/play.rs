@@ -305,7 +305,14 @@ impl PlaySession {
         screen: (u32, u32),
     ) -> Result<Self, String> {
         let none = Default::default();
-        Self::start_with(scene, lib, target, screen, (&none, &Default::default()), false)
+        Self::start_with(
+            scene,
+            lib,
+            target,
+            screen,
+            (&none, &Default::default()),
+            false,
+        )
     }
 
     /// [`Self::start`] with the project's collision meshes (`TCOL` blobs
@@ -418,7 +425,10 @@ impl PlaySession {
     /// Every entity hidden, as a game may do, for tests.
     #[cfg(test)]
     pub fn hide_all(&mut self) {
-        self.game.world.iter_mut().for_each(|(_, e)| e.visible = false);
+        self.game
+            .world
+            .iter_mut()
+            .for_each(|(_, e)| e.visible = false);
     }
 
     fn advance(
@@ -709,13 +719,7 @@ mod tests {
         }
         fn begin_frame(&mut self, _: trino_core::Color) {}
         fn set_camera(&mut self, _: &trino_core::Camera3) {}
-        fn draw_sprite(
-            &mut self,
-            _: trino_core::SpriteId,
-            _: Vec2,
-            _: &trino_core::SpriteParams,
-        ) {
-        }
+        fn draw_sprite(&mut self, _: trino_core::SpriteId, _: Vec2, _: &trino_core::SpriteParams) {}
         fn draw_text(
             &mut self,
             _: trino_core::FontId,
@@ -822,7 +826,10 @@ mod tests {
         let hashes = [&scene, &bare].map(|scene| {
             let mut s = session(scene, pc);
             run(&mut s, 30);
-            (trino_core::Game::state_hash(s.game.as_ref()), s.game.world.len())
+            (
+                trino_core::Game::state_hash(s.game.as_ref()),
+                s.game.world.len(),
+            )
         });
         assert_eq!(hashes[0], hashes[1]);
         // A replay has them; it starts them over where it is taken to.

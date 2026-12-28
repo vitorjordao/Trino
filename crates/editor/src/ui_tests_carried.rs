@@ -74,7 +74,10 @@ fn press_at(h: &mut Harness<'static, App>, at: Pos2, times: usize) {
 
 /// The Console's last line.
 fn said(h: &Harness<'static, App>) -> String {
-    h.state().log.last().map_or_else(String::new, |e| e.text.clone())
+    h.state()
+        .log
+        .last()
+        .map_or_else(String::new, |e| e.text.clone())
 }
 
 /// Where the camera of `name` has `p`, in a picture of this size.
@@ -105,9 +108,7 @@ fn camera_at(name: &str, pos: [f32; 3], far: Option<f32>) -> Entity {
 /// The edges the Scene view painted this frame of what cameras see.
 fn camera_edges(h: &Harness<'static, App>) -> usize {
     let color = crate::theme::c::CAMERA.gamma_multiply(0.8);
-    let of = |s: &&egui::epaint::ClippedShape| {
-        matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color)
-    };
+    let of = |s: &&egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == color);
     h.output().shapes.iter().filter(of).count()
 }
 
@@ -618,7 +619,10 @@ fn the_view_goes_where_its_camera_goes() {
     ];
     let prefab = trino_scene::Prefab::new(root);
     std::fs::write(tmp.path().join("prefabs/rig.prefab.ron"), prefab.to_ron()).unwrap();
-    h.state_mut().lib.prefabs.insert("prefabs/rig".into(), prefab);
+    h.state_mut()
+        .lib
+        .prefabs
+        .insert("prefabs/rig".into(), prefab);
     let mut rig = Entity::new("rig").at([20.0, 1.0, 0.0]);
     rig.prefab = Some(trino_scene::PrefabInstance::new("prefabs/rig"));
     h.state_mut().doc.scene.entities.push(rig);
@@ -716,7 +720,10 @@ fn the_view_goes_where_its_camera_goes() {
     assert_eq!(through(&h), None);
     assert!(near(x(&h), 25.0));
     let all = &h.state().log.entries;
-    assert!(all.iter().any(|e| e.text.contains("through back: the entity has no such camera")));
+    assert!(all.iter().any(|e| {
+        e.text
+            .contains("through back: the entity has no such camera")
+    }));
     no_errors(&h);
     leave_temp_project(&repo);
 }
@@ -915,7 +922,10 @@ fn the_effects_go_by_the_switches_and_the_scene() {
     select(&mut h, &["lost"]);
     h.get_by_label_contains("The project has no effect `particles/none`");
     select(&mut h, &["fire"]);
-    assert!(h.query_by_label_contains("The project has no effect").is_none());
+    assert!(
+        h.query_by_label_contains("The project has no effect")
+            .is_none()
+    );
 
     // The next scene's waits: at once there is nothing in the air.
     assert!(alive(&h) > 10);
@@ -943,7 +953,10 @@ fn the_effects_go_by_the_switches_and_the_scene() {
     // `campfire.particles.ron`: at most 40, and about 27 live at a time.
     let share = trino_core::QualitySettings::preset(QualityPreset::Low).particle_scale;
     let cap = (40.0 * share) as usize;
-    assert!((1..=cap).contains(&low) && high > cap, "{low} and {high}, {cap}");
+    assert!(
+        (1..=cap).contains(&low) && high > cap,
+        "{low} and {high}, {cap}"
+    );
     no_errors(&h);
     leave_temp_project(&repo);
 }

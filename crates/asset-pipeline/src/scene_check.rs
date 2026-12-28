@@ -3,11 +3,12 @@
 //! path of that entity (issue #335, ADR 0104). The command prints them; the
 //! editor's Problems tab lists them and a click selects the entity.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use trino_scene::prefab::{ambiguous_overrides, first_block_overrides};
+use trino_scene::prefab::{Prefab, ambiguous_overrides, first_block_overrides};
 use trino_scene::props::KindTypes;
+use trino_scene::tags::TagList;
 use trino_scene::{
     Entity, Library, Scene, Target, resolve_for, rotation_errors, rotation_mismatches,
 };
@@ -193,6 +194,31 @@ fn each(
     }
 }
 
+/// The tags `e` has and the project's list does not, and those of what its
+/// instance adds, which is in nobody else's file.
+fn tags(
+    list: &TagList,
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let wrong = list.check(&e.tags).into_iter();
+    out.extend(wrong.map(|p| format!("{name}: {p}")));
+    let instance = e.prefab.as_ref();
+    let Some((inst, prefab)) = instance.and_then(|i| Some((i, prefabs.get(&i.path)?))) else {
+        return;
+    };
+    for (at, added) in inst.added_at(name, &prefab.root.name) {
+        each(
+            std::slice::from_ref(added),
+            &mut Vec::new(),
+            &at,
+            &mut |_, name, e| tags(list, e, name, prefabs, out),
+        );
+    }
+}
+
 impl<'a> Checker<'a> {
     /// The project itself: what did not load, and its prefabs.
     pub fn new(root: &'a Path, lib: &'a Library) -> Checker<'a> {
@@ -230,7 +256,9 @@ impl<'a> Checker<'a> {
         };
         for (logical, prefab) in &lib.prefabs {
             let file = Library::prefab_file(root, logical);
-            check.prefab(&file, &prefab.root);
+            // (A variant's own: its base says what is wrong with the base.)
+            let name = logical.rsplit('/').next().unwrap_or(logical);
+            check.prefab(&file, &prefab.as_written(name));
         }
         check
     }
@@ -271,8 +299,7 @@ impl<'a> Checker<'a> {
                     s.check_entity(e, name, &lib.prefabs, &mut out);
                 }
                 if let Some(t) = &lib.tags {
-                    let wrong = t.check(&e.tags).into_iter();
-                    out.extend(wrong.map(|p| format!("{name}: {p}")));
+                    tags(t, e, name, &lib.prefabs, &mut out);
                 }
                 own.extend(out.into_iter().map(|m| (path.to_vec(), m)));
             },

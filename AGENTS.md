@@ -1112,6 +1112,15 @@ since #122.
   - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
     (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
     lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
+- **Prefab changes and variants (2026-12-27, ADR 0103, issue #334):** scene v16, prefab v14, TSCN unchanged.
+  - An `Override` also has `model` and `light` (`Swap::{Replace, Remove}`), `removed` and `added`. A new field
+    of it does not compile until `changes.rs` decides it (`changes`, `take`, `merge`).
+  - A variant is a `Prefab` with a `base`: `Prefab::root` is worked out by `Library::derive_variants`. Put
+    prefabs in with `Library::insert_prefab`, never in the map by hand; check a file by `Prefab::as_written`.
+  - `changes.rs`: `PrefabInstance::{changes, take}`, `Library::{apply_change_to_prefab,
+    apply_overrides_to_prefab, edit_instance, open_instance, close_instance, make_variant, replace_with}`; `prefab_as_scene` around an edit of a prefab's own
+    document (`./x` is from its root there).
+  - Tests: `crates/scene/tests/prefab_changes.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.

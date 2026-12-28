@@ -6,16 +6,22 @@
 //! instance (live, in the editor). Instances stay linked while carrying small
 //! per-instance [`Override`]s keyed by child path; `Library::unpack` copies
 //! the tree into the scene for one-off edits ("make instances real").
+//! A **variant** is a prefab that is another one plus overrides (issue #334,
+//! ADR 0103): its file has a `base` where others have a `root`.
 //! Prefabs may instance other prefabs; cycles are rejected at resolve time.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::anim::{bare, bare_ser};
-use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
+use crate::{
+    ColliderComponent, Entity, LightComponent, ModelComponent, ShadowComponent, Transform,
+};
 
-/// v13: a particle effect and a camera on an entity (issue #339, ADR 0107).
+/// v14: variants (`base`), and what an instance changes grows: a part's model
+/// and light, parts it removes and adds (issue #334, ADR 0103). v13: a particle effect and a camera on an entity (issue #339, ADR 0107).
 /// v12: more types of field in the blocks (issue #326, ADR 0098).
 /// v11: several blocks of props on an entity, and what an instance changes in
 /// each (`blocks`, issue #325, ADR 0097). v10: an exact rotation beside the angles (`transform.quat`, issue #327,
@@ -29,24 +35,101 @@ use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 /// per-platform variants (`platforms`, see [`crate::platform`]). Files of every
 /// version load unchanged, and are written with the lowest one that holds
 /// them, from [`PREFAB_BASE_VERSION`] up, as scenes are.
-pub const PREFAB_VERSION: u32 = 13;
+pub const PREFAB_VERSION: u32 = 14;
 
 /// The version of a prefab that uses nothing a later one added.
 pub const PREFAB_BASE_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(try_from = "PrefabFile", into = "PrefabFile")]
 pub struct Prefab {
     pub version: u32,
+    /// A variant: the prefab it is, and what it changes in it (issue #334).
+    pub base: Option<PrefabInstance>,
     /// The prefab's root entity (its transform is the prefab's pivot
-    /// offset; children are the parts).
+    /// offset; children are the parts). A variant's is worked out from its
+    /// base ([`crate::Library::derive_variants`]) and is not in its file.
     pub root: Entity,
+}
+
+/// What a prefab's file has: a `root`, or a variant's `base`.
+#[derive(Serialize, Deserialize)]
+struct PrefabFile {
+    version: u32,
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    base: Option<PrefabInstance>,
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    root: Option<Entity>,
+}
+
+impl TryFrom<PrefabFile> for Prefab {
+    type Error = &'static str;
+
+    fn try_from(f: PrefabFile) -> Result<Prefab, Self::Error> {
+        let root = match (&f.base, f.root) {
+            (None, Some(root)) => root,
+            (Some(_), None) => Entity::new(""),
+            (None, None) => return Err("no `root`, and no `base` that would make it a variant"),
+            (Some(_), Some(_)) => {
+                return Err("a `root` and a `base`: a variant's root is its base's");
+            }
+        };
+        Ok(Prefab {
+            version: f.version,
+            base: f.base,
+            root,
+        })
+    }
+}
+
+impl From<Prefab> for PrefabFile {
+    fn from(p: Prefab) -> PrefabFile {
+        PrefabFile {
+            version: p.version,
+            root: p.base.is_none().then_some(p.root),
+            base: p.base,
+        }
+    }
 }
 
 impl Prefab {
     pub fn new(root: Entity) -> Self {
         Prefab {
             version: PREFAB_VERSION,
+            base: None,
             root,
+        }
+    }
+
+    /// A variant of the prefab `base` names, with these overrides. Its tree is
+    /// empty until it is in a library ([`crate::Library::insert_prefab`]).
+    pub fn variant(base: PrefabInstance) -> Self {
+        Prefab {
+            base: Some(base),
+            ..Prefab::new(Entity::new(""))
+        }
+    }
+
+    /// What its file says, as an entity: its root, and for a variant an
+    /// instance of its base called `name`. (A check of a variant's tree would
+    /// say what is wrong with its base once more.)
+    pub fn as_written(&self, name: &str) -> Cow<'_, Entity> {
+        match &self.base {
+            None => Cow::Borrowed(&self.root),
+            Some(base) => Cow::Owned(Entity {
+                prefab: Some(base.clone()),
+                ..Entity::new(name)
+            }),
         }
     }
 
@@ -80,6 +163,9 @@ impl Prefab {
                     let blocks = o.blocks.iter().flat_map(|b| &b.fields);
                     let all = o.props.iter().chain(blocks);
                     fields.extend(all.map(|f| (o.target.as_str(), f)));
+                    for a in &o.added {
+                        walk(a, &format!("{path}/{}", a.name), root, out);
+                    }
                 }
             }
             for (target, f) in fields {
@@ -107,7 +193,8 @@ impl Prefab {
             }
         }
         let mut out = Vec::new();
-        walk(&self.root, &self.root.name, &self.root.name, &mut out);
+        let root = &self.root.name;
+        walk(&self.as_written(root), root, root, &mut out);
         out
     }
 
@@ -128,7 +215,9 @@ impl Prefab {
 
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
-        if crate::carried::uses(&self.root) {
+        if self.base.is_some() || crate::uses_parts(&self.root) {
+            14
+        } else if crate::carried::uses(&self.root) {
             13
         } else if crate::uses_types(&self.root) {
             12
@@ -148,7 +237,10 @@ impl Prefab {
     /// The prefab as text over its file's text (`Scene::to_ron_over`).
     pub fn to_ron_over(&self, disk: &str) -> String {
         let versions = 1..=PREFAB_VERSION;
-        crate::rewrite(disk, versions, self, Prefab::from_ron, Prefab::to_ron)
+        // (A variant's tree is not in the text: without it the two compare.)
+        let variant = self.base.clone().map(Prefab::variant);
+        let new = variant.as_ref().unwrap_or(self);
+        crate::rewrite(disk, versions, new, Prefab::from_ron, Prefab::to_ron)
     }
 
     pub fn load(path: &std::path::Path) -> Result<Prefab, String> {
@@ -178,6 +270,30 @@ impl PrefabInstance {
             overrides: Vec::new(),
         }
     }
+
+    /// The entities it adds, each after the name path of the part it is under
+    /// (`name` is the instance's name path, `root` its prefab's root).
+    pub fn added_at<'a>(
+        &'a self,
+        name: &'a str,
+        root: &'a str,
+    ) -> impl Iterator<Item = (String, &'a Entity)> {
+        let with = self.overrides.iter().filter(|o| !o.added.is_empty());
+        with.flat_map(move |o| {
+            let at = part_path(name, root, &o.target);
+            o.added.iter().map(move |a| (at.clone(), a))
+        })
+    }
+}
+
+/// The name path `resolve` gives a part: of the instance at `name`, whose
+/// prefab's root is `root`, the part `target`.
+pub(crate) fn part_path(name: &str, root: &str, target: &str) -> String {
+    let mut at = format!("{name}/{root}");
+    for below in target.split('/').filter(|s| !s.is_empty()) {
+        at = format!("{at}/{below}");
+    }
+    at
 }
 
 /// Per-instance tweak of one entity inside the prefab, addressed by the
@@ -211,6 +327,21 @@ pub struct Override {
     /// Another collider for the part, or none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider: Option<ColliderOverride>,
+    /// Another model for the part, whole (its material, LODs and clip go with
+    /// it), or none. `material` and `tint` go over it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<Swap<ModelComponent>>,
+    /// Another light for the part, whole, or none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub light: Option<Swap<LightComponent>>,
+    /// The part, with everything under it, is not in this instance. (Not the
+    /// root: that is an instance to delete or hide.)
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub removed: bool,
+    /// Entities this instance has under the part, after the prefab's own.
+    /// `./x` in their data is from the prefab's root, as in its parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added: Vec<Entity>,
 }
 
 /// What an instance changes in one block of a part, named by its kind and
@@ -326,14 +457,27 @@ impl TransformOverride {
     }
 }
 
-/// What an instance does with a part's collider.
+/// What an instance does with a component of a part.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-pub enum ColliderOverride {
+pub enum Swap<T> {
     /// This one instead (or where the part has none).
-    Replace(ColliderComponent),
-    /// The part collides with nothing.
+    Replace(T),
+    /// The part has none.
     Remove,
 }
+
+impl<T: Clone> Swap<T> {
+    fn over(change: &Option<Self>, own: &mut Option<T>) {
+        match change {
+            Some(Swap::Replace(new)) => *own = Some(new.clone()),
+            Some(Swap::Remove) => *own = None,
+            None => {}
+        }
+    }
+}
+
+/// What an instance does with a part's collider.
+pub type ColliderOverride = Swap<ColliderComponent>;
 
 impl Override {
     /// Does it change nothing?
@@ -345,8 +489,10 @@ impl Override {
             }
     }
 
-    /// Apply this override to `entity` (already located by `target`).
+    /// Apply this override to `entity` (already located by `target`): all of it
+    /// but `removed` and `added`, which are [`apply_overrides`]'s.
     pub fn apply(&self, entity: &mut Entity) {
+        Swap::over(&self.model, &mut entity.model);
         if let Some(model) = entity.model.as_mut() {
             if let Some(m) = &self.material {
                 model.material = Some(m.clone());
@@ -362,11 +508,8 @@ impl Override {
         if let Some(s) = &self.shadow {
             entity.shadow = Some(*s);
         }
-        match &self.collider {
-            Some(ColliderOverride::Replace(c)) => entity.collider = Some(c.clone()),
-            Some(ColliderOverride::Remove) => entity.collider = None,
-            None => {}
-        }
+        Swap::over(&self.collider, &mut entity.collider);
+        Swap::over(&self.light, &mut entity.light);
         if let Some(first) = entity.blocks_mut().next() {
             set_fields(first, &self.props);
         }
@@ -395,45 +538,50 @@ impl Override {
         props.chain(named.flat_map(|b| &b.fields))
     }
 
-    /// The blocks of its target that it names and the prefab does not have
-    /// (`bell [trigger #3]`; `bell [props]` when the part has none at all):
-    /// [`apply`](Self::apply) leaves them out.
-    pub fn stale_blocks(&self, prefab_root: &Entity) -> Vec<String> {
-        let Some(target) = find_by_name_path_ref(prefab_root, &self.target) else {
-            return Vec::new();
-        };
-        let at = match self.target.as_str() {
-            "" => &prefab_root.name,
-            path => path,
-        };
-        let named = self.blocks.iter().map(|b| (b.kind.as_str(), b.nth));
-        let mut gone: Vec<_> = named
-            .filter(|(k, n)| target.block(k, *n).is_none())
-            .collect();
-        if !self.props.is_empty() && target.blocks().next().is_none() {
-            gone.push(("props", 0));
-        }
-        let say = |(kind, nth)| crate::props::at_block(at, true, kind, nth);
-        gone.into_iter().map(say).collect()
-    }
-
     /// Everything wrong with it against the prefab, its target aside.
     pub fn problems(&self, prefab_root: &Entity) -> Vec<String> {
         let mut out = self.props_problems(prefab_root);
-        out.extend(self.collider_problem(prefab_root));
+        out.extend(self.part_problems(prefab_root));
         out
     }
 
-    /// It removes a collider the part does not have (any more).
-    pub fn collider_problem(&self, prefab_root: &Entity) -> Option<String> {
-        let target = find_by_name_path_ref(prefab_root, &self.target)?;
-        let stale = self.collider == Some(ColliderOverride::Remove) && target.collider.is_none();
-        stale.then(|| {
-            format!(
-                "override of `{}` removes its collider, but it has none in the prefab",
-                self.target
-            )
-        })
+    /// What of it changes nothing: it removes a component the part does not
+    /// have (any more), gives a material to a part without a model, or removes
+    /// the root.
+    pub fn part_problems(&self, prefab_root: &Entity) -> Vec<String> {
+        let Some(part) = find_by_name_path_ref(prefab_root, &self.target) else {
+            return Vec::new(); // a stale target: reported on its own
+        };
+        let gone = [
+            (
+                "model",
+                self.model == Some(Swap::Remove) && part.model.is_none(),
+            ),
+            (
+                "collider",
+                self.collider == Some(Swap::Remove) && part.collider.is_none(),
+            ),
+            (
+                "light",
+                self.light == Some(Swap::Remove) && part.light.is_none(),
+            ),
+        ];
+        let gone = gone
+            .into_iter()
+            .filter(|(_, stale)| *stale)
+            .map(|(what, _)| {
+                format!(
+                    "override of `{}` removes its {what}, but it has none in the prefab",
+                    self.target
+                )
+            });
+        let root = self.removed && std::ptr::eq(part, prefab_root);
+        let root = root.then(|| {
+            "an override removes the prefab's root, which does nothing: delete the instance, or \
+             hide it"
+                .to_string()
+        });
+        gone.chain(root).collect()
     }
 
     /// What is wrong with this override's props against the entity it
@@ -514,6 +662,9 @@ pub fn ambiguous_overrides(
         && let Some(prefab) = prefabs.get(&inst.path)
     {
         for o in &inst.overrides {
+            for a in &o.added {
+                ambiguous_overrides(a, &format!("{name}/{}", prefab.root.name), prefabs, out);
+            }
             let mut at = &prefab.root;
             for part in o.target.split('/').filter(|s| !s.is_empty()) {
                 let mut same = at.children.iter().filter(|c| c.name == part);
@@ -594,15 +745,56 @@ pub fn find_by_name_path<'a>(root: &'a mut Entity, target: &str) -> Option<&'a m
     Some(e)
 }
 
+/// The index path (as [`crate::Scene::get`] takes, below `root`) of the entity
+/// a name path addresses.
+pub(crate) fn index_path(root: &Entity, target: &str) -> Option<Vec<usize>> {
+    let (mut e, mut at) = (root, Vec::new());
+    for name in target.split('/').filter(|s| !s.is_empty()) {
+        at.push(e.children.iter().position(|c| c.name == name)?);
+        e = &e.children[at[at.len() - 1]];
+    }
+    Some(at)
+}
+
+fn below<'a>(root: &'a mut Entity, at: &[usize]) -> &'a mut Entity {
+    at.iter().fold(root, |e, i| &mut e.children[*i])
+}
+
 /// Apply all overrides of an instance to a copy of the prefab tree.
 /// Returns the targets that matched nothing (stale overrides after a
 /// rename in the prefab) so tools can warn.
+///
+/// Every target is a part of the prefab as it is: the order of the overrides
+/// does not matter, and what one adds is not another's target.
 pub fn apply_overrides(root: &mut Entity, overrides: &[Override]) -> Vec<String> {
     let mut stale = Vec::new();
+    let (mut added, mut removed) = (Vec::new(), Vec::new());
     for o in overrides {
-        match find_by_name_path(root, &o.target) {
-            Some(e) => o.apply(e),
-            None => stale.push(o.target.clone()),
+        let Some(e) = find_by_name_path(root, &o.target) else {
+            stale.push(o.target.clone());
+            continue;
+        };
+        o.apply(e);
+        if o.removed || !o.added.is_empty() {
+            let at = index_path(root, &o.target).unwrap_or_default();
+            if !o.added.is_empty() {
+                added.push((at.clone(), &o.added));
+            }
+            if o.removed {
+                removed.push(at);
+            }
+        }
+    }
+    // New parts go after the others, which keep their places; the ones to
+    // remove go from the last to the first, a part before what it is under.
+    for (at, new) in added {
+        below(root, &at).children.extend(new.iter().cloned());
+    }
+    removed.sort();
+    removed.dedup();
+    for at in removed.iter().rev() {
+        if let Some((last, up)) = at.split_last() {
+            below(root, up).children.remove(*last);
         }
     }
     stale

@@ -1095,13 +1095,21 @@ fn visit(
                             inst.path
                         ));
                     }
+                    let (said, props) = ctx.lib.instance_problems(inst);
+                    for p in props {
+                        ctx.out.props_problem(format!("{name}: {p}"));
+                    }
+                    let said = said.into_iter().map(|p| format!("{name}: {p}"));
+                    ctx.out.warnings.extend(said);
                     if let Some(prefab) = ctx.lib.prefabs.get(&inst.path) {
-                        for o in &inst.overrides {
-                            for p in o.props_problems(&prefab.root) {
-                                ctx.out.props_problem(format!("{name}: {p}"));
-                            }
-                            if let Some(p) = o.collider_problem(&prefab.root) {
-                                ctx.out.warnings.push(format!("{name}: {p}"));
+                        // (Once per variant, however many instances.)
+                        let (said, props) = ctx.lib.variant_problems(&inst.path);
+                        for p in props {
+                            ctx.out.props_problem(p);
+                        }
+                        for p in said {
+                            if !ctx.out.warnings.contains(&p) {
+                                ctx.out.warnings.push(p);
                             }
                         }
                         // A path from the scene root written in the prefab

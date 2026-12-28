@@ -492,3 +492,70 @@ fn an_effect_the_manifest_has_not_got_is_a_problem() {
     scene.requires.push("winter".into());
     assert_eq!(says(&scene), 0);
 }
+
+/// What an instance adds is in no other file, so the scene answers for it; a
+/// variant answers for its own changes, its base for the rest.
+#[test]
+fn what_an_instance_adds_and_what_a_variant_changes_is_checked_once() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/tags.ron", TAGS);
+    write(
+        root,
+        "assets/props.schema.ron",
+        r#"(version: 1, kinds: [(kind: "bell", fields: [(key: "n", default: I32(1), max: 5.0)])])"#,
+    );
+    write(
+        root,
+        "prefabs/post.prefab.ron",
+        r#"(version: 14, root: (name: "post", children: [
+            (name: "bell", tags: ["bel"], props: Some((kind: "bell", fields: [(key: "n", value: I32(2))])))]))"#,
+    );
+    write(
+        root,
+        "prefabs/tall.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/post", overrides: [
+            (target: "bell", props: [(key: "n", value: I32(9))]),
+            (target: "", added: [(name: "flag", tags: ["flg"])]),
+        ]))"#,
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 16, name: "yard", entities: [
+            (name: "first"),
+            (name: "p", prefab: Some((path: "prefabs/tall", overrides: [
+                (target: "bell", added: [(name: "rope", visible: false, children: [
+                    (name: "knot", tags: ["knt"], transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), quat: (0.0, 0.0, 0.0, 0.0)),
+                     props: Some((kind: "bell", fields: [(key: "n", value: I32(7))]))),
+                    (name: "end", prefab: Some((path: "prefabs/post", overrides: [
+                        (target: "", added: [(name: "tip", tags: ["tp"])])]))),
+                ])]),
+            ]))),
+        ])"#,
+    );
+    let r = check(root);
+    let said = |file: &str, part: &str| {
+        let found = of(&r, file);
+        let hits: Vec<_> = found.iter().filter(|(_, m)| m.contains(part)).collect();
+        assert_eq!(hits.len(), 1, "{file}, {part}: {:#?}", r.problems);
+        hits[0].0.map(|at| at.to_vec())
+    };
+    let yard = "yard.scene.ron";
+    assert_eq!(said(yard, "`knt`"), Some(vec![1]), "its instance's");
+    assert_eq!(said(yard, "`tp`"), Some(vec![1]));
+    assert_eq!(
+        said(yard, "p/post/bell/rope/knot: props `n` is 7"),
+        Some(vec![1])
+    );
+    assert_eq!(
+        said(yard, "p/post/bell/rope/knot: its `quat`"),
+        Some(vec![1])
+    );
+    said("post.prefab.ron", "`bel`");
+    said("tall.prefab.ron", "`flg`");
+    said("tall.prefab.ron", "`n` is 9");
+    // (And where the scene shows it, as any prefab's own.)
+    said(yard, "p/post/bell: props `n` is 9");
+    assert_eq!(r.problems.len(), 8, "{:#?}", r.problems);
+}

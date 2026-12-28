@@ -200,11 +200,14 @@ impl<'a> Walk<'a, '_> {
                     .iter()
                     .map(|s| format!("{name}: override target `{s}` not found in `{}`", inst.path));
                 self.out.problems.extend(gone);
-                if let Some(prefab) = self.lib.prefabs.get(&inst.path) {
-                    let wrong = inst.overrides.iter();
-                    let wrong = wrong.flat_map(|o| o.props_problems(&prefab.root));
-                    let wrong = wrong.map(|p| format!("{name}: {p}"));
-                    self.out.problems.extend(wrong);
+                let (_, props) = self.lib.instance_problems(&inst);
+                let props = props.into_iter().map(|p| format!("{name}: {p}"));
+                self.out.problems.extend(props);
+                let (said, props) = self.lib.variant_problems(&inst.path);
+                for p in said.into_iter().chain(props) {
+                    if !self.out.problems.contains(&p) {
+                        self.out.problems.push(p);
+                    }
                 }
                 self.stack.push(inst.path);
                 self.part(root, here, None, owner);

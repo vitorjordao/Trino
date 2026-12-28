@@ -683,9 +683,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .size(11.5)
                             .color(c::TEXT_FAINT),
                         );
-                        if let Some(prefab) = lib.prefabs.get_mut(&inst.path)
+                        // A variant's tree is worked out: its parts are its
+                        // base's.
+                        let own = lib.prefabs.get_mut(&inst.path);
+                        if let Some(prefab) = own.filter(|p| p.base.is_none())
                             && part_source_editor(ui, &mut prefab.root, "", &material_names)
                         {
+                            lib.derive_variants();
                             cmds.push(Cmd::SavePrefab(inst.path.clone()));
                         }
                     });

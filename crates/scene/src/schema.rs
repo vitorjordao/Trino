@@ -568,11 +568,7 @@ impl PropsSchema {
                 let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
                     continue;
                 };
-                // The part's name path, as `resolve` gives it.
-                let mut at = format!("{name}/{}", prefab.root.name);
-                for below in o.target.split('/').filter(|s| !s.is_empty()) {
-                    at = format!("{at}/{below}");
-                }
+                let at = crate::prefab::part_path(name, &prefab.root.name, &o.target);
                 let many = part.blocks().count() > 1;
                 for (nth, block) in crate::props::numbered(part.blocks()) {
                     let Some(kind) = self.kind(&block.kind) else {
@@ -584,6 +580,13 @@ impl PropsSchema {
                     let wrong = wrong.flat_map(|f| kind.check_all(f));
                     out.extend(wrong.map(|p| format!("{at}: {p}")));
                 }
+            }
+        }
+        if let Some(inst) = &e.prefab
+            && let Some(prefab) = prefabs.get(&inst.path)
+        {
+            for (at, a) in inst.added_at(name, &prefab.root.name) {
+                self.check_tree(a, &at, prefabs, out);
             }
         }
     }

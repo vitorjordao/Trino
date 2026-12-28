@@ -2090,14 +2090,18 @@ impl App {
                 }
             }
             Cmd::ApplyOverrides(path) => {
-                let (logical, prefab, stale) = self
+                let given = self
                     .lib
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
+                let logical = given.prefab;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.save_prefab_file(file, &prefab)?;
+                self.save_prefab_file(file, &given.content)?;
                 self.mark_lib_changed();
-                for s in stale {
+                for s in given.stale {
                     self.log.warn(format!("dropped stale override `{s}`"));
+                }
+                for s in given.unfit {
+                    self.log.warn(format!("changed nothing in the prefab: {s}"));
                 }
                 self.log.toast(
                     Level::Ok,
@@ -2237,7 +2241,12 @@ impl App {
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
             Cmd::Unpack(path) => {
-                self.lib.unpack(&mut self.doc.scene, &path)?;
+                let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
+                if self.doc.is_prefab() {
+                    trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?;
+                } else {
+                    unpack(&mut self.doc.scene)?;
+                }
                 self.collapsed.remove(&path);
                 self.log
                     .toast(Level::Ok, "prefab unpacked (instance made real)");

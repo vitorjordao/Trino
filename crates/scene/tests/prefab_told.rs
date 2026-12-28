@@ -501,6 +501,40 @@ fn a_part_that_others_name_goes_and_is_told() {
     assert_eq!(given.unwrap().breaks, [format!("{said}{not_the_n64}")]);
 }
 
+/// Two parts of a level may each have a `b` (issue #337). One that names a part
+/// it hides itself says so already; the other, broken now in the same words, is
+/// told, once whatever how many they are.
+#[test]
+fn what_breaks_in_another_entity_of_the_name_is_told() {
+    let hide = r#"(target: "hook", visible: Some(false))"#;
+    let own = instance("b", POST, &format!("{hide}, {}", to("./hook")));
+    let names = instance("b", POST, &to("./hook"));
+    let gives = instance("a", POST, hide);
+    let mut lib = post_and_red(&arm_and_hook("", "tags: []"));
+    let mut given = |all: &[&str]| {
+        let mut s = scene(&all.join(", "));
+        let one = change(&s, "hook: visibility");
+        let mut lib = lib.clone();
+        lib.apply_change_to_prefab(&mut s, &[0], &one)
+            .unwrap()
+            .breaks
+    };
+    let said = "b/post/arm: props `to` refers to `b/post/hook`, which is not in the scene (a typo, \
+                or the entity is hidden or left out on this platform)";
+    assert_eq!(given(&[&gives, &own]), NONE);
+    for others in [
+        &[&own, &names][..],
+        &[&names, &own],
+        &[&names, &own, &names],
+    ] {
+        let all: Vec<&str> = std::iter::once(&gives)
+            .chain(others.iter().copied())
+            .map(|e| e.as_str())
+            .collect();
+        assert_eq!(given(&all), [said]);
+    }
+}
+
 /// A door that an instance adds, to a cell of the scene or to one that stays
 /// on the instance: it goes with its names, and the answer says that they lead
 /// nowhere elsewhere.

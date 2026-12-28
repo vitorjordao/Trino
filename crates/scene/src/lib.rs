@@ -2271,15 +2271,17 @@ impl Scene {
         (last < list.len()).then(|| list.remove(last))
     }
 
-    /// Insert `entity` as the last child of `parent` (`None` = root).
-    /// Returns the new entity's path.
-    pub fn insert(&mut self, parent: Option<&[usize]>, entity: Entity) -> Option<Vec<usize>> {
+    /// Insert `entity` as the last child of `parent` (`None` = root, of the
+    /// file [`Entity::part`] says). Returns the new entity's path.
+    pub fn insert(&mut self, parent: Option<&[usize]>, mut entity: Entity) -> Option<Vec<usize>> {
         match parent {
             None => {
                 self.entities.push(entity);
                 Some(vec![self.entities.len() - 1])
             }
             Some(p) => {
+                // (It is in its root's file.)
+                level::clear(&mut entity);
                 let parent = self.get_mut(p)?;
                 parent.children.push(entity);
                 let mut path = p.to_vec();
@@ -2290,7 +2292,8 @@ impl Scene {
     }
 
     /// Move the entity at `from` under `new_parent` (`None` = root),
-    /// refusing to move an entity into its own subtree. Returns the new path.
+    /// refusing to move an entity into its own subtree. A child that becomes a
+    /// root stays in the file it was in. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
         self.move_to(&[from.to_vec()], new_parent, usize::MAX)?
             .pop()

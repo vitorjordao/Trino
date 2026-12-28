@@ -51,6 +51,11 @@ beside the scene, because entities are moved, copied, sorted and undone in many 
 them. `Scene::to_ron` writes the level's own file from it, `Level::part` gives each of the others, and a file
 whose entities did not change comes out with the text it had.
 
+Only a root has the mark: what is under it is in its file. So a root that goes under another entity is in that
+one's file from then on, and a child that is taken out to the root stays in the file it was in. A duplicate is
+in the file of its own. A copy is text, with no file: pasted at the root it goes to the level's own, unless the
+tool gives it another (`Entity::part`, before `Clip::paste`).
+
 ### 3. A name path crosses files
 
 `Entity("yard/lever")` leads to the entity of that name in the level, whatever file it is in, like

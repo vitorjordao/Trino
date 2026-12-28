@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use trino_scene::clip::{Clip, Refs};
 use trino_scene::level::{
     Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, real_files,
     without_parts,
@@ -275,8 +276,110 @@ fn an_entity_remade_stays_in_its_file() {
         (&scene.entities[4].name, scene.entities[4].part),
         (&rock, 3)
     );
+    // Worked on as entities and closed, or refused: where it is, also when it
+    // was given to another file meanwhile.
+    let own_tag = |s: &mut Scene| s.entities[3].children[0].tags.push("own".into());
+    for (part, refused) in [(2, false), (1, false), (3, true), (2, true)] {
+        let opened = lib.open_instance(&mut scene, &[3]).unwrap();
+        scene.entities[3].part = part;
+        if refused {
+            own_tag(&mut scene);
+        }
+        let closed = lib.close_instance(&mut scene, &opened);
+        assert_eq!(closed.is_err(), refused, "{closed:?}");
+        let post = &scene.entities[3];
+        assert_eq!((post.part, post.prefab.is_some()), (part, true));
+    }
+    // A copy made of it while it was open is not taken for it.
+    let opened = lib.open_instance(&mut scene, &[3]).unwrap();
+    scene.duplicate(&[vec![3]], Refs::Scene, &lib, |_| ());
+    scene.entities[3].part = 1;
+    lib.close_instance(&mut scene, &opened).unwrap();
+    assert!(scene.entities[3].prefab.is_some() && scene.entities[4].prefab.is_none());
+    scene.entities[3].part = 2;
     lib.unpack(&mut scene, &[3]).unwrap();
     assert_eq!(scene.entities[3].part, 2);
+}
+
+/// Issue #333's moves and copies in a level: a root is in the file it was in,
+/// a child that becomes one stays in its root's, and only roots say a file.
+#[test]
+fn what_moves_and_what_is_copied_is_in_one_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = split(&Scene::from_ron(VALLEY).unwrap(), tmp.path());
+    let lib = Library::default();
+    let level = || Level::load(&file).unwrap();
+    // The roots, each with its file, after an edit; and the level is that when
+    // its files are read again.
+    let after = |edit: &dyn Fn(&mut Scene)| -> String {
+        let mut level = level();
+        edit(&mut level.scene);
+        level
+            .scene
+            .walk(|p, e| assert!(p.len() == 1 || e.part == 0, "{p:?}"));
+        let other = tempfile::tempdir().unwrap();
+        let own = write(other.path(), "level.scene.ron", &level.scene.to_ron());
+        for (i, name) in level.scene.parts.iter().enumerate() {
+            let part = format!("{name}.scene.ron");
+            write(other.path(), &part, &level.part(i).to_ron());
+        }
+        let roots = level.scene.entities.iter();
+        let roots: Vec<String> = roots.map(|e| format!("{}:{}", e.name, e.part)).collect();
+        assert_eq!(Scene::load(&own).unwrap(), level.flat());
+        roots.join(" ")
+    };
+    let is = |want: &str, edit: &dyn Fn(&mut Scene)| assert_eq!(after(edit), want);
+    let all = "door:0 lamp:1 yard:1 post:2 rock:3 wall:3";
+    is(all, &|_| ());
+
+    // Among the roots, out of one, and under one of another file.
+    is("lamp:1 door:0 wall:3 yard:1 post:2 rock:3", &|s| {
+        s.move_to(&[vec![5], vec![0]], None, 2).unwrap();
+    });
+    is("lever:1 door:0 lamp:1 yard:1 post:2 rock:3 wall:3", &|s| {
+        s.move_to(&[vec![2, 0], vec![9]], None, 0).unwrap();
+    });
+    is(&format!("{all} lever:1"), &|s| {
+        assert_eq!(s.reparent(&[2, 0], None), Some(vec![6]));
+    });
+    is("lamp:1 yard:1 post:2 wall:3", &|s| {
+        s.move_to(&[vec![4], vec![0]], Some(&[2]), 0).unwrap();
+    });
+    is(all, &|s| {
+        let rock = s.entities[4].clone();
+        s.insert(Some(&[0]), rock).unwrap();
+    });
+    // In and out again: in the file of the one it was under.
+    is("door:0 lamp:1 yard:1 post:2 wall:3 rock:1", &|s| {
+        let at = s.reparent(&[4], Some(&[2])).unwrap();
+        s.reparent(&at, None).unwrap();
+    });
+
+    // Beside its own, in its own's file.
+    is(
+        "door:0 lamp:1 yard:1 post:2 post-2:2 rock:3 rock-2:3 wall:3",
+        &|s| {
+            let of = [vec![4], vec![3], vec![2, 0]];
+            s.duplicate(&of, Refs::Scene, &lib, |_| ());
+        },
+    );
+    // A copy is its text, which has no file: at the root of the level it is
+    // the level's own, or where a tool says.
+    let rock = Clip::of(&level().scene, &[vec![4]], Refs::Scene, &lib);
+    assert_eq!(Clip::from_ron(&rock.to_ron()).unwrap(), rock);
+    is(&format!("{all} rock-2:0"), &|s| {
+        rock.clone().paste(s, None, 9, Refs::Scene, &lib).unwrap();
+    });
+    let mut to = rock.clone();
+    to.entities[0].part = 2;
+    is(&format!("{all} rock-2:2"), &|s| {
+        to.clone().paste(s, None, 9, Refs::Scene, &lib).unwrap();
+    });
+    is(all, &|s| {
+        to.clone()
+            .paste(s, Some(&[2]), 9, Refs::Scene, &lib)
+            .unwrap();
+    });
 }
 
 #[test]

@@ -224,7 +224,10 @@ impl Library {
         if edited.is_ok() {
             *entity = now;
         } else if sure {
+            // (Which file it is in is where it is, not what was edited.)
+            let part = entity.part;
             *entity = opened.closed.clone();
+            entity.part = part;
         }
         edited
     }
@@ -342,12 +345,14 @@ fn beside<'a>(scene: &'a Scene, path: &[usize]) -> impl Iterator<Item = &'a Enti
     all.iter()
 }
 
-/// `e` alone: without its name, its prefab and what is under it.
+/// `e` alone: without its name, its prefab, what is under it and the file of
+/// the level it is in.
 fn bare(e: &Entity) -> Entity {
     Entity {
         name: String::new(),
         prefab: None,
         children: Vec::new(),
+        part: 0,
         ..e.clone()
     }
 }

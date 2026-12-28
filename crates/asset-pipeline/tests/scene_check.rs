@@ -1115,6 +1115,11 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
             post(r#"target: "many", props: [(key: "n", value: I32(2))]"#),
         ),
         (
+            "a tint on a part without a model",
+            "gives a tint to a part",
+            post(r#"target: "bell", tint: Some((1, 2, 3, 255))"#),
+        ),
+        (
             "two rotations that disagree",
             "degrees apart",
             turned("90.0", "1.0"),

@@ -247,6 +247,49 @@ fn a_problem_said_by_the_first_instance_stays_its_own() {
     }
 }
 
+/// Two parts of a level may each have a `gate` (issue #337): a problem that one
+/// of them has, in the same words, is not said for the other.
+#[test]
+fn a_problem_the_other_of_a_name_has_is_not_said_for_it() {
+    use trino_scene::{BlockOverride, Override};
+    let bad = |e: &mut Entity| {
+        let block = BlockOverride {
+            kind: "none".into(),
+            enabled: Some(false),
+            ..Default::default()
+        };
+        e.prefab.as_mut().unwrap().overrides = vec![Override {
+            target: "bulb".into(),
+            blocks: vec![block],
+            ..Default::default()
+        }];
+    };
+    let mut s = Scene::new("town");
+    for part in [1, 2, 3] {
+        let mut gate = Entity::new("gate");
+        gate.prefab = Some(PrefabInstance::new("prefabs/lamp"));
+        gate.part = part;
+        s.entities.push(gate);
+    }
+    let moved = |e: &mut Entity| e.transform.pos[0] = 4.0;
+    // The first has it, and the second gets it, has it, loses it.
+    bad(&mut s.entities[0]);
+    assert!(!try_part(s.clone(), &[1], bad));
+    bad(&mut s.entities[1]);
+    let all = resolve_for(&s, &lib(), 1.0, Target::Pc);
+    assert_eq!(all.props_errors.len(), 2, "{:#?}", all.warnings);
+    assert_eq!(all.warnings[0], all.warnings[1]);
+    assert_eq!([all.warned(0), all.warned(1)], [Some(&[0][..]), Some(&[1])]);
+    for i in 0..3 {
+        assert!(try_part(s.clone(), &[i], moved), "{i}");
+    }
+    for i in 0..2 {
+        assert!(!try_part(s.clone(), &[i], |e| {
+            e.prefab.as_mut().unwrap().overrides.clear();
+        }));
+    }
+}
+
 /// An entity inside a cell keeps the cell; the cell itself is the whole's.
 #[test]
 fn a_part_stays_in_its_cell() {
@@ -268,6 +311,10 @@ fn random_edits_never_leave_it_stale() {
     for seed in 1..=30 {
         let mut dice = Dice::new(seed);
         let mut w = world();
+        // (Of a level: its roots are of three files.)
+        for (i, root) in w.scene.entities.iter_mut().enumerate() {
+            root.part = i as u16 % 3;
+        }
         let mut out = TARGETS.map(|t| resolve_for(&w.scene, &w.lib, 1.0, t));
         for step in 0..100 {
             let mut path = dice.path(&w.scene);
@@ -299,6 +346,9 @@ fn random_edits_never_leave_it_stale() {
                         _ => w.set(&mut scene, &mut dice),
                     }
                     w.scene = scene;
+                    // (Whatever moved, only a root says whose it is.)
+                    w.scene
+                        .walk(|p, e| assert!(p.len() == 1 || e.part == 0, "{p:?}"));
                     if dice.roll(2) == 0 {
                         w.change_library(&mut dice);
                     }

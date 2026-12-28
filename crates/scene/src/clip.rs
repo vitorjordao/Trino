@@ -76,7 +76,9 @@ impl Clip {
         let each = top
             .iter()
             .filter_map(|p| Some((scene.get(p)?.clone(), refs.name(scene, p)?)));
-        let (entities, from) = each.unzip();
+        let (mut entities, from): (Vec<Entity>, _) = each.unzip();
+        // (A copy is in no file of a level yet, as its text says.)
+        entities.iter_mut().for_each(|e| e.part = 0);
         let mut clip = Clip { entities, from };
         clip.say_which_rooms(scene, &top, refs, lib);
         clip
@@ -163,8 +165,9 @@ impl Clip {
 
     /// Put them under `parent` (`None`: at the root), before its child number
     /// `at`, or after the last. A name the scene has already gets a number, and
-    /// references among them follow. Returns their paths; `None` with no
-    /// parent there.
+    /// references among them follow. At the root they go in the level's own
+    /// file, or in the one that [`Entity::part`] was given meanwhile. Returns
+    /// their paths; `None` with no parent there.
     pub fn paste(
         mut self,
         scene: &mut Scene,
@@ -573,9 +576,13 @@ fn put(
     scene: &mut Scene,
     parent: Option<&[usize]>,
     at: usize,
-    entities: Vec<Entity>,
+    mut entities: Vec<Entity>,
 ) -> Option<Vec<Vec<usize>>> {
     let parent = parent.unwrap_or(&[]);
+    if !parent.is_empty() {
+        // (They are in their root's file.)
+        entities.iter_mut().for_each(crate::level::clear);
+    }
     let list = children(scene, parent)?;
     let at = at.min(list.len());
     let paths = (at..at + entities.len()).map(|i| [parent, &[i]].concat());
@@ -606,8 +613,9 @@ impl Scene {
 
     /// Move the entities at `paths` under `parent` (`None`: to the root),
     /// before its child number `at` as they are now, or after the last; they
-    /// keep the order they have in the tree. Returns where they are; `None`,
-    /// and nothing moves, with no parent there or one that is among them.
+    /// keep the order they have in the tree. What is a root then stays in the
+    /// file of the level it was in. Returns where they are; `None`, and nothing
+    /// moves, with no parent there or one that is among them.
     pub fn move_to(
         &mut self,
         paths: &[Vec<usize>],
@@ -627,13 +635,19 @@ impl Scene {
         for d in 0..was.len() {
             parent[d] -= picked.before(&was[..d], was[d]);
         }
-        let entities = self.take(&top);
+        let there = top.iter().filter(|p| self.get(p).is_some());
+        let files: Vec<u16> = there.map(|p| self.entities[p[0]].part).collect();
+        let mut entities = self.take(&top);
+        for (e, file) in entities.iter_mut().zip(files) {
+            e.part = file;
+        }
         put(self, Some(&parent), at, entities)
     }
 
     /// Copy the entities at `paths`, each copy right after its own; `change`
     /// is told of every one. References among them are to the copies, as when
-    /// they are pasted. Returns where the copies are.
+    /// they are pasted, and a root's copy is in its file. Returns where the
+    /// copies are.
     pub fn duplicate(
         &mut self,
         paths: &[Vec<usize>],
@@ -650,6 +664,9 @@ impl Scene {
         };
         let above: Vec<Option<String>> = top.iter().map(above).collect();
         clip.settle(self, &above, refs, lib);
+        for (copy, own) in clip.entities.iter_mut().zip(&top) {
+            copy.part = self.get(own).map_or(0, |own| own.part);
+        }
         clip.entities.iter_mut().for_each(change);
         let picked = Picked::of(&top);
         let mut copies: HashMap<&[usize], Entity> =

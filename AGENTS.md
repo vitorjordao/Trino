@@ -1204,7 +1204,8 @@ since #122.
   ["valley/north", ..]` (scene files in its folder or below); prefabs and TSCN unchanged.
   - `Scene::load` joins them into what one file would be (`parts` empty): read a scene **file** with it.
     `Scene::from_ron` is the text of one file. `level::Level` keeps whose each root is (`Entity::part`, in no
-    file): what rebuilds an entity in its place copies it.
+    file): what rebuilds an entity in its place copies it. Only roots have it (`Scene::{insert, move_to,
+    duplicate}` and `Clip` see to that).
   - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
   - Compare files with `level::real_file` (scenes with `real_files`: a link in another folder has other parts),
     never paths. It asks the disk: once for each into a set or a map, not inside a search.

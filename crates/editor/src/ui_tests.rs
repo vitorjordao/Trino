@@ -3943,6 +3943,11 @@ pub(crate) fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, 
 pub(crate) fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
     use egui::accesskit::Role;
     press(h, Role::ComboBox, combo);
+    // (A long list has a search box, and only the rows in view.)
+    if let Some(search) = h.query_by_label("Search options") {
+        search.type_text(item);
+        h.run_steps(3);
+    }
     press(h, Role::Button, item);
     egui::Popup::close_all(&h.ctx);
     h.run_steps(3);
@@ -5057,7 +5062,8 @@ fn physics_layers_inspector_and_play_here_controller() {
     );
     assert!(h.query_by_label_contains("Layer").is_some());
     select(&mut h, "dome");
-    assert!(h.query_by_label_contains("Collision of").is_some());
+    let field = egui::accesskit::Role::ComboBox;
+    assert!(h.query_by_role_and_label(field, "Collision of").is_some());
     assert!(
         h.query_by_label_contains("has no `collision` key")
             .is_none(),

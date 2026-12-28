@@ -22,8 +22,10 @@ overrides of an instance, a platform's column) is right for several too.
   position is three.
 - **What depends on another value goes only where that one is the same.** A clip, a chain of LODs and a material
   per submesh are of a model: they go to the entities with the same `path`. A state and the parameters are of an
-  animation graph. The numbers of a shape or of a cone go to those of the same shape or kind; choosing the shape
-  gives it to all, and those that had it already keep their numbers.
+  animation graph. An entity that is given another mesh, graph or prefab loses the clip, the state and the
+  parameters, or the overrides it had, and takes those the edit set with the new one; one that had the new one
+  already keeps its own. The numbers of a shape or of a cone go to those of the same shape or kind; choosing the
+  shape gives it to all, and those that had it already keep their numbers.
 - **A component put on** goes to those that lack it and leaves the others' as they are; one taken off goes from
   all. An outline is only put around a model, a graph only on the model it moves.
 - **Tags, flags and groups** are there or not: the one put on or off, whatever else each has.

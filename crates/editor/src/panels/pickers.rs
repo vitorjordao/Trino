@@ -316,14 +316,19 @@ impl<'a> Combo<'a> {
             None if self.now.is_empty() => none,
             None => self.now,
         };
-        let r = egui::ComboBox::from_id_salt(self.name)
+        let width = self.width.max(40.0);
+        let combo = egui::ComboBox::from_id_salt(self.name)
             .selected_text(several::shown(shown))
-            .width(self.width.max(40.0))
+            .width(width)
             .truncate()
             .height(340.0)
             // (`choose` closes it; a click in its search box does not.)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show_ui(ui, |ui| {
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        // (A long name is cut at the end of what the row has, not of `width`:
+        // it would push the button after the field out of the panel.)
+        let r = ui.scope(|ui| {
+            ui.set_max_width(width);
+            combo.show_ui(ui, |ui| {
                 let id = ui.id().with("options");
                 let before = kept::<Arc<Vec<(String, T)>>>(ui, id);
                 let all = match before.filter(|k| k.stamp == self.stamp) {
@@ -347,7 +352,9 @@ impl<'a> Combo<'a> {
                 };
                 let i = choose(ui, &options, self.now)?;
                 Some(Some(all[i].clone()))
-            });
+            })
+        });
+        let r = r.inner;
         let label = || egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, self.name);
         r.response.widget_info(label);
         (r.inner.flatten(), r.response)

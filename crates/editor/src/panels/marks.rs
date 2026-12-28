@@ -242,7 +242,8 @@ impl<'a> Row<'a> {
                 .rect_filled(bar.shrink2(egui::vec2(0.0, 4.0)), 1.0, c::ACCENT);
         }
         let what = if mixed > 0 { "Mixed" } else { "Changed" };
-        let name = format!("{what} {}", self.path);
+        // (What it says to who sees it comes first: see WCAG's "label in name".)
+        let name = format!("{}: {what} {}", label.trim(), self.path);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
         let mut says = Vec::new();
         if mixed > 0 {

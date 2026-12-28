@@ -192,11 +192,11 @@ fn a_selection_is_edited_as_one() {
         ("Mixed light.radius", "Light reach"),
         ("Mixed Prop speed", "Prop speed"),
     ] {
-        assert!(h.query_by_label(mark).is_some(), "{mark}");
+        assert!(h.query_by_label_contains(mark).is_some(), "{mark}");
         assert_eq!(shows(&h, number), "\u{2014}", "{number}");
     }
     assert_ne!(shows(&h, "Position Y"), "\u{2014}", "they share that one");
-    assert!(h.query_by_label("Mixed light.intensity").is_none());
+    assert!(h.query_by_label_contains("Mixed light.intensity").is_none());
     // The one without a light says who has it.
     assert_eq!(
         h.query_all_by_label_contains("19 of the 20 selected have it")
@@ -305,13 +305,13 @@ fn a_mixed_box_is_ticked_for_all() {
     press(&mut h, "Prop loud");
     assert_eq!(value(&h, "one", "loud"), PropValue::Bool(true));
     select(&mut h, &["one", "two", "g0"]);
-    assert!(h.query_by_label("Mixed Prop loud").is_some());
+    assert!(h.query_by_label_contains("Mixed Prop loud").is_some());
     // (The one shown has it ticked: a click is not "off".)
     press(&mut h, "Prop loud");
     for n in ["one", "two", "g0"] {
         assert_eq!(value(&h, n, "loud"), PropValue::Bool(true), "{n}");
     }
-    assert!(h.query_by_label("Mixed Prop loud").is_none());
+    assert!(h.query_by_label_contains("Mixed Prop loud").is_none());
     press(&mut h, "Prop loud");
     assert_eq!(value(&h, "g0", "loud"), PropValue::Bool(false), "now it is");
     assert_eq!(value(&h, "two", "speed"), PropValue::F32(3.0));
@@ -490,7 +490,7 @@ fn a_part_is_overridden_in_every_instance() {
     };
     let changes = |h: &App_| ["a", "b", "c"].map(|n| entity(h, n).prefab.unwrap().overrides);
     select(&mut h, &["a", "b", "c"]);
-    assert!(h.query_by_label("Mixed prefab.path").is_some());
+    assert!(h.query_by_label_contains("Mixed prefab.path").is_some());
     let more: Vec<_> = h.get_all_by_label_contains("More").collect();
     more.last().unwrap().click_accesskit();
     drop(more);
@@ -602,10 +602,12 @@ fn a_field_and_a_block_go_back_to_their_defaults() {
     set_value(&mut h, "Light reach", 5.0);
     h.state_mut().doc.commit(true);
     for mark in ["Changed Prop speed", "Changed light.radius"] {
-        assert!(h.query_by_label(mark).is_some(), "{mark}");
+        assert!(h.query_by_label_contains(mark).is_some(), "{mark}");
     }
+    // (With the words the row shows, for who hears them.)
+    assert!(h.query_by_label("Reach: Changed light.radius").is_some());
     for same in ["Changed Prop loud", "Changed light.intensity"] {
-        assert!(h.query_by_label(same).is_none(), "{same}");
+        assert!(h.query_by_label_contains(same).is_none(), "{same}");
     }
     let reach = trino_scene::LightComponent::default().radius;
     each_step_is_one_undo(
@@ -616,7 +618,7 @@ fn a_field_and_a_block_go_back_to_their_defaults() {
                 for n in ["one", "two"] {
                     assert_eq!(value(h, n, "speed"), PropValue::F32(1.5), "{n}");
                 }
-                assert!(h.query_by_label("Changed Prop speed").is_none());
+                assert!(h.query_by_label_contains("Changed Prop speed").is_none());
             }),
             ("a field of a component", &mut |h| {
                 ask(h, "Changed light.radius", "Reset to default");
@@ -717,6 +719,13 @@ fn an_inspector_of_several_fits() {
         let Some((mut h, _tmp, repo)) = project(size) else {
             return;
         };
+        // The longest name there is: a field cuts it.
+        let models = &h.state().project.models;
+        let long = models.keys().max_by_key(|m| m.len()).unwrap().clone();
+        assert!(long.len() > 24, "{long}");
+        let at = find(&h.state().doc.scene, "box");
+        let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+        e.model.as_mut().unwrap().path = long;
         for names in [
             &["one", "two", "g0", "bare"][..],
             &["box", "one"],

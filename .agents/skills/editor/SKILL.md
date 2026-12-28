@@ -111,9 +111,13 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
     looked for before a flood of lines is cut).
   - **`[editor] after_save`** (`after_save.rs`, parsed by `asset-pipeline/src/editor_config.rs`): the
     project's command after a save by the person. Every place that writes a scene or a prefab for them
-    calls `AfterSave::saved`; a new one must too. It never runs before Allow (the Console's button),
-    and the answer is in the user's config folder: `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
-    waits for it (`App::play_waits`), and so does leaving (`App::closing_waits`).
+    calls `AfterSave::saved`; a new one must too, and joins
+    `ui_tests_play.rs::every_save_of_a_scene_or_a_prefab_tells_the_command`. It never runs before Allow
+    (the Console's button), and the answer is in the user's config folder, shared by every open editor:
+    read again before each run, changed under a lock. `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
+    waits for it (`App::play_waits`) and does not start on what it failed to make
+    (`App::launch_if_made`); leaving waits too (`App::closing_waits`). While it runs the window asks for
+    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor.
   - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
     the Console (cargo's build lines too), the toolbar says `building` until cargo's
     `Running` line (`ready_at` names another line: Run in Browser waits for `[web]

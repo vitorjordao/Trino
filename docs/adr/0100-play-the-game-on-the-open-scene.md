@@ -55,8 +55,11 @@ or does not know them, and only once the new bytes are in place. The project nam
 **Two watchers, one folder.** The bake reported "changed" for what it wrote itself. With the editor and the
 game baking the same save into `target/assets/pc`, whoever came second wrote nothing, reported nothing and
 did not reload: the running game followed the editor or not by luck. Each watcher now compares the baked
-files with what it last saw. And the two take turns at the folder (a lock beside it, which the system lets go
-with the program that held it), so neither reads what the other has half written.
+files with what it last saw. And the two take turns at baking into the folder (a lock beside it, which the
+system lets go with the program that held it), so neither bake builds on what the other has half done. A game
+*loading* from the folder takes no turn, since a bake can last longer than a frame: each baked file is written
+beside its place and put there by a rename, so a load reads the old file or the new one, whole. It may read
+one file of a bake and not the next yet; the event at the end of that bake has it load them again.
 
 ### 4. What the Play button does is the person's choice for the project
 
@@ -69,6 +72,16 @@ the game here**: a game that ignores the link starts exactly as it did.
 `[editor] after_save` in `trino.toml` names the project's own bake. The editor runs it beside itself, one at a
 time per project; what is saved during a run goes to one more. Play and closing the editor wait for it: a game
 started on a half-made level, or a tool killed in the middle of a write, is worse than a moment's wait.
+When it fails, Play does not start: the game would open on the last level that was made, and look as if the
+edit had done nothing. It says so once, and the next press starts it (a broken level must not keep a person
+from playing the others).
+
+Its output has a bound, as every program's that the editor runs: what no frame has shown yet is kept up to a
+number of lines and bytes, the rest is counted. The thread that reads never waits, so a program that prints a
+lot is never held by its own output. What a command leaves running is ended with it: at every save there would
+be one more. That goes by the process group, so not on Windows, where the standard library has no job object
+and one would be a new dependency. Play's game is not treated so when it ends by itself: it may have opened
+the person's browser.
 
 It is a list of words, not a line for a shell: the same on every system, and a scene's name cannot become a
 second command.
@@ -78,7 +91,10 @@ one way: the person pressed Play (or Run in Browser, or a package button). Openi
 it. A command after a save would break that rule quietly: whoever opens a downloaded project to look at it and
 presses Ctrl+S would run whatever its author wrote. So:
 
-- the first save shows the command in the Console with an Allow button, and runs nothing until it is pressed;
+- the first save shows the command in the Console, which comes forward, with an Allow button, and runs
+  nothing until it is pressed. A character that would hide or turn around part of the line is spelled out;
+- the answers are one file for all the person's editors, read again before each run and changed under a lock:
+  one taken back in an editor does not run, nor come back, in another;
 - the answer is for that folder and that exact command: when `trino.toml` changes it, the editor asks again;
 - it is kept in the user's configuration folder, never in the project. In the project it could be shipped
   already given;

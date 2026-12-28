@@ -70,9 +70,12 @@ fn update_with(&mut self, platform: &mut dyn Platform, input: &InputState,
   are there even when the manifest does not list the scene.
 - **A game with its own levels** maps `start.scene` or `start.file` to its own, however it names them.
 - **`link.next_change()`** gives each file that changed on disk, once, oldest first. By then what the engine
-  bakes of it is baked and `Platform::blob` has the new bytes. It covers `assets/`, `scenes/`, `prefabs/` and
-  `ui/`; the desktop crate names others: `config.watch = vec!["levels".into()]`
-  (`RunConfig::watch`), folders that exist when the game starts.
+  bakes of it is baked and `Platform::blob` has the new bytes. It covers `assets/`, `scenes/`, `prefabs/`,
+  `ui/` and the folder of the scene the game was asked to open, wherever the project keeps it; the desktop
+  crate names others: `config.watch = vec!["levels".into()]` (`RunConfig::watch`), folders that exist when
+  the game starts. One may be a link, out of the project too: its files have the name the project gave the
+  folder (`levels/harbor.bin`). A scene that lies in the project's own folder, in none of its folders, is
+  not followed (the build is in there too), and the run says so when it starts.
 - **`link.clock(dt)`** is opting in to Pause and Step: the editor offers them from the first call on. It
   answers `Some(dt)` while the game runs, `Some(1.0 / 60.0)` for the one update of a Step and `None` while it
   is held. Reload before asking, and a scene saved during a pause shows at once.
@@ -92,10 +95,20 @@ after_save = ["cargo", "run", "-p", "bake-levels", "--", "{files}"]
 - It is a program and its arguments, one by one: no shell reads them. `{files}` becomes the saved files, one
   argument each; `TRINO_SAVED` has them too, one per line. It runs in the project's folder.
 - It runs when a person saves, never when a project opens. One at a time: saves during a run go together to
-  one more. Its output, and why it failed, are in the Console. Play waits for it.
-- **The first time, the Console shows the command and waits for Allow**: a project's file does not get to run
-  a program because somebody opened it. The answer is kept in the user's configuration folder for that
-  folder and that exact command; File › Run the Project's Command After a Save takes it back.
+  one more. Its output, and why it failed, are in the Console.
+- **Play waits for it, and does not start when it fails**, is stopped or can't start: the game would open on
+  the level as it was. The Console says for which files; pressing Play again starts with what is there.
+- **The first time, the Console comes forward with the command and an Allow button**, and nothing runs until
+  it is pressed (Play starts meanwhile, without the command): a project's file does not get to run a program
+  because somebody opened it. The answer is kept in the user's configuration folder for that folder and that
+  exact command; File › Run the Project's Command After a Save takes it back, in every editor that is open.
+- One that hangs: File › Stop the Command. The editor says so when a save has waited for it.
+- **What it leaves running ends with it** (a helper started with `&`), on Linux and macOS. A program that
+  leaves its process group, as a daemon does, lives on. Windows has no such group: there Stop ends the
+  command and what it started, but a helper outlives a command that ended by itself. On every system, an
+  editor that is killed from outside leaves such helpers running.
+- The Console shows some 120 lines a second of a program's output, and its error lines besides; it counts
+  the rest. A line is cut at 16 KB.
 - Write the tool's output in a folder the game watches, and the running game is told when it is ready.
 
 ## For another host

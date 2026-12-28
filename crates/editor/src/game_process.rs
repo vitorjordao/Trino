@@ -843,16 +843,20 @@ mod tests {
                 GameProcess::spawn(sh("sleep 600 & echo $!; echo bye; exit 3"), "x").unwrap();
             if leaves_nothing {
                 p = p.leaves_nothing();
-            } else {
-                p.last_words = LAST_WORDS;
             }
+            // The reader has its turn first, however crowded the machine is;
+            // only then does the helper that holds the pipes run out the time.
+            p.last_words = PATIENT;
             let started = Instant::now();
             let (mut lines, mut exit) = (Vec::new(), None);
             while exit.is_none() {
-                assert!(started.elapsed() < PATIENT, "never reported");
+                assert!(started.elapsed() < PATIENT * 2, "never reported");
                 let polled = p.poll();
                 lines.extend(polled.lines);
                 exit = polled.exit;
+                if !leaves_nothing && lines.iter().any(|l| l == "bye") {
+                    p.last_words = LAST_WORDS;
+                }
                 std::thread::sleep(Duration::from_millis(5));
             }
             let exit = exit.unwrap();

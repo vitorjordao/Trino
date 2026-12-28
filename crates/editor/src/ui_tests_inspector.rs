@@ -288,6 +288,24 @@ fn a_variant_is_not_opened_and_its_file_stays() {
     let file = trino_scene::Prefab::from_ron(&red).unwrap();
     assert_eq!(file.base.map(|b| b.overrides.len()), Some(2), "{red}");
     assert!(red.contains("// hidden") && !red.contains("root:"), "{red}");
+
+    // And the file is one before the editor knows (its library says a whole
+    // prefab still): it stays, and the instance keeps what it changes.
+    let known = trino_scene::Prefab::from_ron(&whole).unwrap();
+    let app = h.state_mut();
+    app.lib.insert_prefab("prefabs/red-lamp", known.clone());
+    let lamp = app.doc.scene.entities[at].prefab.as_mut().unwrap();
+    lamp.overrides.push(trino_scene::Override {
+        target: "post".into(),
+        tint: Some([0, 200, 0, 255]),
+        ..Default::default()
+    });
+    let instance = lamp.clone();
+    refused(&run(&mut h, Cmd::ApplyOverrides(vec![at])));
+    assert_eq!(read(RED), red);
+    let lamp = &h.state().doc.scene.entities[at];
+    assert_eq!(lamp.prefab.as_ref(), Some(&instance));
+    assert_eq!(h.state().lib.prefabs["prefabs/red-lamp"], known);
     drop(h);
     leave_temp_project(&repo);
 }

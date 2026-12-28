@@ -2153,12 +2153,25 @@ impl App {
                 }
             }
             Cmd::ApplyOverrides(path) => {
+                let entity = self.doc.scene.get(&path).cloned();
+                let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
+                let known = instance.and_then(|i| self.lib.prefabs.get(&i.path));
+                let known = known.cloned();
                 let given = self
                     .lib
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
                 let logical = given.prefab;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.save_prefab_file(file, &given.content)?;
+                if let Err(e) = self.save_prefab_file(file, &given.content) {
+                    // The file does not have them: the instance does, still.
+                    if let (Some(was), Some(e)) = (entity, self.doc.scene.get_mut(&path)) {
+                        *e = was;
+                    }
+                    if let Some(known) = known {
+                        self.lib.insert_prefab(logical, known);
+                    }
+                    return Err(e);
+                }
                 self.mark_lib_changed();
                 for s in given.stale {
                     self.log.warn(format!("dropped stale override `{s}`"));

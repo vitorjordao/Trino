@@ -8,14 +8,15 @@
 //! its prefab's, and no center for a field without an offset. Nothing here
 //! runs with another tool, or beyond the sun's one dot with no selection.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
 use trino_core::{LightKind, LocalLight, Mat34, Vec3};
-use trino_scene::schema::{FieldSchema, GizmoShape, PropsSchema};
+use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema};
 use trino_scene::{
-    ColliderComponent, ColliderOverride, DrawItem, LightComponent, LightKindDef, PropField,
-    PropValue, Scene, ShapeDef,
+    ColliderComponent, ColliderOverride, DrawItem, Entity, LightComponent, LightKindDef, PropField,
+    PropValue, PropsComponent, Scene, ShapeDef,
 };
 
 use super::drag::label;
@@ -50,7 +51,9 @@ pub enum Place {
 pub enum Value {
     Collider(ColliderComponent),
     Light(LightComponent),
-    Props(Vec<(String, PropValue)>),
+    /// Fields of one list of them: which of the entity's blocks, in order; of
+    /// an override 0 is its `props`, and then come its `blocks`.
+    Props(usize, Vec<(String, PropValue)>),
     /// The way the scene's sun shines.
     Sun([f32; 3]),
 }
@@ -64,12 +67,21 @@ pub struct Edit {
     pub value: Value,
 }
 
-fn put(fields: &mut [PropField], values: Vec<(String, PropValue)>) {
-    for (key, value) in values {
-        if let Some(f) = fields.iter_mut().find(|f| f.key == key) {
-            f.value = value;
+/// The list of fields a prop of `e` is in, and whether the last of two with
+/// one key is the one that counts (the first does in a block, as the game
+/// reads it).
+fn fields(e: &mut Entity, place: Place, list: usize) -> Option<(&mut [PropField], bool)> {
+    let fields = match place {
+        Place::Own => return Some((&mut e.blocks_mut().nth(list)?.fields, false)),
+        Place::Part(i) => {
+            let o = e.prefab.as_mut()?.overrides.get_mut(i)?;
+            match list.checked_sub(1) {
+                None => &mut o.props,
+                Some(block) => &mut o.blocks.get_mut(block)?.fields,
+            }
         }
-    }
+    };
+    Some((fields, true))
 }
 
 impl Edit {
@@ -81,28 +93,28 @@ impl Edit {
         let Some(e) = scene.get_mut(&self.path) else {
             return;
         };
-        match self.place {
-            Place::Own => match self.value {
-                Value::Collider(c) => e.collider = Some(c),
-                Value::Light(l) => e.light = Some(l),
-                Value::Props(values) => {
-                    if let Some(p) = &mut e.props {
-                        put(&mut p.fields, values);
-                    }
-                }
-                Value::Sun(_) => {}
-            },
-            Place::Part(i) => {
-                let instance = e.prefab.as_mut();
-                let Some(o) = instance.and_then(|p| p.overrides.get_mut(i)) else {
+        match (self.value, self.place) {
+            (Value::Props(list, values), place) => {
+                let Some((fields, last)) = fields(e, place, list) else {
                     return;
                 };
-                match self.value {
-                    Value::Collider(c) => o.collider = Some(ColliderOverride::Replace(c)),
-                    Value::Props(values) => put(&mut o.props, values),
-                    Value::Light(_) | Value::Sun(_) => {}
+                for (key, value) in values {
+                    let mut same = fields.iter_mut().filter(|f| f.key == key);
+                    let f = if last { same.next_back() } else { same.next() };
+                    if let Some(f) = f {
+                        f.value = value;
+                    }
                 }
             }
+            (Value::Collider(c), Place::Own) => e.collider = Some(c),
+            (Value::Collider(c), Place::Part(i)) => {
+                let instance = e.prefab.as_mut();
+                if let Some(o) = instance.and_then(|p| p.overrides.get_mut(i)) {
+                    o.collider = Some(ColliderOverride::Replace(c));
+                }
+            }
+            (Value::Light(l), Place::Own) => e.light = Some(l),
+            (Value::Light(_), Place::Part(_)) | (Value::Sun(_), _) => {}
         }
     }
 }
@@ -123,6 +135,8 @@ enum Kind {
         model: Option<Volume>,
     },
     Prop {
+        /// Which list of fields it is in ([`Value::Props`]), and its kind.
+        block: (usize, String),
         key: String,
         name: String,
         color: Color32,
@@ -224,52 +238,48 @@ fn collider(def: &ColliderComponent, frame: Mat34, item: &DrawItem) -> Kind {
     }
 }
 
-/// The dots of the props `own` (the ones the file has there) of `item`.
-fn props(
-    schema: &PropsSchema,
+/// The dots of the field `f`, one of those the file has there (`own`), of
+/// the `block` that `item` resolved to.
+fn prop(
+    kind: &KindSchema,
+    block: &PropsComponent,
     own: &[PropField],
+    f: &PropField,
     item: &DrawItem,
-    place: Place,
-    out: &mut Vec<Thing>,
-) {
-    let Some(block) = &item.props else { return };
-    let Some(kind) = schema.kind(&block.kind) else {
-        return;
-    };
-    for f in own {
-        let Some((s, g)) = kind
-            .field(&f.key)
-            .and_then(|s| Some((s, s.gizmo.as_ref()?)))
-        else {
-            continue;
-        };
-        let Some(volume) = prop_gizmo::volume(g, &f.value, &block.fields, &item.matrix) else {
-            continue;
-        };
-        let point = g.shape == GizmoShape::Point;
-        let offset = g.offset.clone().filter(|key| {
-            !point && prop_gizmo::offset(g, own).is_some() && kind.field(key).is_some()
-        });
-        let of_center = if point {
-            Some(s)
-        } else {
-            offset.as_ref().and_then(|key| kind.field(key))
-        };
-        out.push(Thing {
-            place,
-            kind: Kind::Prop {
-                key: f.key.clone(),
-                name: prop_gizmo::label(g, &f.key).to_string(),
-                color: prop_gizmo::color(g),
-                offset,
-                volume,
-                limits: Limits {
-                    size: limits(Some(s), 0.0),
-                    center: limits(of_center, f32::MIN),
-                },
-            },
-        });
+    (place, list): (Place, usize),
+) -> Option<Thing> {
+    let s = kind.field(&f.key)?;
+    let g = s.gizmo.as_ref()?;
+    // (An override of another type than the prefab's changes nothing.)
+    if block.get(&f.key)?.ty() != f.value.ty() {
+        return None;
     }
+    let volume = prop_gizmo::volume(g, &f.value, &block.fields, &item.matrix)?;
+    let point = g.shape == GizmoShape::Point;
+    let offset = g
+        .offset
+        .clone()
+        .filter(|key| !point && prop_gizmo::offset(g, own).is_some() && kind.field(key).is_some());
+    let of_center = if point {
+        Some(s)
+    } else {
+        offset.as_ref().and_then(|key| kind.field(key))
+    };
+    Some(Thing {
+        place,
+        kind: Kind::Prop {
+            block: (list, block.kind.clone()),
+            key: f.key.clone(),
+            name: prop_gizmo::label(g, &f.key).to_string(),
+            color: prop_gizmo::color(g),
+            offset,
+            volume,
+            limits: Limits {
+                size: limits(Some(s), 0.0),
+                center: limits(of_center, f32::MIN),
+            },
+        },
+    })
 }
 
 /// The items of the entity at `path`, its own and its prefab's parts. (They
@@ -319,30 +329,76 @@ fn things(input: &ViewInput, proj: &Proj, about: Vec3) -> Vec<Thing> {
             },
         });
     }
-    if let (Some(schema), Some(p)) = (input.props_schema, &e.props) {
-        props(schema, &p.fields, item, Place::Own, &mut out);
+    if let Some(schema) = input.props_schema {
+        for (list, (p, block)) in e.blocks().zip(item.blocks()).enumerate() {
+            let Some(kind) = schema.kind(&p.kind) else {
+                continue;
+            };
+            let mut seen = BTreeSet::new();
+            // (Of a key written twice, the first: it is the one that is read.)
+            let read = p.fields.iter().filter(|f| seen.insert(f.key.as_str()));
+            out.extend(
+                read.filter_map(|f| prop(kind, block, &p.fields, f, item, (Place::Own, list))),
+            );
+        }
     }
-    // What an instance gives its parts, which are below its prefab's root.
-    let parts: Vec<&DrawItem> = items.filter(|i| i.from_prefab).collect();
-    let (Some(instance), Some(root)) = (&e.prefab, parts.first()) else {
-        return out;
-    };
-    for (i, o) in instance.overrides.iter().enumerate() {
+    out.extend(of_parts(input, e, items));
+    out
+}
+
+/// What an instance gives its parts, which are below its prefab's root.
+fn of_parts<'a>(
+    input: &ViewInput,
+    e: &'a Entity,
+    items: impl Iterator<Item = &'a DrawItem>,
+) -> Vec<Thing> {
+    let mut out = Vec::new();
+    let mut root = None;
+    let mut parts = BTreeMap::new();
+    let overrides = e.prefab.iter().flat_map(|p| &p.overrides).enumerate();
+    for item in items.filter(|i| i.from_prefab && overrides.clone().next().is_some()) {
+        let root = *root.get_or_insert(item.name.as_str());
+        if let Some(below) = item.name.strip_prefix(root) {
+            parts.entry(below.trim_start_matches('/')).or_insert(item);
+        }
+    }
+    // Last to first: of two that say the same thing, the last has its way.
+    let mut said = BTreeSet::new();
+    for (i, o) in overrides.collect::<Vec<_>>().into_iter().rev() {
         let below = o.target.trim_matches('/');
-        let item = parts.iter().find(|p| {
-            let rest = p.name.strip_prefix(root.name.as_str());
-            rest.is_some_and(|r| r.trim_start_matches('/') == below)
-        });
-        let Some(item) = item else { continue };
+        let Some(item) = parts.get(below) else {
+            continue;
+        };
         let place = Place::Part(i);
-        if let Some(ColliderOverride::Replace(def)) = &o.collider {
+        if let Some(schema) = input.props_schema {
+            let first = (0, item.blocks().next(), 0, &o.props);
+            let named = o.blocks.iter().enumerate().map(|(k, b)| {
+                let mut all = item.blocks().enumerate().filter(|(_, p)| p.kind == b.kind);
+                let (at, block) = all.nth(b.nth).unzip();
+                (at.unwrap_or_default(), block, k + 1, &b.fields)
+            });
+            let lists: Vec<_> = std::iter::once(first).chain(named).collect();
+            for (at, block, list, own) in lists.into_iter().rev() {
+                let Some((block, kind)) = block.and_then(|b| Some((b, schema.kind(&b.kind)?)))
+                else {
+                    continue;
+                };
+                for f in own.iter().rev() {
+                    if said.insert((below, Some(at), f.key.as_str())) {
+                        out.extend(prop(kind, block, own, f, item, (place, list)));
+                    }
+                }
+            }
+        }
+        if let Some(over) = &o.collider
+            && said.insert((below, None, ""))
+            && let ColliderOverride::Replace(def) = over
+        {
             let kind = collider(def, item.matrix, item);
             out.push(Thing { place, kind });
         }
-        if let Some(schema) = input.props_schema {
-            props(schema, &o.props, item, place, &mut out);
-        }
     }
+    out.reverse();
     out
 }
 
@@ -507,7 +563,14 @@ impl Thing {
     fn same(&self, other: &Thing) -> bool {
         self.place == other.place
             && match (&self.kind, &other.kind) {
-                (Kind::Prop { key: a, .. }, Kind::Prop { key: b, .. }) => a == b,
+                (
+                    Kind::Prop {
+                        block: a, key: k, ..
+                    },
+                    Kind::Prop {
+                        block: b, key: l, ..
+                    },
+                ) => a == b && k == l,
                 (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b),
             }
     }
@@ -532,6 +595,7 @@ impl Thing {
             Kind::Light { def, .. } => Value::Light(def.clone()),
             Kind::Sun { dir, .. } => Value::Sun(*dir),
             Kind::Prop {
+                block,
                 key,
                 offset,
                 volume,
@@ -554,7 +618,7 @@ impl Thing {
                 if let Some(key) = center {
                     out.push((key.clone(), PropValue::Vec3(volume.center)));
                 }
-                Value::Props(out)
+                Value::Props(block.0, out)
             }
         }
     }

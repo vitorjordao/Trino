@@ -5,11 +5,11 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES,
-    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
-    TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, has_material, node_liquid,
-    node_surfaces,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES,
+    TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION,
+    TSCN_VERSION, has_material, node_liquid, node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -54,6 +54,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         }
     };
 
+    // Several blocks on a node, or a disabled one (v17, issue #325, ADR 0097).
+    let blocks = props.is_some() && crate::props::needs_blocks(&resolved.props);
+    // A field of a type from `Enum` up (v18, issue #326, ADR 0098).
+    let types = props.is_some() && crate::props::needs_types(&resolved.props);
+
     // The surfaces section (v12, issue #177, ADR 0059): one surface per
     // submesh for the nodes that draw a model under `materials`. Written
     // only when some node has them, which makes the blob a v12 one.
@@ -82,7 +87,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let lit = scene_lights(&items);
     let lights = lights_section(&lit);
     // The last two sit in v12's layout, and v16's holds it.
-    let v12 = surfaces.is_some() || material || texture || lights.is_some();
+    let v12 = surfaces.is_some() || material || texture || lights.is_some() || blocks || types;
     // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
     // section that an older reader would call damaged.
     let liquid = items.iter().any(|it| has_liquid(it));
@@ -141,7 +146,7 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    if lights.is_some() {
+    if lights.is_some() || blocks || types {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
     }
 
@@ -430,6 +435,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         strings.extend_from_slice(section);
         out[lights_at..lights_at + 4].copy_from_slice(&at.to_le_bytes());
         out[lights_at + 4..lights_at + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+    }
+    if blocks {
+        version = TSCN_BLOCKS_VERSION;
+    }
+    if types {
+        version = TSCN_TYPES_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

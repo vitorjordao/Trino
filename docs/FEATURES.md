@@ -214,7 +214,9 @@ block swaps its model, material or scale per target, or leaves it out. An entity
 carry typed game data, `props` (a kind and fields, with references to other entities),
 baked next to the nodes and read without allocation with `BakedScene::props(node)`
 (ADR 0053); `assets/props.schema.ron` gives each field a type, a range, a unit and a gizmo in
-the editor (ADR 0092), which its Shape tool drags (ADR 0102). A prefab instance can move a part, change one key of its props, its
+the editor (ADR 0092), which its Shape tool drags (ADR 0102), and a field can be a choice, flags, a
+structure, a list of structures, a reference to one block of another entity or a curve (ADR 0098). A prefab
+instance can move a part, change one key of its props, its
 shadow or its collider and still follow its prefab. A model baked with `submeshes = true` keeps one range per glTF material (up to
 8, a texture each) and an entity gives each range a material with `materials: [..]`
 (ADR 0059).
@@ -230,7 +232,8 @@ shadow or its collider and still follow its prefab. A model baked with `submeshe
 
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
 [0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md),
-[0092](adr/0092-props-schema-and-instance-overrides.md), [0102](adr/0102-shape-tool.md),
+[0092](adr/0092-props-schema-and-instance-overrides.md),
+[0098](adr/0098-more-types-of-props.md), [0102](adr/0102-shape-tool.md),
 [0055](adr/0059-tmdl-submeshes.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 

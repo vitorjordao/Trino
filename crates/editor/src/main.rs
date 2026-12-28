@@ -41,9 +41,11 @@ mod anim_graph_panel;
 mod anim_panel;
 mod app;
 mod audio;
+mod autosave;
 mod budget;
 mod dialogs;
 mod doc;
+mod dress;
 mod game_process;
 mod gizmo;
 mod groups;
@@ -80,6 +82,12 @@ mod ui_tests_crawl;
 mod ui_tests_handles;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_materials;
+#[cfg(test)]
+mod ui_tests_problems;
+#[cfg(test)]
+mod ui_tests_props;
 #[cfg(test)]
 mod ui_tests_shell;
 #[cfg(test)]
@@ -341,11 +349,12 @@ impl eframe::App for Shell {
 
 /// `TRINO_EDITOR_*` variables that set a preference instead of scripting
 /// a run: where the recent projects are kept, the launcher first, update
-/// checks off.
+/// checks off, how often unsaved edits are kept aside.
 const PREFERENCES: &[&str] = &[
     "TRINO_EDITOR_RECENT",
     "TRINO_EDITOR_LAUNCHER",
     "TRINO_EDITOR_UPDATE",
+    "TRINO_EDITOR_AUTOSAVE",
 ];
 
 /// Whether a script drives this run: any other `TRINO_EDITOR_*` variable
@@ -503,6 +512,7 @@ mod tests {
             "TRINO_EDITOR_UPDATE"
         ]));
         assert!(!run(&["TRINO_EDITOR_LAUNCHER"]));
+        assert!(!run(&["TRINO_EDITOR_AUTOSAVE"]), "it asks before it closes");
         assert!(run(&["TRINO_EDITOR_SCREENSHOT"]));
         assert!(run(&["PATH", "TRINO_EDITOR_SMOKE_FRAMES"]));
         for hook in EDITOR_HOOKS {

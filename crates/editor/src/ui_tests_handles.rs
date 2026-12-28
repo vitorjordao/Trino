@@ -305,6 +305,7 @@ fn a_schemas_gizmos_change_what_the_inspector_shows() {
         e.transform.scale = [0.5, 2.0, 1.0];
         e.props = Some(PropsComponent {
             kind: "guard".into(),
+            enabled: true,
             fields,
         });
         e

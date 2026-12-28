@@ -660,8 +660,8 @@ second weight set (`JOINTS_1`).
   lists the ranges.
 - **Cost:** `ModelParams` 136 to 140 bytes, `SceneNode` 384 to 400 bytes on a 64-bit host.
 - **Not done:** the importer (#173) fills the manifest and `materials` from Unity's slots;
-  per-range shadows and per-range LOD; submeshes on the N64's rigid-skin path; the editor's
-  Inspector has no field for `materials` yet (RON by hand).
+  per-range shadows and per-range LOD; submeshes on the N64's rigid-skin path. (The editor's fields
+  and drops for `materials`: #336, ADR 0106.)
 
 ## Done — scene props: typed game data on entities, with references (2026-12-21, branch `feat/scene-props`, GitHub #174, ADR 0053)
 

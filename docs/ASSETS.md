@@ -610,6 +610,16 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **Several blocks of props** (`blocks`, scene v13, prefab v11, TSCN v17,
+  [ADR 0097](adr/0097-several-blocks.md)): `blocks: [(kind: "mover", fields: [..]), (kind: "trigger",
+  enabled: false), (kind: "trigger", fields: [..])]` on an entity that has more than one; one block stays
+  `props`. The order is kept, a kind may repeat and `enabled` is only a value the game reads. An instance
+  changes one with `blocks: [(kind: "trigger", nth: 1, enabled: false, fields: [..])]` in its override
+  (`nth` from 0). A scene with at most one block per node, all enabled, bakes as before.
+- **Which tags there are** (`assets/tags.ron`, optional, [ADR 0104](adr/0104-tags-problems-autosave.md)):
+  `(version: 1, tags: [(name: "player", help: "Who the camera follows"), (name: "hazard")])`. With the
+  file, `scene check` refuses a tag that is not in it, in scenes and prefabs, and the Inspector offers
+  its names in this order; without it a tag is any text. A project's own tool may write the file.
 - **What props hold** (`assets/props.schema.ron`, optional,
   [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
   fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
@@ -618,12 +628,23 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   "center", scaled: true, color: (255, 120, 60), arrow: true, label: "Pushes")`, where `offset` is the key of
   another `Vec3` field of the kind; in the editor the Shape tool (T) drags all but `Path`. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
   another type and a number out of range; the editor has a field and a gizmo for each. The file is
-  not baked, and a default is never filled in.
+  not baked, and a default is never filled in. **It can be written by a tool** from the project's own code:
+  its format is stable (`version` 1 only gains fields that may be left out), and `trino_scene::schema` says
+  what a generator can rely on and has the types to build, check and write one.
+- **More types of props** (scene v14, prefab v12, TSCN v18,
+  [ADR 0098](adr/0098-more-types-of-props.md)): `Enum("walk")` and `Flags(["fire"])` choose from the
+  field's `options` in the schema, `Struct([(key: .., value: ..)])` and the list `Structs([[..], [..]])`
+  have its `fields`, `Block((entity: "gate", nth: 1))` points at a block of the kind `block`, and
+  `Curve((keys: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.0)]))` is a curve file's body; `Enums` and
+  `Blocks` are lists. Names are baked as the option's position or bit, so **a new option goes at the end**,
+  or the scenes are baked again. A scene that uses none bakes as before.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
   file of submesh `i` (see Models); `""` keeps the entity's `material`, and the entity's `tint`
-  multiplies each. At most 8; an unknown material is a warning. A scene where some node has
+  multiplies each. At most 8; an unknown material is a warning. In the editor the Inspector has a
+  slot for each, and a material dragged from Assets goes on the submesh under the pointer (Alt: the
+  whole model). A scene where some node has
   them bakes **TSCN v12**: v11's environment plus 8 bytes (the surfaces section's offset and
   length; a v12 blob always has the props pointer, 0 when it has no props), and a section
   `u32 count`, `count` ascending node indices, `count` 164-byte blocks (a count byte, three

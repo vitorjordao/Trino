@@ -129,23 +129,19 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // Props (issue #175): the project's schema, and what its references and
     // asset paths offer.
     let schema = app.lib.props_schema.clone();
-    let prop_choices = match &schema {
-        None => Default::default(),
-        Some(_) => props::Choices {
-            entities: props::entity_choices(
-                &app.resolved,
-                app.doc
-                    .is_prefab()
-                    .then(|| app.doc.scene.entities.first().map(|e| e.name.as_str()))
-                    .flatten(),
-            ),
-            assets: model_names
-                .iter()
-                .map(|(n, _)| n.clone())
-                .chain(sprite_names.iter().cloned())
-                .chain(sound_names.iter().cloned())
-                .collect(),
+    let prop_choices = props::Choices {
+        scene: &app.resolved,
+        prefab_root: {
+            let root = app.doc.scene.entities.first();
+            let root = root.filter(|_| app.doc.is_prefab());
+            root.map(|e| e.name.clone())
         },
+        assets: model_names
+            .iter()
+            .map(|(n, _)| n.clone())
+            .chain(sprite_names.iter().cloned())
+            .chain(sound_names.iter().cloned())
+            .collect(),
     };
     let collider_choices = ColliderChoices {
         models: &collision_models,
@@ -190,14 +186,22 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
             let mut remove = None;
             for (i, t) in e.tags.iter().enumerate() {
-                let r = theme::pill(
-                    ui,
-                    &format!("{t}  {}", icon::X),
-                    c::ACCENT_TEXT,
-                    c::ACCENT_SOFT,
-                );
+                // One the project's list has not is a mistake.
+                let wrong = lib
+                    .tags
+                    .as_ref()
+                    .and_then(|l| l.check(&e.tags[i..=i]).pop());
+                let (fg, bg) = match wrong {
+                    Some(_) => (c::BG0, c::WARN),
+                    None => (c::ACCENT_TEXT, c::ACCENT_SOFT),
+                };
+                let r = theme::pill(ui, &format!("{t}  {}", icon::X), fg, bg);
+                let hover = match &wrong {
+                    Some(w) => format!("{w}\nClick to remove it"),
+                    None => "Remove tag".into(),
+                };
                 if r.interact(egui::Sense::click())
-                    .on_hover_text("Remove tag")
+                    .on_hover_text(hover)
                     .clicked()
                 {
                     remove = Some(i);
@@ -205,6 +209,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             }
             if let Some(i) = remove {
                 e.tags.remove(i);
+            }
+            // With a list, one of its names; without, any text.
+            if let Some(list) = &lib.tags {
+                let more = list.tags.iter().filter(|t| !e.tags.contains(&t.name));
+                let more: Vec<_> = more.cloned().collect();
+                ui.add_enabled_ui(!more.is_empty(), |ui| {
+                    ui.menu_button("+ tag", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for t in more {
+                                    let r = ui.button(&t.name);
+                                    let r = match t.help.is_empty() {
+                                        true => r,
+                                        false => r.on_hover_text(&t.help),
+                                    };
+                                    if r.clicked() {
+                                        e.tags.push(t.name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                });
+                return;
             }
             let id = ui.id().with("new-tag");
             let mut buf = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
@@ -343,36 +372,24 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
             // Material picker + inline editor.
             theme::prop(ui, "Material", |ui| {
-                let current = m.material.clone().unwrap_or_else(|| "Default".into());
                 let w = ui.available_width() - 38.0;
                 theme::fixed_width(ui, w, |ui| {
-                    egui::ComboBox::from_id_salt("material")
-                        .selected_text(current)
-                        .width(w)
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(m.material.is_none(), "Default")
-                                .clicked()
-                            {
-                                m.material = None;
-                            }
-                            for name in &material_names {
-                                let sel = m.material.as_deref() == Some(name.as_str());
-                                ui.horizontal(|ui| {
-                                    if let Some((_, tex)) = material_thumbs.get(name) {
-                                        ui.add(egui::Image::new((tex.id(), Vec2::splat(18.0))));
-                                    }
-                                    if ui.selectable_label(sel, name).clicked() {
-                                        m.material = Some(name.clone());
-                                    }
-                                });
-                            }
+                    let now = m.material.as_deref().unwrap_or_default();
+                    let picked =
+                        material_picker(ui, "Material", now, "Default", &material_names, |n| {
+                            material_thumbs.get(n).map(|(_, t)| t.id())
                         });
+                    if let Some(name) = picked {
+                        m.material = Some(name).filter(|n| !n.is_empty());
+                    }
                 });
                 if theme::icon_button(ui, icon::PLUS, "New material for this entity").clicked() {
                     cmds.push(Cmd::Open(Dialog::new_material_for(path.to_vec())));
                 }
+            });
+            let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
+            material_slots(ui, m, submeshes, &material_names, |n| {
+                material_thumbs.get(n).map(|(_, t)| t.id())
             });
             // A name the library doesn't have (a typo in a hand-written file,
             // a deleted material): the entity draws with its default.
@@ -832,17 +849,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.light = None;
     }
 
-    // Props (issue #175): only a project with a schema has the section.
-    let mut remove_props = false;
-    if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
-        let title = format!("Props ({})", p.kind);
-        theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            remove_props = props::component(ui, p, schema, &prop_choices)
-        });
-    }
-    if remove_props {
-        e.props = None;
-    }
+    // Props (issue #175): a project without a schema sees them, and edits
+    // their values in the file.
+    props::blocks(ui, e, schema.as_ref(), &prop_choices);
 
     // Sound source.
     let mut remove_sound = false;
@@ -1090,16 +1099,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
-                if let (None, Some(schema)) = (&e.props, &schema)
+                if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
+                    && let Some(new) = props::kinds_menu(ui, schema)
                 {
-                    ui.menu_button(format!("{}  Props", icon::LIST_BULLETS), |ui| {
-                        for k in &schema.kinds {
-                            if ui.button(&k.kind).on_hover_text(&k.help).clicked() {
-                                e.props = Some(k.new_props());
-                            }
-                        }
-                    });
+                    let mut blocks: Vec<_> = e.blocks().cloned().collect();
+                    blocks.push(new);
+                    e.set_blocks(blocks);
                 }
                 if e.model.is_some()
                     && e.outline.is_none()
@@ -1260,7 +1266,7 @@ fn part_source_editor(
     } else {
         target.to_string()
     };
-    egui::CollapsingHeader::new(RichText::new(label).size(12.0))
+    egui::CollapsingHeader::new(RichText::new(&label).size(12.0))
         .id_salt(("part-src", target))
         .show(ui, |ui| {
             let before = e.transform;
@@ -1271,7 +1277,7 @@ fn part_source_editor(
             if let Some(m) = &mut e.model {
                 theme::prop(ui, "Material", |ui| {
                     let cur = m.material.clone().unwrap_or_else(|| "Default".into());
-                    egui::ComboBox::from_id_salt(("part-mat", target))
+                    let combo = egui::ComboBox::from_id_salt(("part-mat", target))
                         .selected_text(cur)
                         .show_ui(ui, |ui| {
                             if ui
@@ -1290,6 +1296,12 @@ fn part_source_editor(
                                 }
                             }
                         });
+                    let of = format!("Material of the prefab's {label}");
+                    named_combo(&combo.response, &of);
+                    if let Some(name) = material_dropped(ui, &combo.response) {
+                        changed |= m.material.as_ref() != Some(&name);
+                        m.material = Some(name);
+                    }
                 });
             }
         });
@@ -1334,7 +1346,7 @@ fn override_editor(
             let name = (ui.available_width() - after).clamp(40.0, 110.0);
             ui.add_sized(
                 [name, 20.0],
-                egui::Label::new(RichText::new(label).size(12.0)).truncate(),
+                egui::Label::new(RichText::new(&label).size(12.0)).truncate(),
             );
             let mut vis = o.visible.unwrap_or(e.visible);
             if ui.checkbox(&mut vis, "").on_hover_text("Visible").changed() {
@@ -1343,7 +1355,7 @@ fn override_editor(
             if e.model.is_some() {
                 let cur = o.material.clone().unwrap_or_else(|| "—".into());
                 theme::fixed_width(ui, 90.0, |ui| {
-                    egui::ComboBox::from_id_salt(("ov-mat", target))
+                    let combo = egui::ComboBox::from_id_salt(("ov-mat", target))
                         .selected_text(cur)
                         .width(90.0)
                         .truncate()
@@ -1363,6 +1375,10 @@ fn override_editor(
                                 }
                             }
                         });
+                    named_combo(&combo.response, &format!("Material of {label} here"));
+                    if let Some(name) = material_dropped(ui, &combo.response) {
+                        o.material = Some(name);
+                    }
                 });
                 let mut on = o.tint.is_some();
                 if ui
@@ -1406,6 +1422,107 @@ fn override_editor(
         };
         override_editor(ui, child, &t, inst, materials, parts);
     }
+}
+
+/// A material to pick from a list or to drop from the Assets panel. Returns
+/// the new one, `""` for `none`.
+fn material_picker(
+    ui: &mut egui::Ui,
+    name: &str,
+    now: &str,
+    none: &str,
+    materials: &[String],
+    thumb: impl Fn(&str) -> Option<egui::TextureId>,
+) -> Option<String> {
+    let mut picked = None;
+    let w = ui.available_width();
+    let combo = egui::ComboBox::from_id_salt(("material", name))
+        .selected_text(if now.is_empty() { none } else { now })
+        .width(w)
+        .truncate()
+        .show_ui(ui, |ui| {
+            if ui.selectable_label(now.is_empty(), none).clicked() {
+                picked = Some(String::new());
+            }
+            for m in materials {
+                ui.horizontal(|ui| {
+                    if let Some(tex) = thumb(m) {
+                        ui.add(egui::Image::new((tex, Vec2::splat(18.0))));
+                    }
+                    if ui.selectable_label(now == m, m).clicked() {
+                        picked = Some(m.clone());
+                    }
+                });
+            }
+        })
+        .response;
+    named_combo(&combo, name);
+    material_dropped(ui, &combo).or(picked)
+}
+
+/// What a combo picks, for who does not see the words beside it (screen
+/// readers, the UI tests).
+fn named_combo(combo: &egui::Response, name: &str) {
+    combo.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name));
+}
+
+/// The material dropped on `resp`, which shows that it takes one.
+fn material_dropped(ui: &egui::Ui, resp: &egui::Response) -> Option<String> {
+    let over = resp.dnd_hover_payload::<AssetPayload>()?;
+    let AssetPayload::Material(l) = &*over else {
+        return None;
+    };
+    ui.painter().rect_stroke(
+        resp.rect,
+        egui::CornerRadius::same(6),
+        egui::Stroke::new(1.5, c::MATERIAL),
+        egui::StrokeKind::Outside,
+    );
+    crate::theme::dropped::<AssetPayload>(resp).map(|_| l.clone())
+}
+
+/// One material per submesh of a model that has several (issue #336), and
+/// what to do with a list that is not this model's.
+fn material_slots(
+    ui: &mut egui::Ui,
+    m: &mut ModelComponent,
+    submeshes: &[String],
+    materials: &[String],
+    thumb: impl Fn(&str) -> Option<egui::TextureId> + Copy,
+) {
+    let n = submeshes.len();
+    if n > 1 {
+        for (i, of) in submeshes.iter().enumerate() {
+            theme::prop(ui, &format!("{i} {of}"), |ui| {
+                let now = m.materials.get(i).cloned().unwrap_or_default();
+                let name = format!("Material of submesh {i}");
+                let own = "Same as Material";
+                if let Some(to) = material_picker(ui, &name, &now, own, materials, thumb) {
+                    crate::dress::set_slot(&mut m.materials, i, n, &to);
+                }
+            });
+        }
+    }
+    if m.materials.is_empty() || (n > 1 && m.materials.len() == n) {
+        return;
+    }
+    let (says, fix) = match n {
+        0 | 1 => ("this model has one surface", "Use Material alone"),
+        _ => ("this model has another number", "One for each"),
+    };
+    // (Two rows: beside the words, the button left a narrow panel.)
+    let have = m.materials.len();
+    ui.label(
+        RichText::new(format!("{} {have} materials: {says}", icon::WARNING))
+            .size(12.0)
+            .color(c::WARN),
+    );
+    ui.horizontal(|ui| {
+        ui.add_space(64.0);
+        if ui.small_button(fix).clicked() {
+            m.materials.resize(if n > 1 { n } else { 0 }, String::new());
+        }
+    });
 }
 
 /// Material fields. Returns true on change.

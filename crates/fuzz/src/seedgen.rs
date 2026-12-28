@@ -189,7 +189,7 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
     // one of every type, and lists (two nodes, a reference between them).
     {
         use trino_scene::props::{NodeProps, write_section};
-        use trino_scene::{PropField, PropValue};
+        use trino_scene::{BlockRef, CurveProp, PropField, PropValue};
         let f = |key: &str, value: PropValue<u32>| PropField {
             key: key.to_string(),
             value,
@@ -197,9 +197,69 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         let node = |node: u32, kind: &str, fields: Vec<PropField<u32>>| NodeProps {
             node,
             kind: kind.to_string(),
+            enabled: kind != "off",
             fields,
         };
-        let sets: [(&str, Vec<NodeProps>); 3] = [
+        // (`entity` is the block's entry in the section.)
+        let to = |entity: u32| BlockRef { entity, nth: 0 };
+        let curve = CurveProp {
+            post: trino_scene::curve::WrapDef::Loop,
+            keys: [(0.0, 1.0), (0.5, 0.25), (2.0, 0.0)]
+                .map(|(time, value)| trino_scene::curve::KeyDef {
+                    time,
+                    value,
+                    in_tangent: Default::default(),
+                    out: Default::default(),
+                })
+                .to_vec(),
+            ..CurveProp::default()
+        };
+        let sets: [(&str, Vec<NodeProps>); 5] = [
+            (
+                "types",
+                vec![
+                    node(
+                        0,
+                        "guard",
+                        vec![
+                            f("mode", PropValue::Enum(2)),
+                            f("moods", PropValue::Enums(vec![1, 0])),
+                            f("on", PropValue::Flags(vec![0, 31])),
+                            f(
+                                "eye",
+                                PropValue::Struct(vec![
+                                    f("range", PropValue::F32(2.5)),
+                                    f("in", PropValue::Struct(vec![f("n", PropValue::I32(1))])),
+                                ]),
+                            ),
+                            f(
+                                "stops",
+                                PropValue::Structs(vec![
+                                    vec![
+                                        f("at", PropValue::Vec3([1.0, 2.0, 3.0])),
+                                        f("to", PropValue::Block(to(1))),
+                                    ],
+                                    Vec::new(),
+                                    vec![f("at", PropValue::Vec3([0.0; 3]))],
+                                ]),
+                            ),
+                            f("opens", PropValue::Block(to(1))),
+                            f("shuts", PropValue::Blocks(vec![to(0), to(u32::MAX)])),
+                            f("fade", PropValue::Curve(curve)),
+                        ],
+                    ),
+                    node(1, "door", vec![f("unset", PropValue::Block(to(u32::MAX)))]),
+                ],
+            ),
+            (
+                "blocks",
+                vec![
+                    node(0, "door", vec![f("n", PropValue::I32(1))]),
+                    node(0, "off", vec![f("n", PropValue::I32(2))]),
+                    node(0, "door", vec![f("to", PropValue::Entity(1))]),
+                    node(1, "door", Vec::new()),
+                ],
+            ),
             ("empty", Vec::new()),
             (
                 "every-type",

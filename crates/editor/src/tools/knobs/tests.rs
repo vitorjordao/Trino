@@ -2,8 +2,9 @@
 //! there are, that they go with the mouse, what they write and when a drag
 //! on one ends. The forms' own sums are in [`super::super::volume`].
 
+use trino_scene::schema::PropsSchema;
 use trino_scene::{
-    Entity, Override, Prefab, PrefabInstance, PropsComponent, RampDirDef, Transform,
+    BlockOverride, Entity, Override, Prefab, PrefabInstance, PropsComponent, RampDirDef, Transform,
 };
 
 use super::super::snap::Steps;
@@ -29,6 +30,7 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
 fn guard(fields: &[(&str, PropValue)]) -> Option<PropsComponent> {
     Some(PropsComponent {
         kind: "guard".into(),
+        enabled: true,
         fields: fields
             .iter()
             .map(|(k, v)| PropField::new(*k, v.clone()))
@@ -424,6 +426,132 @@ fn an_instance_has_the_dots_of_its_overrides() {
     assert_eq!(w.scene.entities[0], want);
 }
 
+fn block(kind: &str, fields: &[(&str, PropValue)]) -> PropsComponent {
+    PropsComponent {
+        kind: kind.into(),
+        ..guard(fields).unwrap()
+    }
+}
+
+/// Of an entity with several blocks each has its dots, a second of one kind
+/// too, around its own offset; a drag writes the block it is of.
+#[test]
+fn each_block_has_its_own_dots() {
+    let zone = |x: f32| {
+        block(
+            "zone",
+            &[
+                ("size", PropValue::Vec3([1.0; 3])),
+                ("center", PropValue::Vec3([x, 0.0, 0.0])),
+            ],
+        )
+    };
+    let plain = block("nobody", &[("size", PropValue::Vec3([1.0; 3]))]);
+    let sel: Option<&[usize]> = Some(&[0]);
+    let face = Dot::Of(Part::Face(0, true));
+    // One in `props` and the rest in `blocks`, or all of them there.
+    for apart in [true, false] {
+        let mut e = Entity::new("e");
+        let all = [zone(0.0), plain.clone(), zone(3.0)];
+        if apart {
+            e.props = Some(all[0].clone());
+            e.blocks = all[1..].to_vec();
+        } else {
+            e.set_blocks(all.to_vec());
+        }
+        let mut w = world(vec![e.clone()]);
+        let centers: Vec<f32> = things_of(&w, sel, &views()[0])
+            .iter()
+            .map(|t| match &t.kind {
+                Kind::Prop { volume, .. } => volume.at(Part::Center).x,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(centers, [0.0, 3.0]);
+        let x = Vec3::new(0.5, 0.0, 0.0);
+        take(&mut w, sel, 1, face, x, &steps(0.5));
+        let mut want = e;
+        let second = want.blocks_mut().nth(2).unwrap();
+        second.fields[0].value = PropValue::Vec3([1.5, 1.0, 1.0]);
+        second.fields[1].value = PropValue::Vec3([3.25, 0.0, 0.0]);
+        assert_eq!(w.scene.entities[0], want);
+    }
+}
+
+/// An instance names a block by its kind and which of them it is: its dots
+/// write that, and of two that say one thing the last, which has its way.
+#[test]
+fn an_instances_blocks_have_dots() {
+    let zone = |size: f32| block("zone", &[("size", PropValue::Vec3([size; 3]))]);
+    let mut root = Entity::new("tower");
+    root.set_blocks(vec![zone(1.0), zone(2.0)]);
+    let mut e = Entity::new("here");
+    let mut instance = PrefabInstance::new("prefabs/tower");
+    let by = |nth: usize, size: f32| BlockOverride {
+        kind: "zone".into(),
+        nth,
+        fields: zone(size).fields,
+        ..Default::default()
+    };
+    instance.overrides = vec![Override {
+        props: zone(3.0).fields,
+        blocks: vec![by(1, 4.0), by(0, 7.0), by(7, 6.0)],
+        ..Default::default()
+    }];
+    e.prefab = Some(instance);
+    let mut w = world(vec![e]);
+    let prefab = Prefab::new(root);
+    w.lib.prefabs.insert("prefabs/tower".into(), prefab);
+    w.resolve();
+    let sel: Option<&[usize]> = Some(&[0]);
+    let sizes = |w: &World| -> Vec<f32> {
+        let all = things_of(w, sel, &views()[0]);
+        let size = |t: &Thing| match &t.kind {
+            Kind::Prop {
+                volume:
+                    Volume {
+                        form: Form::Box(size),
+                        ..
+                    },
+                ..
+            } => size[0],
+            other => panic!("{other:?}"),
+        };
+        all.iter().map(size).collect()
+    };
+    // (The first block's size is the 7 that is said last.)
+    assert_eq!(sizes(&w), [4.0, 7.0]);
+    let mut want = w.scene.entities[0].clone();
+    for (i, x) in [(0, 5.0), (1, 8.0)] {
+        let face = Dot::Of(Part::Face(0, true));
+        let by = Vec3::new(0.5, 0.0, 0.0);
+        take(&mut w, sel, i, face, by, &steps(0.5));
+        let o = &mut want.prefab.as_mut().unwrap().overrides[0];
+        let size = [x, x - 1.0, x - 1.0];
+        o.blocks[i].fields[0].value = PropValue::Vec3(size);
+        assert_eq!(w.scene.entities[0], want);
+    }
+}
+
+/// A key written twice in a block has dots once: on the first, which is the
+/// one the game reads.
+#[test]
+fn a_key_there_twice_has_dots_once() {
+    let mut e = Entity::new("e");
+    let twice = [
+        ("area", PropValue::Vec3([1.0; 3])),
+        ("area", PropValue::Vec3([4.0; 3])),
+    ];
+    e.props = guard(&twice);
+    let sel: Option<&[usize]> = Some(&[0]);
+    let mut w = world(vec![e.clone()]);
+    assert_eq!(things_of(&w, sel, &views()[0]).len(), 1);
+    let face = Dot::Of(Part::Face(0, true));
+    take(&mut w, sel, 0, face, Vec3::new(0.5, 0.0, 0.0), &steps(0.5));
+    e.props.as_mut().unwrap().fields[0].value = PropValue::Vec3([2.0, 1.0, 1.0]);
+    assert_eq!(w.scene.entities[0], e);
+}
+
 /// Take the first dot like `dot` of the selection's thing `i` by `by`.
 fn take(w: &mut World, sel: Option<&[usize]>, i: usize, dot: Dot, by: Vec3, held: &Held) -> Edit {
     let proj = view(Vec3::new(2.0, 3.0, -9.0), Vec3::new(0.0, 0.5, 0.0));
@@ -491,7 +619,7 @@ fn a_dot_writes_its_numbers_only() {
         ("area", PropValue::Vec3([1.0; 3])),
     ]);
     let mut w = world(vec![e]);
-    let one = |k: &str, v: PropValue| Value::Props(vec![(k.to_string(), v)]);
+    let one = |k: &str, v: PropValue| Value::Props(0, vec![(k.to_string(), v)]);
     let edit = take(&mut w, sel, 0, side, x(0.9), &steps(0.5));
     assert_eq!(edit.value, one("sight", PropValue::F32(3.0)));
     let edit = take(&mut w, sel, 0, side, x(9.0), &steps(0.5));
@@ -826,6 +954,7 @@ fn both_sides_from_the_middle_of_a_drag() {
     let mut e = Entity::new("e");
     e.props = Some(PropsComponent {
         kind: "zone".into(),
+        enabled: true,
         fields: vec![
             PropField::new("size", PropValue::Vec3([1.0; 3])),
             PropField::new("center", PropValue::Vec3([0.0; 3])),

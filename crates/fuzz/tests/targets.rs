@@ -72,6 +72,38 @@ fn every_target_survives_its_seeds_regressions_and_mutations() {
     );
 }
 
+/// The random run may never touch the word that matters: every word of the
+/// `props` seeds (one has each type of issue #326) is replaced by the values
+/// next to it and by those that break an index, a count, an order in time. The
+/// target asserts what the validator promises of what it accepts.
+#[test]
+fn the_props_target_meets_every_word_of_its_seeds_wrong() {
+    let target = trino_fuzz::find("props").expect("the target");
+    let word = |b: &[u8]| u32::from_le_bytes(b.try_into().expect("four bytes"));
+    let (mut accepted, mut refused) = (0, 0);
+    for seed in trino_fuzz::seeds("props") {
+        for at in (0..seed.len() - 3).step_by(4) {
+            let own = word(&seed[at..at + 4]);
+            let near = [own.wrapping_sub(1), own.wrapping_add(1)];
+            let floats = [f32::MAX, -1.0, f32::INFINITY, f32::NAN].map(f32::to_bits);
+            let far = [0, 1, 2, 5, 0x7FFF_FFFF, u32::MAX - 1, u32::MAX];
+            for new in near.into_iter().chain(floats).chain(far) {
+                let mut data = seed.clone();
+                data[at..at + 4].copy_from_slice(&new.to_le_bytes());
+                if let Err(e) = trino_fuzz::run_caught(target, &data) {
+                    panic!("word {} from {own:#x} to {new:#x}: {e}", at / 4);
+                }
+                match trino_core::PropsSection::parse(&data) {
+                    Ok(_) => accepted += 1,
+                    Err(_) => refused += 1,
+                }
+            }
+        }
+    }
+    // (Both happen, or the values tell nothing.)
+    assert!(accepted > 100 && refused > 1000, "{accepted} and {refused}");
+}
+
 /// Every four-letter magic the engine parses has a target that names it:
 /// a new format without one fails here (the `engine-feature` checklist).
 #[test]

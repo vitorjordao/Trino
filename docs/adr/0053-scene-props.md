@@ -298,7 +298,7 @@ stay (they are what the type-check and the host tests need).
   importer** with ADR 0056 (#173).
 - **Props on entities a platform's variant swaps**: a variant keeps the entity's props. A
   per-platform value would be a variant field (not asked for).
-- **Nested structures and enums**: a field is a scalar or a list of one. A struct is
-  several fields, or an entity with its own props (a reference).
+- **Nested structures and enums** came with [ADR 0098](0098-more-types-of-props.md) (#326), and
+  **several kinds on an entity** with [ADR 0097](0097-several-blocks.md) (#325).
 - **Emulators.** The N64 and 3DS builds were type-checked, not run: the showcase's props
   were exercised on the host (the baked scene and the exported code), not in ares or Azahar.

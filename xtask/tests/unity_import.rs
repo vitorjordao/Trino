@@ -561,6 +561,142 @@ fn the_rules_file_maps_classes_to_tags_props_colliders_or_nothing() {
     assert!(check.status.success(), "{}", out(&check));
 }
 
+/// Two classes of an object that become props are two blocks, in the order of
+/// the components, one of them off; an instance's own value of a field of the
+/// second goes to that block (issue #325).
+#[test]
+fn every_class_of_an_object_becomes_a_block() {
+    fn at<'a>(v: &'a mut Value, key: &str) -> &'a mut Value {
+        let Value::Obj(m) = v else {
+            panic!("{key}: not an object")
+        };
+        &mut m.iter_mut().find(|(k, _)| k == key).unwrap().1
+    }
+    fn list(v: &mut Value) -> &mut Vec<Value> {
+        let Value::Arr(items) = v else {
+            panic!("not a list")
+        };
+        items
+    }
+    fn components<'a>(doc: &'a mut Value, name: &str) -> &'a mut Vec<Value> {
+        let mut objects = list(at(doc, "objects")).iter_mut();
+        let o = objects.find(|o| o.str("name") == Some(name)).unwrap();
+        list(at(o, "components"))
+    }
+    let edit = |file: &Path, change: &dyn Fn(&mut Value)| {
+        let mut doc = json::parse(&std::fs::read_to_string(file).unwrap()).unwrap();
+        change(&mut doc);
+        std::fs::write(file, json::to_canonical(&doc)).unwrap();
+    };
+    let export = export_copy("two-scripts");
+    let script = std::cell::RefCell::new(None);
+    // The host's script again, switched off and with another value.
+    edit(&fixture_scene_file(&export), &|doc| {
+        let all = components(doc, "ScriptHost");
+        let own = all.iter().find(|c| c.str("kind") == Some("script"));
+        let mut again = own.unwrap().clone();
+        *at(&mut again, "id") = Value::Str("again-0".into());
+        let fields = list(at(&mut again, "fields")).iter_mut();
+        for f in fields.filter(|f| f.str("name") == Some("intVal")) {
+            *at(f, "value") = Value::Num("43".into());
+        }
+        // (The prefab has nothing its references name.)
+        let mut plain = again.clone();
+        list(at(&mut plain, "fields")).retain(|f| f.str("name") == Some("intVal"));
+        *script.borrow_mut() = Some(plain);
+        let Value::Obj(members) = &mut again else {
+            panic!("object")
+        };
+        members.push(("enabled".into(), Value::Bool(false)));
+        all.push(again);
+    });
+    // And before the marker of a prefab whose instance changes the marker.
+    let prefabs = std::fs::read_dir(export.join("prefabs")).unwrap();
+    let source = prefabs.map(|e| e.unwrap().path()).find(|p| {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        name.starts_with("OrphanSource.")
+    });
+    edit(&source.unwrap(), &|doc| {
+        let all = components(doc, "OrphanSource");
+        let marker = all.iter().position(|c| c.str("kind") == Some("script"));
+        all.insert(marker.unwrap(), script.borrow().clone().unwrap());
+    });
+    // (Its collider's radius is what no instance carries: it would unpack.)
+    let scenes = std::fs::read_dir(export.join("scenes")).unwrap();
+    let cases = scenes.map(|e| e.unwrap().path()).find(|p| {
+        let name = p.file_name().unwrap().to_string_lossy().to_string();
+        name.starts_with("CasesScene.")
+    });
+    edit(&cases.unwrap(), &|doc| {
+        let mut objects = list(at(doc, "objects")).iter_mut();
+        let o = objects.find(|o| o.str("name") == Some("OrphanInstance"));
+        let mods = list(at(at(o.unwrap(), "instance"), "modifications"));
+        mods.retain(|m| m.str("property") != Some("m_Radius"));
+        // The first block's own value too.
+        let note = mods.iter().find(|m| m.str("property") == Some("note"));
+        let mut first = note.unwrap().clone();
+        *at(&mut first, "property") = Value::Str("intVal".into());
+        *at(&mut first, "value") = Value::Str("7".into());
+        mods.push(first);
+    });
+    let p = project("two-scripts");
+    let rules = p.join("rules.ron");
+    std::fs::write(
+        &rules,
+        r#"(version: 1, scripts: {
+            "Trino.Fixture.FixtureBehaviour": Props(kind: "mover", fields: ["intVal"]),
+            "Trino.Fixture.FixtureMarker": Props(kind: "marker", fields: ["note"]),
+        })"#,
+    )
+    .unwrap();
+    let o = import(&export, &p, &["--rules", rules.to_str().unwrap()]);
+    let s = out(&o);
+    assert!(o.status.success(), "{s}");
+    let scene = |file: &str| trino_scene::Scene::load(&p.join("scenes").join(file)).unwrap();
+    let mut found = Vec::new();
+    scene("fixturescene.scene.ron").walk(|_, e| {
+        if e.name == "ScriptHost" {
+            let one = |b: &trino_scene::PropsComponent| {
+                (b.kind.clone(), b.enabled, b.get("intVal").cloned())
+            };
+            found.extend(e.blocks().map(one));
+        }
+    });
+    let int = |v| Some(trino_scene::PropValue::I32(v));
+    let want = [
+        ("mover".to_string(), true, int(42)),
+        ("mover".to_string(), false, int(43)),
+    ];
+    assert_eq!(found, want);
+    let mut own = Vec::new();
+    scene("casesscene.scene.ron").walk(|_, e| {
+        for o in e.prefab.iter().flat_map(|i| &i.overrides) {
+            assert_eq!(o.props, [], "the part has two blocks: each is named");
+            own.extend(o.blocks.clone());
+        }
+    });
+    let note = trino_scene::PropValue::Text("override".into());
+    assert_eq!(
+        own,
+        [
+            trino_scene::BlockOverride {
+                kind: "marker".into(),
+                nth: 0,
+                enabled: None,
+                fields: vec![trino_scene::PropField::new("note", note)],
+            },
+            trino_scene::BlockOverride {
+                kind: "mover".into(),
+                nth: 0,
+                enabled: None,
+                fields: vec![trino_scene::PropField::new("intVal", int(7).unwrap())],
+            }
+        ]
+    );
+    let check = xtask(&["scene", "check", "--project", p.to_str().unwrap()]);
+    assert!(check.status.success(), "{}", out(&check));
+}
+
 #[test]
 fn a_class_with_no_rule_is_listed_and_strict_fails_on_it() {
     let p = project("strict-off");

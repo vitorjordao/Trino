@@ -11,7 +11,7 @@
 //! Prefabs may instance other prefabs; cycles are rejected at resolve time.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -163,8 +163,10 @@ impl Prefab {
                     let blocks = o.blocks.iter().flat_map(|b| &b.fields);
                     let all = o.props.iter().chain(blocks);
                     fields.extend(all.map(|f| (o.target.as_str(), f)));
+                    let at = [path, &o.target].join("/");
+                    let at = at.trim_end_matches('/');
                     for a in &o.added {
-                        walk(a, &format!("{path}/{}", a.name), root, out);
+                        walk(a, &format!("{at}/{}", a.name), root, out);
                     }
                 }
             }
@@ -566,6 +568,24 @@ impl Override {
                 self.light == Some(Swap::Remove) && part.light.is_none(),
             ),
         ];
+        let model = match &self.model {
+            Some(Swap::Replace(_)) => true,
+            Some(Swap::Remove) => false,
+            None => part.model.is_some(),
+        };
+        let over = [
+            ("a material", self.material.is_some()),
+            ("a tint", self.tint.is_some()),
+        ];
+        let over = over.into_iter().filter(|(_, is)| *is && !model);
+        let over: Vec<String> = over
+            .map(|(what, _)| {
+                format!(
+                    "override of `{}` gives {what} to a part without a model",
+                    self.target
+                )
+            })
+            .collect();
         let gone = gone
             .into_iter()
             .filter(|(_, stale)| *stale)
@@ -581,7 +601,7 @@ impl Override {
              hide it"
                 .to_string()
         });
-        gone.chain(root).collect()
+        gone.chain(over).chain(root).collect()
     }
 
     /// What is wrong with this override's props against the entity it
@@ -661,10 +681,10 @@ pub fn ambiguous_overrides(
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
+        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+            ambiguous_overrides(a, &at, prefabs, out);
+        }
         for o in &inst.overrides {
-            for a in &o.added {
-                ambiguous_overrides(a, &format!("{name}/{}", prefab.root.name), prefabs, out);
-            }
             let mut at = &prefab.root;
             for part in o.target.split('/').filter(|s| !s.is_empty()) {
                 let mut same = at.children.iter().filter(|c| c.name == part);
@@ -706,6 +726,9 @@ pub fn first_block_overrides(
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
+        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+            first_block_overrides(a, &at, prefabs, out);
+        }
         for o in inst.overrides.iter().filter(|o| !o.props.is_empty()) {
             let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
                 continue;
@@ -745,15 +768,51 @@ pub fn find_by_name_path<'a>(root: &'a mut Entity, target: &str) -> Option<&'a m
     Some(e)
 }
 
-/// The index path (as [`crate::Scene::get`] takes, below `root`) of the entity
-/// a name path addresses.
-pub(crate) fn index_path(root: &Entity, target: &str) -> Option<Vec<usize>> {
-    let (mut e, mut at) = (root, Vec::new());
-    for name in target.split('/').filter(|s| !s.is_empty()) {
-        at.push(e.children.iter().position(|c| c.name == name)?);
-        e = &e.children[at[at.len() - 1]];
+/// Finds the parts a list of names addresses, as [`find_by_name_path_ref`]
+/// does: with many of them the names of each part's children are read once.
+struct Names<'a> {
+    root: &'a Entity,
+    many: bool,
+    /// By the index path of their parent.
+    children: HashMap<Vec<usize>, HashMap<&'a str, usize>>,
+}
+
+impl<'a> Names<'a> {
+    fn new(root: &'a Entity, lookups: usize) -> Names<'a> {
+        Names {
+            root,
+            many: lookups > 8,
+            children: HashMap::new(),
+        }
     }
-    Some(at)
+
+    /// The index path (as [`crate::Scene::get`] takes, below the root) of the
+    /// part `target`.
+    fn find(&mut self, target: &str) -> Option<Vec<usize>> {
+        let (mut e, mut at) = (self.root, Vec::new());
+        for name in target.split('/').filter(|s| !s.is_empty()) {
+            let i = if self.many {
+                let names = self.children.entry(at.clone()).or_insert_with(|| {
+                    // (The first of a name: from the last to the first.)
+                    let all = e.children.iter().enumerate().rev();
+                    all.map(|(i, c)| (c.name.as_str(), i)).collect()
+                });
+                *names.get(name)?
+            } else {
+                e.children.iter().position(|c| c.name == name)?
+            };
+            at.push(i);
+            e = &e.children[i];
+        }
+        Some(at)
+    }
+}
+
+/// Where the target of each of `overrides` is in the prefab with the tree
+/// `root`: its index path, `None` for a stale one.
+pub(crate) fn places(root: &Entity, overrides: &[Override]) -> Vec<Option<Vec<usize>>> {
+    let mut names = Names::new(root, overrides.len());
+    overrides.iter().map(|o| names.find(&o.target)).collect()
 }
 
 fn below<'a>(root: &'a mut Entity, at: &[usize]) -> &'a mut Entity {
@@ -769,20 +828,17 @@ fn below<'a>(root: &'a mut Entity, at: &[usize]) -> &'a mut Entity {
 pub fn apply_overrides(root: &mut Entity, overrides: &[Override]) -> Vec<String> {
     let mut stale = Vec::new();
     let (mut added, mut removed) = (Vec::new(), Vec::new());
-    for o in overrides {
-        let Some(e) = find_by_name_path(root, &o.target) else {
+    for (o, at) in overrides.iter().zip(places(root, overrides)) {
+        let Some(at) = at else {
             stale.push(o.target.clone());
             continue;
         };
-        o.apply(e);
-        if o.removed || !o.added.is_empty() {
-            let at = index_path(root, &o.target).unwrap_or_default();
-            if !o.added.is_empty() {
-                added.push((at.clone(), &o.added));
-            }
-            if o.removed {
-                removed.push(at);
-            }
+        o.apply(below(root, &at));
+        if !o.added.is_empty() {
+            added.push((at.clone(), &o.added));
+        }
+        if o.removed {
+            removed.push(at);
         }
     }
     // New parts go after the others, which keep their places; the ones to
@@ -798,4 +854,52 @@ pub fn apply_overrides(root: &mut Entity, overrides: &[Override]) -> Vec<String>
         }
     }
     stale
+}
+
+/// The entities of `tree` that an instance with `overrides` added to its
+/// prefab, `prefab` being the prefab's own tree and `tree` that with the
+/// overrides over it ([`apply_overrides`]).
+///
+/// They are of the file that has the instance, not of the prefab's: an
+/// instance of the same prefab among them is no circle. By address: good
+/// while the children of `tree` stay where they are.
+pub(crate) fn added_in(
+    prefab: &Entity,
+    overrides: &[Override],
+    tree: &Entity,
+) -> HashSet<*const Entity> {
+    fn instances(e: &Entity) -> bool {
+        e.prefab.is_some() || e.children.iter().any(instances)
+    }
+    let mut out = HashSet::new();
+    // (Only an instance asks whose file it is in.)
+    if !overrides.iter().flat_map(|o| &o.added).any(instances) {
+        return out;
+    }
+    let places = places(prefab, overrides);
+    let of = overrides.iter().zip(&places);
+    let of = of.filter_map(|(o, at)| Some((o, at.as_ref()?)));
+    let gone: BTreeSet<&Vec<usize>> = of.clone().filter(|(o, _)| o.removed).map(|x| x.1).collect();
+    let mut new: BTreeMap<&Vec<usize>, usize> = BTreeMap::new();
+    for (o, at) in of {
+        *new.entry(at).or_default() += o.added.len();
+    }
+    'part: for (at, n) in new {
+        // Down to the part, past the siblings that are gone.
+        let mut e = tree;
+        for depth in 0..at.len() {
+            let here = at[..=depth].to_vec();
+            if gone.contains(&here) {
+                continue 'part;
+            }
+            let first = [&at[..depth], &[0]].concat();
+            let before = gone
+                .range::<Vec<usize>, _>(&first..&here)
+                .filter(|g| g.len() == depth + 1);
+            e = &e.children[at[depth] - before.count()];
+        }
+        let own = e.children.len() - n;
+        out.extend(e.children[own..].iter().map(std::ptr::from_ref));
+    }
+    out
 }

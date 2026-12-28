@@ -3,7 +3,7 @@
 //! round: an instance in the place of an entity that is almost its prefab,
 //! the differences kept as overrides.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::library::{Library, PrefabVariant};
 use crate::prefab::{
@@ -420,8 +420,35 @@ impl Library {
     /// Put `prefab` in the library as `logical`, or in the place of the one
     /// there, and work out the variants that come from it.
     pub fn insert_prefab(&mut self, logical: impl Into<String>, prefab: Prefab) {
-        self.prefabs.insert(logical.into(), prefab);
-        self.derive_variants();
+        let logical = logical.into();
+        self.prefabs.insert(logical.clone(), prefab);
+        self.derive_from(&logical);
+    }
+
+    /// `logical` changed, or is gone: work it out again, if it is a variant,
+    /// and the variants that come from it.
+    pub(crate) fn derive_from(&mut self, logical: &str) {
+        self.variants.remove(logical);
+        let mut of: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (name, p) in &self.prefabs {
+            if let Some(base) = &p.base {
+                of.entry(&base.path).or_default().push(name);
+            }
+        }
+        let is_variant = |name: &str| self.prefabs.get(name).is_some_and(|p| p.base.is_some());
+        let mut found = BTreeSet::new();
+        let mut next = vec![logical];
+        while let Some(name) = next.pop() {
+            for variant in of.get(name).into_iter().flatten() {
+                if found.insert(variant.to_string()) {
+                    next.push(variant);
+                }
+            }
+        }
+        if is_variant(logical) {
+            found.insert(logical.to_string());
+        }
+        self.derive(found.into_iter().collect());
     }
 
     /// Work out the tree of every variant from its base's. Call it after a
@@ -430,7 +457,10 @@ impl Library {
     pub fn derive_variants(&mut self) {
         self.variants.clear();
         let variants = self.prefabs.iter().filter(|(_, p)| p.base.is_some());
-        let mut waiting: Vec<String> = variants.map(|(name, _)| name.clone()).collect();
+        self.derive(variants.map(|(name, _)| name.clone()).collect());
+    }
+
+    fn derive(&mut self, mut waiting: Vec<String>) {
         // A base before its variants, however many steps down.
         while !waiting.is_empty() {
             let (ready, rest): (Vec<_>, Vec<_>) = waiting.iter().cloned().partition(|name| {
@@ -439,7 +469,7 @@ impl Library {
             });
             let stuck = ready.is_empty();
             for name in if stuck { &rest } else { &ready } {
-                let (root, variant) = self.derive(name, stuck);
+                let (root, variant) = self.derived(name, stuck);
                 self.variants.insert(name.clone(), variant);
                 if let Some(p) = self.prefabs.get_mut(name) {
                     p.root = root;
@@ -449,7 +479,7 @@ impl Library {
         }
     }
 
-    fn derive(&self, name: &str, stuck: bool) -> (Entity, PrefabVariant) {
+    fn derived(&self, name: &str, stuck: bool) -> (Entity, PrefabVariant) {
         let none = |why: String| {
             let variant = PrefabVariant {
                 broken: Some(why),

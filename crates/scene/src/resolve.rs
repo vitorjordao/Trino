@@ -2,12 +2,15 @@
 //! materials, expanded prefab instances. The editor viewport renders this
 //! list every frame; [`crate::codegen`] bakes it into game code.
 
+use std::collections::HashMap;
+
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
     AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
     SpriteId, Vec3, VisVolume,
 };
 
+use crate::prefab::added_in;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
 /// Prefab nesting deeper than this is treated as a cycle.
@@ -366,7 +369,11 @@ struct Ctx<'a> {
     target: Target,
     time: f32,
     out: Resolved,
+    /// The prefabs being expanded.
     stack: Vec<String>,
+    /// What the instances being expanded add, with how many of those prefabs
+    /// are around the file it is written in.
+    added: HashMap<*const Entity, usize>,
     /// Cell the entities being visited belong to.
     cell: u8,
     /// Name paths of the cells so far, in index order.
@@ -407,6 +414,7 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
             ..Resolved::default()
         },
         stack: Vec::new(),
+        added: HashMap::new(),
         cell: NO_CELL,
         cells: Vec::new(),
         portals: Vec::new(),
@@ -444,7 +452,8 @@ fn world_half(m: &Mat34, size: [f32; 3]) -> Vec3 {
     Vec3::new(row(0), row(1), row(2))
 }
 
-fn name_matches(full: &str, name: &str) -> bool {
+/// Does a portal's `name` name the cell at the name path `full`?
+pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }
 
@@ -1101,25 +1110,24 @@ fn visit(
                     }
                     let said = said.into_iter().map(|p| format!("{name}: {p}"));
                     ctx.out.warnings.extend(said);
-                    if let Some(prefab) = ctx.lib.prefabs.get(&inst.path) {
-                        // (Once per variant, however many instances.)
-                        let (said, props) = ctx.lib.variant_problems(&inst.path);
-                        for p in props {
-                            ctx.out.props_problem(p);
-                        }
-                        for p in said {
-                            if !ctx.out.warnings.contains(&p) {
-                                ctx.out.warnings.push(p);
-                            }
-                        }
-                        // A path from the scene root written in the prefab
-                        // file names one entity for every instance (once per
-                        // prefab, however many instances).
-                        for p in prefab.absolute_refs() {
-                            ctx.out
-                                .props_problem(format!("prefab `{}`: {p}", inst.path));
+                    // (Once per variant, however many instances.)
+                    let (said, props) = ctx.lib.variant_problems(&inst.path);
+                    // A path from the scene root written in the prefab file
+                    // names one entity for every instance (once per prefab,
+                    // however many instances).
+                    let refs = ctx.lib.absolute_refs(&inst.path);
+                    for p in props.into_iter().chain(refs) {
+                        ctx.out.props_problem(p);
+                    }
+                    for p in said {
+                        if !ctx.out.warnings.contains(&p) {
+                            ctx.out.warnings.push(p);
                         }
                     }
+                    let prefab = &ctx.lib.prefabs[&inst.path].root;
+                    let added = added_in(prefab, &inst.overrides, &root);
+                    let file = ctx.stack.len();
+                    ctx.added.extend(added.iter().map(|e| (*e, file)));
                     ctx.stack.push(inst.path.clone());
                     // The prefab's parts name their own parts as `./x`.
                     let outer_scope = ctx.scope.replace(format!("{name}/{}", root.name));
@@ -1129,6 +1137,7 @@ fn visit(
                     visit(ctx, &root, owner, &matrix, own, &name, true);
                     ctx.scope = outer_scope;
                     ctx.stack.pop();
+                    ctx.added.retain(|e, _| !added.contains(e));
                 }
                 Err(err) => ctx.out.warnings.push(format!("{name}: {err}")),
             }
@@ -1146,6 +1155,10 @@ fn visit(
             p.push(i);
             p
         };
+        // What an instance adds is of the file that has the instance: the
+        // prefab around it is none it is inside of.
+        let file = ctx.added.get(&std::ptr::from_ref(child)).copied();
+        let around = file.map(|at| ctx.stack.split_off(at));
         visit(
             ctx,
             child,
@@ -1155,6 +1168,7 @@ fn visit(
             &name,
             from_prefab,
         );
+        ctx.stack.extend(around.into_iter().flatten());
     }
     ctx.cell = outer_cell;
 }

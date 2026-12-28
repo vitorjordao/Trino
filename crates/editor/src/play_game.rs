@@ -583,6 +583,11 @@ mod tests {
         let (var, file) = link.var();
         let file = file.to_path_buf();
         assert!(var == "TRINO_PLAY_CONTROL" && file.is_absolute());
+        // Another editor on this project has another file: this one's is
+        // named by its process.
+        let name = file.file_name().unwrap().to_string_lossy();
+        let own = std::process::id().to_string();
+        assert!(name.split(['-', '.']).any(|w| w == own), "{name}");
         let read = || Control::read(&file).unwrap();
         assert_eq!(read(), Control::default());
         link.step().unwrap();

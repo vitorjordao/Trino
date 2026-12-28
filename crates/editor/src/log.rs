@@ -174,14 +174,25 @@ impl Log {
     pub fn toast(&mut self, level: Level, text: impl Into<String>) {
         let text = text.into();
         self.push(level, text.clone());
+        self.toast_only(level, text);
+    }
+
+    /// A toast about an entry that is in the log already, in other words.
+    pub fn toast_only(&mut self, level: Level, text: impl Into<String>) {
         if self.toasts.len() >= 4 {
             self.toasts.pop_front();
         }
         self.toasts.push_back(Toast {
             born: Instant::now(),
             level,
-            text,
+            text: text.into(),
         });
+    }
+
+    /// The toasts on screen, oldest first.
+    #[cfg(test)]
+    pub fn toasts(&self) -> Vec<&str> {
+        self.toasts.iter().map(|t| t.text.as_str()).collect()
     }
 
     /// The button an entry's click asked for, once.

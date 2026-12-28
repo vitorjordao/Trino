@@ -2302,7 +2302,8 @@ impl App {
                 }
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
-                self.write_echo(file, prefab.to_ron())?;
+                self.write_echo(file.clone(), prefab.to_ron())?;
+                self.after_save.saved(&file);
                 self.mark_lib_changed();
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
@@ -4678,7 +4679,7 @@ impl App {
         if !self.after_save.busy()
             && let Some(mode) = self.play_waits.take()
         {
-            self.launch_play(mode);
+            self.launch_if_made(mode);
         }
         let Some(play) = &mut self.play else { return };
         let polled = play.poll();
@@ -4765,7 +4766,25 @@ impl App {
                 .info("play starts when the command after the save is done");
             return;
         }
-        self.launch_play(mode);
+        self.launch_if_made(mode);
+    }
+
+    /// Start `mode`, unless the project's command did not do its work for
+    /// what was saved: the game would open on the level as it was, as if
+    /// nothing had happened. Said once, so Play again starts it anyway.
+    fn launch_if_made(&mut self, mode: PlayMode) {
+        let files = match self.after_save.take_unmade().as_slice() {
+            [] => return self.launch_play(mode),
+            [one] => one.clone(),
+            [one, more @ ..] => format!("{one} and {} more", more.len()),
+        };
+        self.log.toast(
+            Level::Warn,
+            format!(
+                "Play did not start: the project's command after a save did not do its work \
+                 for {files}. Play again starts with what is there"
+            ),
+        );
     }
 
     /// Start `mode` in its own process, with what is open already saved.
@@ -5766,6 +5785,9 @@ impl eframe::App for App {
             }
         }
         self.after_save.pump(&self.project.root, &mut self.log);
+        if self.after_save.take_question() {
+            self.cmds.push(Cmd::FocusTab(Tab::Console));
+        }
         self.poll_play();
         if let Some((child, what)) = &mut self.shipping.job
             && let Ok(Some(status)) = child.try_wait()
@@ -5965,6 +5987,11 @@ impl eframe::App for App {
             self.flush_pending();
         }
         crate::autosave::frame(self, &ctx);
+        // The command after a save ends whether or not a hand is on the
+        // mouse: its lines, and the next run, wait for a frame.
+        if self.after_save.needs_a_frame() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
 
         if self.log.show_toasts(&ctx) {
             ctx.request_repaint();

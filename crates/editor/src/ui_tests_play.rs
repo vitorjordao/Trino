@@ -84,27 +84,103 @@ fn kart(project: &Path) {
     );
 }
 
-/// `$CARGO` for the time a test runs; the one there was comes back.
-struct Cargo(Option<std::ffi::OsString>);
+/// A project whose command after a save writes the files it is told in
+/// `baked.txt`, then waits for as long as `wait` is there and fails when
+/// `fail` is.
+fn bakes(project: &Path) {
+    write(
+        project,
+        "trino.toml",
+        "[project]\nname = \"kart\"\n[editor]\nafter_save = [\"./bake.sh\", \"{files}\"]\n",
+    );
+    script(
+        project,
+        "bake.sh",
+        "echo $$ > pid.txt\n\
+         echo \"baking $*\"\n\
+         echo \"$*\" >> baked.txt\n\
+         while [ -f wait ]; do sleep 0.05; done\n\
+         if [ -f fail ]; then echo 'error: no exit in this level' >&2; exit 3; fi\n\
+         echo bake >> order.txt\n",
+    );
+}
 
-impl Cargo {
-    fn is(program: PathBuf) -> Cargo {
-        let before = std::env::var_os("CARGO");
-        // SAFETY: --ignored --test-threads=1 only (module docs).
-        unsafe { std::env::set_var("CARGO", program) };
-        Cargo(before)
+fn command() -> Vec<String> {
+    ["./bake.sh", "{files}"].map(String::from).to_vec()
+}
+
+/// The person's Allow for [`bakes`]' command.
+fn allow(h: &mut Ui) {
+    let a = h.state_mut();
+    a.after_save
+        .allow(Path::new(""), &command(), true, &mut a.log);
+}
+
+/// An edit of the open scene, not saved.
+fn nudge(h: &mut Ui) {
+    h.state_mut().doc.scene.entities[0].transform.pos[1] += 0.25;
+    h.run_steps(2);
+    assert!(h.state().doc.dirty());
+}
+
+/// Wait for the command to end, and the files it was told since the last call.
+fn told(h: &mut Ui, project: &Path) -> Vec<String> {
+    wait_for(h, "the command", |a| !a.after_save.needs_a_frame());
+    let file = project.join("baked.txt");
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let _ = std::fs::remove_file(file);
+    let mut all: Vec<_> = text.split_whitespace().map(String::from).collect();
+    all.sort();
+    all
+}
+
+/// Variables of the environment for the time a test runs; the ones there were
+/// come back.
+struct Vars(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+impl Vars {
+    fn set(vars: &[(&'static str, &std::ffi::OsStr)]) -> Vars {
+        let before = vars.iter().map(|(k, _)| (*k, std::env::var_os(k)));
+        let before = Vars(before.collect());
+        for (k, v) in vars {
+            // SAFETY: --ignored --test-threads=1 only (module docs).
+            unsafe { std::env::set_var(k, v) };
+        }
+        before
+    }
+
+    fn cargo(program: PathBuf) -> Vars {
+        Vars::set(&[("CARGO", program.as_os_str())])
     }
 }
 
-impl Drop for Cargo {
+impl Drop for Vars {
     fn drop(&mut self) {
-        // SAFETY: as above.
-        unsafe {
-            match self.0.take() {
-                Some(c) => std::env::set_var("CARGO", c),
-                None => std::env::remove_var("CARGO"),
+        for (k, before) in self.0.drain(..) {
+            // SAFETY: as above.
+            unsafe {
+                match before {
+                    Some(v) => std::env::set_var(k, v),
+                    None => std::env::remove_var(k),
+                }
             }
         }
+    }
+}
+
+/// The editor as a person starts it, for as long as this lives.
+struct Person;
+
+impl Person {
+    fn is_there() -> Person {
+        crate::scenes::set_interactive(true);
+        Person
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        crate::scenes::set_interactive(false);
     }
 }
 
@@ -164,7 +240,10 @@ fn play_the_game_here_asks_for_the_open_scene_at_the_chosen_point() {
         return;
     };
     let project = tmp.path();
-    let _cargo = Cargo::is(project.join("fake-cargo.sh"));
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
+    // What the editor itself was started with is not this run's.
+    let stale = trino_platform_pc::play_link::VARS.map(|k| (k, "9,9,9".as_ref()));
+    let _stale = Vars::set(&stale);
     assert_eq!(h.state().play_mode(), PlayMode::GameHere);
     h.state_mut().doc.scene.entities[0].transform.pos[1] += 0.25;
     h.run_steps(2);
@@ -245,6 +324,12 @@ fn play_the_game_here_asks_for_the_open_scene_at_the_chosen_point() {
     let call = std::fs::read_to_string(project.join("call.txt")).unwrap();
     assert!(!call.contains("TRINO_PLAY_SCENE") && call.contains("TRINO_PLAY_CONTROL"));
     stop(&mut h);
+    // The scene player has none of it.
+    h.state_mut().play_choice.mode = Some(PlayMode::Scene);
+    let call = play(&mut h, project);
+    let names: Vec<_> = call.keys().map(String::as_str).collect();
+    assert_eq!(names, ["TRINO_SCENE", "args"]);
+    stop(&mut h);
 
     // A scene that was never saved: no file appears, nothing is asked.
     h.state_mut().play_choice.mode = Some(PlayMode::GameHere);
@@ -314,7 +399,7 @@ fn pause_and_step_are_offered_to_a_game_that_takes_them() {
         return;
     };
     let project = tmp.path();
-    let _cargo = Cargo::is(project.join("fake-cargo.sh"));
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
     let call = play(&mut h, project);
     let file = PathBuf::from(&call["TRINO_PLAY_CONTROL"]);
     let control = |paused, steps| Some(Control { paused, steps });
@@ -397,29 +482,13 @@ fn pause_and_step_hold_play_here() {
 fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
         kart(p);
-        write(
-            p,
-            "trino.toml",
-            "[project]\nname = \"kart\"\n[editor]\nafter_save = [\"./bake.sh\", \"{files}\"]\n",
-        );
-        script(
-            p,
-            "bake.sh",
-            "echo \"baking $*\"\n\
-             while [ -f wait ]; do sleep 0.05; done\n\
-             if [ -f fail ]; then echo 'error: no exit in this level' >&2; exit 3; fi\n\
-             echo bake >> order.txt\n",
-        );
+        bakes(p);
     }) else {
         return;
     };
     let project = tmp.path();
-    let _cargo = Cargo::is(project.join("fake-cargo.sh"));
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
     let order = || std::fs::read_to_string(project.join("order.txt")).unwrap_or_default();
-    let nudge = |h: &mut Ui| {
-        h.state_mut().doc.scene.entities[0].transform.pos[1] += 0.25;
-        h.run_steps(2);
-    };
     let idle = |a: &App| !a.after_save.busy();
 
     // A text editor's save reloads the scene and runs nothing.
@@ -433,13 +502,17 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     }
     assert!(!said(h.state(), "bake.sh"), "nobody saved in the editor");
 
-    // The first save asks. The button is in the Console, with the command.
+    // The first save asks. The button is in the Console, with the command,
+    // and the Console comes to the front from behind another tab.
+    run(&mut h, Cmd::FocusTab(Tab::Assets));
+    assert!(h.query_by_label_contains("Clear console").is_none());
     nudge(&mut h);
     run(&mut h, Cmd::Save);
     h.run_steps(5);
     assert!(said(h.state(), "./bake.sh {files}"));
     assert!(!said(h.state(), "baking"), "not before the answer");
-    run(&mut h, Cmd::FocusTab(Tab::Console));
+    let toast = |t: &&str| t.contains("a command to run after each save");
+    assert!(h.state().log.toasts().iter().any(toast));
     crate::layout_audit::assert_clean(&mut h, SIZE, true, "the question in the Console");
     click(&mut h, "Allow");
     wait_for(&mut h, "the command", |a| said(a, "after the save: done"));
@@ -516,6 +589,318 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     h.run_steps(5);
     assert!(idle(h.state()) && order() == "bake\ngame\nbake\n");
     leave_temp_project(&repo);
+}
+
+/// Allow in the Console is for the command its line shows, whatever
+/// `trino.toml` says when it is pressed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn allow_permits_the_command_that_was_shown() {
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+        script(p, "other.sh", "echo other >> order.txt\n");
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    h.run_steps(5);
+    write(
+        project,
+        "trino.toml",
+        "[project]\nname = \"kart\"\n[editor]\nafter_save = [\"./other.sh\"]\n",
+    );
+    click(&mut h, "Allow");
+    h.run_steps(5);
+    assert!(said(h.state(), "after each save: ./bake.sh {files}"));
+    assert!(!h.state().after_save.busy());
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_millis(500) {
+        h.run_steps(1);
+    }
+    assert!(!project.join("order.txt").exists(), "nobody allowed it");
+    leave_temp_project(&repo);
+}
+
+/// Every way to save a scene or a prefab tells the project's command of it:
+/// Save All, a prefab made or changed from the scene, Play over a prefab, a
+/// tab closed with Save. Play over a prefab plays the scene under it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn every_save_of_a_scene_or_a_prefab_tells_the_command() {
+    const SCENE: &str = "scenes/showcase.scene.ron";
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+        std::fs::copy(p.join(SCENE), p.join("scenes/extra.scene.ron")).unwrap();
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
+    allow(&mut h);
+
+    nudge(&mut h);
+    run(&mut h, Cmd::OpenScene("scenes/extra.scene.ron".into()));
+    nudge(&mut h);
+    run(&mut h, Cmd::SaveAll);
+    assert!(!h.state().any_dirty());
+    assert_eq!(told(&mut h, project), ["scenes/extra.scene.ron", SCENE]);
+
+    run(&mut h, Cmd::MakePrefab(vec![0], "probe".into()));
+    assert!(project.join("prefabs/probe.prefab.ron").is_file());
+    assert_eq!(told(&mut h, project), ["prefabs/probe.prefab.ron"]);
+    run(&mut h, Cmd::SavePrefab("prefabs/lamp".into()));
+    assert_eq!(told(&mut h, project), ["prefabs/lamp.prefab.ron"]);
+
+    // The tab that goes was edited (its first entity is an instance now).
+    run(&mut h, Cmd::SwitchScene(0));
+    assert_eq!(h.state().doc.path, Path::new(SCENE));
+    let extra = |h: &Ui| h.state().open_docs[0].path.clone();
+    assert_eq!(extra(&h), Path::new("scenes/extra.scene.ron"));
+    run(&mut h, Cmd::CloseScene(0));
+    assert!(h.state().closing.is_some());
+    click(&mut h, "Save");
+    h.run_steps(2);
+    assert!(h.state().open_docs.is_empty());
+    assert_eq!(told(&mut h, project), ["scenes/extra.scene.ron"]);
+
+    // A prefab open over an edited scene: the game is asked for the scene, as
+    // edited, and the point the view shows is not one of the scene's.
+    nudge(&mut h);
+    let y = h.state().doc.scene.entities[0].transform.pos[1];
+    run(&mut h, Cmd::EditPrefab("prefabs/lamp".into()));
+    h.state_mut().play_choice.at = StartAt::View;
+    let call = play(&mut h, project);
+    assert_eq!(call["TRINO_PLAY_SCENE"], "scenes/showcase");
+    assert_eq!(call["TRINO_PLAY_FILE"], SCENE);
+    assert!(!call.contains_key("TRINO_PLAY_AT"));
+    assert!(said(h.state(), "the view is on the prefab"));
+    assert_eq!(told(&mut h, project), [SCENE]);
+    let text = std::fs::read_to_string(project.join(SCENE)).unwrap();
+    let on_disk = trino_scene::Scene::from_ron(&text).unwrap();
+    assert_eq!(on_disk.entities[0].transform.pos[1], y);
+    stop(&mut h);
+    assert_eq!(h.state().log.counts().1, 0);
+    leave_temp_project(&repo);
+}
+
+/// Play waits for the command; when it fails, or is stopped, no game opens on
+/// the level as it was: the person is told, and Play again starts it. Play
+/// pressed while it waits calls it off.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_does_not_start_on_what_the_command_did_not_make() {
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
+    allow(&mut h);
+    let gone = |file: &str| std::fs::remove_file(project.join(file)).unwrap();
+    let refused = |h: &Ui| {
+        let all = h.state().log.entries.iter();
+        all.filter(|e| e.text.contains("Play did not start"))
+            .count()
+    };
+    let games = || {
+        let order = std::fs::read_to_string(project.join("order.txt")).unwrap_or_default();
+        order.lines().filter(|l| *l == "game").count()
+    };
+    // The save that Play makes fails.
+    write(project, "fail", "");
+    nudge(&mut h);
+    run(&mut h, Cmd::TogglePlay);
+    told(&mut h, project);
+    assert!(h.state().play.is_none() && h.state().play_waits.is_none());
+    assert_eq!((refused(&h), games()), (1, 0));
+    assert!(said(h.state(), "for scenes/showcase.scene.ron. Play again"));
+    play(&mut h, project);
+    assert_eq!((refused(&h), games()), (1, 1), "the person insists");
+    stop(&mut h);
+    // An earlier save failed: Play finds nothing to save.
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    told(&mut h, project);
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play.is_none());
+    assert_eq!((refused(&h), games()), (2, 1));
+    // Failed, then made: Play plays.
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    told(&mut h, project);
+    gone("fail");
+    run(&mut h, Cmd::Save);
+    told(&mut h, project);
+    play(&mut h, project);
+    assert_eq!((refused(&h), games()), (2, 2));
+    stop(&mut h);
+
+    // Called off: the command ends, and no game comes after it.
+    write(project, "wait", "");
+    nudge(&mut h);
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play_waits.is_some());
+    run(&mut h, Cmd::TogglePlay);
+    assert!(h.state().play_waits.is_none() && h.state().after_save.busy());
+    assert!(said(h.state(), "play called off"));
+    gone("wait");
+    told(&mut h, project);
+    h.run_steps(5);
+    assert!(h.state().play.is_none());
+    assert_eq!((refused(&h), games()), (2, 2));
+
+    // Stopped in the File menu while Play waits.
+    write(project, "wait", "");
+    nudge(&mut h);
+    run(&mut h, Cmd::TogglePlay);
+    h.state_mut().log.dismiss_toasts();
+    click(&mut h, "File");
+    h.run_steps(3);
+    click(&mut h, "Stop the Command");
+    h.run_steps(3);
+    assert!(!h.state().after_save.busy() && h.state().play.is_none());
+    assert_eq!((refused(&h), games()), (3, 2));
+    leave_temp_project(&repo);
+}
+
+/// The window's own close button while the command runs: the close is held,
+/// and asked again it is not; Cancel stays, Close Now ends the command.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn closing_the_window_waits_for_the_command() {
+    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    let _person = Person::is_there();
+    allow(&mut h);
+    // What the window is told in the frame after its close button.
+    let close = |h: &mut Ui| -> Vec<ViewportCommand> {
+        let root = h.input_mut().viewports.entry(ViewportId::ROOT).or_default();
+        root.events.push(ViewportEvent::Close);
+        h.run_steps(1);
+        h.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .clone()
+    };
+    let held = |all: &[ViewportCommand]| all.contains(&ViewportCommand::CancelClose);
+    write(project, "wait", "");
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    wait_for(&mut h, "the command", |_| project.join("pid.txt").exists());
+    let pid = std::fs::read_to_string(project.join("pid.txt")).unwrap();
+    assert!(held(&close(&mut h)));
+    h.run_steps(3);
+    assert_eq!(h.state().closing, Some(Leave::Quit));
+    crate::layout_audit::assert_clean(&mut h, SIZE, true, "closing after a save");
+    click(&mut h, "Cancel");
+    h.run_steps(2);
+    assert!(h.state().closing.is_none() && h.state().after_save.busy());
+    assert!(held(&close(&mut h)), "held each time it is asked first");
+    assert!(!held(&close(&mut h)), "asked again: the person means it");
+    assert!(h.state().after_save.busy());
+    assert!(crate::game_process::alive(pid.trim()));
+
+    // Close Now: the command ends, and nothing holds the window any more.
+    click(&mut h, "Close Now");
+    h.run_steps(3);
+    assert!(h.state().closing.is_none() && !h.state().after_save.busy());
+    assert!(!crate::game_process::alive(pid.trim()), "it runs on");
+    assert!(said(h.state(), "`./bake.sh {files}` stopped"));
+    assert!(!held(&close(&mut h)));
+    leave_temp_project(&repo);
+}
+
+/// A command that ends is shown without a hand on the mouse: while it runs
+/// the window asks for frames, and with nothing to do it does not.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_running_command_keeps_the_frames_coming() {
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    allow(&mut h);
+    // How long a still window sleeps: the longest of some frames.
+    let sleeps = |h: &mut Ui| {
+        h.state_mut().log.dismiss_toasts();
+        h.run_steps(10);
+        let next = |h: &mut Ui| {
+            h.run_steps(1);
+            h.output().viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        (0..5).map(|_| next(h)).max().unwrap()
+    };
+    let soon = Duration::from_millis(100);
+    // (The scene's animations draw every frame, and so do the thumbnails
+    // until they are made.)
+    h.state_mut().animate = false;
+    let t = Instant::now();
+    while sleeps(&mut h) <= soon {
+        let why = h.ctx.repaint_causes();
+        assert!(t.elapsed().as_secs() < 60, "it draws all the time: {why:?}");
+    }
+    write(project, "wait", "");
+    nudge(&mut h);
+    run(&mut h, Cmd::Save);
+    assert!(h.state().after_save.busy());
+    let busy = sleeps(&mut h);
+    assert!(busy <= soon, "{busy:?}");
+    std::fs::remove_file(project.join("wait")).unwrap();
+    told(&mut h, project);
+    let still = sleeps(&mut h);
+    assert!(still > soon, "{still:?}");
+    leave_temp_project(&repo);
+}
+
+/// The answers of a person are theirs: a scripted editor neither has them nor
+/// adds to them.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_scripted_editor_has_none_of_a_persons_answers() {
+    use crate::after_save::AfterSave;
+    let dir = tempfile::tempdir().unwrap();
+    let (project, home) = (dir.path().join("project"), dir.path().join("home"));
+    bakes(&project);
+    let _vars = Vars::set(&[
+        ("XDG_CONFIG_HOME", home.as_os_str()),
+        ("HOME", home.as_os_str()),
+    ]);
+    let mut log = crate::log::Log::new();
+    let mut runs = |a: &mut AfterSave| {
+        a.saved(Path::new("scenes/a.scene.ron"));
+        a.pump(&project, &mut log);
+        a.busy()
+    };
+    let answers = crate::recent::config_dir().unwrap().join("after-save.txt");
+    assert!(answers.starts_with(&home));
+    let mut log2 = crate::log::Log::new();
+    // Scripted: its Allow is for itself.
+    let mut scripted = AfterSave::new();
+    scripted.allow(&project, &command(), true, &mut log2);
+    assert!(runs(&mut scripted) && !answers.exists());
+    let person = Person::is_there();
+    assert!(!runs(&mut AfterSave::new()));
+    AfterSave::new().allow(&project, &command(), true, &mut log2);
+    assert!(answers.is_file());
+    assert!(runs(&mut AfterSave::new()), "the person's next editor");
+    drop(person);
+    assert!(!runs(&mut AfterSave::new()), "a script's");
 }
 
 /// The newest captured picture, whole: the runner writes them in order, so

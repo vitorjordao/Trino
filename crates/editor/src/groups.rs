@@ -163,6 +163,12 @@ impl Groups {
         self.problems_job.idle()
     }
 
+    /// How often a panel asked for them.
+    #[cfg(test)]
+    pub fn asked(&self) -> u64 {
+        self.problems_job.asked
+    }
+
     /// What `cargo xtask assets check` says about `scene`'s groups
     /// (`trino_asset_pipeline::groups::scene_problems`), again only when
     /// the scene, the library or the manifest moved; a large scene's come

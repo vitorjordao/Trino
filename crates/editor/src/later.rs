@@ -20,6 +20,9 @@ pub struct Later<T> {
     last: Option<Content>,
     /// The document ([`Doc::id`](crate::doc::Doc::id)).
     doc: u64,
+    /// How often it was asked for: what runs is only taken by who asks.
+    #[cfg(test)]
+    pub asked: u64,
 }
 
 impl<T> Default for Later<T> {
@@ -28,6 +31,8 @@ impl<T> Default for Later<T> {
             running: None,
             last: None,
             doc: 0,
+            #[cfg(test)]
+            asked: 0,
         }
     }
 }
@@ -41,6 +46,8 @@ impl<T: Send + 'static> Later<T> {
         }
         *self = Later {
             doc,
+            #[cfg(test)]
+            asked: self.asked,
             ..Default::default()
         };
         true
@@ -63,6 +70,10 @@ impl<T: Send + 'static> Later<T> {
         have: Option<Content>,
         prepare: impl FnOnce() -> F,
     ) -> Option<(Content, T)> {
+        #[cfg(test)]
+        {
+            self.asked += 1;
+        }
         let settled = self.last.replace(content) == Some(content);
         if let Some((of, rx)) = &self.running {
             match rx.try_recv() {

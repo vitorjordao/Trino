@@ -1584,9 +1584,9 @@ impl App {
 
     /// The budgets are the scene's as it is, and no thread works on more.
     #[cfg(test)]
-    pub fn all_made(&self) -> bool {
+    pub fn all_made(&self, unasked: bool) -> bool {
         let of = self.budgets.as_ref().map(|b| b.0);
-        of == Some(self.content()) && self.budget_job.idle() && self.groups.idle()
+        of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
     }
 
     /// `budgets` for the scene as it is, or on their way for a large one.

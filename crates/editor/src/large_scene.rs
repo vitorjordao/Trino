@@ -280,8 +280,12 @@ pub fn made(h: &mut Harness<'static, App>) {
     // (What follows one that is done starts a frame later.)
     while still < 3 {
         assert!(since.elapsed().as_secs() < 120, "a thread never ends");
+        let asked = h.state().groups.asked();
         h.step();
-        still = match h.state().all_made() {
+        // (The Inspector asks for a scene's problems while nothing is
+        // selected: with a selection nobody takes them, and none starts.)
+        let unasked = h.state().groups.asked() == asked;
+        still = match h.state().all_made(unasked) {
             true => still + 1,
             false => 0,
         };

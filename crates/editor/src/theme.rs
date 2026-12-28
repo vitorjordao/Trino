@@ -505,11 +505,20 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::MAGNIFYING_GLASS).color(c::TEXT_FAINT));
+                // (Room for the button that clears it: past the box's width
+                // it pushed what stands beside the box to another row.)
+                let clear = match text.is_empty() {
+                    true => 0.0,
+                    false => {
+                        let s = ui.spacing();
+                        (15.0 + 2.0 * s.button_padding.x).max(26.0) + s.item_spacing.x
+                    }
+                };
                 let r = ui.add(
                     egui::TextEdit::singleline(text)
                         .hint_text(hint)
                         .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY),
+                        .desired_width(ui.available_width() - clear),
                 );
                 if !text.is_empty() && icon_button(ui, icon::X, "Clear").clicked() {
                     text.clear();

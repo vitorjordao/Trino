@@ -131,6 +131,16 @@ fn drag_tile(h: &mut Harness<'static, App>, tile: &str, to: egui::Pos2, held: eg
     h.run_steps(4);
 }
 
+/// The color the Scene view drew under `at`.
+fn shown(h: &Harness<'static, App>, at: egui::Pos2) -> (u8, u8, u8) {
+    let view = &h.state().scene_view;
+    let (w, _) = view.internal_size();
+    let p = at - scene_proj(h).rect.min;
+    let i = (p.y as usize * w as usize + p.x as usize) * 4;
+    let px = view.pixels();
+    (px[i], px[i + 1], px[i + 2])
+}
+
 fn model(h: &Harness<'static, App>, name: &str) -> ModelComponent {
     let scene = &h.state().doc.scene;
     scene
@@ -165,6 +175,11 @@ fn a_material_dropped_on_a_surface_goes_on_it() {
     drag_tile(&mut h, "autumn", right, none);
     assert_eq!(model(&h, "slab").materials, ["", "materials/autumn"]);
     assert_eq!(model(&h, "slab").material, None);
+    // The view draws it so: orange there, and the other half as it was.
+    let (r, _, b) = shown(&h, right);
+    assert!(r > b + 80, "{r} {b}");
+    let (r, _, b) = shown(&h, left);
+    assert!(r.abs_diff(b) < 40, "{r} {b}");
     let one = h.state().doc.scene.clone();
     drag_tile(&mut h, "stone", left, none);
     assert_eq!(
@@ -196,6 +211,8 @@ fn a_material_dropped_on_a_surface_goes_on_it() {
     assert_eq!(own.len(), 1);
     assert_eq!(own[0].target, "seat");
     assert_eq!(own[0].material.as_deref(), Some("materials/autumn"));
+    let (r, _, b) = shown(&h, seat);
+    assert!(r > b + 80, "{r} {b}");
 
     // On nothing: nothing.
     let now = h.state().doc.scene.clone();
@@ -311,9 +328,16 @@ fn the_asset_browser_follows_the_folders() {
         "named from it"
     );
     assert!(!tiles(&h, "autumn") && !tiles(&h, "walls/brick"));
-    // The search looks in the folder.
+    // The search looks in the folder; the button beside its box stays there.
+    let add = |h: &Harness<'static, App>| {
+        let on_bar = |r: &egui::Rect| r.min.y > 760.0 && r.max.y < 860.0;
+        let all = h.query_all_by_label(crate::theme::icon::PLUS);
+        all.map(|n| n.rect()).find(on_bar).expect("the button")
+    };
+    let was = add(&h);
     h.state_mut().assets_filter = "b".into();
     h.run_steps(3);
+    assert_eq!(add(&h), was);
     assert!(tiles(&h, "bark") && !tiles(&h, "metal/rust") && !tiles(&h, "walls/brick"));
     h.state_mut().assets_filter.clear();
     h.run_steps(2);

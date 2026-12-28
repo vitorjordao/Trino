@@ -99,9 +99,30 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
     project or the package): `cargo run -p x-pc` alone fails with "could not determine
     which binary to run". xtask's `run pc`, `headless run`, `replay run`, `quality
     bench` and `net local` use the same rule (`Project::pc_bin_flag`).
-  - **What the button runs** (`App::play_runs_scene`): the game where the project has
-    one (`App::has_game`), the open scene otherwise; the caret menu's "Play this
-    scene" / "Play the game" pick the other and the button repeats the pick.
+  - **What the button runs** (`play_game.rs`, `App::play_mode`): Play here, the open scene in
+    the scene player, the project's game on the open scene (the default where the project has one,
+    `App::has_game`), or the game from its own beginning. The caret menu picks, the button repeats
+    the pick, and `target/editor/play.txt` keeps it per project (interactive runs only).
+  - **The game on the open scene** (ADR 0100, `docs/PLAY_FROM_EDITOR.md`): the editor sets
+    `TRINO_PLAY_*` (scene, file, point, entity) and writes Pause / Step (F9 / F10) into
+    `target/editor/play-control-<pid>.txt`. The names and the file's text are
+    `trino_platform_pc::play_link`'s, which the runner reads them with: change both ends there. The
+    buttons are on only after the game's line `TRINO_PLAY_CONTROLS` (`GameProcess::listen_for`,
+    looked for before a flood of lines is cut).
+  - **`[editor] after_save`** (`after_save.rs`, parsed by `asset-pipeline/src/editor_config.rs`): the
+    project's command after a save by the person. Every place that writes a scene or a prefab for them
+    calls `AfterSave::saved`; a new one must too, and joins
+    `ui_tests_play.rs::every_save_of_a_scene_or_a_prefab_tells_the_command`. It never runs before Allow
+    (the Console's button), and the answer is in the user's config folder, shared by every open editor:
+    read again before each run, changed under a lock. `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
+    waits for it (`App::play_waits`) and does not start on what it failed to make
+    (`App::launch_if_made`); leaving waits too (`App::closing_waits`). While it runs the window asks for
+    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor. A file leaves `unmade` only
+    with a run that was told of it (a command without `{files}` has `TRINO_SAVED`).
+  - **What a program leaves behind may still hold its last lines** (`exec > >(tee log)`): end a process
+    group after its pipes are read to the end or were quiet, never when its leader ends
+    (`GameProcess::reap`), and say so when lines may be missing. A test of it needs a helper that is slow
+    on purpose: with a plain `tee` the loss shows in a third of the runs.
   - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
     the Console (cargo's build lines too), the toolbar says `building` until cargo's
     `Running` line (`ready_at` names another line: Run in Browser waits for `[web]
@@ -316,14 +337,22 @@ Keys worth knowing (F1 lists all):
 - **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
   gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
   sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
-  on and stays: turn the view. Another number with a dot is a `Kind` (what it is, `dots`, `along`, `out`,
-  `dragged`, `value`, `text`); another form is a `volume::Form`.
+  on and stays: turn the view. **A path's points** (ADR 0108 §6, `tools/points.rs`): drag one; Shift + click
+  or drag the line adds one there; Ctrl + click a point, or Delete with the mouse on it, deletes it. The view says
+  what a click would do while Shift or Ctrl is held. A path's point comes before a center at its place, and
+  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is,
+  `dots`, `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
   before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
 - **A test drags at least some 10 pixels**: below egui's threshold a press and a move are a click and no
   drag starts. Look at where the points are on the screen before looking for the fault in the tool.
-- **A new handle** (a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+- **A key the view takes for itself** (Delete over a path's point) comes again while it is held: take its
+  repeats and a second tap too (`Viewport::{deleting, deleted_at}`), or `App::shortcuts` gets the next one and
+  deletes the entity. In a test, `Event::Key` pressed twice without a release is such a repeat. Test a new dot on
+  an **ordinary entity** (a collider with no offset, a path from (0, 0, 0)): a fixture that keeps the dots apart
+  does not see which one is taken.
+- **A new handle** uses `tools/handle.rs` (`PointDrag`: a point
   held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
@@ -354,7 +383,8 @@ Keys worth knowing (F1 lists all):
   `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
-- Ctrl+Shift+P / Esc: start / stop Play here.
+- Ctrl+Shift+P / Esc: start / stop Play here. F9: pause or go on; F10: one step (Play here, or a
+  game that takes them).
 - Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
   scene's settings).
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
@@ -493,12 +523,14 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
-| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `play_game.rs` | what the Play button runs and where the game starts, the link with a running game (Pause, Step) |
+| `after_save.rs` | `[editor] after_save`: the project's command after a save, and the person's Allow |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -518,6 +550,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
 | `ui_tests_multi.rs` | several entities in the Inspector, references searched and dropped, lists, defaults, values copied |
 | `ui_tests_large.rs`, `large_scene.rs` | scenes of thousands of entities: the work of a frame counted, and the times (`TRINO_LARGE=500,2000,10000`, release) |
+| `ui_tests_play.rs` | playing the project's game: the menu, Pause and Step, the command after a save, a template built and played for real |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |

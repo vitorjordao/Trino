@@ -1231,6 +1231,7 @@ fn a_reference_opens_within_a_frame_on_ten_thousand_entities() {
                 names,
                 prefab_root: None,
                 asked: Default::default(),
+                place: None,
             };
             let from = busy();
             pickers::entity(ui, name, &choices, "Target");

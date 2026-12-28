@@ -129,7 +129,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // Props (issue #175): the project's schema, and what its references and
     // asset paths offer.
     let schema = app.lib.props_schema.clone();
+    // Where the view has the entity: what is measured in its props is there.
+    let draw_name = app.doc.scene.draw_name(path).unwrap_or_default();
+    let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
+    let place = shown.iter().find(|i| i.name == draw_name);
+    // (It has nothing of a hidden one.)
+    let place = place.map(|i| i.matrix);
+    let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
     let prop_choices = props::Choices {
+        place,
         scene: &app.resolved,
         names: &app.names,
         asked: Default::default(),
@@ -642,6 +650,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             path: None,
                             ..collider_choices
                         },
+                        items: shown,
+                        root: format!("{draw_name}/{}", root.name),
+                        at: place,
+                        lib,
+                        inst: inst.clone(),
+                        tree: Default::default(),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()
@@ -1160,9 +1174,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     egui::CollapsingHeader::new(RichText::new(format!("{}  RON", icon::CODE)).color(c::TEXT_WEAK))
         .id_salt("entity-ron")
         .show(ui, |ui| {
-            let config = ron::ser::PrettyConfig::default();
             let text = (doc.scene.get(path))
-                .and_then(|e| ron::ser::to_string_pretty(e, config).ok())
+                .and_then(|e| ron::ser::to_string_pretty(e, trino_scene::pretty_config()).ok())
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::multiline(&mut text.as_str())

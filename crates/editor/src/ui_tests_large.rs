@@ -603,6 +603,7 @@ fn a_reference_offers_the_entities_there_are() {
             names: &h.state().names,
             prefab_root: None,
             asked: Default::default(),
+            place: None,
         };
         fn has<T>(list: List<T>, name: &str) -> bool {
             list.iter().any(|(n, _)| n.ends_with(name))

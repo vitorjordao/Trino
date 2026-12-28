@@ -5763,7 +5763,7 @@ fn props_project(
 }
 
 /// The lines the Scene view painted for props this frame.
-fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
+pub(crate) fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
     let color = crate::theme::c::PROPS.gamma_multiply(0.85);
     let shapes = h.output().shapes.iter();
     shapes

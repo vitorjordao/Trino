@@ -32,8 +32,8 @@ box select, also where the dot goes nowhere (§3).
 - **Schema gizmos.** `Sphere` and `Box` have the same dots, `Point` is one. The center is there when the
   schema names an offset field *and* the entity has it, in the same block. Each block of an entity
   (ADR 0097) has its own dots, two of a kind too. Of a key written twice in a block only the first has dots:
-  it is the one that is read. A `Path` is not here: its points are added and
-  removed too, which is issue #338.
+  it is the one that is read. A `Path` has one on each point; its points are
+  added and removed too (ADR 0108 §6).
 - **Lights.** A point light has six ends of its reach. A spot has one, and four on each cone, the inner
   ones between the outer, since both may have the same angle.
 - **The sun**, when nothing is selected, which is when the Inspector shows the scene: one dot, always
@@ -66,6 +66,7 @@ box select, also where the dot goes nowhere (§3).
   view along an axis two such dots lie over the center or some pixels from it, so a press there takes the
   offset: a dot that can go comes before one that cannot. The center goes over the plane of the screen; in a
   view along an axis of the world that plane is square to the axis, and the number along it keeps its bits.
+- **A path's point comes before a center at its place** (ADR 0108 §6).
 - **Of dots at one place the way the mouse goes says which** (within 2 pixels: a size of zero, a small thing from
   far away): the one that goes that way, within 32 degrees, else the center. Dots of two things at exactly one
   place are not told apart like this when they go the same way: the first has it.

@@ -5,13 +5,16 @@
 //! Showing a value never writes it: one the schema refuses stays as the file
 //! has it, with a warning, until somebody edits it.
 
+use std::cell::OnceCell;
+
 use eframe::egui::{self, RichText};
+use trino_core::Mat34;
 use trino_scene::curve::{KeyDef, TangentDef, WrapDef};
 use trino_scene::props::{block_label, numbered};
-use trino_scene::schema::{FieldSchema, PROPS_SCHEMA_FILE, PropsSchema};
+use trino_scene::schema::{FieldSchema, GizmoShape, PROPS_SCHEMA_FILE, PropsSchema};
 use trino_scene::{
-    BlockOverride, BlockRef, ColliderOverride, CurveProp, Entity, Override, PrefabInstance,
-    PropField, PropValue, PropsComponent,
+    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Library, Override,
+    PrefabInstance, PropField, PropValue, PropsComponent,
 };
 
 use super::marks::{Marks, Row};
@@ -21,6 +24,7 @@ use crate::app::Cmd;
 use crate::multi::blocks::{BlockEdit, Which};
 use crate::multi::clip::Part;
 use crate::theme::{self, c, icon, several};
+use crate::tools::prop_gizmo;
 
 pub(super) fn warn(ui: &mut egui::Ui, text: &str) {
     let text = RichText::new(format!("{} {text}", icon::WARNING));
@@ -511,6 +515,43 @@ fn value(
     }
 }
 
+/// Under the points of a path: how long it is, and from each point to the
+/// next, as the Scene view draws it (issue #338): in the world, `at` being
+/// where its entity is. (Without the entity's scale too: under a parent that
+/// stretches it, a turned entity's axes are not square to each other.)
+fn lengths(
+    ui: &mut egui::Ui,
+    f: &FieldSchema,
+    v: &PropValue,
+    block: &[PropField],
+    at: Option<Mat34>,
+) {
+    let (Some(g), PropValue::Vec3s(points)) = (&f.gizmo, v) else {
+        return;
+    };
+    let Some(at) = at.filter(|_| g.shape == GizmoShape::Path) else {
+        return;
+    };
+    let path = prop_gizmo::path(g, points, block, &at);
+    let count = path.segments();
+    if count == 0 {
+        return;
+    }
+    theme::prop(ui, "  Length", |ui| {
+        ui.label(format!("{:.2} m", path.length()))
+            .on_hover_text(format!("Length of {} along the way", f.key));
+    });
+    if count > 1 {
+        let each = |s: usize| {
+            let to = (s + 1) % points.len();
+            format!("{s}\u{2013}{to}: {:.2} m", path.segment_length(s))
+        };
+        let each: Vec<String> = (0..count).map(each).collect();
+        let text = RichText::new(each.join(", ")).size(11.5);
+        ui.add(egui::Label::new(text.color(c::TEXT_FAINT)).wrap());
+    }
+}
+
 /// A value the schema has no widget for, as the file writes it.
 fn as_written(ui: &mut egui::Ui, f: &PropField) {
     let text = ron::to_string(&f.value).unwrap_or_default();
@@ -543,6 +584,7 @@ fn rows(
     row: Row,
     check: &dyn Fn(&PropField) -> Vec<String>,
 ) {
+    let top = path.is_empty();
     let inner = |key: &str| match path {
         "" => key.to_string(),
         path => format!("{path} {key}"),
@@ -565,10 +607,14 @@ fn rows(
         let field = &mut have[at];
         if field.value.ty() == f.ty() {
             let name = format!("Prop {path}");
-            let at = row.field(&f.key, &name);
-            ui.scope(|ui| value(ui, &mut field.value, f, &path, choices, at))
+            let here = row.field(&f.key, &name);
+            ui.scope(|ui| value(ui, &mut field.value, f, &path, choices, here))
                 .response
                 .on_hover_text(hint(f));
+            // (What a list or a structure holds has no gizmo of its own.)
+            if top {
+                lengths(ui, f, &have[at].value, have, choices.place);
+            }
         } else {
             as_written(ui, field);
             if ui
@@ -578,7 +624,7 @@ fn rows(
                 field.value = f.new_value();
             }
         }
-        for w in check(field) {
+        for w in check(&have[at]) {
             warn(ui, &w);
         }
     }
@@ -768,6 +814,39 @@ pub struct Parts<'a> {
     pub schema: Option<&'a PropsSchema>,
     pub choices: &'a Choices<'a>,
     pub collider: crate::panels::inspector::ColliderChoices<'a>,
+    /// What the instance has in the view.
+    pub items: &'a [DrawItem],
+    /// The name of its root there (`post/turret`).
+    pub root: String,
+    /// Where the instance is, and what it is: for the parts that are hidden,
+    /// which the view does not have.
+    pub at: Option<Mat34>,
+    pub lib: &'a Library,
+    pub inst: PrefabInstance,
+    /// Its parts as it has them, worked out for the first hidden one asked for.
+    pub tree: OnceCell<Option<Entity>>,
+}
+
+impl Parts<'_> {
+    /// Where the part `target` is, or would be if it were not hidden.
+    fn place(&self, target: &str) -> Option<Mat34> {
+        let is = |name: &str| match name.strip_prefix(self.root.as_str()) {
+            Some("") => target.is_empty(),
+            Some(rest) => !target.is_empty() && rest.strip_prefix('/') == Some(target),
+            None => false,
+        };
+        let shown = self.items.iter().find(|i| is(&i.name));
+        shown.map(|i| i.matrix).or_else(|| {
+            let own = || self.lib.expand(&self.inst).ok().map(|(own, _)| own);
+            let mut part = self.tree.get_or_init(own).as_ref()?;
+            let mut at = self.at?.mul(&part.transform.matrix());
+            for name in target.split('/').filter(|n| !n.is_empty()) {
+                part = part.children.iter().find(|c| c.name == name)?;
+                at = at.mul(&part.transform.matrix());
+            }
+            Some(at)
+        })
+    }
 }
 
 /// A row that says whether the instance has its own value of something.
@@ -951,14 +1030,29 @@ fn block_overrides(
             let Some(field) = own_fields.chain(first).find(|x| x.key == f.key) else {
                 continue;
             };
-            match kind.and_then(|k| k.field(&f.key)) {
-                Some(s) if s.ty() == field.value.ty() => {
+            let of = kind.and_then(|k| k.field(&f.key));
+            let of = of.filter(|s| s.ty() == field.value.ty());
+            match of {
+                Some(s) => {
                     let none = Marks::none();
                     value(ui, &mut field.value, s, &f.key, parts.choices, none.row(""))
                 }
-                _ => as_written(ui, field),
+                None => as_written(ui, field),
             }
-            for w in kind.map_or(Vec::new(), |k| k.check_all(field)) {
+            let wrong = kind.map_or(Vec::new(), |k| k.check_all(field));
+            if let Some(s) = of.filter(|s| s.gizmo.is_some()) {
+                // (The block as the game reads it: with all the instance
+                // changes there.)
+                let read = |x: &PropField| {
+                    let own = o.fields_of(i == 0, &p.kind, nth);
+                    own.filter(|y| y.key == x.key).last().unwrap_or(x).clone()
+                };
+                let block: Vec<PropField> = p.fields.iter().map(read).collect();
+                if let Some(now) = block.iter().find(|x| x.key == f.key) {
+                    lengths(ui, s, &now.value, &block, parts.place(&o.target));
+                }
+            }
+            for w in wrong {
                 warn(ui, &w);
             }
         }
@@ -1011,5 +1105,63 @@ pub fn stale(ui: &mut egui::Ui, root: &Entity, inst: &mut PrefabInstance) {
     }
     if let Some(i) = gone {
         inst.overrides.remove(i);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use trino_core::Vec3;
+
+    use super::*;
+
+    /// The whole prefab is copied for a hidden part alone: an instance's
+    /// Inspector is drawn on every frame.
+    #[test]
+    fn only_a_hidden_part_makes_the_instances_tree() {
+        let mut root = Entity::new("post");
+        for (name, x) in [("seen", 1.0), ("unseen", 2.0)] {
+            let mut part = Entity::new(name);
+            part.transform.pos = [x, 0.0, 0.0];
+            part.visible = name == "seen";
+            root.children.push(part);
+        }
+        let mut lib = Library::default();
+        let prefab = trino_scene::Prefab::new(root);
+        lib.prefabs.insert("prefabs/post".into(), prefab);
+        let inst = PrefabInstance::new("prefabs/post");
+        let mut e = Entity::new("e");
+        e.prefab = Some(inst.clone());
+        let mut scene = trino_scene::Scene::new("s");
+        scene.entities.push(e);
+        let resolved = trino_scene::resolve(&scene, &lib, 0.0);
+        let choices = Choices {
+            assets: Vec::new(),
+            scene: &resolved,
+            names: &Names::default(),
+            prefab_root: None,
+            asked: Default::default(),
+            place: None,
+        };
+        let parts = Parts {
+            schema: None,
+            choices: &choices,
+            collider: crate::panels::inspector::ColliderChoices {
+                models: &[],
+                layers: &[],
+                path: None,
+            },
+            items: &resolved.items,
+            root: "e/post".into(),
+            at: Some(Mat34::IDENTITY),
+            lib: &lib,
+            inst,
+            tree: OnceCell::new(),
+        };
+        let x = |part: &str| parts.place(part).map(|at| at.transform_point(Vec3::ZERO).x);
+        assert_eq!(x("seen"), Some(1.0));
+        assert!(parts.tree.get().is_none(), "the view had it");
+        assert_eq!(x("unseen"), Some(2.0));
+        assert!(parts.tree.get().is_some());
+        assert_eq!(x("none"), None);
     }
 }

@@ -42,6 +42,13 @@ pub fn default_file() -> Option<PathBuf> {
     if let Some(p) = var("TRINO_EDITOR_RECENT") {
         return Some(PathBuf::from(p));
     }
+    Some(config_dir()?.join("recent-projects.txt"))
+}
+
+/// The user's folder for what the editor keeps outside any project
+/// (`~/.config/trino`: see the module docs). `None` when it is not known.
+pub fn config_dir() -> Option<PathBuf> {
+    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty());
     let dir = if cfg!(windows) {
         var("APPDATA").map(PathBuf::from)
     } else if cfg!(target_os = "macos") {
@@ -51,7 +58,7 @@ pub fn default_file() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| var("HOME").map(|h| PathBuf::from(h).join(".config")))
     }?;
-    Some(dir.join("trino").join("recent-projects.txt"))
+    Some(dir.join("trino"))
 }
 
 impl RecentProjects {

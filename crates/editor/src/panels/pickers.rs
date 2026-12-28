@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
+use trino_core::Mat34;
 use trino_scene::props::numbered;
 use trino_scene::schema::PropsSchema;
 use trino_scene::{BlockRef, DrawItem, PropsComponent, Resolved};
@@ -57,6 +58,8 @@ pub struct Choices<'a> {
     pub prefab_root: Option<String>,
     /// What the buttons beside the fields ask the app for.
     pub asked: RefCell<Vec<Cmd>>,
+    /// Where the entity is, for what is measured in the scene.
+    pub place: Option<Mat34>,
 }
 
 impl Choices<'_> {
@@ -744,6 +747,7 @@ mod tests {
             names: Box::leak(Box::default()),
             prefab_root: root.map(String::from),
             asked: Default::default(),
+            place: None,
         };
         let mut lamp = Entity::new("lamp");
         lamp.children = vec![Entity::new("post")];

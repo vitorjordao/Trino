@@ -15,6 +15,7 @@ pub mod audio;
 pub mod image;
 pub mod input;
 pub mod language;
+pub mod play_link;
 pub mod replay_host;
 pub mod system;
 pub mod tnl_oracle;
@@ -31,6 +32,7 @@ pub use trino_render_wgpu::{dynres, frame_report, pacing, quality, renderer, sim
 pub use audio::PcAudio;
 pub use frame_report::{FrameLog, FrameMeter, FrameSample};
 pub use input::PcInput;
+pub use play_link::{HostedPlayLink, PlayRequest};
 pub use renderer::{
     AoView, Calibration, CompressedFormat, MSAA_SAMPLES, N64Estimate, PcFrameTimes, PcRenderer,
     PostView, RendererError, ShadowView, SpriteAlpha, SpriteMemory, StereoView,

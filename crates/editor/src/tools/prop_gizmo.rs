@@ -3,10 +3,12 @@
 //! values of its block. The Shape tool ([`super::knobs`]) drags the same.
 
 use eframe::egui::Color32;
+use trino_core::path::{Path, PathShape};
 use trino_core::{Mat34, Vec3};
 use trino_scene::schema::{GizmoShape, PropGizmo};
 use trino_scene::{PropField, PropValue};
 
+use super::points::{Placed, Points};
 use super::volume::{Form, Volume};
 use crate::theme::c;
 
@@ -40,6 +42,16 @@ fn place(p: [f32; 3]) -> Vec3 {
     Vec3::new(p[0], p[1], p[2])
 }
 
+/// The space of a point's or a path's numbers: it begins at the offset.
+fn space(gizmo: &PropGizmo, block: &[PropField], entity: &Mat34) -> Mat34 {
+    let mut frame = frame(gizmo, entity);
+    let from = frame.transform_point(place(offset(gizmo, block).unwrap_or_default()));
+    for (row, v) in frame.m.iter_mut().zip([from.x, from.y, from.z]) {
+        row[3] = v;
+    }
+    frame
+}
+
 /// The field as something to drag; `None` for a path, and for a value that
 /// isn't of the gizmo's type. Its numbers are the file's: a ball's or a
 /// box's center is the offset, a point's is the point, its space beginning
@@ -56,10 +68,7 @@ pub fn volume(
         (GizmoShape::Sphere, PropValue::F32(r)) => Form::Ball(*r),
         (GizmoShape::Box, PropValue::Vec3(size)) => Form::Box(*size),
         (GizmoShape::Point, PropValue::Vec3(p)) => {
-            let from = frame.transform_point(place(center));
-            for (row, v) in frame.m.iter_mut().zip([from.x, from.y, from.z]) {
-                row[3] = v;
-            }
+            frame = space(gizmo, block, entity);
             center = *p;
             Form::Place
         }
@@ -70,6 +79,37 @@ pub fn volume(
         center,
         frame,
     })
+}
+
+/// The points of a `Path` gizmo, closed and smooth as the schema and the
+/// block say.
+pub fn points(
+    gizmo: &PropGizmo,
+    points: &[[f32; 3]],
+    block: &[PropField],
+    entity: &Mat34,
+) -> Points {
+    Points {
+        points: points.to_vec(),
+        shape: if gizmo.smooth.of(block) {
+            PathShape::Smooth
+        } else {
+            PathShape::Straight
+        },
+        closed: gizmo.closed.of(block),
+        space: space(gizmo, block, entity),
+    }
+}
+
+/// The path through them in the world: what the Scene view draws, the
+/// Inspector measures and a game walks (ADR 0108).
+pub fn path(
+    gizmo: &PropGizmo,
+    values: &[[f32; 3]],
+    block: &[PropField],
+    entity: &Mat34,
+) -> Path<Placed> {
+    points(gizmo, values, block, entity).path()
 }
 
 /// What the Scene view draws for a field.
@@ -87,14 +127,16 @@ pub fn drawn(gizmo: &PropGizmo, value: &PropValue, block: &[PropField], entity: 
     if let PropValue::Vec3s(points) = value
         && gizmo.shape == GizmoShape::Path
     {
-        let frame = frame(gizmo, entity);
-        let from = place(offset(gizmo, block).unwrap_or_default());
-        let at = |p: [f32; 3]| frame.transform_point(from + place(p));
-        let legs = points.windows(2).map(|w| [at(w[0]), at(w[1])]).collect();
-        if gizmo.arrow {
-            out.arrows = legs;
-        } else {
-            out.lines = legs;
+        let path = path(gizmo, points, block, entity);
+        let mut line = Points::line(&path).peekable();
+        while let Some((segment, [(_, a), (_, b)])) = line.next() {
+            // (One head a segment, at its end.)
+            let last = line.peek().is_none_or(|(next, _)| *next != segment);
+            if gizmo.arrow && last {
+                out.arrows.push([a, b]);
+            } else {
+                out.lines.push([a, b]);
+            }
         }
         return out;
     }
@@ -140,6 +182,7 @@ pub fn label<'a>(gizmo: &'a PropGizmo, key: &'a str) -> &'a str {
 
 #[cfg(test)]
 mod tests {
+    use super::super::points::CURVE_LINES;
     use super::*;
     use trino_scene::Transform;
 
@@ -288,6 +331,122 @@ mod tests {
         let a = arrows(GizmoShape::Path, path);
         assert_eq!(a.len(), 2);
         assert!(near(a[0][1], a[1][0]) && near(a[0][0], at));
+    }
+
+    /// What the view draws is what a game walks: its points and its two
+    /// answers read from the baked scene, in the space of its node.
+    #[test]
+    fn a_path_is_drawn_where_a_game_walks_it() {
+        use trino_scene::schema::GizmoSwitch;
+        let points = "[(0.0, 0.0, 0.0), (4.0, 0.0, 0.0), (4.5, 1.0, 0.5), (0.0, 0.0, 6.0)]";
+        let mut lengths = Vec::new();
+        for (closed, smooth) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut scene = trino_scene::Scene::from_ron(&format!(
+                r#"(version: 11, name: "s", entities: [(name: "guard",
+                    transform: (pos: (1.0, 2.0, 3.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                    props: Some((kind: "rail", fields: [
+                        (key: "stops", value: Vec3s({points})),
+                        (key: "loop", value: Bool({closed})),
+                        (key: "round", value: Bool({smooth})),
+                    ])))])"#
+            ))
+            .unwrap();
+            // (An exact rotation: one of angles alone is a thousandth off in
+            // a node's matrix, ADR 0035 §17, and so would the game be.)
+            let q = trino_core::Quat::from_euler_degrees([10.0, 50.0, -20.0]);
+            let t = &mut scene.entities[0].transform;
+            (t.rot, t.quat) = ([10.0, 50.0, -20.0], Some([q.x, q.y, q.z, q.w]));
+            let (blob, warnings) = trino_scene::bake::to_tscn(&scene, &Default::default());
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let baked = trino_core::scene::BakedScene::parse(blob.leak()).unwrap();
+            let props = baked.props(0).unwrap();
+            let shape = match props.get_bool("round") {
+                Some(true) => PathShape::Smooth,
+                _ => PathShape::Straight,
+            };
+            let list = props.get_list("stops").unwrap();
+            let game = Path::new(list, shape, props.get_bool("loop") == Some(true));
+
+            let e = &scene.entities[0];
+            let world = e.transform.matrix();
+            let block = &e.props.as_ref().unwrap().fields;
+            let mut g = of(GizmoShape::Path);
+            g.closed = GizmoSwitch::Field("loop".into());
+            g.smooth = GizmoSwitch::Field("round".into());
+            let lines = drawn(&g, &block[0].value, block, &world).lines;
+            let each = if smooth { CURVE_LINES } else { 1 };
+            assert_eq!(lines.len(), game.segments() * each);
+            assert_eq!(game.segments(), if closed { 4 } else { 3 });
+            for (i, l) in lines.iter().enumerate() {
+                for (k, end) in l.iter().enumerate() {
+                    let t = (i % each + k) as f32 / each as f32;
+                    let there = world.transform_point(game.point(i / each, t).unwrap());
+                    assert!(
+                        near(*end, there),
+                        "{closed} {smooth} {i}: {end:?} {there:?}"
+                    );
+                }
+            }
+            let PropValue::Vec3s(stops) = &block[0].value else {
+                unreachable!()
+            };
+            let shown = path(&g, stops, block, &world).length();
+            assert!((shown - game.length()).abs() < 1e-3, "{shown}");
+            lengths.push(shown);
+        }
+        // (Four paths, none of them another one's.)
+        lengths.sort_by(f32::total_cmp);
+        assert!(lengths.windows(2).all(|w| w[1] - w[0] > 0.1), "{lengths:?}");
+    }
+
+    /// Without options it is what it was, to the bit, whatever the block has.
+    #[test]
+    fn a_path_without_options_is_open_and_straight() {
+        let m = placed().matrix();
+        let stops = vec![
+            [0.1, 0.0, 0.3],
+            [4.0, 0.7, 0.0],
+            [4.0, 0.7, 0.0],
+            [0.0, 2.0, 6.0],
+        ];
+        let g = of(GizmoShape::Path);
+        let unscaled = frame(&g, &m);
+        let at = |p: [f32; 3]| unscaled.transform_point(place(p));
+        let was: Vec<_> = stops.windows(2).map(|w| [at(w[0]), at(w[1])]).collect();
+        let block = ["closed", "smooth"].map(|k| PropField::new(k, PropValue::Bool(true)));
+        assert_eq!(drawn(&g, &PropValue::Vec3s(stops), &block, &m).lines, was);
+        for few in [vec![], vec![[1.0; 3]]] {
+            assert_eq!(drawn(&g, &PropValue::Vec3s(few), &[], &m), Drawn::default());
+        }
+    }
+
+    /// Stretched by its entity, it is the curve through the places its points
+    /// are at, and not the stretched curve.
+    #[test]
+    fn a_scaled_path_goes_through_its_points_in_the_world() {
+        use trino_scene::schema::GizmoSwitch;
+        let m = placed().matrix();
+        let stops = [[0.0; 3], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0], [5.0, 1.0, 2.0]];
+        let mut g = of(GizmoShape::Path);
+        (g.scaled, g.smooth, g.arrow) = (true, GizmoSwitch::Always(true), true);
+        let world = stops.map(|p| m.transform_point(place(p)));
+        let want = Path::new(&world[..], PathShape::Smooth, false);
+        let d = drawn(&g, &PropValue::Vec3s(stops.to_vec()), &[], &m);
+        assert_eq!(d.lines.len(), 3 * (CURVE_LINES - 1));
+        for (i, l) in d.lines.iter().enumerate() {
+            let each = CURVE_LINES - 1;
+            let t = (i % each) as f32 / CURVE_LINES as f32;
+            assert!(near(l[0], want.point(i / each, t).unwrap()), "{i}");
+        }
+        // A head a segment, where it ends.
+        assert_eq!(d.arrows.len(), 3);
+        for (a, end) in d.arrows.iter().zip(&world[1..]) {
+            assert!(near(a[1], *end) && !near(a[0], *end), "{a:?}");
+        }
+        let long = path(&g, &stops, &[], &m).length();
+        assert!((long - want.length()).abs() < 1e-3);
+        g.scaled = false;
+        assert!((path(&g, &stops, &[], &m).length() - long).abs() > 1.0);
     }
 
     #[test]

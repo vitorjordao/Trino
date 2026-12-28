@@ -1188,7 +1188,7 @@ fn play_runs_the_projects_game_and_says_how_it_went() {
     std::fs::remove_file(tmp.path().join("fail")).unwrap();
 
     // The scene player is one pick away, and the button then repeats it.
-    h.state_mut().play_scene = Some(true);
+    h.state_mut().play_choice.mode = Some(crate::play_game::PlayMode::Scene);
     assert!(h.state().play_runs_scene());
     run(&mut h, Cmd::TogglePlay);
     wait_for(&mut h, "the scene player", |a| {

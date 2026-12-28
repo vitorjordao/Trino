@@ -5150,9 +5150,12 @@ impl App {
         let scripted = self.smoke_frames.is_some()
             || self.screenshot.is_some()
             || !crate::scenes::interactive();
-        // (Asked again while the command after a save runs: close.)
-        let held = self.any_dirty() || (self.after_save.busy() && !self.closing_waits);
-        if asked && !self.close_confirmed && !scripted && held {
+        if !asked || self.close_confirmed || scripted {
+            return;
+        }
+        // (Asked again while the command after a save runs: close. `any_dirty`
+        // is not for every frame: it compares the scene.)
+        if self.any_dirty() || (self.after_save.busy() && !self.closing_waits) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Some(Leave::Quit);
         }

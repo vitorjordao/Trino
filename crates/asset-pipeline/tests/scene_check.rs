@@ -812,3 +812,447 @@ fn a_level_is_checked_whole_and_each_problem_is_in_its_own_file() {
     );
     assert_eq!(of(&r, "north.scene.ron").len(), 1);
 }
+
+/// A level of two parts that each have a root called `rock`, at another index
+/// in each file.
+fn two_rocks(root: &Path, north: &str, south: &str) {
+    let level = r#"(version: 17, name: "bay", parts: ["bay/north", "bay/south"], entities: [])"#;
+    write(root, "scenes/bay.scene.ron", level);
+    let part = |name: &str, roots: &str| {
+        let text = format!(r#"(version: 13, name: "{name}", entities: [{roots}])"#);
+        write(root, &format!("scenes/bay/{name}.scene.ron"), &text);
+    };
+    part("north", &format!(r#"(name: "rock"{north})"#));
+    part(
+        "south",
+        &format!(r#"(name: "shore"), (name: "rock"{south})"#),
+    );
+}
+
+/// Issue #337: two roots of one name in two files of a level. Whatever finds
+/// the mistake, it is said in the file and at the place of the one that has
+/// it, and of each when both have.
+#[test]
+fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.crate]\nfile = \"crate.glb\"\n\
+         [models.big]\nfile = \"big.glb\"\nplatforms = [\"pc\", \"web\"]\n",
+    );
+    write(root, "assets/tags.ron", TAGS);
+    write(
+        root,
+        "prefabs/post.prefab.ron",
+        r#"(version: 11, root: (name: "post", children: [
+            (name: "bell"), (name: "twin"), (name: "twin"),
+            (name: "many", blocks: [
+                (kind: "door", fields: [(key: "n", value: I32(1))]),
+                (kind: "door", fields: [(key: "n", value: I32(1))]),
+            ]),
+        ]))"#,
+    );
+    let post =
+        |over: &str| format!(r#", prefab: Some((path: "prefabs/post", overrides: [({over})]))"#);
+    let props = |value: &str| {
+        format!(r#", props: Some((kind: "k", fields: [(key: "to", value: {value})]))"#)
+    };
+    let hidden = |body: String| format!(", visible: false{body}");
+    let turned = |y: &str, w: &str| {
+        format!(
+            ", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, {y}, 0.0),
+                quat: (0.0, 0.0, 0.0, {w}), scale: (1.0, 1.0, 1.0))"
+        )
+    };
+    let sources = [
+        // (what finds it, a part of its message, the entity's own text)
+        (
+            "resolve: an override of nothing",
+            "`bel` not found",
+            post(r#"target: "bel", hidden: true"#),
+        ),
+        (
+            "the file: an override of nothing, hidden",
+            "`bel` not found",
+            hidden(post(r#"target: "bel", hidden: true"#)),
+        ),
+        (
+            "an override of the first of two",
+            "the first of 2 parts",
+            post(r#"target: "twin", hidden: true"#),
+        ),
+        (
+            "an override of the first block",
+            "the first of its 2 blocks",
+            post(r#"target: "many", props: [(key: "n", value: I32(2))]"#),
+        ),
+        (
+            "two rotations that disagree",
+            "degrees apart",
+            turned("90.0", "1.0"),
+        ),
+        ("a rotation that is none", "`quat`", turned("0.0", "0.0")),
+        (
+            "a graph that is not there",
+            "anim_graph `anim/none`",
+            r#", model: Some((path: "models/crate")), anim_graph: Some((graph: "anim/none"))"#
+                .into(),
+        ),
+        (
+            "an asset the manifest has not got",
+            "names the asset `models/x`",
+            props(r#"Asset("models/x")"#),
+        ),
+        (
+            "a model a platform has not got",
+            "draws `models/big` on N64,",
+            r#", model: Some((path: "models/big"))"#.into(),
+        ),
+        (
+            "a reference to nothing",
+            "refers to `nowhere`",
+            props(r#"Entity("nowhere")"#),
+        ),
+        (
+            "a reference of a console alone",
+            "[n64] rock: props `to` refers to",
+            props(r#"Entity("shed")"#),
+        ),
+        (
+            "an effect the manifest has not got",
+            "`particles/none`",
+            r#", particles: Some((effect: "particles/none"))"#.into(),
+        ),
+        (
+            "a tag that is not in the list",
+            "tag `hazrad`",
+            r#", tags: ["hazrad"]"#.into(),
+        ),
+    ];
+    let north = ("north.scene.ron".to_string(), vec![0]);
+    let south = ("south.scene.ron".to_string(), vec![1]);
+    for (what, part, body) in sources {
+        let said = |a: &str, b: &str| -> Vec<(String, Vec<usize>)> {
+            two_rocks(root, a, b);
+            // (One the N64 has not got, for the reference of a console.)
+            let shed = r#"(version: 17, name: "bay", parts: ["bay/north", "bay/south"], entities: [
+                (name: "shed", platforms: (n64: Some((disabled: true)))),
+            ])"#;
+            write(root, "scenes/bay.scene.ron", shed);
+            let all = check(root).problems;
+            let parsed = all.iter().all(|p| !p.message.contains("parse error"));
+            assert!(parsed, "{what}: {all:#?}");
+            let all = all.into_iter();
+            all.filter(|p| p.message.contains(part))
+                .map(|p| {
+                    let file = p.file.unwrap().file_name().unwrap().to_owned();
+                    assert_eq!(p.name, "rock", "{what}: {}", p.message);
+                    (file.into_string().unwrap(), p.entity.unwrap())
+                })
+                .collect()
+        };
+        assert_eq!(said("", ""), [], "{what}");
+        assert_eq!(said(&body, ""), [north.clone()], "{what}: the first");
+        assert_eq!(said("", &body), [south.clone()], "{what}: the second");
+        let both = [north.clone(), south.clone()];
+        assert_eq!(said(&body, &body), both, "{what}: both");
+    }
+}
+
+/// The type of a kind's key across the files of a level: against another scene
+/// it is said in the file that has it, and inside the level it is one problem.
+#[test]
+fn a_clash_of_types_is_in_the_file_of_the_part() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let n = |value: &str| {
+        format!(r#", props: Some((kind: "k", fields: [(key: "n", value: {value})]))"#)
+    };
+    let other = |value: &str| {
+        let text = format!(
+            r#"(version: 11, name: "a", entities: [(name: "first"{})])"#,
+            n(value)
+        );
+        write(root, "scenes/a.scene.ron", &text);
+    };
+    other("F32(1.0)");
+    two_rocks(root, "", &n("I32(1)"));
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let clash = &r.problems[0];
+    let south = root.join("scenes/bay/south.scene.ron");
+    assert_eq!(clash.file, Some(south));
+    assert_eq!(clash.entity, Some(vec![1]));
+    assert_eq!(clash.across, Some(root.join("scenes/a.scene.ron")));
+
+    // The level's own entity and a part's: `resolve` says it, of the part.
+    other("I32(1)");
+    let level = format!(
+        r#"(version: 17, name: "bay", parts: ["bay/north", "bay/south"], entities: [
+            (name: "own"{}),
+        ])"#,
+        n("I32(1)")
+    );
+    two_rocks(root, "", &n("F32(1.0)"));
+    write(root, "scenes/bay.scene.ron", &level);
+    let r = check(root);
+    let inside = r.problems.iter().filter(|p| p.across.is_none());
+    assert_eq!(inside.count(), 1, "{:#?}", r.problems);
+    let across: Vec<_> = r.problems.iter().filter_map(|p| p.across.clone()).collect();
+    assert_eq!(across, [root.join("scenes/a.scene.ron")]);
+}
+
+/// A part in two levels: each says what it breaks, and a mistake of the part's
+/// own is one problem of both. The text names the level only where there is
+/// more than one.
+#[test]
+fn a_part_of_two_levels_says_which_of_them_has_the_problem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/tags.ron", TAGS);
+    let level = |name: &str, roots: &str| {
+        let text =
+            format!(r#"(version: 17, name: "{name}", parts: ["parts/gate"], entities: [{roots}])"#);
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    };
+    level("bay", r#"(name: "lever")"#);
+    write(
+        root,
+        "scenes/parts/gate.scene.ron",
+        r#"(version: 13, name: "gate", entities: [
+            (name: "gate", tags: ["hazrad"], props: Some((kind: "gate", fields: [
+                (key: "to", value: Entity("lever")),
+            ]))),
+        ])"#,
+    );
+    let bay = root.join("scenes/bay.scene.ron");
+    let lake = root.join("scenes/lake.scene.ron");
+    // In one level: known, and not in the text.
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let own = r.problems[0].clone();
+    assert_eq!(
+        (own.levels.as_slice(), own.shared),
+        (&[bay.clone()][..], false)
+    );
+    assert!(
+        own.to_string().ends_with("(did you mean `hazard`?)"),
+        "{own}"
+    );
+
+    level("lake", "");
+    let r = check(root);
+    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
+    let both = r.problems.iter().find(|p| p.message.contains("hazrad"));
+    let both = both.unwrap();
+    assert_eq!(both.levels, [bay.clone(), lake.clone()]);
+    let text = format!("(in the levels {}, {})", bay.display(), lake.display());
+    assert!(both.to_string().ends_with(&text), "{both}");
+    let broken = r.problems.iter().find(|p| p.message.contains("`lever`"));
+    let broken = broken.unwrap();
+    assert_eq!(broken.levels, [lake.clone()], "the bay has a lever");
+    let text = format!("(in the level {})", lake.display());
+    assert!(broken.to_string().ends_with(&text), "{broken}");
+
+    // One of them alone: the part is known to be in another.
+    let lib = Library::load(root);
+    let mut one = Checker::new(root, &lib);
+    one.scene_file(&lake);
+    let one = one.report;
+    assert_eq!(one.problems.len(), 2);
+    assert!(
+        one.problems
+            .iter()
+            .all(|p| p.shared && p.levels == [lake.clone()])
+    );
+    // And a problem of the level's own file has no level to name.
+    level("lake", r#"(name: "post", tags: ["dor"])"#);
+    let r = check(root);
+    let own = r.problems.iter().find(|p| p.file.as_ref() == Some(&lake));
+    let own = own.unwrap();
+    assert!(own.levels.is_empty() && !own.shared, "{own:?}");
+}
+
+/// A part that is no scene is wrong in its own file, once; one that is not
+/// there, or is no part, is wrong in the list.
+#[test]
+fn a_part_that_does_not_parse_is_the_parts_mistake() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    two_rocks(root, "", "");
+    let south = root.join("scenes/bay/south.scene.ron");
+    std::fs::write(&south, "(version: 13, name: \"south\", entities: [").unwrap();
+    let two = r#"(version: 17, name: "lake", parts: ["bay/south", "bay/gone"], entities: [])"#;
+    write(root, "scenes/lake.scene.ron", two);
+    let r = check(root);
+    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
+    let parse = r.problems.iter().find(|p| p.file.as_ref() == Some(&south));
+    let parse = parse.unwrap();
+    assert!(parse.message.starts_with("scene parse error"), "{parse}");
+    assert_eq!(
+        parse.to_string().matches("south.scene.ron").count(),
+        1,
+        "{parse}"
+    );
+    assert_eq!(parse.levels.len(), 2, "one mistake, seen from both");
+    let gone = of(&r, "lake.scene.ron");
+    assert!(
+        gone[0].1.starts_with("part `bay/gone`: cannot read"),
+        "{gone:?}"
+    );
+    assert!(r.files.iter().all(|f| f.is_file()), "{:?}", r.files);
+}
+
+/// A level another one lists is refused there and is a level still: its own
+/// entities and its parts' are checked, whichever file is asked for.
+#[test]
+fn a_level_listed_as_a_part_is_checked_by_itself_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/tags.ron", TAGS);
+    let files = [
+        ("whole", r#""inner", "whole""#),
+        ("inner", r#""deep", "whole""#),
+        ("deep", ""),
+    ];
+    for (name, parts) in files {
+        let text = format!(
+            r#"(version: 17, name: "{name}", parts: [{parts}], entities: [
+                (name: "{name}-own", tags: ["not-{name}"]),
+            ])"#
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    }
+    let lib = Library::load(root);
+    let ask = |file: &str| {
+        let mut c = Checker::new(root, &lib);
+        c.scene_file(&root.join(format!("scenes/{file}.scene.ron")));
+        c.report
+    };
+    for file in ["whole", "inner"] {
+        let r = ask(file);
+        let has = |part: &str| {
+            r.problems
+                .iter()
+                .filter(|p| p.message.contains(part))
+                .count()
+        };
+        for (name, _) in files {
+            assert_eq!(
+                has(&format!("`not-{name}`")),
+                1,
+                "{file}, {name}: {:#?}",
+                r.problems
+            );
+        }
+        assert_eq!(has("part `inner`: "), 1, "{file}: {:#?}", r.problems);
+        assert_eq!(has("has parts of its own"), 2, "each lists the other");
+        assert_eq!(r.scenes.len(), 2, "{file}: {:?}", r.scenes);
+        assert_eq!(r.files.len(), 3, "{file}: {:?}", r.files);
+    }
+    let r = ask("deep");
+    let own: Vec<_> = r
+        .scenes
+        .iter()
+        .map(|(f, _)| f.file_name().unwrap())
+        .collect();
+    assert_eq!(own[0], "inner.scene.ron", "its level: {own:?}");
+}
+
+/// A level that is not under `scenes/` is found from its parts, as it is from
+/// itself; a file that is in no project is checked alone.
+#[test]
+fn a_part_outside_the_scenes_folder_has_its_level_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = &tmp.path().join("game");
+    write(
+        root,
+        "scenes/main.scene.ron",
+        r#"(version: 11, name: "main")"#,
+    );
+    let level =
+        r#"(version: 17, name: "bay", parts: ["far/away/north"], entities: [(name: "lever")])"#;
+    let part = r#"(version: 13, name: "north", entities: [(name: "gate", props: Some((
+        kind: "gate", fields: [(key: "to", value: Entity("lever"))],
+    )))])"#;
+    for folder in ["", "levels/"] {
+        write(root, &format!("{folder}bay.scene.ron"), level);
+        write(root, &format!("{folder}far/away/north.scene.ron"), part);
+        let lib = Library::load(root);
+        let mut c = Checker::new(root, &lib);
+        c.scene_file(&root.join(format!("{folder}far/away/north.scene.ron")));
+        assert_eq!(c.report.problems, [], "{folder}");
+        let bay = root.join(format!("{folder}bay.scene.ron"));
+        assert_eq!(
+            c.report.scenes,
+            [(bay, 2)],
+            "{folder}: named as the project's files are"
+        );
+    }
+    // Beside the project: alone, though a level above it lists it.
+    write(
+        tmp.path(),
+        "out.scene.ron",
+        &level.replace("far/away/north", "game2/north"),
+    );
+    write(tmp.path(), "game2/north.scene.ron", part);
+    let lib = Library::load(root);
+    let mut c = Checker::new(root, &lib);
+    c.scene_file(&tmp.path().join("game2/north.scene.ron"));
+    assert_eq!(c.report.scenes.len(), 1);
+    assert_eq!(c.report.problems.len(), 1, "{:#?}", c.report.problems);
+}
+
+/// A file is itself however it is written: asked for by another path it is
+/// not checked twice, and its level is found.
+#[test]
+fn a_file_is_one_file_under_every_path() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    two_rocks(root, "", "");
+    let lib = Library::load(root);
+    let dotted = root.join("scenes/bay/../../scenes");
+    for (root, folder) in [
+        (root.to_path_buf(), dotted.clone()),
+        (root.join("scenes/.."), root.join("scenes")),
+        (root.join("."), root.join("scenes")),
+    ] {
+        let mut c = Checker::new(&root, &lib);
+        c.scene_file(&folder.join("bay/south.scene.ron"));
+        c.scene_file(&folder.join("./bay.scene.ron"));
+        for file in scene_files(&root) {
+            c.scene_file(&file);
+        }
+        assert_eq!(c.report.scenes.len(), 1, "{root:?}: {:?}", c.report.scenes);
+        assert_eq!(c.report.files.len(), 3, "{root:?}: {:?}", c.report.files);
+    }
+    // A scene that is not on disk yet is one of the files of the report.
+    let mut c = Checker::new(root, &lib);
+    let new = root.join("scenes/new.scene.ron");
+    c.scene(&new, &trino_scene::Scene::new("new"));
+    assert_eq!(c.report.files, [new]);
+}
+
+/// A part listed through a link is in the level, under both its names.
+#[cfg(unix)]
+#[test]
+fn a_part_listed_by_a_link_has_its_level_checked() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let level = r#"(version: 17, name: "bay", parts: ["link"], entities: [(name: "lever")])"#;
+    write(root, "scenes/bay.scene.ron", level);
+    write(
+        root,
+        "scenes/gate.scene.ron",
+        r#"(version: 13, name: "gate", entities: [(name: "gate", props: Some((
+            kind: "gate", fields: [(key: "to", value: Entity("lever"))],
+        )))])"#,
+    );
+    let link = root.join("scenes/link.scene.ron");
+    std::os::unix::fs::symlink("gate.scene.ron", link).unwrap();
+    let r = check(root);
+    assert_eq!(r.problems, []);
+    assert_eq!(r.scenes.len(), 1, "{:?}", r.scenes);
+}

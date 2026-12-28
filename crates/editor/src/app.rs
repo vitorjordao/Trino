@@ -1603,6 +1603,13 @@ impl App {
         })
     }
 
+    /// The budgets are the scene's as it is, and no thread works on more.
+    #[cfg(test)]
+    pub fn all_made(&self) -> bool {
+        let of = self.budgets.as_ref().map(|b| b.0);
+        of == Some(self.content()) && self.budget_job.idle() && self.groups.idle()
+    }
+
     /// `budgets` for the scene as it is, or on their way for a large one.
     fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
         // (Before the small scenes' way out: going back to a large one from a

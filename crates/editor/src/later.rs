@@ -46,6 +46,12 @@ impl<T: Send + 'static> Later<T> {
         true
     }
 
+    /// Nothing is on its way.
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        self.running.is_none()
+    }
+
     /// What just came, with the content it is of. With none running, and
     /// with `content` neither what `have` is of nor new in this frame, one
     /// starts: `prepare` copies what it needs, what it gives runs on the

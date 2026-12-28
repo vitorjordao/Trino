@@ -268,7 +268,26 @@ pub fn settle(h: &mut Harness<'static, App>) {
             false => 0,
         };
     }
-    h.run_steps(3);
+    made(h);
+}
+
+/// Run it until the threads have made what they make of the scene as it is.
+/// One starts with a copy of the scene, in the frame it starts in, once the
+/// one before it is done: on a slow machine that is long after the scene is
+/// still.
+pub fn made(h: &mut Harness<'static, App>) {
+    let since = Instant::now();
+    let mut still = 0;
+    // (What follows one that is done starts a frame later.)
+    while still < 3 {
+        assert!(since.elapsed().as_secs() < 120, "a thread never ends");
+        h.step();
+        still = match h.state().all_made() {
+            true => still + 1,
+            false => 0,
+        };
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// Milliseconds by the clock on the wall and of this thread's work, and

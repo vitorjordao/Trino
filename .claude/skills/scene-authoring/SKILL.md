@@ -472,7 +472,8 @@ and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Pr
 Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
 
 - `model: Some(Replace((path: "models/x")))` or `Some(Remove)`, and `light:` the same way. Whole
-  components; `material` and `tint` go over the new model.
+  components; `material` and `tint` go over the new model. (Over no model at all they do nothing, and `scene
+  check` warns; the scene still bakes.)
 - `removed: true`: the part and what is under it are not in this instance.
 - `added: [(name: "blade", ..)]`: entities under the part, after its own children. `./x` in their props
   is from the prefab's root. No other override can target one: edit it where it is written. An instance of

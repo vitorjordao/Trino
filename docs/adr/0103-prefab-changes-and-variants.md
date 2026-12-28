@@ -103,14 +103,15 @@ say it: it would stop following.
   which became which was left out: wrong, it would tie an entity to a part it never was.
 
 `open_instance` and `close_instance` do that inside a scene: between the two the parts are entities of the
-scene with the names the scene gives them, so selection, the gizmo and every command work on them as they are.
-What saves, draws or keeps a scene sees it closed. A close that is refused leaves the entity as it was when it
-was opened, and what was done in between is gone: a tool keeps a copy to give back beside the reason. One at a
-path where the opened entity is not (something before it came or went) touches nothing and can be done again
-with the right path. **What is compared is the prefab as it was when the instance was opened** (`Opened` holds
-it): one that changes on disk in the meantime changes nothing of the edit, and is followed in all the rest. A
-change it has no place for any more is written all the same and noted, with that reason. `unpack` is the first half alone, and now keeps the references
-between the parts (they were left relative to an instance that is gone).
+scene with the names the scene gives them, so selection, the gizmo and every command work on them as they
+are. What saves, draws or keeps a scene sees it closed. A close that is refused leaves the entity as it was
+when it was opened, and what was done in between is gone: a tool keeps a copy to give back beside the
+reason. One at a path where the opened entity is not (something before it came or went) touches nothing and
+can be done again with the right path. **What is compared is the prefab as it was when the instance was
+opened** (`Opened` holds it): one that changes on disk in the meantime changes nothing of the edit, and is
+followed in all the rest. A change it has no place for any more is written all the same and noted, with that
+reason. `unpack` is the first half alone, and now keeps the references between the parts (they were left
+relative to an instance that is gone).
 
 ### 4. An instance in the place of an entity
 
@@ -143,13 +144,13 @@ own mistakes are the base's, and are not said a second time. What a variant chan
 file, and not of the scenes and prefabs that use it; the bake, which reads no other file, still says it, and
 stops at a wrong prop. A name from the scene's root in a base's file is said of whoever uses a variant of it.
 
-**A file that baked goes on baking, to the same bytes.** A warning of `resolve` stops a bake, so a new one is
-only about what no older version could write: a model or a light removed that is not there, the root removed. (A
-collider that is not there was a warning from the start.) A material or
-a tint given to a part without a model could always be written and always did nothing (a prefab whose part
-lost its model leaves them behind in every scene): it is a warning of `scene check`, in the file that says
-it, and nothing of the bake (`Override::look_problems`). Given to a prefab, it is left out and named like
-anything else that means nothing there.
+**A file that baked goes on baking, to the same bytes.** A warning of `resolve` stops a bake, so a new one
+is only about what no older version could write: a model or a light removed that is not there, the root
+removed. (A collider that is not there was a warning from the start.) A material or a tint given to a part
+without a model could always be written and always did nothing (a prefab whose part lost its model leaves
+them behind in every scene): it is a warning of `scene check`, in the file that says it, and nothing of the
+bake (`Override::look_problems`). Given to a prefab, it is left out and named like anything else that means
+nothing there.
 
 ## Not done
 

@@ -108,18 +108,9 @@ The names are worked out when a list first opens and kept until the scene has ot
 starts anew when it resolves the scene whole, ADR 0099); what is typed filters them once; only the rows in view are laid
 out.
 
-On 10,000 entities of the shape of issue #329's (groups of fifty, data on one in two), what the field takes of the
-processor in its most expensive frame (five runs of the test, a development build, Ryzen 7 7700):
-
-| | time |
-|---|---|
-| opening | 0.7 to 1.0 ms |
-| a word typed | 0.7 ms |
-
-That is the field's part of a frame. The budget is 16 ms for the whole of it, and the rest of the editor alone takes
-about 100 to 130 ms of the processor on such a scene, with this change and without it (the same build, no window, nothing
-open): making that fit is issue #329's. The test counts the work too, which a slow machine does not change: one list,
-one filter, under 200 rows.
+The field's own part of the frame it opens in, on the 10,000 entities of issue #329, is 0.7 to 1.0 ms of the
+processor in a development build; the whole frame is under Measures. A test holds the field to 16 ms and counts its
+work, which a slow machine does not change: one list, one filter, under 200 rows.
 
 ### 5. Values on the clipboard are text, and say what they are
 
@@ -130,6 +121,36 @@ refuses stays as it was and is named. The paste is on every entity selected that
 The text comes from the system in a later frame. If the selection is another one by then nothing is pasted, and if
 none comes in three frames (the clipboard is empty) the wait ends: both are said, and the next Ctrl+V is its own.
 
+## Measures
+
+A whole frame of the editor on the scene of 10,000 entities of ADR 0099, by how many are selected: milliseconds of the
+processor on the editor's thread, egui's triangles included, a release build with no window, Ryzen 7 7700. A field is
+dragged by the pointer in the Inspector. The budgets of issue #329 are 4 ms for an idle frame and 16 ms for one of a drag.
+`TRINO_LARGE=10000 cargo test --release -p trino-editor selection_table -- --ignored --nocapture --test-threads=1`
+makes the table, with the time on the wall and the bytes asked for.
+
+| selected | 1 | 20 | 100 | 9,801 | budget |
+|---|---|---|---|---|---|
+| idle | 0.9 | 1.0 | 2.2 | 1.8 | 4 |
+| a reference opens (its longest frame) | 2.8 | 3.2 | 3.4 | 6.5 | 16 |
+| a reference open | 1.0 | 1.1 | 1.1 | 2.5 | 4 |
+| a position dragged | 3.3 | 3.7 | 4.0 | **62.9** | 16 |
+| a number of the props dragged | **17.9** | **19.3** | **18.9** | **51.7** | 16 |
+| undo | 17.3 | 21.6 | 18.8 | 49.0 |  |
+
+- **The size of the selection costs little up to a hundred.** Twenty lamps are as fast as one.
+- **A reference opens within the budget** at every size. Its longest frame has the names of the scene in it, gone through
+  once after the scene has others.
+- **A number of the props dragged is over the 16 ms, with one entity selected as with twenty.** An edit of props
+  resolves the whole scene (ADR 0099: another entity may name it, and a warning may come or go), which is nearly all of
+  that frame. It is not the selection's, and is not solved here.
+- **Every entity selected is over the budget in any drag**: each frame writes, compares and places 9,801 of them.
+- On the wall the same frames took longer, by what else the machine did (its load was 25 to 35): up to 6 ms for a
+  reference that opens and 9 ms for a position dragged with up to a hundred selected, 26 to 40 ms for a prop.
+
+`ui_tests_large.rs` holds the work of an edit of twenty to that of twenty, and that of an idle frame and of a list that
+is open to none, whatever the machine.
+
 ## Consequences
 
 - A component added to the format has to be listed in `multi::write` and `multi::differ` (both destructure
@@ -137,8 +158,7 @@ none comes in three frames (the clipboard is empty) the wait ends: both are said
   panels and fails on one that is no field.
 - The undo step still clears the selection down to the active entity (as before).
 - With thousands selected, where they differ is worked out when the selection or the document changes, not in
-  an idle frame (`multi::Watch`): the key is two numbers, and no path is read to know that nothing changed. With
-  9,800 selected that takes 3 ms, and an edit of all of them 5 ms.
+  an idle frame (`multi::Watch`): the key is two numbers, and no path is read to know that nothing changed.
 - A field that names something is listed in `multi::NO_DEFAULT`; a test holds the list to what a reset does.
 
 ## Not done

@@ -55,6 +55,7 @@ mod layout_audit;
 mod level_editor;
 mod localization;
 mod log;
+mod multi;
 mod net;
 mod ops;
 mod pacing;
@@ -82,6 +83,8 @@ mod ui_tests_crawl;
 mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_materials;
+#[cfg(test)]
+mod ui_tests_multi;
 #[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]

@@ -115,6 +115,12 @@ impl Doc {
         self.extra = paths;
     }
 
+    /// The entity at `path` as it was before the edit in progress, or as it
+    /// is without one.
+    pub fn before_edit(&self, path: &[usize]) -> Option<&Entity> {
+        self.committed.get(path)
+    }
+
     /// Drop selections that no longer point at an entity.
     fn prune_selection(&mut self) {
         if let Some(sel) = &self.selected

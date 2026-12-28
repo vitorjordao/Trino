@@ -13,7 +13,7 @@ use crate::viewport::AssetPayload;
 
 /// Payload for dragging hierarchy rows.
 #[derive(Clone, Debug)]
-struct RowDrag(Vec<usize>);
+pub struct RowDrag(pub Vec<usize>);
 
 struct Row {
     path: Vec<usize>,

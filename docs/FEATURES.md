@@ -243,7 +243,9 @@ own scenes. Scene and Game views run the real renderer: the Game view draws the 
 a chosen target does (PC, Web, N64, +Pak, 3DS, New 3DS) with that target's budget HUD.
 Hierarchy, Inspector, Assets, prefabs, per-platform variants, LOD and impostor baking,
 particles, Animation, UI, Localization, Accessibility, Mixer, Memory, Profiler and Net
-tabs. Every action writes a text file, so `git diff` shows it and an agent can do the same.
+tabs. With several entities selected the Inspector edits what they share, shows what they differ in, and
+marks what is not at its default ([ADR 0109](adr/0109-several-entities-at-once.md)).
+Every action writes a text file, so `git diff` shows it and an agent can do the same.
 
 <img src="media/editor-budget-960x600.png" width="760" alt="The editor with the Game view simulating the N64 and its budget HUD: CPU versus RSP time and the reasons draws leave the RSP." />
 

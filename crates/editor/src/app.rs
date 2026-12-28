@@ -157,6 +157,12 @@ pub enum Cmd {
     Focus(Vec<usize>),
     Copy(Vec<usize>),
     Paste,
+    /// The values of a component or a block of the active entity as text, and
+    /// the clipboard's onto the same one of every entity selected.
+    CopyValues(crate::multi::clip::Part),
+    PasteValues(crate::multi::clip::Part),
+    /// Say this in a toast.
+    Warn(String),
     /// Bake every asset again, whatever the bake's stamp says (Unity's
     /// Assets › Reimport All).
     ReimportAll,
@@ -733,6 +739,13 @@ pub struct App {
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
     clipboard_note: Option<String>,
+    /// Where the text of the next paste goes, and for which selection: the
+    /// button of a component asked for the clipboard.
+    paste_on: Option<(crate::multi::clip::Part, Vec<Vec<usize>>)>,
+    /// What the Inspector keeps of the whole selection.
+    pub watch: crate::multi::Watch,
+    /// The number `resolved` changes with: the document's edits then.
+    pub resolved_at: u64,
     frames: u64,
     smoke_frames: Option<u64>,
     screenshot: Option<(u64, PathBuf)>,
@@ -1239,6 +1252,9 @@ impl App {
             watched,
             written: Default::default(),
             clipboard_note: None,
+            paste_on: None,
+            watch: Default::default(),
+            resolved_at: 0,
             frames: 0,
             smoke_frames: std::env::var("TRINO_EDITOR_SMOKE_FRAMES")
                 .ok()
@@ -2115,6 +2131,7 @@ impl App {
             }
             Cmd::DropToSurface => {
                 self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolved_at = self.doc.edits;
                 let boxes: Vec<(Vec<usize>, trino_core::Aabb)> = self
                     .resolved
                     .items
@@ -2335,6 +2352,7 @@ impl App {
             Cmd::Focus(path) => {
                 // Resolve now: the document may have just changed (prefab mode).
                 self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolved_at = self.doc.edits;
                 let input = self.view_input();
                 if let Some((c, r)) = crate::viewport::selection_sphere(&input, &path) {
                     self.scene_view.cam.focus(c, r);
@@ -2350,6 +2368,21 @@ impl App {
                     format!("{} copied {} as RON", icon::COPY, e.name),
                 );
             }
+            Cmd::CopyValues(part) => {
+                let e = self.doc.selected.as_ref();
+                let e = e.and_then(|p| self.doc.scene.get(p));
+                let e = e.ok_or("nothing selected")?;
+                ctx.copy_text(crate::multi::clip::copy(e, &part)?);
+                self.log.toast(
+                    Level::Ok,
+                    format!("{} copied the values of {}", icon::COPY, part.label()),
+                );
+            }
+            Cmd::PasteValues(part) => {
+                self.paste_on = Some((part, self.doc.selection()));
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
+            Cmd::Warn(says) => self.log.toast(Level::Warn, says),
             Cmd::ReimportAll => self.rebake(REIMPORT_ALL),
             Cmd::Paste => {
                 self.clipboard_note = Some(String::new());
@@ -3146,7 +3179,7 @@ impl App {
             && self.dialog.is_none()
             && self.palette.is_none()
             && self.game_view.play.is_none();
-        if self.clipboard_note.is_none() && !typed {
+        if self.clipboard_note.is_none() && self.paste_on.is_none() && !typed {
             return;
         }
         let pasted = ctx.input(|i| {
@@ -3157,6 +3190,12 @@ impl App {
         });
         if let Some(text) = pasted {
             self.clipboard_note = None;
+            // (Asked for with another selection: that paste never came.)
+            let on = self.paste_on.take();
+            if let Some((part, paths)) = on.filter(|(_, p)| *p == self.doc.selection()) {
+                self.paste_values(&part, &paths, &text);
+                return;
+            }
             match ron::from_str::<Entity>(&text) {
                 Ok(e) => {
                     let parent = self.doc.selected.as_ref().and_then(|p| {
@@ -3175,6 +3214,24 @@ impl App {
                 ),
             }
         }
+    }
+
+    /// The clipboard's `text` onto `part` of the entities at `paths`.
+    fn paste_values(&mut self, part: &crate::multi::clip::Part, paths: &[Vec<usize>], text: &str) {
+        let schema = self.lib.props_schema.as_ref();
+        let pasted = crate::multi::clip::paste(&mut self.doc.scene, paths, part, text, schema);
+        let (level, says) = match pasted {
+            Ok(p) => (
+                if p.refused.is_empty() {
+                    Level::Ok
+                } else {
+                    Level::Warn
+                },
+                p.says(part),
+            ),
+            Err(why) => (Level::Warn, why),
+        };
+        self.log.toast(level, says);
     }
 
     // ------------------------------------------------------------- chrome --
@@ -5696,6 +5753,7 @@ impl eframe::App for App {
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
         self.resolved = resolve(&self.doc.scene, &self.lib, time);
+        self.resolved_at = self.doc.edits;
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);

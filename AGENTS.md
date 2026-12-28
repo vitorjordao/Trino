@@ -689,6 +689,14 @@ since #122.
   what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
   editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
   by decision: write `*.material.ron` files, or play the open scene.
+- **The Inspector on several entities (2026-12-28, ADR 0109, issue #330):** no format changes. The panels
+  edit the active entity; `multi::spread` writes what differs from the copy kept before them to the others
+  selected (`crates/editor/src/multi/`), so a panel has no second form. A new component or field:
+  - is listed in `multi/fields.rs` (its macros destructure, so the build asks) and in `multi::{write, differ}`;
+  - has its row drawn with `marks.row("component.field")` (`panels/marks.rs`), which gives the ≠, the bar of what
+    is not the default and the menu of its label. `multi/tests.rs` fails on a path that is no field.
+  - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
+  - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

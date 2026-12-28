@@ -1431,6 +1431,7 @@ fn clicking_the_color_slot_already_chosen_keeps_its_color() {
                 &semantic,
                 &sim,
                 trino_core::access::CvdMode::Off,
+                &crate::panels::marks::Marks::none(),
             )
         },
         m,

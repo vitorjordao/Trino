@@ -353,6 +353,12 @@ Keys worth knowing (F1 lists all):
   pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
   What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
   (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
+- With several selected the Inspector edits them all (`multi/`, ADR 0109): ≠ at a label and a dash for what
+  they differ in, a bar for what is not the default, and a click on the label for "Reset to default" and "Give
+  all the value shown". An entity's row dragged from the Hierarchy, or a tile from Assets, goes on a reference.
+  In a test the marked label is a button named "Mixed light.radius" or "Changed Prop speed", an element of a
+  list is moved by "Element 2 of waits", and the buttons after a component are "Copy the values of light",
+  "Paste values on light", "Reset light to its defaults" and "Remove light".
 - Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
 - Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
   `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
@@ -474,12 +480,15 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `anim_graph_panel.rs` | Graph mode: the canvas of one machine at a time (`GraphEdit::layer`: 0 the base, `k` layer `k-1`; `states_in`/`transitions_in` pick its vectors), parameters, the layer list with mode, weight and the mask (`mask_view`: the rest skeleton from the front, click a joint; or the per-joint boxes), the 2D blend space (`blend_2d`: drag points, click or drag the value), the transition mode, the fold notes of the previewed look; the preview pushes `GraphEdit::layered_pose` into its renderer (the look's tier folds it) |
 | `panels/particles.rs` | Assets › Particles inspector: fields, caps per platform, the live preview (`ParticlesView`) with Burst |
 | `preview.rs` | a small offscreen preview with its own `PcRenderer` (Animation tab, particle inspector) |
+| `multi/` | an edit of the active entity written to every one selected: `fields.rs` (write and compare, by field), `blocks.rs` (blocks of props by kind and nth), `clip.rs` (values on the clipboard), `mod.rs` (`spread`, `Mixed`, `Watch`, defaults) |
+| `panels/marks.rs`, `panels/pickers.rs` | the label of a row (mixed, not the default, its menu) and what comes after a component; the searchable field of every reference and the handles of a list |
 | `panels/lod.rs` | Inspector › Model › LOD: the chain (mesh / impostor / cull), per-platform starts, cost per level, the preview slider |
 | `panels/impostor.rs` | Model asset › Impostor: settings, Bake (the same `impostor::bake` as the CLI), atlas preview, fresh/stale badge |
 | `panels/platforms.rs` | Inspector › Platforms: per-platform variants (grid of PC/N64/3DS columns, stacked when narrow) |
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_multi.rs` | several entities in the Inspector, references searched and dropped, lists, defaults, values copied |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |

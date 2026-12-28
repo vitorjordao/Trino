@@ -201,6 +201,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   show, a platform's variant or the prefab having its own there, nothing is written and the editor says
   what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
   the logical paths, and a new material may be named with one (`props/bark`).
+- **The Inspector edits every entity selected** (editor, GitHub #330,
+  [ADR 0109](docs/adr/0109-several-entities-at-once.md)): what they share and differ in shows a dash, and an
+  edit is written to all, that field alone, as one step to undo. A position, an angle or a scale dragged moves
+  each entity's own; typed, it is the same in all. References to entities, blocks and assets are searched by
+  typing, take what is dragged from the Hierarchy or from Assets, and have a button that goes to what they name.
+  The elements of a list are dragged into order and copied. What is not at its default is marked, and goes back
+  by field, by block or by component. The values of a block or of a component are copied and pasted between
+  entities.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,

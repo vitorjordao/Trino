@@ -356,9 +356,14 @@ Keys worth knowing (F1 lists all):
 - With several selected the Inspector edits them all (`multi/`, ADR 0109): ≠ at a label and a dash for what
   they differ in, a bar for what is not the default, and a click on the label for "Reset to default" and "Give
   all the value shown". An entity's row dragged from the Hierarchy, or a tile from Assets, goes on a reference.
-  In a test the marked label is a button named "Mixed light.radius" or "Changed Prop speed", an element of a
+  In a test the marked label is a button named "Reach: Mixed light.radius" or "speed: Changed Prop speed" (ask
+  for the end with `contains`: an exact name that is not there passes any `is_none()`), an element of a
   list is moved by "Element 2 of waits", and the buttons after a component are "Copy the values of light",
   "Paste values on light", "Reset light to its defaults" and "Remove light".
+- Three traps with egui's lists. `ComboBox::truncate()` cuts at the end of the row, not at `width()`: before a
+  button, put it in a `ui.scope` with `set_max_width`. A menu closes by itself for the mouse only: call
+  `ui.close()` for the keyboard. In a test, a drag after `scroll_to_me()` needs the panel at rest, or it
+  takes nothing and "nothing moved" passes: wait for the rectangle to stay, and end with a drag that works.
 - Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
 - Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
   `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And

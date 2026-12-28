@@ -167,7 +167,9 @@ pub use post::{
     Tonemap, draw_glow,
 };
 pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
-pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};
+pub use props::{
+    NO_NODE, PropCurve, PropFields, PropKind, PropList, PropValue, Props, PropsError, PropsSection,
+};
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,
     QualitySettings, QualitySource, ShadowSetting,

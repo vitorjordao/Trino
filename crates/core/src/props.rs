@@ -14,9 +14,9 @@
 //! entries  entries x 20: u32 node, kind (u32 pool offset, u32 length; the
 //!          length's top bit: disabled), u32 first field, u32 field count
 //!          (ascending by node; a node's blocks one after another, in order)
-//! fields   fields x 20:  u32 key offset, u16 key length, u8 tag, u8 0,
+//! fields   fields x 20:  u32 key offset, u16 key length, u8 tag, u8 last,
 //!          u32 a, u32 b, u32 c
-//! words    u32 x words:  the elements of the lists
+//! words    u32 x words:  the elements of the lists, the keys of the curves
 //! pool     UTF-8 bytes:  kinds, keys and text values
 //! ```
 //!
@@ -26,13 +26,25 @@
 //! kind and which of that kind it is. A disabled block is there like the
 //! others and says so ([`Props::enabled`]): what that means is the game's.
 //!
-//! Tag `0..=8` is a scalar ([`PropKind`]); `0x80 | kind` is a list of that
+//! Tag `0..=13` is one value ([`PropKind`]); `0x80 | kind` is a list of that
 //! kind. A scalar keeps its value in `a` (`b`, `c`): `i32`, `f32` bits,
 //! bool (0 or 1), text (pool offset, length), `Vec2` (`a`, `b`), `Vec3`
 //! (`a`, `b`, `c`), color (`r, g, b, a` bytes), asset id
 //! ([`asset_id`](crate::asset_id) of the logical path), entity (the node's
 //! index, [`NO_NODE`] when unset). A list keeps (first word, count) in `a`
 //! and `b`; each element takes [`PropKind::words`] words in the list area.
+//!
+//! Tags from 9 up are issue #326's (ADR 0098). An enumeration is the index of
+//! the value in the project's schema, and flags a bit for each. A reference to
+//! a block is the index of its entry ([`NO_NODE`] when unset). A curve keeps
+//! (first word, keys) in `a` and `b` and how it goes on in `c` (`pre`, `post`
+//! as bytes: [`Wrap`]); a key is four `f32`s (time, value, in, out).
+//! A **structure** is (first field, count): its fields are records of the same
+//! table, after those of what holds it, so a block's records are its own, then
+//! its structures' in the order they are met, then theirs. The last record of
+//! each structure has `last` 1 (0 everywhere else), which is what lets the
+//! validator know where one ends without a stack. An element of a list of
+//! structures is the same two words.
 //!
 //! **The reader never panics and allocates nothing.** Every offset and count
 //! comes from the file and is bounds-checked at the read (`get`, checked
@@ -50,7 +62,7 @@
 //! keeps it linear on crafted bytes: the pool is UTF-8 as a whole (the
 //! writer appends whole strings), so a string is two bounds and two char
 //! boundaries however many fields share it; lists follow one another in
-//! field order and fill the list area exactly (the writer appends each list
+//! field order (as the curves) and fill the list area exactly (the writer appends each list
 //! when it writes its field), so no two lists overlap; a block has at most
 //! [`PROPS_MAX_FIELDS`] fields with distinct keys of at most
 //! [`PROPS_MAX_NAME`] bytes. It also refuses a non-finite float, an empty
@@ -62,6 +74,7 @@
 //! as is a missing key. When an unvalidated section holds a key twice, the
 //! first wins (validation, `scene check` and the writer refuse duplicates).
 
+use crate::curve::{CurveKey, Wrap, eval_with};
 use crate::{Color, Vec2, Vec3};
 
 /// Bytes of the section header.
@@ -80,6 +93,9 @@ pub const PROPS_MAX_NAME: usize = 255;
 /// Most fields one block may have (the validator's duplicate-key search
 /// keeps one block's keys on the stack).
 pub const PROPS_MAX_FIELDS: usize = 256;
+/// Most structures one inside another, the outer one counted: what bounds a
+/// game's walk of a validated section.
+pub const PROPS_MAX_DEPTH: usize = 4;
 /// Set in the length of an entry's kind when the block is disabled.
 pub const PROPS_DISABLED: u32 = 1 << 31;
 
@@ -97,11 +113,21 @@ pub enum PropKind {
     Asset = 7,
     /// The index of another node of the scene.
     Entity = 8,
+    /// One of the values the schema lists: its index there.
+    Enum = 9,
+    /// Any of the values the schema lists: a bit for each.
+    Flags = 10,
+    /// Fields of its own ([`PropFields`]).
+    Struct = 11,
+    /// Another block of props ([`PropFields::get_block`]).
+    Block = 12,
+    /// A keyframe curve ([`PropCurve`]). No list has it as its element.
+    Curve = 13,
 }
 
 impl PropKind {
     /// Every kind, in tag order.
-    pub const ALL: [PropKind; 9] = [
+    pub const ALL: [PropKind; 14] = [
         PropKind::I32,
         PropKind::F32,
         PropKind::Bool,
@@ -111,6 +137,11 @@ impl PropKind {
         PropKind::Color,
         PropKind::Asset,
         PropKind::Entity,
+        PropKind::Enum,
+        PropKind::Flags,
+        PropKind::Struct,
+        PropKind::Block,
+        PropKind::Curve,
     ];
 
     pub const fn from_code(code: u8) -> Option<PropKind> {
@@ -124,15 +155,29 @@ impl PropKind {
             6 => Some(PropKind::Color),
             7 => Some(PropKind::Asset),
             8 => Some(PropKind::Entity),
+            9 => Some(PropKind::Enum),
+            10 => Some(PropKind::Flags),
+            11 => Some(PropKind::Struct),
+            12 => Some(PropKind::Block),
+            13 => Some(PropKind::Curve),
             _ => None,
         }
     }
 
-    /// Words one list element takes in the list area.
+    /// The element type of a list's tag.
+    const fn of_list(code: u8) -> Option<PropKind> {
+        match PropKind::from_code(code) {
+            Some(PropKind::Curve) => None,
+            kind => kind,
+        }
+    }
+
+    /// Words one value takes: in a field's record, and in the list area as an
+    /// element.
     pub const fn words(self) -> usize {
         match self {
-            PropKind::Str | PropKind::Vec2 => 2,
-            PropKind::Vec3 => 3,
+            PropKind::Str | PropKind::Vec2 | PropKind::Struct => 2,
+            PropKind::Vec3 | PropKind::Curve => 3,
             _ => 1,
         }
     }
@@ -149,6 +194,11 @@ impl PropKind {
             PropKind::Color => "color",
             PropKind::Asset => "asset",
             PropKind::Entity => "entity",
+            PropKind::Enum => "enum",
+            PropKind::Flags => "flags",
+            PropKind::Struct => "structure",
+            PropKind::Block => "block",
+            PropKind::Curve => "curve",
         }
     }
 }
@@ -165,9 +215,12 @@ pub enum PropsError {
     BadEntry,
     /// An unknown tag, a bool that is not 0 or 1, a list outside the words
     /// or not right after the previous one, a non-finite float, an empty,
-    /// too long or repeated key, a nonzero unused payload word.
+    /// too long or repeated key, a nonzero unused payload word, a structure
+    /// that is not where the previous one ended or is over [`PROPS_MAX_DEPTH`]
+    /// deep, a curve with no keys or whose times do not increase.
     BadField,
-    /// A node index or a reference past the scene's nodes.
+    /// A node index or a reference past the scene's nodes, or a reference to
+    /// a block past the entries.
     BadRef,
 }
 
@@ -176,6 +229,18 @@ pub enum PropsError {
 fn rd(d: &[u8], at: usize) -> Option<u32> {
     let b = d.get(at..at.checked_add(4)?)?;
     Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+}
+
+/// Words of a curve's key: time, value, in and out tangent.
+const CURVE_KEY_WORDS: usize = 4;
+
+const fn wrap(code: u8) -> Option<Wrap> {
+    match code {
+        0 => Some(Wrap::Clamp),
+        1 => Some(Wrap::Loop),
+        2 => Some(Wrap::PingPong),
+        _ => None,
+    }
 }
 
 /// The four header counts, as `usize`.
@@ -318,6 +383,9 @@ impl<'a> PropsSection<'a> {
                 PropKind::F32 => finite(w[0]),
                 PropKind::Vec2 => finite(w[0]) && finite(w[1]),
                 PropKind::Vec3 => finite(w[0]) && finite(w[1]) && finite(w[2]),
+                PropKind::Block if w[0] != NO_NODE && w[0] as usize >= counts.entries => {
+                    return Err(PropsError::BadRef);
+                }
                 _ => true,
             };
             if ok {
@@ -326,6 +394,15 @@ impl<'a> PropsSection<'a> {
                 Err(PropsError::BadString)
             } else {
                 Err(PropsError::BadField)
+            }
+        };
+        // Is field `k` the last of a structure?
+        let last_of = |k: usize| -> Result<bool, PropsError> {
+            let klen_tag = rd(bytes, fields + k * PROPS_FIELD_BYTES + 4);
+            match klen_tag.ok_or(PropsError::Truncated)? >> 24 {
+                0 => Ok(false),
+                1 => Ok(true),
+                _ => Err(PropsError::BadField),
             }
         };
         let mut next_field = 0usize;
@@ -354,13 +431,51 @@ impl<'a> PropsSection<'a> {
             if stop > counts.fields {
                 return Err(PropsError::BadEntry);
             }
-            for (n, j) in (next_field..stop).enumerate() {
+            // Its structures' fields come after its own, one structure after
+            // another as they are met: `free` is where the next one starts,
+            // and `n` how many keys of the one being read came before.
+            let mut free = stop;
+            let mut claim =
+                |first: u32, count: u32, steps: &mut u64| -> Result<usize, PropsError> {
+                    let end = free
+                        .checked_add(count as usize)
+                        .ok_or(PropsError::BadField)?;
+                    if first as usize != free
+                        || count as usize > PROPS_MAX_FIELDS
+                        || end > counts.fields
+                    {
+                        return Err(PropsError::BadField);
+                    }
+                    for k in free..end {
+                        *steps += 1;
+                        if last_of(k)? != (k + 1 == end) {
+                            return Err(PropsError::BadField);
+                        }
+                    }
+                    free = end;
+                    Ok(free)
+                };
+            // (Records come level by level: `level` is where this one ends.)
+            let mut n = 0usize;
+            let mut j = next_field;
+            let mut more = stop;
+            let (mut level, mut depth) = (stop, 0);
+            while j < more {
                 *steps += 1;
+                if j == level {
+                    level = more;
+                    depth += 1;
+                    if depth > PROPS_MAX_DEPTH {
+                        return Err(PropsError::BadField);
+                    }
+                }
                 let at = fields + j * PROPS_FIELD_BYTES;
                 let r = |k: usize| rd(bytes, at + k * 4).ok_or(PropsError::Truncated);
                 let (koff, klen_tag) = (r(0)?, r(1)?);
                 let (klen, tag) = (klen_tag & 0xffff, ((klen_tag >> 16) & 0xff) as u8);
-                if klen_tag >> 24 != 0 {
+                let last = klen_tag >> 24;
+                // (A structure's were checked when it was met.)
+                if j < stop && last != 0 {
                     return Err(PropsError::BadField);
                 }
                 let key = name(koff, klen, PropsError::BadField)?.as_bytes();
@@ -380,9 +495,14 @@ impl<'a> PropsSection<'a> {
                 *steps += (n - lo) as u64;
                 keys.copy_within(lo..n, lo + 1);
                 keys[lo] = key;
+                n += 1;
+                j += 1;
+                if last != 0 || j == stop {
+                    n = 0;
+                }
                 let (a, b, c) = (r(2)?, r(3)?, r(4)?);
                 if tag & PROP_LIST != 0 {
-                    let kind = PropKind::from_code(tag & !PROP_LIST).ok_or(PropsError::BadField)?;
+                    let kind = PropKind::of_list(tag & !PROP_LIST).ok_or(PropsError::BadField)?;
                     // Lists follow one another in field order (the writer
                     // appends a list as it writes its field): none overlaps.
                     let need = (b as usize)
@@ -400,18 +520,52 @@ impl<'a> PropsSection<'a> {
                             *slot = word(base + k)?;
                         }
                         value(kind, w)?;
+                        if kind == PropKind::Struct {
+                            more = claim(w[0], w[1], steps)?;
+                        }
                     }
                     next_word = need;
                     continue;
                 }
                 let kind = PropKind::from_code(tag).ok_or(PropsError::BadField)?;
+                if kind == PropKind::Curve {
+                    let need = (b as usize)
+                        .checked_mul(CURVE_KEY_WORDS)
+                        .and_then(|n| n.checked_add(next_word))
+                        .ok_or(PropsError::BadField)?;
+                    let wraps = wrap(c as u8).is_some() && wrap((c >> 8) as u8).is_some();
+                    if a as usize != next_word
+                        || need > counts.words
+                        || b == 0
+                        || c >> 16 != 0
+                        || !wraps
+                    {
+                        return Err(PropsError::BadField);
+                    }
+                    let mut before = f32::NEG_INFINITY;
+                    while next_word < need {
+                        *steps += CURVE_KEY_WORDS as u64;
+                        let f = |k: usize| word(next_word + k).map(f32::from_bits);
+                        let (time, value, slopes) = (f(0)?, f(1)?, [f(2)?, f(3)?]);
+                        let sound = time.is_finite() && value.is_finite() && time > before;
+                        if !sound || slopes.iter().any(|s| s.is_nan()) {
+                            return Err(PropsError::BadField);
+                        }
+                        before = time;
+                        next_word += CURVE_KEY_WORDS;
+                    }
+                    continue;
+                }
                 // The payload words a scalar does not use are zero.
                 if (kind.words() < 2 && b != 0) || (kind.words() < 3 && c != 0) {
                     return Err(PropsError::BadField);
                 }
                 value(kind, [a, b, c])?;
+                if kind == PropKind::Struct {
+                    more = claim(a, b, steps)?;
+                }
             }
-            next_field = stop;
+            next_field = more;
         }
         if next_field != counts.fields {
             return Err(PropsError::BadEntry);
@@ -474,11 +628,13 @@ impl<'a> PropsSection<'a> {
             return None;
         }
         Some(Props {
-            sec: *self,
+            fields: PropFields {
+                sec: *self,
+                first,
+                count,
+            },
             node,
             kind: self.pool_str(koff, klen)?,
-            first,
-            count,
             enabled,
         })
     }
@@ -535,6 +691,17 @@ impl<'a> PropsSection<'a> {
         self.blocks(node).filter(|p| p.kind() == kind).nth(nth)
     }
 
+    /// The fields of a structure that field `at` holds. They lie after it: a
+    /// section that says otherwise is damaged, and following it could go
+    /// round for ever.
+    fn group(&self, at: u32, first: u32, count: u32) -> Option<PropFields<'a>> {
+        (count == 0 || first > at).then_some(PropFields {
+            sec: *self,
+            first,
+            count,
+        })
+    }
+
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn word(&self, i: usize) -> Option<u32> {
         let (_, _, words, ..) = self.counts()?.layout()?;
@@ -542,20 +709,38 @@ impl<'a> PropsSection<'a> {
     }
 }
 
-/// One block of a node: its `kind` and typed fields, read by key.
+/// One block of a node: its `kind`, and its typed fields, read by key with
+/// what [`PropFields`] has (`p.get_f32("speed")`).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Props<'a> {
-    sec: PropsSection<'a>,
+    fields: PropFields<'a>,
     node: u32,
     kind: &'a str,
+    enabled: bool,
+}
+
+impl<'a> core::ops::Deref for Props<'a> {
+    type Target = PropFields<'a>;
+
+    #[inline]
+    fn deref(&self) -> &PropFields<'a> {
+        &self.fields
+    }
+}
+
+/// Typed fields read by key: a block's, or those of a structure in it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PropFields<'a> {
+    sec: PropsSection<'a>,
     first: u32,
     count: u32,
-    enabled: bool,
 }
 
 /// One field's raw record.
 #[derive(Clone, Copy)]
 struct Raw<'a> {
+    /// Its place in the section's table.
+    at: u32,
     key: &'a str,
     tag: u8,
     a: u32,
@@ -582,7 +767,9 @@ impl<'a> Props<'a> {
     pub fn enabled(&self) -> bool {
         self.enabled
     }
+}
 
+impl<'a> PropFields<'a> {
     /// How many fields (never more than the section holds).
     pub fn len(&self) -> usize {
         let held = self
@@ -613,6 +800,7 @@ impl<'a> Props<'a> {
             return None;
         }
         Some(Raw {
+            at: slot as u32,
             key: self.sec.pool_str(r(0)?, klen_tag & 0xffff)?,
             tag: ((klen_tag >> 16) & 0xff) as u8,
             a: r(2)?,
@@ -633,7 +821,8 @@ impl<'a> Props<'a> {
         if r.tag & PROP_LIST != 0 {
             return Some(PropValue::List(PropList {
                 sec: self.sec,
-                kind: PropKind::from_code(r.tag & !PROP_LIST)?,
+                kind: PropKind::of_list(r.tag & !PROP_LIST)?,
+                at: r.at,
                 first: r.a,
                 count: r.b,
             }));
@@ -655,6 +844,17 @@ impl<'a> Props<'a> {
             }
             PropKind::Asset => PropValue::Asset(r.a),
             PropKind::Entity => PropValue::Entity(node_ref(r.a, self.sec.nodes)),
+            PropKind::Enum => PropValue::Enum(r.a),
+            PropKind::Flags => PropValue::Flags(r.a),
+            PropKind::Struct => PropValue::Struct(self.sec.group(r.at, r.a, r.b)?),
+            PropKind::Block => PropValue::Block(node_ref(r.a, u32::MAX)),
+            PropKind::Curve => PropValue::Curve(PropCurve {
+                sec: self.sec,
+                first: r.a,
+                count: r.b,
+                pre: wrap(r.c as u8)?,
+                post: wrap((r.c >> 8) as u8)?,
+            }),
         })
     }
 
@@ -737,6 +937,43 @@ impl<'a> Props<'a> {
             .flatten()
     }
 
+    /// The index, in the project's schema, of the value an enumeration has.
+    pub fn get_enum(&self, key: &str) -> Option<u32> {
+        let r = self.find(key)?;
+        (r.tag == PropKind::Enum as u8).then_some(r.a)
+    }
+
+    /// The flags that are on: bit `i` is the schema's option `i`.
+    pub fn get_flags(&self, key: &str) -> Option<u32> {
+        let r = self.find(key)?;
+        (r.tag == PropKind::Flags as u8).then_some(r.a)
+    }
+
+    /// A structure: its fields are read as a block's are.
+    pub fn get_struct(&self, key: &str) -> Option<PropFields<'a>> {
+        let r = self.find(key)?;
+        (r.tag == PropKind::Struct as u8)
+            .then(|| self.sec.group(r.at, r.a, r.b))
+            .flatten()
+    }
+
+    /// The block a reference points at (its node is [`Props::node`]). `None`
+    /// when the field is missing, not a reference to a block, or left unset.
+    pub fn get_block(&self, key: &str) -> Option<Props<'a>> {
+        let r = self.find(key)?;
+        (r.tag == PropKind::Block as u8)
+            .then(|| self.sec.entry(r.a as usize))
+            .flatten()
+    }
+
+    /// A curve, to [`evaluate`](PropCurve::evaluate).
+    pub fn get_curve(&self, key: &str) -> Option<PropCurve<'a>> {
+        match self.get(key)? {
+            PropValue::Curve(c) => Some(c),
+            _ => None,
+        }
+    }
+
     /// A list field. Read its elements by their type (`f32(i)`, `entity(i)`).
     pub fn get_list(&self, key: &str) -> Option<PropList<'a>> {
         match self.get(key)? {
@@ -763,6 +1000,12 @@ pub enum PropValue<'a> {
     Asset(u32),
     /// The node's index, `None` when unset.
     Entity(Option<usize>),
+    Enum(u32),
+    Flags(u32),
+    Struct(PropFields<'a>),
+    /// The block's, for [`PropsSection::entry`]; `None` when unset.
+    Block(Option<usize>),
+    Curve(PropCurve<'a>),
     List(PropList<'a>),
 }
 
@@ -771,6 +1014,8 @@ pub enum PropValue<'a> {
 pub struct PropList<'a> {
     sec: PropsSection<'a>,
     kind: PropKind,
+    /// The list's own field: a structure in it lies after.
+    at: u32,
     first: u32,
     count: u32,
 }
@@ -859,5 +1104,79 @@ impl<'a> PropList<'a> {
     pub fn entity(&self, i: usize) -> Option<usize> {
         self.typed(PropKind::Entity, i, 0)
             .and_then(|v| node_ref(v, self.sec.nodes))
+    }
+
+    /// The index of an enumeration's value in the schema.
+    pub fn enum_index(&self, i: usize) -> Option<u32> {
+        self.typed(PropKind::Enum, i, 0)
+    }
+
+    pub fn flags(&self, i: usize) -> Option<u32> {
+        self.typed(PropKind::Flags, i, 0)
+    }
+
+    /// Element `i` of a list of structures.
+    pub fn fields(&self, i: usize) -> Option<PropFields<'a>> {
+        let (first, count) = (
+            self.typed(PropKind::Struct, i, 0)?,
+            self.typed(PropKind::Struct, i, 1)?,
+        );
+        self.sec.group(self.at, first, count)
+    }
+
+    /// The block element `i` points at; `None` when unset.
+    pub fn block(&self, i: usize) -> Option<Props<'a>> {
+        self.sec.entry(self.typed(PropKind::Block, i, 0)? as usize)
+    }
+}
+
+/// A keyframe curve of a field: [`Curve`](crate::Curve) over the section's
+/// bytes, nothing copied.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct PropCurve<'a> {
+    sec: PropsSection<'a>,
+    first: u32,
+    count: u32,
+    pre: Wrap,
+    post: Wrap,
+}
+
+impl PropCurve<'_> {
+    /// How many keys (never more than the section holds).
+    pub fn len(&self) -> usize {
+        let held = self.sec.counts().map_or(0, |c| {
+            c.words.saturating_sub(self.first as usize) / CURVE_KEY_WORDS
+        });
+        (self.count as usize).min(held)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn pre(&self) -> Wrap {
+        self.pre
+    }
+
+    pub fn post(&self) -> Wrap {
+        self.post
+    }
+
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn key(&self, i: usize) -> Option<CurveKey> {
+        if i >= self.len() {
+            return None;
+        }
+        let at = (self.first as usize).checked_add(i.checked_mul(CURVE_KEY_WORDS)?)?;
+        let f = |k: usize| Some(f32::from_bits(self.sec.word(at.checked_add(k)?)?));
+        Some(CurveKey::new(f(0)?, f(1)?, f(2)?, f(3)?))
+    }
+
+    /// The value at `t`, the bits [`Curve::evaluate`](crate::Curve::evaluate)
+    /// gives for the same keys.
+    pub fn evaluate(&self, t: f32) -> f32 {
+        let zero = CurveKey::new(0.0, 0.0, 0.0, 0.0);
+        let key = |i: usize| self.key(i).unwrap_or(zero);
+        eval_with(self.len(), key, self.pre, self.post, t)
     }
 }

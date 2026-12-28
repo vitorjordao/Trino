@@ -596,11 +596,6 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
     );
     for n in &resolved.props {
         let at = names.get(n.node as usize).copied().unwrap_or("?");
-        let fields: Vec<String> = n
-            .fields
-            .iter()
-            .map(|f| format!("{}: {}", f.key, crate::props::describe(&f.value)))
-            .collect();
         let _ = writeln!(
             out,
             "// node {} \"{}\" kind \"{}\"{}: {}",
@@ -608,7 +603,7 @@ fn props_table(out: &mut String, resolved: &crate::Resolved, bytes: &[u8]) {
             esc(at).replace('\n', " "),
             esc(&n.kind).replace('\n', " "),
             if n.enabled { "" } else { " (disabled)" },
-            fields.join(", ").replace('\n', " ")
+            crate::props::describe_fields(&n.fields).replace('\n', " ")
         );
     }
     let _ = writeln!(

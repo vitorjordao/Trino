@@ -85,6 +85,8 @@ mod ui_tests_materials;
 #[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]
+mod ui_tests_props;
+#[cfg(test)]
 mod ui_tests_shell;
 #[cfg(test)]
 mod ui_tests_tools;

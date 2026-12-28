@@ -153,36 +153,47 @@ impl<'a> Curve<'a> {
     /// The value at `t`. No keys give 0, one key its value.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn evaluate(&self, t: f32) -> f32 {
-        let keys = self.keys;
-        let (first, last) = match (keys.first(), keys.last()) {
-            (Some(f), Some(l)) => (f, l),
-            _ => return 0.0,
-        };
-        if keys.len() == 1 || t.is_nan() {
-            return first.value;
-        }
-        // One call site: `wrap_time` is a copy of its own in the binary.
-        let t = if t < first.time || t > last.time {
-            let mode = if t < first.time { self.pre } else { self.post };
-            wrap_time(t, first.time, last.time, mode)
-        } else {
-            t
-        };
-        if t >= last.time {
-            return last.value;
-        }
-        // keys[lo].time <= t < keys[hi].time.
-        let (mut lo, mut hi) = (0, keys.len() - 1);
-        while hi - lo > 1 {
-            let mid = (lo + hi) / 2;
-            if keys[mid].time <= t {
-                lo = mid;
-            } else {
-                hi = mid;
-            }
-        }
-        hermite(&keys[lo], &keys[hi], t)
+        eval_with(self.keys.len(), |i| self.keys[i], self.pre, self.post, t)
     }
+}
+
+/// [`Curve::evaluate`] over `n` keys that `key` gives.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub(crate) fn eval_with(
+    n: usize,
+    key: impl Fn(usize) -> CurveKey,
+    pre: Wrap,
+    post: Wrap,
+    t: f32,
+) -> f32 {
+    if n == 0 {
+        return 0.0;
+    }
+    let (first, last) = (key(0), key(n - 1));
+    if n == 1 || t.is_nan() {
+        return first.value;
+    }
+    // One call site: `wrap_time` is a copy of its own in the binary.
+    let t = if t < first.time || t > last.time {
+        let mode = if t < first.time { pre } else { post };
+        wrap_time(t, first.time, last.time, mode)
+    } else {
+        t
+    };
+    if t >= last.time {
+        return last.value;
+    }
+    // key(lo).time <= t < key(hi).time.
+    let (mut lo, mut hi) = (0, n - 1);
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if key(mid).time <= t {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    hermite(&key(lo), &key(hi), t)
 }
 
 /// `t` brought inside `[first, last]` by `mode`.

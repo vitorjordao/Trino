@@ -6,16 +6,16 @@
 //! Like the other UI tests here: `--ignored --test-threads=1`.
 
 use eframe::egui;
-use egui_kittest::Harness;
+use egui_kittest::{Harness, kittest::Queryable as _};
 use trino_platform_pc::SimProfile;
 use trino_scene::{
-    AnimComponent, ColliderComponent, Entity, MaterialDef, ModelComponent, PlatformVariants, Scene,
-    ShapeDef, Target, Variant, VisComponent,
+    AnimComponent, ColliderComponent, Entity, LodDef, MaterialDef, ModelComponent,
+    PlatformVariants, Prefab, PrefabInstance, Scene, ShapeDef, Target, Variant, VisComponent,
 };
 
 use crate::app::{App, Cmd, Tab};
 use crate::large_scene::settle;
-use crate::ui_tests::{leave_temp_project, temp_project_app_timed};
+use crate::ui_tests::{click, leave_temp_project, temp_project_app_timed};
 
 type Window = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
 
@@ -121,6 +121,200 @@ fn what_moves_is_drawn_on_every_frame_and_what_is_still_once() {
     leave_temp_project(&repo);
 }
 
+/// A still view is drawn again by each thing that changes its picture: what
+/// shows then is what a picture drawn anew does.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_still_view_shows_each_change_of_its_picture() {
+    let mut crated = model("box", "models/crate");
+    crated.model.as_mut().unwrap().lod = vec![LodDef {
+        distance: 100.0,
+        ..Default::default()
+    }];
+    let robot = model("robot", "models/robot").at([2.5, 0.0, 0.0]);
+    let Some((mut h, _tmp, repo)) = editor(vec![crated, robot]) else {
+        return;
+    };
+    let drawn = |h: &Harness<'static, App>, tab| match tab {
+        Tab::Game => h.state().game_view.pixels(),
+        _ => h.state().scene_view.pixels(),
+    };
+    let shown = |h: &mut Harness<'static, App>, tab, what: &str| {
+        h.run_steps(2);
+        let shown = drawn(h, tab);
+        let app = h.state_mut();
+        let view = match tab {
+            Tab::Game => &mut app.game_view,
+            _ => &mut app.scene_view,
+        };
+        view.upload(&app.project, &[]);
+        h.step();
+        assert!(shown == drawn(h, tab), "{what}: an old picture");
+        shown
+    };
+    let wait = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+    // (Looked for frame by frame: a slow one may be longer than it lasts.)
+    let comes = |h: &mut Harness<'static, App>, tab, before: &Vec<u8>| {
+        (0..4).any(|_| {
+            h.step();
+            drawn(h, tab) != *before
+        })
+    };
+
+    let grid = shown(&mut h, Tab::Scene, "still");
+    click(&mut h, "View");
+    click(&mut h, "Grid");
+    assert!(!h.state().scene_view.show_grid);
+    let still = shown(&mut h, Tab::Scene, "View > Grid");
+    assert!(still != grid, "the grid goes");
+
+    h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
+    assert!(comes(&mut h, Tab::Scene, &still), "what is selected glows");
+    // (Longer than the glow, in one frame.)
+    wait(700);
+    assert!(shown(&mut h, Tab::Scene, "the glow is over") == still);
+
+    h.state_mut().lod_preview = Some((vec![0], 200.0));
+    let culled = shown(&mut h, Tab::Scene, "a LOD preview");
+    assert!(culled != still, "culled that far");
+    h.state_mut().lod_preview = None;
+    assert!(shown(&mut h, Tab::Scene, "no LOD preview") == still);
+
+    let clips = &h.state().project.models["models/robot"].clips;
+    let clip = clips[0].clone();
+    let e = h.state_mut().doc.scene.get_mut(&[1]).unwrap();
+    e.model.as_mut().unwrap().anim = Some(AnimComponent { clip, speed: 1.0 });
+    h.run_steps(2);
+    wait(300);
+    h.run_steps(2);
+    assert!(drawn(&h, Tab::Scene) != still, "a clip plays");
+    h.state_mut().animate = false;
+    let paused = shown(&mut h, Tab::Scene, "paused");
+    assert!(paused == still, "at rest");
+
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
+    settle(&mut h);
+    let game = shown(&mut h, Tab::Game, "a still game");
+    let app = h.state_mut();
+    let keys = crate::audio::CaptionKeys {
+        seconds: Some(0.5),
+        ..Default::default()
+    };
+    let place = trino_core::access::CaptionPlace::Bottom;
+    let settings = app.access.preview;
+    app.access
+        .caption
+        .show("a caption", &keys, place, &settings);
+    assert!(comes(&mut h, Tab::Game, &game), "a caption shows");
+    for _ in 0..500 {
+        if h.state().access.caption.queue.is_empty() {
+            break;
+        }
+        wait(20);
+        h.step();
+    }
+    assert!(h.state().access.caption.queue.is_empty());
+    assert!(shown(&mut h, Tab::Game, "the caption is over") == game);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The Game view of a console is drawn on every frame when what moves is an
+/// entity that only the console shows: a clip, a texture, water.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn what_only_a_console_shows_moves_in_its_view() {
+    let mut only = model("robot", "models/robot");
+    only.visible = false;
+    only.platforms = PlatformVariants {
+        n64: Some(Variant {
+            visible: Some(true),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let Some((mut h, _tmp, repo)) = editor(vec![model("box", "models/crate"), only]) else {
+        return;
+    };
+    let clips = &h.state().project.models["models/robot"].clips;
+    let clip = AnimComponent {
+        clip: clips[0].clone(),
+        speed: 1.0,
+    };
+    for (name, def) in [
+        (
+            "materials/scrolls",
+            MaterialDef {
+                uv_scroll: (0.5, 0.0),
+                ..Default::default()
+            },
+        ),
+        (
+            "materials/flows",
+            MaterialDef {
+                water: Some(Default::default()),
+                ..Default::default()
+            },
+        ),
+    ] {
+        h.state_mut().lib.materials.insert(name.into(), def);
+    }
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
+    h.run_steps(3);
+    // The pictures of five frames, once the entity is as `f` leaves it.
+    let pictures = |h: &mut Harness<'static, App>, f: &dyn Fn(&mut ModelComponent)| {
+        let e = h.state_mut().doc.scene.get_mut(&[1]).unwrap();
+        f(e.model.as_mut().unwrap());
+        h.run_steps(3);
+        let from = h.state().game_view.pictures;
+        h.run_steps(5);
+        h.state().game_view.pictures - from
+    };
+    for (profile, moving) in [(SimProfile::N64, 5), (SimProfile::Native, 0)] {
+        let app = h.state_mut();
+        let base = trino_core::HwTier::Base;
+        app.game_view.set_profile_tier(profile, base, &app.project);
+        assert_eq!(pictures(&mut h, &|m| m.anim = Some(clip.clone())), moving);
+        assert_eq!(pictures(&mut h, &|m| m.anim = None), 0, "still");
+        for name in ["materials/scrolls", "materials/flows"] {
+            let put = |m: &mut ModelComponent| m.material = Some(name.into());
+            assert_eq!(pictures(&mut h, &put), moving, "{name}");
+        }
+        assert_eq!(pictures(&mut h, &|m| m.material = None), 0, "still");
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The rows of an instance open in the Hierarchy are its prefab's as the
+/// library has it now, with no edit of the scene.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_rows_of_an_instance_follow_its_prefab() {
+    let gate = |part: &str| {
+        let mut root = Entity::new("Gate");
+        root.children.push(Entity::new(part));
+        Prefab::new(root)
+    };
+    let mut placed = Entity::new("placed");
+    placed.prefab = Some(PrefabInstance::new("prefabs/kept"));
+    let Some((mut h, _tmp, repo)) = editor(vec![placed]) else {
+        return;
+    };
+    let app = h.state_mut();
+    app.lib.prefabs.insert("prefabs/kept".into(), gate("leaf"));
+    app.expanded.insert(vec![0]);
+    h.run_steps(3);
+    assert!(h.query_by_label("leaf").is_some());
+    let lib = &mut h.state_mut().lib;
+    lib.prefabs.insert("prefabs/kept".into(), gate("hinge"));
+    h.run_steps(3);
+    assert!(h.query_by_label("hinge").is_some(), "the new part");
+    assert!(h.query_by_label("leaf").is_none(), "not the one before");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// A model baked again with another box is picked by that box.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
@@ -147,9 +341,10 @@ fn picking_follows_a_model_baked_again() {
 }
 
 /// The Game view shows the variants of the console it simulates, and the PC's
-/// again when it goes back to it, with no edit between. Nothing of a large
-/// scene is resolved for it behind another tab, and it is up to date when it
-/// comes to the front.
+/// again when it goes back to it, with no edit between; and an edit that a
+/// command resolved before the frame did. Nothing of a large scene is
+/// resolved for it behind another tab, and it is up to date when it comes to
+/// the front.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_game_view_goes_to_a_console_and_back() {
@@ -183,6 +378,11 @@ fn the_game_view_goes_to_a_console_and_back() {
     assert_eq!(shown(&mut h, SimProfile::N3ds), 2);
     assert_eq!(shown(&mut h, SimProfile::N64), 1);
     assert_eq!(shown(&mut h, SimProfile::Native), 2);
+
+    // (The second command resolves what the first one edited.)
+    let twice = [Cmd::Duplicate(vec![0]), Cmd::Focus(vec![0])];
+    h.state_mut().cmds.extend(twice);
+    assert_eq!(shown(&mut h, SimProfile::Native), 3);
 
     let mut many = Entity::new("many");
     let one = |i| Entity::new(format!("empty {i}"));

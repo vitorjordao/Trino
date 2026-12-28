@@ -394,10 +394,27 @@ impl Sight {
     }
 }
 
-/// What a rendered frame depended on: (content rev, size, asset generation,
-/// camera, animation time, the accessibility simulation's mode and
-/// contrast). Same key = skip the render.
-type RenderKey = (u64, (u32, u32), u64, [f32; 7], (u8, bool));
+/// What a rendered frame depended on. Same key = skip the render, so it names
+/// everything that changes the picture (but the modes [`Viewport`] keeps a
+/// `_rendered` of): a still view is not drawn again later, and what is left out
+/// stays on screen as it was.
+#[derive(PartialEq)]
+struct RenderKey {
+    /// The scene's content; what plays, flows or scrolls has a new one on
+    /// every frame.
+    rev: u64,
+    size: (u32, u32),
+    generation: u64,
+    cam: [f32; 7],
+    /// The simulation's mode and contrast pick slot colors and outlines
+    /// (issue #96).
+    access: (u8, bool),
+    animate: bool,
+    grid: bool,
+    /// The glow of a new selection: as it ends, one picture without it.
+    flashing: bool,
+    lod_preview: Option<(Vec<usize>, f32)>,
+}
 
 impl Viewport {
     /// The last picture drawn, for tests.
@@ -1201,17 +1218,18 @@ impl Viewport {
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
-        // (What plays, flows or scrolls has a new `rev` on every frame.)
-        let key = (
-            input.rev,
-            internal,
-            input.project.generation,
-            cam_key,
-            // The simulation's mode and contrast pick slot colors and
-            // outlines (issue #96).
-            (input.access.1.cvd as u8, input.access.1.high_contrast),
-        );
-        let size_changed = self.rendered.as_ref().map(|r| r.1) != Some(internal);
+        let key = RenderKey {
+            rev: input.rev,
+            size: internal,
+            generation: input.project.generation,
+            cam: cam_key,
+            access: (input.access.1.cvd as u8, input.access.1.high_contrast),
+            animate: input.animate,
+            grid: self.show_grid,
+            flashing,
+            lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
+        };
+        let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
             .quality_settings()
             .is_some_and(|q| q.dynamic_resolution.is_some());
@@ -1896,7 +1914,6 @@ impl Viewport {
                 }
                 if g {
                     self.show_grid = !self.show_grid;
-                    self.rendered = None;
                 }
             }
             if f && !ctrl {
@@ -2500,7 +2517,6 @@ impl Viewport {
                                 .clicked()
                             {
                                 self.show_grid = !self.show_grid;
-                                self.rendered = None;
                             }
                             if theme::toggle_icon(
                                 ui,

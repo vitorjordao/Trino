@@ -78,6 +78,8 @@ pub struct Left {
     pub at: u64,
     /// The file on disk is not the one these edits were made on.
     pub moved_on: bool,
+    /// The text of that one, as a number.
+    base: u64,
     /// The dead editor's folder.
     pub session: PathBuf,
 }
@@ -627,6 +629,7 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
             }
             out.push(Left {
                 moved_on: number(&on_disk) != e.base,
+                base: e.base,
                 path: e.path,
                 prefab: e.prefab,
                 level: e.level,
@@ -643,6 +646,18 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
     }
     out.sort_by_key(|l| std::cmp::Reverse(l.at));
     out
+}
+
+/// Did a file of `left` change since the question was made? It says so from
+/// now on.
+fn moved_since(root: &Path, left: &mut [Left]) -> bool {
+    let mut any = false;
+    for l in left.iter_mut().filter(|l| !l.moved_on) {
+        let on_disk = std::fs::read_to_string(root.join(&l.path)).unwrap_or_default();
+        l.moved_on = number(&on_disk) != l.base;
+        any |= l.moved_on;
+    }
+    any
 }
 
 /// How often to look: `TRINO_EDITOR_AUTOSAVE=<seconds>` (`off`, or 0, for
@@ -768,6 +783,11 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     });
     if later {
         app.left.clear();
+    }
+    // (A save goes over what a file has now only where the question said it.)
+    if recover && moved_since(&app.project.root, &mut app.left) {
+        ctx.request_repaint();
+        return;
     }
     if recover || discard {
         let left = std::mem::take(&mut app.left);
@@ -999,8 +1019,10 @@ mod tests {
         a.look(docs.iter());
         a.leave();
         let left = left_by_the_dead(root, 2);
+        // (The newest first, and the two may be of one second or of two.)
+        let first = left.iter().find(|l| l.path == docs[0].path).unwrap();
         let b = Autosave::start(root, EVERY).unwrap();
-        b.forget(left[0].session.clone(), vec![left[0].file.clone()], false);
+        b.forget(first.session.clone(), vec![first.file.clone()], false);
         b.wait();
         let rest = left_by_the_dead(root, 1);
         assert_eq!(rest[0].path, docs[1].path);
@@ -1008,6 +1030,42 @@ mod tests {
         b.wait();
         assert!(!rest[0].session.exists());
         b.end();
+    }
+
+    /// One file edited in two levels, and by itself, has a copy for each: they
+    /// are three edits, and each goes back where it was made.
+    #[test]
+    fn a_part_edited_in_two_levels_has_a_copy_for_each() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let level = r#"(version: 17, name: "bay", parts: ["door"], entities: [])"#;
+        let door = r#"(version: 11, name: "door", entities: [(name: "door")])"#;
+        let file = |name: &str| root.join(format!("{name}.scene.ron"));
+        for (name, text) in [("bay", level), ("lake", level), ("door", door)] {
+            std::fs::write(file(name), text).unwrap();
+        }
+        let edited = |(name, x): (&str, f32)| {
+            let text = std::fs::read_to_string(file(name)).unwrap();
+            let mut doc = Doc::open(file(name), text).unwrap();
+            doc.scene.entities[0].transform.pos[0] = x;
+            doc
+        };
+        let docs = [("bay", 1.0), ("lake", 2.0), ("door", 3.0)].map(edited);
+        let mut a = Autosave::start(root, EVERY).unwrap();
+        a.look(docs.iter());
+        a.leave();
+        let left = left_by_the_dead(root, 3);
+        let of = |l: &Left| {
+            assert_eq!(l.path, file("door"));
+            let level = l.level.as_ref().map(|(level, _)| level.clone());
+            (level, moved(l) as i32)
+        };
+        let mut kept: Vec<_> = left.iter().map(of).collect();
+        kept.sort_by_key(|k| k.1);
+        assert_eq!(
+            kept,
+            [(Some(file("bay")), 1), (Some(file("lake")), 2), (None, 3)]
+        );
     }
 
     /// The old copy is thrown away for a new one only when there is a new

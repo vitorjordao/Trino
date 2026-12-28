@@ -30,6 +30,18 @@ pub enum Work {
     All,
 }
 
+#[cfg(test)]
+impl Work {
+    /// How many items it made, `out` being all of them.
+    pub fn items(&self, out: &Resolved) -> usize {
+        match self {
+            Work::Clocks => 0,
+            Work::Parts(parts) => parts.iter().map(|p| p.len()).sum(),
+            Work::All => out.items.len(),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Kept {
     of: Option<(Content, Target)>,

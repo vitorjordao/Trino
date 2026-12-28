@@ -213,6 +213,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     ];
     let always = always.into_iter().flatten().collect();
     let rows = collect(app, &filter, in_sight, always);
+    #[cfg(test)]
+    {
+        app.tally.rows = rows.laid.len();
+    }
     if rows.all == 0 {
         if app.doc.scene.entities.is_empty() {
             theme::empty_state(

@@ -601,6 +601,17 @@ pub fn engine_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The work of a frame that a large scene must not make larger: what the
+/// tests of its budget count.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    /// Items of the scene resolved again.
+    pub resolved: usize,
+    /// Rows of the Hierarchy laid out.
+    pub rows: usize,
+}
+
 pub struct App {
     pub project: Project,
     pub lib: Noted<Library>,
@@ -692,6 +703,9 @@ pub struct App {
     /// is not a copy.
     index: Index,
     index_game: Index,
+    /// What the frame did that can grow with the scene.
+    #[cfg(test)]
+    pub tally: Tally,
     pub(crate) play: Option<crate::game_process::GameProcess>,
     /// What the Play button runs: the open scene in the scene player
     /// (`Some(true)`), the project's game (`Some(false)`), or, until the
@@ -1200,6 +1214,8 @@ impl App {
             game_is_pc: false,
             index: Index::default(),
             index_game: Index::default(),
+            #[cfg(test)]
+            tally: Tally::default(),
             play: None,
             play_scene: None,
             has_game: has_game(Path::new("")),
@@ -1479,6 +1495,10 @@ impl App {
         }
         let models = |id| self.project.bounds_of(id);
         self.index.follow(&work, out, &self.doc.scene, &models);
+        #[cfg(test)]
+        {
+            self.tally.resolved += work.items(out);
+        }
         work
     }
 
@@ -5597,6 +5617,10 @@ impl eframe::App for App {
         }
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
+        #[cfg(test)]
+        {
+            self.tally = Tally::default();
+        }
         let mut work = self.resolve_kept();
         let content = self.content();
         // Entities with an animation graph play it in place (issue #65; Play

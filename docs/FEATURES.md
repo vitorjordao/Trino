@@ -242,6 +242,9 @@ a chosen target does (PC, Web, N64, +Pak, 3DS, New 3DS) with that target's budge
 Hierarchy, Inspector, Assets, prefabs, per-platform variants, LOD and impostor baking,
 particles, Animation, UI, Localization, Accessibility, Mixer, Memory, Profiler and Net
 tabs. Every action writes a text file, so `git diff` shows it and an agent can do the same.
+A scene of ten thousand entities opens in a tenth of a second and saves in a third; a frame
+of a drag takes 4 ms of processor time ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures)
+has the table).
 
 <img src="media/editor-budget-960x600.png" width="760" alt="The editor with the Game view simulating the N64 and its budget HUD: CPU versus RSP time and the reasons draws leave the RSP." />
 

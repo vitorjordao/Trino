@@ -1,4 +1,5 @@
-//! The editor on a scene of thousands of entities (issue #329). `#[ignore]`d
+//! The editor on a scene of ten thousand entities (issue #329): what a frame
+//! does is counted, not timed, so a busy machine fails nothing. `#[ignore]`d
 //! and run like [`crate::ui_tests`]; the times are in
 //! [`crate::large_scene`].
 
@@ -6,9 +7,113 @@ use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
-use crate::app::{App, Cmd};
-use crate::large_scene::{LARGE, editor, probe, settle};
+use crate::app::{App, Cmd, Tally};
+use crate::changes::tests::COMPARED;
+use crate::large_scene::{LARGE, asked, editor, probe, settle};
 use crate::ui_tests::{click, evidence, leave_temp_project};
+
+/// What one frame did.
+#[derive(Debug)]
+struct Did {
+    /// Items resolved again, rows of the Hierarchy laid out.
+    tally: Tally,
+    /// Items of the Scene view whose marks were made.
+    marks: usize,
+    /// Entities compared to find what changed.
+    compared: usize,
+    /// Bytes asked for.
+    bytes: u64,
+}
+
+fn frame(h: &mut Harness<'static, App>, edit: impl FnOnce(&mut App)) -> Did {
+    let (compared, bytes) = (COMPARED.get(), asked());
+    edit(h.state_mut());
+    h.step();
+    Did {
+        tally: h.state().tally,
+        marks: h.state().scene_view.marks_made(),
+        compared: COMPARED.get() - compared,
+        bytes: asked() - bytes,
+    }
+}
+
+/// The work of a frame is that of what is in sight and of what was edited.
+/// The whole scene is resolved when it opens, and never again: idle, while
+/// an entity is dragged (the first frame of it too), after a value is typed,
+/// and on undo and redo. A still frame of ten thousand entities asks for the
+/// bytes one of two thousand does; one that draws the scene again, for less
+/// than a copy of it; and the scene is copied once it stopped changing, for
+/// the thread of the budgets.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
+    let mut still = Vec::new();
+    for n in [2_000, 10_000] {
+        let Some((mut h, _tmp, repo)) = editor(n) else {
+            return;
+        };
+        h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+        h.run_steps(2);
+        assert_eq!(h.state().doc.entities(), n);
+        settle(&mut h);
+        // What the budgets' thread is given on the frame that finds the scene
+        // as it was in the one before.
+        let given = asked();
+        drop(h.state().doc.scene.clone());
+        let given = asked() - given;
+        let check = |what: &str, did: &Did, edited: usize, given: u64| {
+            let said = format!("{what}, {n} entities: {did:?}");
+            assert_eq!(did.tally.resolved, edited, "{said}");
+            assert!((10..=80).contains(&did.tally.rows), "{said}");
+            // (Its collider and its pin.)
+            assert!(did.marks <= 2, "{said}");
+            // (The one the Inspector shows, or the one edited: against the
+            // last frame, the last undo step and the saved file.)
+            assert!(did.compared <= 8, "{said}");
+            // (A copy of what ten thousand resolve to is three times this.)
+            assert!(did.bytes < 5_000_000 + given, "{said}");
+        };
+        let mut idle = |what: &str, h: &mut Harness<'static, App>| {
+            let did = frame(h, |_| ());
+            check(what, &did, 0, 0);
+            still.push(did.bytes);
+        };
+        idle("idle", &mut h);
+        let path = probe(&h.state().doc.scene);
+        h.state_mut().cmds.push(Cmd::Select(Some(path.clone())));
+        settle(&mut h);
+        idle("idle, one selected", &mut h);
+
+        let shift = |a: &mut App, i: usize| {
+            let e = a.doc.scene.get_mut(&path).unwrap();
+            e.transform.pos[1] = 1.0 + i as f32 * 0.25;
+        };
+        let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
+        h.drag_at(empty);
+        h.step();
+        for i in 0..8 {
+            check("a drag", &frame(&mut h, |a| shift(a, i)), 1, 0);
+        }
+        h.drop_at(empty);
+        h.run_steps(3);
+        for i in 20..24 {
+            check("a value typed", &frame(&mut h, |a| shift(a, i)), 1, 0);
+        }
+        // (A command is done after the frame's resolve: seen on the next.)
+        for cmd in [Cmd::Undo, Cmd::Undo, Cmd::Redo] {
+            let before = h.state().doc.rev();
+            h.state_mut().cmds.push(cmd);
+            let two = [frame(&mut h, |_| ()), frame(&mut h, |_| ())];
+            assert_ne!(h.state().doc.rev(), before);
+            check("undo and redo", &two[0], 0, given);
+            check("undo and redo", &two[1], 1, 0);
+        }
+        drop(h);
+        leave_temp_project(&repo);
+    }
+    let [a, b, c, d] = still[..] else { panic!() };
+    assert!(c < a + a / 4 && d < b + b / 4, "{still:?} bytes");
+}
 
 /// The Hierarchy of a large scene lays out the rows in sight: it opens at the
 /// top, goes to what is selected wherever it is, and by the wheel; a row

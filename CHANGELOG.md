@@ -60,6 +60,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
+- **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
+  open, three and a half to save and a seventh of a second for each frame of a drag; now each is
+  well under its budget (3 s, 1 s, 16 ms). Files, undo and what is on screen are the same. In a scene
+  of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
+  what is selected is drawn over the others.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as

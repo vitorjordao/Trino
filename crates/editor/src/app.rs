@@ -698,7 +698,7 @@ pub struct App {
     game_cmd: Option<(std::time::Instant, Result<PlayCommand, String>)>,
     /// A Web export running (`Cmd::ExportWeb`) and where it writes.
     export: Option<(Child, PathBuf)>,
-    asset_events: Receiver<Vec<u32>>,
+    pub(crate) asset_events: Receiver<Vec<u32>>,
     _asset_watcher: Box<dyn std::any::Any>,
     file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene

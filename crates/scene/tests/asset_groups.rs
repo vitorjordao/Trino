@@ -27,11 +27,9 @@ fn requires_defaults_to_boot_and_round_trips() {
     let mut s = Scene::new("castle");
     s.requires = vec!["boot".into(), "castle".into()];
     let text = s.to_ron();
-    // ron's pretty printer ends lines in `\r\n` on Windows.
-    let lf = text.replace("\r\n", "\n");
-    assert!(lf.contains("version: 11"), "{text}");
+    assert!(text.contains("version: 11"), "{text}");
     assert!(
-        lf.contains("requires: [\n        \"boot\",\n        \"castle\",\n    ],"),
+        text.contains("requires: [\n        \"boot\",\n        \"castle\",\n    ],"),
         "{text}"
     );
     let back = Scene::from_ron(&text).unwrap();
@@ -76,10 +74,7 @@ fn interior() -> Scene {
 fn cell_groups_round_trip_and_resolve_in_cell_order() {
     let s = interior();
     let text = s.to_ron();
-    assert!(
-        text.replace("\r\n", "\n").contains("\"kitchen\",\n"),
-        "{text}"
-    );
+    assert!(text.contains("\"kitchen\",\n"), "{text}");
     assert_eq!(text.matches("groups:").count(), 2, "{text}");
     assert_eq!(Scene::from_ron(&text).unwrap(), s);
     // Hand-written: a cell names its groups beside its size.

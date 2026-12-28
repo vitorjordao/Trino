@@ -842,6 +842,12 @@ impl Viewport {
         }
     }
 
+    /// Whether what was just selected still glows.
+    pub fn flashing(&self) -> bool {
+        let glow = |(_, since): &(_, Instant)| since.elapsed().as_secs_f32() < 0.6;
+        self.flash.as_ref().is_some_and(glow)
+    }
+
     /// Look through the camera of the entity at `path`; `None`: no longer,
     /// the view stays where it was.
     pub fn look_through(&mut self, path: Option<Vec<usize>>) {
@@ -1392,10 +1398,7 @@ impl Viewport {
             self.last_selected = input.selected.map(|s| s.to_vec());
             self.flash = input.selected.map(|s| (s.to_vec(), Instant::now()));
         }
-        let flashing = self
-            .flash
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 0.6);
+        let flashing = self.flashing();
 
         // Layout: Scene fills the panel; Game letterboxes the console image.
         let avail = ui.available_rect_before_wrap();
@@ -4167,8 +4170,11 @@ fn picture_card(
 
 /// Says whose camera the view looks through. True to look no longer.
 fn through_banner(ui: &mut egui::Ui, view: Rect, name: &str) -> bool {
-    let size = Vec2::new((view.width() - 20.0).clamp(80.0, 300.0), 28.0);
-    let place = Rect::from_center_size(Pos2::new(view.center().x, view.min.y + 62.0), size);
+    // (Beside the orientation widget: in a narrow view, short of it.)
+    let right = view.max.x - 48.0 - gizmo::AXIS_WIDGET_RADIUS - 8.0;
+    let size = Vec2::new((right - view.min.x - 10.0).clamp(80.0, 300.0), 28.0);
+    let x = view.center().x.min(right - 0.5 * size.x);
+    let place = Rect::from_center_size(Pos2::new(x, view.min.y + 62.0), size);
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let frame = egui::Frame::new()
         .fill(c::BG1.gamma_multiply(0.9))

@@ -15,7 +15,7 @@ use trino_scene::{CameraComponent, Entity, ParticlesComponent};
 use crate::app::{App, Cmd, Tab};
 use crate::panels::assets::AssetTab;
 use crate::theme::icon;
-use crate::ui_tests::{click, evidence, find, leave_temp_project, pick, set_value};
+use crate::ui_tests::{click, evidence, find, leave_temp_project, pick, set_value, wait_for};
 use crate::ui_tests_materials::drag_tile;
 use crate::ui_tests_shell::scene_proj;
 use crate::ui_tests_tools::{crate_at, editor, no_errors, select};
@@ -115,6 +115,9 @@ fn an_entitys_effect_plays_in_the_views() {
     click(&mut h, "Play effects");
     h.run_steps(4);
     assert_eq!(h.state().scene_view.pixels(), still);
+    // (The selection glows for a while of real time.)
+    wait_for(&mut h, "the glow to end", |app| !app.scene_view.flashing());
+    h.run_steps(2);
     let drawn = h.state().scene_view.stats.renders;
     h.run_steps(5);
     let view = &h.state().scene_view;
@@ -204,6 +207,47 @@ fn an_effect_is_dropped_into_the_scene() {
     assert_eq!(h.state().doc.scene.entities.len(), 1);
     no_errors(&h);
     leave_temp_project(&repo);
+}
+
+/// What the two components add to the window fits a small one as well: their
+/// sections, the toolbar's effects button, the bar of a view through a camera
+/// and the selected camera's picture.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_new_widgets_fit_a_small_window() {
+    use crate::layout_audit::{assert_clean, widgets};
+    for size in [Vec2::new(960.0, 600.0), Vec2::new(1600.0, 940.0)] {
+        let mut both = crate::panels::hierarchy::new_camera([0.0, 0.8, -4.0]);
+        both.camera.as_mut().unwrap().far = Some(9.0);
+        both.particles = Some(ParticlesComponent::new("particles/campfire"));
+        let all = vec![crate_at("near", [0.0, 0.0, 0.0]), both];
+        let Some((mut h, _tmp, repo)) = editor(all, size) else {
+            return;
+        };
+        select(&mut h, &["camera"]);
+        let look = format!("{} Look through", icon::EYE);
+        for label in [
+            "Starts playing",
+            "Camera field of view",
+            "Camera far",
+            &look,
+        ] {
+            h.get_by_label(label).scroll_to_me();
+            h.run_steps(3);
+            assert_clean(&mut h, size, true, &format!("{size:?}, at {label}"));
+            let all = widgets(&h, Some(&h.ctx));
+            let seen = |w: &&crate::layout_audit::Widget| w.label == label;
+            let area = all.iter().find(seen).map(|w| w.visible.area());
+            assert!(area > Some(0.0), "{size:?}: {label} is not on the screen");
+        }
+        click(&mut h, &look);
+        h.run_steps(4);
+        h.get_by_label_contains("Looking through camera");
+        evidence(&mut h, &format!("look-through-{}.png", size.x));
+        assert_clean(&mut h, size, true, &format!("{size:?}, through a camera"));
+        no_errors(&h);
+        leave_temp_project(&repo);
+    }
 }
 
 /// A camera made, edited and undone; the Scene view through it shows what it

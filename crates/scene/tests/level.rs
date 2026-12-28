@@ -550,17 +550,18 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
         write(root, &format!("{name}.scene.ron"), plain)
     });
     let [level, north, river, old] = files.clone();
-    let parts = |body: &str| {
-        let text = format!(r#"(version: 17, {body}, entities: [(name: "old")])"#);
-        assert!(Scene::from_ron(&text).is_err(), "{body}");
-        write(root, "level.scene.ron", &text);
+    let whole = |body: &str| format!("(version: 17, {body}, entities: [(name: \"old\")])\n");
+    let parts_in = |text: &str| {
+        assert!(Scene::from_ron(text).is_err(), "{text}");
+        write(root, "level.scene.ron", text);
         let mut all = parts_of(std::slice::from_ref(&level));
-        assert_eq!(all.len(), 1, "{body}");
+        assert_eq!(all.len(), 1, "{text}");
         all[0].1.sort();
         let whole = [level.clone(), old.clone()];
-        assert_eq!(without_parts(files.to_vec()), whole, "{body}");
-        (all.remove(0).1, listed_parts(&text))
+        assert_eq!(without_parts(files.to_vec()), whole, "{text}");
+        (all.remove(0).1, listed_parts(text))
     };
+    let parts = |body: &str| parts_in(&whole(body));
     let both = [north, river];
     let in_the_list = [
         r#"parts: ["north, "valley/river"]"#,
@@ -583,6 +584,12 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
     ];
     for body in in_the_list {
         assert_eq!(parts(body), (both.to_vec(), vec![]), "{body}");
+    }
+    // Around the whole scene.
+    for before in ["\"", "/* "] {
+        let text = whole(r#"parts: ["north", "valley/river"]"#);
+        let text = format!("{before}{text}");
+        assert_eq!(parts_in(&text), (both.to_vec(), vec![]), "{text}");
     }
     // Somewhere else, and the list is as it is written, whatever is beside it.
     let names = ["north", "valley/river"].map(str::to_string);
@@ -613,7 +620,7 @@ fn a_mistake_in_the_list_itself_loses_no_part() {
         r#"environment: (parts: ["old"]) x: 1"#,
         r#"entities: [(name: "a", parts: ["old"])] x: 1"#,
     ] {
-        let text = format!(r#"(version: 17, {body}, entities: [(name: "old")])"#);
+        let text = whole(body);
         assert!(Scene::from_ron(&text).is_err(), "{body}");
         write(root, "level.scene.ron", &text);
         assert_eq!(parts_of(std::slice::from_ref(&level)), [], "{body}");
@@ -637,6 +644,11 @@ fn a_good_scene_has_the_parts_it_is_read_with() {
         let files = vec![write(root, "a.scene.ron", text), old.clone()];
         assert_eq!(without_parts(files.clone()), files, "{text}");
     }
+    // A name written in another way is the one its reader has.
+    let text = r#"(version: 17, name: "a", parts: ["\u{6f}ld"], entities: [])"#;
+    assert_eq!(listed_parts(text), ["old"]);
+    let level = write(root, "a.scene.ron", text);
+    assert_eq!(without_parts(vec![level.clone(), old]), [level]);
 }
 
 /// A part that is there and is no text is wrong itself, like one that does not

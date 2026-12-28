@@ -36,7 +36,8 @@ invented key names; the editor cannot offer the values, and `scene check` cannot
   Like an override's, the name is a place: moving or removing a block of that kind on `gate` moves what `nth`
   is. `scene check` says when there is none there any more, and cannot say when it is another one.
 - A curve is a `.curve.ron` (ADR 0052) without its `version`: the same keys, tangents and wrap modes.
-- A structure of a list has a place and no name. A save that cannot tell which one changed (two changed
+- An element of a list has a place and no name: a structure, a key of a curve, a block reference, and the
+  points and numbers that lists already had. A save that cannot tell which one changed (two changed
   places and both changed) writes them as new ones and says which comments went, as for blocks (ADR 0097 §5).
   The case ADR 0097 leaves open is the same here: one removed and another put in its place in one save
   read as that one, edited.
@@ -52,7 +53,10 @@ project without `assets/props.schema.ron` is an error. Structures and curves nee
 structure then has one type in the whole project, as one outside has.
 
 `scene check` names the place to the end: ``yard/guard: props `stops[1].wait` is bool, but the schema
-has it as f32``.
+has it as f32``. It says the same of an entity that is hidden, of a prefab no scene uses and of what an
+instance changes (`trino_scene::props::entity_problems`), but for where a reference goes, which only what
+is drawn can tell. A schema whose new structure would have something wrong is refused itself, also when the
+list that holds it starts empty.
 
 ### 3. The baked section: tags 9 to 13
 
@@ -101,7 +105,8 @@ reference points at by the bake's rules.
 
 ### 6. The Inspector
 
-An enumeration is a list of its options, flags a check box each, a structure its fields one step in. A list
+An enumeration is a list of its options, flags a check box each (one the file has and the schema lacks
+stays until somebody removes it), a structure its fields one step in. A list
 of structures adds one with the schema's defaults, moves one up or down, removes one and clears; each is one
 step of undo. A block reference offers the blocks of its kind, `gate #2` being the second. A curve is its
 shape and a table of its keys: the graph of the timeline panel edits a clip's tracks and is not reused here.

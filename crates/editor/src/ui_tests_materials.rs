@@ -190,8 +190,26 @@ fn a_material_dropped_on_a_surface_goes_on_it() {
     // What is drawn has it too.
     let item = h.state().resolved.items.iter().find(|i| i.name == "slab");
     assert_eq!(item.unwrap().surfaces.len(), 2);
-    let said = &h.state().resolved.warnings;
-    assert!(!said.iter().any(|w| w.contains("materials")), "{said:?}");
+    let said = |h: &Harness<'static, App>| {
+        let mut all = h.state().resolved.warnings.clone();
+        all.retain(|w| w.contains("materials"));
+        all
+    };
+    assert_eq!(said(&h), [""; 0]);
+    // Nor once the model was baked again: what the scene is checked with
+    // follows it.
+    let app = h.state_mut();
+    app.lib.model_submeshes.clear();
+    app.rebake("models/slab");
+    assert_eq!(app.lib.model_submeshes.get("models/slab"), Some(&2));
+    app.lib.model_submeshes.clear();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.asset_events = rx;
+    tx.send(vec![trino_core::asset_id("models/slab")]).unwrap();
+    h.run_steps(3);
+    let known = &h.state().lib.model_submeshes;
+    assert_eq!(known.get("models/slab"), Some(&2));
+    assert_eq!(said(&h), [""; 0]);
     h.state_mut().cmds.push(Cmd::Undo);
     h.run_steps(3);
     assert_eq!(h.state().doc.scene, one, "one drop, one step");

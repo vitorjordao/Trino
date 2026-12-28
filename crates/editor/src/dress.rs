@@ -179,6 +179,7 @@ fn ray_triangle(o: Vec3, d: Vec3, [a, b, c]: [Vec3; 3], double_sided: bool) -> O
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trino_core::{Color, DynVertex, DynamicMesh};
     use trino_scene::{ModelComponent, Prefab, PrefabInstance};
 
     /// A gate (`Gate`, with a leaf `left`) placed as `gate`, beside a plain
@@ -265,6 +266,30 @@ mod tests {
         let mut m = vec!["materials/a".to_string(); 5];
         set_slot(&mut m, 0, 2, "materials/b");
         assert_eq!(m, ["materials/b", "materials/a"]);
+    }
+
+    /// Of the faces under the pointer the nearest one is meant, wherever it is
+    /// in the file.
+    #[test]
+    fn the_nearest_face_is_the_one() {
+        let face = |y: f32| {
+            let v = |x: f32, z: f32| {
+                let up = Vec3::new(0.0, 1.0, 0.0);
+                DynVertex::new(Vec3::new(x, y, z), up, Color::WHITE)
+            };
+            [v(-1.0, 1.0), v(1.0, 1.0), v(0.0, -1.0)]
+        };
+        let hit = |heights: [f32; 2]| {
+            let vertices = heights.map(face).concat();
+            let shape = DynamicMesh::new(&vertices, &[0, 1, 2, 3, 4, 5]);
+            let mut bytes = vec![0; 4096];
+            let len = shape.write_tmdl(&mut bytes).unwrap();
+            let mesh = Mesh::from_tmdl(&bytes[..len]).unwrap();
+            let (o, d) = (Vec3::new(0.0, 5.0, 0.0), Vec3::new(0.0, -1.0, 0.0));
+            ray_mesh(o, d, &mesh, &Mat34::IDENTITY, false).unwrap().0
+        };
+        assert_eq!(hit([0.0, 2.0]), 3.0);
+        assert_eq!(hit([2.0, 0.0]), 3.0);
     }
 
     #[test]

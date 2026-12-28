@@ -549,12 +549,14 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&answers).unwrap(), "");
     }
 
-    /// A project without a command, or without a `trino.toml`, does nothing.
+    /// A project without a command, or without a `trino.toml`, does nothing
+    /// and asks nothing.
     #[test]
     fn a_project_without_a_command_runs_nothing() {
-        for dir in [project("[]"), tempfile::tempdir().unwrap()] {
+        let none = [project("[]"), tempfile::tempdir().unwrap()];
+        for (dir, all) in none.iter().flat_map(|d| [(d, false), (d, true)]) {
             let (mut a, mut log) = (AfterSave::default(), Log::new());
-            a.allowed.all = true;
+            a.allowed.all = all;
             a.saved(Path::new("scenes/a.scene.ron"));
             a.pump(dir.path(), &mut log);
             assert!(!a.busy() && a.waiting.is_empty() && log.entries.is_empty());

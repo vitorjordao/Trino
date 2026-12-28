@@ -35,7 +35,6 @@ impl ShowcaseGame {
     /// Do what the editor asks, at the start of an update. Returns the time
     /// the update simulates: `None` while the editor holds the game.
     pub(crate) fn follow_editor(&mut self, platform: &mut dyn Platform, dt: f32) -> Option<f32> {
-        // snippet: play-link
         let Some(link) = platform.play_link() else {
             return Some(dt); // Nobody started this run: play as always.
         };
@@ -55,7 +54,6 @@ impl ShowcaseGame {
             saved = true;
         }
         let step = link.clock(dt);
-        // snippet: end
 
         let bytes = platform.blob(self.follow.scene);
         if let Some((at, name)) = open {

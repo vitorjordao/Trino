@@ -12,7 +12,7 @@ use trino_scene::tally;
 use crate::app::{App, Cmd, Tally};
 use crate::dress::WALKED;
 use crate::large_scene::{
-    LARGE, asked, at_the_probe, busy, carry, editor, probe, settle, under_one_root,
+    LARGE, asked, at_the_probe, busy, carry, editor, made, probe, settle, under_one_root,
 };
 use crate::panels::props::Choices;
 use crate::tools::{Look, Pivot};
@@ -221,6 +221,7 @@ fn a_root_that_holds_the_level_is_one_entity() {
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
     h.run_steps(2);
     under_one_root(&mut h);
+    made(&mut h);
     let check = |what: &str, did: &Did, edited: usize, bytes: u64| {
         let said = format!("{what}: {did:?}");
         assert_eq!(did.tally.resolved, edited, "{said}");
@@ -241,7 +242,7 @@ fn a_root_that_holds_the_level_is_one_entity() {
     }
     // (All the marks are painted again, once: then it is still.)
     check("the end of the drag", &let_go(&mut h), 0, 200_000_000);
-    h.run_steps(2);
+    made(&mut h);
     check("idle again", &frame(&mut h, |_| ()), 0, 6_000_000);
     h.state().autosave.as_ref().unwrap().wait();
     drop(h);
@@ -324,7 +325,7 @@ fn the_tools_do_the_work_of_what_they_touch() {
         let work = |h: &Harness<'static, App>| h.state().scene_view.tools.work;
 
         h.state_mut().scene_view.tools.pivot = Pivot::Center;
-        h.run_steps(2);
+        made(&mut h);
         let before = work(&h);
         for i in 0..5 {
             let did = frame(&mut h, |a| {

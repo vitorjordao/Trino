@@ -293,6 +293,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the files. Scenes are v17, written only for a level with parts. A project's own tool that reads scenes reads
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
   (`part`, `parts`).
+  - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has
+    its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
+  - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside
+    `scenes/`'s first level. Declare the parts, and not the level, to have a console load it in pieces: each is
+    held to the RAM budget, and the level is not.
+  - For tools: `scene_check::Problem` has two fields more (`levels`, `shared`), and `anim::scene_problems` and
+    `groups::props_asset_problems` give the entity with each message.
 - **More that a prefab instance can change, and prefab variants** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own

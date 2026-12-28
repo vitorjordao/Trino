@@ -93,7 +93,11 @@ Each part is a scene file in the level's folder or below it (`scenes/valley/nort
 any other. The level has its own entities, then each part's; the environment is the level's. References
 cross the files by name path (`Entity("yard/lever")`), so root names that are referred to are unique in the
 level. Bake, export and play the level's file; `cargo xtask scene check` checks a level whole, whichever of its
-files it is given. A part has no parts of its own.
+files it is given, and names the level when a part is in several. A part has no parts of its own.
+
+A console that cannot hold the level in RAM loads it in pieces: declare the parts in the manifest
+(`[scenes.valley_north]`) and leave the level out. `cargo xtask assets check` then holds each part to the budget
+(its row for the level says `loaded in pieces`); a level declared too, or with no declared part, is held to it whole.
 
 ## Per-platform variants (`platforms`)
 

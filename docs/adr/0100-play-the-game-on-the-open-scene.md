@@ -100,7 +100,7 @@ the commit before against this one:
 | N64 demo, code and data in the ELF | 2,001,716 | 2,001,756 (+40 bytes; the ROM file is the same size) |
 | N64 football demo, the same | 1,918,468 | 1,918,524 (+56 bytes) |
 | 3DS demo, `.3dsx` | 1,924,728 | 1,924,760 (+32 bytes) |
-| Web demo, release `.wasm` before `wasm-bindgen` | WEB0 | WEB1 |
+| Web demo, release `.wasm` before `wasm-bindgen` | 11,506,714 | 11,507,293 (+579 bytes) |
 
 The N64's stack in its self-test and the hot block stay as they were. On the PC a run with the link reads one
 small file before each update, and only when the editor named one.

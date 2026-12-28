@@ -72,7 +72,7 @@ fn update_with(&mut self, platform: &mut dyn Platform, input: &InputState,
 - **`link.next_change()`** gives each file that changed on disk, once, oldest first. By then what the engine
   bakes of it is baked and `Platform::blob` has the new bytes. It covers `assets/`, `scenes/`, `prefabs/` and
   `ui/`; the desktop crate names others: `config.watch = vec!["levels".into()]`
-  (`RunConfig::watch`).
+  (`RunConfig::watch`), folders that exist when the game starts.
 - **`link.clock(dt)`** is opting in to Pause and Step: the editor offers them from the first call on. It
   answers `Some(dt)` while the game runs, `Some(1.0 / 60.0)` for the one update of a Step and `None` while it
   is held. Reload before asking, and a scene saved during a pause shows at once.

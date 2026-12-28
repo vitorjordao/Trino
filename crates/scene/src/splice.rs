@@ -440,20 +440,13 @@ fn matches(a: (&str, &[Item]), b: (&str, &[Item])) -> Vec<Option<usize>> {
         pairs.pass(|i, j| i == j && ids_a[i].is_some() && ids_a[i] == ids_b[j]);
         pairs.pass(|i, j| ids_a[i].is_some() && ids_a[i] == ids_b[j]);
     }
-    let is_struct = |i: &Item| i.node.group.as_ref().is_some_and(|g| g.open == b'[');
-    if a.1.iter().all(is_struct) {
-        // Structures of a list have a place and no name: the only one that
-        // changed is where it was.
-        let long = a.1.len() == b.1.len();
+    let long = a.1.len() == b.1.len();
+    if ids_a.iter().chain(&ids_b).all(Option::is_none) {
+        // What has a place and no name (a structure, a curve's key, a point,
+        // a number): the only one that changed is where it was.
         pairs.pass_sure(|_, _| true, |i, j| long && i == j);
-    } else if a.1.len() == b.1.len() {
-        pairs.pass(|i, j| {
-            i == j
-                && match (ids_a[i], ids_b[j]) {
-                    (None, None) => true,
-                    _ => renamed((a.0, &a.1[i]), (b.0, &b.1[j])),
-                }
-        });
+    } else if long {
+        pairs.pass(|i, j| i == j && renamed((a.0, &a.1[i]), (b.0, &b.1[j])));
     }
     pairs.from
 }

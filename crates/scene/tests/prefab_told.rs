@@ -530,6 +530,48 @@ fn a_door_given_alone_is_told_where_it_leads_nowhere() {
     }
 }
 
+/// A prefab of the library that has an instance of this one in it, and names a
+/// part of it: it is named, in no scene, in one that holds it, and in this
+/// scene. What is wrong in any instance is said once, not again for each prefab
+/// that has one.
+#[test]
+fn what_breaks_in_a_prefab_that_holds_one_is_told() {
+    let nested = |name: &str, path: &str| instance(name, path, "");
+    for (to_hook, path) in [("", POST), ("./hook", POST), ("./hook", RED)] {
+        let mut lib = post_and_red(&arm_and_hook(to_hook, "tags: []"));
+        let wall = [nested("p", path), guard("./p/post/hook")];
+        let wall = prefab(&house("wall", &[&wall.join(", ")]));
+        lib.insert_prefab("prefabs/wall", wall);
+        let castle = house("castle", &[&nested("w", "prefabs/wall")]);
+        // (Before the wall in the library's order.)
+        lib.insert_prefab("prefabs/castle", prefab(&castle));
+        lib.insert_prefab("prefabs/other", prefab(&house("other", &[&guard("./no")])));
+        // (`a` names no hook, in a scene that bakes.)
+        let out = r#"(target: "hook", removed: true)"#;
+        let out = match to_hook {
+            "" => out.to_string(),
+            _ => format!("{out}, {}", to("")),
+        };
+        for beside in ["", &nested("b", "prefabs/castle")] {
+            let mut lib = lib.clone();
+            let mut s = scene(&format!("{}, {beside}", instance("a", POST, &out)));
+            bakes(&s, &lib);
+            let one = change(&s, "hook: removed");
+            let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+            let breaks = given.breaks.iter();
+            let of = |who: &str| breaks.clone().filter(|b| b.starts_with(who)).count();
+            let own = usize::from(!to_hook.is_empty());
+            assert_eq!(
+                (of("wall/g: "), of("post/arm: "), given.breaks.len()),
+                (1, own, 1 + own),
+                "{:?}",
+                given.breaks
+            );
+            assert!(breaks.clone().any(|b| b.contains("`wall/p/post/hook`")));
+        }
+    }
+}
+
 /// The same thing taken out in three places: given to the variant that gave
 /// it, the other two have nothing to take out, and the answer names them.
 #[test]

@@ -73,8 +73,9 @@ to the prefab, and the others stay.
   (Given with what it names, both go.) So is an added instance of the prefab itself: that is a circle.
 - **What a change breaks elsewhere is said** (`Given::breaks`). A part hidden or taken out for every instance
   is what was asked, and may be what another part names. The library asks a bake, on every platform the scene
-  has something of its own for, what it says of any instance of the prefab, of each variant that comes from it
-  and of this scene, before and after: what is new is in the answer, in the bake's words. It names the parts
+  has something of its own for, what it says of any instance of the prefab, of each other prefab of the library
+  that comes from it or has one in it, and of this scene, before and after: what is new is in the answer, in the
+  bake's words, and once where several have it from the same prefab. It names the parts
   whose reference breaks, the variants and the instances here that take out a light which is not there any more,
   and a portal whose cell is this scene's: that one goes with the names it has, because a prefab may name a cell
   of its scene on purpose. The scenes that are not open are not read.
@@ -206,8 +207,8 @@ Limits, each with its reason:
 - A portal inside a prefab names its cells in the prefab's file: `replace_with` can not change it there, and
   says when it joins another cell. One given to a prefab keeps the names it has, and the answer says which lead
   nowhere in another scene.
-- Giving changes to a prefab reads the scene before and after, on six platforms where it says something of one,
-  and what is changed under one parent costs the square of its children. All the changes of an instance given to a
+- Giving changes to a prefab bakes the scene and the prefabs that have one in them before and after, on six
+  platforms where the scene says something of one, and what is changed under one parent costs the square of its children. All the changes of an instance given to a
   variant, each part moved, 18 runs in a test build (Ryzen 7 7700, other builds on every core): 300 parts 5 to
   33 ms, 8,000 under one parent 0.5 to 2.4 s, 8,000 in groups of 99 about 0.1 s, and two to three times that with a
   platform.

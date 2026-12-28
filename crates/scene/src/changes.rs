@@ -717,8 +717,9 @@ pub struct Given {
     /// no override of the prefab, a variant, can name.
     pub kept: Vec<String>,
     /// What a bake says now and did not, in its words: of any other instance of
-    /// the prefab (the names are from its root), of a variant that comes from
-    /// it, of this scene. A part that names one that was hidden or taken out, a
+    /// the prefab (the names are from its root), of another prefab of the
+    /// library that comes from it or has one in it, of this scene. A part that
+    /// names one that was hidden or taken out, a
     /// portal to a cell of this scene, the same thing taken out in two places.
     pub breaks: Vec<String>,
 }
@@ -917,7 +918,7 @@ impl Library {
             let before: HashSet<Told> = before.into_iter().collect();
             now.retain(|m| !before.contains(m));
         }
-        let root = &self.prefabs[&logical].root.name;
+        let root = &self.prefabs[&logical].root.name.clone();
         // (In a part that is hidden too: the bake says nothing of it, yet.)
         let astray = self.astray(&logical);
         let refers = now[0]
@@ -936,16 +937,20 @@ impl Library {
             instance.map(|was| put_at(scene, path, was));
             return Err(why);
         }
-        // (An instance in the scene that is like any has the same to say.)
-        let scenes = now.pop().unwrap_or_default();
-        let of_any: HashSet<&Told> = now.iter().flatten().collect();
-        let below = format!("/{root}");
+        // (An instance in the scene, or in another prefab, that is like any has
+        // the same to say.)
+        let roots = self
+            .with_one_of(&logical)
+            .map(|p| &*self.prefabs[p].root.name);
+        let below: BTreeSet<String> = roots.map(|root| format!("/{root}")).collect();
+        let all: HashSet<&Told> = now.iter().flatten().collect();
         let is_known = |(on, m): &Told| {
-            let mut ups = m.match_indices(&below).map(|(at, _)| &m[..at]);
-            ups.any(|up| of_any.contains(&(*on, m.replace(&format!("{up}/"), &format!("{ANY}/")))))
+            let ups = below.iter().flat_map(|b| m.match_indices(&**b));
+            let mut ups = ups.map(|(at, _)| &m[..at]).filter(|up| *up != ANY);
+            ups.any(|up| all.contains(&(*on, m.replace(&format!("{up}/"), &format!("{ANY}/")))))
         };
-        let scenes: Vec<Told> = scenes.into_iter().filter(|m| !is_known(m)).collect();
-        let all = once(now.into_iter().flatten().chain(scenes)).into_iter();
+        let new = now.iter().flatten().filter(|m| !is_known(m));
+        let all = once(new.cloned()).into_iter();
         let all = all.map(|(m, these)| {
             let m = m
                 .replace(&format!("{ANY}/"), "")
@@ -957,8 +962,15 @@ impl Library {
         Ok(given)
     }
 
+    /// The prefab `logical`, and those that come from it or have one in them.
+    fn with_one_of<'a>(&'a self, logical: &'a str) -> impl Iterator<Item = &'a str> {
+        let others = self.prefabs.keys().map(|p| &**p);
+        let others = others.filter(move |p| *p != logical && self.contains(p, logical));
+        std::iter::once(logical).chain(others)
+    }
+
     /// What a bake says on `targets`: of any instance of the prefab `logical`,
-    /// of any of each variant that comes from it, and, last, of `scene`.
+    /// of any of each other that has one in it, and, last, of `scene`.
     fn told(&self, logical: &str, scene: &Scene, targets: &[Target]) -> Vec<Vec<Told>> {
         let of = |scene: &Scene| -> Vec<Told> {
             let on = |t: &Target| (*t, resolve_for(scene, self, 0.0, *t).warnings);
@@ -966,12 +978,8 @@ impl Library {
             all.flat_map(|(t, all)| all.into_iter().map(move |m| (t, m)))
                 .collect()
         };
-        let from = |v: &&String| *v != logical && self.comes_from(v, logical);
-        let variants = self.variants.keys().filter(from);
-        let mut all = vec![of(&any_instance(logical))];
-        all.extend(variants.map(|v| of(&any_instance(v))));
-        all.push(of(scene));
-        all
+        let any = self.with_one_of(logical).map(|p| of(&any_instance(p)));
+        any.chain([of(scene)]).collect()
     }
 
     /// The names that lead nowhere, or to several, in any instance of the

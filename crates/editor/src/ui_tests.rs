@@ -5963,7 +5963,8 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     assert_eq!(overrides(&h), [want]);
     // An exact rotation of its own: turned away and back, it is the one that
     // was there, to the bit (issue #327).
-    let given = [-0.0f32, 1.4142135, 1e-40, 1.4142137];
+    let two = std::f32::consts::SQRT_2;
+    let given = [-0.0, two, 1e-40, two.next_up()];
     let mut turned = overrides(&h);
     turned[0].transform.rot = Some([0.0, 90.0, 0.0]);
     turned[0].transform.quat = Some(given);
@@ -5971,7 +5972,7 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     e.prefab.as_mut().unwrap().overrides = turned;
     h.run_steps(4);
     let bits = |h: &Harness<'static, App>| {
-        let t = overrides(h)[0].transform.clone();
+        let t = overrides(h)[0].transform;
         (t.rot, t.quat.map(|q| q.map(f32::to_bits)))
     };
     let was = bits(&h);

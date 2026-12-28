@@ -2385,9 +2385,10 @@ mod tests {
 
         // `rot` says another rotation than the one drawn: the drag goes on
         // from what is seen.
+        let half = std::f32::consts::FRAC_1_SQRT_2;
         let drag = Drag {
             start: Transform {
-                quat: Some([0.0, 0.0, 0.70710677, 0.7071068]),
+                quat: Some([0.0, 0.0, half, half]),
                 ..local
             },
             ..drag

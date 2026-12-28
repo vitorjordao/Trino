@@ -1149,6 +1149,8 @@ since #122.
     cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
   - `EffectPlayer<S, N>` plays them in a game; `asset_pipeline::particles::EffectPlayback` in the scene
     player, `scene shot` and the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - Editor: `carried.rs` (the effects in both views, looking through a camera, the selected one's picture).
+    What a shot of the scene draws goes in `Viewport::draw_shot`; tests in `ui_tests_carried.rs`.
   - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
     platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web

@@ -94,6 +94,14 @@ pub const SECTIONS: &[Section] = &[
             ),
             ("Main Camera", "The scene's camera in Scene Settings"),
             (
+                "Other cameras",
+                "The Camera component: its picture shows while it is selected, and Look through",
+            ),
+            (
+                "Particle System",
+                "An effect (Assets › Particles) and the Particle effect component that plays it",
+            ),
+            (
                 "MonoBehaviour script",
                 "Rust game code (a crate on trino-core); scenes are data it loads",
             ),

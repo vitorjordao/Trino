@@ -386,6 +386,15 @@ The Scene view draws collider, cell and portal wireframes.
 lit by the ones their platform picks from their camera, without fades, so a still view is the same
 picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
 
+**Effects and cameras** (ADR 0107, `carried.rs`): Create › Particle effect or Camera, Add component, or an
+effect dragged from Assets. `Effects` plays the scene's in both views (`App::effects`, with
+`App::animate`), asks for a frame only while the scene has one, and draws through `Placed`, which puts the
+billboards where the near-orthographic view has the world: anything else drawn with a `RenderCam` needs its
+`scale` too. `Through` is the Scene view looking through a camera: it puts `Viewport::cam` beside it each
+frame and is over when the cam's goal is another one, so new navigation needs nothing for it. The selected
+camera's picture is `Viewport::draw_picture`, a render target: what every shot of the scene draws goes in
+`draw_shot`, or the picture lacks it.
+
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
 (`panels/props.rs`; the gizmos are `viewport::prop_lines`). A prefab instance's parts have a **More**
 fold with their own position, props, shadow and collider. A new widget over file data uses
@@ -457,7 +466,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `unity.rs` | Help › Coming from Unity: the cheat sheet's rows (kept equal to `docs/unity/README.md` by a test) |
 | `update.rs` | the updater's state and window over `trino-install` (Help menu, launcher) |
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
-| `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
+| `doc.rs` | the document (scene or prefab being edited) + undo/redo (auto-coalescing; a step holds what differs) |
+| `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
 | `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
@@ -466,6 +476,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `carried.rs` | the scene's effects in the views, the view through a camera, the selected camera's picture and lines |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -480,6 +491,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_large.rs`, `large_scene.rs` | scenes of thousands of entities: the work of a frame counted, and the times (`TRINO_LARGE=500,2000,10000`, release) |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |
@@ -488,6 +500,25 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `ui_screens.rs`, `panels/ui_screens.rs` | the UI tab (issue #58): edits `ui/*.ui.ron` live — tree (add/duplicate/delete/drag), inspector, preview through the real renderer profile per target (3DS: both screens) and language, focus-order/selection/overflow overlays, issues from `validate` + `audit`; saves when the pointer and keyboard are idle, keeping the leading comments; outside edits reload. Tests: `ui_tests.rs::ui_tab_edits_screens_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
 | `profiler.rs`, `panels/profiler.rs`, `panels/profiler_reports.rs` | the Profiler tab (issues #62, #79): traces A/B from `target/traces/` through `trino-trace`, timeline, frame flame graph, zone and diff tables, live reload, the budget's measured N64 line; the Reports view (live PC frame, `target/perf/` reports) and the A/B view (see "Profiler tab") |
 | `localization.rs`, `panels/localization.rs` | the Localization tab (issue #59): keys × languages from `assets/i18n/*.ron` (default first, pseudo-locales last), cells marked own / fallback (amber) / missing (red), edits written through `write_echo` (comments are not kept), add or remove keys and languages, a pseudo-locale, CSV at `assets/i18n/strings.csv`, `check()` issues with click-to-select, glyph coverage and N64 TMEM per checked font and language measured on a worker; the preview language is editor-wide (UI tab, Play's `TRINO_LANG`). Wide tables page sideways (‹ ›) so the layout audit stays clean. Tests: `ui_tests.rs::localization_tab_edits_the_tables_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
+
+## Large scenes (issue #329, ADR 0099)
+
+A frame does the work of what is in sight and of what was edited, not of the scene. To keep it so:
+
+- **Write through the narrowest door.** `doc.scene.get_mut(path)` for one entity, `environment_mut()`,
+  `requires_mut()`; anything else that writes to `doc.scene` counts as an edit of everything (right,
+  and slow). `app.lib` gets a new revision on every write: a panel edits a copy and puts it back when it
+  changed, or every frame would be an edit of the library.
+- **What is made from the scene is kept by its content**: `App::content()`, (document, library, baked
+  assets). A view is given the content of what it shows (`ViewInput::content`).
+- **No walk over `resolved.items` or the entities on every frame**: `resolved.under(path)` is an
+  entity's items, `Index` has the kinds, the origins and the picking. A list as long as the scene goes
+  through `theme::rows`. What needs whole resolves goes to a thread (`later::Later`), and a thread that
+  needs the scene on every edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+- **A new field of an item** makes its entity's edits resolve the whole scene until it is added to
+  `DrawItem::gives_way` (only when nothing outside the item is made from it).
+- `ui_tests_large.rs` fails when a frame of ten thousand entities does more; every other UI test
+  compares what is kept with what is made anew, on every frame.
 
 ## Water (ADR 0015)
 

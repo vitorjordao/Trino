@@ -11,6 +11,29 @@ use trino_scene::budget::FrameBudget;
 /// `cargo xtask scene budget` prints), in [`BUDGET_TARGETS`] order.
 pub type Budgets = [FrameBudget; 6];
 
+/// A model's baked bytes on a platform.
+type Meshes<'m> = &'m dyn Fn(Target, trino_core::ModelId) -> Option<&'m [u8]>;
+
+/// The scene's [`Budgets`], at time 0.
+pub fn budgets_of(
+    scene: &trino_scene::Scene,
+    lib: &trino_scene::Library,
+    meshes: Meshes,
+) -> Budgets {
+    let env = &scene.environment;
+    let (camera, light) = (env.core_camera(), env.core_light());
+    BUDGET_TARGETS.map(|t| {
+        trino_scene::budget::estimate(
+            &trino_scene::resolve_for(scene, lib, 0.0, t),
+            &|id| meshes(t, id),
+            &camera,
+            &light,
+            trino_scene::budget::screen_of(t, trino_core::Vec2::new(640.0, 480.0)),
+            t,
+        )
+    })
+}
+
 /// The targets of [`Budgets`]: the N64, the 3DS, the PC, the Web, then the
 /// consoles' expanded tiers (issue #54: the Expansion Pak, the New 3DS).
 pub const BUDGET_TARGETS: [Target; 6] = [

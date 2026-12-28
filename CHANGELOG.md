@@ -166,6 +166,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
+  while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
+  change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is
+  `resolve_for` in the memory of the last one. `Resolved::under` and `under_from` are the items of an
+  entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
+  compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
+  that are compared, in a build with debug assertions.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

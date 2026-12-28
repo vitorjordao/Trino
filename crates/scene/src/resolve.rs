@@ -252,6 +252,10 @@ pub struct Resolved {
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
     warned: Vec<Vec<usize>>,
+    /// How many of them come from the entities one by one, in the order of the
+    /// tree, and how many with those of the portals, which come next. The rest
+    /// are of what props refer to, and of the light.
+    stages: [usize; 2],
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
@@ -314,6 +318,7 @@ impl Resolved {
             items: Vec::new(),
             warnings: self.warnings.clone(),
             warned: self.warned.clone(),
+            stages: self.stages,
             cell_groups: self.cell_groups.clone(),
             shadows: self.shadows,
             stereo: self.stereo,
@@ -332,6 +337,7 @@ impl Resolved {
             items: _,
             warnings: _,
             warned: _,
+            stages: _,
             cell_groups: _,
             shadows,
             stereo,
@@ -500,7 +506,9 @@ pub fn resolve_into(out: &mut Resolved, scene: &Scene, lib: &Library, time: f32,
         let root = Parent2D::ROOT;
         visit(&mut ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
     }
+    let alone = ctx.out.warnings.len();
     link_portals(&mut ctx);
+    ctx.out.stages = [alone, ctx.out.warnings.len()];
     link_props(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
@@ -546,7 +554,7 @@ pub fn resolve_environment(out: &mut Resolved, scene: &Scene) -> bool {
 /// what it holds): only that part is resolved again (issue #329). Gives the
 /// items it replaced, or `None`, with `out` untouched, when the change can
 /// reach further (an entity more, less or renamed, props, cells and portals,
-/// which lights cast, anything there is a warning about). Then resolve it all.
+/// which lights cast, a warning that comes or goes). Then resolve it all.
 pub fn resolve_part(
     out: &mut Resolved,
     scene: &Scene,
@@ -571,16 +579,18 @@ pub fn resolve_part(
         name.push_str(&e.name);
         list = &e.children;
     }
-    // (Each warning knows whose it is.)
-    if out.warned.iter().any(|w| w.starts_with(path)) {
-        return None;
-    }
     let mut ctx = Ctx::new(lib, time, target);
     ctx.cell = first.cell;
+    ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
-    // Nothing but items: no warning, and no list of the whole scene's (one a
-    // new kind of component fills counts without being named here).
+    if !out.warns_the_same(path, &ctx.out) {
+        return None;
+    }
+    // Nothing else but items: no list of the whole scene's (one a new kind of
+    // component fills counts without being named here).
     let items = std::mem::take(&mut ctx.out.items);
+    (ctx.out.warnings, ctx.out.warned) = Default::default();
+    ctx.out.props_errors.clear();
     let mut pairs = out.items[range.clone()].iter().zip(&items);
     if items.len() != range.len()
         || ctx.out != Resolved::default()
@@ -594,43 +604,80 @@ pub fn resolve_part(
     Some(range)
 }
 
+impl Resolved {
+    /// Does the entity at `path`, with what it holds, warn about the same
+    /// things in `new`, which resolved it alone? (What is said of props and of
+    /// the light hangs on what [`DrawItem::gives_way`] looks at. A portal with
+    /// a warning is no volume of its item any more: nothing tells whether the
+    /// entity still has it.)
+    fn warns_the_same(&self, path: &[usize], new: &Resolved) -> bool {
+        let [alone, portals] = self.stages;
+        let mut portals = self.warned[alone..portals].iter();
+        if portals.any(|w| w.starts_with(path)) {
+            return false;
+        }
+        let all = &self.warned[..alone];
+        let from = all.partition_point(|w| w.as_slice() < path);
+        let len = all[from..].partition_point(|w| w.starts_with(path));
+        let mut was = self.warnings[from..from + len].iter().peekable();
+        for w in &new.warnings {
+            if was.next_if(|x| *x == w).is_some() {
+                continue;
+            }
+            // A props problem is said once, by the first entity that has it.
+            let before = || self.warnings[..from].contains(w);
+            if !new.props_errors.contains(w) || !before() {
+                return false;
+            }
+        }
+        was.next().is_none()
+    }
+}
+
 impl DrawItem {
     /// Can `new` take this one's place with nothing else in the scene to
     /// resolve again?
     fn gives_way(&self, new: &DrawItem) -> bool {
-        // What nothing outside the item is made from. A field that is not in
-        // this list may be (names, props, cells are), so a new one is until
-        // somebody adds it here.
-        let own = DrawItem {
-            tags: new.tags.clone(),
-            matrix: new.matrix,
-            model: new.model.clone(),
-            params: new.params,
-            material: new.material.clone(),
-            sprite: new.sprite.clone(),
-            collider: new.collider,
-            lod: new.lod.clone(),
-            sound: new.sound,
-            receiver: new.receiver,
-            glow: new.glow,
-            light: new.light,
-            character: new.character,
-            anim_graph: new.anim_graph.clone(),
-            semantic: new.semantic,
-            semantic_names: new.semantic_names.clone(),
-            outline: new.outline,
-            surfaces: new.surfaces.clone(),
-            liquid: new.liquid,
-            ..self.clone()
-        };
+        // First what something outside the item may be made from (names,
+        // props, cells are), then what nothing is. A new field does not
+        // compile until it is on one side or the other.
+        let DrawItem {
+            owner,
+            name,
+            cell,
+            vis,
+            from_prefab,
+            props,
+            more_props,
+            tags: _,
+            matrix: _,
+            model: _,
+            params: _,
+            material: _,
+            sprite: _,
+            collider: _,
+            lod: _,
+            sound: _,
+            receiver: _,
+            glow: _,
+            light: _,
+            character: _,
+            anim_graph: _,
+            semantic: _,
+            semantic_names: _,
+            outline: _,
+            surfaces: _,
+            liquid: _,
+        } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
         // one node more moves the numbers of those after it, the first
         // light that casts can have a warning, and a volume is linked to
         // others.)
-        own == *new
+        (owner, name, cell, from_prefab) == (&new.owner, &new.name, &new.cell, &new.from_prefab)
+            && (props, more_props) == (&new.props, &new.more_props)
+            && (vis, &new.vis) == (&None, &None)
             && self.exported() == new.exported()
             && self.casts() == new.casts()
-            && new.vis.is_none()
     }
 
     /// Does its light throw shadows?
@@ -897,10 +944,9 @@ fn visit(
     // A scale variant changes this entity's own model (or instanced
     // prefab) only; its children and cells/portals keep the base transform.
     let base_matrix = parent.mul(&e.transform.matrix());
-    let matrix = if transform == e.transform {
-        base_matrix
-    } else {
-        parent.mul(&transform.matrix())
+    let matrix = match variant.and_then(|v| v.scale) {
+        None => base_matrix,
+        Some(_) => parent.mul(&transform.matrix()),
     };
     let name = if parent_name.is_empty() {
         e.name.clone()

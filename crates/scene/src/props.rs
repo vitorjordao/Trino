@@ -64,6 +64,7 @@
 //! prefab instance's override that changes a field's type.
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
@@ -349,18 +350,19 @@ impl PropsComponent {
 #[derive(Clone, Debug, Default)]
 pub struct KindTypes {
     /// (kind, key) -> (type, file, where in it).
-    seen: BTreeMap<(String, String), (PropType, String, String)>,
+    seen: BTreeMap<(String, String), (PropType, PathBuf, String)>,
 }
 
 impl KindTypes {
     /// What of `item`, of the scene `file`, another file has with another
-    /// type. A key the project's schema has is held to the schema instead.
+    /// type, after that file. A key the project's schema has is held to the
+    /// schema instead.
     pub fn check(
         &mut self,
-        file: &str,
+        file: &Path,
         item: &crate::DrawItem,
         schema: Option<&crate::schema::PropsSchema>,
-    ) -> Vec<String> {
+    ) -> Vec<(PathBuf, String)> {
         let mut out = Vec::new();
         for (at, p) in item.blocks_at() {
             for f in &p.fields {
@@ -369,17 +371,19 @@ impl KindTypes {
                 }
                 let ty = f.value.ty();
                 let key = (p.kind.clone(), f.key.clone());
-                let first = || (ty, file.to_string(), at.clone());
+                let first = || (ty, file.to_path_buf(), at.clone());
                 let (known, scene, entity) = self.seen.entry(key).or_insert_with(first);
                 if *known != ty && scene != file {
-                    out.push(format!(
-                        "{at}: props `{}` is {}, but `{entity}` in {scene} has it as {} in kind \
+                    let message = format!(
+                        "{at}: props `{}` is {}, but `{entity}` in {} has it as {} in kind \
                          `{}` (a kind's key has one type in the project)",
                         f.key,
                         ty.label(),
+                        scene.display(),
                         known.label(),
                         p.kind
-                    ));
+                    );
+                    out.push((scene.clone(), message));
                 }
             }
         }

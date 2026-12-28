@@ -104,6 +104,27 @@ fn project(dir: &Path) {
     .unwrap();
 }
 
+/// With no file named the check reads the scenes in subfolders of `scenes/`:
+/// a mistake in one of them fails it.
+#[test]
+fn scene_check_reads_the_subfolders_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path());
+    let p = tmp.path().to_str().unwrap();
+    let deep = tmp.path().join("scenes/world/one");
+    std::fs::create_dir_all(&deep).unwrap();
+    let fine = "(version: 2, name: \"cave\", entities: [(name: \"marker\")])";
+    std::fs::write(deep.join("cave.scene.ron"), fine).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains(", 2 scene(s)"));
+    let broken = fine.replace("name: \"marker\"", "prefab: Some((path: \"gone\"))");
+    std::fs::write(deep.join("cave.scene.ron"), broken).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(!o.status.success());
+    assert!(text(&o.stderr).contains("cave.scene.ron"));
+}
+
 /// `scene check|export` follow the selected project (`--project`, as every
 /// other command does): they used to read the engine's own `scenes/` and
 /// `assets/` whatever project was selected, so a relative scene path of an
@@ -573,6 +594,39 @@ fn scene_check_holds_every_props_to_the_schema() {
         !err.contains("schema") && !err.contains("yard/far: "),
         "{err}"
     );
+}
+
+/// `assets/tags.ron` (issue #335): a misspelt tag fails the check, with the
+/// name it is closest to, only when the project lists its tags.
+#[test]
+fn scene_check_holds_the_tags_to_the_projects_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 11, name: "a", entities: [
+                (name: "gate", tags: ["door"], children: [(name: "spikes", tags: ["hazrad"])]),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(ok, "no list, no rule: {err}");
+    let list = tmp.path().join("assets/tags.ron");
+    let write = |t: &str| std::fs::write(&list, t).unwrap();
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazard", help: "Hurts")])"#);
+    let (ok, err) = check();
+    let want = "gate/spikes: tag `hazrad` is not in assets/tags.ron (did you mean `hazard`?)";
+    assert!(!ok && err.contains(want), "{err}");
+    assert!(!err.contains("`door`"), "{err}");
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazrad")])"#);
+    let (ok, err) = check();
+    assert!(ok, "{err}");
 }
 
 /// What an instance gives a part is held to the schema, hidden or not, once;

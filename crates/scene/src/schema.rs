@@ -340,9 +340,24 @@ impl PropsSchema {
         } else {
             format!("{parent}/{}", e.name)
         };
+        self.check_entity(e, &name, prefabs, out);
+        for c in &e.children {
+            self.check_tree(c, &name, prefabs, out);
+        }
+    }
+
+    /// [`check_tree`](Self::check_tree) for `e` alone, whose name path is
+    /// `name`.
+    pub fn check_entity(
+        &self,
+        e: &Entity,
+        name: &str,
+        prefabs: &BTreeMap<String, Prefab>,
+        out: &mut Vec<String>,
+    ) {
         let many = e.blocks().count() > 1;
         for (nth, block) in crate::props::numbered(e.blocks()) {
-            let at = crate::props::at_block(&name, many, &block.kind, nth);
+            let at = crate::props::at_block(name, many, &block.kind, nth);
             out.extend(self.check(block).into_iter().map(|p| format!("{at}: {p}")));
         }
         if let Some(inst) = &e.prefab
@@ -369,9 +384,6 @@ impl PropsSchema {
                     out.extend(wrong.map(|p| format!("{at}: {p}")));
                 }
             }
-        }
-        for c in &e.children {
-            self.check_tree(c, &name, prefabs, out);
         }
     }
 }

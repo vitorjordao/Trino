@@ -368,6 +368,9 @@ props: Some((
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
   editor writes. Without the file, the first entity of a kind defines the types.
+- **Tags (`assets/tags.ron`, ADR 0104):** `(version: 1, tags: [(name: "player", help: "..")])`. With the
+  file, `scene check` refuses a tag that is not in it (and names the closest one); add a new tag
+  there first. Without it a tag is any text.
 
 ### Collision (issue #66, ADR 0035)
 

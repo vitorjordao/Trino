@@ -52,6 +52,7 @@ pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
+pub mod tags;
 pub mod tuning;
 pub mod ui;
 
@@ -2284,40 +2285,34 @@ pub fn rotation_mismatches(
     }
 }
 
-/// The `quat`s at `e` and below it that are no rotation
-/// ([`Transform::quat_problem`]), hidden entities and what an instance gives
-/// a part of its prefab included, each message with the name path
-/// [`resolve()`] has for it (`parent` is what comes before it).
+/// The `quat`s `e` has that are no rotation ([`Transform::quat_problem`]):
+/// its own and the ones an instance gives a part of its prefab, each message
+/// with the name path [`resolve()`] has for it (`name` is `e`'s). Not of what
+/// is below it.
 pub fn rotation_errors(
     e: &Entity,
-    parent: &str,
+    name: &str,
     prefabs: &std::collections::BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = match parent {
-        "" => e.name.clone(),
-        _ => format!("{parent}/{}", e.name),
-    };
     let own = e.transform.quat_problem();
     out.extend(own.map(|p| format!("{name}: {p}")));
-    for (inst, prefab) in e
+    let Some((inst, prefab)) = e
         .prefab
-        .iter()
-        .filter_map(|i| Some((i, prefabs.get(&i.path)?)))
-    {
-        for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
-            let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
-            let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
-            let Some(p) = wrong else { continue };
-            let mut at = format!("{name}/{}", prefab.root.name);
-            for below in o.target.split('/').filter(|s| !s.is_empty()) {
-                at = format!("{at}/{below}");
-            }
-            out.push(format!("{at}: {p}"));
+        .as_ref()
+        .and_then(|i| Some((i, prefabs.get(&i.path)?)))
+    else {
+        return;
+    };
+    for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
+        let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
+        let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
+        let Some(p) = wrong else { continue };
+        let mut at = format!("{name}/{}", prefab.root.name);
+        for below in o.target.split('/').filter(|s| !s.is_empty()) {
+            at = format!("{at}/{below}");
         }
-    }
-    for c in &e.children {
-        rotation_errors(c, &name, prefabs, out);
+        out.push(format!("{at}: {p}"));
     }
 }
 

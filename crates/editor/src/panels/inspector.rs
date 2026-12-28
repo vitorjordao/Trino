@@ -190,14 +190,22 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
             let mut remove = None;
             for (i, t) in e.tags.iter().enumerate() {
-                let r = theme::pill(
-                    ui,
-                    &format!("{t}  {}", icon::X),
-                    c::ACCENT_TEXT,
-                    c::ACCENT_SOFT,
-                );
+                // One the project's list has not is a mistake.
+                let wrong = lib
+                    .tags
+                    .as_ref()
+                    .and_then(|l| l.check(&e.tags[i..=i]).pop());
+                let (fg, bg) = match wrong {
+                    Some(_) => (c::BG0, c::WARN),
+                    None => (c::ACCENT_TEXT, c::ACCENT_SOFT),
+                };
+                let r = theme::pill(ui, &format!("{t}  {}", icon::X), fg, bg);
+                let hover = match &wrong {
+                    Some(w) => format!("{w}\nClick to remove it"),
+                    None => "Remove tag".into(),
+                };
                 if r.interact(egui::Sense::click())
-                    .on_hover_text("Remove tag")
+                    .on_hover_text(hover)
                     .clicked()
                 {
                     remove = Some(i);
@@ -205,6 +213,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             }
             if let Some(i) = remove {
                 e.tags.remove(i);
+            }
+            // With a list, one of its names; without, any text.
+            if let Some(list) = &lib.tags {
+                let more = list.tags.iter().filter(|t| !e.tags.contains(&t.name));
+                let more: Vec<_> = more.cloned().collect();
+                ui.add_enabled_ui(!more.is_empty(), |ui| {
+                    ui.menu_button("+ tag", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for t in more {
+                                    let r = ui.button(&t.name);
+                                    let r = match t.help.is_empty() {
+                                        true => r,
+                                        false => r.on_hover_text(&t.help),
+                                    };
+                                    if r.clicked() {
+                                        e.tags.push(t.name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                });
+                return;
             }
             let id = ui.id().with("new-tag");
             let mut buf = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());

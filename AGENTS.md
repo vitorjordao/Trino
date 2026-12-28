@@ -652,6 +652,17 @@ since #122.
   `props` alone; write `set_blocks`. TSCN v17 only for a node with several or a disabled one: an entry per
   block in the props section, the disabled flag in the top bit of the kind's length. `BlockOverride` names
   a block by (kind, nth from 0). Tests: `crates/scene/tests/blocks.rs`.
+- **Tag list, Problems tab, kept edits (2026-12-27, ADR 0104, issue #335):** no format changes.
+  - `assets/tags.ron` (`trino_scene::tags`, `Library::tags`), optional: with it `scene check` refuses
+    any other tag and the Inspector's "+ tag" menu offers the list. The bake does not ask.
+  - `trino_asset_pipeline::scene_check` (`Checker`, `Problem`) **is** `cargo xtask scene check`; a new
+    rule goes there, so that the terminal and the editor say the same. `Resolved::warned(i)` is whose
+    warning `i` is: warn while the entity is visited, or through `warn_of`.
+  - Editor: `panels/problems.rs` (Window › Problems; each save checks the saved file on a thread, a click
+    leads to the entity), `autosave.rs` (`target/editor/autosave/<session>/`, a held file lock says the
+    editor lives; the next start offers what a dead one left). `TRINO_EDITOR_AUTOSAVE=<seconds>|off`;
+    scripted runs keep nothing.
+  - Tests: `crates/asset-pipeline/tests/scene_check.rs`, `crates/editor/src/ui_tests_problems.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that

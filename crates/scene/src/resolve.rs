@@ -248,6 +248,10 @@ pub struct Resolved {
     pub items: Vec<DrawItem>,
     /// Missing prefabs/materials, cycles, stale overrides — never fatal.
     pub warnings: Vec<String>,
+    /// Whose each of [`warnings`](Self::warnings) is, in the same order: the
+    /// entity's index path (a prefab part's is its instance's), empty for
+    /// one that is the scene's. Ask with [`Resolved::warned`].
+    warned: Vec<Vec<usize>>,
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
@@ -277,6 +281,22 @@ pub struct Resolved {
 }
 
 impl Resolved {
+    /// The entity warning `i` is about: its index path, `None` when it is
+    /// the scene's own.
+    pub fn warned(&self, i: usize) -> Option<&[usize]> {
+        self.warned
+            .get(i)
+            .map(Vec::as_slice)
+            .filter(|p| !p.is_empty())
+    }
+
+    /// The warnings nobody has yet are `path`'s.
+    fn warn_of(&mut self, path: &[usize]) {
+        if self.warned.len() < self.warnings.len() {
+            self.warned.resize(self.warnings.len(), path.to_vec());
+        }
+    }
+
     /// A props problem: a warning every tool shows, and an error for the
     /// tools that write the scene out ([`Resolved::props_errors`]).
     fn props_problem(&mut self, message: String) {
@@ -404,6 +424,8 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
             "{}: its light's shadow needs `environment.linear_light`, which is off",
             first.name
         ));
+        let owner = first.owner.clone();
+        ctx.out.warn_of(&owner);
     }
     ctx.out
 }
@@ -439,6 +461,8 @@ fn link_portals(ctx: &mut Ctx) {
                     item.name
                 ));
                 item.vis = None;
+                let owner = item.owner.clone();
+                ctx.out.warn_of(&owner);
             }
         }
     }
@@ -477,6 +501,8 @@ fn link_props(ctx: &mut Ctx) {
         by_name.entry(item.name.as_str()).or_default().push(i);
     }
     let mut problems: Vec<String> = Vec::new();
+    // Whose each problem is: an index into the items.
+    let mut problem_of: Vec<usize> = Vec::new();
     let mut resolved: Vec<crate::NodeProps> = Vec::new();
     // kind -> key -> (type, first entity that has it).
     let mut schema: std::collections::BTreeMap<
@@ -555,6 +581,7 @@ fn link_props(ctx: &mut Ctx) {
                 fields,
             });
         }
+        problem_of.resize(problems.len(), i);
     }
     // What the writer refuses is a `scene check` error first; this only
     // speaks when nothing above did.
@@ -564,8 +591,13 @@ fn link_props(ctx: &mut Ctx) {
     {
         problems.push(e);
     }
-    for p in problems {
+    for (i, p) in problems.into_iter().enumerate() {
         ctx.out.props_problem(p);
+        // (The writer's own is the whole scene's.)
+        let owner = problem_of
+            .get(i)
+            .map(|&item| ctx.out.items[item].owner.clone());
+        ctx.out.warn_of(&owner.unwrap_or_default());
     }
     ctx.out.props = resolved;
 }
@@ -1030,6 +1062,7 @@ fn visit(
                     let outer_scope = ctx.scope.replace(format!("{name}/{}", root.name));
                     // The instanced prefab is the object itself: it takes the
                     // variant's scale like a model would.
+                    ctx.out.warn_of(owner);
                     visit(ctx, &root, owner, &matrix, own, &name, true);
                     ctx.scope = outer_scope;
                     ctx.stack.pop();
@@ -1039,6 +1072,8 @@ fn visit(
         }
     }
 
+    // (What a child warns about is the child's.)
+    ctx.out.warn_of(owner);
     for (i, child) in e.children.iter().enumerate() {
         // Prefab parts keep pointing at the instance owner.
         let child_owner: Vec<usize> = if from_prefab {

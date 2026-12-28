@@ -18,6 +18,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::changes::{each_ref, is_relative};
 use crate::resolve::name_matches;
 use crate::{Entity, Scene, VisComponent};
 
@@ -191,23 +192,15 @@ fn relink(entities: &mut [Entity], from: &[String], to: &[String]) {
         }
     };
     let rooms = rooms(entities, from, to);
+    for e in &mut *entities {
+        each_ref(e, false, &mut |r, nested| {
+            // (`./x` in what an instance changes is of that instance.)
+            if !(nested && is_relative(r)) {
+                follow(r);
+            }
+        });
+    }
     each_mut(entities, &mut |e| {
-        for p in e.blocks_mut() {
-            for f in &mut p.fields {
-                f.value.each_ref_mut("", &mut |_, r| follow(r));
-            }
-        }
-        for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
-            let blocks = o.blocks.iter_mut().flat_map(|b| &mut b.fields);
-            for f in o.props.iter_mut().chain(blocks) {
-                f.value.each_ref_mut("", &mut |_, r| {
-                    // (`./x` is of the instance it is in.)
-                    if *r != "." && !r.starts_with("./") {
-                        follow(r)
-                    }
-                });
-            }
-        }
         if let Some(VisComponent::Portal { a, b, .. }) = &mut e.vis {
             for name in [a, b] {
                 let new = rooms.iter().find_map(|room| room.follow(name));
@@ -266,9 +259,13 @@ fn rooms(entities: &[Entity], from: &[String], to: &[String]) -> Vec<Room> {
     out
 }
 
+/// `list` and all there is under it, what its instances add included.
 fn walk(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
     for e in list {
         f(e);
+        for o in e.prefab.iter().flat_map(|i| &i.overrides) {
+            walk(&o.added, f);
+        }
         walk(&e.children, f);
     }
 }
@@ -276,6 +273,9 @@ fn walk(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
 fn each_mut(list: &mut [Entity], f: &mut dyn FnMut(&mut Entity)) {
     for e in list {
         f(e);
+        for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
+            each_mut(&mut o.added, f);
+        }
         each_mut(&mut e.children, f);
     }
 }

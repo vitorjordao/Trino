@@ -395,7 +395,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **A level in several files** (GitHub #337, [ADR 0105](docs/adr/0105-levels-in-several-files.md)):
   `parts: ["valley/north", "valley/river"]` in a scene lists other scene files whose entities are in it.
   It bakes, exports, plays and is checked as if it were one file, with the same bytes; references cross
-  the files. Scenes are v17, written only for a level with parts. A project's own tool that reads scenes reads
+  the files. A game that is running gets the level again when any of its files is saved. Scenes are v17,
+  written only for a level with parts. A project's own tool that reads scenes reads
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
   (`part`, `parts`).
   - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has

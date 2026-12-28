@@ -364,3 +364,65 @@ fn a_watched_folder_that_is_a_link_keeps_the_name_it_was_given() {
         assert_eq!(told.files, [named]);
     }
 }
+
+/// A level the manifest has in a folder of the game's own (issue #337): a save
+/// of one of its parts there bakes it, one that is listed only now too, and
+/// a scene beside them that is in no level bakes nothing.
+#[test]
+fn a_part_saved_in_a_folder_of_the_games_own_bakes_its_level() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let level = |parts: &str| {
+        let text = format!("(version: 17, name: \"bay\", parts: [{parts}], entities: [])");
+        std::fs::write(root.join("levels/bay.scene.ron"), text).unwrap();
+    };
+    let scene = |file: &str, entity: &str| {
+        let text = format!("(version: 11, name: \"s\", entities: [(name: \"{entity}\")])");
+        std::fs::write(root.join(file), text).unwrap();
+    };
+    for d in ["assets", "levels/bay"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let manifest = "version = 1\n[scenes.bay]\nfile = \"levels/bay.scene.ron\"\n";
+    std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+    level("\"bay/north\"");
+    for name in ["north", "south"] {
+        scene(&format!("levels/bay/{name}.scene.ron"), "one");
+    }
+    let out = root.join("target/out");
+    let stamp = root.join("target/out.trino-stamp");
+    bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel::<Changed>();
+    let also = ["levels".into()];
+    let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    // The handles that were baked by the time it was told of `file`.
+    let told = |file: &str| -> Vec<u32> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut ids = Vec::new();
+        while let Ok(c) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            ids.extend(c.ids);
+            if c.files.iter().any(|f| f == file) {
+                return ids;
+            }
+        }
+        panic!("never told of {file}");
+    };
+    let bay = asset_id("scenes/bay");
+    scene("levels/bay/north.scene.ron", "two");
+    assert_eq!(told("levels/bay/north.scene.ron"), [bay]);
+    let _ = std::fs::remove_file(&stamp);
+    scene("levels/bay/south.scene.ron", "two");
+    assert_eq!(told("levels/bay/south.scene.ron"), [0u32; 0]);
+    assert!(!stamp.exists(), "it is in no level");
+    level("\"bay/north\", \"bay/south\"");
+    assert_eq!(told("levels/bay.scene.ron"), [bay]);
+    scene("levels/bay/south.scene.ron", "three");
+    assert_eq!(told("levels/bay/south.scene.ron"), [bay]);
+}

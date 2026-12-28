@@ -137,10 +137,10 @@ fn plain(path: &Path) -> PathBuf {
 /// project's folders in `also` (`levels`, written by a bake of its own; one
 /// that does not exist yet is left out). A file in one of these is named as
 /// `also` names the folder, which may be a link to anywhere. A scene of the
-/// manifest's in one of them is baked, as those of `scenes/` are. `on_change`
-/// runs after the rebake,
-/// and also when the bake failed or had nothing to do: a game that reads the
-/// file itself wants to know all the same.
+/// manifest's in one of them is baked, as those of `scenes/` are, and so is a
+/// level when one of its parts is saved there. `on_change` runs after the
+/// rebake, and also when the bake failed or had nothing to do: a game that
+/// reads the file itself wants to know all the same.
 pub fn watch_project<F: Fn(Changed) + Send + 'static>(
     assets_root: PathBuf,
     platform: Platform,
@@ -195,13 +195,22 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         PathBuf::from("prefabs"),
         PathBuf::from(crate::ui::UI_DIR),
     ];
-    // The manifest's scenes, by file.
+    // The manifest's scenes, by file, and the parts of those that are levels.
     let scenes = {
         let root = assets_root.clone();
+        let project = project.clone().unwrap_or_default();
         move || -> Vec<PathBuf> {
-            crate::Manifest::load(&root.join("manifest.toml"))
-                .map(|m| m.scenes.values().map(|s| plain(s.file.as_ref())).collect())
-                .unwrap_or_default()
+            let Ok(manifest) = crate::Manifest::load(&root.join("manifest.toml")) else {
+                return Vec::new();
+            };
+            let scenes = manifest.scenes.values().map(|s| plain(s.file.as_ref()));
+            let mut all: Vec<PathBuf> = scenes.collect();
+            let files: Vec<PathBuf> = all.iter().map(|f| project.join(f)).collect();
+            for (_, parts) in trino_scene::level::parts_of(&files) {
+                let parts = parts.iter().filter_map(|p| p.strip_prefix(&project).ok());
+                all.extend(parts.map(plain));
+            }
+            all
         }
     };
 

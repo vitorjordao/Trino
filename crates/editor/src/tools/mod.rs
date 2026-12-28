@@ -10,6 +10,9 @@
 //! | [`turn`] | rotations in 64 bits, and back to the angles people wrote |
 //! | [`group`] | a selection moved, turned and stretched about a pivot |
 //! | [`gizmo`], [`drag`] | the handles drawn, and a drag on one |
+//! | [`knobs`] | the Shape tool: dots on colliders, lights, props and the sun |
+//! | [`volume`] | a box, a ball, a capsule or a place, and what a dot does to it |
+//! | [`prop_gizmo`] | the gizmos a project's schema gives its props |
 //! | [`targets`] | the vertices and the surfaces a drag lands on |
 //! | [`wire`] | the wireframe view |
 //!
@@ -22,12 +25,15 @@ pub mod drag;
 pub mod gizmo;
 pub mod group;
 pub mod handle;
+pub mod knobs;
+pub mod prop_gizmo;
 pub mod snap;
 pub mod targets;
 #[cfg(test)]
 mod tests;
 pub mod turn;
 pub mod ui;
+pub mod volume;
 pub mod wire;
 
 use std::path::PathBuf;
@@ -92,6 +98,8 @@ pub struct Held {
     pub snap: Snap,
     pub vertex: bool,
     pub surface: bool,
+    /// A face takes the one across from it along (Shift).
+    pub both: bool,
 }
 
 /// What a selection's [`Body`] was gathered from.
@@ -114,6 +122,8 @@ pub struct Tools {
     pub surface: bool,
     pub align: bool,
     drag: Option<Active>,
+    /// The dot of the Shape tool being dragged.
+    hold: Option<knobs::Hold>,
     body: Option<(Of, Body)>,
     shapes: Shapes,
     pub work: Work,
@@ -213,17 +223,25 @@ impl Tools {
                 },
                 vertex: self.vertex ^ (!typing && !command && i.key_down(egui::Key::V)),
                 surface: self.surface ^ (command && shift),
+                both: shift && !command,
             }
         })
     }
 
     pub fn dragging(&self) -> bool {
-        self.drag.is_some()
+        self.drag.is_some() || self.hold.is_some()
     }
 
     /// The handle being dragged.
     pub fn dragged(&self) -> Option<Handle> {
         self.drag.as_ref().map(|d| d.drag.handle)
+    }
+
+    /// The tool of the drag going on, to its end: a tool's key meanwhile is
+    /// for what comes after it.
+    pub fn busy(&self) -> Option<GizmoMode> {
+        let shape = self.hold.as_ref().map(|_| GizmoMode::Shape);
+        self.drag.as_ref().map(|d| d.drag.mode).or(shape)
     }
 
     fn colliders(&self) -> bool {
@@ -435,6 +453,7 @@ impl Tools {
     /// The mouse let go.
     pub fn end(&mut self) {
         self.drag = None;
+        self.hold = None;
         self.shapes.clear();
     }
 

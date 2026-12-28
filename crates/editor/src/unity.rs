@@ -33,6 +33,7 @@ pub const SECTIONS: &[Section] = &[
             ("Arrow keys", "Walk forward / back / sideways"),
             ("F", "Frame the selection"),
             ("Q W E R", "View, Move, Rotate, Scale tools"),
+            ("T", "Shape tool (Edit Collider, a light's handles)"),
             ("X", "World / local axes (Global / Local)"),
             ("Z", "Active entity / selection's center (Pivot / Center)"),
             ("Hold Ctrl while dragging", "Snap (the magnet keeps it on)"),

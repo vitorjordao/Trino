@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::anim::{bare, bare_ser};
 use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 
+/// v13: a particle effect and a camera on an entity (issue #339, ADR 0107).
 /// v12: more types of field in the blocks (issue #326, ADR 0098).
 /// v11: several blocks of props on an entity, and what an instance changes in
 /// each (`blocks`, issue #325, ADR 0097). v10: an exact rotation beside the angles (`transform.quat`, issue #327,
@@ -28,7 +29,7 @@ use crate::{ColliderComponent, Entity, ShadowComponent, Transform};
 /// per-platform variants (`platforms`, see [`crate::platform`]). Files of every
 /// version load unchanged, and are written with the lowest one that holds
 /// them, from [`PREFAB_BASE_VERSION`] up, as scenes are.
-pub const PREFAB_VERSION: u32 = 12;
+pub const PREFAB_VERSION: u32 = 13;
 
 /// The version of a prefab that uses nothing a later one added.
 pub const PREFAB_BASE_VERSION: u32 = 9;
@@ -127,7 +128,9 @@ impl Prefab {
 
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
-        if crate::uses_types(&self.root) {
+        if crate::carried::uses(&self.root) {
+            13
+        } else if crate::uses_types(&self.root) {
             12
         } else if crate::uses_blocks(&self.root) {
             11

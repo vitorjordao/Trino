@@ -172,6 +172,51 @@ impl Kept {
     }
 }
 
+/// What is wrong with the parts put away, which the views' [`Resolved`] does
+/// not have: their problems are not gone.
+#[derive(Default)]
+pub struct Away {
+    of: Option<(Content, Vec<u16>, bool)>,
+    /// Whose each is, and what.
+    pub said: Vec<(Option<Vec<usize>>, String)>,
+}
+
+impl Away {
+    /// Resolve those parts alone, when something of them may have changed. (An
+    /// edit of the ones in sight changes nothing of theirs.)
+    pub fn refresh(&mut self, content: Content, (doc, lib): (&Doc, &Library)) {
+        let away = doc.away();
+        if away.is_empty() {
+            *self = Away::default();
+            return;
+        }
+        let linear = doc.scene.environment.linear_light.is_some();
+        let theirs = |p: &[usize]| doc.is_away(p) || self.whose().any(|w| w.starts_with(p));
+        if let Some(((rev, lib_rev, generation), was, light)) = &self.of
+            && (*lib_rev, *generation, *light) == (content.1, content.2, linear)
+            && *was == away
+            && let Some(places) = doc.since(*rev)
+            && let Some(paths) = places.entities()
+            && !paths.into_iter().any(theirs)
+        {
+            self.of = Some((content, away, linear));
+            return;
+        }
+        let files = 0..=doc.scene.parts.len() as u16;
+        let others: Vec<u16> = files.filter(|f| !away.contains(f)).collect();
+        let mut out = Resolved::default();
+        resolve_without_into(&mut out, &doc.scene, lib, 1.0, Target::Pc, &others);
+        let whose = |i| out.warned(i).map(<[usize]>::to_vec);
+        let said = out.warnings.iter().enumerate();
+        self.said = said.map(|(i, m)| (whose(i), m.clone())).collect();
+        self.of = Some((content, away, linear));
+    }
+
+    fn whose(&self) -> impl Iterator<Item = &Vec<usize>> {
+        self.said.iter().filter_map(|(whose, _)| whose.as_ref())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

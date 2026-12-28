@@ -234,11 +234,15 @@ impl App {
     /// ([`App::problems_count`]): the open document's, then the last check's
     /// that are not among them.
     pub fn problems(&self, some: std::ops::Range<usize>) -> Vec<Row> {
-        let said = &self.resolved.warnings;
-        let live = some.start.min(said.len())..some.end.min(said.len());
-        let rest = some.start.max(said.len())..some.end.max(said.len());
+        let (seen, away) = (&self.resolved.warnings, &self.away.said);
+        let said = seen.len() + away.len();
+        let live = some.start.min(said)..some.end.min(said);
+        let rest = some.start.max(said)..some.end.max(said);
         let live = live.map(|i| {
-            let entity = self.resolved.warned(i).map(<[usize]>::to_vec);
+            let (entity, message) = match i.checked_sub(seen.len()) {
+                None => (self.resolved.warned(i).map(<[usize]>::to_vec), &seen[i]),
+                Some(i) => (away[i].0.clone(), &away[i].1),
+            };
             let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
             // (Of a level in several files, where its own file has it.)
             let (file, entity) = match entity.map(|p| self.doc.in_file(&p)) {
@@ -250,28 +254,41 @@ impl App {
                 file: Some(file.to_path_buf()),
                 entity,
                 name: at.unwrap_or_default(),
-                message: said[i].clone(),
+                message: message.clone(),
                 live: true,
                 across: None,
                 levels: Vec::new(),
                 shared: false,
             }
         });
-        let checked = self.checked_only().skip(rest.start - said.len());
+        let checked = self.checked_only().skip(rest.start - said);
         live.chain(checked.take(rest.len()).cloned()).collect()
     }
 
     /// The last check's problems the open document does not say itself.
     fn checked_only(&self) -> impl Iterator<Item = &Row> {
         let checked = self.problems.checked.iter().flat_map(|c| &c.rows);
-        // (Of a level in several files it says its parts' too.)
-        let here = |r: &Row| r.file.as_ref().is_some_and(|f| self.doc.holds(f));
-        checked.filter(move |r| !r.live || !here(r))
+        checked.filter(|r| !r.live || !self.said_here(r))
+    }
+
+    /// Does the open document say what `row` does, which is of a file's
+    /// entities? Of a level in several files it says its parts' too, as they
+    /// are in it: not what is wrong with one in another level only.
+    fn said_here(&self, row: &Row) -> bool {
+        let (doc, file) = (&self.doc, row.file.as_ref());
+        let Some(file) = file.filter(|f| doc.holds(f)) else {
+            return false;
+        };
+        let here = row.levels.is_empty() || *file == doc.path || row.levels.contains(&doc.path);
+        // (Those put away are resolved without the rest: only the check sees
+        // that a path which starts in the rest leads nowhere.)
+        let away = || self.away.said.iter().any(|(_, m)| *m == row.message);
+        here && (!doc.is_file_away(file) || away())
     }
 
     /// How many [`App::problems`] there are, for the tab's title.
     pub fn problems_count(&self) -> usize {
-        self.resolved.warnings.len() + self.checked_only().count()
+        self.resolved.warnings.len() + self.away.said.len() + self.checked_only().count()
     }
 
     /// Check what was just saved.
@@ -314,6 +331,12 @@ impl App {
         let Some(file) = &row.file else { return };
         if self.doc.holds(file) {
             if let Some(path) = row.placed(&self.doc) {
+                // (Hidden, there is nothing to frame.)
+                if let Some(part) = self.doc.whose(&path).checked_sub(1)
+                    && self.doc.is_away(&path)
+                {
+                    self.cmds.push(Cmd::PutAway(part, false));
+                }
                 self.open_ancestors(&path);
                 self.cmds.push(Cmd::Select(Some(path.clone())));
                 self.cmds.push(Cmd::Focus(path));

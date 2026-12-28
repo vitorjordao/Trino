@@ -693,6 +693,8 @@ pub struct App {
     /// The scene as the Game view's profile sees it: that platform's
     /// variants applied (the PC one when it simulates the PC).
     pub resolved_game: Resolved,
+    /// The problems of the parts put away.
+    pub away: crate::kept::Away,
     pub scene_view: Viewport,
     pub game_view: Viewport,
     pub thumbs: Thumbnailer,
@@ -1236,6 +1238,7 @@ impl App {
             asset_sel: None,
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
+            away: Default::default(),
             scene_view,
             game_view,
             thumbs,
@@ -1531,6 +1534,7 @@ impl App {
         let pc = trino_scene::Target::Pc;
         let out = &mut self.resolved;
         let work = self.kept.refresh(out, content, from, time, pc);
+        self.away.refresh(content, from);
         if work == Work::All {
             // (A part resolved again has the names and the blocks it had.)
             self.names = Default::default();
@@ -4170,16 +4174,21 @@ impl App {
                 if w > 0 {
                     ui.label(RichText::new(format!("{} {w}", icon::WARNING)).color(c::WARN));
                 }
-                if !self.resolved.warnings.is_empty() {
-                    let text = RichText::new(format!(
-                        "{} {} scene issue(s)",
-                        icon::WARNING,
-                        self.resolved.warnings.len()
-                    ));
+                let away = self.away.said.iter().map(|(_, m)| m);
+                let issues: Vec<&str> = self
+                    .resolved
+                    .warnings
+                    .iter()
+                    .chain(away)
+                    .map(String::as_str)
+                    .collect();
+                if !issues.is_empty() {
+                    let text =
+                        RichText::new(format!("{} {} scene issue(s)", icon::WARNING, issues.len()));
                     let label = egui::Label::new(text.color(c::WARN));
                     let r = ui
                         .add(label.sense(egui::Sense::click()))
-                        .on_hover_text(self.resolved.warnings.join("\n"));
+                        .on_hover_text(issues.join("\n"));
                     if r.clicked() {
                         self.cmds.push(Cmd::FocusTab(Tab::Problems));
                     }

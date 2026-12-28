@@ -106,6 +106,31 @@ fn read(path: &Path) -> (Vec<PathBuf>, Result<Scene, String>) {
     }
 }
 
+/// What `read` gives, with the stamp of its files from before they were read: a
+/// file saved during the read is a change still to come. `known` is the list as
+/// it was; a level that names other parts now is read again under its new one.
+fn read_stamped(
+    path: &Path,
+    known: &[PathBuf],
+    read: impl Fn(&Path) -> (Vec<PathBuf>, Result<Scene, String>),
+) -> (u128, Vec<PathBuf>, Result<Scene, String>) {
+    let mut files = known.to_vec();
+    let mut tries = 4;
+    loop {
+        let stamp = fingerprint(&files);
+        let (now, scene) = read(path);
+        if now == files {
+            return (stamp, now, scene);
+        }
+        tries -= 1;
+        if tries == 0 {
+            // A list that changes at every look: no stamp, so the next look reads.
+            return (0, now, scene);
+        }
+        files = now;
+    }
+}
+
 /// Materials + prefabs + baked model bounds (for `Auto` colliders).
 fn load_library() -> Library {
     let mut lib = Library::load(Path::new(""));
@@ -115,7 +140,7 @@ fn load_library() -> Library {
 
 impl ScenePlayer {
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let (files, scene) = read(&path);
+        let (stamp, files, scene) = read_stamped(&path, std::slice::from_ref(&path), read);
         let scene = scene?;
         let lib = load_library();
         for e in &lib.errors {
@@ -129,7 +154,7 @@ impl ScenePlayer {
         );
         let dist = d.dot(d).sqrt().max(1.0);
         let player = ScenePlayer {
-            stamp: fingerprint(&files),
+            stamp,
             files,
             path,
             yaw: d.x.atan2(-d.z),
@@ -184,8 +209,8 @@ impl ScenePlayer {
         if fingerprint(&self.files) == self.stamp {
             return;
         }
-        let (files, scene) = read(&self.path);
-        self.stamp = fingerprint(&files);
+        let (stamp, files, scene) = read_stamped(&self.path, &self.files, read);
+        self.stamp = stamp;
         self.files = files;
         match scene {
             Ok(scene) => {
@@ -489,5 +514,66 @@ mod tests {
             r#"(version: 11, name: "b", entities: [(name: "four")])"#,
         );
         assert_eq!(look(&mut p), ["own", "one", "four"]);
+
+        // A part the level names only now is looked at from then on.
+        let c = |entity: &str| {
+            let text = format!(r#"(version: 11, name: "c", entities: [(name: "{entity}")])"#);
+            file("c", &text)
+        };
+        c("five");
+        file(
+            "l",
+            r#"(version: 17, name: "l", parts: ["a", "c"], entities: [(name: "own")])"#,
+        );
+        assert_eq!(look(&mut p), ["own", "one", "five"]);
+        c("six");
+        assert_eq!(look(&mut p), ["own", "one", "six"]);
+    }
+
+    /// The stamp is from before the read: a part saved after it was read and
+    /// before the player is done is seen at the next look.
+    #[test]
+    fn a_part_saved_during_the_read_is_a_change_still_to_come() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(format!("{name}.scene.ron"));
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let part = |entity: &str| {
+            let text = format!(r#"(version: 11, name: "a", entities: [(name: "{entity}")])"#);
+            write("a", &text)
+        };
+        let level = write(
+            "l",
+            r#"(version: 17, name: "l", parts: ["a"], entities: [])"#,
+        );
+        let a = part("one");
+        let reads = std::cell::Cell::new(0);
+        let (stamp, files, scene) =
+            read_stamped(&level, std::slice::from_ref(&level), |path: &Path| {
+                let got = read(path);
+                reads.set(reads.get() + 1);
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                part("two");
+                got
+            });
+        assert_eq!(files, [level.clone(), a]);
+        // Once for the list, once under it: no more for a level that stays.
+        assert_eq!(reads.get(), 2);
+        assert_eq!(scene.unwrap().entities[0].name, "two");
+        assert_ne!(stamp, fingerprint(&files));
+
+        // A list that never settles ends, and is read again at the next look.
+        let turn = std::cell::Cell::new(0);
+        let (stamp, files, _) = read_stamped(&level, &[], |_| {
+            turn.set(turn.get() + 1);
+            (
+                vec![PathBuf::from(turn.get().to_string())],
+                Err(String::new()),
+            )
+        });
+        assert_eq!((stamp, turn.get()), (0, 4));
+        assert_eq!(files, [PathBuf::from("4")]);
     }
 }

@@ -9,10 +9,13 @@
 //! - `assets check [--json]`: every scene's `requires` and cell groups are
 //!   declared, every asset a scene draws is in boot or in one of them, and
 //!   each scene's groups fit every console tier with all its rooms loaded
-//!   (an exterior camera sees every cell).
+//!   (an exterior camera sees every cell). A scene is a file of `scenes/`, a
+//!   level with its parts, or one the manifest names; a level the manifest
+//!   names only the parts of is loaded in pieces, and each piece has to fit.
 //! - `assets group <logical> <g1,g2|boot> [--json]`: put an asset in groups
 //!   (declaring new ones), the editor's group chips.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -68,10 +71,17 @@ fn parse_tier(s: &str) -> Option<HwTier> {
 struct SceneFile {
     file: String,
     scene: Scene,
+    /// A level the game never has loaded whole: the manifest names some of its
+    /// parts as scenes of their own, and not the level (ADR 0105 §4). Its
+    /// groups are never in RAM together, so no budget is held to their sum.
+    in_pieces: bool,
 }
 
-/// `scenes/*.scene.ron`, sorted.
-fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
+/// `scenes/*.scene.ron`, sorted, then the other files the manifest names. A
+/// part of a level is in the level, and in the list only when the manifest
+/// names it too, as a scene the game loads by itself.
+fn scenes(root: &Path, manifest: &Manifest) -> Result<Vec<SceneFile>, String> {
+    use trino_scene::level::{parts_of, real_file, without_parts};
     let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
         .map(|d| {
             d.flatten()
@@ -81,8 +91,23 @@ fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
         })
         .unwrap_or_default();
     files.sort();
-    // (A part of a level is in the level: alone it names what it has not got.)
-    trino_scene::level::without_parts(files)
+    let mut known: BTreeSet<PathBuf> = files.iter().map(|f| real_file(f)).collect();
+    let mut declared = BTreeSet::new();
+    for scene in manifest.scenes.values() {
+        let file = root.join(&scene.file);
+        declared.insert(real_file(&file));
+        if known.insert(real_file(&file)) {
+            files.push(file);
+        }
+    }
+    let is_declared = |f: &Path| declared.contains(&real_file(f));
+    let whole = without_parts(files.clone());
+    files.retain(|f| whole.contains(f) || is_declared(f));
+    let pieces = parts_of(&files).into_iter();
+    let pieces = pieces
+        .filter(|(level, parts)| !is_declared(level) && parts.iter().any(|part| is_declared(part)));
+    let pieces: BTreeSet<PathBuf> = pieces.map(|(level, _)| level).collect();
+    files
         .into_iter()
         .map(|p| {
             let scene = Scene::load(&p)?;
@@ -91,7 +116,11 @@ fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
                 .unwrap_or(&p)
                 .to_string_lossy()
                 .replace('\\', "/");
-            Ok(SceneFile { file, scene })
+            Ok(SceneFile {
+                file,
+                scene,
+                in_pieces: pieces.contains(&p),
+            })
         })
         .collect()
 }
@@ -154,9 +183,11 @@ fn report(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {
         }
     }
     let assets = root.join("assets");
-    let scenes = scenes(root)?;
+    let manifest = Manifest::load(&assets.join("manifest.toml"))?;
+    let scenes = scenes(root, &manifest)?;
     let extra: Vec<(String, Vec<String>)> = scenes
         .iter()
+        .filter(|s| !s.in_pieces)
         .map(|s| {
             (
                 format!("scene {}", s.scene.name),
@@ -310,8 +341,11 @@ impl PlanReport {
 /// (`trino_asset_pipeline::groups::scene_problems`), then every console
 /// tier's RAM with all of them loaded.
 fn scene_problems(
-    file: &str,
-    scene: &Scene,
+    SceneFile {
+        file,
+        scene,
+        in_pieces,
+    }: &SceneFile,
     lib: &Library,
     manifest: &Manifest,
     plans: &[MemoryPlan],
@@ -322,7 +356,7 @@ fn scene_problems(
         .collect();
     let all = groups::scene_groups(scene);
     let refs: Vec<&str> = all.iter().map(String::as_str).collect();
-    for plan in plans {
+    for plan in plans.iter().filter(|_| !in_pieces) {
         if let Err(e) = plan.check(&refs) {
             out.push(format!("{file}: {e}"));
         }
@@ -333,7 +367,7 @@ fn scene_problems(
 fn check(root: &Path, json: bool) -> Result<bool, String> {
     let manifest = Manifest::load(&root.join("assets/manifest.toml"))?;
     let lib = crate::scene::load_library(root);
-    let scenes = scenes(root)?;
+    let scenes = scenes(root, &manifest)?;
     let plans: Vec<MemoryPlan> = consoles()
         .into_iter()
         .map(|(p, t)| memory::plan(&root.join("assets"), p, t))
@@ -341,16 +375,22 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
     let mut problems = Vec::new();
     let mut rows = Vec::new();
     for s in &scenes {
-        let p = scene_problems(&s.file, &s.scene, &lib, &manifest, &plans);
+        let p = scene_problems(s, &lib, &manifest, &plans);
         rows.push(serde_json::json!({
             "file": s.file,
+            "in_pieces": s.in_pieces,
             "requires": s.scene.requires,
             "cell_groups": s.scene.cell_groups().into_iter().map(|(c, g)| serde_json::json!({ "cell": c, "groups": g })).collect::<Vec<_>>(),
             "problems": p,
         }));
         if !json {
             if p.is_empty() {
-                println!("ok  {} (requires {:?})", s.file, s.scene.requires);
+                let pieces = if s.in_pieces {
+                    ", loaded in pieces"
+                } else {
+                    ""
+                };
+                println!("ok  {} (requires {:?}{pieces})", s.file, s.scene.requires);
             } else {
                 for e in &p {
                     eprintln!("error: {e}");

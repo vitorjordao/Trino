@@ -76,8 +76,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   (scene camera at N64/3DS/PC resolution and look), Hierarchy tree (parenting by drag,
   rename, visibility, prefab instances), Inspector (components, inline material editing,
   prefab overrides, scene environment), Assets browser (rendered thumbnails), Console,
-  toasts, status bar. Snapshot **undo/redo**, copy/paste entities **as RON** (Ctrl+C/V —
-  round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
+  toasts, status bar. **Undo/redo** (a step holds what the edit changed), copy/paste entities **as
+  RON** (Ctrl+C/V — round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
   scene (`TRINO_SCENE`, live reload) or the game, in a separate process. Every UI action
   writes a text file.
   Agent hooks: the `editor` skill.
@@ -1161,9 +1161,11 @@ since #122.
   - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
     cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
   - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
-    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player and `scene shot`
-    (the editor plays none yet). `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player, `scene shot` and
+    the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
   - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
+  - Editor: `carried.rs` (the effects in both views, looking through a camera, the selected one's picture).
+    What a shot of the scene draws goes in `Viewport::draw_shot`; tests in `ui_tests_carried.rs`.
   - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
     platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web

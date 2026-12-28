@@ -57,6 +57,7 @@ mod splice;
 pub use splice::lost_comments;
 pub mod steam;
 pub mod tags;
+pub mod tally;
 pub mod tuning;
 pub mod ui;
 
@@ -74,7 +75,10 @@ pub use prefab::{
 };
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use replace::Replaced;
-pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
+pub use resolve::{
+    DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
+    resolve_part,
+};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
@@ -1351,7 +1355,7 @@ impl Entity {
 
 /// Local transform relative to the parent. 3D world is Y-up (meters);
 /// sprites read `pos.x/pos.y` as screen pixels (Y-down) and `rot.z`.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct Transform {
     pub pos: [f32; 3],
     /// Euler XYZ, **degrees** (human- and AI-friendly).
@@ -1368,6 +1372,19 @@ pub struct Transform {
     )]
     pub quat: Option<[f32; 4]>,
     pub scale: [f32; 3],
+}
+
+impl PartialEq for Transform {
+    fn eq(&self, other: &Self) -> bool {
+        tally::compare();
+        let Transform {
+            pos,
+            rot,
+            quat,
+            scale,
+        } = self;
+        (pos, rot, quat, scale) == (&other.pos, &other.rot, &other.quat, &other.scale)
+    }
 }
 
 impl Default for Transform {
@@ -2075,6 +2092,7 @@ impl Scene {
     /// live in the prefab files.
     pub fn asset_refs(&self) -> Vec<String> {
         fn walk(e: &Entity, out: &mut Vec<String>) {
+            tally::visit();
             if let Some(s) = &e.sprite {
                 out.push(s.path.clone());
             }
@@ -2116,24 +2134,28 @@ impl Scene {
 
     /// The groups of the scene's cells, by name path, in cell order.
     pub fn cell_groups(&self) -> Vec<(String, Vec<String>)> {
-        fn walk(e: &Entity, path: &str, out: &mut Vec<(String, Vec<String>)>) {
-            let name = if path.is_empty() {
-                e.name.clone()
-            } else {
-                format!("{path}/{}", e.name)
-            };
+        fn walk<'a>(e: &'a Entity, path: &mut Vec<&'a str>, out: &mut Vec<(String, Vec<String>)>) {
+            tally::visit();
+            path.push(&e.name);
             if let Some(VisComponent::Cell { groups, .. }) = &e.vis
                 && !groups.is_empty()
             {
-                out.push((name.clone(), groups.clone()));
+                let name = path
+                    .iter()
+                    .fold(String::new(), |above, name| match above.is_empty() {
+                        true => name.to_string(),
+                        false => format!("{above}/{name}"),
+                    });
+                out.push((name, groups.clone()));
             }
             for c in &e.children {
-                walk(c, &name, out);
+                walk(c, path, out);
             }
+            path.pop();
         }
-        let mut out = Vec::new();
+        let (mut path, mut out) = (Vec::new(), Vec::new());
         for e in &self.entities {
-            walk(e, "", &mut out);
+            walk(e, &mut path, &mut out);
         }
         out
     }
@@ -2251,6 +2273,7 @@ impl Scene {
     pub fn walk(&self, mut f: impl FnMut(&[usize], &Entity)) {
         fn rec(list: &[Entity], path: &mut Vec<usize>, f: &mut dyn FnMut(&[usize], &Entity)) {
             for (i, e) in list.iter().enumerate() {
+                tally::visit();
                 path.push(i);
                 f(path, e);
                 rec(&e.children, path, f);

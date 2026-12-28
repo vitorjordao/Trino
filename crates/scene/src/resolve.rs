@@ -17,7 +17,7 @@ use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 pub const MAX_PREFAB_DEPTH: usize = 16;
 
 /// One flattened entity.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct DrawItem {
     /// Path of the **scene** entity this item belongs to (for prefab parts:
     /// the instance entity) — what clicking it selects.
@@ -239,7 +239,7 @@ impl LodDraw {
 }
 
 /// A sprite in screen space (2D accumulation of the entity chain).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SpriteDraw {
     pub id: SpriteId,
     pub path: String,
@@ -252,7 +252,7 @@ pub struct SpriteDraw {
     pub flip_y: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Resolved {
     pub items: Vec<DrawItem>,
     /// Missing prefabs/materials, cycles, stale overrides — never fatal.
@@ -261,6 +261,10 @@ pub struct Resolved {
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
     warned: Vec<Vec<usize>>,
+    /// How many of them come from the entities one by one, in the order of the
+    /// tree, and how many with those of the portals, which come next. The rest
+    /// are of what props refer to, and of the light.
+    stages: [usize; 2],
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
@@ -317,6 +321,67 @@ impl Resolved {
 }
 
 impl Resolved {
+    /// A copy of all but the items.
+    pub fn but_items(&self) -> Resolved {
+        Resolved {
+            items: Vec::new(),
+            warnings: self.warnings.clone(),
+            warned: self.warned.clone(),
+            stages: self.stages,
+            cell_groups: self.cell_groups.clone(),
+            shadows: self.shadows,
+            stereo: self.stereo,
+            post: self.post,
+            linear_light: self.linear_light,
+            props: self.props.clone(),
+            props_errors: self.props_errors.clone(),
+        }
+    }
+
+    /// Have the scene's settings `from` has: all that does not come from an
+    /// entity.
+    pub fn take_settings(&mut self, from: &Resolved) {
+        // A new field does not compile until it is on one side or the other.
+        let Resolved {
+            items: _,
+            warnings: _,
+            warned: _,
+            stages: _,
+            cell_groups: _,
+            shadows,
+            stereo,
+            post,
+            linear_light,
+            props: _,
+            props_errors: _,
+        } = from;
+        self.shadows = *shadows;
+        self.stereo = *stereo;
+        self.post = *post;
+        self.linear_light = *linear_light;
+    }
+
+    /// The items of the entity at `path` and of all it holds: none when it is
+    /// hidden. (Items are in the order of the tree.)
+    pub fn under(&self, path: &[usize]) -> std::ops::Range<usize> {
+        self.under_from(0, path)
+    }
+
+    /// [`under`](Self::under), looked for from the item `from` on, which must
+    /// not come after it: quick when it is close, whatever the scene has.
+    pub fn under_from(&self, from: usize, path: &[usize]) -> std::ops::Range<usize> {
+        // How many of `items` come before the first that is not `before`.
+        fn run(items: &[DrawItem], before: impl Fn(&DrawItem) -> bool) -> usize {
+            let mut far = 1;
+            while far < items.len() && before(&items[far]) {
+                far *= 2;
+            }
+            items[..far.min(items.len())].partition_point(before)
+        }
+        let start = from + run(&self.items[from..], |i| i.owner.as_slice() < path);
+        start..start + run(&self.items[start..], |i| i.owner.starts_with(path))
+    }
+
     /// The surfaces blob and planar shadows land on
     /// (`Renderer::set_shadow_receivers`), in scene order.
     pub fn receivers(&self) -> Vec<ShadowPlane> {
@@ -385,11 +450,48 @@ struct Ctx<'a> {
     scope: Option<String>,
 }
 
+impl<'a> Ctx<'a> {
+    fn new(lib: &'a Library, time: f32, target: Target) -> Ctx<'a> {
+        Ctx {
+            lib,
+            target,
+            time,
+            out: Resolved::default(),
+            stack: Vec::new(),
+            added: HashMap::new(),
+            cell: NO_CELL,
+            cells: Vec::new(),
+            portals: Vec::new(),
+            scope: None,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct Parent2D {
     pos: [f32; 2],
     scale: [f32; 2],
     rot: f32,
+}
+
+impl Parent2D {
+    const ROOT: Parent2D = Parent2D {
+        pos: [0.0; 2],
+        scale: [1.0; 2],
+        rot: 0.0,
+    };
+
+    /// `t` under this parent.
+    fn place(&self, t: &crate::Transform) -> Parent2D {
+        Parent2D {
+            pos: [
+                self.pos[0] + t.pos[0] * self.scale[0],
+                self.pos[1] + t.pos[1] * self.scale[1],
+            ],
+            scale: [self.scale[0] * t.scale[0], self.scale[1] * t.scale[1]],
+            rot: self.rot + t.rot[2].to_radians(),
+        }
+    }
 }
 
 /// Resolve `scene` for the PC at animation time `time` (seconds; clips
@@ -402,37 +504,28 @@ pub fn resolve(scene: &Scene, lib: &Library, time: f32) -> Resolved {
 /// (`platforms`) is applied — another model, material or scale, hidden, or
 /// dropped with its subtree.
 pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> Resolved {
-    let mut ctx = Ctx {
-        lib,
-        target,
-        time,
-        out: Resolved {
-            shadows: scene.environment.core_shadows(),
-            stereo: scene.environment.core_stereo(),
-            post: scene.environment.core_post(),
-            linear_light: scene.environment.core_linear_light().is_some(),
-            ..Resolved::default()
-        },
-        stack: Vec::new(),
-        added: HashMap::new(),
-        cell: NO_CELL,
-        cells: Vec::new(),
-        portals: Vec::new(),
-        scope: None,
-    };
-    let p2 = Parent2D {
-        pos: [0.0; 2],
-        scale: [1.0; 2],
-        rot: 0.0,
-    };
+    let mut out = Resolved::default();
+    resolve_into(&mut out, scene, lib, time, target);
+    out
+}
+
+/// [`resolve_for`] into what `out` was, whatever it was: a large scene's
+/// items are megabytes, and their room is used again.
+pub fn resolve_into(out: &mut Resolved, scene: &Scene, lib: &Library, time: f32, target: Target) {
+    let mut ctx = Ctx::new(lib, time, target);
+    ctx.out = settings(scene);
+    ctx.out.items = std::mem::take(&mut out.items);
+    ctx.out.items.clear();
     for (i, e) in scene.entities.iter().enumerate() {
-        visit(&mut ctx, e, &[i], &Mat34::IDENTITY, p2, "", false);
+        let root = Parent2D::ROOT;
+        visit(&mut ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
     }
+    let alone = ctx.out.warnings.len();
     link_portals(&mut ctx);
+    ctx.out.stages = [alone, ctx.out.warnings.len()];
     link_props(&mut ctx);
-    let casts = |i: &&DrawItem| i.light.is_some_and(|l| l.shadow.strength > 0.0);
     if !ctx.out.linear_light
-        && let Some(first) = ctx.out.items.iter().find(casts)
+        && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
     {
         ctx.out.warnings.push(format!(
             "{}: its light's shadow needs `environment.linear_light`, which is off",
@@ -441,7 +534,172 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
         let owner = first.owner.clone();
         ctx.out.warn_of(&owner);
     }
-    ctx.out
+    *out = ctx.out;
+}
+
+/// What the scene's environment says, and nothing of its entities: nothing
+/// else here reads it.
+fn settings(scene: &Scene) -> Resolved {
+    Resolved {
+        shadows: scene.environment.core_shadows(),
+        stereo: scene.environment.core_stereo(),
+        post: scene.environment.core_post(),
+        linear_light: scene.environment.core_linear_light().is_some(),
+        ..Resolved::default()
+    }
+}
+
+/// Bring `out`, what [`resolve_for`] gave, up to date after a change of the
+/// scene's own fields (its environment, its groups) and of no entity (issue
+/// #329). False, with `out` untouched, when it reaches the entities: whether
+/// the light is linear, which a warning about one hangs on. Then resolve it
+/// all.
+pub fn resolve_environment(out: &mut Resolved, scene: &Scene) -> bool {
+    let new = settings(scene);
+    if new.linear_light != out.linear_light {
+        return false;
+    }
+    out.take_settings(&new);
+    true
+}
+
+/// Bring `out`, what [`resolve_for`] gave with the same library, time and
+/// target, up to date after a change inside the entity at `path` (it and
+/// what it holds): only that part is resolved again (issue #329). Gives the
+/// items it replaced, or `None`, with `out` untouched, when the change can
+/// reach further (an entity more, less or renamed, props, cells and portals,
+/// which lights cast, a warning that comes or goes). Then resolve it all.
+pub fn resolve_part(
+    out: &mut Resolved,
+    scene: &Scene,
+    lib: &Library,
+    time: f32,
+    target: Target,
+    path: &[usize],
+) -> Option<std::ops::Range<usize>> {
+    let range = out.under(path);
+    let first = out.items[range.clone()].first()?;
+    // What its ancestors hand down.
+    let (&at, above) = path.split_last()?;
+    let mut list = &scene.entities;
+    let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
+    for &i in above {
+        let e = list.get(i)?;
+        parent = parent.mul(&e.transform.matrix());
+        p2 = p2.place(&e.transform);
+        if !name.is_empty() {
+            name.push('/');
+        }
+        name.push_str(&e.name);
+        list = &e.children;
+    }
+    let mut ctx = Ctx::new(lib, time, target);
+    ctx.cell = first.cell;
+    ctx.out.items.reserve(range.len());
+    visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
+    if !out.warns_the_same(path, &ctx.out) {
+        return None;
+    }
+    // Nothing else but items: no list of the whole scene's (one a new kind of
+    // component fills counts without being named here).
+    let items = std::mem::take(&mut ctx.out.items);
+    (ctx.out.warnings, ctx.out.warned) = Default::default();
+    ctx.out.props_errors.clear();
+    let mut pairs = out.items[range.clone()].iter().zip(&items);
+    if items.len() != range.len()
+        || ctx.out != Resolved::default()
+        || !pairs.all(|(a, b)| a.gives_way(b))
+    {
+        return None;
+    }
+    for (slot, item) in out.items[range.clone()].iter_mut().zip(items) {
+        *slot = item;
+    }
+    Some(range)
+}
+
+impl Resolved {
+    /// Does the entity at `path`, with what it holds, warn about the same
+    /// things in `new`, which resolved it alone? (What is said of props and of
+    /// the light hangs on what [`DrawItem::gives_way`] looks at. A portal with
+    /// a warning is no volume of its item any more: nothing tells whether the
+    /// entity still has it.)
+    fn warns_the_same(&self, path: &[usize], new: &Resolved) -> bool {
+        let [alone, portals] = self.stages;
+        let mut portals = self.warned[alone..portals].iter();
+        if portals.any(|w| w.starts_with(path)) {
+            return false;
+        }
+        let all = &self.warned[..alone];
+        let from = all.partition_point(|w| w.as_slice() < path);
+        let len = all[from..].partition_point(|w| w.starts_with(path));
+        let mut was = self.warnings[from..from + len].iter().peekable();
+        for w in &new.warnings {
+            if was.next_if(|x| *x == w).is_some() {
+                continue;
+            }
+            // A props problem is said once, by the first entity that has it.
+            let before = || self.warnings[..from].contains(w);
+            if !new.props_errors.contains(w) || !before() {
+                return false;
+            }
+        }
+        was.next().is_none()
+    }
+}
+
+impl DrawItem {
+    /// Can `new` take this one's place with nothing else in the scene to
+    /// resolve again?
+    fn gives_way(&self, new: &DrawItem) -> bool {
+        // First what something outside the item may be made from (names,
+        // props, cells are), then what nothing is. A new field does not
+        // compile until it is on one side or the other.
+        let DrawItem {
+            owner,
+            name,
+            cell,
+            vis,
+            from_prefab,
+            props,
+            more_props,
+            tags: _,
+            matrix: _,
+            model: _,
+            params: _,
+            material: _,
+            sprite: _,
+            collider: _,
+            lod: _,
+            sound: _,
+            receiver: _,
+            glow: _,
+            light: _,
+            particles: _,
+            camera: _,
+            character: _,
+            anim_graph: _,
+            semantic: _,
+            semantic_names: _,
+            outline: _,
+            surfaces: _,
+            liquid: _,
+        } = self;
+        // (An item keeps its owner, so what is looked up by it stays. But:
+        // one node more moves the numbers of those after it, the first
+        // light that casts can have a warning, and a volume is linked to
+        // others.)
+        (owner, name, cell, from_prefab) == (&new.owner, &new.name, &new.cell, &new.from_prefab)
+            && (props, more_props) == (&new.props, &new.more_props)
+            && (vis, &new.vis) == (&None, &None)
+            && self.exported() == new.exported()
+            && self.casts() == new.casts()
+    }
+
+    /// Does its light throw shadows?
+    fn casts(&self) -> bool {
+        self.light.is_some_and(|l| l.shadow.strength > 0.0)
+    }
 }
 
 /// World half extents of a local box (`size` = full size) under `m`: the
@@ -703,10 +961,9 @@ fn visit(
     // A scale variant changes this entity's own model (or instanced
     // prefab) only; its children and cells/portals keep the base transform.
     let base_matrix = parent.mul(&e.transform.matrix());
-    let matrix = if transform == e.transform {
-        base_matrix
-    } else {
-        parent.mul(&transform.matrix())
+    let matrix = match variant.and_then(|v| v.scale) {
+        None => base_matrix,
+        Some(_) => parent.mul(&transform.matrix()),
     };
     let name = if parent_name.is_empty() {
         e.name.clone()
@@ -716,15 +973,7 @@ fn visit(
     if let Some(p) = e.transform.quat_problem() {
         ctx.out.warnings.push(format!("{name}: {p}"));
     }
-    let place = |t: &crate::Transform| Parent2D {
-        pos: [
-            p2.pos[0] + t.pos[0] * p2.scale[0],
-            p2.pos[1] + t.pos[1] * p2.scale[1],
-        ],
-        scale: [p2.scale[0] * t.scale[0], p2.scale[1] * t.scale[1]],
-        rot: p2.rot + t.rot[2].to_radians(),
-    };
-    let (here, own) = (place(&e.transform), place(&transform));
+    let (here, own) = (p2.place(&e.transform), p2.place(&transform));
 
     let mut params = ModelParams::DEFAULT;
     let mut material = None;

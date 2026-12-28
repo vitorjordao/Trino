@@ -63,9 +63,9 @@ lists: the same rules in the same words, never two versions of them.
   heartbeats (a computer that slept). Two editors on one project do not see each other's folder.
 - **As an edit ends**, when the window loses the keyboard, and every 20 seconds while the hand is still
   on it. A timer alone would not do: a hidden window draws no frames, and the editor's code runs in
-  frames, so an edit would wait in memory for as long as the game covers the editor. The UI copies the
-  scene; the text is made and written on a thread, whole or not at all, and of the copies that wait the
-  thread writes only the last. Each is on the disk (`sync_all`) before the index names it: after a power
+  frames, so an edit would wait in memory for as long as the game covers the editor. The UI copies
+  what changed in the scenes ([ADR 0099](0099-large-scenes-in-the-editor.md), 8); the text is made and
+  written on a thread, whole or not at all, and of the looks that wait the thread writes only the last. Each is on the disk (`sync_all`) before the index names it: after a power
   cut there is the new copy or the one before it. (No test cuts the power.)
 - **A disk that refuses** costs no copy that was there, leaves no half file (its room is what the user's
   own save needs), and does not keep alive the copy of a document that was saved: that one goes first.

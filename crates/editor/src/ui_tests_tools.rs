@@ -42,7 +42,7 @@ fn placed(mut e: Entity, rot: [f32; 3], scale: [f32; 3]) -> Entity {
 }
 
 /// The editor on a scene of `entities`, seen from the front and above.
-fn editor(
+pub(crate) fn editor(
     entities: Vec<Entity>,
     size: Vec2,
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {

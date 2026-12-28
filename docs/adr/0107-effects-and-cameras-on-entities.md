@@ -115,6 +115,25 @@ from the project's files, the 64 nearest to the eye of those that play something
   a prefab is said of its file and of each scene that has it. An effect in no asset group the scene loads is
   said where a model or a sprite is (`assets check`, the editor's Requires).
 
+### 6. In the editor
+
+- **The effects play in the views**, both of them, as many particles as the console the view shows has.
+  View › Preview particle effects, and the toolbar's button, hold them back; they stop with the
+  animations. A scene that has none is still drawn once and left. One that waits for the game
+  (`playing: false`) is not shown playing: the view shows what the level starts with.
+- **The Scene view looks through a camera** (Look through, in the Inspector and in the command palette):
+  its field of view, near plane, roll and `far`, the scene's own fog, no grid. It is a place the view
+  stands in, not a mode with controls of its own: the view's camera is put beside it on each frame, so an
+  edit of the entity, or its undo, moves the picture, and the first orbit, pan, zoom or flight goes on from
+  there as the view's own. Nothing done to the view edits the camera; Align With View does, when asked.
+- **The selected camera has a small picture** in the corner of the Scene view, of what it sees, and lines
+  for the edges of a 16:9 picture (to `far`, or three metres of them when it has none). It is a render
+  target (ADR 0046), drawn when the view is: no shadows, occlusion or post-processing in it. Look through
+  has them.
+
+A picture for every camera of the scene was left out: one more drawing of the whole scene each, for
+pictures too small to judge. So was a panel of its own: the corner needs no layout.
+
 ## Consequences
 
 - A project that exports scenes to code and has none of these changes nothing.

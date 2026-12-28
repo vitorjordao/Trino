@@ -212,6 +212,27 @@ fn parse(text: &str) -> Option<Node> {
     (p.at == text.len()).then_some(node)
 }
 
+/// The `version` a text starts with, read without the rest of it: `ron` looks
+/// at the whole text again for every number it skips (minutes for a large
+/// scene). `None` when it is not the first field, or not a plain number: the
+/// caller then asks `ron`.
+pub(crate) fn version(text: &str) -> Option<u32> {
+    let mut p = Parser { text, at: 0 };
+    p.skip()?;
+    p.word();
+    p.skip()?;
+    if p.peek()? != b'(' {
+        return None;
+    }
+    p.at += 1;
+    p.skip()?;
+    if p.field()? != "version" {
+        return None;
+    }
+    p.skip()?;
+    p.word().parse().ok()
+}
+
 /// Each comment of `text` from `from` to `to`: where it is, and whether it
 /// runs to the end of its line.
 fn comments(text: &str, from: usize, to: usize) -> Vec<(usize, usize, bool)> {

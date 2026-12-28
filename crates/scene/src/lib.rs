@@ -1835,9 +1835,8 @@ impl Scene {
     pub fn from_ron(text: &str) -> Result<Scene, String> {
         // Peek the version before full parsing so old schemas route to
         // their migration.
-        let versioned: VersionOnly =
-            ron::from_str(text).map_err(|e| format!("scene parse error: {e}"))?;
-        match versioned.version {
+        let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
+        match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
             // v10 is v11 without the newer instance overrides (issue #175), v9
             // is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
@@ -1848,7 +1847,7 @@ impl Scene {
             // defaults fill the rest.
             2..=10 => {
                 let mut scene: Scene = ron::from_str(text)
-                    .map_err(|e| format!("scene parse error (v{} file): {e}", versioned.version))?;
+                    .map_err(|e| format!("scene parse error (v{version} file): {e}"))?;
                 scene.version = SCENE_VERSION;
                 Ok(scene)
             }
@@ -2098,7 +2097,7 @@ pub(crate) fn rewrite<T: PartialEq>(
 ) -> String {
     let after = write(new);
     let over = || {
-        let version = ron::from_str::<VersionOnly>(disk).ok()?.version;
+        let version = version_of(disk).ok()?;
         if !versions.contains(&version) {
             return None;
         }
@@ -2122,6 +2121,14 @@ pub(crate) fn write_text(path: &std::path::Path, text: &str) -> Result<(), Strin
 #[derive(Deserialize)]
 struct VersionOnly {
     version: u32,
+}
+
+/// The `version` of a scene's or a prefab's text.
+fn version_of(text: &str) -> Result<u32, ron::error::SpannedError> {
+    match splice::version(text) {
+        Some(v) => Ok(v),
+        None => ron::from_str::<VersionOnly>(text).map(|v| v.version),
+    }
 }
 
 /// The v1 schema (2D, flat), kept only to migrate old files.

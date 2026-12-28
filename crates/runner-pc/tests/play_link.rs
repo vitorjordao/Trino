@@ -2,7 +2,8 @@
 //! test binary again, `PLAY_LINK_CHILD` set) runs a small game headless, as
 //! the editor starts one, and prints what the link tells it. The parent
 //! plays the editor: the variables, the control file, the saves on disk.
-//! GPU-gated (`TRINO_REQUIRE_GPU=1` fails instead of skipping).
+//! GPU-gated (`TRINO_REQUIRE_GPU=1` fails instead of skipping). The saves
+//! need the watcher: `--features watch`.
 
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
@@ -56,6 +57,10 @@ impl Game for Told {
             return;
         };
         if std::env::var_os("ASKS_NOTHING").is_some() {
+            self.time += dt;
+            if self.updates == 150 {
+                println!("RAN {:.3} s", self.time);
+            }
             return;
         }
         let mut say = Vec::new();
@@ -302,6 +307,7 @@ fn a_game_that_asks_nothing_plays_as_it_did() {
         said.iter()
             .any(|l| l.starts_with("TRINO_RUN_OK frames=150"))
     );
+    assert!(said.contains(&"RAN 2.500 s".to_string()), "{said:#?}");
     assert!(!said.iter().any(|l| l == CONTROLS_LINE), "{said:#?}");
     let hint = said
         .iter()

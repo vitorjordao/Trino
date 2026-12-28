@@ -239,8 +239,6 @@ impl HostedPlayLink {
         self.turn = match (self.control.paused, self.due) {
             (false, _) => Turn::Run,
             (true, 0) => Turn::Hold,
-            // (A game that never asks for the clock takes no steps.)
-            (true, _) if !self.asked_clock => Turn::Hold,
             (true, _) => {
                 self.due -= 1;
                 Turn::Step
@@ -448,6 +446,10 @@ mod tests {
         }
         assert!(!l.takes_controls() && !l.read_start());
         assert!(l.start().is_some() && l.read_start());
+        for _ in 0..3 {
+            l.begin_update();
+            assert_eq!(l.clock(0.02), None, "held from its first question on");
+        }
     }
 
     #[test]

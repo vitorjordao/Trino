@@ -1190,7 +1190,9 @@ watch = ["game"]
         };
         assert!(with("after_save = [\"cargo\", \"run\", \"-p\", \"levels\"]").is_ok());
         for wrong in ["after_save = \"cargo run\"", "after_saves = [\"cargo\"]"] {
-            let e = with(wrong).err().expect(wrong);
+            let Err(e) = with(wrong) else {
+                panic!("taken: {wrong}");
+            };
             assert!(e.contains("after_save"), "{e}");
         }
     }

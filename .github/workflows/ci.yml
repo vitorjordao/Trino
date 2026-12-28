@@ -123,6 +123,14 @@ jobs:
       - name: Window loop (Linux, headless)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p trino-runner-pc --test window -- --ignored
+      # A game that hears of saved files (ADR 0100): a feature of the runner
+      # that the workspace's own hosts leave out, so its test does not run
+      # above.
+      - name: Play link with the watcher (Linux, headless)
+        if: runner.os == 'Linux'
+        run: cargo test -p trino-runner-pc --features watch --test play_link
+        env:
+          TRINO_REQUIRE_GPU: "1"
       # Headless test mode (ADR 0050): no X server at all, no window — the
       # offscreen renderer, the offline mixer and a manual clock.
       - name: Headless run (Linux, no display)

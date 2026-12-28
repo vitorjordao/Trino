@@ -676,6 +676,16 @@ since #122.
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Play the game on the open scene (2026-12-28, ADR 0100, issue #328):** `docs/PLAY_FROM_EDITOR.md` is the
+  contract.
+  - `Platform::play_link` (`trino_core::play_link`, `None` by default): what to open, `next_change`, `clock`
+    (Pause, Step). The host's side is `trino_platform_pc::play_link` (variables, control file, both ends) and
+    `runner-pc/src/play.rs` (`PlayHost`). No link in a package, a recording, a replay or online play.
+  - `asset-pipeline/src/watch.rs::watch_project` names the files that changed; the editor and the game bake
+    into one folder in turns (`record::turn`) and `write_if_changed` replaces a file whole.
+  - Editor: `play_game.rs` (what Play runs, from where), `after_save.rs` (`[editor] after_save`, the person's
+    Allow; every place that writes a scene or a prefab calls `AfterSave::saved`).
+  - Tests: `crates/runner-pc/tests/play_link.rs` (with `--features watch`), `crates/editor/src/ui_tests_play.rs`.
 - **Transform tools in the editor (2026-12-27, ADR 0101, issue #332):** `crates/editor/src/tools/`.
   - World or local axes (X), the active entity or the center as the pivot (Z), and the whole selection
     turned and stretched as one body (`group.rs`). A turn writes positions and rotations, a stretch

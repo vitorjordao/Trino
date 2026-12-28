@@ -70,6 +70,7 @@ pub mod golden;
 pub mod headless;
 pub mod net;
 pub mod package;
+pub mod play;
 pub mod quality;
 #[cfg(feature = "steam")]
 pub mod steam;
@@ -154,6 +155,11 @@ pub struct RunConfig {
     /// The time a window spends without drawing then arrives as one frame
     /// this long. `Platform::frame_seconds` is the uncut time.
     pub max_dt: f32,
+    /// Folders of the project a development run watches besides `assets`,
+    /// `scenes`, `prefabs` and `ui` (`["levels".into()]`): a file that
+    /// changes there is told to the game
+    /// ([`trino_core::PlayLink::next_change`]). None by default.
+    pub watch: Vec<PathBuf>,
 }
 
 /// Start the boot warm-up (issue #101): `default` unless
@@ -223,6 +229,7 @@ impl RunConfig {
             threads: None,
             players: 1,
             max_dt: trino_core::frame_time::MAX_DT,
+            watch: Vec::new(),
         }
     }
 
@@ -975,7 +982,7 @@ pub fn run<G: Game + 'static>(config: RunConfig, make: impl FnOnce(Vec2) -> G + 
             },
             default_profile: config.default_profile.unwrap_or(SimProfile::N64),
         };
-        if let Err(e) = headless::run_from_env(env, make) {
+        if let Err(e) = headless::run_watching(env, &config.watch, make) {
             println!("TRINO_HEADLESS_ERROR: {e}");
             std::process::exit(1);
         }
@@ -1066,10 +1073,9 @@ struct Ctx {
     last_frame: Instant,
     /// The updates the game got with this platform ([`closing::due`]).
     updates: u64,
-    #[cfg(feature = "watch")]
-    asset_events: std::sync::mpsc::Receiver<Vec<u32>>,
-    #[cfg(feature = "watch")]
-    _asset_watcher: Box<dyn std::any::Any>,
+    /// The editor's link and the files that change on disk (ADR 0100);
+    /// `None` in a package.
+    play: Option<play::PlayHost>,
 }
 
 struct Host {
@@ -1201,6 +1207,7 @@ impl Host {
             )
             .unwrap_or_else(|e| panic!("asset bake failed: {e}"));
         }
+        let play = play::PlayHost::of(cfg);
         upload_assets(
             &cfg.baked_dir(),
             &mut renderer,
@@ -1252,28 +1259,6 @@ impl Host {
             std::thread::spawn(move || crash::upload_pending(&dir, &url, consent));
         }
 
-        #[cfg(feature = "watch")]
-        let (asset_events, watcher) = {
-            let (tx, rx) = std::sync::mpsc::channel();
-            // A package has no masters to watch.
-            let watcher: Box<dyn std::any::Any> = if cfg.package.is_some() {
-                Box::new(())
-            } else {
-                Box::new(
-                    trino_asset_pipeline::watch::watch(
-                        cfg.assets_dir(),
-                        trino_asset_pipeline::Platform::Pc,
-                        cfg.baked_dir(),
-                        move |changed| {
-                            let _ = tx.send(changed);
-                        },
-                    )
-                    .expect("failed to start asset watcher"),
-                )
-            };
-            (rx, watcher)
-        };
-
         // The picture for the window as created (fullscreen may differ
         // from the requested size).
         let out = window.inner_size();
@@ -1315,6 +1300,9 @@ impl Host {
         // A mid-game recording (a crash tail) starts from its snapshot.
         session.restore(game.as_mut());
         session.start(game.as_ref());
+        if let Some(p) = &play {
+            p.offer(&mut platform);
+        }
         window.request_redraw();
         let mut input = PcInput::new();
         input.window_resized(out.width, out.height);
@@ -1350,10 +1338,7 @@ impl Host {
             net_label: String::new(),
             last_frame: Instant::now(),
             updates: 0,
-            #[cfg(feature = "watch")]
-            asset_events,
-            #[cfg(feature = "watch")]
-            _asset_watcher: watcher,
+            play,
         };
         publish(&mut ctx, self.profile);
         ctx
@@ -1529,18 +1514,9 @@ impl ApplicationHandler for Host {
             }
             ref e if ctx.input.handle_window_event(e, &ctx.renderer) => {}
             WindowEvent::RedrawRequested => {
-                #[cfg(feature = "watch")]
-                while let Ok(changed) = ctx.asset_events.try_recv() {
-                    match upload_assets(
-                        &self.config.baked_dir(),
-                        &mut ctx.renderer,
-                        &mut ctx.audio,
-                        &mut ctx.platform,
-                        Some(&changed),
-                    ) {
-                        Ok(()) => println!("assets reloaded: {} item(s)", changed.len()),
-                        Err(e) => eprintln!("asset reload failed: {e}"),
-                    }
+                if let Some(p) = &mut ctx.play
+                    && p.begin_frame(&mut ctx.renderer, &mut ctx.audio, &mut ctx.platform)
+                {
                     // A reloaded mix resets the buses: the player's win.
                     ctx.audio_saved.apply(&mut ctx.audio);
                 }
@@ -1586,6 +1562,7 @@ impl ApplicationHandler for Host {
                 let net = &mut ctx.net;
                 let session = &mut ctx.session;
                 let updates = &mut ctx.updates;
+                let play = &mut ctx.play;
                 let frame::GameTimes {
                     update_us,
                     render_us,
@@ -1608,7 +1585,7 @@ impl ApplicationHandler for Host {
                         None => {
                             game.update_with(platform, &input, audio, dt);
                             *updates += 1;
-                            session.after(game, &players, dt);
+                            play::after_update(play, platform, session, game, &players, dt);
                         }
                     },
                     true,

@@ -99,9 +99,30 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
     project or the package): `cargo run -p x-pc` alone fails with "could not determine
     which binary to run". xtask's `run pc`, `headless run`, `replay run`, `quality
     bench` and `net local` use the same rule (`Project::pc_bin_flag`).
-  - **What the button runs** (`App::play_runs_scene`): the game where the project has
-    one (`App::has_game`), the open scene otherwise; the caret menu's "Play this
-    scene" / "Play the game" pick the other and the button repeats the pick.
+  - **What the button runs** (`play_game.rs`, `App::play_mode`): Play here, the open scene in
+    the scene player, the project's game on the open scene (the default where the project has one,
+    `App::has_game`), or the game from its own beginning. The caret menu picks, the button repeats
+    the pick, and `target/editor/play.txt` keeps it per project (interactive runs only).
+  - **The game on the open scene** (ADR 0100, `docs/PLAY_FROM_EDITOR.md`): the editor sets
+    `TRINO_PLAY_*` (scene, file, point, entity) and writes Pause / Step (F9 / F10) into
+    `target/editor/play-control-<pid>.txt`. The names and the file's text are
+    `trino_platform_pc::play_link`'s, which the runner reads them with: change both ends there. The
+    buttons are on only after the game's line `TRINO_PLAY_CONTROLS` (`GameProcess::listen_for`,
+    looked for before a flood of lines is cut).
+  - **`[editor] after_save`** (`after_save.rs`, parsed by `asset-pipeline/src/editor_config.rs`): the
+    project's command after a save by the person. Every place that writes a scene or a prefab for them
+    calls `AfterSave::saved`; a new one must too, and joins
+    `ui_tests_play.rs::every_save_of_a_scene_or_a_prefab_tells_the_command`. It never runs before Allow
+    (the Console's button), and the answer is in the user's config folder, shared by every open editor:
+    read again before each run, changed under a lock. `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
+    waits for it (`App::play_waits`) and does not start on what it failed to make
+    (`App::launch_if_made`); leaving waits too (`App::closing_waits`). While it runs the window asks for
+    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor. A file leaves `unmade` only
+    with a run that was told of it (a command without `{files}` has `TRINO_SAVED`).
+  - **What a program leaves behind may still hold its last lines** (`exec > >(tee log)`): end a process
+    group after its pipes are read to the end or were quiet, never when its leader ends
+    (`GameProcess::reap`), and say so when lines may be missing. A test of it needs a helper that is slow
+    on purpose: with a plain `tee` the loss shows in a third of the runs.
   - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
     the Console (cargo's build lines too), the toolbar says `building` until cargo's
     `Running` line (`ready_at` names another line: Run in Browser waits for `[web]
@@ -354,7 +375,8 @@ Keys worth knowing (F1 lists all):
   `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
-- Ctrl+Shift+P / Esc: start / stop Play here.
+- Ctrl+Shift+P / Esc: start / stop Play here. F9: pause or go on; F10: one step (Play here, or a
+  game that takes them).
 - Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
   scene's settings).
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
@@ -481,6 +503,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
 | `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `play_game.rs` | what the Play button runs and where the game starts, the link with a running game (Pause, Step) |
+| `after_save.rs` | `[editor] after_save`: the project's command after a save, and the person's Allow |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -495,6 +519,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_play.rs` | playing the project's game: the menu, Pause and Step, the command after a save, a template built and played for real |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |

@@ -122,6 +122,9 @@ pub struct PcPlatform {
     /// The addresses the game opened, oldest first, the last
     /// [`URL_LOG`] ([`opened_urls`](Self::opened_urls)).
     opened_urls: Vec<String>,
+    /// The tool that started the run ([`Platform::play_link`], ADR 0100), when
+    /// the host has one to offer.
+    play_link: Option<crate::HostedPlayLink>,
 }
 
 /// How many opened addresses [`PcPlatform::opened_urls`] keeps.
@@ -181,6 +184,7 @@ impl PcPlatform {
             touch_screen: false,
             url_opener: Some(Box::new(CommandOpener::system())),
             opened_urls: Vec::new(),
+            play_link: None,
         }
     }
 
@@ -476,6 +480,16 @@ impl PcPlatform {
         self
     }
 
+    /// Offer the game a play link ([`Platform::play_link`]), or none.
+    pub fn set_play_link(&mut self, link: Option<crate::HostedPlayLink>) {
+        self.play_link = link;
+    }
+
+    /// The link the host keeps filling, when there is one.
+    pub fn hosted_play_link(&mut self) -> Option<&mut crate::HostedPlayLink> {
+        self.play_link.as_mut()
+    }
+
     /// Register (or replace — live reload) a blob.
     pub fn insert_blob(&mut self, id: BlobId, bytes: Vec<u8>) {
         self.blobs.insert(id.0, Box::leak(bytes.into_boxed_slice()));
@@ -605,6 +619,12 @@ impl Platform for PcPlatform {
             Some(b) => Some(b),
             None => self.blob(id),
         }
+    }
+
+    fn play_link(&mut self) -> Option<&mut dyn trino_core::PlayLink> {
+        self.play_link
+            .as_mut()
+            .map(|l| l as &mut dyn trino_core::PlayLink)
     }
 
     fn memory(&self) -> MemoryReport {

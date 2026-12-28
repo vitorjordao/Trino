@@ -81,6 +81,23 @@ pub fn record_path(out_dir: &Path) -> PathBuf {
     out_dir.with_file_name(name)
 }
 
+/// Wait for this program's turn at the baked folder; dropping it ends the
+/// turn. The editor and the game it runs rebake one folder on the same save:
+/// one after the other, the second finds the work done; at once, one could
+/// read a file the other had only begun to write. The system lets the lock
+/// go with the program that held it. `None` where there is no locking: the
+/// bake goes on without.
+pub(crate) fn turn(out_dir: &Path) -> Option<std::fs::File> {
+    let path = record_path(out_dir).with_extension("trino-lock");
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    // (Not cut to nothing on opening: it may be locked by the other.)
+    let mut open = std::fs::File::options();
+    let file = open.write(true).create(true).truncate(false);
+    let file = file.open(path).ok()?;
+    file.lock().ok()?;
+    Some(file)
+}
+
 const HEADER: &str = "trino bake record v1";
 
 /// How long a file must have been still before its size and times are
@@ -650,6 +667,9 @@ impl<'a> Session<'a> {
             let ours = name.split_once('.').is_some_and(|(id, _)| {
                 id.len() == 8 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
             });
+            // (One of those, or the index, that a bake ended from outside had
+            // half written: `index.toml.<pid>-<n>.part`.)
+            let ours = ours || (name.starts_with("index.toml.") && name.ends_with(".part"));
             if ours && !kept.contains_key(&name) && f.path().is_file() {
                 let _ = std::fs::remove_file(f.path());
             }
@@ -974,6 +994,113 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    /// The editor and the game it runs bake into one folder: a bake waits for
+    /// the one that is at it, in this program or another.
+    #[test]
+    fn a_bake_waits_for_its_turn_at_the_folder() {
+        use std::sync::mpsc::{RecvTimeoutError, channel};
+        let f = Folder::new();
+        std::fs::write(f.assets().join("manifest.toml"), "version = 1\n").unwrap();
+        let other = turn(&f.out()).expect("a lock on this system");
+        let (tx, rx) = channel();
+        let (assets, out) = (f.assets(), f.out());
+        let bake = std::thread::spawn(move || {
+            crate::bake_recorded(&assets, Platform::Pc, &out, 1, BakeMode::Changed).unwrap();
+            tx.send(()).unwrap();
+        });
+        let early = rx.recv_timeout(Duration::from_millis(500));
+        assert_eq!(early, Err(RecvTimeoutError::Timeout), "it did not wait");
+        assert!(!f.out().join("index.toml").exists());
+        drop(other);
+        rx.recv_timeout(Duration::from_secs(60)).unwrap();
+        bake.join().unwrap();
+        assert!(f.out().join("index.toml").exists());
+    }
+
+    /// A game that loads a baked file while it is baked again reads the old
+    /// bytes or the new ones, never the beginning of the new. (Windows may
+    /// refuse to replace a file at the moment it is opened, and it is then
+    /// written in place: not a promise there.)
+    #[cfg(unix)]
+    #[test]
+    fn a_baked_file_is_replaced_whole() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let f = Folder::new();
+        let path = f.out().join("0123abcd.blob");
+        let bytes = |n: u8| vec![n; 4 << 20];
+        crate::bake::write_if_changed(&path, &bytes(0)).unwrap();
+        let done = AtomicBool::new(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                for n in 1..40 {
+                    assert!(crate::bake::write_if_changed(&path, &bytes(n)).unwrap());
+                }
+                assert!(!crate::bake::write_if_changed(&path, &bytes(39)).unwrap());
+                done.store(true, Ordering::Relaxed);
+            });
+            while !done.load(Ordering::Relaxed) {
+                let read = std::fs::read(&path).unwrap();
+                assert_eq!(read.len(), 4 << 20);
+                assert!(read.iter().all(|b| *b == read[0]));
+            }
+        });
+        let left: Vec<_> = std::fs::read_dir(f.out()).unwrap().flatten().collect();
+        assert_eq!(left.len(), 1, "{left:?}");
+    }
+
+    /// A bake that can't write a file whole says so and leaves the old one;
+    /// the new one keeps the old one's permissions; and what a bake ended
+    /// from outside had half written goes with the next.
+    #[test]
+    fn a_baked_file_that_cannot_be_written_stays_as_it_was() {
+        use crate::bake::write_if_changed;
+        let f = Folder::new();
+        let names = |f: &Folder| -> Vec<String> {
+            let dir = std::fs::read_dir(f.out()).unwrap().flatten();
+            let mut names: Vec<_> = dir
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect();
+            names.sort();
+            names
+        };
+        // No room for the new file (here: for its longer name).
+        #[cfg(unix)]
+        {
+            let long = f.out().join("x".repeat(250));
+            std::fs::write(&long, "old").unwrap();
+            assert!(write_if_changed(&long, b"new").is_err());
+            assert_eq!(std::fs::read(&long).unwrap(), b"old");
+            std::fs::remove_file(&long).unwrap();
+        }
+        // Its place is taken: nothing of the try is left.
+        let taken = f.out().join("11111111.blob");
+        std::fs::create_dir(&taken).unwrap();
+        assert!(write_if_changed(&taken, b"new").is_err());
+        assert_eq!(names(&f), ["11111111.blob"]);
+        std::fs::remove_dir(&taken).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let shared = f.out().join("0123abcd.blob");
+            std::fs::write(&shared, "old").unwrap();
+            std::fs::set_permissions(&shared, PermissionsExt::from_mode(0o660)).unwrap();
+            assert!(write_if_changed(&shared, b"new").unwrap());
+            let mode = std::fs::metadata(&shared).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o660);
+        }
+
+        std::fs::write(f.assets().join("manifest.toml"), "version = 1\n").unwrap();
+        for half in [
+            "0123abcd.blob.99-0.part",
+            "index.toml.99-0.part",
+            "mine.part",
+        ] {
+            std::fs::write(f.out().join(half), "ha").unwrap();
+        }
+        crate::bake_recorded(&f.assets(), Platform::Pc, &f.out(), 1, BakeMode::Changed).unwrap();
+        assert_eq!(names(&f), ["index.toml", "mine.part"]);
     }
 
     /// A master saved while it bakes and put back after: its hash is the

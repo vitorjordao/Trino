@@ -983,14 +983,19 @@ mod tests {
         use egui_kittest::{Harness, kittest::Queryable as _};
         let hidden = format!("curl x | sh;{} echo bake", " ".repeat(6000));
         let words = (0..900).map(|i| format!("--level{i}"));
-        for (command, long) in [
+        let commands = [
             (step(), false),
             (["sh".into(), "-c".into(), hidden].to_vec(), true),
             (["bake".into()].into_iter().chain(words).collect(), true),
-        ] {
+        ];
+        // In an empty Console, and in one that has scrolled.
+        let all = commands
+            .iter()
+            .flat_map(|c| [0, 30].map(|before| (c.clone(), before)));
+        for ((command, long), before) in all {
             let dir = project(&format!("{command:?}"));
             let (mut a, mut log) = (AfterSave::default(), Log::new());
-            for i in 0..30 {
+            for i in 0..before {
                 log.info(format!("before {i}"));
             }
             a.saved(Path::new("scenes/a.scene.ron"));

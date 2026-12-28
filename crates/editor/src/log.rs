@@ -390,12 +390,16 @@ fn box_of(ui: &mut egui::Ui, room: f32, id: Instant, text: RichText) -> bool {
         .fill(c::BG2)
         .corner_radius(CornerRadius::same(4))
         .inner_margin(Margin::symmetric(6, 4));
+    // (Asked for twice: below the Console's fold there is no height left, and
+    // egui then takes its own least.)
+    let height = (room * 0.4).clamp(32.0, 160.0);
     let area = frame.show(ui, |ui| {
         // (Not the row's own layout, which centers what is in it.)
         ui.vertical(|ui| {
             egui::ScrollArea::vertical()
                 .id_salt(id)
-                .max_height((room * 0.4).clamp(32.0, 160.0))
+                .max_height(height)
+                .min_scrolled_height(height)
                 .show(ui, |ui| ui.add(egui::Label::new(text).wrap()))
         })
     });

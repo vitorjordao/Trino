@@ -483,6 +483,8 @@ mod tests {
     fn a_level_reloads_when_one_of_its_parts_is_saved() {
         let dir = tempfile::tempdir().unwrap();
         let file = |name: &str, text: &str| {
+            // (Each save at a time of its own: a disk may count in milliseconds.)
+            std::thread::sleep(std::time::Duration::from_millis(20));
             let path = dir.path().join(format!("{name}.scene.ron"));
             std::fs::write(&path, text).unwrap();
             path
@@ -535,6 +537,10 @@ mod tests {
             r#"(version: 17, name: "l", parts: ["a", "c"], entities: [(name: "own")])"#,
         );
         assert_eq!(look(&mut p), ["own", "one", "five"]);
+        // (And no more than once a save: this look has nothing to read.)
+        p.scene.name = "as it was".into();
+        look(&mut p);
+        assert_eq!(p.scene.name, "as it was");
         c("six");
         assert_eq!(look(&mut p), ["own", "one", "six"]);
     }

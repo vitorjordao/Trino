@@ -341,7 +341,7 @@ fn two_hundred_undo_steps_hold_two_hundred_moves() {
 
 /// The numbers of ADR 0109 for a selection of 1, 20, 100 and every part, for
 /// the sizes in `TRINO_LARGE`; without it, nothing. Each value is dragged by
-/// the pointer in the Inspector, or typed there.
+/// the pointer in the Inspector, and the list of a reference is opened.
 #[test]
 #[ignore = "a measure: run alone, in release, with TRINO_LARGE and --nocapture"]
 fn selection_table() {

@@ -1010,6 +1010,14 @@ fn a_reference_is_of_the_scene_as_it_is() {
     let log = &h.state().log.entries;
     let says = "another entity is called `two` too";
     assert!(log.iter().any(|l| l.text.contains(says)));
+
+    // So are the rooms a doorway can be between.
+    for name in ["hall", "cellar"] {
+        let mut e = h.state_mut().doc.scene.own(&at).unwrap();
+        (e.name, e.vis) = (name.into(), Some(crate::multi::cell()));
+        drop(e);
+        assert_eq!(h.state_mut().census().cells, [name]);
+    }
     leave_temp_project(&repo);
 }
 

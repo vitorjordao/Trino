@@ -180,6 +180,32 @@ fn a_still_view_shows_each_change_of_its_picture() {
     h.state_mut().lod_preview = None;
     assert!(shown(&mut h, Tab::Scene, "no LOD preview") == still);
 
+    // The Inspector edits both, and an undo takes both back (issue #330).
+    h.state_mut().doc.select_many(vec![vec![0], vec![1]]);
+    h.run_steps(2);
+    wait(700);
+    assert!(shown(&mut h, Tab::Scene, "two selected") == still);
+    let at = h.get_by_label("Position Y").rect().center();
+    h.hover_at(at);
+    h.run_steps(2);
+    h.drag_at(at);
+    h.step();
+    let mut last = still.clone();
+    for i in 1..4 {
+        h.hover_at(at + egui::vec2(20.0 * i as f32, 0.0));
+        let now = shown(&mut h, Tab::Scene, "two are dragged");
+        assert!(now != last, "both have moved on");
+        last = now;
+    }
+    h.drop_at(at + egui::vec2(60.0, 0.0));
+    h.run_steps(3);
+    let y = |h: &Harness<'static, App>, i| h.state().doc.scene.get(&[i]).unwrap().transform.pos[1];
+    assert!(y(&h, 0) != 0.0 && y(&h, 0) == y(&h, 1));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(2);
+    wait(700);
+    assert!(shown(&mut h, Tab::Scene, "undone") == still);
+
     let clips = &h.state().project.models["models/robot"].clips;
     let clip = clips[0].clone();
     let e = h.state_mut().doc.scene.get_mut(&[1]).unwrap();

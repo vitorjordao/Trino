@@ -532,6 +532,55 @@ fn a_view_is_told_of_the_content_it_shows() {
     leave_temp_project(&repo);
 }
 
+/// An edit in the Inspector of twenty selected is the work of twenty, and with
+/// them selected a frame, or a reference that opens, is none (issue #330).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_edit_of_a_selection_does_the_work_of_the_selection() {
+    let Some((mut h, _tmp, repo)) = editor(2_000) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(6);
+    let mut twenty = vec![probe(&h.state().doc.scene)];
+    twenty.extend((1..20).map(|i| vec![i, 7]));
+    h.state_mut().doc.select_many(twenty.clone());
+    settle(&mut h);
+    let nothing = |did: &Did| {
+        let work = (did.tally.resolved, did.compared, did.visited);
+        // (The entity shown is compared with what it was.)
+        assert!(work.0 == 0 && work.1 < 8 && work.2 == 0, "{did:?}");
+    };
+    nothing(&frame(&mut h, |_| ()));
+    let y = |h: &Harness<'static, App>| -> Vec<f32> {
+        let e = |p: &Vec<usize>| h.state().doc.scene.get(p).unwrap().transform.pos[1];
+        twenty.iter().map(e).collect()
+    };
+    let mid = h.get_by_label("Position Y").rect().center();
+    h.hover_at(mid);
+    h.run_steps(2);
+    h.drag_at(mid);
+    h.step();
+    for i in 1..12 {
+        let to = mid + egui::vec2(5.0 * i as f32, 0.0);
+        let did = frame_of(&mut h, |h| h.hover_at(to));
+        assert!(did.tally.resolved <= 20 && did.visited == 0, "{did:?}");
+        assert!(did.compared < 400, "{did:?}");
+    }
+    h.drop_at(mid);
+    h.run_steps(3);
+    let all = y(&h);
+    assert!(all[0] != 0.0 && all.iter().all(|v| *v == all[0]), "{all:?}");
+    settle(&mut h);
+    click(&mut h, "Prop door");
+    for _ in 0..4 {
+        nothing(&frame(&mut h, |_| ()));
+    }
+    assert!(h.query_by_label("Search options").is_some());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What a reference field offers follows the scene, entities and blocks: one
 /// renamed, one new, one gone.
 #[test]

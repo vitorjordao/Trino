@@ -138,11 +138,9 @@ struct Build<'s, 'a> {
 
 /// The blocks of `e` that have the field `key`: (position, which of its
 /// kind, block).
-fn with_key<'a>(e: &'a Entity, key: &str) -> Vec<(usize, usize, &'a PropsComponent)> {
+fn with_key<'a>(e: &'a Entity, key: &str) -> Vec<(usize, &'a PropsComponent)> {
     trino_scene::props::numbered(e.blocks())
-        .enumerate()
-        .filter(|(_, (_, p))| p.get(key).is_some())
-        .map(|(at, (nth, p))| (at, nth, p))
+        .filter(|(_, p)| p.get(key).is_some())
         .collect()
 }
 
@@ -656,14 +654,15 @@ impl<'s, 'a> Build<'s, 'a> {
             if !prop.contains('.')
                 && !prop.starts_with("m_")
                 && let Some(target) = trino_scene::prefab::find_by_name_path_ref(&info.root, &below)
-                && let [(at, nth, props)] = with_key(target, prop)[..]
+                && let [(nth, props)] = with_key(target, prop)[..]
                 && let Some(old) = props.get(prop)
                 && let Some(value) = parse_scalar(old, m.str("value").unwrap_or(""))
             {
                 let k = add(&mut overrides, &below);
                 let field = PropField::new(prop, value);
                 let blocks = &mut overrides[k].blocks;
-                if at == 0 {
+                // (`props` names no block: only for a part with one.)
+                if target.blocks().count() == 1 {
                     overrides[k].props.push(field);
                 } else if let Some(b) = blocks
                     .iter_mut()
@@ -681,7 +680,7 @@ impl<'s, 'a> Build<'s, 'a> {
                 continue;
             }
             return Plan::Unpack(format!(
-                "it overrides `{prop}` of `{}`, which a prefab instance cannot carry",
+                "it overrides `{prop}` of `{}`, which the importer does not turn into an override",
                 if tp.is_empty() { "the root" } else { tp }
             ));
         }

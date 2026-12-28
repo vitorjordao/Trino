@@ -683,6 +683,46 @@ fn scene_check_names_the_block() {
     let (ok, err) = check();
     let want = "off [warp #2]: props `lift` is 2, out of the schema's range";
     assert!(!ok && err.matches(want).count() == 1, "{err}");
+    // An instance's change of a block that is gone, hidden or not: said once.
+    // And one that names no block, where there are several, is a warning.
+    let post = r#"(version: 11, root: (name: "post", blocks: [
+        (kind: "warp", fields: [(key: "lift", value: F32(0.5))]), (kind: "warp")]))"#;
+    std::fs::write(tmp.path().join("prefabs/post.prefab.ron"), post).unwrap();
+    let instance = |name: &str, visible: bool, change: &str| {
+        format!(
+            r#"(name: "{name}", visible: {visible}, prefab: Some((path: "prefabs/post", overrides: [
+                (target: "", {change})])))"#
+        )
+    };
+    let gone = r#"blocks: [(kind: "warp", nth: 2, enabled: false)]"#;
+    let first = r#"props: [(key: "lift", value: F32(0.7))]"#;
+    let write = |entities: &[String]| {
+        let b = format!(
+            r#"(version: 13, name: "b", entities: [{}])"#,
+            entities.join(", ")
+        );
+        std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    };
+    write(&[
+        instance("seen", true, gone),
+        instance("unseen", false, gone),
+        instance("far", false, first),
+    ]);
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for name in ["seen", "unseen"] {
+        let want = format!("b.scene.ron: {name}: override of `` changes its block `warp #3`");
+        assert_eq!(err.matches(&want).count(), 1, "{want}: {err}");
+    }
+    let want = "far: the `props` of the override of `` change the first of its 2 blocks";
+    let said = |err: &str| {
+        let line = err.lines().find(|l| l.contains(want));
+        line.is_some_and(|l| l.starts_with("warning: "))
+    };
+    assert!(said(&err), "{err}");
+    write(&[instance("far", false, first)]);
+    let (ok, err) = check();
+    assert!(ok && said(&err), "a warning refuses nothing: {err}");
 }
 
 /// Two rotations in one transform are a warning, a `quat` that is none is an

@@ -632,6 +632,12 @@ fn every_class_of_an_object_becomes_a_block() {
         let o = objects.find(|o| o.str("name") == Some("OrphanInstance"));
         let mods = list(at(at(o.unwrap(), "instance"), "modifications"));
         mods.retain(|m| m.str("property") != Some("m_Radius"));
+        // The first block's own value too.
+        let note = mods.iter().find(|m| m.str("property") == Some("note"));
+        let mut first = note.unwrap().clone();
+        *at(&mut first, "property") = Value::Str("intVal".into());
+        *at(&mut first, "value") = Value::Str("7".into());
+        mods.push(first);
     });
     let p = project("two-scripts");
     let rules = p.join("rules.ron");
@@ -664,18 +670,28 @@ fn every_class_of_an_object_becomes_a_block() {
     assert_eq!(found, want);
     let mut own = Vec::new();
     scene("casesscene.scene.ron").walk(|_, e| {
-        let changes = e.prefab.iter().flat_map(|i| &i.overrides);
-        own.extend(changes.flat_map(|o| o.blocks.clone()));
+        for o in e.prefab.iter().flat_map(|i| &i.overrides) {
+            assert_eq!(o.props, [], "the part has two blocks: each is named");
+            own.extend(o.blocks.clone());
+        }
     });
     let note = trino_scene::PropValue::Text("override".into());
     assert_eq!(
         own,
-        [trino_scene::BlockOverride {
-            kind: "marker".into(),
-            nth: 0,
-            enabled: None,
-            fields: vec![trino_scene::PropField::new("note", note)],
-        }]
+        [
+            trino_scene::BlockOverride {
+                kind: "marker".into(),
+                nth: 0,
+                enabled: None,
+                fields: vec![trino_scene::PropField::new("note", note)],
+            },
+            trino_scene::BlockOverride {
+                kind: "mover".into(),
+                nth: 0,
+                enabled: None,
+                fields: vec![trino_scene::PropField::new("intVal", int(7).unwrap())],
+            }
+        ]
     );
     let check = xtask(&["scene", "check", "--project", p.to_str().unwrap()]);
     assert!(check.status.success(), "{}", out(&check));

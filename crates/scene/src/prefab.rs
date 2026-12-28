@@ -190,7 +190,8 @@ pub struct Override {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub props: Vec<crate::PropField>,
     /// What the instance changes in a part with several blocks, block by
-    /// block (issue #325, ADR 0097). (`props` is the part's first block.)
+    /// block (issue #325, ADR 0097). (`props` is the part's first block,
+    /// whichever it is: [`first_block_overrides`].)
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub blocks: Vec<BlockOverride>,
     /// Where the part is in this instance; what is left out follows the
@@ -387,6 +388,28 @@ impl Override {
         props.chain(named.flat_map(|b| &b.fields))
     }
 
+    /// The blocks of its target that it names and the prefab does not have
+    /// (`bell [trigger #3]`; `bell [props]` when the part has none at all):
+    /// [`apply`](Self::apply) leaves them out.
+    pub fn stale_blocks(&self, prefab_root: &Entity) -> Vec<String> {
+        let Some(target) = find_by_name_path_ref(prefab_root, &self.target) else {
+            return Vec::new();
+        };
+        let at = match self.target.as_str() {
+            "" => &prefab_root.name,
+            path => path,
+        };
+        let named = self.blocks.iter().map(|b| (b.kind.as_str(), b.nth));
+        let mut gone: Vec<_> = named
+            .filter(|(k, n)| target.block(k, *n).is_none())
+            .collect();
+        if !self.props.is_empty() && target.blocks().next().is_none() {
+            gone.push(("props", 0));
+        }
+        let say = |(kind, nth)| crate::props::at_block(at, true, kind, nth);
+        gone.into_iter().map(say).collect()
+    }
+
     /// Everything wrong with it against the prefab, its target aside.
     pub fn problems(&self, prefab_root: &Entity) -> Vec<String> {
         let mut out = self.props_problems(prefab_root);
@@ -505,6 +528,44 @@ pub fn ambiguous_overrides(
     }
     for c in &e.children {
         ambiguous_overrides(c, &name, prefabs, out);
+    }
+}
+
+/// The overrides of the instances in `e` and below it that set `props` in a
+/// part with several blocks: they change the first, which is another one once
+/// somebody reorders the prefab's. Messages as in [`ambiguous_overrides`].
+pub fn first_block_overrides(
+    e: &Entity,
+    parent: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let name = if parent.is_empty() {
+        e.name.clone()
+    } else {
+        format!("{parent}/{}", e.name)
+    };
+    if let Some(inst) = &e.prefab
+        && let Some(prefab) = prefabs.get(&inst.path)
+    {
+        for o in inst.overrides.iter().filter(|o| !o.props.is_empty()) {
+            let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
+                continue;
+            };
+            let mut blocks = part.blocks();
+            if let (Some(first), true) = (blocks.next(), blocks.next().is_some()) {
+                out.push(format!(
+                    "{name}: the `props` of the override of `{}` change the first of its {} \
+                     blocks, whichever that is: say `blocks: [(kind: \"{}\", fields: ..)]`",
+                    o.target,
+                    part.blocks().count(),
+                    first.kind
+                ));
+            }
+        }
+    }
+    for c in &e.children {
+        first_block_overrides(c, &name, prefabs, out);
     }
 }
 

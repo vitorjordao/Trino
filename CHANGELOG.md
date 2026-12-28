@@ -51,9 +51,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`trino_scene::Transform` and `TransformOverride` have one more field, `quat`** (ADR 0096). Only a
   tool of the project that builds scenes in Rust sees it: end a literal in `..Default::default()`, and
   turn an entity with `Transform::set_rot`.
-- **`trino_scene::PropsComponent` and `NodeProps` have one more field, `enabled`, and `Entity` one,
-  `blocks`** (ADR 0097). Only a tool of the project that builds scenes in Rust sees it: use
-  `PropsComponent::new(kind)`, and read `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
+- **`trino_scene::PropsComponent` and `NodeProps` have one more field, `enabled`; `Entity` and `Override`
+  one, `blocks`; `DrawItem` one, `more_props`** (ADR 0097). Only a tool of the project that builds scenes in
+  Rust sees it: use `PropsComponent::new(kind)`, `Entity::new(name)` and `..Override::default()`, and read
+  `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -198,8 +199,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `blocks: [..]` in order, a kind more than once, each `enabled` or not; `BakedScene::blocks(node)`,
   `block(node, kind, nth)` and `Props::enabled()` read them, the Inspector adds, moves, switches off and
   removes them (its long lists of kinds, entities and assets have a search box), and an instance changes
-  one by kind and occurrence. A scene with one block per entity
-  keeps its text and its bytes. The Unity importer keeps every class of an object that becomes props, and
+  one by kind and occurrence. A scene with one block per entity keeps its text and its bytes. In a project
+  without a props schema the Inspector now shows the blocks too, with their values read-only. `scene check`
+  also reads what hidden instances change, and warns about an override's `props` on a part with several
+  blocks. The Unity importer keeps every class of an object that becomes props, and
   a component that is off is a block with `enabled: false`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each

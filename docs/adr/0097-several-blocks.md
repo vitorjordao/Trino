@@ -54,26 +54,56 @@ overrides: [(target: "bell", blocks: [
 ])],
 ```
 
-`nth` is left out when 0. The older `props` of an override is the part's first block, whatever its kind:
-what it always was. A block the part does not have, one named twice, and the errors ADR 0053 has for a
-key are errors of `scene check`. An instance cannot add, remove or reorder blocks: an address by kind and
-occurrence would then mean one thing in the prefab and another in the instance.
+`nth` is left out when 0. A block the part does not have, one named twice, and the errors ADR 0053 has for a
+key are errors of `scene check`, hidden instances included; "Apply overrides to prefab" says which it left
+out. An instance cannot add, remove or reorder blocks: an address by kind and occurrence would then mean
+one thing in the prefab and another in the instance.
+
+**An address is a place, not an identity.** What somebody does to the prefab's blocks moves it:
+
+- The older `props` of an override is the part's first block, whatever its kind: what it always was, and
+  what keeps every file's meaning. In a part that got a second block, reordering them gives those values to
+  another one. So nothing writes it for such a part any more (the Inspector, which also names the block when
+  somebody changes a `props` that is there, and the Unity importer), and `scene check` warns about the ones
+  that files have.
+- Swapping two blocks **of one kind** in the prefab swaps what `nth` 0 and 1 are in every instance. Nothing
+  can see that from the files. A name per block would be an identity, and one more thing to write and to
+  keep unique in every block for the sake of the few that repeat a kind and are overridden; it can be added
+  later as an optional field without changing what is here.
 
 ### 4. The checks name the block
 
 Every rule of ADR 0053 and ADR 0092 is held to each block. With several, the message says which:
 `post [trigger #2]: props ...`.
 
-### 5. A project's own bake
+### 5. A save keeps what is written around a block
+
+- From one block to two the field changes its name, `props: Some(X)` to `blocks: [X, Y]`, and back. The
+  text of `X`, its comments and the one beside it go along (`splice::turned`).
+- An entity's blocks have no name to tell them apart by, only a kind that may repeat. When what a save sees
+  can be read in two ways (the first of three went and the second changed; two changed places and both
+  changed), the block is written as a new one and the Console says which comments went. A comment is never
+  put beside another block.
+- An override's `props` that becomes an entry of `blocks` is written as new text.
+
+### 6. Without a schema
+
+The Inspector shows the blocks of a project that has no `assets/props.schema.ron`: their kind and values as
+the file has them, and what needs no schema (on or off, the order, removing one). Adding one and editing
+values need the schema, which says what there is to add.
+
+### 7. A project's own bake
 
 `trino_scene::authored` (ADR 0096) gives every entity, hidden ones too, with all its blocks.
 `Authored::target` says which entity a reference names, by the same rules as the bake, hidden entities
 included, and `Authored::problems` has the overrides of blocks and keys a part does not have, which
-`resolve` can only say of what is drawn.
+`resolve` can only say of what is drawn. `scene check` reads it for what is hidden.
 
 ## Consequences
 
 - `NodeProps` and `PropsComponent` have `enabled`; code that builds them by field says it.
+- A v17 blob has the lights pointer (v16's layout) whether or not it has a light: a pointer with no length
+  is no section, and `validate_lights` takes it when no node names a light.
 - `DrawItem::props` is the first block and `DrawItem::blocks` all of them.
 - The Unity importer keeps every class that becomes props, in the object's order, and a component that is
   switched off is a disabled block; it used to keep the first class and say so.

@@ -68,7 +68,8 @@ pub struct Authored<'a> {
     pub entities: Vec<AuthoredEntity<'a>>,
     /// Instances that could not be expanded (an unknown prefab, a cycle),
     /// overrides of parts that are gone, and of blocks or keys a part does
-    /// not have ([`crate::Override::props_problems`]).
+    /// not have ([`crate::Override::props_problems`]): what [`crate::resolve`]
+    /// says, in its words, of hidden entities too.
     pub problems: Vec<String>,
     /// Name path -> entities.
     names: HashMap<String, Vec<usize>>,
@@ -164,8 +165,11 @@ impl<'a> Walk<'a, '_> {
         };
         let name = &self.out.entities[here].name;
         if self.stack.contains(&inst.path) || self.stack.len() >= MAX_PREFAB_DEPTH {
-            let problem = format!("{name}: prefab cycle through `{}`", inst.path);
-            return self.out.problems.push(problem);
+            return self.out.problems.push(format!(
+                "{name}: prefab cycle through `{}` ({}) — instance skipped",
+                inst.path,
+                self.stack.join(" → ")
+            ));
         }
         match self.lib.expand(&inst) {
             Ok((root, stale)) => {

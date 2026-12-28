@@ -1235,9 +1235,19 @@ fn tscn_validate_lights(
     strings: usize,
     node_count: usize,
 ) -> Result<(), SceneError> {
-    let data = tscn_lights(bytes, env, strings);
+    if env < TSCN_ENV_V16_BYTES {
+        return Ok(());
+    }
     let word_of = |i: usize| node_light(bytes, TSCN_HEADER + env + i * TSCN_NODE_BYTES);
-    if env < TSCN_ENV_V16_BYTES || crate::scene_light::section_is_whole(data, node_count, word_of) {
+    // (From v17 on the pointer is there without a light too, with no length:
+    // no section, and no node may name a light.)
+    let whole = if rd_u32(bytes, TSCN_HEADER + TSCN_ENV_V12_BYTES + 4) == 0 {
+        (0..node_count).all(|i| word_of(i) == 0)
+    } else {
+        let data = tscn_lights(bytes, env, strings);
+        crate::scene_light::section_is_whole(data, node_count, word_of)
+    };
+    if whole {
         Ok(())
     } else {
         Err(SceneError::BadLights)
@@ -1370,7 +1380,7 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 16: the writer picks the lowest that
+    /// The blob's format version (8 to 17: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])
@@ -1446,7 +1456,8 @@ impl BakedScene {
     /// Whether the lights section (v16) is whole: its count, one light per
     /// node in order and the node naming it, every number finite and in its
     /// range (no negative radius, no spot whose inner cone passes its outer
-    /// one). `parse` does not run it.
+    /// one). A blob without the section is whole when no node names a light.
+    /// `parse` does not run it.
     pub fn validate_lights(&self) -> Result<(), SceneError> {
         tscn_validate_lights(self.bytes, self.env, self.strings, self.node_count)
     }

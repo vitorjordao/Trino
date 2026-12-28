@@ -319,13 +319,18 @@ fn indent(text: &str, at: usize) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-/// What tells an item of a list from its neighbors: an entity's name, a
-/// prop's key, an override's target.
-fn id<'a>(text: &'a str, item: &Item) -> Option<&'a str> {
+/// The text of the field `key` of an item.
+fn field<'a>(text: &'a str, item: &Item, key: &str) -> Option<&'a str> {
     let fields = &item.node.group.as_ref()?.items;
-    let named = |k: &&str| fields.iter().find(|f| f.key.as_deref() == Some(*k));
-    let f = ["name", "key", "target", "kind"].iter().find_map(named)?;
+    let f = fields.iter().find(|f| f.key.as_deref() == Some(key))?;
     Some(&text[f.node.start..f.node.end])
+}
+
+/// What tells an item of a list from its neighbors: an entity's name, a
+/// prop's key, an override's target, the kind of a block of props.
+fn id<'a>(text: &'a str, item: &Item) -> Option<&'a str> {
+    let mut keys = ["name", "key", "target", "kind"].iter();
+    keys.find_map(|k| field(text, item, k))
 }
 
 /// Are these two the same but for what [`id`] reads?
@@ -347,6 +352,47 @@ fn renamed(a: (&str, &Item), b: (&str, &Item)) -> bool {
     x.items.len() == y.items.len() && x.items.iter().zip(&y.items).all(|(p, q)| same(p, q))
 }
 
+/// The old item each new one was, as far as it is known.
+struct Pairs {
+    from: Vec<Option<usize>>,
+    used: Vec<bool>,
+}
+
+impl Pairs {
+    /// Pair each new item with the first old one left that it `is`.
+    fn pass(&mut self, is: impl Fn(usize, usize) -> bool) {
+        for (j, slot) in self.from.iter_mut().enumerate() {
+            if slot.is_none() {
+                *slot = (0..self.used.len()).find(|&i| !self.used[i] && is(i, j));
+                if let Some(i) = *slot {
+                    self.used[i] = true;
+                }
+            }
+        }
+    }
+
+    /// Pair the ones left that are `like` no other one left, if `also`.
+    fn pass_sure(
+        &mut self,
+        like: impl Fn(usize, usize) -> bool,
+        also: impl Fn(usize, usize) -> bool,
+    ) {
+        let olds: Vec<_> = (0..self.used.len()).filter(|&i| !self.used[i]).collect();
+        let news: Vec<_> = (0..self.from.len())
+            .filter(|&j| self.from[j].is_none())
+            .collect();
+        for &j in &news {
+            let mut old = olds.iter().filter(|&&i| like(i, j));
+            if let (Some(&i), None) = (old.next(), old.next())
+                && news.iter().filter(|&&n| like(i, n)).count() == 1
+                && also(i, j)
+            {
+                (self.from[j], self.used[i]) = (Some(i), true);
+            }
+        }
+    }
+}
+
 /// For each item of the list `b`, the one of `a` it was. An item that is not
 /// surely an old one is new: a comment lost is reported
 /// ([`lost_comments`]), a comment over the wrong entity is not.
@@ -355,28 +401,47 @@ fn matches(a: (&str, &[Item]), b: (&str, &[Item])) -> Vec<Option<usize>> {
     let new = |j: usize| &b.0[b.1[j].start..b.1[j].node.end];
     let ids_a: Vec<_> = a.1.iter().map(|i| id(a.0, i)).collect();
     let ids_b: Vec<_> = b.1.iter().map(|i| id(b.0, i)).collect();
-    let mut from = vec![None; b.1.len()];
-    let mut used = vec![false; a.1.len()];
-    let mut pass = |is: &dyn Fn(usize, usize) -> bool| {
-        for (j, slot) in from.iter_mut().enumerate() {
-            if slot.is_none() {
-                *slot = (0..used.len()).find(|&i| !used[i] && is(i, j));
-                if let Some(i) = *slot {
-                    used[i] = true;
-                }
-            }
-        }
+    let mut pairs = Pairs {
+        from: vec![None; b.1.len()],
+        used: vec![false; a.1.len()],
     };
     let once: std::collections::BTreeSet<_> = ids_a.iter().collect();
     // (By name alone when it can tell them apart.)
     if ids_a != ids_b || ids_a.contains(&None) || once.len() < ids_a.len() {
-        pass(&|i, j| i == j && old(i) == new(j));
-        pass(&|i, j| old(i) == new(j));
+        pairs.pass(|i, j| i == j && old(i) == new(j));
+        pairs.pass(|i, j| old(i) == new(j));
     }
-    pass(&|i, j| i == j && ids_a[i].is_some() && ids_a[i] == ids_b[j]);
-    pass(&|i, j| ids_a[i].is_some() && ids_a[i] == ids_b[j]);
+    let is_block = |i: &Item| {
+        let kind = field(a.0, i, "kind");
+        kind.is_some() && kind == id(a.0, i)
+    };
+    if a.1.iter().all(is_block) {
+        // Blocks of props: a kind may come more than once, and only what is
+        // in such a block tells it from the others. (An instance's changes
+        // say which one they are about.)
+        let kinds = |text, items: &[Item]| -> Vec<_> {
+            let one = |i| [id(text, i), field(text, i, "nth")].map(|f| f.unwrap_or("").to_string());
+            items.iter().map(one).collect()
+        };
+        let (kinds_a, kinds_b) = (kinds(a.0, a.1), kinds(b.0, b.1));
+        let same = |i: usize, j: usize| kinds_a[i] == kinds_b[j];
+        // Switched on or off, and nothing else.
+        let fields =
+            |i: usize, j: usize| field(a.0, &a.1[i], "fields") == field(b.0, &b.1[j], "fields");
+        pairs.pass_sure(|i, j| same(i, j) && fields(i, j), |_, _| true);
+        // The only one that changed, with as many of its kind as there were
+        // and as many of them before it.
+        let place = |kinds: &[[String; 2]], at: usize| {
+            let count = |to: usize| kinds[..to].iter().filter(|k| **k == kinds[at]).count();
+            (count(at), count(kinds.len()))
+        };
+        pairs.pass_sure(same, |i, j| place(&kinds_a, i) == place(&kinds_b, j));
+    } else {
+        pairs.pass(|i, j| i == j && ids_a[i].is_some() && ids_a[i] == ids_b[j]);
+        pairs.pass(|i, j| ids_a[i].is_some() && ids_a[i] == ids_b[j]);
+    }
     if a.1.len() == b.1.len() {
-        pass(&|i, j| {
+        pairs.pass(|i, j| {
             i == j
                 && match (ids_a[i], ids_b[j]) {
                     (None, None) => true,
@@ -384,7 +449,90 @@ fn matches(a: (&str, &[Item]), b: (&str, &[Item])) -> Vec<Option<usize>> {
                 }
         });
     }
-    from
+    pairs.from
+}
+
+/// `text`, whose lines after the first are under `from`, under `to`. The
+/// lines of a string or of a comment stay as they are.
+fn moved(text: &str, from: &str, to: &str) -> String {
+    let comments = comments(text, 0, text.len());
+    let mut p = Parser { text, at: 0 };
+    let mut out = String::new();
+    while p.at < text.len() {
+        let start = p.at;
+        let comment = comments.iter().find(|(a, ..)| *a == start);
+        if let Some((_, end, _)) = comment {
+            p.at = *end;
+        } else if !matches!(p.quoted(), Some(true)) {
+            let c = text[start..].chars().next();
+            p.at = start + c.map_or(1, char::len_utf8);
+            if c == Some('\n') && text[p.at..].starts_with(from) {
+                p.at += from.len();
+                out.push('\n');
+                out.push_str(to);
+                continue;
+            }
+        }
+        out.push_str(&text[start..p.at]);
+    }
+    out
+}
+
+/// An entity's text with its only block of props under the other field:
+/// `props: Some(X)` as `blocks: [X]`, or back, X and the comments around it as
+/// they are.
+fn turned(text: &str, to_list: bool, eol: &str) -> Option<String> {
+    let entity = parse(text)?;
+    let items = &entity.group.as_ref()?.items;
+    let (key, other) = if to_list {
+        ("props", "blocks")
+    } else {
+        ("blocks", "props")
+    };
+    let i = items.iter().position(|i| i.key.as_deref() == Some(key))?;
+    let field = &items[i];
+    let list = field.node.group.as_ref()?;
+    let [x] = &list.items[..] else { return None };
+    if (list.name == "Some") != to_list || (list.open == b'[') == to_list {
+        return None;
+    }
+    let comma = |at: usize| {
+        let mut p = Parser { text, at };
+        (p.skip().is_some() && p.peek() == Some(b',')).then_some(p.at)
+    };
+    let said = |t: &str| !comments(t, 0, t.len()).is_empty();
+    // Around X in its bracket, and around the field on its line.
+    let close = field.node.end - 1;
+    let lead = &text[list.inner..x.start];
+    let tail = match comma(x.node.end) {
+        Some(c) => [&text[x.node.end..c], &text[c + 1..close]].concat(),
+        None => text[x.node.end..close].into(),
+    };
+    let after = comma(field.node.end).map_or(field.node.end, |c| c + 1);
+    let limit = items.get(i + 1).map_or(entity.end - 1, |n| n.start);
+    let end = match line_end(text, after, limit) {
+        Some(end) => end,
+        None if i + 1 == items.len() && said(&text[after..limit]) => limit,
+        None => after,
+    };
+    let note = &text[after..end];
+    let (line, block) = (indent(text, field.start), &text[x.start..x.node.end]);
+    let body = if to_list {
+        let to = format!("{line}    ");
+        let block = moved(&format!("{}{block}", lead.trim_start()), line, &to);
+        let (own, note) = if said(&tail) { ("", note) } else { (note, "") };
+        let tail = tail.trim_end();
+        let sep = &text[field.node.end..after];
+        format!("[{eol}{to}{block},{tail}{own}{eol}{line}]{sep}{note}")
+    } else if said(lead) || said(&tail) && (said(note) || !text[end..].starts_with(['\r', '\n'])) {
+        format!("Some({lead}{block}{tail}){}", &text[field.node.end..end])
+    } else {
+        let block = moved(block, indent(text, x.start), line);
+        let sep = &text[field.node.end..after];
+        format!("Some({block}){sep}{}{note}", tail.trim_end())
+    };
+    let name = &text[field.start + key.len()..field.node.start];
+    Some([&text[..field.start], other, name, &body, &text[end..]].concat())
 }
 
 /// One item of a group as it will be.
@@ -438,11 +586,51 @@ impl<'a> Splice<'a> {
         if let (Some(dg), Some(ag), Some(bg)) = (&d.group, &a.group, &b.group)
             && [&ag.name, &bg.name] == [&dg.name; 2]
             && [ag.open, bg.open] == [dg.open; 2]
-            && let Some(plan) = self.plan(dg, ag, bg)
         {
-            return self.group(d, dg, &plan);
+            if let Some(text) = self.one_or_several(d, a, b) {
+                return text;
+            }
+            if let Some(plan) = self.plan(dg, ag, bg) {
+                return self.group(d, dg, &plan);
+            }
         }
         self.fresh(b, indent(self.disk, d.start))
+    }
+
+    /// An entity that goes from one block of props to several, or back
+    /// (`props` and `blocks`, ADR 0097): the block that stays keeps its text.
+    fn one_or_several(&self, d: &Node, a: &Node, b: &Node) -> Option<String> {
+        let list = |n: &Node| {
+            let items = &n.group.as_ref()?.items;
+            let has = |key: &str| items.iter().any(|i| i.key.as_deref() == Some(key));
+            (has("props") != has("blocks")).then_some(has("blocks"))
+        };
+        let was = list(a)?;
+        if list(d)? != was || list(b)? == was {
+            return None;
+        }
+        // The two sides as lists, each a text of its own.
+        let own = |text: &str, n: &Node| [indent(text, n.start), &text[n.start..n.end]].concat();
+        let as_list = |text: String, is: bool| match is {
+            true => Some(text),
+            false => turned(&text, true, self.eol),
+        };
+        let disk = as_list(own(self.disk, d), was)?;
+        let before = as_list(own(self.before, a), was)?;
+        let after = as_list(own(self.after, b), !was)?;
+        let (d, a, b) = (parse(&disk)?, parse(&before)?, parse(&after)?);
+        let s = Splice {
+            disk: &disk,
+            before: &before,
+            after: &after,
+            eol: self.eol,
+        };
+        let (line, text) = (&disk[..d.start], s.value(&d, &a, &b));
+        if !was {
+            return Some(text);
+        }
+        let text = turned(&[line, &text].concat(), false, self.eol)?;
+        Some(text[line.len()..].into())
     }
 
     /// `None` when the three don't line up.

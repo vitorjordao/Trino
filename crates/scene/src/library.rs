@@ -196,8 +196,9 @@ impl Library {
     /// prefab (Unity's *Apply overrides*): the prefab changes for every
     /// instance, this instance's overrides are cleared. Returns the prefab's
     /// logical path and new content for the caller to save. Stale overrides
-    /// (targets renamed away) are dropped and reported in the error-free
-    /// path as part of the returned list.
+    /// (targets renamed away, blocks of props a part does not have any more)
+    /// are dropped and reported in the error-free path as part of the
+    /// returned list.
     pub fn apply_overrides_to_prefab(
         &mut self,
         scene: &mut Scene,
@@ -215,7 +216,9 @@ impl Library {
             .prefabs
             .get_mut(&instance.path)
             .ok_or_else(|| format!("unknown prefab `{}`", instance.path))?;
-        let stale = apply_overrides(&mut prefab.root, &instance.overrides);
+        let mut stale = apply_overrides(&mut prefab.root, &instance.overrides);
+        let blocks = instance.overrides.iter();
+        stale.extend(blocks.flat_map(|o| o.stale_blocks(&prefab.root)));
         instance.overrides.clear();
         Ok((instance.path.clone(), prefab.clone(), stale))
     }

@@ -27,7 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use trino_scene::prefab::ambiguous_overrides;
+use trino_scene::prefab::{ambiguous_overrides, first_block_overrides};
 use trino_scene::{
     Library, Scene, Target, codegen, resolve_for, rotation_errors, rotation_mismatches,
 };
@@ -177,6 +177,7 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     let mut note = |e: &trino_scene::Entity, file: &Path| {
         let mut out = Vec::new();
         ambiguous_overrides(e, "", &lib.prefabs, &mut out);
+        first_block_overrides(e, "", &lib.prefabs, &mut out);
         rotation_mismatches(e, "", &lib.prefabs, &mut out);
         notes.extend(out.into_iter().map(|n| format!("{}: {n}", file.display())));
     };
@@ -275,6 +276,8 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
                         s.check_tree(e, "", &lib.prefabs, &mut hidden);
                     }
                 }
+                // And the overrides of what a prefab does not have.
+                hidden.extend(trino_scene::authored(&scene, &lib).problems);
                 hidden.retain(|w| !r.warnings.contains(w));
                 problems.extend(
                     hidden

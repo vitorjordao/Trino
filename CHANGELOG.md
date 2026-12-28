@@ -260,7 +260,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   names a wrong one down to `stops[1].wait`, hidden or not, the Inspector edits each, and `get_enum`, `get_flags`,
   `get_struct`, `get_block` and `get_curve` read them with no allocation. `assets/props.schema.ron` can be
   written by a project's own tool: its format is stable. A scene that uses none keeps its bytes. A
-  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused.
+  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. What the engine writes of
+  a scene, a prefab, a material, a schema or a UI screen ends its lines with `\n` on Windows too (it was
+  `\r\n` there); saving over a file whose lines end with `\r\n` in place still keeps them.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

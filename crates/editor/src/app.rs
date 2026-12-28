@@ -674,6 +674,9 @@ pub struct App {
     /// Leaving with unsaved edits: the question showing (Save / Don't
     /// Save / Cancel), and where the answer leads.
     pub closing: Option<Leave>,
+    /// The files it lists, and what they were worked out from: the text of
+    /// every file is, which is not for every frame.
+    leaving: (Vec<[u64; 3]>, Vec<String>),
     /// The window's close goes through: the question was answered.
     close_confirmed: bool,
     /// The window title as last sent (scene, unsaved mark, project).
@@ -1227,6 +1230,7 @@ impl App {
             scene_cams: Default::default(),
             close_project: false,
             closing: None,
+            leaving: Default::default(),
             close_confirmed: false,
             window_title: String::new(),
             project_name: project_name(&root),
@@ -5036,8 +5040,8 @@ impl App {
         }
     }
 
-    /// The documents with edits their files lack, as the question lists
-    /// them.
+    /// The files of every document that a save has something for.
+    #[cfg(test)]
     pub fn unsaved(&self) -> Vec<String> {
         std::iter::once(&self.doc)
             .chain(self.parked.as_ref())
@@ -5047,27 +5051,39 @@ impl App {
             .collect()
     }
 
+    /// The files the question before `to` lists, worked out again when one of
+    /// its documents, or what is known of its files, changed.
+    fn leaving(&mut self, to: Leave, tab: Option<usize>) -> Vec<String> {
+        let docs: Vec<&Doc> = match (to, tab) {
+            (Leave::Tab, Some(i)) => vec![&self.open_docs[i]],
+            _ => std::iter::once(&self.doc)
+                .chain(&self.parked)
+                .chain(&self.open_docs)
+                .collect(),
+        };
+        let of: Vec<[u64; 3]> = docs.iter().map(|d| d.unsaved_of()).collect();
+        if self.leaving.0 != of {
+            let files = docs.iter().flat_map(|d| d.unsaved());
+            let files = files.map(|p| p.display().to_string()).collect();
+            self.leaving = (of, files);
+        }
+        self.leaving.1.clone()
+    }
+
     fn leave_window(&mut self, ctx: &egui::Context) {
         self.hold_close(ctx);
         let Some(to) = self.closing else {
+            self.leaving = Default::default();
             return;
         };
         let tab = self.closing_tab_index();
-        let unsaved = match to {
-            // The tab is gone (closed some other way): nothing to ask or do.
-            Leave::Tab if tab.is_none() => {
-                self.closing = None;
-                self.closing_tab = None;
-                return;
-            }
-            Leave::Tab => tab
-                .map(|i| self.open_docs[i].unsaved())
-                .unwrap_or_default()
-                .iter()
-                .map(|p| p.display().to_string())
-                .collect(),
-            _ => self.unsaved(),
-        };
+        // The tab is gone (closed some other way): nothing to ask or do.
+        if to == Leave::Tab && tab.is_none() {
+            self.closing = None;
+            self.closing_tab = None;
+            return;
+        }
+        let unsaved = self.leaving(to, tab);
         // Saved (or reverted) while the question showed: nothing to ask.
         if unsaved.is_empty() {
             return self.leave_now(ctx, to);

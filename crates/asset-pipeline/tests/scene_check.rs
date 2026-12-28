@@ -567,3 +567,159 @@ fn a_problem_in_a_structure_leads_to_its_entity() {
     let other = clash.unwrap().across.as_ref().unwrap();
     assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
 }
+
+/// An effect nobody declared shows nothing: it is said once, with its entity,
+/// on whatever platform plays it, and once of a prefab that has it. One that is
+/// there is not, unless the scene loads none of its groups.
+#[test]
+fn an_effect_the_manifest_has_not_got_is_a_problem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[particles.fire]\nfile = \"fire.particles.ron\"\n\n\
+         [particles.snow]\nfile = \"snow.particles.ron\"\ngroups = [\"winter\"]\n\n\
+         [groups.winter]\n",
+    );
+    write(
+        root,
+        "prefabs/torch.prefab.ron",
+        r#"(version: 13, root: (name: "stick", children: [
+            (name: "flame", particles: Some((effect: "particles/fier")))]))"#,
+    );
+    write(
+        root,
+        "scenes/camp.scene.ron",
+        r#"(version: 15, name: "camp", entities: [
+            (name: "good", particles: Some((effect: "particles/fire"))),
+            (name: "yard", children: [
+                (name: "pit", particles: Some((effect: "particles/fire"))),
+                (name: "pit", particles: Some((effect: "particles/smoke"))),
+                (name: "torch", prefab: Some((path: "prefabs/torch"))),
+            ]),
+            (name: "web", particles: Some((effect: "particles/web")),
+                platforms: (pc: Some((disabled: true)))),
+            (name: "typo", particles: Some((effect: "sprites/fire"))),
+            (name: "flakes", particles: Some((effect: "particles/snow"))),
+        ])"#,
+    );
+    let r = check(root);
+    let found = of(&r, "camp.scene.ron");
+    let torch = of(&r, "torch.prefab.ron");
+    assert_eq!(torch.len(), 1, "{torch:?}");
+    assert_eq!(torch[0].0, Some(&[0, 0][..]));
+    assert!(
+        torch[0]
+            .1
+            .starts_with("stick/flame: plays `particles/fier`")
+    );
+    assert_eq!(r.problems.len(), found.len() + 1, "{:#?}", r.problems);
+    let one = |part: &str| {
+        let hits: Vec<_> = found.iter().filter(|(_, m)| m.contains(part)).collect();
+        assert_eq!(hits.len(), 1, "{part}: {found:#?}");
+        hits[0].0.unwrap().to_vec()
+    };
+    assert_eq!(one("`particles/smoke`"), [1, 1], "of two with one name");
+    assert_eq!(one("`particles/fier`"), [1, 2], "a part is its instance's");
+    assert_eq!(one("`particles/web`"), [2], "not on the PC");
+    assert_eq!(one("`sprites/fire` is not a particle effect"), [3]);
+    assert_eq!(found.len(), 4, "{found:#?}");
+
+    // What the asset groups' check says of the same scene.
+    let lib = Library::load(root);
+    let text = std::fs::read_to_string(root.join("scenes/camp.scene.ron")).unwrap();
+    let mut scene = trino_scene::Scene::from_ron(&text).unwrap();
+    let manifest =
+        trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+    let says = |scene: &trino_scene::Scene| {
+        let all = trino_asset_pipeline::groups::scene_problems(scene, &lib, &manifest);
+        all.into_iter()
+            .filter(|p| p.contains("particles/snow"))
+            .count()
+    };
+    assert_eq!(says(&scene), 1, "nothing loads its group");
+    scene.requires.push("winter".into());
+    assert_eq!(says(&scene), 0);
+}
+
+/// What an entity carries is the same everywhere, and so is what is wrong with
+/// it: said once, of no platform, whichever has the entity; one alone, a
+/// console's bigger tier, none (it is hidden), or a prefab no scene uses.
+#[test]
+fn what_an_entity_carries_is_checked_wherever_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[particles.fire]\nfile = \"fire.particles.ron\"\n",
+    );
+    let off = "Some((disabled: true))";
+    let only = |on: &str| {
+        let all = ["pc", "n64", "n3ds", "web", "n64_expanded", "n3ds_new"];
+        let of = all.map(|p| {
+            let v = if p == on { "Some(())" } else { off };
+            format!("{p}: {v}")
+        });
+        format!("platforms: ({})", of.join(", "))
+    };
+    let mut places: Vec<(String, String)> = Vec::new();
+    for on in ["pc", "n64", "n3ds", "web", "n64_expanded", "n3ds_new"] {
+        places.push((on.to_string(), only(on)));
+    }
+    places.push(("hidden".into(), "visible: false".into()));
+    let wrong = [
+        (
+            r#"particles: Some((effect: "sprites/x"))"#,
+            "`sprites/x` is not a particle effect (`particles/<name>`)",
+        ),
+        (
+            r#"particles: Some((effect: "particles/x"))"#,
+            "plays `particles/x`, which the manifest does not declare (`[particles.x]` with its \
+             `file`)",
+        ),
+        (
+            "camera: Some((fov: 0.0))",
+            "camera field of view 0: 1 to 170 degrees",
+        ),
+    ];
+    for (place, how) in &places {
+        for (what, want) in wrong {
+            // (Beside one that is right, and under a parent.)
+            let entities = format!(
+                r#"(name: "ok", particles: Some((effect: "particles/fire")), camera: Some(()), {how}),
+                (name: "up", children: [(name: "e", {what}, {how})])"#
+            );
+            let scene = format!(r#"(version: 15, name: "s", entities: [{entities}])"#);
+            write(root, "scenes/s.scene.ron", &scene);
+            write(
+                root,
+                "prefabs/unused.prefab.ron",
+                &format!(r#"(version: 13, root: (name: "un", children: [{entities}]))"#),
+            );
+            let r = check(root);
+            assert_eq!(
+                of(&r, "s.scene.ron"),
+                [(Some(&[1, 0][..]), format!("up/e: {want}").as_str())],
+                "{place}"
+            );
+            assert_eq!(
+                of(&r, "unused.prefab.ron"),
+                [(Some(&[0, 1, 0][..]), format!("un/up/e: {want}").as_str())],
+                "{place}"
+            );
+            assert_eq!(r.problems.len(), 2, "{place}: {:#?}", r.problems);
+        }
+    }
+    // Other things that only the Web's variant has wrong are said too.
+    write(
+        root,
+        "scenes/s.scene.ron",
+        r#"(version: 11, name: "s", entities: [(name: "m", model: Some((path: "models/m")),
+            platforms: (web: Some((material: Some("materials/gone")))))])"#,
+    );
+    let r = check(root);
+    let want = "[web] m: unknown material `materials/gone`";
+    assert_eq!(of(&r, "s.scene.ron"), [(Some(&[0][..]), want)]);
+}

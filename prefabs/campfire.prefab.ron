@@ -1,0 +1,27 @@
+// A fire with its smoke and its light: a prefab's parts carry effects as they
+// carry lights. An instance moves, turns or hides them like any part.
+(
+    version: 13,
+    root: (
+        name: "campfire",
+        children: [
+            (name: "stone-0", transform: (pos: (0.62, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (name: "stone-1", transform: (pos: (0.31, 0.0, 0.537), rot: (0.0, 60.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (name: "stone-2", transform: (pos: (-0.31, 0.0, 0.537), rot: (0.0, 120.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (name: "stone-3", transform: (pos: (-0.62, 0.0, 0.0), rot: (0.0, 180.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (name: "stone-4", transform: (pos: (-0.31, 0.0, -0.537), rot: (0.0, 240.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (name: "stone-5", transform: (pos: (0.31, 0.0, -0.537), rot: (0.0, 300.0, 0.0), scale: (0.45, 0.45, 0.45)), model: Some((path: "models/stone"))),
+            (
+                name: "flames",
+                transform: (pos: (0.0, 0.15, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                particles: Some((effect: "particles/campfire")),
+                light: Some((color: (255, 160, 80), intensity: 1.4, radius: 5.0)),
+            ),
+            (
+                name: "smoke",
+                transform: (pos: (0.0, 0.9, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                particles: Some((effect: "particles/campfire-smoke")),
+            ),
+        ],
+    ),
+)

@@ -57,6 +57,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`PropValue`, `PropKind` and `trino_scene::PropValue` have more variants, and `FieldSchema` three more
   fields** (ADR 0098). Only code that matches on every type of props, or builds a schema in Rust, sees it.
+- **`trino_scene::Entity` and `DrawItem` have two more fields, `particles` and `camera`** (ADR 0107). Only
+  a tool that names every field of one of them has to change: end the literal in `..`.
+- **`SceneError` has one more variant, `BadTables`** (ADR 0107): what `BakedScene::validate_tables` says of a
+  damaged table of effects or cameras. Only code that matches on every error of a scene sees it.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -305,6 +309,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   default, byte for byte. The editor's views draw it too.
 - **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
   decals still take three a triangle.
+- **Particle effects and cameras in scenes** (GitHub #339,
+  [ADR 0107](docs/adr/0107-effects-and-cameras-on-entities.md)): `particles: Some((effect:
+  "particles/embers"))` and `camera: Some((fov: 45.0, far: Some(20.0)))` on an entity or a prefab's part.
+  Exported code has them as `EFFECTS` and `CAMERAS`, a baked scene as `effects()` and `cameras()`;
+  `EffectPlayer` plays the effects from a game's loop, on every target: offered nearest first, the first ones
+  have its places. The scene player plays them and goes through the cameras with Select; `cargo xtask scene
+  shot --camera <entity>` draws one's view.
+  A scene without them has the bytes it had.
 - **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
   `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
   GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`

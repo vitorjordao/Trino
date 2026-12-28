@@ -1,0 +1,19 @@
+// The flames of `prefabs/campfire.prefab.ron` (issue #339): bright at the
+// embers, gone in a second. Fewer on the consoles.
+(
+    version: 1,
+    sprite: "sprites/glow",
+    rate: 36.0,
+    life: (0.5, 1.0),
+    speed: (0.8, 1.6),
+    direction: (0.0, 1.0, 0.0),
+    spread: 14.0,
+    gravity: (0.0, 0.5, 0.0),
+    size: (0.5, 0.12),
+    color: ((255, 190, 70, 230), (230, 50, 10, 0)),
+    max: 40,
+    platforms: (
+        n64: Some((max: Some(24))),
+        n3ds: Some((max: Some(28))),
+    ),
+)

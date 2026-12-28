@@ -222,6 +222,22 @@ See `scenes/interior.scene.ron` for a working portal example.
   `EntityStore::light_sources(LIGHTS, cells)`. Exported code without that call is dark. The editor, the
   scene player and `scene shot` do it for you.
 
+### Effects and cameras (scene v15, prefab v13; issue #339, ADR 0107)
+
+- `particles: Some((effect: "particles/campfire"))` plays an effect of the manifest at the entity; the
+  effect's direction turns with it, its scale changes nothing, a mirror neither (make another effect for a
+  bigger fire).
+  `playing: false` waits for the game. The caps per platform are the effect file's.
+- `camera: Some((fov: 45.0, far: Some(20.0)))` is another view of the scene, along the entity's +Z:
+  `rot: (90.0, 0.0, 0.0)` looks down. `far` leaves out models that lie wholly past it; it clips nothing, and
+  0 or less is no end.
+- See them: `TRINO_SCENE=<scene>` plays the effects and Select goes through the cameras; `cargo xtask scene
+  shot <scene> --camera <entity>` draws one's view (more of the path when two end in that name).
+- In a game: `EffectPlayer<S, N>` over the exported `EFFECTS` (or `BakedScene::effects()`), the nearest
+  offered first: the first `S` that play have the places. And
+  `CAMERAS.of(node).map(|c| c.at(&matrix))`. Nothing plays or looks by itself.
+- `scenes/camp.scene.ron` has all of it; its fire is a prefab whose parts carry the effects.
+
 ### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own

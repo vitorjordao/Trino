@@ -208,7 +208,7 @@ commands:
                        bake a scene into no_std Rust data for games
                        (--bake-grading: its colors through post.grading)
   scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom]
-      [--size WxH] [--out <file.png>] [--json]
+      [--camera <entity>] [--size WxH] [--out <file.png>] [--json]
                        render a scene headless: post stack before/after,
                        the consoles' baked grading and glows
   lut neutral [--size 2..64] [--out <file.png>] [--json]

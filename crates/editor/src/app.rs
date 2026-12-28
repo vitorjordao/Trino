@@ -1321,7 +1321,7 @@ impl App {
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, ConsoleModels::new()),
-            particles: load_particles(&root.join("assets")),
+            particles: pipeline::particles::load_all(&root.join("assets")),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
@@ -1960,7 +1960,7 @@ impl App {
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
-                self.particles = load_particles(&self.project.assets_dir());
+                self.particles = pipeline::particles::load_all(&self.project.assets_dir());
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -5450,30 +5450,6 @@ pub fn screenshot_from_env() -> Option<(u64, PathBuf)> {
     })
 }
 
-/// `abs` relative to the working directory. Watchers may report
-/// canonicalized paths (`/private/var/...` on macOS, `\\?\C:\...` on
-/// Windows), so fall back to comparing canonical forms — for deleted files,
-/// canonicalize the parent and re-append the name.
-/// Every `[particles.*]` effect of the manifest that parses, by name.
-pub fn load_particles(
-    assets: &Path,
-) -> std::collections::BTreeMap<String, pipeline::particles::ParticlesDef> {
-    let Ok(manifest) = pipeline::Manifest::load(&assets.join("manifest.toml")) else {
-        return Default::default();
-    };
-    manifest
-        .particles
-        .iter()
-        .filter_map(|(name, decl)| {
-            let path = pipeline::resolve_source(assets, pipeline::Platform::Pc, &decl.file).ok()?;
-            let text = std::fs::read_to_string(path).ok()?;
-            pipeline::particles::ParticlesDef::from_ron(&text)
-                .ok()
-                .map(|d| (name.clone(), d))
-        })
-        .collect()
-}
-
 /// Console model bakes keyed by (target, model id): `Some` for a model
 /// with its own source on that console, `None` for one it does not bake
 /// (the tiers too: a model can be on the New 3DS only).
@@ -5558,6 +5534,10 @@ pub fn elide_end(text: &str, max: usize) -> String {
     }
 }
 
+/// `abs` relative to the working directory. Watchers may report
+/// canonicalized paths (`/private/var/...` on macOS, `\\?\C:\...` on
+/// Windows), so fall back to comparing canonical forms — for deleted files,
+/// canonicalize the parent and re-append the name.
 fn relative_to(abs: &Path, cwd: &Path, cwd_canon: &Path) -> PathBuf {
     if let Ok(r) = abs.strip_prefix(cwd) {
         return r.to_path_buf();

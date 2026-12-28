@@ -242,6 +242,13 @@ impl Tools {
         self.drag.as_ref().map(|d| d.drag.handle)
     }
 
+    /// The tool of the drag going on, to its end: a tool's key meanwhile is
+    /// for what comes after it.
+    pub fn busy(&self) -> Option<GizmoMode> {
+        let shape = self.hold.as_ref().map(|_| GizmoMode::Shape);
+        self.drag.as_ref().map(|d| d.drag.mode).or(shape)
+    }
+
     fn colliders(&self) -> bool {
         self.look == Look::Colliders
     }

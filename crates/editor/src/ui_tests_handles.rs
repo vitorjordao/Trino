@@ -20,13 +20,13 @@ use trino_scene::{
 };
 
 use crate::app::{App, Cmd, Tab};
-use crate::gizmo::OrbitCam;
+use crate::gizmo::{OrbitCam, axis_view};
 use crate::tools::gizmo::GizmoMode;
 use crate::tools::knobs::{SUN_PX, sun_angles};
 use crate::tools::turn;
 use crate::ui_tests::{click, evidence, find, leave_temp_project, temp_project_app_with};
 use crate::ui_tests_tools::{
-    WIDE, crate_at, drag, near, no_errors, one_undo_step, proj, select, tools,
+    WIDE, crate_at, drag, hold_up, near, no_errors, one_undo_step, proj, select, tools,
 };
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
@@ -68,10 +68,19 @@ fn editor(entities: Vec<Entity>) -> Option<Editor> {
     Some((h, tmp, repo))
 }
 
-/// The numbers of the Inspector's row called `caption`, left to right, as a
-/// screen reader is told them.
+/// The numbers of the Inspector's first row called `caption`, left to right,
+/// as a screen reader is told them.
 fn shown(h: &Harness<'static, App>, caption: &str) -> Vec<f64> {
-    let rows: Vec<_> = h.query_all_by_label(caption).map(|n| n.rect()).collect();
+    let rows = all_shown(h, caption);
+    let first = rows.into_iter().next();
+    first.unwrap_or_else(|| panic!("no row `{caption}` with numbers in the Inspector"))
+}
+
+/// The same of every row called so, from the top: a block's under another's.
+fn all_shown(h: &Harness<'static, App>, caption: &str) -> Vec<Vec<f64>> {
+    let mut rows: Vec<_> = h.query_all_by_label(caption).map(|n| n.rect()).collect();
+    rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+    let mut out = Vec::new();
     for row in rows {
         let mut found: Vec<(f32, f64)> = h
             .query_all_by_role(Role::SpinButton)
@@ -81,10 +90,10 @@ fn shown(h: &Harness<'static, App>, caption: &str) -> Vec<f64> {
             .collect();
         if !found.is_empty() {
             found.sort_by(|a, b| a.0.total_cmp(&b.0));
-            return found.into_iter().map(|f| f.1).collect();
+            out.push(found.into_iter().map(|f| f.1).collect());
         }
     }
-    panic!("no row `{caption}` with numbers in the Inspector");
+    out
 }
 
 fn px(h: &Harness<'static, App>, at: Vec3) -> Pos2 {
@@ -864,6 +873,311 @@ fn the_shape_tool_by_key_and_button() {
     h.key_press(Key::Q);
     h.run_steps(2);
     assert_eq!(dotted(&mut h), 0, "the View tool");
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// Of two blocks of one kind the second's dot changes the second, in the file
+/// and in the Inspector.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_second_block_of_a_kind_has_dots() {
+    let guard = |sight: f32, up: f32| PropsComponent {
+        kind: "guard".into(),
+        enabled: true,
+        fields: vec![
+            PropField::new("sight", PropValue::F32(sight)),
+            PropField::new("eyes", PropValue::Vec3([0.0, up, 0.0])),
+        ],
+    };
+    let mut e = Entity::new("two");
+    e.set_blocks(vec![guard(1.0, 0.0), guard(0.75, 2.0)]);
+    let Some((mut h, _tmp, repo)) = editor(vec![e.clone()]) else {
+        return;
+    };
+    select(&mut h, &["two"]);
+    let before = h.state().doc.scene.clone();
+    let (from, to) = (px(&h, v(0.75, 2.0, 0.0)), px(&h, v(1.25, 2.0, 0.0)));
+    drag(&mut h, &[from, from + (to - from) * 0.4, to]);
+    let now = entity(&h, "two").clone();
+    assert_eq!(now.blocks[0], e.blocks[0], "the first is another's");
+    let PropValue::F32(sight) = now.blocks[1].fields[0].value else {
+        panic!()
+    };
+    assert!((sight - 1.25).abs() < 0.02, "{sight}");
+    assert_eq!(all_shown(&h, "sight"), [[1.0], [f64::from(sight)]]);
+    evidence(&mut h, "handles-two-blocks.png");
+    one_undo_step(&mut h, &before);
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// The view along an axis of [`axis_view`], parallel.
+fn look_along(h: &mut Harness<'static, App>, side: usize) {
+    let mut cam = OrbitCam::default();
+    let (yaw, pitch) = axis_view(side, cam.yaw);
+    cam.view_from(yaw, pitch);
+    while cam.step(0.1) {}
+    cam.ortho = true;
+    h.state_mut().scene_view.cam = cam;
+    h.run_steps(3);
+}
+
+/// Along an axis two dots are over the offset's, seen end on. The offset is
+/// what the mouse takes there, and where there is none it takes nothing: not
+/// a box to select with either.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_middle_of_a_shape_in_a_view_along_an_axis() {
+    let round = ShapeDef::Sphere { radius: 0.6 };
+    let mut area = Entity::new("area").at([3.0, 0.6, 0.0]);
+    area.props = Some(PropsComponent {
+        kind: "guard".into(),
+        enabled: true,
+        fields: vec![PropField::new("area", PropValue::Vec3([1.0; 3]))],
+    });
+    let Some((mut h, _tmp, repo)) =
+        editor(vec![collides("ball", 0.0, round, [0.0, 0.6, 0.0]), area])
+    else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    for side in 0..6 {
+        look_along(&mut h, side);
+        select(&mut h, &["ball"]);
+        let from = px(&h, v(0.0, 0.6, 0.0)) + Vec2::new(2.0, 1.0);
+        let way = Vec2::new(40.0, 25.0);
+        drag(&mut h, &[from, from + way * 0.4, from + way]);
+        let now = collider(entity(&h, "ball"));
+        assert!(matches!(now.shape, ShapeDef::Sphere { radius } if radius == 0.6));
+        let [x, y, z] = now.offset;
+        let kept = [x == 0.0, y == 0.6, z == 0.0];
+        assert_eq!(kept, [0, 1, 2].map(|k| k == side % 3), "from {side}");
+        assert!((px(&h, v(x, y, z)) + Vec2::new(2.0, 1.0) - from - way).length() < 1.5);
+        assert_eq!(h.state().doc.selection(), [vec![0]], "from {side}");
+        if side == 5 {
+            evidence(&mut h, "handles-front.png");
+        }
+        one_undo_step(&mut h, &before);
+        assert!(h.state_mut().doc.undo());
+        h.run_steps(2);
+
+        select(&mut h, &["area"]);
+        // (Off its middle: a box from there would not have it.)
+        let from = px(&h, v(3.0, 0.6, 0.0)) + Vec2::new(2.0, 1.0);
+        drag(&mut h, &[from, from + way * 0.4, from + way]);
+        assert!(h.state().doc.scene == before, "from {side}");
+        assert_eq!(h.state().doc.selection(), [vec![1]], "from {side}");
+    }
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// A tool's key in the middle of a drag is for what comes after it: the drag
+/// goes on, and is over with the button. Then the wheel zooms, and no key
+/// nor the mouse does anything to what it dragged.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_drag_is_its_tools_until_the_button_is_up() {
+    let round = ShapeDef::Sphere { radius: 0.6 };
+    let Some((mut h, _tmp, repo)) = editor(vec![
+        collides("ball", 0.0, round, [0.0, 0.6, 0.0]),
+        crate_at("other", [3.0, 0.0, 0.0]),
+    ]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    // The button is up over `at`.
+    let is_over = |h: &mut Harness<'static, App>, at: Pos2, what: &str| {
+        assert!(!tools(h).dragging(), "{what}");
+        h.hover_at(at);
+        h.run_steps(2);
+        let there = h.state().doc.scene.clone();
+        let dist = h.state().scene_view.cam.dist;
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: Vec2::new(0.0, 120.0),
+            phase: egui::TouchPhase::Move,
+            modifiers: Modifiers::NONE,
+        });
+        h.run_steps(8);
+        let now = h.state().scene_view.cam.dist;
+        assert!(now < dist - 0.1, "{what}: the wheel zooms, {dist} {now}");
+        for key in [Key::T, Key::W, Key::T] {
+            h.key_press(key);
+            h.run_steps(2);
+            for to in [at + Vec2::new(60.0, 35.0), at] {
+                h.hover_at(to);
+                h.run_steps(1);
+            }
+        }
+        h.key_press(Key::Escape);
+        h.run_steps(2);
+        assert!(h.state().doc.scene == there, "{what}");
+        h.state_mut().scene_view.cam = OrbitCam::default();
+        h.run_steps(2);
+        one_undo_step(h, &before);
+        assert!(h.state_mut().doc.undo());
+        h.run_steps(2);
+    };
+    let radius = |h: &Harness<'static, App>| match collider(entity(h, "ball")).shape {
+        ShapeDef::Sphere { radius } => radius,
+        _ => panic!(),
+    };
+    for key in [Key::Q, Key::W, Key::E, Key::R] {
+        let what = format!("a dot, then {key:?}");
+        select(&mut h, &["ball"]);
+        let from = hold(&mut h, Modifiers::NONE);
+        let there = radius(&h);
+        h.key_press(key);
+        h.run_steps(2);
+        let to = from + Vec2::new(80.0, 0.0);
+        h.hover_at(to);
+        h.run_steps(1);
+        assert!(radius(&h) > there + 0.1, "{what}: it goes on");
+        h.drop_at(to);
+        h.run_steps(3);
+        is_over(&mut h, to, &what);
+    }
+    let height = |h: &Harness<'static, App>| entity(h, "other").transform.pos[1];
+    for key in [Key::Q, Key::T, Key::E] {
+        let what = format!("an arrow, then {key:?}");
+        h.key_press(Key::W);
+        h.run_steps(2);
+        select(&mut h, &["other"]);
+        let (from, way) = hold_up(&mut h, Modifiers::NONE);
+        let there = height(&h);
+        h.key_press(key);
+        h.run_steps(2);
+        let to = from + way * 80.0;
+        h.hover_at(to);
+        h.run_steps(1);
+        assert!(height(&h) > there + 0.1, "{what}: it goes on");
+        h.drop_at(to);
+        h.run_steps(3);
+        is_over(&mut h, to, &what);
+    }
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// Delete and then Esc with the button down, another tool's key before them
+/// or not: the entity that is now where the other was in the list gets none
+/// of its numbers.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn esc_after_delete_writes_nothing() {
+    let round = ShapeDef::Sphere { radius: 0.6 };
+    let Some((mut h, _tmp, repo)) = editor(vec![
+        collides("ball", 0.0, round, [0.0, 0.6, 0.0]),
+        crate_at("other", [3.0, 0.0, 0.0]),
+    ]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let event = |key: Key, pressed: bool| egui::Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let both = [event(Key::Delete, true), event(Key::Escape, true)];
+    for key in [None, Some(Key::Q), Some(Key::W)] {
+        for when in ["in the same frame", "in the next frame", "later"] {
+            h.key_press(Key::T);
+            h.run_steps(2);
+            select(&mut h, &["ball"]);
+            let from = hold(&mut h, Modifiers::NONE);
+            if let Some(key) = key {
+                h.key_press(key);
+                h.run_steps(2);
+            }
+            // (The harness gives each event it is sent a frame of its own.)
+            match when {
+                "in the same frame" => h.input_mut().events.extend(both.clone()),
+                "in the next frame" => both.iter().for_each(|e| h.event(e.clone())),
+                _ => {
+                    h.key_press(Key::Delete);
+                    h.run_steps(3);
+                    h.key_press(Key::Escape);
+                }
+            }
+            h.run_steps(1);
+            for key in [Key::Delete, Key::Escape] {
+                h.event(event(key, false));
+            }
+            h.run_steps(2);
+            h.drop_at(from + Vec2::new(50.0, 0.0));
+            h.run_steps(3);
+            let what = format!("{key:?}, Esc {when}");
+            let now = &h.state().doc.scene.entities;
+            assert!(now[..] == before.entities[1..], "{what}");
+            assert!(!tools(&h).dragging(), "{what}");
+            while h.state().doc.can_undo() {
+                h.state_mut().doc.undo();
+            }
+            h.run_steps(2);
+            assert!(h.state().doc.scene == before, "{what}");
+        }
+    }
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// Alt + a drag turns the view, also from over a dot.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn alt_turns_the_view_from_over_a_dot() {
+    let round = ShapeDef::Sphere { radius: 0.6 };
+    let Some((mut h, _tmp, repo)) = editor(vec![collides("ball", 0.0, round, [0.0, 0.6, 0.0])])
+    else {
+        return;
+    };
+    select(&mut h, &["ball"]);
+    let before = h.state().doc.scene.clone();
+    let yaw = h.state().scene_view.cam.yaw;
+    let from = px(&h, v(0.6, 0.6, 0.0));
+    h.input_mut().modifiers = Modifiers::ALT;
+    let way = Vec2::new(60.0, 0.0);
+    drag(&mut h, &[from, from + way * 0.4, from + way]);
+    h.input_mut().modifiers = Modifiers::NONE;
+    h.run_steps(2);
+    let now = h.state().scene_view.cam.yaw;
+    assert!((now - yaw).abs() > 0.05, "{yaw} {now}");
+    assert!(h.state().doc.scene == before && !h.state().doc.can_undo());
+    assert_eq!(h.state().doc.selection(), [vec![0]]);
+    no_errors(&h);
+    leave_temp_project(&repo);
+}
+
+/// A prefab has no sun of its own: with nothing selected in it there is no
+/// dot, and no work for one.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_has_no_suns_dot() {
+    let Some((mut h, _tmp, repo)) = editor(vec![crate_at("a", [2.0, 0.0, 0.0])]) else {
+        return;
+    };
+    for (prefab, cmd) in [
+        (true, Cmd::EditPrefab("prefabs/tower".into())),
+        (false, Cmd::ExitPrefab),
+    ] {
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(6);
+        h.state_mut().cmds.push(Cmd::Select(None));
+        h.run_steps(4);
+        assert_eq!(h.state().doc.is_prefab(), prefab);
+        assert_eq!(h.state().view_input().prefab, prefab);
+        assert_eq!(h.state().scene_view.gizmo, GizmoMode::Shape);
+        let before = h.state().doc.scene.clone();
+        let was = tools(&h).work.dotted;
+        let from = sun(&h);
+        let way = Vec2::new(34.0, 17.0);
+        drag(&mut h, &[from, from + way * 0.4, from + way]);
+        assert_eq!(tools(&h).work.dotted == was, prefab);
+        assert_eq!(h.state().doc.scene == before, prefab);
+    }
     no_errors(&h);
     leave_temp_project(&repo);
 }

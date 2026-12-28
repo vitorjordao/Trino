@@ -641,7 +641,8 @@ since #122.
     with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
     bake and the export refuse what it does not allow. It is never baked and fills nothing in.
     Without it: as before, and no Props section in the Inspector.
-  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - Editor: `panels/props.rs`, `tools/prop_gizmo.rs::drawn` (metres, not scaled by the entity unless the
+    gizmo says so).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
   - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
@@ -686,7 +687,10 @@ since #122.
 - **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
   light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
   - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
-    `ViewAction::SetShape` with whole values, one undo step.
+    `ViewAction::SetShape` with whole values, one undo step. It stays its own tool's until the button is up
+    (`Tools::busy`), whatever key is pressed.
+  - A dot on a line seen end on goes nowhere (`handle::can_go`): test a new one in the six axis views too
+    (`tools/tests.rs::axis_views`).
   - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
     label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
     what differs is another field of the block named by its key.

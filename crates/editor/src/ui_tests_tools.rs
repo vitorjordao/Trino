@@ -531,7 +531,7 @@ fn vertex_and_surface_snap_by_toggle_and_by_key() {
 
 /// Press the green arrow of the active entity and go up, the button still
 /// down at the end. How the arrow goes on the screen, a pixel long.
-fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
+pub(crate) fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
     let (g, p) = (gizmo(h), proj(h));
     let px = |k: f32| {
         p.project(g.origin + Vec3::new(0.0, g.len * k, 0.0))

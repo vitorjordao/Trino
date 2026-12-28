@@ -9,7 +9,7 @@
 use trino_core::{Mat34, Vec3};
 
 use super::handle::Along;
-use super::snap::Snap;
+use super::snap::{Snap, moved};
 use super::turn::{self, V3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -73,8 +73,10 @@ pub fn tidy(v: f64, unit: f64) -> f32 {
     ((v * digits).round() / digits + 0.0) as f32
 }
 
-fn held(v: f32, (lo, hi): (f32, f32)) -> f32 {
-    v.max(lo).min(hi)
+/// `v` in its limits, which reach as far as `was`: a number that was past
+/// them is dragged from where it is, not from the limit.
+pub fn held(v: f32, (lo, hi): (f32, f32), was: f32) -> f32 {
+    v.max(lo.min(was)).min(hi.max(was))
 }
 
 pub const AXES: [Vec3; 3] = [
@@ -98,15 +100,23 @@ pub fn circle(at: Vec3, u: Vec3, v: Vec3, r: f32) -> impl Iterator<Item = [Vec3;
 }
 
 impl Volume {
-    /// How far it reaches from its center along an axis, in its space.
-    fn half(&self, axis: usize) -> f32 {
+    /// How far it reaches from its center along an axis, in its space, as it
+    /// is drawn: whatever the sign of its numbers, and a capsule shorter than
+    /// its caps is a ball.
+    pub fn half(&self, axis: usize) -> f32 {
         match self.form {
-            Form::Box(size) => size[axis] * 0.5,
-            Form::Ball(r) => r,
-            Form::Capsule { height, .. } if axis == 1 => height * 0.5,
-            Form::Capsule { radius, .. } => radius,
+            Form::Box(size) => size[axis].abs() * 0.5,
+            Form::Ball(r) => r.abs(),
+            Form::Capsule { radius, height } if axis == 1 => (height.abs() * 0.5).max(radius.abs()),
+            Form::Capsule { radius, .. } => radius.abs(),
             Form::Place => 0.0,
         }
+    }
+
+    /// The way out of it to its end `plus` of an axis, in the world.
+    pub fn out(&self, k: usize, plus: bool) -> Option<Vec3> {
+        let (axis, _) = self.axis(k)?;
+        Some(turn::vec3(axis) * if plus { 1.0 } else { -1.0 })
     }
 
     /// An axis of its space in the world: its direction, and how many metres
@@ -149,21 +159,22 @@ impl Volume {
         self.frame.transform_point(vec(p))
     }
 
-    /// What a dot may move on: its axis, or for the center the screen's
-    /// plane (`forward` is where the view looks).
-    pub fn along(&self, part: Part, forward: Vec3) -> Along {
+    /// What a dot may move on: its axis, or for the center the `screen`'s
+    /// plane.
+    pub fn along(&self, part: Part, screen: Along) -> Along {
         match part {
             Part::Face(k, _) | Part::Radius(k, _) => match self.axis(k) {
                 Some((a, _)) => Along::Line(turn::unit(turn::vec3(a))),
-                None => Along::Plane(forward),
+                None => screen,
             },
-            Part::Center => Along::Plane(forward),
+            Part::Center => screen,
         }
     }
 
     /// It with the dot at `part` taken to `to`. A face's new place takes
     /// steps, a radius is a whole number of them; `exact` (a vertex, a
-    /// surface) takes none.
+    /// surface) takes none. It goes from what is drawn; a number it does not
+    /// change is the file's, to the bit and whatever it is.
     pub fn dragged(
         &self,
         part: Part,
@@ -176,7 +187,8 @@ impl Volume {
         match part {
             Part::Center => {
                 if let Some(center) = self.moved(to, snap) {
-                    out.center = center.map(|v| held(v, limits.center));
+                    let was = self.center;
+                    out.center = std::array::from_fn(|k| held(center[k], limits.center, was[k]));
                 }
             }
             Part::Face(k, plus) => {
@@ -186,22 +198,31 @@ impl Volume {
                 let sign = if plus { 1.0 } else { -1.0 };
                 let from = self.at(part);
                 let gone = snap.along(from, turn::dot(turn::between(from, to), axis), axis);
-                let was = 2.0 * self.half(k);
+                let (was, center) = (2.0 * self.half(k), self.center[k]);
                 let sides = if both { 2.0 } else { 1.0 };
                 let size = tidy(f64::from(was) + sign * gone * sides / unit, unit);
-                let mut size = held(size, limits.size);
-                match &mut out.form {
-                    Form::Box(s) => s[k] = size,
-                    Form::Capsule { radius, height } => {
-                        size = size.max(*radius * 2.0);
-                        *height = size;
-                    }
-                    _ => {}
+                let mut size = held(size, limits.size, was);
+                if let Form::Capsule { radius, .. } = self.form {
+                    size = size.max(radius.abs() * 2.0);
                 }
                 if !both {
                     let shift = sign * (f64::from(size) - f64::from(was)) * 0.5;
-                    let at = tidy(f64::from(self.center[k]) + shift, unit);
-                    out.center[k] = held(at, limits.center);
+                    let want = tidy(f64::from(center) + shift, unit);
+                    out.center[k] = held(want, limits.center, center);
+                    // The one across stays: where the center may go no
+                    // further, nor may this one.
+                    if out.center[k] != want {
+                        let shift = f64::from(out.center[k]) - f64::from(center);
+                        size = tidy(f64::from(was) + sign * shift * 2.0, unit);
+                    }
+                }
+                if size == tidy(f64::from(was), unit) {
+                    return *self;
+                }
+                match &mut out.form {
+                    Form::Box(s) => s[k] = size,
+                    Form::Capsule { height, .. } => *height = size,
+                    _ => {}
                 }
             }
             Part::Radius(k, plus) => {
@@ -211,10 +232,20 @@ impl Volume {
                 let sign = if plus { 1.0 } else { -1.0 };
                 let r = sign * turn::dot(turn::between(self.at(Part::Center), to), axis);
                 let r = tidy(f64::from(snap.length(r as f32)) / unit, unit);
-                let r = held(r, limits.size);
+                let was = self.half(k);
+                let mut r = held(r, limits.size, was);
+                // A capsule's caps stay whole. (One that is only its caps is
+                // a ball, and grows as one.)
+                if let Form::Capsule { height, .. } = self.form
+                    && was <= height.abs() * 0.5
+                {
+                    r = r.min(height.abs() * 0.5);
+                }
+                if r == tidy(f64::from(was), unit) {
+                    return *self;
+                }
                 match &mut out.form {
-                    Form::Ball(radius) => *radius = r,
-                    Form::Capsule { radius, height } => *radius = r.min(*height * 0.5),
+                    Form::Ball(radius) | Form::Capsule { radius, .. } => *radius = r,
                     _ => {}
                 }
             }
@@ -228,20 +259,26 @@ impl Volume {
         let back = turn::inverse(&turn::linear(&self.frame))?;
         let from = self.at(Part::Center);
         let to = if snap.steps.grid {
-            snap.position(from, to, &AXES)
+            snap.position(from, to, &moved(from, to, AXES))
         } else {
             to
         };
-        let gone = turn::apply(&back, turn::between(from, to));
+        let gone = turn::between(from, to);
+        // (What the sums leave of an axis it does not go along.)
+        let least = 1e-6 * (1.0 + turn::len(gone));
+        let gone = turn::apply(&back, gone);
         let mut out = self.center;
         for (k, v) in out.iter_mut().enumerate() {
             let (_, unit) = self.axis(k)?;
             let mut by = gone[k];
+            if by.abs() * unit <= least {
+                continue;
+            }
             if !snap.steps.grid {
                 by = f64::from(snap.length((by * unit) as f32)) / unit;
             }
             // (What does not move keeps its bits.)
-            if by.abs() * unit > 1e-6 {
+            if by != 0.0 {
                 *v = tidy(f64::from(*v) + by, unit);
             }
         }
@@ -274,8 +311,9 @@ impl Volume {
                 .chain(round(0.0, y, z, r))
                 .chain(round(0.0, z, x, r))
                 .collect(),
-            Form::Capsule { radius: r, height } => {
-                let up = (height * 0.5 - r).max(0.0);
+            Form::Capsule { radius, .. } => {
+                let r = radius.abs();
+                let up = self.half(1) - r;
                 let mut out: Vec<[Vec3; 2]> =
                     round(up, z, x, r).chain(round(-up, z, x, r)).collect();
                 for side in [x, z] {
@@ -604,6 +642,137 @@ mod tests {
                 height: 3.0
             }
         );
+    }
+
+    const X: Vec3 = AXES[0];
+
+    /// The face across from the one dragged stays, also where the center may
+    /// go no further: the size stops with it.
+    #[test]
+    fn a_face_stops_where_the_center_does() {
+        let limits = Limits {
+            size: (0.0, 100.0),
+            center: (-1.0, 1.0),
+        };
+        let v = Volume {
+            form: Form::Box([2.0; 3]),
+            center: [0.0; 3],
+            frame: Mat34::IDENTITY,
+        };
+        for (plus, s) in [(true, 1.0), (false, -1.0)] {
+            let face = Part::Face(0, plus);
+            let d = v.dragged(face, X * (5.0 * s), &OFF, false, &limits);
+            assert_eq!(d.form, Form::Box([4.0, 2.0, 2.0]));
+            assert_eq!(d.center, [s, 0.0, 0.0]);
+            // Its center past the limit already, it goes out no more, and
+            // back in from where it is.
+            let v = Volume {
+                center: [1.5 * s, 0.0, 0.0],
+                ..v
+            };
+            assert_eq!(v.dragged(face, X * (4.5 * s), &OFF, false, &limits), v);
+            let d = v.dragged(face, X * (2.0 * s), &OFF, false, &limits);
+            assert_eq!(d.form, Form::Box([1.5, 2.0, 2.0]));
+            assert_eq!(d.center, [1.25 * s, 0.0, 0.0]);
+        }
+    }
+
+    /// Past its limit or with more digits than a drag writes, a number that
+    /// the drag does not change is the file's.
+    #[test]
+    fn what_a_drag_does_not_move_keeps_its_bits() {
+        const LONG: f32 = 0.123_456_7;
+        let limits = Limits {
+            size: (0.0, 2.0),
+            center: (-1.0, 1.0),
+        };
+        let v = Volume {
+            form: Form::Box([LONG, 7.0, LONG]),
+            center: [LONG, 5.0, LONG],
+            frame: Mat34::IDENTITY,
+        };
+        let center = |by: Vec3, snap: &Snap| {
+            let to = v.at(Part::Center) + by;
+            let d = v.dragged(Part::Center, to, snap, false, &limits);
+            assert_eq!(d.form, v.form);
+            d.center
+        };
+        let up = AXES[1];
+        assert_eq!(center(X * 0.5, &OFF), [0.62346, 5.0, LONG]);
+        assert_eq!(center(X * 0.1, &on(0.5, false)), v.center);
+        // The one past its limit: from where it is, and out no further.
+        assert_eq!(center(up * -0.5, &OFF), [LONG, 4.5, LONG]);
+        assert_eq!(center(up * 0.5, &OFF), v.center);
+        // On the grid too: only what goes somewhere lands on it.
+        assert_eq!(center(X * 0.6, &on(0.5, true)), [0.5, 5.0, LONG]);
+        // A step not yet reached.
+        for part in [Part::Face(0, true), Part::Face(2, false)] {
+            let to = v.at(part) + (X + AXES[2]) * 0.1;
+            let d = v.dragged(part, to, &on(0.5, false), false, &limits);
+            assert_eq!(d, v);
+        }
+        let top = Part::Face(1, true);
+        let d = v.dragged(top, v.at(top) - up * 0.5, &OFF, false, &limits);
+        assert_eq!(d.form, Form::Box([LONG, 6.5, LONG]));
+        assert_eq!(d.center, [LONG, 4.75, LONG]);
+        let ball = Volume {
+            form: Form::Ball(LONG),
+            ..v
+        };
+        let side = Part::Radius(0, true);
+        let to = ball.at(side) + up * 0.5;
+        assert_eq!(ball.dragged(side, to, &OFF, false, &limits), ball);
+    }
+
+    /// Numbers nobody should have written go from what they draw: no jump,
+    /// and the ones the drag does not change stay as they are.
+    #[test]
+    fn odd_numbers_go_from_what_they_draw() {
+        let capsule = |radius: f32, height: f32| Form::Capsule { radius, height };
+        let (side, cap) = (Part::Radius(0, true), Part::Face(1, true));
+        let face = Part::Face(0, true);
+        // The form, its dot and how far that goes; then the form and how far
+        // its center went.
+        for (form, part, by, want, center) in [
+            (Form::Ball(-2.0), side, 0.1, Form::Ball(2.1), 0.0),
+            (Form::Ball(-2.0), side, 0.0, Form::Ball(-2.0), 0.0),
+            (Form::Ball(0.0), side, 0.1, Form::Ball(0.1), 0.0),
+            (Form::Ball(150.0), side, -0.5, Form::Ball(149.5), 0.0),
+            (Form::Ball(150.0), side, 0.5, Form::Ball(150.0), 0.0),
+            (
+                Form::Box([-1.0, -3.0, 0.0]),
+                face,
+                0.1,
+                Form::Box([1.1, -3.0, 0.0]),
+                0.05,
+            ),
+            (capsule(-0.5, -4.0), side, 0.1, capsule(0.6, -4.0), 0.0),
+            (capsule(-0.5, -4.0), cap, 0.1, capsule(-0.5, 4.1), 0.05),
+            // Shorter than its caps it is a ball: that is its height too.
+            (capsule(1.0, 0.5), side, 0.1, capsule(1.1, 0.5), 0.0),
+            (capsule(1.0, 0.5), side, -0.1, capsule(0.9, 0.5), 0.0),
+            (capsule(1.0, 0.5), cap, 0.1, capsule(1.0, 2.1), 0.05),
+            (capsule(1.0, 0.5), cap, -0.1, capsule(1.0, 0.5), 0.0),
+        ] {
+            let v = Volume {
+                form,
+                center: [0.0; 3],
+                frame: Mat34::IDENTITY,
+            };
+            let (Part::Face(k, _) | Part::Radius(k, _)) = part else {
+                panic!()
+            };
+            let at = v.at(part);
+            let to = at + AXES[k] * by;
+            let d = v.dragged(part, to, &OFF, false, &Limits::collider(form));
+            let mut middle = [0.0; 3];
+            middle[k] = center;
+            assert_eq!((d.form, d.center), (want, middle), "{form:?} {part:?}");
+            // The dot is out on its side, where the lines are.
+            let far = v.lines().into_iter().flatten().map(|p| p.dot(AXES[k]));
+            let far = far.fold(0.0, f32::max);
+            assert!((at.dot(AXES[k]) - far).abs() < 1e-4, "{form:?} {part:?}");
+        }
     }
 
     /// A space with no depth has no dots along it, and no NaN.

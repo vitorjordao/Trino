@@ -315,8 +315,9 @@ Keys worth knowing (F1 lists all):
   - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
 - **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
   gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
-  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. Another number with a dot is a
-  `Kind` (what it is, `dots`, `along`, `dragged`, `value`, `text`); another form is a `volume::Form`.
+  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
+  on and stays: turn the view. Another number with a dot is a `Kind` (what it is, `dots`, `along`, `out`,
+  `dragged`, `value`, `text`); another form is a `volume::Form`.
 - **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
   it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
   before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
@@ -327,6 +328,11 @@ Keys worth knowing (F1 lists all):
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
   from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a handle in the six views along an axis too**, parallel and in perspective
+  (`tools/tests.rs::axis_views`): there two ends of a shape lie over its center, a line is a point, and from
+  2 km away the sums leave digits. Three slanted views passed while no offset could be grabbed in the front view.
+- **A key can come in the middle of a drag**: `Viewport` asks `Tools::busy` for the tool of the drag, not
+  `Viewport::gizmo`, until the button is up.
 - **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
   mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
   turned passed while they turned against the mouse (the world is left-handed); one with the entity in

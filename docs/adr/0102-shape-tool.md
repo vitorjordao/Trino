@@ -21,7 +21,8 @@ its model and around the same origin, so its dots lie on the arrows, and which o
 depend on some pixels. A tool also makes "costs nothing" easy to say: with another one nothing is
 worked out, and the tests count it.
 
-A dot moves a number, never the entity, and a click on one selects nothing.
+A dot moves a number, never the entity, and a click on one selects nothing: nor does a drag from one start a
+box select, also where the dot goes nowhere (§3).
 
 ### 2. A dot for each number the file has
 
@@ -29,7 +30,9 @@ A dot moves a number, never the entity, and a click on one selects nothing.
   (the height) and four sides (the radius); all have the center, which is the offset. `Auto` and `Mesh`
   have a size the file does not say, the model's: only the center.
 - **Schema gizmos.** `Sphere` and `Box` have the same dots, `Point` is one. The center is there when the
-  schema names an offset field *and* the entity has it. A `Path` is not here: its points are added and
+  schema names an offset field *and* the entity has it, in the same block. Each block of an entity
+  (ADR 0097) has its own dots, two of a kind too. Of a key written twice in a block only the first has dots:
+  it is the one that is read. A `Path` is not here: its points are added and
   removed too, which is issue #338.
 - **Lights.** A point light has six ends of its reach. A spot has one, and four on each cone, the inner
   ones between the outer, since both may have the same angle.
@@ -37,12 +40,16 @@ A dot moves a number, never the entity, and a click on one selects nothing.
   120 pixels from what the view looks at, on the side the light comes from. A prefab has no sun.
 - **A prefab instance** has dots for what its overrides say, on the part they say it of. The prefab's own
   numbers are not the scene's to change: a dot that added an override by being touched would be a choice
-  nobody saw. Give the part an override in the Inspector and its dots appear.
+  nobody saw. Give the part an override in the Inspector and its dots appear. Of two overrides that say the
+  same thing the last has the dots, as it is the one that counts.
+- **A platform variant's scale moves no dot** of a collider, the entity's own or a part's: colliders do not
+  have it.
 
 ### 3. What a drag does
 
 - **A face goes and the one across from it stays**, so the size and the offset both change. **Shift** takes
-  both faces and leaves the center. A schema box without an offset has no center to move: always both.
+  both faces and leaves the center. A schema box without an offset has no center to move: always both. Where
+  the offset's limit stops the center, the size stops with it, or the face across would be the one to go.
 - **The numbers are the file's, the steps are the world's.** Under a scale of 2, a step of 0.25 m
   changes a collider's size by 0.125. What comes out is rounded to a hundredth of a millimetre in the
   world, so no drag writes `1.2345678`; what a drag does not move keeps its bits, and one that comes
@@ -51,12 +58,23 @@ A dot moves a number, never the entity, and a click on one selects nothing.
   and a reach are whole steps long, cones and the sun take the angle's step. With the vertex or the
   surface snap a dot lands exactly there, without steps; a cone and the sun, which are only angles, do not.
 - **Limits are the Inspector's**: a collider's fields, a light's, the schema's `min` and `max`. A capsule is
-  never shorter than its two caps, an inner cone never wider than the outer.
+  never shorter than its two caps, an inner cone never wider than the outer. A size with no `min` stops at
+  zero. A number that is past its limit already is dragged from where it is, not from the limit.
+- **Odd numbers are dragged from what they draw**: a negative radius or size, a capsule shorter than its
+  caps (a ball). What the drag does not change stays as odd as it was, and Esc gives it all back.
+- **A dot whose line is seen end on is faint and goes nowhere** (under 9 degrees: a pixel would be metres). In a
+  view along an axis two such dots lie over the center or some pixels from it, so a press there takes the
+  offset: a dot that can go comes before one that cannot. The center goes over the plane of the screen; in a
+  view along an axis of the world that plane is square to the axis, and the number along it keeps its bits.
+- **Of dots at one place the way the mouse goes says which** (within 2 pixels: a size of zero, a small thing from
+  far away): the one that goes that way, within 32 degrees, else the center. Dots of two things at exactly one
+  place are not told apart like this when they go the same way: the first has it.
 - **One path back**: `ViewAction::SetShape` carries whole values (a collider, a light, the fields of a
   block that the dot changes, the sun). One drag is one undo step, like any gesture.
 - **A drag ends** as the others do (ADR 0101 §1): Esc puts the numbers back; it does not outlive the
   selection, the scene, the view, the window's focus, the entity's place, nor a number changed by
-  something else.
+  something else. After any of these Esc writes nothing. A tool's key with the button down changes the tool,
+  and the drag stays its own tool's until the button is up.
 
 ### 4. Options of a schema's gizmo
 

@@ -5,10 +5,12 @@
 //! shows.
 //!
 //! A dot is there for a number the file has: an instance's own values, not
-//! its prefab's, and no center for a field without an offset. Nothing here
-//! runs with another tool, or beyond the sun's one dot with no selection.
+//! its prefab's, and no center for a field without an offset. One on a line
+//! seen end on is faint and stays where it is. Nothing here runs with another
+//! tool, or beyond the sun's one dot with no selection.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::f32::consts::PI;
 use std::path::PathBuf;
 
 use eframe::egui::{self, Color32, Pos2, Stroke, Vec2};
@@ -23,7 +25,7 @@ use super::drag::label;
 use super::handle::{self, Along, PointDrag};
 use super::snap::Snap;
 use super::targets::{self, Targets};
-use super::volume::{AXES, Form, Limits, Part, Volume, tidy};
+use super::volume::{AXES, Form, Limits, Part, Volume, held, tidy};
 use super::{Held, Tools, prop_gizmo, turn};
 use crate::gizmo::Proj;
 use crate::ops;
@@ -34,6 +36,12 @@ use crate::viewport::ViewInput;
 /// Inspector's.
 const REACH: (f32, f32) = (0.05, 1000.0);
 const CONE: (f32, f32) = (1.0, 90.0);
+/// Dots as near as this are one place: which one is meant is said by the way
+/// the mouse goes, less than 32 degrees off the dot's own (the cosine).
+const ONE_PLACE_PX: f32 = 2.0;
+const ITS_WAY: f32 = 0.85;
+/// How far the mouse goes before that is said.
+const SAID_PX: f32 = 4.0;
 /// How far the sun's dot is from what the view looks at, on the screen.
 pub const SUN_PX: f32 = 120.0;
 
@@ -346,6 +354,31 @@ fn things(input: &ViewInput, proj: &Proj, about: Vec3) -> Vec<Thing> {
     out
 }
 
+/// The space the collider of an instance's part is in: not of the scale that
+/// a variant for this platform gives the part, which colliders do not have.
+fn part_frame(input: &ViewInput, instance: &Entity, below: &str, item: &DrawItem) -> Mat34 {
+    let mut m = item.matrix;
+    let Some(p) = &instance.prefab else { return m };
+    let prefab = input.lib.prefabs.get(&p.path);
+    let part = prefab.and_then(|f| trino_scene::prefab::find_by_name_path_ref(&f.root, below));
+    let Some(part) = part else { return m };
+    let variant = part.platforms.get(trino_scene::Target::Pc);
+    let Some(drawn) = variant.and_then(|v| v.scale) else {
+        return m;
+    };
+    let own = p
+        .overrides
+        .iter()
+        .filter(|o| o.target.trim_matches('/') == below);
+    let own = own.fold(part.transform, |t, o| o.transform.over(t)).scale;
+    for row in &mut m.m {
+        for k in (0..3).filter(|k| drawn[*k] != 0.0) {
+            row[k] *= own[k] / drawn[k];
+        }
+    }
+    m
+}
+
 /// What an instance gives its parts, which are below its prefab's root.
 fn of_parts<'a>(
     input: &ViewInput,
@@ -394,7 +427,7 @@ fn of_parts<'a>(
             && said.insert((below, None, ""))
             && let ColliderOverride::Replace(def) = over
         {
-            let kind = collider(def, item.matrix, item);
+            let kind = collider(def, part_frame(input, e, below, item), item);
             out.push(Thing { place, kind });
         }
     }
@@ -431,6 +464,10 @@ impl Thing {
                     LightKind::Spot { dir, inner, outer } => {
                         let (u, v) = across(dir);
                         let mut out = vec![(Dot::Reach(dir), lit.pos + dir * lit.radius)];
+                        // (One that reaches nowhere has no cone to see.)
+                        if lit.radius <= 0.0 {
+                            return out;
+                        }
                         // (The inner ones between the outer: a cone may be of
                         // one angle.)
                         let half = std::f32::consts::FRAC_1_SQRT_2;
@@ -457,25 +494,32 @@ impl Thing {
     fn along(&self, dot: Dot, at: Vec3, proj: &Proj) -> Along {
         match (dot, &self.kind) {
             (Dot::Of(p), Kind::Collider { volume, .. } | Kind::Prop { volume, .. }) => {
-                volume.along(p, proj.forward())
+                volume.along(p, handle::screen(proj))
             }
             (Dot::Reach(dir), _) => Along::Line(dir),
             (Dot::Cone { side, .. }, Kind::Light { lit, .. }) => {
                 let LightKind::Spot { dir, .. } = lit.kind else {
                     return Along::Plane(proj.forward());
                 };
-                // On the plane that holds the cone's axis; seen edge on, the
-                // way the edge opens.
-                let plane = turn::unit(dir.cross(side));
-                let view = turn::unit(at - proj.eye);
-                if plane.dot(view).abs() > 0.25 {
-                    return Along::Plane(plane);
-                }
+                // The way the edge opens.
                 let to = at - lit.pos;
                 let opens = side * to.dot(dir) - dir * to.dot(side);
                 Along::Line(turn::unit(opens))
             }
             _ => Along::Plane(proj.forward()),
+        }
+    }
+
+    /// The way out of the thing that a dot goes. A center has none.
+    fn out(&self, dot: Dot) -> Option<Vec3> {
+        match (dot, &self.kind) {
+            (
+                Dot::Of(Part::Face(k, plus) | Part::Radius(k, plus)),
+                Kind::Collider { volume, .. } | Kind::Prop { volume, .. },
+            ) => volume.out(k, plus),
+            (Dot::Reach(dir), _) => Some(dir),
+            (Dot::Cone { side, .. }, _) => Some(side),
+            _ => None,
         }
     }
 
@@ -515,10 +559,14 @@ impl Thing {
                 *volume = volume.dragged(part, to, snap, both, limits);
             }
             (Dot::Reach(dir), Kind::Light { def, lit }) => {
-                let far = turn::dot(turn::between(lit.pos, to), turn::v3(dir));
+                // (Its length is near one, not one: seen in a long reach.)
+                let v = turn::v3(dir);
+                let far = turn::dot(turn::between(lit.pos, to), v) / turn::dot(v, v).max(1e-9);
                 let far = tidy(f64::from(snap.length(far as f32)), 1.0);
-                def.radius = far.max(REACH.0).min(REACH.1);
-                lit.radius = def.radius;
+                let far = held(far, REACH, lit.radius);
+                if far != tidy(f64::from(lit.radius), 1.0) {
+                    (def.radius, lit.radius) = (far, far);
+                }
             }
             (Dot::Cone { outer, side }, Kind::Light { def, lit }) => {
                 let to = to - lit.pos;
@@ -531,15 +579,18 @@ impl Thing {
                     },
                 ) = (&mut def.kind, &mut lit.kind)
                 {
-                    let angle = to.dot(side).atan2(to.dot(*dir)).to_degrees();
-                    let angle = tidy(f64::from(snap.angle(angle)), 100.0);
+                    let angle = snap.angle(to.dot(side).atan2(to.dot(*dir)).to_degrees());
+                    let angle = ((f64::from(angle) * 100.0).round() / 100.0) as f32;
+                    // As drawn: a hand-written one may be anything.
+                    let drawn = o.max(0.0).min(CONE.1);
                     if outer {
-                        *o = angle.max(CONE.0).min(CONE.1);
+                        *o = held(angle, CONE, drawn);
                         *i = i.min(*o);
+                        *lit_o = o.to_radians();
                     } else {
-                        *i = angle.max(0.0).min(*o);
+                        *i = angle.max(0.0).min(drawn);
                     }
-                    (*lit_i, *lit_o) = (i.to_radians(), o.to_radians());
+                    *lit_i = i.to_radians().max(0.0).min(*lit_o);
                 }
             }
             (Dot::Sun, Kind::Sun { about, dir, .. }) => {
@@ -663,6 +714,11 @@ impl Thing {
         }
     }
 
+    /// Can the mouse take this dot anywhere, seen from here?
+    fn can_go(&self, dot: Dot, at: Vec3, proj: &Proj) -> bool {
+        handle::can_go(proj, at, self.along(dot, at, proj))
+    }
+
     fn draw(&self, painter: &egui::Painter, proj: &Proj, hot: Option<Dot>) {
         let color = self.color();
         let line = |a: Vec3, b: Vec3, s: Stroke| crate::viewport::line(painter, proj, a, b, s);
@@ -684,6 +740,8 @@ impl Thing {
             Kind::Prop { .. } | Kind::Light { .. } => {}
         }
         for (dot, at) in self.dots() {
+            let still = !self.can_go(dot, at, proj);
+            let color = color.gamma_multiply(if still { 0.35 } else { 1.0 });
             handle::draw_dot(painter, proj, at, color);
             if hot == Some(dot)
                 && let Some(p) = proj.project(at)
@@ -692,6 +750,77 @@ impl Thing {
             }
         }
     }
+}
+
+/// A dot under the mouse.
+struct Under {
+    thing: usize,
+    dot: Dot,
+    /// Where it is, in the world and on the screen.
+    at: Vec3,
+    px: Pos2,
+    /// See [`Thing::can_go`].
+    goes: bool,
+    /// Others are at the same place.
+    shared: bool,
+}
+
+/// The dot that a press at `mouse` takes when the mouse then goes `way`: the
+/// nearest that can go anywhere. Where several are at one place (a size of
+/// zero, a small thing from far away) it is the one that goes that way, and
+/// a center when none does.
+fn under(things: &[Thing], proj: &Proj, mouse: Pos2, way: Vec2) -> Option<Under> {
+    let mut all = Vec::new();
+    for (thing, t) in things.iter().enumerate() {
+        for (dot, at) in t.dots() {
+            if handle::over_dot(proj, at, mouse)
+                && let Some(px) = proj.project(at)
+            {
+                all.push(Under {
+                    thing,
+                    dot,
+                    at,
+                    px,
+                    goes: t.can_go(dot, at, proj),
+                    shared: false,
+                });
+            }
+        }
+    }
+    if all.iter().any(|u| u.goes) {
+        all.retain(|u| u.goes);
+    }
+    // (Of two as near, the first.)
+    let far = |u: &Under| (u.px - mouse).length();
+    let first = all.iter().min_by(|a, b| far(a).total_cmp(&far(b)))?.px;
+    all.retain(|u| (u.px - first).length() < ONE_PLACE_PX);
+    all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+    let shared = all.len() > 1 && all[0].goes;
+    let mut meant = 0;
+    if shared && way != Vec2::ZERO {
+        let center = all
+            .iter()
+            .position(|u| things[u.thing].out(u.dot).is_none());
+        meant = center.unwrap_or_default();
+        let mut best = center.map_or(-1.0, |_| ITS_WAY);
+        // How much of `way` is the dot's own. (Also back along it where that
+        // is not the center's: the reach of a spot whose cone is narrow.)
+        let its = |u: &Under| {
+            let out = things[u.thing].out(u.dot)? * proj.world_per_px(u.at, 20.0);
+            let goes = proj.project(u.at + out)? - u.px;
+            let its = goes.normalized().dot(way.normalized());
+            let back = center.is_none() && its < 0.0;
+            Some(if back { its * -0.99 } else { its })
+        };
+        for (i, u) in all.iter().enumerate() {
+            if let Some(its) = its(u).filter(|v| *v > best) {
+                (best, meant) = (its, i);
+            }
+        }
+    }
+    let mut meant = all.swap_remove(meant);
+    meant.shared = shared;
+    Some(meant)
 }
 
 /// Where the mouse's ray meets the ball around `at`, on its near side or its
@@ -704,8 +833,31 @@ fn on_ball(proj: &Proj, mouse: Pos2, at: Vec3, far: f32, front: bool) -> Vec3 {
     near + d * if front { -deep } else { deep }
 }
 
+/// The point of an arc (`at` an angle) that is the nearest to the mouse on
+/// the screen, going there from the angle `from`: seen edge on, an arc has two
+/// that are as near.
+fn on_arc(proj: &Proj, mouse: Pos2, at: impl Fn(f32) -> Vec3, from: f32) -> Vec3 {
+    let far = |a: f32| {
+        let p = proj.project(at(a)).filter(|_| (-PI..=PI).contains(&a));
+        p.map_or(f32::MAX, |p| (p - mouse).length())
+    };
+    let (mut best, mut step) = ((far(from), from), 0.05);
+    while step > 1e-5 {
+        let [a, b] = [best.1 + step, best.1 - step].map(|a| (far(a), a));
+        let next = if b.0 < a.0 { b } else { a };
+        if next.0 < best.0 {
+            best = next;
+        } else {
+            step *= 0.5;
+        }
+    }
+    at(best.1)
+}
+
 enum Grab {
     Point(PointDrag),
+    /// Along the arc a cone opens on: from the mouse to the dot.
+    Arc(Vec2),
     /// Over a ball: from the mouse to the dot, and the side it is on.
     Ball {
         shift: Vec2,
@@ -727,20 +879,35 @@ pub struct Hold {
     dot: Dot,
     grab: Grab,
     start: Pos2,
+    /// Which of several dots at one place it is has not been said yet.
+    unsaid: bool,
     /// Everything it can land on, once it asked.
     targets: Option<Targets>,
     mark: Option<Vec3>,
 }
 
 impl Hold {
-    fn begin(proj: &Proj, input: &ViewInput, thing: &Thing, dot: Dot, mouse: Pos2) -> Option<Hold> {
+    /// Take the dot `u` of `thing` with the button that went down at `mouse`.
+    fn begin(
+        proj: &Proj,
+        input: &ViewInput,
+        thing: &Thing,
+        u: &Under,
+        mouse: Pos2,
+    ) -> Option<Hold> {
+        if !u.goes {
+            return None;
+        }
         let path = input.selected.unwrap_or_default();
-        let (_, at) = thing.dots().into_iter().find(|(d, _)| *d == dot)?;
+        let (dot, at) = (u.dot, u.at);
         let grab = match &thing.kind {
             Kind::Sun { about, .. } => Grab::Ball {
                 shift: proj.project(at)? - mouse,
                 front: (at - *about).dot(proj.forward()) <= 0.0,
             },
+            Kind::Light { .. } if matches!(dot, Dot::Cone { .. }) => {
+                Grab::Arc(proj.project(at)? - mouse)
+            }
             _ => Grab::Point(PointDrag::begin(
                 proj,
                 mouse,
@@ -758,6 +925,7 @@ impl Hold {
             dot,
             grab,
             start: mouse,
+            unsaid: false,
             targets: None,
             mark: None,
         })
@@ -787,6 +955,22 @@ impl Hold {
                 return;
             }
             (Grab::Point(p), None) => p.to(proj, mouse),
+            (Grab::Arc(shift), None) => match (&self.was.kind, self.dot) {
+                (Kind::Light { lit, .. }, Dot::Cone { outer, side }) => {
+                    let LightKind::Spot {
+                        dir,
+                        inner: i,
+                        outer: o,
+                    } = lit.kind
+                    else {
+                        return;
+                    };
+                    let at = |a: f32| lit.pos + (dir * a.cos() + side * a.sin()) * lit.radius;
+                    let from = if outer { o } else { i };
+                    Some(on_arc(proj, mouse + *shift, at, from))
+                }
+                _ => None,
+            },
             (Grab::Ball { shift, front }, None) => match self.was.kind {
                 Kind::Sun { about, far, .. } => {
                     Some(on_ball(proj, mouse + *shift, about, far, *front))
@@ -831,14 +1015,15 @@ pub struct Mouse {
 #[derive(Default)]
 pub struct Shown {
     things: Vec<Thing>,
-    /// The dot under the mouse, or held.
+    /// The dot that a press takes, or the one held.
     hot: Option<(usize, Dot)>,
+    on: bool,
 }
 
 impl Shown {
-    /// Is the mouse on a dot?
-    pub fn hot(&self) -> bool {
-        self.hot.is_some()
+    /// Is the mouse on a dot, one that goes nowhere too?
+    pub fn on(&self) -> bool {
+        self.on
     }
 }
 
@@ -855,7 +1040,7 @@ impl Tools {
     ) -> (Shown, Option<Edit>) {
         let mut shown = Shown {
             things: things(input, proj, about),
-            hot: None,
+            ..Shown::default()
         };
         self.work.dotted += shown.things.len();
         if self
@@ -865,19 +1050,30 @@ impl Tools {
         {
             self.end_dot();
         }
-        if self.hold.is_none() {
-            // The dot nearest to the mouse, or to where the button went down.
-            let near = |at: Pos2| {
-                let dots = shown.things.iter().enumerate();
-                dots.flat_map(|(i, t)| t.dots().into_iter().map(move |(d, p)| (i, d, p)))
-                    .filter(|(_, _, p)| handle::over_dot(proj, *p, at))
-                    .filter_map(|(i, d, p)| Some(((proj.project(p)? - at).length(), i, d)))
-                    .min_by(|a, b| a.0.total_cmp(&b.0))
-                    .map(|(_, i, d)| (i, d))
-            };
-            shown.hot = mouse.press.or(mouse.over).and_then(near);
-            if let (Some((i, dot)), Some(at), true) = (shown.hot, mouse.press, mouse.starts) {
-                self.hold = Hold::begin(proj, input, &shown.things[i], dot, at);
+        // (A button held a while before the mouse goes: the way it goes says
+        // then which dot is meant.)
+        let gone = |from: Pos2| mouse.at.map_or(Vec2::ZERO, |at| at - from);
+        let said = |from: Pos2| gone(from).length() >= SAID_PX;
+        let again = self.hold.as_ref().filter(|h| h.unsaid && said(h.start));
+        let again = again.map(|h| h.start);
+        if again.is_some() {
+            self.hold = None;
+        }
+        if self.hold.is_none()
+            && let Some(at) = again.or(mouse.press).or(mouse.over)
+        {
+            let way = again.or(mouse.press).map_or(Vec2::ZERO, gone);
+            let u = under(&shown.things, proj, at, way);
+            shown.on = u.is_some();
+            if let Some(u) = u.filter(|u| u.goes) {
+                shown.hot = Some((u.thing, u.dot));
+                if again.is_some() || (mouse.starts && mouse.press.is_some()) {
+                    let thing = &shown.things[u.thing];
+                    self.hold = Hold::begin(proj, input, thing, &u, at);
+                    if let Some(h) = &mut self.hold {
+                        h.unsaid = u.shared && !said(at);
+                    }
+                }
             }
         }
         let edit = match mouse.at {
@@ -889,6 +1085,7 @@ impl Tools {
             if let Some(i) = shown.things.iter().position(|t| t.same(&h.was)) {
                 shown.things[i] = h.now.clone();
                 shown.hot = Some((i, h.dot));
+                shown.on = true;
             }
         }
         if !mouse.down {
@@ -910,7 +1107,7 @@ impl Tools {
         let Tools {
             hold, shapes, work, ..
         } = self;
-        let h = hold.as_mut()?;
+        let h = hold.as_mut().filter(|h| !h.unsaid)?;
         let lands = matches!(h.dot, Dot::Of(_) | Dot::Reach(_)) && mouse != h.start;
         let land = if lands && (held.vertex || held.surface) {
             let project = input.project;
@@ -934,15 +1131,17 @@ impl Tools {
         Some(h.edit())
     }
 
-    /// End the drag of a dot and put its numbers back: the file's.
-    pub fn cancel_shape(&mut self) -> Option<Edit> {
+    /// End the drag of a dot and put its numbers back: the file's. Nothing
+    /// where they are no longer the ones it left.
+    pub fn cancel_shape(&mut self, proj: &Proj, input: &ViewInput, about: Vec3) -> Option<Edit> {
         let h = self.hold.as_ref()?;
         let was = Edit {
             value: h.was.value(h.dot),
             ..h.edit()
         };
+        let holds = h.holds(input, &things(input, proj, about));
         self.end_dot();
-        Some(was)
+        holds.then_some(was)
     }
 
     fn end_dot(&mut self) {

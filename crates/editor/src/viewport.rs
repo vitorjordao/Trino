@@ -1299,14 +1299,18 @@ impl Viewport {
         if self.tools.dragging() && ui.input(|i| i.events.iter().any(esc)) {
             ui.input_mut(|i| i.events.retain(|e| !esc(e)));
             actions.extend(self.tools.cancel().map(ViewAction::SetTransforms));
-            actions.extend(self.tools.cancel_shape().map(ViewAction::SetShape));
+            let was = self.tools.cancel_shape(&proj, input, self.cam.target);
+            actions.extend(was.map(ViewAction::SetShape));
         }
-        let mode = self.gizmo;
+        // A drag is its own tool's to the end, whatever key is pressed.
+        let busy = self.tools.busy();
+        let mode = busy.unwrap_or(self.gizmo);
+        let hand = self.hand && busy.is_none();
         let shaping = mode == GizmoMode::Shape;
-        let gizmo = if self.hand || sel_item.is_none() || !editing || shaping {
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping {
             None
         } else {
-            self.tools.gizmo(self.gizmo, &proj, input)
+            self.tools.gizmo(mode, &proj, input)
         };
         // Drag start / update / end. A drag starts once the pointer has
         // moved past egui's threshold: the handle (and the drag's start) is
@@ -1332,7 +1336,7 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
-        let dots = (shaping && editing && !self.hand).then(|| {
+        let dots = (shaping && editing && !hand).then(|| {
             // (Asked before: a response asks the same lock as `input`.)
             let starts = response.drag_started_by(egui::PointerButton::Primary);
             let pointer = ui.input(|i| Mouse {
@@ -1347,16 +1351,14 @@ impl Viewport {
             actions.extend(edit.map(ViewAction::SetShape));
             dots
         });
-        let on_dot = dots.as_ref().is_some_and(|d| d.hot());
-        if self.tools.dragging() && !shaping {
-            if let Some(m) = ui.input(|i| i.pointer.interact_pos())
-                && let Some(edits) = self.tools.drag(&proj, input, m, &held)
-            {
-                actions.push(ViewAction::SetTransforms(edits));
-            }
-            if !ui.input(|i| i.pointer.primary_down()) {
-                self.tools.end();
-            }
+        let on_dot = dots.as_ref().is_some_and(|d| d.on());
+        if let Some(m) = ui.input(|i| i.pointer.interact_pos())
+            && let Some(edits) = self.tools.drag(&proj, input, m, &held)
+        {
+            actions.push(ViewAction::SetTransforms(edits));
+        }
+        if self.tools.dragging() && !ui.input(|i| i.pointer.primary_down()) {
+            self.tools.end();
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
@@ -1463,11 +1465,12 @@ impl Viewport {
             let orbit = lmb && alt && !command;
             let zoom = rmb && alt;
             // A left drag that starts on empty space (no gizmo handle, no
-            // camera modifier): box select.
+            // dot, no camera modifier): box select.
             if response.drag_started_by(egui::PointerButton::Primary)
                 && !alt
                 && !self.hand
                 && press_handle.is_none()
+                && !on_dot
             {
                 self.box_start = press.or(response.interact_pointer_pos());
             }
@@ -1606,8 +1609,8 @@ impl Viewport {
             && let Some(g) = &gizmo
         {
             // (Where the drag has just taken it.)
-            let g = self.tools.gizmo(self.gizmo, &proj, input).unwrap_or(*g);
-            g.draw(&painter, &proj, self.gizmo, hot_handle);
+            let g = self.tools.gizmo(mode, &proj, input).unwrap_or(*g);
+            g.draw(&painter, &proj, mode, hot_handle);
             if let Some((_, Some(v))) = hot.filter(|_| !self.tools.dragging()) {
                 handle::draw_dot(&painter, &proj, v, c::ACCENT_TEXT);
             }

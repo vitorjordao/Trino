@@ -199,11 +199,17 @@ Limits, each with its reason:
   the parts: the result looks right, and says more changes than it had to.
 - An open instance is told from the entities beside it by names. It can not be closed when it has another name
   and one more entity has the old one than when it was opened, or one with parts like its is gone or (where it is
-  not certain, as above) new: it can with its old name back. And when it was deleted, an entity made since in its place, with parts like its and its name
-  or one nobody had, is taken for it: it becomes an instance that looks the same (or, when it has its name and
-  the close is refused, the deleted one is back in its place). A tool that deletes an open instance forgets it.
+  not certain, as above) new: it can with its old name back.
+- An entity made since the open instance was deleted, in its place, with parts like its and its name or one nobody
+  had, is taken for it: it becomes an instance that looks the same (or, when it has its name and the close is
+  refused, the deleted one is back in its place). A tool that deletes an open instance forgets it.
 - A portal inside a prefab names its cells in the prefab's file: `replace_with` can not change it there, and
   says when it joins another cell. One given to a prefab keeps the names it has, and the answer says which lead
   nowhere in another scene.
+- Giving changes to a prefab reads the scene before and after, on six platforms where it says something of one,
+  and what is changed under one parent costs the square of its children. All the changes of an instance given to a
+  variant, each part moved, 18 runs in a test build (Ryzen 7 7700, other builds on every core): 300 parts 5 to
+  33 ms, 8,000 under one parent 0.5 to 2.4 s, 8,000 in groups of 99 about 0.1 s, and two to three times that with a
+  platform.
 - A name of a cell is one for all the portals that have it: two that would need two names of it are told in
   `lost`, or one of them is.

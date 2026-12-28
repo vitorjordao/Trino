@@ -97,16 +97,21 @@ after_save = ["cargo", "run", "-p", "bake-levels", "--", "{files}"]
 - It runs when a person saves, never when a project opens. One at a time: saves during a run go together to
   one more. Its output, and why it failed, are in the Console.
 - **Play waits for it, and does not start when it fails**, is stopped or can't start: the game would open on
-  the level as it was. The Console says for which files; pressing Play again starts with what is there.
+  the level as it was. The Console says for which files; pressing Play again starts with what is there. A
+  file is made once a run that was told of it succeeds: a command that makes everything whatever it is told
+  is asked for that press too, when its failure was mended by saving another file.
 - **The first time, the Console comes forward with the command and an Allow button**, and nothing runs until
   it is pressed (Play starts meanwhile, without the command): a project's file does not get to run a program
   because somebody opened it. The answer is kept in the user's configuration folder for that folder and that
   exact command; File › Run the Project's Command After a Save takes it back, in every editor that is open.
 - One that hangs: File › Stop the Command. The editor says so when a save has waited for it.
-- **What it leaves running ends with it** (a helper started with `&`), on Linux and macOS. A program that
+- **What it leaves running ends with it** (a helper started with `&`), on Linux and macOS, once the output
+  is read to its end or was quiet for a second: then the Console says that lines may be missing. A helper
+  started with its output elsewhere (`> /dev/null 2>&1 &`) costs no wait. A program that
   leaves its process group, as a daemon does, lives on. Windows has no such group: there Stop ends the
   command and what it started, but a helper outlives a command that ended by itself. On every system, an
   editor that is killed from outside leaves such helpers running.
+- Closing the window waits for it, and then closes also when it failed: the reason is not seen.
 - The Console shows some 120 lines a second of a program's output, and its error lines besides; it counts
   the rest. A line is cut at 16 KB.
 - Write the tool's output in a folder the game watches, and the running game is told when it is ready.

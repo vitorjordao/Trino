@@ -59,8 +59,10 @@ files with what it last saw. And the two take turns at baking into the folder (a
 system lets go with the program that held it), so neither bake builds on what the other has half done. A game
 *loading* from the folder takes no turn, since a bake can last longer than a frame: each baked file is written
 beside its place and put there by a rename, so a load reads the old file or the new one, whole (on Windows,
-where the system refuses the rename, it is written in place). It may read one file of a bake and not the next
-yet; the event at the end of that bake has it load them again.
+where the system refuses the rename, it is written in place). One that can't be written at all, on a full
+disk, fails the bake and the old one stays. The new file has the old one's permissions, and whoever baked it
+as its owner. A load may read one file of a bake and not the next yet; the event at the end of that bake has
+it load them again.
 
 ### 4. What the Play button does is the person's choice for the project
 
@@ -75,14 +77,20 @@ time per project; what is saved during a run goes to one more. Play and closing 
 started on a half-made level, or a tool killed in the middle of a write, is worse than a moment's wait.
 When it fails, Play does not start: the game would open on the last level that was made, and look as if the
 edit had done nothing. It says so once, and the next press starts it (a broken level must not keep a person
-from playing the others).
+from playing the others). A file counts as made when a run that was told of it succeeds, through `{files}` or
+`TRINO_SAVED`: the editor cannot tell a command that makes everything each time from one that makes what it
+is told. The first kind costs a press too many when a failure is mended by saving another file; taken for the
+second, a level would open as it was without a word.
 
 Its output has a bound, as every program's that the editor runs: what no frame has shown yet is kept up to a
 number of lines and bytes, the rest is counted. The thread that reads never waits, so a program that prints a
 lot is never held by its own output. What a command leaves running is ended with it: at every save there would
-be one more. That goes by the process group, so not on Windows, where the standard library has no job object
-and one would be a new dependency. Play's game is not treated so when it ends by itself: it may have opened
-the person's browser.
+be one more. Not at once: a script may pass its output through a program of its own (`exec > >(tee
+bake.log)`), which has the last lines, and the reason of a failure, when the script is gone. So the group is
+ended when the pipes close, or when nothing came through them for a second (ten seconds in all, for a helper
+that never stops printing), and then the Console says that lines may be missing. That goes by the process
+group, so not on Windows, where the standard library has no job object and one would be a new dependency.
+Play's game is not treated so when it ends by itself: it may have opened the person's browser.
 
 It is a list of words, not a line for a shell: the same on every system, and a scene's name cannot become a
 second command.
@@ -93,7 +101,8 @@ it. A command after a save would break that rule quietly: whoever opens a downlo
 presses Ctrl+S would run whatever its author wrote. So:
 
 - the first save shows the command in the Console, which comes forward, with an Allow button, and runs
-  nothing until it is pressed. A character that would hide or turn around part of the line is spelled out;
+  nothing until it is pressed. A character that would hide or turn around part of the line is spelled out, and
+  a long command is in a box that shows its beginning and says how long it is;
 - the answers are one file for all the person's editors, read again before each run and changed under a lock:
   one taken back in an editor does not run, nor come back, in another;
 - the answer is for that folder and that exact command: when `trino.toml` changes it, the editor asks again;
@@ -106,6 +115,9 @@ Allowing a command is trusting the project, and the question says so.
 
 Asking at every save was rejected (people learn to press it), and so was a trust setting for the whole
 project: there is one command to trust, and it can be shown.
+
+**Limit.** A window that was closed while the command runs closes by itself when it ends, also when it fails:
+the reason is in a Console that nobody sees any more, and the next session does not know of it.
 
 ## Costs
 

@@ -105,7 +105,7 @@ values! {
 pub fn copy(e: &Entity, part: &Part) -> Result<String, String> {
     let values = Values::of(e, part).ok_or("it is gone")?;
     // (The same text on every system: ron's own lines end in `\r\n` on Windows.)
-    let config = ron::ser::PrettyConfig::default().new_line("\n");
+    let config = trino_scene::pretty_config();
     ron::ser::to_string_pretty(&values, config).map_err(|e| e.to_string())
 }
 

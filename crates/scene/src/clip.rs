@@ -113,12 +113,10 @@ impl Clip {
     }
 
     pub fn to_ron(&self) -> String {
-        // (The same text on every system.)
-        let pretty = ron::ser::PrettyConfig::default().new_line("\n");
         let from = ron::to_string(&self.from).expect("names are text");
         let body = match &self.entities[..] {
-            [e] => ron::ser::to_string_pretty(e, pretty),
-            all => ron::ser::to_string_pretty(all, pretty),
+            [e] => ron::ser::to_string_pretty(e, crate::pretty_config()),
+            all => ron::ser::to_string_pretty(all, crate::pretty_config()),
         };
         let body = body.expect("serialization cannot fail");
         format!("{HEAD}{from}\n{body}")

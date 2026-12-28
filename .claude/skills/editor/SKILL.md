@@ -355,8 +355,15 @@ Keys worth knowing (F1 lists all):
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
 - Ctrl+Shift+P / Esc: start / stop Play here.
-- Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
-  scene's settings).
+- Ctrl/Shift+click in the Scene view: multi-select; in the Hierarchy Shift+click is a range. Shift+C: the
+  children. Esc or Shift+D: deselect (the Inspector shows the scene's settings).
+- **Hierarchy** (`panels/hierarchy.rs`, ADR 0110): a row's upper and lower quarter are the edge between two
+  rows, its middle the row. `Outline::edge` says which place an edge and a level are (its test puts a row at
+  every one and looks where it comes out). A drag carries a `RowDrag { row, paths }`: a field that takes one
+  entity reads `row` (`theme::dropped::<RowDrag>`). A `Line` with a `part` is a row that is no entity of the
+  document. The search is `trino_scene::search`: a new component does not compile until `has:` has a name for it.
+- **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
+  rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.

@@ -83,6 +83,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   well under its budget (3 s, 1 s, 16 ms). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
+- **A scene's file refused over unsaved edits is loaded when it is written again after they are undone**
+  (editor, GitHub #333): the same text a second time passed for one already loaded.
+- **Taking an entity out keeps the comments over it that are about none** (an empty line after them) also
+  when the next one is on its line: the save wrote the whole file again, without its comments.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
@@ -191,6 +195,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
   compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
   that are compared, in a build with debug assertions.
+- **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,
+  [ADR 0110](docs/adr/0110-hierarchy-clipboard-and-search.md)):
+  - rows dropped between two others go there, at the level the line shows, and a row of the selection takes
+    all of it along, in its order;
+  - Shift + click selects a range (it did what Ctrl + click does), Shift + C the children;
+  - the search takes `tag:hazard`, `kind:patrol`, `has:light` and `field:speed>3` beside words of the name, and
+    Enter or Select All Matching selects what it finds;
+  - several entities are copied, cut and pasted at once with what is under them. References among the copies
+    are to the copies, also with Duplicate and Array; those to other entities stay as they were;
+  - Duplicate in Place (Ctrl + Shift + D) leaves the copy where the original is.
+
+  For tools in Rust: `trino_scene::{clip, search}` and `Scene::{take, move_to, duplicate}`.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

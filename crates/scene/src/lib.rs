@@ -37,6 +37,7 @@ pub mod bake;
 pub mod budget;
 mod carried;
 pub mod changes;
+pub mod clip;
 pub mod codegen;
 pub mod curve;
 mod edit;
@@ -52,6 +53,7 @@ pub mod props;
 mod replace;
 pub mod resolve;
 pub mod schema;
+pub mod search;
 pub mod services;
 mod splice;
 pub use splice::lost_comments;
@@ -2252,21 +2254,8 @@ impl Scene {
     /// Move the entity at `from` under `new_parent` (`None` = root),
     /// refusing to move an entity into its own subtree. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
-        if let Some(p) = new_parent
-            && p.starts_with(from)
-        {
-            return None;
-        }
-        // Removing `from` shifts later siblings; fix up the target path.
-        let mut target = new_parent.map(|p| p.to_vec());
-        if let Some(t) = target.as_mut() {
-            let depth = from.len() - 1;
-            if t.len() > depth && t[..depth] == from[..depth] && t[depth] > from[depth] {
-                t[depth] -= 1;
-            }
-        }
-        let entity = self.remove(from)?;
-        self.insert(target.as_deref(), entity)
+        self.move_to(&[from.to_vec()], new_parent, usize::MAX)?
+            .pop()
     }
 
     /// Depth-first visit of every entity with its index path.
@@ -2285,17 +2274,7 @@ impl Scene {
 
     /// A name not used by any entity: `base`, `base-2`, `base-3`, ...
     pub fn unique_name(&self, base: &str) -> String {
-        let mut taken = std::collections::HashSet::new();
-        self.walk(|_, e| {
-            taken.insert(e.name.clone());
-        });
-        if !taken.contains(base) {
-            return base.to_string();
-        }
-        (2..)
-            .map(|n| format!("{base}-{n}"))
-            .find(|n| !taken.contains(n))
-            .unwrap()
+        clip::Names::of(self).unique(base)
     }
 }
 

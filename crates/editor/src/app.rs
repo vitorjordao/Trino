@@ -12,6 +12,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke, Vec2};
 use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
+use trino_scene::clip::{Clip, top_level};
 use trino_scene::{
     Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Resolved, Scene,
     SpriteComponent, resolve,
@@ -154,6 +155,13 @@ pub enum Cmd {
         from: Vec<usize>,
         to: Option<Vec<usize>>,
     },
+    /// Take entities, in the order of the tree, to a place among the children
+    /// of `to` (`None`: the root): before its number `at`, or after the last.
+    Move {
+        paths: Vec<Vec<usize>>,
+        to: Option<Vec<usize>>,
+        at: usize,
+    },
     MakePrefab(Vec<usize>, String),
     Unpack(Vec<usize>),
     EditPrefab(String),
@@ -261,6 +269,16 @@ pub enum Cmd {
     /// Delete / duplicate everything selected.
     DeleteSelection,
     DuplicateSelection,
+    /// The same, with the copies where their originals are.
+    DuplicateInPlace,
+    /// Everything selected on the clipboard, as RON.
+    CopySelection,
+    /// What was on the clipboard, in the open document.
+    PasteEntities(Box<Clip>),
+    /// The children of what is selected, in its place.
+    SelectChildren,
+    /// Everything the Hierarchy's search finds.
+    SelectMatching,
     Align(usize, crate::ops::AlignTo),
     Distribute(usize),
     /// Array: `count` copies of the active entity, `step` apart.
@@ -365,19 +383,39 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Hierarchy",
+        &[
+            (
+                "Drag onto a row",
+                "Put the entity, or the selection it is in, under it",
+            ),
+            (
+                "Drag between rows",
+                "Put it there; further left is a level up",
+            ),
+            ("Shift + click", "Select from the active entity to the row"),
+            ("Ctrl + click", "Add to / remove from the selection"),
+            (
+                "Enter in the search",
+                "Select all it finds (tag: kind: has: field: ask for more than names)",
+            ),
+        ],
+    ),
+    (
         "File and edit",
         &[
             ("Ctrl+N / Ctrl+O", "New scene / open scene"),
             ("Ctrl+S / Ctrl+Shift+S", "Save / save as"),
             ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-            ("Ctrl+D", "Duplicate"),
+            ("Ctrl+D / Ctrl+Shift+D", "Duplicate / duplicate in place"),
             (
                 "Ctrl+C / Ctrl+X / Ctrl+V",
-                "Copy / cut / paste an entity as RON text (works with AI chats)",
+                "Copy / cut / paste the selection as RON text (works with AI chats)",
             ),
             ("Del", "Delete"),
             ("F2", "Rename"),
             ("Ctrl+A / Shift+D", "Select all / deselect all"),
+            ("Shift+C", "Select the children of the selection"),
             ("Esc", "Deselect (the Inspector shows the scene's settings)"),
             ("Ctrl+K", "Command palette (every action, searchable)"),
         ],
@@ -773,6 +811,9 @@ pub struct App {
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
+    /// The files whose last known text no open document took, as it had
+    /// unsaved edits.
+    refused: HashSet<PathBuf>,
     clipboard_note: Option<String>,
     frames: u64,
     smoke_frames: Option<u64>,
@@ -1290,6 +1331,7 @@ impl App {
             }),
             watched,
             written: Default::default(),
+            refused: Default::default(),
             clipboard_note: None,
             frames: 0,
             smoke_frames: std::env::var("TRINO_EDITOR_SMOKE_FRAMES")
@@ -1896,6 +1938,7 @@ impl App {
             let text = std::fs::read_to_string(&p).ok();
             if let Some(t) = &text
                 && self.written.get(&p) == Some(t)
+                && !self.takes_now(&p)
             {
                 continue; // our own write, or content we already loaded
             }
@@ -2114,6 +2157,15 @@ impl App {
         }
     }
 
+    /// Was the text of the file at `path` refused over unsaved edits that are
+    /// gone now? (The same text may come again: an undo, and a second save.)
+    fn takes_now(&self, path: &Path) -> bool {
+        let mut open = std::iter::once(&self.doc)
+            .chain(&self.parked)
+            .chain(&self.open_docs);
+        self.refused.contains(path) && open.any(|d| d.path == path && !d.dirty())
+    }
+
     fn external_doc_change(&mut self, path: &Path, text: Option<String>) {
         let Some(text) = text else {
             return;
@@ -2130,10 +2182,12 @@ impl App {
         } else {
             return;
         };
+        self.refused.remove(path);
         if *text == *doc.disk_text {
             return;
         }
         if doc.dirty() {
+            self.refused.insert(path.to_path_buf());
             self.log.toast(
                 Level::Warn,
                 format!(
@@ -2206,23 +2260,39 @@ impl App {
                 if self.doc.is_prefab() {
                     sel.retain(|p| p != &[0]);
                 }
-                let gone = crate::ops::remove_many(&mut self.doc.scene, &sel);
+                if sel.is_empty() {
+                    return Err("the prefab root cannot be deleted".into());
+                }
+                let gone = self.doc.scene.take(&sel);
                 self.doc.select_only(None);
-                self.log.info(format!("deleted {}", gone.join(", ")));
+                self.log.info(format!("deleted {}", named(&gone)));
             }
-            Cmd::DuplicateSelection => {
-                let mut sel = self.doc.selection();
-                if self.doc.is_prefab() {
-                    sel.retain(|p| p != &[0]);
+            Cmd::DuplicateSelection => self.duplicate(self.doc.selection(), 1.0)?,
+            Cmd::DuplicateInPlace => self.duplicate(self.doc.selection(), 0.0)?,
+            Cmd::SelectChildren => {
+                let scene = &self.doc.scene;
+                let mut all = Vec::new();
+                for p in self.doc.selection() {
+                    let n = scene.get(&p).map_or(0, |e| e.children.len());
+                    all.extend((0..n).map(|i| [&p[..], &[i]].concat()));
                 }
-                // Back to front so earlier paths stay valid.
-                sel.sort();
-                let mut new = Vec::new();
-                for path in sel.iter().rev() {
-                    let copies = crate::ops::array(&mut self.doc.scene, path, 1, [1.0, 0.0, 0.0]);
-                    new.extend(copies);
+                if all.is_empty() {
+                    return Err("nothing is under what is selected".into());
                 }
-                self.doc.select_many(new);
+                all.sort();
+                self.doc.select_many(all);
+            }
+            Cmd::SelectMatching => {
+                let mut outline = std::mem::take(&mut self.outline);
+                outline.follow(self);
+                let found = outline.found().to_vec();
+                self.outline = outline;
+                if found.is_empty() {
+                    return Err("the Hierarchy's search finds nothing".into());
+                }
+                self.log.info(format!("selected {} entities", found.len()));
+                self.doc.select_many(found);
+                self.asset_sel = None;
             }
             Cmd::Align(axis, to) => {
                 let sel = self.doc.selection();
@@ -2244,7 +2314,8 @@ impl App {
                     .selected
                     .clone()
                     .ok_or("select an entity to array")?;
-                let new = crate::ops::array(&mut self.doc.scene, &sel, count, step);
+                let refs = self.doc.refs();
+                let new = crate::ops::array(&mut self.doc.scene, &sel, count, step, refs);
                 self.log.info(format!("array: {} copies", new.len()));
                 let mut all = vec![sel];
                 all.extend(new);
@@ -2397,36 +2468,9 @@ impl App {
                 self.doc.selected = None;
                 self.log.info(format!("deleted {}", e.name));
             }
-            Cmd::Duplicate(path) => {
-                if self.doc.is_prefab() && path == [0] {
-                    return Err("duplicate the prefab's children, not its root".into());
-                }
-                let mut e = self
-                    .doc
-                    .scene
-                    .get(&path)
-                    .cloned()
-                    .ok_or("nothing to duplicate")?;
-                e.name = self.doc.scene.unique_name(&e.name);
-                e.transform.pos[0] += 1.0;
-                let list = self.doc.scene.siblings_mut(&path).ok_or("bad path")?;
-                let at = path.last().unwrap() + 1;
-                list.insert(at, e);
-                let mut new = path.clone();
-                *new.last_mut().unwrap() = at;
-                self.doc.selected = Some(new);
-            }
-            Cmd::Reparent { from, to } => {
-                if self.doc.is_prefab() && (from == [0] || to.is_none()) {
-                    return Err("a prefab has a single root".into());
-                }
-                let new = self
-                    .doc
-                    .scene
-                    .reparent(&from, to.as_deref())
-                    .ok_or("cannot move an entity into itself")?;
-                self.doc.selected = Some(new);
-            }
+            Cmd::Duplicate(path) => self.duplicate(vec![path], 1.0)?,
+            Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
+            Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MakePrefab(path, name) => {
                 if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
@@ -2493,15 +2537,21 @@ impl App {
                     self.scene_view.cam.focus(c, r);
                 }
             }
-            Cmd::Copy(path) => {
-                let e = self.doc.scene.get(&path).ok_or("nothing selected")?;
-                let text = ron::ser::to_string_pretty(e, ron::ser::PrettyConfig::default())
-                    .map_err(|e| e.to_string())?;
-                ctx.copy_text(text);
-                self.log.toast(
-                    Level::Ok,
-                    format!("{} copied {} as RON", icon::COPY, e.name),
-                );
+            Cmd::Copy(path) => self.copy(ctx, &[path])?,
+            Cmd::CopySelection => self.copy(ctx, &self.doc.selection())?,
+            Cmd::PasteEntities(clip) => {
+                // Beside what is selected, after its last sibling.
+                let mut parent = self.doc.selected.clone();
+                parent.as_mut().map(Vec::pop);
+                let mut parent = parent.filter(|p| !p.is_empty());
+                if self.doc.is_prefab() && parent.is_none() {
+                    parent = Some(vec![0]);
+                }
+                let refs = self.doc.refs();
+                let scene = &mut self.doc.scene;
+                let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs);
+                self.doc.select_many(new.ok_or("cannot create there")?);
+                self.asset_sel = None;
             }
             Cmd::ReimportAll => self.rebake(REIMPORT_ALL),
             Cmd::Paste => {
@@ -2963,7 +3013,7 @@ impl App {
                 let from = crate::ops::world_position(&self.doc.scene, &active)
                     .ok_or("the selection is gone")?;
                 let delta = self.scene_view.cam.target - from;
-                for p in crate::ops::top_level(&paths) {
+                for p in top_level(&paths) {
                     if let Some(w) = crate::ops::world_position(&self.doc.scene, &p) {
                         crate::ops::set_world_position(&mut self.doc.scene, &p, w + delta);
                     }
@@ -3296,6 +3346,57 @@ impl App {
         }
     }
 
+    fn copy(&mut self, ctx: &egui::Context, paths: &[Vec<usize>]) -> Result<(), String> {
+        let clip = Clip::of(&self.doc.scene, paths, self.doc.refs());
+        if clip.entities.is_empty() {
+            return Err("nothing selected".into());
+        }
+        ctx.copy_text(clip.to_ron());
+        let what = named(&clip.entities);
+        self.log
+            .toast(Level::Ok, format!("{} copied {what} as RON", icon::COPY));
+        Ok(())
+    }
+
+    /// Copies of entities, each beside its own and `dx` along X from it.
+    fn duplicate(&mut self, mut paths: Vec<Vec<usize>>, dx: f32) -> Result<(), String> {
+        if self.doc.is_prefab() {
+            paths.retain(|p| p != &[0]);
+            if paths.is_empty() {
+                return Err("duplicate the prefab's children, not its root".into());
+            }
+        }
+        let refs = self.doc.refs();
+        let new = (self.doc.scene).duplicate(&paths, refs, |e| e.transform.pos[0] += dx);
+        if new.is_empty() {
+            return Err("nothing to duplicate".into());
+        }
+        self.doc.select_many(new);
+        Ok(())
+    }
+
+    /// Take entities to a place among the children of `to`.
+    fn move_to(
+        &mut self,
+        paths: Vec<Vec<usize>>,
+        to: Option<Vec<usize>>,
+        at: usize,
+    ) -> Result<(), String> {
+        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| p == &[0])) {
+            return Err("a prefab has a single root".into());
+        }
+        // The active entity stays the active one.
+        let active = self.doc.selected.as_deref().unwrap_or_default();
+        let active = top_level(&paths).iter().position(|p| p == active);
+        let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
+        let mut new = new.ok_or("cannot move an entity into itself")?;
+        if let Some(active) = active {
+            new[..=active].rotate_right(1);
+        }
+        self.doc.select_many(new);
+        Ok(())
+    }
+
     fn handle_paste(&mut self, ctx: &egui::Context) {
         // Edit › Paste asks the window for the clipboard (the note). A real
         // Ctrl+V arrives as the Paste event itself, with no key to match:
@@ -3321,18 +3422,8 @@ impl App {
         });
         if let Some(text) = pasted {
             self.clipboard_note = None;
-            match ron::from_str::<Entity>(&text) {
-                Ok(e) => {
-                    let parent = self.doc.selected.as_ref().and_then(|p| {
-                        let mut p = p.clone();
-                        p.pop();
-                        (!p.is_empty()).then_some(p)
-                    });
-                    self.cmds.push(Cmd::Create {
-                        parent,
-                        entity: Box::new(e),
-                    });
-                }
+            match Clip::from_ron(&text) {
+                Ok(clip) => self.cmds.push(Cmd::PasteEntities(Box::new(clip))),
                 Err(e) => self.log.toast(
                     Level::Warn,
                     format!("clipboard is not an entity (RON): {e}"),
@@ -3488,19 +3579,38 @@ impl App {
                 ) {
                     self.cmds.push(Cmd::Select(None));
                 }
+                let (glyph, keys) = (icon::TREE_STRUCTURE, "Shift+C");
+                if item(ui, sel.is_some(), glyph, "Select Children", keys) {
+                    self.cmds.push(Cmd::SelectChildren);
+                }
+                let searching = !self.hierarchy_filter.trim().is_empty();
+                let glyph = icon::MAGNIFYING_GLASS;
+                if item(ui, searching, glyph, "Select All Matching", "") {
+                    self.cmds.push(Cmd::SelectMatching);
+                }
                 ui.separator();
                 if item(ui, sel.is_some(), icon::CODE, "Copy as RON", "Ctrl+C") {
-                    self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
+                    self.cmds.push(Cmd::CopySelection);
                 }
                 if item(ui, sel.is_some(), icon::SCISSORS, "Cut", "Ctrl+X") {
-                    self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
-                    self.cmds.push(Cmd::Delete(sel.clone().unwrap()));
+                    self.cmds.push(Cmd::CopySelection);
+                    self.cmds.push(Cmd::DeleteSelection);
                 }
                 if item(ui, true, icon::DOWNLOAD_SIMPLE, "Paste", "Ctrl+V") {
                     self.cmds.push(Cmd::Paste);
                 }
                 if item(ui, sel.is_some(), icon::COPY, "Duplicate", "Ctrl+D") {
                     self.cmds.push(Cmd::DuplicateSelection);
+                }
+                let keys = "Ctrl+Shift+D";
+                if item(
+                    ui,
+                    sel.is_some(),
+                    icon::COPY_SIMPLE,
+                    "Duplicate in Place",
+                    keys,
+                ) {
+                    self.cmds.push(Cmd::DuplicateInPlace);
                 }
                 if item(ui, sel.is_some(), icon::PENCIL_SIMPLE, "Rename", "F2") {
                     self.cmds.push(Cmd::Rename);
@@ -4375,10 +4485,21 @@ impl App {
         );
         add("Select all".into(), "Ctrl+A", Cmd::SelectAll);
         add("Deselect".into(), "Esc", Cmd::Select(None));
+        add("Select children".into(), "Shift+C", Cmd::SelectChildren);
+        add(
+            "Select all matching the Hierarchy's search".into(),
+            "Edit",
+            Cmd::SelectMatching,
+        );
         add(
             "Duplicate selection".into(),
             "Ctrl+D",
             Cmd::DuplicateSelection,
+        );
+        add(
+            "Duplicate selection in place".into(),
+            "Ctrl+Shift+D",
+            Cmd::DuplicateInPlace,
         );
         add("Delete selection".into(), "Del", Cmd::DeleteSelection);
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
@@ -5364,8 +5485,14 @@ impl App {
         } else if sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
             self.cmds.push(Cmd::AlignWithView);
         }
-        if sc(Modifiers::SHIFT, Key::D) {
+        let some = self.doc.selected.is_some();
+        if some && sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::D) {
+            self.cmds.push(Cmd::DuplicateInPlace);
+        } else if sc(Modifiers::SHIFT, Key::D) {
             self.cmds.push(Cmd::Select(None));
+        }
+        if some && sc(Modifiers::SHIFT, Key::C) {
+            self.cmds.push(Cmd::SelectChildren);
         }
         // Over the Animation tab's Graph mode, Ctrl+Z and Delete act on the
         // graph (a state or a transition), not on the scene.
@@ -5417,7 +5544,7 @@ impl App {
         if sc(Modifiers::COMMAND, Key::A) {
             self.cmds.push(Cmd::SelectAll);
         }
-        if let Some(sel) = self.doc.selected.clone() {
+        if some {
             if sc(Modifiers::COMMAND, Key::D) {
                 self.cmds.push(Cmd::DuplicateSelection);
             }
@@ -5425,11 +5552,10 @@ impl App {
                 self.cmds.push(Cmd::DropToSurface);
             }
             if copy || cut {
-                self.cmds.push(Cmd::Copy(sel.clone()));
+                self.cmds.push(Cmd::CopySelection);
             }
-            // (The entity that was copied, not a whole multi-selection.)
             if cut {
-                self.cmds.push(Cmd::Delete(sel.clone()));
+                self.cmds.push(Cmd::DeleteSelection);
             }
             if sc(Modifiers::NONE, Key::Delete) {
                 self.cmds.push(Cmd::DeleteSelection);
@@ -5753,6 +5879,14 @@ fn clipboard_keys(ctx: &egui::Context) -> (bool, bool) {
             i.events.iter().any(|e| matches!(e, egui::Event::Cut)),
         )
     })
+}
+
+/// What a message calls some entities.
+fn named(entities: &[Entity]) -> String {
+    match entities {
+        [e] => e.name.clone(),
+        all => format!("{} entities", all.len()),
+    }
 }
 
 /// To the half unit. (`+ 0.0`: a small negative value rounds to `-0.0`,

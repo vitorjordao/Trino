@@ -8,7 +8,8 @@
 //! scaled parents land where the operation says.
 
 use trino_core::{Aabb, Mat34, Vec3};
-use trino_scene::{Entity, Scene};
+use trino_scene::Scene;
+use trino_scene::clip::{Clip, Refs};
 
 use crate::gizmo::inverse;
 
@@ -147,28 +148,33 @@ pub fn distribute(scene: &mut Scene, paths: &[Vec<usize>], ax: usize) -> usize {
 
 /// Duplicate the entity at `path` `count` times as its next siblings, each
 /// copy `step` further (local units of the parent) than the previous one;
-/// names are made unique. Returns the new paths.
-pub fn array(scene: &mut Scene, path: &[usize], count: usize, step: [f32; 3]) -> Vec<Vec<usize>> {
-    let Some(src) = scene.get(path).cloned() else {
+/// names are made unique, and what refers to it from inside refers to the copy.
+/// Returns the new paths.
+pub fn array(
+    scene: &mut Scene,
+    path: &[usize],
+    count: usize,
+    step: [f32; 3],
+    refs: Refs,
+) -> Vec<Vec<usize>> {
+    let Some((&at, parent)) = path.split_last() else {
         return Vec::new();
     };
-    let Some(&at) = path.last() else {
-        return Vec::new();
-    };
+    let parent = (!parent.is_empty()).then_some(parent);
+    let clip = Clip::of(scene, &[path.to_vec()], refs);
     let mut out = Vec::new();
     for i in 1..=count {
-        let mut e: Entity = src.clone();
-        e.name = scene.unique_name(&src.name);
-        for (k, s) in step.iter().enumerate() {
-            e.transform.pos[k] += s * i as f32;
+        let mut copy = clip.clone();
+        for e in &mut copy.entities {
+            for (k, s) in step.iter().enumerate() {
+                e.transform.pos[k] += s * i as f32;
+            }
         }
-        let Some(list) = scene.siblings_mut(path) else {
-            break;
-        };
-        list.insert(at + i, e);
-        let mut p = path.to_vec();
-        *p.last_mut().unwrap() = at + i;
-        out.push(p);
+        out.extend(
+            copy.paste(scene, parent, at + i, refs)
+                .into_iter()
+                .flatten(),
+        );
     }
     out
 }
@@ -204,46 +210,11 @@ pub fn drop_to_surface(
     set_world_position(scene, path, Vec3::new(origin.x, y, origin.z)).then_some(y)
 }
 
-/// `paths` without the descendants of another path in it: moving a parent
-/// already moves its children.
-pub fn top_level(paths: &[Vec<usize>]) -> Vec<Vec<usize>> {
-    let mut sorted: Vec<&Vec<usize>> = paths.iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    sorted
-        .into_iter()
-        .fold(Vec::new(), |mut top: Vec<Vec<usize>>, p| {
-            // (Sorted, what is under an entity comes right after it.)
-            if !top.last().is_some_and(|t| p.starts_with(t)) {
-                top.push(p.clone());
-            }
-            top
-        })
-}
-
-/// Remove several entities (paths may be nested or siblings): deepest and
-/// last first so earlier paths stay valid. Returns the removed names.
-pub fn remove_many(scene: &mut Scene, paths: &[Vec<usize>]) -> Vec<String> {
-    let mut sorted: Vec<&Vec<usize>> = paths.iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    // Skip descendants of an entity that is itself being removed.
-    let roots: Vec<&Vec<usize>> = sorted
-        .iter()
-        .filter(|p| !sorted.iter().any(|q| q.len() < p.len() && p.starts_with(q)))
-        .copied()
-        .collect();
-    let mut out = Vec::new();
-    for p in roots.into_iter().rev() {
-        if let Some(e) = scene.remove(p) {
-            out.push(e.name);
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
+    use trino_scene::Entity;
+    use trino_scene::clip::top_level;
+
     use super::*;
 
     fn scene() -> Scene {
@@ -370,7 +341,7 @@ mod tests {
     #[test]
     fn array_makes_offset_named_copies() {
         let mut s = scene();
-        let new = array(&mut s, &[1], 3, [0.0, 0.0, 2.0]);
+        let new = array(&mut s, &[1], 3, [0.0, 0.0, 2.0], Refs::Scene);
         assert_eq!(new, vec![vec![2], vec![3], vec![4]]);
         assert_eq!(s.get(&[4]).unwrap().transform.pos, [4.0, 1.0, 8.0]);
         let names: Vec<&str> = s.entities.iter().map(|e| e.name.as_str()).collect();
@@ -405,9 +376,9 @@ mod tests {
     }
 
     #[test]
-    fn remove_many_keeps_paths_valid() {
+    fn taking_several_out_keeps_paths_valid() {
         let mut s = scene();
-        let gone = remove_many(&mut s, &[vec![0], vec![2], vec![3], vec![3, 0]]);
+        let gone = s.take(&[vec![0], vec![2], vec![3], vec![3, 0]]);
         assert_eq!(gone.len(), 3, "the kid goes with its parent: {gone:?}");
         assert_eq!(s.entities.len(), 1);
         assert_eq!(s.entities[0].name, "b");

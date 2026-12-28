@@ -17,6 +17,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use trino_scene::clip::Refs;
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Difference, Patch, Places, Tracked, diff, new_rev};
@@ -289,6 +290,14 @@ impl Doc {
 
     pub fn is_prefab(&self) -> bool {
         matches!(self.kind, DocKind::Prefab { .. })
+    }
+
+    /// How references in it name its entities.
+    pub fn refs(&self) -> Refs {
+        match self.kind {
+            DocKind::Prefab { .. } => Refs::Prefab,
+            DocKind::Scene => Refs::Scene,
+        }
     }
 
     pub fn title(&self) -> String {

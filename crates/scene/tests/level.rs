@@ -3,7 +3,9 @@
 
 use std::path::{Path, PathBuf};
 
-use trino_scene::level::{Level, part_file, part_name_problem, parts_of, places, without_parts};
+use trino_scene::level::{
+    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, without_parts,
+};
 use trino_scene::{
     Entity, Library, Prefab, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
 };
@@ -373,4 +375,93 @@ fn the_own_file_of_a_level_keeps_its_environment() {
     let open = Level::load(&level).unwrap().scene;
     assert_eq!(open.entities.len(), 1);
     assert_eq!(open.to_ron(), own.to_ron());
+}
+
+/// A level with a mistake in its text lists its parts still, wherever the
+/// mistake is: a tool does not take them for scenes of their own.
+#[test]
+fn a_level_with_a_mistake_in_it_has_its_parts() {
+    let good = r#"(
+    version: 17,
+    name: "valley", // parts: ["old"],
+    spare_parts: ["no"],
+    parts: ["north", "valley/river"],
+    entities: [(name: "parts")],
+)"#;
+    let names = ["north", "valley/river"];
+    for (what, was, is) in [
+        ("no comma before", "[\"no\"],", "[\"no\"]"),
+        ("no comma after", "river\"],", "river\"]"),
+        ("no comma inside", "north\",", "north\""),
+        ("no end of the list", "river\"],", "river\","),
+        ("no end of the file", "],\n)", ""),
+    ] {
+        let text = good.replace(was, is);
+        assert!(Scene::from_ron(&text).is_err(), "{what}");
+        assert_eq!(listed_parts(&text), names, "{what}");
+    }
+    assert!(Scene::from_ron(good).is_ok());
+    assert_eq!(listed_parts(good), names);
+    let none = [
+        "",
+        "parts",
+        "(parts",
+        "(parts: 3",
+        "(name: \"parts\"",
+        "(parts: [",
+    ];
+    for text in none {
+        assert_eq!(listed_parts(text), [""; 0], "{text}");
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let level = write(root, "l.scene.ron", &good.replace("],", "]"));
+    let plain = r#"(version: 11, name: "p", entities: [])"#;
+    let north = write(root, "north.scene.ron", plain);
+    let river = write(root, "valley/river.scene.ron", plain);
+    let files = vec![level.clone(), north.clone(), river.clone()];
+    assert_eq!(parts_of(&files), [(level.clone(), vec![north, river])]);
+    assert_eq!(without_parts(files.clone()), std::slice::from_ref(&level));
+    // Nor when it is not even text.
+    let text = good.replace("(name: \"parts\")", "(name: \"\u{0}\")");
+    let bytes = text.bytes().map(|b| if b == 0 { 0xff } else { b });
+    std::fs::write(&level, bytes.collect::<Vec<u8>>()).unwrap();
+    assert!(std::fs::read_to_string(&level).is_err());
+    assert_eq!(without_parts(files), [level]);
+}
+
+/// A part that is there and is no text is wrong itself, like one that does not
+/// parse; the level's list is right.
+#[test]
+fn a_part_that_is_no_text_is_its_own_mistake() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let text = r#"(version: 17, name: "l", parts: ["a", "gone"], entities: [])"#;
+    let level = write(root, "l.scene.ron", text);
+    std::fs::write(root.join("a.scene.ron"), b"(name: \"\xff\")").unwrap();
+    let open = Level::open(&level, text).unwrap();
+    let why = open.parts[0].own_problem().unwrap();
+    assert!(why.starts_with("cannot read: "), "{why}");
+    assert_eq!(open.parts[1].own_problem(), None, "the list's");
+}
+
+/// A file that is not there is one file by all its names too: in its folder as
+/// the disk has that.
+#[test]
+fn a_file_that_is_not_there_is_in_its_real_folder() {
+    let here = std::fs::canonicalize(".").unwrap();
+    assert_eq!(
+        real_file(Path::new("gone.scene.ron")),
+        here.join("gone.scene.ron")
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::create_dir_all(root.join("a/b")).unwrap();
+    assert_eq!(real_file(&root.join("a/b/../gone")), root.join("a/gone"));
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("a/b", root.join("link")).unwrap();
+        assert_eq!(real_file(&root.join("link/gone")), root.join("a/b/gone"));
+    }
 }

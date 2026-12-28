@@ -158,9 +158,13 @@ impl Level {
             if let Some(why) = refused {
                 return Err(why);
             }
-            part.text = read(&part.file)?;
-            let scene =
-                Scene::from_ron(&part.text).map_err(|e| format!("{}: {e}", part.file.display()))?;
+            let named = |e: String| format!("{}: {e}", part.file.display());
+            part.text = std::fs::read_to_string(&part.file).map_err(|e| match e.kind() {
+                // (It is there and no text: its own mistake, like the next.)
+                std::io::ErrorKind::InvalidData => named(format!("cannot read: {e}")),
+                _ => cannot_read(&part.file, e),
+            })?;
+            let scene = Scene::from_ron(&part.text).map_err(named)?;
             if !scene.parts.is_empty() {
                 return Err(format!(
                     "{} has parts of its own: a level is one list of files",
@@ -257,25 +261,52 @@ pub(crate) fn marked(e: &Entity) -> bool {
 }
 
 fn read(path: &Path) -> Result<String, String> {
-    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+    std::fs::read_to_string(path).map_err(|e| cannot_read(path, e))
+}
+
+fn cannot_read(path: &Path, e: std::io::Error) -> String {
+    format!("cannot read {}: {e}", path.display())
+}
+
+/// The names the scene file `text` lists as its parts. A level with a mistake in
+/// its text is no scene and has its parts still: then they are what stands
+/// between quotes in its first `parts: [ .. ]`.
+pub fn listed_parts(text: &str) -> Vec<String> {
+    // (Most scenes are no level, and reading a large one is slow.)
+    if !text.contains("parts") {
+        return Vec::new();
+    }
+    if let Ok(scene) = Scene::from_ron(text) {
+        return scene.parts;
+    }
+    let list = |(at, key): (usize, &str)| {
+        let word = |c: char| c.is_alphanumeric() || c == '_';
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        if line.ends_with(word) || line.contains("//") {
+            return None;
+        }
+        let value = text[at + key.len()..].trim_start().strip_prefix(':')?;
+        value.trim_start().strip_prefix('[')
+    };
+    let Some(list) = text.match_indices("parts").find_map(list) else {
+        return Vec::new();
+    };
+    // (The `]` itself may be what is missing: the next field has one of these.)
+    let end = list.find([']', '(', ')']).unwrap_or(list.len());
+    let quoted = list[..end].split('"').skip(1).step_by(2);
+    quoted.map(str::to_string).collect()
 }
 
 /// The parts each of `files` lists, by file; the ones that list none, or
-/// cannot be read, are left out.
+/// cannot be read, are left out. One that is read and is no scene, for a
+/// mistake in it, is there ([`listed_parts`]): what it lists is in it still.
 pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
     let listed = |file: &PathBuf| {
-        // (Most scenes are no level, and reading a large one is slow.)
-        let text = std::fs::read_to_string(file)
-            .ok()
-            .filter(|t| t.contains("parts"))?;
-        let scene = Scene::from_ron(&text)
-            .ok()
-            .filter(|s| !s.parts.is_empty())?;
-        let named = scene
-            .parts
-            .iter()
-            .filter(|p| part_name_problem(p).is_none());
-        Some((file.clone(), named.map(|p| part_file(file, p)).collect()))
+        let text = std::fs::read(file).ok()?;
+        let parts = listed_parts(&String::from_utf8_lossy(&text));
+        let named = parts.iter().filter(|p| part_name_problem(p).is_none());
+        let named = named.map(|p| part_file(file, p)).collect();
+        (!parts.is_empty()).then(|| (file.clone(), named))
     };
     files.iter().filter_map(listed).collect()
 }

@@ -358,11 +358,11 @@ fn a_door_is_told_with_the_entity_it_is_of() {
 
     // One that joins none now is told of the cell that went.
     let none = post_and_red("(name: \"post\")");
-    let text = [of("a", 4.0), door("yard", "a/hall"), cell("yard", 1.0)];
+    let text = [cell("a", 4.0), door("yard", "a"), cell("yard", 1.0)];
     let mut s = scene(&text.join(", "));
     let done = none.replace_with(&mut s, &[vec![0]], POST, false).unwrap();
-    let doors = done[0].lost.iter().filter(|l| l.contains("portal"));
-    let said = "a: the portal `door` joined the cell `a/hall`, and joins no cell now";
+    let doors = done[0].lost.iter().filter(|l| l.contains("the portal"));
+    let said = "a: the portal `door` joined the cell `a`, and joins no cell now";
     assert_eq!(doors.collect::<Vec<_>>(), [said]);
 }
 

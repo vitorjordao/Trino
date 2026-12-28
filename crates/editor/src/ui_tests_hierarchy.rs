@@ -72,7 +72,12 @@ fn selected(h: &Harness<'static, App>) -> String {
 }
 
 fn query_row(h: &Harness<'static, App>, name: &str) -> Option<Rect> {
-    let mut all = h.query_all_by_label(name).map(|n| n.rect());
+    // (A part of a prefab's instance says that it is one.)
+    let part = format!("{name}, a part");
+    let all = h
+        .query_all_by_label(name)
+        .chain(h.query_all_by_label(&part));
+    let mut all = all.map(|n| n.rect());
     all.find(|r| r.max.x < 420.0 && r.min.y > 100.0 && r.height() > 20.0)
 }
 
@@ -276,7 +281,16 @@ fn a_prefabs_rows_stay_under_its_root() {
         above(&h, "arm", 1),
         above(&h, "base", 1),
     ] {
+        // Among the parts there is no place for it: it is the instance's own,
+        // after the prefab's.
         drag(&mut h, "one", to);
+        assert_eq!(names(&h), "two lamp here");
+        let lamp = &h.state().doc.scene.entities[1];
+        let says = &lamp.prefab.as_ref().unwrap().overrides;
+        assert_eq!((says.len(), &*says[0].added[0].name), (1, "one"));
+        let rows = ["base", "arm", "bulb"].map(|part| row(&h, part).min.y);
+        assert!(rows.is_sorted(), "{rows:?}");
+        undo(&mut h);
         assert_eq!(names(&h), was);
     }
     // After the last part is after the instance.

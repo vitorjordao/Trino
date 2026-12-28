@@ -29,9 +29,12 @@ const MAX_LOG: usize = 16;
 #[derive(Clone, Debug, PartialEq)]
 pub enum DocKind {
     Scene,
-    /// Editing `prefabs/<name>` (its root is `scene.entities[0]`).
+    /// Editing `prefabs/<name>` (its root is `scene.entities[0]`). A variant
+    /// is what it changes in its base: the entity is an instance of that, with
+    /// nothing else that is its own, and is edited as one is.
     Prefab {
         logical: String,
+        variant: bool,
     },
 }
 
@@ -249,11 +252,10 @@ impl Doc {
 
     /// Open a prefab for editing as a one-root scene.
     pub fn prefab(logical: String, path: PathBuf, prefab: &Prefab, disk_text: String) -> Self {
-        let mut scene = Scene::new(logical.clone());
-        scene.entities.push(prefab.root.clone());
-        let mut doc = Doc::scene(path, scene, disk_text);
-        doc.kind = DocKind::Prefab { logical };
-        doc.selected = Some(vec![0]);
+        let variant = prefab.base.is_some();
+        let mut doc = Doc::scene(path, scene_of(&logical, prefab), disk_text);
+        doc.kind = DocKind::Prefab { logical, variant };
+        doc.selected = Some(doc.root());
         doc
     }
 
@@ -327,18 +329,45 @@ impl Doc {
         matches!(self.kind, DocKind::Prefab { .. })
     }
 
-    /// How references in it name its entities.
+    pub fn is_variant(&self) -> bool {
+        matches!(self.kind, DocKind::Prefab { variant: true, .. })
+    }
+
+    /// Where a prefab's root is: the entity, or the parts' own of a variant.
+    pub fn root(&self) -> Vec<usize> {
+        match (self.is_variant(), self.scene.is_open()) {
+            (false, _) => vec![0],
+            (true, false) => vec![0, crate::parts::PARTS],
+            (true, true) => vec![0, 0],
+        }
+    }
+
+    /// Is `path` a prefab's root? (The one thing it can not be without.)
+    pub fn is_root(&self, path: &[usize]) -> bool {
+        self.is_prefab() && (path == [0] || path == self.root())
+    }
+
+    /// The prefab a document is, as its file has it.
+    pub fn prefab_in(&self) -> Option<Prefab> {
+        let DocKind::Prefab { variant, .. } = self.kind else {
+            return None;
+        };
+        Some(prefab_of(variant, &self.scene))
+    }
+
+    /// How references in it name its entities. (A variant's are an
+    /// instance's.)
     pub fn refs(&self) -> Refs {
         match self.kind {
-            DocKind::Prefab { .. } => Refs::Prefab,
-            DocKind::Scene => Refs::Scene,
+            DocKind::Prefab { variant: false, .. } => Refs::Prefab,
+            _ => Refs::Scene,
         }
     }
 
     pub fn title(&self) -> String {
         match &self.kind {
             DocKind::Scene => self.scene.name.clone(),
-            DocKind::Prefab { logical } => logical.clone(),
+            DocKind::Prefab { logical, .. } => logical.clone(),
         }
     }
 
@@ -364,11 +393,11 @@ impl Doc {
 
     /// Write to disk; returns the comments of the file the new text lacks.
     pub fn save(&mut self) -> Result<Vec<String>, String> {
-        if let DocKind::Prefab { logical } = &self.kind {
-            // (It may be one since it was opened.)
+        if let DocKind::Prefab { logical, variant } = &self.kind {
+            // (It may be the other since it was opened.)
             let there = std::fs::read_to_string(&self.path).unwrap_or_default();
             if let Ok(there) = Prefab::from_ron(&there) {
-                not_a_variant(logical, &there)
+                same_sort(logical, *variant, &there)
                     .map_err(|e| format!("not saved: {e}. Undo the edits here to leave it"))?;
             }
         }
@@ -489,17 +518,36 @@ impl Doc {
     }
 }
 
-/// `prefab`, the file of `logical`, can be a document: a variant can not. It
-/// would open as the tree worked out from its base, and a save would write
-/// that in the place of what it changes.
-pub fn not_a_variant(logical: &str, prefab: &Prefab) -> Result<(), String> {
-    match &prefab.base {
-        None => Ok(()),
-        Some(base) => Err(format!(
-            "`{logical}` is a variant of `{}`, which the editor does not open yet: edit its \
-             file as text (or an instance of it, and Apply overrides)",
+/// `there`, the file of `logical`, is what is about to be written over it, a
+/// `variant` or a whole prefab. One that became the other since says other
+/// things, and they would be gone.
+pub fn same_sort(logical: &str, variant: bool, there: &Prefab) -> Result<(), String> {
+    match (&there.base, variant) {
+        (Some(base), false) => Err(format!(
+            "`{logical}` is a variant of `{}` in its file now, and a whole prefab here",
             base.path
         )),
+        (None, true) => Err(format!(
+            "`{logical}` is a whole prefab in its file now, and a variant here"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The scene a prefab is edited as.
+pub fn scene_of(logical: &str, prefab: &Prefab) -> Scene {
+    let mut scene = Scene::new(logical);
+    let name = logical.rsplit('/').next().unwrap_or(logical);
+    scene.entities.push(prefab.as_written(name).into_owned());
+    scene
+}
+
+/// The prefab a scene is that one is edited as.
+fn prefab_of(variant: bool, scene: &Scene) -> Prefab {
+    let root = scene.entities.first();
+    match root.and_then(|e| e.prefab.as_ref()).filter(|_| variant) {
+        Some(base) => Prefab::variant(base.clone()),
+        None => Prefab::new(root.cloned().unwrap_or_else(|| Entity::new("root"))),
     }
 }
 
@@ -507,10 +555,7 @@ pub fn not_a_variant(logical: &str, prefab: &Prefab) -> Result<(), String> {
 pub fn text_of(kind: &DocKind, scene: &Scene, disk_text: &str) -> String {
     match kind {
         DocKind::Scene => scene.to_ron_over(disk_text),
-        DocKind::Prefab { .. } => {
-            let root = scene.entities.first().cloned();
-            Prefab::new(root.unwrap_or_else(|| Entity::new("root"))).to_ron_over(disk_text)
-        }
+        DocKind::Prefab { variant, .. } => prefab_of(*variant, scene).to_ron_over(disk_text),
     }
 }
 

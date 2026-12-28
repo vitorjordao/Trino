@@ -320,9 +320,9 @@ fn outermost(paths: &[Path]) -> impl Iterator<Item = (usize, &Path)> {
 
 impl Cmd {
     /// The entities and the parts it reads or edits in the scene, of those it
-    /// names and those selected: nothing for a command of another kind.
-    fn works_on(&mut self, doc: &crate::doc::Doc) -> Vec<Path> {
-        match self {
+    /// names and those selected. `None` for a command of another kind.
+    fn works_on(&mut self, doc: &crate::doc::Doc) -> Option<Vec<Path>> {
+        Some(match self {
             Cmd::DeleteSelection
             | Cmd::DuplicateSelection
             | Cmd::DuplicateInPlace
@@ -337,14 +337,18 @@ impl Cmd {
             | Cmd::MoveToView
             | Cmd::AlignWithView
             | Cmd::AlignViewToSelected => doc.selection(),
+            // (An instance's is the first its prefab has.)
+            Cmd::LookThrough(Some(p)) if split(p).is_some() => vec![p.clone()],
             Cmd::Create { .. }
             | Cmd::Delete(_)
             | Cmd::Duplicate(_)
+            | Cmd::ReplaceWith { .. }
             | Cmd::Reparent { .. }
             | Cmd::Move { .. }
             | Cmd::Focus(_)
             | Cmd::Copy(_)
             | Cmd::MakePrefab(..)
+            | Cmd::MakeVariant(crate::app::VariantOf::Instance(_), _)
             | Cmd::Unpack(_)
             | Cmd::AddAssetUnder(..)
             | Cmd::PutMaterial(..)
@@ -354,8 +358,28 @@ impl Cmd {
                 self.each_path(&mut |p| paths.push(p.clone()));
                 paths
             }
-            _ => Vec::new(),
+            _ => return None,
+        })
+    }
+
+    /// In a variant's document, whose one entity is no more than what the
+    /// variant changes, what is asked of the entity is asked of its parts.
+    fn of_variant(&mut self) {
+        match self {
+            // (On an instance it is about the part it names.)
+            Cmd::PutMaterial(..)
+            | Cmd::AddAssetUnder(crate::viewport::AssetPayload::Material(_), _) => {
+                return;
+            }
+            Cmd::Create { parent, .. } if parent.is_none() => *parent = Some(vec![0]),
+            Cmd::Move { to, at, .. } if to.as_deref() == Some(&[0]) => *at = usize::MAX,
+            _ => {}
         }
+        self.each_path(&mut |p| {
+            if p[..] == [0] {
+                p.push(PARTS);
+            }
+        });
     }
 
     /// Every path of an entity in it.
@@ -377,9 +401,12 @@ impl Cmd {
             | Cmd::ApplyOverrides(p)
             | Cmd::ApplyChange(p, _)
             | Cmd::RevertChange(p, _)
+            | Cmd::MakeVariant(crate::app::VariantOf::Instance(p), _)
             | Cmd::PutBack { instance: p, .. } => f(p),
             Cmd::PutMaterial(target, _) => f(&mut target.path),
-            Cmd::SelectMany(all) | Cmd::RevertOverrides(all) => all.iter_mut().for_each(f),
+            Cmd::SelectMany(all)
+            | Cmd::RevertOverrides(all)
+            | Cmd::ReplaceWith { paths: all, .. } => all.iter_mut().for_each(f),
             Cmd::Reparent { from, to } => {
                 f(from);
                 to.iter_mut().for_each(f);
@@ -453,7 +480,12 @@ impl App {
     /// part of its prefab? In words, with what to do.
     pub fn only_in_prefab(&mut self, path: &[usize], what: &str) -> Result<(), String> {
         let Some((instance, _)) = split(path) else {
-            return Ok(());
+            return match self.doc.is_variant() {
+                true => Err(format!(
+                    "a variant is what it changes in its base: {what} there"
+                )),
+                false => Ok(()),
+            };
         };
         let of = self.doc.scene.get(instance).and_then(|e| e.prefab.as_ref());
         let of = of.map(|i| i.path.clone()).unwrap_or_default();
@@ -619,6 +651,7 @@ impl App {
         let parts = &mut self.parts;
         let game = parts.in_game.then_some(&mut self.resolved_game);
         parts.swap(&mut self.resolved, game);
+        let variant = self.doc.is_variant();
         let (scene, touched) = self.doc.scene.unnoted(true);
         let mut open: Vec<Path> = parts.slots.iter().map(|s| s.open_at.clone()).collect();
         let edited = open.iter().any(|p| touched.reach(p));
@@ -637,7 +670,10 @@ impl App {
                 scene.get_mut(path).map(|e| e.tags.pop());
             }
         }
-        if !edited {
+        if variant && (scene.entities.len() != 1 || scene.entities[0].children.len() != 1) {
+            why = Some("a variant has one root, its base's: put it under that".to_string());
+        }
+        if !edited && why.is_none() {
             for slot in parts.slots.iter_mut().rev() {
                 slot.put_away(scene);
             }
@@ -718,8 +754,30 @@ impl App {
         Ok(())
     }
 
+    /// Read the document with the instances of these paths open: `look` has
+    /// them as they are then.
+    pub fn look_with_parts<R>(
+        &mut self,
+        paths: &[Path],
+        look: impl FnOnce(&App, &[Path]) -> Result<R, String>,
+    ) -> Result<R, String> {
+        if !self.open_parts(paths, false) {
+            return look(self, paths);
+        }
+        let at: Vec<Path> = self.parts.slots.iter().map(|s| s.at.clone()).collect();
+        let paths: Vec<Path> = paths.iter().map(|p| to_open(p, &at)).collect();
+        let seen = look(self, &paths);
+        self.close_parts()?;
+        seen
+    }
+
     /// Change the entity, or the part, at `path`.
     pub fn edit_at(&mut self, path: &[usize], edit: impl FnOnce(&mut Entity)) {
+        let root = self.doc.root();
+        let path = match self.doc.is_root(path) {
+            true => &root[..],
+            false => path,
+        };
         let mut at = path.to_vec();
         let open = self.open_parts(std::slice::from_ref(&at), false);
         if open {
@@ -735,7 +793,24 @@ impl App {
 
     /// Show `panel` with the instances of the selected parts open. An edit
     /// they can not have is said once, however many frames it goes on for.
-    pub fn with_parts(&mut self, frame: u64, panel: impl FnOnce(&mut App)) {
+    /// `whole`: a variant selected as such is there by its parts, which are
+    /// all there is of it to move.
+    pub fn with_parts(&mut self, frame: u64, whole: bool, panel: impl FnOnce(&mut App)) {
+        let whole = whole
+            && self.doc.is_variant()
+            && self.doc.selected.as_deref() == Some(&[0])
+            && self.part_tree(&[0]).is_some();
+        let root = Some(self.doc.root());
+        if whole {
+            self.doc.selected = root.clone();
+        }
+        self.show_with_parts(frame, panel);
+        if whole && self.doc.selected == root {
+            self.doc.selected = Some(vec![0]);
+        }
+    }
+
+    fn show_with_parts(&mut self, frame: u64, panel: impl FnOnce(&mut App)) {
         self.parts.shown = self.doc.selected.clone().and_then(|path| {
             let (instance, _) = split(&path)?;
             let (whose, _) = self.part(&path)?;
@@ -775,11 +850,41 @@ impl App {
     /// on open.
     pub(crate) fn run(&mut self, mut cmd: Cmd, ctx: &eframe::egui::Context) -> Result<(), String> {
         match &cmd {
+            Cmd::ReplaceWith { paths, .. } => {
+                for path in paths {
+                    self.only_in_prefab(path, "replace it")?;
+                }
+            }
             Cmd::MakePrefab(p, _) => self.only_in_prefab(p, "make one of it")?,
+            Cmd::MakeVariant(crate::app::VariantOf::Instance(p), _) => {
+                self.only_in_prefab(p, "make one of it")?
+            }
+            Cmd::Unpack(p) if self.doc.is_variant() && p[..] == [0] => {
+                return Err(
+                    "a variant is what it changes in its base: it is not unpacked".to_string(),
+                );
+            }
             Cmd::Unpack(p) => self.only_in_prefab(p, "unpack it")?,
             _ => {}
         }
-        let of = cmd.works_on(&self.doc);
+        let mut of = cmd.works_on(&self.doc).unwrap_or_default();
+        if self.doc.is_variant() && cmd.works_on(&self.doc).is_some() {
+            let root = self.doc.root();
+            let whole = |p: &&mut Path| p[..] == [0];
+            let selection = self.doc.selected.iter_mut().chain(&mut self.doc.extra);
+            selection.filter(whole).for_each(|p| *p = root.clone());
+            cmd.of_variant();
+            let by_name = matches!(
+                cmd,
+                Cmd::PutMaterial(..)
+                    | Cmd::AddAssetUnder(crate::viewport::AssetPayload::Material(_), _)
+            );
+            of = if by_name {
+                cmd.works_on(&self.doc).unwrap_or_default()
+            } else {
+                vec![root]
+            };
+        }
         if !self.open_parts(&of, true) {
             return self.run_one(cmd, ctx);
         }
@@ -788,5 +893,208 @@ impl App {
         let done = self.run_one(cmd, ctx);
         self.close_parts()?;
         done
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_scene::{ModelComponent, Override, Prefab, resolve};
+
+    fn with(name: &str, children: Vec<Entity>) -> Entity {
+        let mut e = Entity::new(name).with_model(ModelComponent::new("models/crate"));
+        e.children = children;
+        e
+    }
+
+    /// `post(arm(lamp) arm base)`: two parts have one name.
+    fn library() -> Library {
+        let arm = with("arm", vec![with("lamp", vec![])]);
+        let root = with("post", vec![arm, with("arm", vec![]), with("base", vec![])]);
+        let mut lib = Library::default();
+        lib.insert_prefab("prefabs/post", Prefab::new(root));
+        lib
+    }
+
+    fn instance(name: &str, children: Vec<Entity>) -> Entity {
+        let mut e = Entity::new(name);
+        e.prefab = Some(PrefabInstance::new("prefabs/post"));
+        e.children = children;
+        e
+    }
+
+    /// `yard(one(cat(two)) dog)`: an instance under an instance's own child.
+    fn scene() -> Scene {
+        let mut s = Scene::new("s");
+        let cat = with("cat", vec![instance("two", vec![])]);
+        let yard = with(
+            "yard",
+            vec![instance("one", vec![cat]), with("dog", vec![])],
+        );
+        s.entities = vec![yard];
+        s
+    }
+
+    #[test]
+    fn a_path_says_the_instance_and_the_part() {
+        assert_eq!(split(&[0, 3]), None);
+        assert_eq!(split(&[0, 3, PARTS]), Some((&[0, 3][..], &[][..])));
+        assert_eq!(split(&[0, PARTS, 2, 1]), Some((&[0][..], &[2, 1][..])));
+    }
+
+    /// Every path of a scene, and of its instances' parts, there and back,
+    /// with one of them open, the other, and both, the one inside the other.
+    #[test]
+    fn a_path_is_the_same_entity_with_the_instances_open() {
+        let (lib, closed) = (library(), scene());
+        let (one, two): (&[usize], &[usize]) = (&[0, 0], &[0, 0, 0, 0]);
+        for at in [vec![one], vec![two], vec![one, two]] {
+            let at: Vec<Path> = at.into_iter().map(Path::from).collect();
+            let mut s = closed.clone();
+            let mut open_at = Vec::new();
+            for (n, path) in at.iter().enumerate() {
+                let to = to_open(path, &at[..n]);
+                let (opened, _) = open(&mut s, &lib, Refs::Scene, &to).unwrap();
+                assert_eq!(opened.at, 0);
+                open_at.push(to);
+            }
+            let mut seen = 0;
+            let mut check = |path: &[usize], name: &str| {
+                let there = to_open(path, &at);
+                assert_eq!(s.get(&there).unwrap().name, name, "{path:?}");
+                assert_eq!(to_closed(&there, &open_at), path);
+                seen += 1;
+            };
+            closed.walk(|path, e| check(path, &e.name));
+            let tree = lib.prefabs["prefabs/post"].root.clone();
+            for instance in &at {
+                for (part, name) in [(&[][..], "post"), (&[0, 0], "lamp"), (&[2], "base")] {
+                    assert_eq!(below(&tree, part).unwrap().name, name);
+                    check(&[&instance[..], &[PARTS], part].concat(), name);
+                }
+            }
+            assert_eq!(seen, 5 + 3 * at.len());
+        }
+    }
+
+    #[test]
+    fn a_part_is_found_by_its_names_wherever_it_goes() {
+        let mut tree = library().prefabs["prefabs/post"].root.clone();
+        let lamp = names(&tree, &[0, 0]).unwrap();
+        let second = names(&tree, &[1]).unwrap();
+        tree.children.insert(0, Entity::new("new"));
+        assert_eq!(find(&tree, &lamp), Some(vec![1, 0]));
+        assert_eq!(find(&tree, &second), Some(vec![2]));
+        tree.children.remove(1);
+        assert_eq!(find(&tree, &lamp), None);
+        assert_eq!(names(&tree, &[7]), None);
+    }
+
+    #[test]
+    fn a_part_is_the_prefabs_or_the_instances_own() {
+        let lib = library();
+        let mut inst = PrefabInstance::new("prefabs/post");
+        inst.overrides = vec![
+            Override {
+                target: "base".into(),
+                added: vec![with("cat", vec![with("tail", vec![])])],
+                ..Default::default()
+            },
+            // (The parts after it have another place than in the prefab.)
+            Override {
+                target: "arm".into(),
+                removed: true,
+                ..Default::default()
+            },
+        ];
+        let (tree, _) = lib.expand(&inst).unwrap();
+        let of = |path: &[usize]| whose(&lib, &inst, &tree, path);
+        let base = tree.children.iter().position(|c| c.name == "base").unwrap();
+        assert_eq!(of(&[]), Some(Whose::Prefab(String::new())));
+        assert_eq!(of(&[base]), Some(Whose::Prefab("base".into())));
+        assert_eq!(of(&[base, 0]), Some(Whose::Added));
+        assert_eq!(of(&[base, 0, 0]), Some(Whose::Added));
+        assert_eq!(of(&[9]), None);
+        inst.path = "prefabs/none".into();
+        assert_eq!(whose(&lib, &inst, &tree, &[]), None);
+    }
+
+    /// What the views say of whose an item is with the instance open is what
+    /// the opened scene resolves to, and a click finds the same part.
+    #[test]
+    fn the_items_are_the_parts_the_opened_scene_has() {
+        let (lib, closed) = (library(), scene());
+        let mut s = closed.clone();
+        let _ = open(&mut s, &lib, Refs::Scene, &[0, 0]).unwrap();
+        let (was, now) = (resolve(&closed, &lib, 0.0), resolve(&s, &lib, 0.0));
+        let range = was.under(&[0, 0]);
+        assert_eq!(range, now.under(&[0, 0]));
+        let said = labels(s.get(&[0, 0]).unwrap(), &lib, &[0, 0], range.len()).unwrap();
+        let own = [vec![0, 0]];
+        let mut parts = 0;
+        for (n, (owner, from_prefab)) in range.clone().zip(&said) {
+            let item = &now.items[n];
+            assert_eq!(
+                (owner, *from_prefab),
+                (&item.owner, item.from_prefab),
+                "{}",
+                item.name
+            );
+            assert_eq!(item.name, was.items[n].name);
+            let part = of_item(&closed, &lib, &was, n);
+            if was.items[n].owner == [0, 0] && was.items[n].from_prefab {
+                assert_eq!(part, Some(to_closed(owner, &own)), "{}", item.name);
+                parts += 1;
+            }
+        }
+        assert_eq!(parts, 5);
+        assert!(labels(s.get(&[0, 0]).unwrap(), &lib, &[0, 0], 2).is_none());
+    }
+
+    /// In a prefab's own document a reference is from its root, in the parts
+    /// of an instance in it too, and closes as it was.
+    #[test]
+    fn a_reference_of_a_prefabs_document_is_from_its_root() {
+        let mut lib = library();
+        let to = |name: &str| trino_scene::PropsComponent {
+            kind: "link".into(),
+            fields: vec![trino_scene::PropField {
+                key: "to".into(),
+                value: trino_scene::PropValue::Entity(name.into()),
+            }],
+            ..Default::default()
+        };
+        let mut post = lib.prefabs["prefabs/post"].clone();
+        post.root.children[2].props = Some(to("./arm"));
+        lib.insert_prefab("prefabs/post", post);
+        let mut s = Scene::new("prefabs/yard");
+        s.entities = scene().entities;
+        let before = s.clone();
+        let (opened, says) = open(&mut s, &lib, Refs::Prefab, &[0, 0]).unwrap();
+        let base = s.get(&[0, 0, 0, 2]).unwrap();
+        assert_eq!(base.props, Some(to("./one/post/arm")));
+        assert_eq!(says, PrefabInstance::new("prefabs/post"));
+        // The part refers to the dog of the prefab that is open.
+        s.get_mut(&[0, 0, 0, 2]).unwrap().props = Some(to("./dog"));
+        close(&mut s, &lib, Refs::Prefab, &opened).unwrap();
+        let says = s.get(&[0, 0]).unwrap().prefab.clone().unwrap();
+        assert_eq!(says.overrides.len(), 1);
+        let (tree, stale) = lib.expand(&says).unwrap();
+        assert!(stale.is_empty());
+        let link = tree.children[2].props.clone().unwrap();
+        assert_ne!(link, to("./arm"));
+        // And back: it changes nothing.
+        let (opened, _) = open(&mut s, &lib, Refs::Prefab, &[0, 0]).unwrap();
+        assert_eq!(s.get(&[0, 0, 0, 2]).unwrap().props, Some(to("./dog")));
+        s.get_mut(&[0, 0, 0, 2]).unwrap().props = Some(to("./one/post/arm"));
+        close(&mut s, &lib, Refs::Prefab, &opened).unwrap();
+        assert!(s == before);
+    }
+
+    #[test]
+    fn only_what_is_under_nothing_else_is_done() {
+        let all: Vec<Path> = vec![vec![1], vec![1, 2], vec![0, 3], vec![1, 2, 0]];
+        let top: Vec<_> = outermost(&all).map(|(n, _)| n).collect();
+        assert_eq!(top, [0, 2]);
     }
 }

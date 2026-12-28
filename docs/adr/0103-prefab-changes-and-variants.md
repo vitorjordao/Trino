@@ -52,9 +52,8 @@ overrides: [
 - A base that is missing or comes from the variant itself leaves it without a tree: `expand` refuses it
   and says why. What a variant changes that its base lost is said once per scene, with the variant's name,
   not for every instance; `scene check` says it in the variant's file and nowhere else (§5).
-- Until the editor can open one, it refuses to, and says to edit the file as text: a variant opened as the
-  tree it works out to would be saved as that, and stop following. The changes of an instance of it can be
-  applied, and go in its file as its own.
+- Its file is never written as the tree it works out to: it would stop following. The editor opens it as the
+  instance of its base that it is (§6).
 
 ### 3. One change at a time
 
@@ -152,6 +151,55 @@ them behind in every scene): it is a warning of `scene check`, in the file that 
 bake (`Override::look_problems`). Given to a prefab, it is left out and named like anything else that means
 nothing there.
 
+### 6. In the editor
+
+**A part has a path.** It is the instance's, a mark (`parts::PARTS`), and the place in the tree the instance
+shows. No entity of a scene is there, so what knows nothing of parts finds nothing and leaves them alone. The
+Hierarchy's rows, the selection and the commands' paths are such paths. After an edit a part that is selected
+is found again by its names, since its place among the others may be another one.
+
+**What edits entities runs with the instance open** (§3): the Inspector, the Scene view with its tools, and
+each command, once. They have no case for a part. Closed at the end of each, so what saves, draws or compares
+the scene never sees it open, and the edit is an undo step like any other. Three things follow:
+
+- The unpacked parts are kept from one frame to the next, and nothing is worked out while nothing changes: a
+  selected part costs two moves a frame, whatever the size of the prefab.
+- An edit an instance can not have is taken back whole, the scene is what it was before that frame or that
+  command, and the reason is said once, however long the drag goes on. The Inspector shows it too, until
+  something changes.
+- A part of the prefab shows what an instance can say nothing of (its name, its tags, a sound, a camera…)
+  greyed, with why. What the instance added is the instance's, and is edited whole.
+
+**A click takes the instance, the next one the part.** Most clicks are for moving the whole thing. With a part
+selected, a click on another part of the same instance takes that. Ctrl and Shift add and take away instances,
+and a box takes entities, never parts. In a variant's own document a click takes a part at once: there is
+nothing else in it. (Always the part, and a lamp post is taken apart by whoever drags it; a key to hold is
+one more thing to know, and the Hierarchy is there for what is hidden behind another part.)
+
+**An undo of an apply undoes both files.** An apply changes the instance, which is in the open document, and the
+prefab, which is in a file that every scene reads, and is written at once, as it always was. The step holds the
+file's text before and after: an undo takes the overrides back to the instance and writes the old text, and a
+redo the new one. When the file's text is not what the apply left (somebody edited the prefab since, here or in
+another program), the prefab stays as it is, only the scene goes back, and that is said: the edit made since
+is worth more than a clean history. What was thought of and left out: two histories, one a document (an undo in
+the scene would leave the change in the prefab, twice in the picture), and applying only on save (the other
+instances would not follow on screen).
+
+**A variant is a document whose one entity is the instance of its base** (`DocKind::Prefab { variant: true }`).
+Its parts are edited as those of an instance in a scene, by the same code, and it is saved as the list of what
+it changes. The entity itself has nothing to edit: its place, its name and its own children have no place in the
+file, so what is asked of it is asked of the root of its parts, and a command that would leave anything else on
+it is refused. A file that became a variant, or stopped being one, while it was open is not written over.
+
+**Creating a variant writes a file, and an undo leaves it**, as an undo of Create Prefab always did: the scene
+goes back to the instance with its overrides. Nothing refers to the new prefab then, and it can be deleted.
+
+**A circle is refused before anything is put in the document**, with the name of what has this one
+inside, whether it comes from a drop, a paste, a replacement or an apply.
+
+**A replacement is seen before it is done.** The dialog runs `replace_with` on a copy whenever a choice in it
+changes, and lists for each entity what it would keep as overrides and what it would lose.
+
 ## Not done
 
 - An override that changes one field of a model or of a light and lets the rest follow the prefab.
@@ -159,6 +207,10 @@ nothing there.
 - An override of a part inside a prefab nested in the prefab: that instance's own overrides, in the
   prefab's file, say it.
 - `unity import` still unpacks what it unpacked (ADR 0056).
+
+- The parts of an instance that is itself a part: such a part is selected, moved and removed whole. What an
+  instance says of another one's inside is that one's to say (above), and a path has one mark.
+- The Hierarchy's search finds entities, and an instance by what its parts have (ADR 0110), not the parts.
 
 Limits, each with its reason:
 

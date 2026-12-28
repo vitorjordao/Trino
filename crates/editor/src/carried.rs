@@ -129,9 +129,21 @@ impl Through {
         self.put.is_some_and(|p| p != view.goal())
     }
 
+    /// The camera is a prefab's part: whose item it is said to be depends on
+    /// whether a part of its instance is selected, and its name does not.
+    fn of_part(&self, resolved: &Resolved) -> Option<usize> {
+        let name = self.name.as_ref()?;
+        let top = crate::parts::split(&self.path).map_or(&self.path[..], |s| s.0);
+        let is = |i: &usize| {
+            let item = &resolved.items[*i];
+            item.camera.is_some() && item.name == *name
+        };
+        resolved.under(top).find(is)
+    }
+
     /// Be where the camera is now, and `view` beside it. Not when it is gone.
     pub fn follow(&mut self, resolved: &Resolved, view: &mut OrbitCam) -> bool {
-        let Some(item) = camera_of(resolved, &self.path) else {
+        let Some(item) = camera_of(resolved, &self.path).or_else(|| self.of_part(resolved)) else {
             return false;
         };
         let camera = &resolved.items[item];
@@ -212,6 +224,38 @@ mod tests {
 
     fn resolved(s: &Scene) -> Resolved {
         resolve_for(s, &Library::default(), 0.0, Target::Pc)
+    }
+
+    /// Its items are said to be the parts' while one of these is selected.
+    #[test]
+    fn a_view_through_an_instances_camera_goes_on_when_a_part_is_selected() {
+        let mut lib = Library::default();
+        let mut root = Entity::new("mast");
+        root.children = scene().entities;
+        lib.insert_prefab("prefabs/mast", trino_scene::Prefab::new(root));
+        let mut s = Scene::new("t");
+        let mut e = Entity::new("one");
+        e.prefab = Some(trino_scene::PrefabInstance::new("prefabs/mast"));
+        s.entities.push(e);
+        let mut out = resolve_for(&s, &lib, 0.0, Target::Pc);
+        let mut view = OrbitCam::default();
+        let mut t = Through::new(vec![0]);
+        assert!(t.follow(&out, &mut view));
+        assert_eq!(out.items[t.item].name, "one/mast/a");
+        let of = |out: &mut Resolved, name: &str, owner: &[usize]| {
+            let it = out.items.iter_mut().find(|i| i.name == name);
+            it.unwrap().owner = owner.to_vec();
+        };
+        of(&mut out, "one/mast/a", &[0, 0, 0]);
+        of(&mut out, "one/mast/b", &[0, 0, 1]);
+        assert!(t.follow(&out, &mut view));
+        assert_eq!(out.items[t.item].name, "one/mast/a");
+        // From a part's, with nothing selected any more.
+        t = Through::new(vec![0, 0, 1]);
+        assert!(t.follow(&out, &mut view));
+        t.path = vec![0, crate::parts::PARTS, 1];
+        assert!(t.follow(&resolve_for(&s, &lib, 0.0, Target::Pc), &mut view));
+        assert_eq!(t.name(), "b");
     }
 
     #[test]

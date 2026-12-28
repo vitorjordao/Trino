@@ -36,6 +36,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     match app.doc.selected.clone() {
+        Some(path) if app.doc.is_variant() && path == [0] => variant(app, ui),
         Some(path) if app.doc.scene.get(&path).is_some() => entity(app, ui, &path),
         _ => scene_settings(app, ui),
     }
@@ -133,7 +134,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         names: &app.names,
         prefab_root: {
             let root = app.doc.scene.entities.first();
-            let root = root.filter(|_| app.doc.is_prefab());
+            let root = root.filter(|_| app.doc.refs() == trino_scene::clip::Refs::Prefab);
             root.map(|e| e.name.clone())
         },
         assets: model_names
@@ -673,8 +674,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             ..collider_choices
                         },
                     };
-                    let tree = lib.expand(inst).ok().map(|(tree, _)| tree);
-                    let list = (root, tree.as_ref());
+                    let list = (&**lib, root);
                     // (One the instance adds is no entity of the scene, whose
                     // changes could be written to a file.)
                     if part.is_none() && overrides::ui(ui, (inst, path), list, None, cmds) {
@@ -1340,7 +1340,7 @@ fn part_card(
             && let Some(prefab) = lib.prefabs.get(&part.says.path)
         {
             let of = (&part.says, &part.instance[..]);
-            overrides::ui(ui, of, (&prefab.root, None), Some(target), cmds);
+            overrides::ui(ui, of, (lib, &prefab.root), Some(target), cmds);
         }
     });
     ui.add_space(8.0);
@@ -2555,8 +2555,26 @@ fn prefab_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         icon::PACKAGE,
         c::PREFAB,
         logical.trim_start_matches("prefabs/"),
-        "Prefab",
+        if prefab.base.is_some() {
+            "Prefab variant"
+        } else {
+            "Prefab"
+        },
     );
+    if let Some(base) = &prefab.base {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("A variant of").color(c::TEXT_WEAK));
+            let r = ui.button(&base.path).on_hover_text("Show it");
+            if r.clicked() {
+                app.cmds
+                    .push(Cmd::SelectAsset(AssetSel::Prefab(base.path.clone())));
+            }
+        });
+        if let Some(why) = app.lib.broken(logical) {
+            props::warn(ui, why);
+        }
+        ui.add_space(4.0);
+    }
     let instances = app.census().instances(logical);
     card().show(ui, |ui| {
         ui.label(
@@ -2594,7 +2612,72 @@ fn prefab_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         {
             app.cmds.push(Cmd::EditPrefab(logical.to_string()));
         }
+        if ui
+            .button(format!("{}  Create variant…", icon::GIT_BRANCH))
+            .clicked()
+        {
+            let of = crate::app::VariantOf::Prefab(logical.to_string());
+            app.cmds
+                .push(Cmd::Open(crate::dialogs::Dialog::make_variant(of, logical)));
+        }
     });
+}
+
+/// A variant's own entity: what it changes in its base. (Its parts are edited
+/// where they are, like an instance's.)
+fn variant(app: &mut App, ui: &mut egui::Ui) {
+    let Some(base) = app.doc.prefab_in().and_then(|p| p.base) else {
+        return;
+    };
+    header(
+        ui,
+        icon::GIT_BRANCH,
+        c::PREFAB,
+        &app.doc.title(),
+        "Prefab variant",
+    );
+    let mut cmds = Vec::new();
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("It follows").color(c::TEXT_WEAK));
+            ui.label(RichText::new(&base.path).color(c::PREFAB));
+            let open = ui.button(format!("{} Open base", icon::PENCIL_SIMPLE));
+            let hover = "Edit what it is a variant of (this one is saved first)";
+            if open.on_hover_text(hover).clicked() {
+                cmds.push(Cmd::EditPrefab(base.path.clone()));
+            }
+        });
+        ui.label(
+            RichText::new(
+                "in all it does not change. Select a part to change it here: the base stays.",
+            )
+            .size(11.5)
+            .color(c::TEXT_FAINT),
+        );
+    });
+    ui.add_space(8.0);
+    let Some(prefab) = app.lib.prefabs.get(&base.path) else {
+        props::warn(ui, &format!("`{}` is not in the project", base.path));
+        app.cmds.append(&mut cmds);
+        return;
+    };
+    let title = "What it changes";
+    let glyph = icon::SLIDERS_HORIZONTAL;
+    let mut now = base.clone();
+    theme::component(ui, "c-variant", glyph, c::PREFAB, title, |ui| {
+        props::stale(ui, &prefab.root, &mut now);
+        let list = (&*app.lib, &prefab.root);
+        if !overrides::ui(ui, (&base, &[0]), list, None, &mut cmds) {
+            ui.label(RichText::new("Nothing yet").color(c::TEXT_FAINT));
+        }
+    });
+    if now != base
+        && let Some(mut e) = app.doc.scene.own(&[0])
+    {
+        e.prefab = Some(now);
+    }
+    app.cmds.append(&mut cmds);
 }
 
 fn sprite_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {

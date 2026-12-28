@@ -305,12 +305,15 @@ fn the_rows_of_an_instance_follow_its_prefab() {
     app.lib.prefabs.insert("prefabs/kept".into(), gate("leaf"));
     app.expanded.insert(vec![0]);
     h.run_steps(3);
-    assert!(h.query_by_label("leaf").is_some());
+    assert!(h.query_by_label("leaf, a part").is_some());
     let lib = &mut h.state_mut().lib;
     lib.prefabs.insert("prefabs/kept".into(), gate("hinge"));
     h.run_steps(3);
-    assert!(h.query_by_label("hinge").is_some(), "the new part");
-    assert!(h.query_by_label("leaf").is_none(), "not the one before");
+    assert!(h.query_by_label("hinge, a part").is_some(), "the new part");
+    assert!(
+        h.query_by_label("leaf, a part").is_none(),
+        "not the one before"
+    );
     drop(h);
     leave_temp_project(&repo);
 }

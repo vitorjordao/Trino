@@ -168,6 +168,8 @@ pub struct ViewInput<'a> {
     pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
     /// `scene` is a prefab's: it has no sun of its own.
     pub prefab: bool,
+    /// And one that is a variant: a click takes its parts at once.
+    pub variant: bool,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
     /// The project's particle effects, and whether the entities' play
@@ -1892,7 +1894,7 @@ impl Viewport {
             let owner = |i: usize| input.resolved.items[i].owner.clone();
             let part = |i: usize| {
                 let its = input.selected == Some(&input.resolved.items[i].owner[..]);
-                let its = its && input.extra.is_empty();
+                let its = its && input.extra.is_empty() || input.variant;
                 let of = || crate::parts::of_item(input.scene, input.lib, input.resolved, i);
                 its.then(of).flatten()
             };
@@ -4194,7 +4196,7 @@ fn picture_card(
             .max_rect(bar.shrink2(Vec2::new(6.0, 0.0)))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let look = theme::icon_button(&mut bar, icon::EYE, "Look through this camera");
+    let look = theme::named_icon_button(&mut bar, icon::EYE, "Look through this camera");
     let name = item.name.rsplit('/').next().unwrap_or(&item.name);
     let name = RichText::new(format!("{}  {name}", icon::VIDEO_CAMERA)).size(12.0);
     bar.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

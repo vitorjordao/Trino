@@ -4,7 +4,7 @@
 
 use eframe::egui::{self, RichText};
 use trino_scene::prefab::find_by_name_path_ref;
-use trino_scene::{Change, Changed, Entity, Override, PrefabInstance, PropField, Swap};
+use trino_scene::{Change, Changed, Entity, Library, Override, PrefabInstance, PropField, Swap};
 
 use crate::app::Cmd;
 use crate::parts::PARTS;
@@ -129,12 +129,22 @@ fn path_of(tree: &Entity, target: &str) -> Option<Vec<usize>> {
     names.map(step).collect()
 }
 
+/// Is the part `target` in what the instance shows? It may have taken it out.
+fn is_there(inst: &PrefabInstance, target: &str) -> bool {
+    let holds = |part: &str| {
+        let under = target.strip_prefix(part);
+        !part.is_empty() && under.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    let mut gone = inst.overrides.iter().filter(|o| o.removed);
+    !gone.any(|o| holds(o.target.trim_matches('/')))
+}
+
 /// The list for the instance `inst` at `path`, of the prefab with the tree
 /// `root`; `only` one part, or all. Whether there is anything in it.
 pub fn ui(
     ui: &mut egui::Ui,
     (inst, path): (&PrefabInstance, &[usize]),
-    (root, tree): (&Entity, Option<&Entity>),
+    (lib, root): (&Library, &Entity),
     only: Option<&str>,
     cmds: &mut Vec<Cmd>,
 ) -> bool {
@@ -147,11 +157,12 @@ pub fn ui(
             let link = egui::Label::new(title)
                 .truncate()
                 .sense(egui::Sense::click());
-            let there = tree.and_then(|tree| path_of(tree, part));
             let hover = "Select it, to edit it in this instance";
-            let r = ui.add_enabled(there.is_some(), link);
+            let r = ui.add_enabled(is_there(inst, part), link);
+            // (The instance is worked out for a click, not for every frame.)
             if r.on_hover_text(hover).clicked()
-                && let Some(at) = there
+                && let Ok((tree, _)) = lib.expand(inst)
+                && let Some(at) = path_of(&tree, part)
             {
                 cmds.push(Cmd::Select(Some([path, &[PARTS], &at].concat())));
             }
@@ -225,4 +236,116 @@ fn row(
             cmds.push(Cmd::RevertChange(path.to_vec(), change.clone()));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_scene::{ModelComponent, PropValue, PropsComponent, TransformOverride};
+
+    fn lamp(on: bool) -> PropsComponent {
+        PropsComponent {
+            kind: "lamp".into(),
+            fields: vec![PropField {
+                key: "on".into(),
+                value: PropValue::Bool(on),
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn root() -> Entity {
+        let mut root = Entity::new("post");
+        let mut arm = Entity::new("arm").with_model(ModelComponent::new("models/crate"));
+        arm.props = Some(lamp(true));
+        arm.transform.pos = [0.0, 1.25, 0.0];
+        root.children = vec![arm, Entity::new("base")];
+        root
+    }
+
+    fn of(target: &str, o: Override) -> Override {
+        let target = target.into();
+        Override { target, ..o }
+    }
+
+    #[test]
+    fn the_list_is_by_part_and_leaves_out_what_the_prefab_lost() {
+        let mut inst = PrefabInstance::new("prefabs/post");
+        let hidden = || Override {
+            visible: Some(false),
+            ..Default::default()
+        };
+        let red = || Override {
+            tint: Some([255, 0, 0, 255]),
+            ..Default::default()
+        };
+        inst.overrides = vec![of("arm", hidden()), of("gone", red()), of("/arm/", red())];
+        inst.overrides.push(of("", hidden()));
+        let all = listed(&inst, &root());
+        let names: Vec<_> = all.iter().map(|l| (&*l.part, l.changes.len())).collect();
+        assert_eq!(names, [("arm", 2), ("", 1)]);
+        assert_eq!(all[0].changes[1].at, 2, "it is the override's own number");
+        assert_eq!((part_name(""), part_name("arm")), ("(root)", "arm"));
+    }
+
+    #[test]
+    fn a_change_says_what_the_prefab_has_and_what_is_here() {
+        let root = root();
+        let arm = &root.children[0];
+        let o = Override {
+            tint: Some([255, 0, 16, 255]),
+            visible: Some(false),
+            props: lamp(false).fields,
+            model: Some(Swap::Remove),
+            transform: TransformOverride {
+                pos: Some([0.0, 2.0, -0.125]),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let say = |what: Changed| {
+            let (was, now) = values(&o, arm, &what).unwrap();
+            format!("{was} | {now}")
+        };
+        assert_eq!(say(Changed::Position), "0 1.25 0 | 0 2 -0.125");
+        assert_eq!(say(Changed::Visible), "shown | hidden");
+        assert_eq!(say(Changed::Tint), "#ffffffff | #ff0010ff");
+        assert_eq!(say(Changed::Model), "models/crate | none");
+        assert!(say(Changed::Prop("on".into())).ends_with("(false)"));
+        assert_eq!(values(&o, arm, &Changed::Removed), None);
+        assert_eq!(
+            values(&o, arm, &Changed::Scale),
+            None,
+            "it says nothing of it"
+        );
+    }
+
+    #[test]
+    fn a_part_is_led_to_where_the_instance_shows_it() {
+        let mut tree = root();
+        tree.children.remove(0);
+        assert_eq!(path_of(&tree, ""), Some(vec![]));
+        assert_eq!(path_of(&tree, "base"), Some(vec![0]));
+        assert_eq!(path_of(&tree, "arm"), None, "taken out here");
+        let mut inst = PrefabInstance::new("prefabs/post");
+        let removed = true;
+        inst.overrides.push(of(
+            "/arm",
+            Override {
+                removed,
+                ..Default::default()
+            },
+        ));
+        let there = ["", "base", "army", "arm", "arm/lamp"].map(|part| is_there(&inst, part));
+        assert_eq!(there, [true, true, true, false, false]);
+        inst.overrides[0].target = String::new();
+        assert!(is_there(&inst, "arm"), "the root is not taken out");
+    }
+
+    #[test]
+    fn a_long_text_is_cut_between_letters() {
+        assert_eq!(cut("short".into()), "short");
+        let cut = cut("é".repeat(60));
+        assert_eq!((cut.chars().count(), cut.chars().last()), (41, Some('…')));
+    }
 }

@@ -1157,9 +1157,14 @@ since #122.
     nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
   - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
     file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
-  - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
+  - Editor (ADR 0103 §6, the `editor` skill): `parts.rs` opens the instance around whatever edits a part
+    (`with_parts`, `run`), so panels and commands have no case for one; a new `Cmd` with a path goes in
+    `Cmd::{each_path, works_on}`. `panels/overrides.rs` is the list; an apply is one undo step with the prefab's
+    file in it (`doc::Beside`). A variant is `DocKind::Prefab { variant: true }`: ask `Doc::{root, is_root, refs}`,
+    never `[0]`. A file that changed between variant and whole is not written over (`doc::same_sort`).
   - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept}.rs` (helpers in `prefabs/mod.rs`), and
-    `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a change here).
+    `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a change here);
+    `crates/editor/src/ui_tests_overrides.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.

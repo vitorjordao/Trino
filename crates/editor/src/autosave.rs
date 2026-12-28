@@ -480,7 +480,7 @@ impl Keeper {
             let entry = Entry {
                 path: doc.path.clone(),
                 prefab: match doc.kind {
-                    DocKind::Prefab { logical } => Some(logical),
+                    DocKind::Prefab { logical, .. } => Some(logical),
                     DocKind::Scene => None,
                 },
                 file: format!("{}.ron", self.files),
@@ -791,9 +791,18 @@ fn deal(app: &mut App, ctx: &egui::Context, mut left: Vec<Left>, recover: bool) 
 
 fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String> {
     let kind = match &l.prefab {
-        Some(logical) => DocKind::Prefab {
-            logical: logical.clone(),
-        },
+        Some(logical) => {
+            let kept = trino_scene::Prefab::from_ron(&l.text)?;
+            let variant = kept.base.is_some();
+            // (Before anything is opened.)
+            if let Some(there) = app.lib.prefabs.get(logical) {
+                crate::doc::same_sort(logical, variant, there)?;
+            }
+            DocKind::Prefab {
+                logical: logical.clone(),
+                variant,
+            }
+        }
         None => DocKind::Scene,
     };
     let scene = crate::app::parse_doc(&kind, &l.text)?;

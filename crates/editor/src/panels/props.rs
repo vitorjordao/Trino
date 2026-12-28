@@ -101,7 +101,7 @@ fn called(b: &BlockRef) -> String {
     }
 }
 
-pub(super) fn warn(ui: &mut egui::Ui, text: &str) {
+pub(crate) fn warn(ui: &mut egui::Ui, text: &str) {
     let text = RichText::new(format!("{} {text}", icon::WARNING));
     ui.add(egui::Label::new(text.size(11.5).color(c::WARN)).wrap());
 }

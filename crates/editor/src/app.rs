@@ -14,8 +14,8 @@ use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
 use trino_scene::clip::{Clip, Refs, top_level};
 use trino_scene::{
-    Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Resolved, Scene,
-    SpriteComponent, resolve,
+    Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Replaced,
+    Resolved, Scene, SpriteComponent, resolve,
 };
 
 use crate::census::Census;
@@ -31,6 +31,16 @@ use crate::theme::{self, c, icon};
 use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
+
+/// What a new variant is of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VariantOf {
+    /// Of the prefab, with what the instance at this path changes in it; the
+    /// instance is the variant's then.
+    Instance(Vec<usize>),
+    /// Of this prefab, with nothing changed yet.
+    Prefab(String),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -163,6 +173,15 @@ pub enum Cmd {
         at: usize,
     },
     MakePrefab(Vec<usize>, String),
+    /// Instances of a prefab in the place of these entities; `keep`, with what
+    /// is different in each as its overrides.
+    ReplaceWith {
+        paths: Vec<Vec<usize>>,
+        logical: String,
+        keep: bool,
+    },
+    /// A new prefab of this name (without `prefabs/`) that is a variant.
+    MakeVariant(VariantOf, String),
     Unpack(Vec<usize>),
     /// The part `name` that `instance` does without is in it again, below the
     /// one at `under` in its tree.
@@ -519,12 +538,11 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
-        DocKind::Prefab { logical } => {
+        DocKind::Prefab { logical, variant } => {
             let prefab = Prefab::from_ron(text)?;
-            crate::doc::not_a_variant(logical, &prefab)?;
-            let mut s = Scene::new(logical.clone());
-            s.entities.push(prefab.root);
-            Ok(s)
+            crate::doc::same_sort(logical, *variant, &prefab)
+                .map_err(|e| format!("{e}: go back to the scene and open it again"))?;
+            Ok(crate::doc::scene_of(logical, &prefab))
         }
     }
 }
@@ -1512,6 +1530,7 @@ impl App {
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
+            variant: self.doc.is_variant(),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -1835,10 +1854,9 @@ impl App {
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
         let disk = std::fs::read_to_string(&file).unwrap_or_default();
-        if prefab.base.is_none()
-            && let Ok(there) = Prefab::from_ron(&disk)
-        {
-            crate::doc::not_a_variant(&file.display().to_string(), &there)?;
+        if let Ok(there) = Prefab::from_ron(&disk) {
+            let name = file.display().to_string();
+            crate::doc::same_sort(&name, prefab.base.is_some(), &there)?;
         }
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
@@ -1925,6 +1943,131 @@ impl App {
                 Level::Warn,
                 format!("{logical} stays as it is, only the scene went back: {why}"),
             ),
+        }
+    }
+
+    /// The logical path of a new prefab called `name`.
+    fn new_prefab(&self, name: &str) -> Result<String, String> {
+        if Named::of(name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
+            return Err(format!("`{name}` is not a valid prefab name"));
+        }
+        let logical = format!("prefabs/{name}");
+        let file = Library::prefab_file(Path::new(""), &logical);
+        if self.lib.prefabs.contains_key(&logical) || file.exists() {
+            return Err(format!("{logical} already exists"));
+        }
+        Ok(logical)
+    }
+
+    fn make_variant(&mut self, of: VariantOf, name: &str) -> Result<(), String> {
+        let logical = self.new_prefab(name)?;
+        let mut undo = None;
+        let (prefab, notes) = match of {
+            VariantOf::Prefab(base) => {
+                if let Some(why) = self.lib.broken(&base) {
+                    return Err(format!("prefab `{base}`: {why}"));
+                }
+                (Prefab::variant(PrefabInstance::new(base)), Vec::new())
+            }
+            VariantOf::Instance(path) => {
+                let refs = self.doc.refs();
+                let (lib, scene) = (&mut *self.lib, &mut self.doc.scene);
+                undo = scene.get(&path).cloned().map(|e| (path.clone(), e));
+                let mut make = |scene: &mut Scene| lib.make_variant(scene, &path, &logical);
+                let given = match refs {
+                    Refs::Prefab => trino_scene::prefab_as_scene(scene, make)?,
+                    Refs::Scene => make(scene)?,
+                };
+                (given.content, [given.stale, given.unfit].concat())
+            }
+        };
+        let file = Library::prefab_file(Path::new(""), &logical);
+        if let Err(e) = self.write_echo(file, prefab.to_ron()) {
+            self.lib.prefabs.remove(&logical);
+            self.lib.derive_variants();
+            if let Some((path, was)) = undo
+                && let Some(e) = self.doc.scene.get_mut(&path)
+            {
+                *e = was;
+            }
+            return Err(e);
+        }
+        let base = prefab.base.as_ref().map_or("", |b| &b.path);
+        let said = format!("{} created {logical}, a variant of {base}", icon::PACKAGE);
+        self.log.toast(Level::Ok, said);
+        for note in notes {
+            self.log.warn(format!("not in the variant: {note}"));
+        }
+        self.lib.insert_prefab(logical.clone(), prefab);
+        // (Made from Assets, it is what the Inspector shows.)
+        if undo.is_none() {
+            self.asset_sel = Some(AssetSel::Prefab(logical));
+            self.doc.select_only(None);
+        }
+        Ok(())
+    }
+
+    /// Put instances of `logical` in `scene`, the document's or a copy of it.
+    fn replace(
+        &self,
+        scene: &mut Scene,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<Vec<Replaced>, String> {
+        if paths.is_empty() {
+            return Err("nothing selected".into());
+        }
+        if paths.iter().any(|p| self.doc.is_root(p)) {
+            return Err("the prefab root cannot be replaced".into());
+        }
+        let mut one = Entity::new("");
+        one.prefab = Some(PrefabInstance::new(logical));
+        self.no_circle(&[one])?;
+        let put = |s: &mut Scene| self.lib.replace_with(s, paths, logical, keep);
+        match self.doc.refs() {
+            Refs::Prefab => trino_scene::prefab_as_scene(scene, put),
+            Refs::Scene => put(scene),
+        }
+    }
+
+    /// What [`Cmd::ReplaceWith`] would do, or why it can not.
+    pub fn replace_report(
+        &mut self,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<Vec<Replaced>, String> {
+        for path in paths {
+            self.only_in_prefab(path, "replace it")?;
+        }
+        self.look_with_parts(paths, |app, paths| {
+            let mut copy = app.doc.scene.clone();
+            app.replace(&mut copy, paths, logical, keep)
+        })
+    }
+
+    /// Can these be in the open document? A prefab is in none of its own
+    /// parts, however many prefabs down.
+    fn no_circle(&self, entities: &[Entity]) -> Result<(), String> {
+        fn find<'a>(lib: &Library, e: &'a Entity, logical: &str) -> Option<&'a str> {
+            let inst = e.prefab.as_ref();
+            if let Some(i) = inst.filter(|i| lib.contains(&i.path, logical)) {
+                return Some(&i.path);
+            }
+            let says = inst.into_iter().flat_map(|i| &i.overrides);
+            let mut under = says.flat_map(|o| &o.added).chain(&e.children);
+            under.find_map(|e| find(lib, e, logical))
+        }
+        let DocKind::Prefab { logical, .. } = &self.doc.kind else {
+            return Ok(());
+        };
+        match entities.iter().find_map(|e| find(&self.lib, e, logical)) {
+            None => Ok(()),
+            Some(it) if it == logical => Err("a prefab cannot contain itself".into()),
+            Some(it) => Err(format!(
+                "`{it}` has `{logical}` in it, or comes from it: a prefab cannot contain itself"
+            )),
         }
     }
 
@@ -2363,9 +2506,7 @@ impl App {
             }
             Cmd::DeleteSelection => {
                 let mut sel = self.doc.selection();
-                if self.doc.is_prefab() {
-                    sel.retain(|p| p != &[0]);
-                }
+                sel.retain(|p| !self.doc.is_root(p));
                 if sel.is_empty() {
                     return Err("the prefab root cannot be deleted".into());
                 }
@@ -2538,11 +2679,8 @@ impl App {
             Cmd::Create { parent, entity } => {
                 let mut entity = *entity;
                 // Prefab documents have exactly one root.
-                let parent = if self.doc.is_prefab() && parent.is_none() {
-                    Some(vec![0])
-                } else {
-                    parent
-                };
+                let parent = parent.or(self.doc.is_prefab().then(|| self.doc.root()));
+                self.no_circle(std::slice::from_ref(&entity))?;
                 entity.name = self.doc.scene.unique_name(&entity.name);
                 let path = self
                     .doc
@@ -2556,7 +2694,7 @@ impl App {
                 self.asset_sel = None;
             }
             Cmd::Delete(path) => {
-                if self.doc.is_prefab() && path == [0] {
+                if self.doc.is_root(&path) {
                     return Err("the prefab root cannot be deleted".into());
                 }
                 let e = self.doc.scene.remove(&path).ok_or("nothing to delete")?;
@@ -2567,26 +2705,43 @@ impl App {
             Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
             Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MakePrefab(path, name) => {
-                if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
-                    return Err(format!("`{name}` is not a valid prefab name"));
-                }
-                let logical = format!("prefabs/{name}");
-                if self.lib.prefabs.contains_key(&logical) {
-                    return Err(format!("{logical} already exists"));
-                }
+                let logical = self.new_prefab(&name)?;
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file, prefab.to_ron())?;
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
+            Cmd::MakeVariant(of, name) => self.make_variant(of, &name)?,
+            Cmd::ReplaceWith {
+                paths,
+                logical,
+                keep,
+            } => {
+                let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
+                let done = self.replace(&mut scene, &paths, &logical, keep);
+                *self.doc.scene = scene;
+                let done = done?;
+                for r in &done {
+                    for lost in &r.lost {
+                        self.log.warn(format!("{}: {lost}", r.entity));
+                    }
+                }
+                let n = done.len();
+                let are = if n == 1 {
+                    "entity is an instance"
+                } else {
+                    "entities are instances"
+                };
+                let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
+                self.log.toast(Level::Ok, said);
+            }
             Cmd::Unpack(path) => {
                 let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
-                if self.doc.is_prefab() {
-                    trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?;
-                } else {
-                    unpack(&mut self.doc.scene)?;
-                }
+                match self.doc.refs() {
+                    Refs::Prefab => trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?,
+                    Refs::Scene => unpack(&mut self.doc.scene)?,
+                };
                 self.collapsed.remove(&path);
                 self.log
                     .toast(Level::Ok, "prefab unpacked (instance made real)");
@@ -2614,8 +2769,12 @@ impl App {
                 }
             }
             Cmd::EditPrefab(logical) => {
-                let known = self.lib.prefabs.get(&logical);
-                crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
+                if !self.lib.prefabs.contains_key(&logical) {
+                    return Err(format!("unknown prefab `{logical}`"));
+                }
+                if let Some(why) = self.lib.broken(&logical) {
+                    return Err(format!("`{logical}` can not be opened: {why}"));
+                }
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
@@ -2626,6 +2785,9 @@ impl App {
                 self.parked = Some(std::mem::replace(&mut self.doc, doc));
                 self.parked_cam = Some(self.scene_view.cam);
                 self.asset_sel = None;
+                if self.doc.is_variant() {
+                    self.expanded.insert(vec![0]);
+                }
                 // Frame the prefab once it has been resolved this frame.
                 self.cmds.push(Cmd::Focus(vec![0]));
                 self.log.info(format!(
@@ -2661,9 +2823,11 @@ impl App {
                 let mut parent = self.doc.selected.clone();
                 parent.as_mut().map(Vec::pop);
                 let mut parent = parent.filter(|p| !p.is_empty());
-                if self.doc.is_prefab() && parent.is_none() {
-                    parent = Some(vec![0]);
+                if self.doc.is_prefab() {
+                    let root = self.doc.root();
+                    parent = parent.filter(|p| p.starts_with(&root)).or(Some(root));
                 }
+                self.no_circle(&clip.entities)?;
                 let refs = self.doc.refs();
                 let scene = &mut self.doc.scene;
                 let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs);
@@ -2732,12 +2896,7 @@ impl App {
                         return Err(format!("{l} is a material: drop it on a model"));
                     }
                 };
-                if let (AssetPayload::Prefab(l), DocKind::Prefab { logical }) =
-                    (&payload, &self.doc.kind)
-                    && l == logical
-                {
-                    return Err("a prefab cannot contain itself".into());
-                }
+                self.no_circle(std::slice::from_ref(&entity))?;
                 self.cmds.push(Cmd::Create {
                     parent: None,
                     entity: Box::new(entity),
@@ -3433,12 +3592,11 @@ impl App {
         let lost = self.doc.save()?;
         self.written
             .insert(path.clone(), self.doc.disk_text.to_string());
-        if let DocKind::Prefab { logical } = &self.doc.kind
-            && let Some(root) = self.doc.scene.entities.first()
+        if let DocKind::Prefab { logical, .. } = &self.doc.kind
+            && let Some(prefab) = self.doc.prefab_in()
         {
             // (With the variants that come from it.)
-            self.lib
-                .insert_prefab(logical.clone(), Prefab::new(root.clone()));
+            self.lib.insert_prefab(logical.clone(), prefab);
         }
         self.log.toast(
             Level::Ok,
@@ -3474,7 +3632,7 @@ impl App {
     /// Copies of entities, each beside its own and `dx` along X from it.
     fn duplicate(&mut self, mut paths: Vec<Vec<usize>>, dx: f32) -> Result<(), String> {
         if self.doc.is_prefab() {
-            paths.retain(|p| p != &[0]);
+            paths.retain(|p| !self.doc.is_root(p));
             if paths.is_empty() {
                 return Err("duplicate the prefab's children, not its root".into());
             }
@@ -3495,7 +3653,7 @@ impl App {
         to: Option<Vec<usize>>,
         at: usize,
     ) -> Result<(), String> {
-        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| p == &[0])) {
+        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| self.doc.is_root(p))) {
             return Err("a prefab has a single root".into());
         }
         // The active entity stays the active one.
@@ -3873,6 +4031,11 @@ impl App {
                 ) {
                     self.cmds.push(Cmd::MoveToView);
                 }
+                let replace = "Replace With Prefab…";
+                if item(ui, sel.is_some(), icon::SWAP, replace, "") {
+                    let dialog = Dialog::replace_with(self.doc.selection());
+                    self.cmds.push(Cmd::Open(dialog));
+                }
                 if item(
                     ui,
                     sel.is_some(),
@@ -4205,7 +4368,7 @@ impl App {
                     ui.label(RichText::new(icon::CUBE_TRANSPARENT).color(c::TEXT_WEAK));
                     ui.label(RichText::new(&self.doc.scene.name).family(theme::bold()));
                 }
-                DocKind::Prefab { logical } => {
+                DocKind::Prefab { logical, .. } => {
                     let parked = self
                         .parked
                         .as_ref()
@@ -4228,6 +4391,11 @@ impl App {
                         c::PREFAB,
                         c::PREFAB.gamma_multiply(0.15),
                     );
+                    let base = self.doc.prefab_in().and_then(|p| p.base);
+                    if let Some(base) = base {
+                        let of = format!("a variant of {}", base.path);
+                        ui.label(RichText::new(of).size(12.0).color(c::TEXT_FAINT));
+                    }
                 }
             }
             let dirty = self.doc.dirty();
@@ -4615,6 +4783,9 @@ impl App {
             Cmd::DuplicateInPlace,
         );
         add("Delete selection".into(), "Del", Cmd::DeleteSelection);
+        let replace = Dialog::replace_with(self.doc.selection());
+        let label = "Replace selection with prefab…";
+        add(label.into(), "GameObject", Cmd::Open(replace));
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
         add("Array…".into(), "Arrange", Cmd::Open(Dialog::array()));
         for (axis, name) in [(0, "X"), (1, "Y"), (2, "Z")] {
@@ -6474,7 +6645,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                 let frame = ui.ctx().cumulative_frame_nr();
                 // (A Game view of a console has a scene of its own.)
                 if kind == ViewKind::Scene || app.game_is_pc {
-                    app.with_parts(frame, |app| view_tab(app, ui, kind));
+                    app.with_parts(frame, true, |app| view_tab(app, ui, kind));
                 } else {
                     view_tab(app, ui, kind);
                 }
@@ -6492,7 +6663,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Hierarchy => crate::panels::hierarchy::ui(app, ui),
             Tab::Inspector => {
                 let frame = ui.ctx().cumulative_frame_nr();
-                app.with_parts(frame, |app| crate::panels::inspector::ui(app, ui))
+                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui))
             }
             Tab::Assets => crate::panels::assets::ui(app, ui),
             Tab::Mixer => crate::panels::mixer::ui(app, ui),
@@ -6558,6 +6729,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         physics_cells: app.physics_cells,
         props_schema: app.lib.props_schema.as_ref(),
         prefab: app.doc.is_prefab(),
+        variant: app.doc.is_variant(),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

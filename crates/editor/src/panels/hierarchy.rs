@@ -665,7 +665,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     };
     let mut next = 0;
     // (A prefab has one root.)
-    let top = usize::from(app.doc.is_prefab());
+    let top = app.doc.is_prefab().then(|| app.doc.root().len());
+    let top = top.unwrap_or(0);
     let mut landing = None;
     for (at, row) in &rows.laid {
         skip(ui, at - next);
@@ -1155,6 +1156,12 @@ fn context_menu(
             if ui.add_enabled(own, unpack).clicked() {
                 app.cmds.push(Cmd::Unpack(path.to_vec()));
             }
+            let variant = egui::Button::new(format!("{}  Create variant…", icon::GIT_BRANCH));
+            let whole = !(app.doc.is_variant() && path == [0]);
+            if ui.add_enabled(own && whole, variant).clicked() {
+                let of = crate::app::VariantOf::Instance(path.to_vec());
+                app.cmds.push(Cmd::Open(Dialog::make_variant(of, p)));
+            }
         }
         None => {
             let make = egui::Button::new(format!("{}  Create prefab from this…", icon::PACKAGE));
@@ -1164,6 +1171,13 @@ fn context_menu(
                     .push(Cmd::Open(Dialog::make_prefab(path.to_vec(), &name)));
             }
         }
+    }
+    let replace = egui::Button::new(format!("{}  Replace with prefab…", icon::SWAP));
+    if ui.add_enabled(own, replace).clicked() {
+        app.cmds.push(Cmd::Open(Dialog::replace_with(match of_all {
+            true => app.doc.selection(),
+            false => vec![path.to_vec()],
+        })));
     }
     if path.len() > 1
         && ui

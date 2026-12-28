@@ -662,6 +662,24 @@ fn what_breaks_on_a_platform_alone_is_told() {
     assert!(said.starts_with("g: props `to` refers to `b/post/hook`"));
     assert!(said.ends_with(" (N64, 3DS, N64+Pak, New 3DS)"), "{said}");
 
+    // Two of a name, in the same words: one line, and each platform once.
+    let mut lib = post_and_red(&house("post", &[&cell("hall", 4.0)]));
+    let there = with(&door("yard", "b/post/hall"), &hidden_on(&["pc", "web"]));
+    let out = instance("a", POST, r#"(target: "hall", removed: true)"#);
+    let all = [
+        out,
+        instance("b", POST, ""),
+        there.clone(),
+        there,
+        cell("yard", 1.0),
+    ];
+    let mut s = scene(&all.join(", "));
+    let one = change(&s, "hall: removed");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let said = "door: portal names unknown cell `b/post/hall` — portal ignored \
+                (N64, 3DS, N64+Pak, New 3DS)";
+    assert_eq!(given.breaks, [said]);
+
     // One more hook is one too many where the prefab's own is there. Where it
     // is not, `b` and `red` have theirs.
     let post = arm_and_hook("./hook", &hidden_on(&["n64"]));

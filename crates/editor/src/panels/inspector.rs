@@ -95,7 +95,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         .doc
         .scene
         .draw_name(path)
-        .and_then(|n| app.resolved.items.iter().find(|i| i.name == n))
+        .and_then(|n| {
+            let mut own = app.resolved.items[app.resolved.under(path)].iter();
+            own.find(|i| i.name == n)
+        })
         .and_then(|i| i.collider.map(|c| (c.path(&i.matrix), i.matrix)));
     // Animation graphs (issue #65): name, model, states and parameters.
     let graphs: Vec<(String, trino_scene::anim::AnimGraphDef)> =

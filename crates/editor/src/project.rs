@@ -5,7 +5,7 @@
 //! the same files an AI agent or a human edits — and lets the hot-reload
 //! watchers pick the change up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use eframe::egui;
@@ -112,6 +112,8 @@ pub struct Project {
     pub load_errors: Vec<pipeline::AssetError>,
     pub sprites: BTreeMap<String, SpriteAsset>,
     pub models: BTreeMap<String, ModelAsset>,
+    /// Each model's logical path by its handle.
+    model_ids: HashMap<u32, String>,
     pub sounds: Vec<String>,
     pub music: Vec<String>,
     /// Font glyph tables by logical path (`fonts/x` -> (id, TFNT)); the
@@ -143,6 +145,7 @@ impl Project {
             root,
             sprites: BTreeMap::new(),
             models: BTreeMap::new(),
+            model_ids: HashMap::new(),
             sounds: Vec::new(),
             music: Vec::new(),
             fonts: BTreeMap::new(),
@@ -329,6 +332,7 @@ impl Project {
                 thumb: None,
                 tmdl: m.tmdl,
             };
+            self.model_ids.insert(m.id, m.logical.clone());
             self.models.insert(m.logical, asset);
         }
         for f in assets.fonts {
@@ -482,7 +486,12 @@ impl Project {
     }
 
     pub fn model_by_id(&self, id: ModelId) -> Option<&ModelAsset> {
-        self.models.values().find(|m| m.id == id.0)
+        self.models.get(self.model_ids.get(&id.0)?)
+    }
+
+    /// The box of a model by its handle.
+    pub fn bounds_of(&self, id: ModelId) -> Option<trino_scene::ModelBounds> {
+        self.model_by_id(id).map(|m| (m.min, m.max))
     }
 
     // ------------------------------------------------------ file ops ----

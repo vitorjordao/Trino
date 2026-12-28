@@ -20,6 +20,7 @@ use trino_scene::{
 use crate::changes::Noted;
 use crate::dialogs::Dialog;
 use crate::doc::{Doc, DocKind};
+use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
@@ -685,6 +686,10 @@ pub struct App {
     kept_game: Kept,
     /// `resolved_game` is a copy of `resolved`.
     game_is_pc: bool,
+    /// What the views look up in `resolved`, and in `resolved_game` when it
+    /// is not a copy.
+    index: Index,
+    index_game: Index,
     pub(crate) play: Option<crate::game_process::GameProcess>,
     /// What the Play button runs: the open scene in the scene player
     /// (`Some(true)`), the project's game (`Some(false)`), or, until the
@@ -1189,6 +1194,8 @@ impl App {
             kept: Kept::default(),
             kept_game: Kept::default(),
             game_is_pc: false,
+            index: Index::default(),
+            index_game: Index::default(),
             play: None,
             play_scene: None,
             has_game: has_game(Path::new("")),
@@ -1350,7 +1357,7 @@ impl App {
             resolved: &self.resolved,
             project: &self.project,
             selected: self.doc.selected.as_deref(),
-            extra: &self.doc.extra,
+            index: &self.index,
             rev: self.rev,
             time: self.time(),
             animate: self.animate,
@@ -1437,7 +1444,10 @@ impl App {
         let from = (&self.doc, &*self.lib);
         let pc = trino_scene::Target::Pc;
         let out = &mut self.resolved;
-        self.kept.refresh(out, content, from, time, pc)
+        let work = self.kept.refresh(out, content, from, time, pc);
+        let models = |id| self.project.bounds_of(id);
+        self.index.follow(&work, out, &self.doc.scene, &models);
+        work
     }
 
     /// The scene's frame on the N64, the 3DS, the PC native profile, the
@@ -5546,7 +5556,10 @@ impl eframe::App for App {
             self.graph_gen = self.project.generation;
             self.graph_play.clear();
         }
-        let _ = self.graph_play.step(&mut self.resolved.items, dt);
+        let graphs = self.index.has(index::GRAPH);
+        if graphs {
+            let _ = self.graph_play.step(&mut self.resolved.items, dt);
+        }
         match self.game_view.target() {
             trino_scene::Target::Pc => {
                 if !std::mem::replace(&mut self.game_is_pc, true) {
@@ -5559,8 +5572,12 @@ impl eframe::App for App {
             t => {
                 self.game_is_pc = false;
                 let (from, out) = ((&self.doc, &*self.lib), &mut self.resolved_game);
-                self.kept_game.refresh(out, content, from, time, t);
-                self.graph_play.apply(&mut out.items);
+                let work = self.kept_game.refresh(out, content, from, time, t);
+                let models = |id| self.project.bounds_of(id);
+                self.index_game.follow(&work, out, &self.doc.scene, &models);
+                if graphs {
+                    self.graph_play.apply(&mut out.items);
+                }
             }
         }
         if self.seen != (content.0, content.1) {
@@ -5590,7 +5607,9 @@ impl eframe::App for App {
         let dt = self.ripple_tick.elapsed().as_secs_f32();
         self.ripple_tick = Instant::now();
         self.ripples.update(dt.min(0.1));
-        let has_anim = self.resolved.items.iter().any(|i| i.moves()) || !self.ripples.is_empty();
+        let has_anim = self.index.has(index::FLOWS)
+            || self.kept.plays(&self.resolved)
+            || !self.ripples.is_empty();
         if self.lod_preview.is_some() {
             self.rev += 1; // the preview distance moves without a scene edit
         }
@@ -5873,16 +5892,22 @@ impl egui_dock::TabViewer for TabView<'_> {
                         app.project.generation,
                     );
                 }
+                let (resolved, index) = match kind {
+                    ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
+                    ViewKind::Game => (&app.resolved_game, &mut app.index_game),
+                    ViewKind::Scene => (&app.resolved, &mut app.index),
+                };
+                index.select(resolved, app.doc.selected.as_deref(), &app.doc.extra);
+                let index = match kind {
+                    ViewKind::Game if !app.game_is_pc => &app.index_game,
+                    _ => &app.index,
+                };
                 let input = ViewInput {
                     scene: &app.doc.scene,
-                    resolved: if kind == ViewKind::Game {
-                        &app.resolved_game
-                    } else {
-                        &app.resolved
-                    },
+                    resolved,
                     project: &app.project,
                     selected: app.doc.selected.as_deref(),
-                    extra: &app.doc.extra,
+                    index,
                     rev: app.rev,
                     time: app.anim_start.elapsed().as_secs_f32(),
                     animate: app.animate,
@@ -5931,11 +5956,9 @@ impl egui_dock::TabViewer for TabView<'_> {
                                     .chain(app.doc.extra.iter())
                                     .cloned()
                                     .collect();
-                                for p in ps {
-                                    if !all.contains(&p) {
-                                        all.push(p);
-                                    }
-                                }
+                                let had: std::collections::HashSet<Vec<usize>> =
+                                    all.iter().cloned().collect();
+                                all.extend(ps.into_iter().filter(|p| !had.contains(p)));
                                 ps = all;
                             }
                             app.cmds.push(Cmd::SelectMany(ps));

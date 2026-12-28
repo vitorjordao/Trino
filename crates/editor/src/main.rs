@@ -51,6 +51,7 @@ mod edits;
 mod game_process;
 mod gizmo;
 mod groups;
+mod index;
 mod kept;
 #[cfg(test)]
 mod large_scene;

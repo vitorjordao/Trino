@@ -76,6 +76,12 @@ impl Kept {
         work
     }
 
+    /// Does a clip play in `out`, what this keeps?
+    pub fn plays(&self, out: &Resolved) -> bool {
+        let mut items = self.playing.iter().map(|(n, _)| &out.items[*n]);
+        items.any(|i| i.params.anim.is_some())
+    }
+
     fn update(
         &mut self,
         out: &mut Resolved,

@@ -1,0 +1,347 @@
+//! What the views look up in the resolved scene on every frame (issue #329):
+//! who is under the pointer or inside a box, what the selection covers, what
+//! has a mark of its own. An item is most of a kilobyte: walking over ten
+//! thousand of them a few times takes longer than the rest of a still frame.
+//! Here each has the few numbers that say whether a frame has anything to do
+//! with it, and only the ones that do are looked at.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use eframe::egui::{Pos2, Rect};
+use trino_core::{ModelId, Vec3};
+use trino_scene::{DrawItem, ModelBounds, Resolved, Scene};
+
+use crate::gizmo::{self, Proj};
+use crate::kept::Work;
+
+/// The box of a model of the project (`Project::bounds_of`).
+pub type Models<'a> = &'a dyn Fn(ModelId) -> Option<ModelBounds>;
+
+/// What an item is, as bits.
+pub type Kinds = u16;
+/// A model of the project: a ray can hit it.
+pub const MODEL: Kinds = 1;
+/// A true empty (no model, sprite, prefab or children): it has a pin.
+pub const PIN: Kinds = 1 << 1;
+/// A collider or a character's body.
+pub const COLLIDER: Kinds = 1 << 2;
+pub const LIGHT: Kinds = 1 << 3;
+pub const PROPS: Kinds = 1 << 4;
+/// A cell or a portal.
+pub const VOLUME: Kinds = 1 << 5;
+/// An animation graph poses it.
+pub const GRAPH: Kinds = 1 << 6;
+/// Water or a liquid.
+pub const FLOWS: Kinds = 1 << 7;
+/// A texture that scrolls.
+pub const SCROLLS: Kinds = 1 << 8;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Entry {
+    kinds: Kinds,
+    origin: Vec3,
+    /// A ball around the model (`reach` its radius), for the rays that miss.
+    center: Vec3,
+    reach: f32,
+}
+
+impl Entry {
+    fn of(item: &DrawItem, scene: &Scene, models: Models) -> Entry {
+        let origin = gizmo::translation(&item.matrix);
+        let model = item.model.as_ref().and_then(|(id, _)| models(*id));
+        let (center, reach) = model.map_or((origin, 0.0), |(lo, hi)| {
+            let [lo, hi] = [lo, hi].map(|[x, y, z]| Vec3::new(x, y, z));
+            // (As thick as `ray_obb` makes a flat one, and some more.)
+            let half = (hi - lo) * 0.5 + Vec3::new(0.011, 0.011, 0.011);
+            let reach = half.dot(half).sqrt() * item.matrix.max_stretch();
+            (item.matrix.transform_point((lo + hi) * 0.5), reach * 1.001)
+        });
+        let pin = item.model.is_none()
+            && item.sprite.is_none()
+            && !item.from_prefab
+            && scene
+                .get(&item.owner)
+                .is_some_and(|e| e.prefab.is_none() && e.children.is_empty());
+        let bits = [
+            (MODEL, model.is_some()),
+            (PIN, pin),
+            (
+                COLLIDER,
+                item.collider.is_some() || item.character.is_some(),
+            ),
+            (LIGHT, item.light.is_some()),
+            (PROPS, item.props.is_some()),
+            (VOLUME, item.vis.is_some()),
+            (GRAPH, item.anim_graph.is_some()),
+            (FLOWS, item.params.water.is_some() || item.liquid.is_some()),
+            (SCROLLS, item.params.uv_scroll != Default::default()),
+        ];
+        Entry {
+            kinds: bits.iter().filter(|b| b.1).map(|b| b.0).sum(),
+            origin,
+            center,
+            reach,
+        }
+    }
+
+    /// Can the ray from `o` along `d` (of length 1) meet the model's box?
+    /// (Not a number: it can.)
+    fn near(&self, o: Vec3, d: Vec3) -> bool {
+        let to = self.center - o;
+        let along = to.dot(d);
+        let off = to.dot(to) - along * along;
+        // (What a sum of squares that large loses in an `f32`.)
+        let lost = to.dot(to) * 1e-5;
+        let most = self.reach * self.reach + lost;
+        off <= most || (off - most).is_nan()
+    }
+}
+
+#[derive(Default)]
+pub struct Index {
+    entries: Vec<Entry>,
+    /// The kinds there are.
+    any: Kinds,
+    /// Each cell's physics, in a scene that has cells or portals.
+    cells: BTreeMap<u8, [usize; 3]>,
+    /// The selected entities, the active one first, and each one's items.
+    selection: Vec<Vec<usize>>,
+    parts: Vec<Range<usize>>,
+}
+
+impl Index {
+    /// Take in what `work` did to `resolved`.
+    pub fn follow(&mut self, work: &Work, resolved: &Resolved, scene: &Scene, models: Models) {
+        let items = &resolved.items;
+        let entry = |item| Entry::of(item, scene, models);
+        match work {
+            Work::Clocks => return,
+            Work::Parts(parts) => {
+                for part in parts {
+                    let new = items[part.clone()].iter().map(entry);
+                    for (slot, new) in self.entries[part.clone()].iter_mut().zip(new) {
+                        *slot = new;
+                    }
+                }
+            }
+            Work::All => {
+                self.entries.clear();
+                self.entries.extend(items.iter().map(entry));
+                self.selection.clear();
+                self.parts.clear();
+            }
+        }
+        self.any = self.entries.iter().fold(0, |any, e| any | e.kinds);
+        self.cells = match self.has(VOLUME) {
+            true => crate::viewport::cell_physics(resolved),
+            false => BTreeMap::new(),
+        };
+        #[cfg(test)]
+        if items.len() <= crate::kept::CHECKED {
+            assert!(self.entries.iter().copied().eq(items.iter().map(entry)));
+        }
+    }
+
+    /// The selection is `active` and `extra`.
+    pub fn select(&mut self, resolved: &Resolved, active: Option<&[usize]>, extra: &[Vec<usize>]) {
+        let now = active.into_iter().chain(extra.iter().map(|p| p.as_slice()));
+        if self.selection.iter().map(|p| p.as_slice()).eq(now.clone()) {
+            return;
+        }
+        self.selection = now.map(|p| p.to_vec()).collect();
+        // One after the other in the order of the tree: thousands of searches
+        // from the start would each go all over the memory.
+        let mut order: Vec<usize> = (0..self.selection.len()).collect();
+        order.sort_by(|a, b| self.selection[*a].cmp(&self.selection[*b]));
+        self.parts = vec![0..0; order.len()];
+        let mut from = 0;
+        for n in order {
+            self.parts[n] = resolved.under_from(from, &self.selection[n]);
+            from = self.parts[n].start;
+        }
+    }
+
+    /// Each selected entity's items, the active one's first.
+    pub fn parts(&self) -> &[Range<usize>] {
+        &self.parts
+    }
+
+    /// The items of the selection that are one of `kinds`, each once, in the
+    /// scene's order.
+    pub fn picked(&self, kinds: Kinds) -> Vec<usize> {
+        let mut all: Vec<usize> = self.parts.iter().cloned().flatten().collect();
+        all.retain(|i| self.is(*i, kinds));
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
+    pub fn is(&self, i: usize, kinds: Kinds) -> bool {
+        self.entries[i].kinds & kinds != 0
+    }
+
+    pub fn has(&self, kinds: Kinds) -> bool {
+        self.any & kinds != 0
+    }
+
+    pub fn origin(&self, i: usize) -> Vec3 {
+        self.entries[i].origin
+    }
+
+    pub fn cell_physics(&self) -> &BTreeMap<u8, [usize; 3]> {
+        &self.cells
+    }
+
+    /// What a click at `pos` selects: the nearest model or pin under it.
+    pub fn pick(
+        &self,
+        proj: &Proj,
+        items: &[DrawItem],
+        models: Models,
+        pos: Pos2,
+    ) -> Option<Vec<usize>> {
+        if !proj.rect.contains(pos) {
+            return None;
+        }
+        let (o, d) = proj.ray(pos);
+        let mut best: Option<(f32, usize)> = None;
+        for (i, e) in self.entries.iter().enumerate() {
+            let t = if e.kinds & MODEL != 0 && e.near(o, d) {
+                let model = items[i].model.as_ref();
+                model
+                    .and_then(|(id, _)| models(*id))
+                    .and_then(|(lo, hi)| gizmo::ray_obb(o, d, &items[i].matrix, lo, hi))
+            } else if e.kinds & PIN != 0 {
+                proj.project(e.origin)
+                    .filter(|s| (*s - pos).length() < 10.0)
+                    .map(|_| proj.depth(e.origin))
+            } else {
+                None
+            };
+            if let Some(t) = t
+                && best.is_none_or(|(bt, _)| t < bt)
+            {
+                best = Some((t, i));
+            }
+        }
+        best.map(|(_, i)| items[i].owner.clone())
+    }
+
+    /// The entities a box select takes: those whose origin shows inside
+    /// `rect`, nearest the eye first (the first becomes the active one).
+    pub fn inside(&self, proj: &Proj, items: &[DrawItem], rect: Rect) -> Vec<Vec<usize>> {
+        let mut hits: Vec<(f32, usize)> = Vec::new();
+        for (i, e) in self.entries.iter().enumerate() {
+            if let Some(p) = proj.project(e.origin)
+                && rect.contains(p)
+                // (An instance's parts have its owner, and come in a row.)
+                && hits.last().is_none_or(|(_, last)| items[*last].owner != items[i].owner)
+            {
+                hits.push((proj.depth(e.origin), i));
+            }
+        }
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let owner = |(_, i): (f32, usize)| items[i].owner.clone();
+        hits.into_iter().map(owner).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edits::{Dice, world};
+    use trino_core::Camera3;
+    use trino_scene::resolve;
+
+    fn models(id: ModelId) -> Option<ModelBounds> {
+        let at = |path: &str| ModelId(trino_core::asset_id(path)) == id;
+        (at("models/crate") || at("models/lamp")).then_some(([-0.5, 0.0, -1.0], [0.5, 0.0, 1.0]))
+    }
+
+    /// `Index::pick` as it was, looking at every item.
+    fn pick(proj: &Proj, items: &[DrawItem], pin: impl Fn(usize) -> bool, at: Pos2) -> Option<f32> {
+        let (o, d) = proj.ray(at);
+        let hit = |(i, item): (usize, &DrawItem)| match &item.model {
+            Some((id, _)) => {
+                models(*id).and_then(|(lo, hi)| gizmo::ray_obb(o, d, &item.matrix, lo, hi))
+            }
+            None if pin(i) => {
+                let p = gizmo::translation(&item.matrix);
+                proj.project(p)
+                    .filter(|s| (*s - at).length() < 10.0)
+                    .map(|_| proj.depth(p))
+            }
+            None => None,
+        };
+        items.iter().enumerate().filter_map(hit).reduce(f32::min)
+    }
+
+    /// From many places, onto a scene that is edited all along: a click, a
+    /// box and the selection give what looking at every item gives.
+    #[test]
+    fn a_lookup_finds_what_a_walk_over_everything_does() {
+        let mut dice = Dice::new(7);
+        let w = world();
+        let mut scene = w.scene.clone();
+        let (mut hits, mut boxed) = (0, 0);
+        for _ in 0..60 {
+            let path = dice.path(&scene);
+            w.change(scene.get_mut(&path).unwrap(), &mut dice);
+            w.arrange(&mut scene, &mut dice);
+            let resolved = resolve(&scene, &w.lib, 0.0);
+            let items = &resolved.items;
+            let mut index = Index::default();
+            index.follow(&Work::All, &resolved, &scene, &models);
+            let camera = Camera3 {
+                eye: Vec3::new(dice.roll(80) as f32 - 10.0, 1.0 + dice.roll(9) as f32, -8.0),
+                target: Vec3::new(dice.roll(60) as f32, 0.0, 2.0),
+                ..Camera3::DEFAULT
+            };
+            let view = Rect::from_min_max(Pos2::new(10.0, 20.0), Pos2::new(650.0, 500.0));
+            let proj = Proj::new(&camera, (640, 480), view);
+            for _ in 0..200 {
+                let at = Pos2::new(10.0 + dice.roll(640) as f32, 20.0 + dice.roll(480) as f32);
+                let found = index.pick(&proj, items, &models, at);
+                let depth = pick(&proj, items, |i| index.is(i, PIN), at);
+                assert_eq!(found.is_some(), depth.is_some());
+                let part = found.map_or(0..0, |f| resolved.under(&f));
+                hits += usize::from(depth.is_some());
+                // The one found is as near as any.
+                let nearest = pick(
+                    &proj,
+                    &items[part.clone()],
+                    |i| index.is(part.start + i, PIN),
+                    at,
+                );
+                assert_eq!(nearest, depth);
+            }
+            let corner = Pos2::new(dice.roll(600) as f32, dice.roll(400) as f32);
+            let rect = Rect::from_two_pos(corner, Pos2::new(400.0, 300.0));
+            let mut all: Vec<Vec<usize>> = Vec::new();
+            for item in items {
+                let p = proj.project(gizmo::translation(&item.matrix));
+                if p.is_some_and(|p| rect.contains(p)) && !all.contains(&item.owner) {
+                    all.push(item.owner.clone());
+                }
+            }
+            let mut inside = index.inside(&proj, items, rect);
+            boxed += inside.len();
+            let extra = inside.clone();
+            inside.sort();
+            assert_eq!(inside, all);
+
+            let active = dice.path(&scene);
+            index.select(&resolved, Some(&active), &extra);
+            let under = |p: &[usize], i: usize| items[i].owner.starts_with(p);
+            for (path, part) in std::iter::once(&active).chain(&extra).zip(index.parts()) {
+                assert!((0..items.len()).all(|i| under(path, i) == part.contains(&i)));
+            }
+            let covered = |i: &usize| extra.iter().chain([&active]).any(|p| under(p, *i));
+            let lights = |i: &usize| items[*i].light.is_some();
+            let lit: Vec<usize> = (0..items.len()).filter(covered).filter(lights).collect();
+            assert_eq!(index.picked(LIGHT), lit);
+        }
+        assert!(hits > 500 && boxed > 300, "{hits} hits, {boxed} boxed");
+    }
+}

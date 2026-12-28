@@ -12,6 +12,7 @@
 //! The texture is re-registered only when the framebuffer size changes
 //! (re-registering per frame is the classic egui-wgpu leak).
 
+use std::ops::Range;
 use std::time::Instant;
 
 use eframe::egui::{
@@ -24,9 +25,10 @@ use trino_core::{
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
 };
 use trino_platform_pc::{AoView, PcRenderer, PostView, ShadowView, SimProfile, StereoView};
-use trino_scene::{Resolved, Scene, Target, Transform};
+use trino_scene::{DrawItem, Resolved, Scene, Target, Transform};
 
 use crate::gizmo::{self, AxisEvent, Drag, Gizmo, GizmoMode, OrbitCam, Proj, RenderCam};
+use crate::index::{self, Index};
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 
@@ -104,8 +106,8 @@ pub struct ViewInput<'a> {
     pub resolved: &'a Resolved,
     pub project: &'a Project,
     pub selected: Option<&'a [usize]>,
-    /// Additional selected entities (multi-select).
-    pub extra: &'a [Vec<usize>],
+    /// What there is to look up in `resolved`, and what is selected of it.
+    pub index: &'a Index,
     /// Bumped by the app on any content change.
     pub rev: u64,
     pub time: f32,
@@ -161,7 +163,7 @@ pub struct ViewInput<'a> {
 /// slot in the simulated color-vision mode (the palettes the editor edits,
 /// so a change shows before any bake).
 pub fn view_params(
-    item: &trino_scene::DrawItem,
+    item: &DrawItem,
     access: &(
         &trino_scene::access::PalettesDef,
         trino_core::access::AccessSettings,
@@ -950,7 +952,9 @@ impl Viewport {
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
-        let anim_time = if input.animate { input.time } else { 0.0 };
+        let clocked = input.index.has(index::FLOWS | index::SCROLLS);
+        let moving = input.animate && clocked;
+        let anim_time = if moving { input.time } else { 0.0 };
         let key = (
             input.rev,
             internal,
@@ -1057,11 +1061,8 @@ impl Viewport {
 
         // ---- selection + gizmo ------------------------------------------
         let sel_item = input.selected.and_then(|sel| {
-            input
-                .resolved
-                .items
-                .iter()
-                .find(|i| i.owner == sel && !i.from_prefab)
+            let part = &input.resolved.items[input.resolved.under(sel)];
+            part.first().filter(|i| i.owner == sel && !i.from_prefab)
         });
         // The View tool shows no gizmo: its left drag pans.
         let gizmo = sel_item
@@ -1229,7 +1230,7 @@ impl Viewport {
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
                     actions.push(ViewAction::SelectMany(
-                        box_hits(&proj, input, rect),
+                        input.index.inside(&proj, &input.resolved.items, rect),
                         shift || command,
                     ));
                 }
@@ -1270,7 +1271,11 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let pick = |pos: Pos2| -> Option<Vec<usize>> { pick(&proj, input, pos) };
+        let pick = |pos: Pos2| -> Option<Vec<usize>> {
+            let models = |id| input.project.bounds_of(id);
+            let items = &input.resolved.items;
+            input.index.pick(&proj, items, &models, pos)
+        };
         self.hover = if self.drag.is_none() && hot_handle.is_none() {
             mouse.and_then(pick)
         } else {
@@ -1317,26 +1322,18 @@ impl Viewport {
             && Some(h.as_slice()) != input.selected
             && !playing
         {
-            outline(
-                &painter,
-                &proj,
-                input,
-                h,
-                Stroke::new(1.0, Color32::from_white_alpha(90)),
-            );
-        }
-        if let Some(sel) = input.selected.filter(|_| !playing) {
-            outline(&painter, &proj, input, sel, Stroke::new(1.6, c::ACCENT));
+            let part = input.resolved.under(h);
+            let stroke = Stroke::new(1.0, Color32::from_white_alpha(90));
+            outline(&painter, &proj, input, part, stroke);
         }
         if !playing {
-            for extra in input.extra {
-                outline(
-                    &painter,
-                    &proj,
-                    input,
-                    extra,
-                    Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
-                );
+            let mut active = input.selected.is_some();
+            for part in input.index.parts() {
+                let stroke = match std::mem::take(&mut active) {
+                    true => Stroke::new(1.6, c::ACCENT),
+                    false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
+                };
+                outline(&painter, &proj, input, part.clone(), stroke);
             }
         }
         if !playing {
@@ -2592,65 +2589,15 @@ pub(crate) fn scene_view_fog(fog: Fog, dist: f32) -> Fog {
     }
 }
 
-/// The entities a box select takes: those whose origin shows inside
-/// `rect`, nearest the eye first (the first becomes the active one).
-fn box_hits(proj: &Proj, input: &ViewInput, rect: Rect) -> Vec<Vec<usize>> {
-    let mut hits: Vec<(f32, Vec<usize>)> = Vec::new();
-    for item in &input.resolved.items {
-        let origin = gizmo::translation(&item.matrix);
-        if let Some(p) = proj.project(origin)
-            && rect.contains(p)
-            && !hits.iter().any(|(_, o)| *o == item.owner)
-        {
-            hits.push((proj.depth(origin), item.owner.clone()));
-        }
-    }
-    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-    hits.into_iter().map(|(_, o)| o).collect()
-}
-
-fn pick(proj: &Proj, input: &ViewInput, pos: Pos2) -> Option<Vec<usize>> {
-    if !proj.rect.contains(pos) {
-        return None;
-    }
-    let (o, d) = proj.ray(pos);
-    let mut best: Option<(f32, &Vec<usize>)> = None;
-    for item in &input.resolved.items {
-        let t = match &item.model {
-            Some((id, _)) => input
-                .project
-                .model_by_id(*id)
-                .and_then(|m| gizmo::ray_obb(o, d, &item.matrix, m.min, m.max)),
-            None if is_marker(input, item) => {
-                let p = gizmo::translation(&item.matrix);
-                proj.project(p)
-                    .filter(|s| (*s - pos).length() < 10.0)
-                    .map(|_| proj.depth(p))
-            }
-            None => None,
-        };
-        if let Some(t) = t
-            && best.is_none_or(|(bt, _)| t < bt)
-        {
-            best = Some((t, &item.owner));
-        }
-    }
-    best.map(|(_, p)| p.clone())
-}
-
+/// The boxes of the models of an entity, its items `part`.
 fn outline(
     painter: &egui::Painter,
     proj: &Proj,
     input: &ViewInput,
-    path: &[usize],
+    part: Range<usize>,
     stroke: Stroke,
 ) {
-    for item in input
-        .resolved
-        .items
-        .iter()
-        .filter(|i| i.owner.starts_with(path))
-    {
+    for item in &input.resolved.items[part] {
         if let Some((id, _)) = &item.model
             && let Some(m) = input.project.model_by_id(*id)
         {
@@ -2668,7 +2615,10 @@ fn outline(
 /// their step height.
 fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     use trino_core::physics::{BoundsReason, ColliderPath, Shape, SurfaceKind};
-    for item in &input.resolved.items {
+    for (i, item) in input.resolved.items.iter().enumerate() {
+        if !input.index.is(i, index::COLLIDER) {
+            continue;
+        }
         if let Some(ch) = item.character {
             character_gizmo(painter, proj, gizmo::translation(&item.matrix), &ch);
         }
@@ -3219,7 +3169,10 @@ pub fn cell_physics(
 /// cell is labelled with its physics (issue #115) and grayed when that is
 /// unloaded.
 fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
-    let physics = cell_physics(input.resolved);
+    if !input.index.has(index::VOLUME) {
+        return;
+    }
+    let physics = input.index.cell_physics();
     for item in &input.resolved.items {
         let (half, color) = match item.vis {
             Some(trino_core::VisVolume::Cell { half }) => (half, c::CELL),
@@ -3307,14 +3260,12 @@ pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
 
 /// The selected entities' lights: their reach and cone.
 fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
-    for item in &input.resolved.items {
-        let picked = |p: &[usize]| item.owner.starts_with(p);
+    for i in input.index.picked(index::LIGHT) {
+        let item = &input.resolved.items[i];
         let Some(l) = item.light else { continue };
-        if input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p)) {
-            let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
-            for [a, b] in light_lines(&l.at(&item.matrix)) {
-                line(painter, proj, a, b, stroke);
-            }
+        let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
+        for [a, b] in light_lines(&l.at(&item.matrix)) {
+            line(painter, proj, a, b, stroke);
         }
     }
 }
@@ -3372,11 +3323,8 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     let Some(schema) = input.props_schema else {
         return;
     };
-    for item in &input.resolved.items {
-        let picked = |p: &[usize]| item.owner.starts_with(p);
-        if !(input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p))) {
-            continue;
-        }
+    for i in input.index.picked(index::PROPS) {
+        let item = &input.resolved.items[i];
         let Some((p, kind)) = item
             .props
             .as_ref()
@@ -3406,23 +3354,13 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
-/// True empties (no model, sprite, prefab or children) get a pin marker.
-fn is_marker(input: &ViewInput, item: &trino_scene::DrawItem) -> bool {
-    item.model.is_none()
-        && item.sprite.is_none()
-        && !item.from_prefab
-        && input
-            .scene
-            .get(&item.owner)
-            .is_some_and(|e| e.prefab.is_none() && e.children.is_empty())
-}
-
+/// The pins of the true empties ([`index::PIN`]).
 fn markers(painter: &egui::Painter, proj: &Proj, input: &ViewInput, hover: Option<&[usize]>) {
-    for item in &input.resolved.items {
-        if !is_marker(input, item) {
+    for (i, item) in input.resolved.items.iter().enumerate() {
+        if !input.index.is(i, index::PIN) {
             continue;
         }
-        let Some(p) = proj.project(gizmo::translation(&item.matrix)) else {
+        let Some(p) = proj.project(input.index.origin(i)) else {
             continue;
         };
         let selected = input.selected == Some(item.owner.as_slice());
@@ -3457,12 +3395,7 @@ pub fn selection_sphere(input: &ViewInput, path: &[usize]) -> Option<(Vec3, f32)
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
     let mut any = false;
-    for item in input
-        .resolved
-        .items
-        .iter()
-        .filter(|i| i.owner.starts_with(path))
-    {
+    for item in &input.resolved.items[input.resolved.under(path)] {
         let mut add = |p: Vec3| {
             any = true;
             for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {

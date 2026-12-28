@@ -826,11 +826,11 @@ mod tests {
 
         // The second effect of the project, on the second entity, and where
         // that one is once the game has moved it.
-        let mut scene = trino_scene::Scene::new("moved");
+        let mut lifts = trino_scene::Scene::new("lifts");
         let mut lift = trino_scene::Entity::new("lift").at([4.0, 0.0, 0.0]);
         lift.particles = Some(trino_scene::ParticlesComponent::new("particles/fx/jet"));
-        scene.entities = vec![trino_scene::Entity::new("crate"), lift];
-        let mut s = session(&scene, pc);
+        lifts.entities = vec![trino_scene::Entity::new("crate"), lift];
+        let mut s = session(&lifts, pc);
         for x in [4.0, 9.0] {
             let id = s.game.world.iter().nth(1).unwrap().0;
             s.game.world.get_mut(id).unwrap().matrix.m[0][3] = x;

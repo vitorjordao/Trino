@@ -41,6 +41,7 @@ mod anim_graph_panel;
 mod anim_panel;
 mod app;
 mod audio;
+mod autosave;
 mod budget;
 mod dialogs;
 mod doc;
@@ -77,6 +78,8 @@ mod ui_tests_anim;
 mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_problems;
 #[cfg(test)]
 mod ui_tests_shell;
 mod unity;

@@ -1,0 +1,321 @@
+//! Headless flows of issue #335: the Problems tab, the project's tag list
+//! and the recovery of unsaved edits, `#[ignore]`d and run like
+//! [`crate::ui_tests`].
+
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+
+use crate::app::{App, Cmd, Tab};
+use crate::ui_tests::{
+    click, find, leave_temp_project, press, temp_project_app, temp_project_app_with, wait_for,
+};
+
+type Ui = Harness<'static, App>;
+
+fn tab(h: &mut Ui, tab: Tab) {
+    h.state_mut().cmds.push(Cmd::FocusTab(tab));
+    h.run_steps(3);
+}
+
+/// A second scene, with a mistake in a child of a closed group, and a tag
+/// list the showcase keeps to but for one tag.
+const YARD: &str = r#"(version: 11, name: "yard", entities: [
+    (name: "shed", children: [
+        (name: "tools"),
+        (name: "rake", model: Some((path: "models/crate", material: Some("materials/no-such")))),
+    ]),
+])"#;
+
+fn tags_of_showcase(project: &std::path::Path) -> Vec<String> {
+    let text = std::fs::read_to_string(project.join("scenes/showcase.scene.ron")).unwrap();
+    let scene = trino_scene::Scene::from_ron(&text).unwrap();
+    let mut tags = Vec::new();
+    scene.walk(|_, e| tags.extend(e.tags.iter().cloned()));
+    for file in std::fs::read_dir(project.join("prefabs"))
+        .unwrap()
+        .flatten()
+    {
+        if let Ok(p) = trino_scene::Prefab::load(&file.path()) {
+            let mut one = trino_scene::Scene::new("");
+            one.entities.push(p.root);
+            one.walk(|_, e| tags.extend(e.tags.iter().cloned()));
+        }
+    }
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+fn write_tags(project: &std::path::Path, tags: &[String]) {
+    let rows = tags
+        .iter()
+        .map(|t| format!("(name: {t:?}, help: \"What {t} is\")"));
+    let text = format!(
+        "(version: 1, tags: [{}])",
+        rows.collect::<Vec<_>>().join(", ")
+    );
+    std::fs::write(project.join("assets/tags.ron"), text).unwrap();
+}
+
+/// A problem of the open scene comes with the edit that makes it, a click
+/// selects the entity and frames it, and it goes with the edit that mends
+/// it. One in another scene opens that scene first.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_on_a_problem_leads_to_its_entity() {
+    let Some((mut h, _tmp, repo)) =
+        temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
+            std::fs::write(project.join("scenes/yard.scene.ron"), YARD).unwrap();
+        })
+    else {
+        return;
+    };
+    tab(&mut h, Tab::Problems);
+    let before = h.state().problems().len();
+    let crate_ = find(&h.state().doc.scene, "loose-crate");
+    let app = h.state_mut();
+    let e = app.doc.scene.get_mut(&crate_).unwrap();
+    let model = e.model.as_mut().unwrap();
+    let good = model.material.replace("materials/gone".into());
+    app.cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    assert_eq!(h.state().problems().len(), before + 1);
+
+    h.state_mut().scene_view.cam.target = trino_core::Vec3::new(500.0, 0.0, 500.0);
+    // (The row, with its icon: the Console has the message too.)
+    click(&mut h, "  loose-crate: unknown material `materials/gone`");
+    h.run_steps(3);
+    assert_eq!(h.state().doc.selected, Some(crate_.clone()));
+    let at = crate::ops::world_position(&h.state().doc.scene, &crate_).unwrap();
+    let to = h.state().scene_view.cam.target;
+    let d = at - to;
+    assert!(d.dot(d) < 9.0, "framed: {at:?} {to:?}");
+
+    let e = h.state_mut().doc.scene.get_mut(&crate_).unwrap();
+    e.model.as_mut().unwrap().material = good;
+    h.run_steps(3);
+    assert_eq!(h.state().problems().len(), before, "mended, and gone");
+
+    // The whole project: the other scene's mistake, in a row that names it.
+    press(&mut h, egui::accesskit::Role::Button, "Check all scenes");
+    wait_for(&mut h, "the check", |a| {
+        !a.problems.running() && a.problems.checked.is_some()
+    });
+    click(&mut h, "unknown material `materials/no-such`");
+    h.run_steps(6);
+    let app = h.state();
+    assert_eq!(app.doc.path, std::path::Path::new("scenes/yard.scene.ron"));
+    assert_eq!(app.doc.selected, Some(vec![0, 1]));
+    // (The document says it now, and the check's copy of it is not a second
+    // row.)
+    let rows = h.state().problems();
+    let same = rows
+        .iter()
+        .filter(|r| r.message.contains("materials/no-such"));
+    assert_eq!(same.count(), 1, "{rows:#?}");
+    // It moved since it was checked: found by its name.
+    let row = app
+        .problems()
+        .into_iter()
+        .find(|r| r.message.contains("materials/no-such"))
+        .unwrap();
+    let app = h.state_mut();
+    app.doc.scene.entities[0].children.swap(0, 1);
+    app.doc.select_only(None);
+    app.go_to_problem(&row);
+    h.run_steps(3);
+    assert_eq!(h.state().doc.selected, Some(vec![0, 0]));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// With `assets/tags.ron` the Inspector offers its names, marks one it has
+/// not, and a save lists it among the problems; without the file a tag is
+/// typed as before.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_projects_tags_are_offered_and_a_typo_is_a_problem() {
+    let Some((mut h, tmp, repo)) =
+        temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
+            let mut tags = tags_of_showcase(project);
+            tags.push("treasure".into());
+            write_tags(project, &tags);
+        })
+    else {
+        return;
+    };
+    let crate_ = find(&h.state().doc.scene, "loose-crate");
+    let tags = |h: &Ui| h.state().doc.scene.get(&crate_).unwrap().tags.clone();
+    let had = tags(&h);
+    h.state_mut().cmds.push(Cmd::Select(Some(crate_.clone())));
+    tab(&mut h, Tab::Inspector);
+    press(&mut h, egui::accesskit::Role::Button, "+ tag");
+    press(&mut h, egui::accesskit::Role::Button, "treasure");
+    let mut want = had.clone();
+    want.push("treasure".into());
+    assert_eq!(tags(&h), want);
+    // One undo step.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(tags(&h), had);
+
+    // A typo, from a file or an older scene.
+    let app = h.state_mut();
+    let e = app.doc.scene.get_mut(&crate_).unwrap();
+    e.tags.push("tresure".into());
+    app.save_doc().unwrap();
+    wait_for(&mut h, "the check of the save", |a| {
+        !a.problems.running() && a.problems.checked.is_some()
+    });
+    let rows = h.state().problems();
+    let typo = rows.iter().find(|r| r.message.contains("`tresure`"));
+    let typo = typo.unwrap_or_else(|| panic!("{rows:#?}"));
+    assert!(
+        typo.message.contains("did you mean `treasure`?"),
+        "{typo:?}"
+    );
+    assert_eq!(typo.entity, Some(crate_.clone()));
+
+    // The list goes: any text is a tag again.
+    std::fs::remove_file(tmp.path().join("assets/tags.ron")).unwrap();
+    wait_for(&mut h, "the list to go", |a| a.lib.tags.is_none());
+    assert!(
+        h.query_by_role_and_label(egui::accesskit::Role::Button, "+ tag")
+            .is_none()
+    );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// An editor dies with edits in two scenes: the next one offers both,
+/// brings them back unsaved, and a save ends it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_dead_editor_offers_the_unsaved_scene_on_the_next_start() {
+    // SAFETY: --ignored --test-threads=1 only (module docs).
+    unsafe { std::env::set_var("TRINO_EDITOR_AUTOSAVE", "0.01") };
+    let end = || unsafe { std::env::remove_var("TRINO_EDITOR_AUTOSAVE") };
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, tmp, repo)) = temp_project_app_with(size, |_, project| {
+        std::fs::write(project.join("scenes/yard.scene.ron"), YARD).unwrap();
+    }) else {
+        return end();
+    };
+    let start = || {
+        let mut h = Harness::builder()
+            .with_size(size)
+            .with_step_dt(0.25)
+            .wgpu()
+            .build_eframe(|cc| App::new(cc));
+        h.run_steps(4);
+        h
+    };
+    let showcase = std::path::Path::new("scenes/showcase.scene.ron");
+    let yard = std::path::Path::new("scenes/yard.scene.ron");
+    let on_disk = std::fs::read_to_string(showcase).unwrap();
+    let crate_ = find(&h.state().doc.scene, "loose-crate");
+    let x = |h: &Ui, at: &[usize]| h.state().doc.scene.get(at).unwrap().transform.pos[0];
+    let was = x(&h, &crate_);
+    let edit = |h: &mut Ui, at: &[usize]| {
+        h.state_mut().doc.scene.get_mut(at).unwrap().transform.pos[0] += 3.0;
+        h.run_steps(3);
+    };
+    assert!(h.state().left.is_empty());
+    edit(&mut h, &crate_);
+    h.state_mut().cmds.push(Cmd::OpenScene(yard.into()));
+    h.run_steps(3);
+    edit(&mut h, &[0]);
+    h.state_mut().keep_unsaved();
+    h.state().autosave.as_ref().unwrap().wait();
+    // Dropped, not closed: `on_exit` never runs.
+    drop(h);
+
+    let mut h = start();
+    let mut left: Vec<_> = h.state().left.iter().map(|l| l.path.clone()).collect();
+    left.sort();
+    assert_eq!(left, [showcase, yard]);
+    let session = h.state().left[0].session.clone();
+    // "Ask me later" keeps them for the next start.
+    press(&mut h, egui::accesskit::Role::Button, "Ask me later");
+    assert!(h.state().left.is_empty() && session.exists());
+    assert_eq!(x(&h, &crate_), was, "nothing brought back yet");
+    drop(h);
+
+    let mut h = start();
+    assert_eq!(h.state().left.len(), 2);
+    press(&mut h, egui::accesskit::Role::Button, "Recover");
+    h.run_steps(4);
+    assert!(
+        h.query_by_label_contains("Recover unsaved changes?")
+            .is_none()
+    );
+    let mut unsaved = h.state().unsaved();
+    unsaved.sort();
+    assert_eq!(
+        unsaved,
+        ["scenes/showcase.scene.ron", "scenes/yard.scene.ron"]
+    );
+    h.state_mut().cmds.push(Cmd::OpenScene(yard.into()));
+    h.run_steps(3);
+    assert_eq!(x(&h, &[0]), 3.0);
+    h.state_mut().cmds.push(Cmd::OpenScene(showcase.into()));
+    h.run_steps(3);
+    assert_eq!(x(&h, &crate_), was + 3.0);
+    assert_eq!(
+        std::fs::read_to_string(showcase).unwrap(),
+        on_disk,
+        "unsaved"
+    );
+    // The old folder went only after this session kept its own copy.
+    h.state().autosave.as_ref().unwrap().wait();
+    assert!(!session.exists());
+    // Undo takes the recovery back, redo brings it again.
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(3);
+    assert_eq!(x(&h, &crate_), was);
+    assert!(h.state_mut().doc.redo());
+    h.state_mut().save_all().unwrap();
+    h.run_steps(3);
+    assert_ne!(std::fs::read_to_string(showcase).unwrap(), on_disk);
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+
+    let h = start();
+    assert!(h.state().left.is_empty(), "all of it was saved");
+    drop(h);
+    drop(tmp);
+    leave_temp_project(&repo);
+    end();
+}
+
+/// A scripted run leaves nothing in the project, and closing an editor with
+/// edits throws its copy away.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_scripted_or_closed_editor_leaves_no_copy() {
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((h, _tmp, repo)) = temp_project_app(size) else {
+        return;
+    };
+    assert!(h.state().autosave.is_none());
+    let dir = std::path::Path::new(crate::autosave::DIR);
+    assert!(!dir.exists());
+    drop(h);
+    // SAFETY: --ignored --test-threads=1 only (module docs).
+    unsafe { std::env::set_var("TRINO_EDITOR_AUTOSAVE", "0.01") };
+    let mut h = Harness::builder()
+        .with_size(size)
+        .wgpu()
+        .build_eframe(|cc| App::new(cc));
+    unsafe { std::env::remove_var("TRINO_EDITOR_AUTOSAVE") };
+    h.run_steps(2);
+    h.state_mut().doc.scene.entities[0].transform.pos[0] += 1.0;
+    h.state_mut().keep_unsaved();
+    h.state().autosave.as_ref().unwrap().wait();
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+    eframe::App::on_exit(h.state_mut());
+    assert_eq!(std::fs::read_dir(dir).unwrap().count(), 0);
+    drop(h);
+    leave_temp_project(&repo);
+}

@@ -575,6 +575,39 @@ fn scene_check_holds_every_props_to_the_schema() {
     );
 }
 
+/// `assets/tags.ron` (issue #335): a misspelt tag fails the check, with the
+/// name it is closest to, only when the project lists its tags.
+#[test]
+fn scene_check_holds_the_tags_to_the_projects_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 11, name: "a", entities: [
+                (name: "gate", tags: ["door"], children: [(name: "spikes", tags: ["hazrad"])]),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(ok, "no list, no rule: {err}");
+    let list = tmp.path().join("assets/tags.ron");
+    let write = |t: &str| std::fs::write(&list, t).unwrap();
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazard", help: "Hurts")])"#);
+    let (ok, err) = check();
+    let want = "gate/spikes: tag `hazrad` is not in assets/tags.ron (did you mean `hazard`?)";
+    assert!(!ok && err.contains(want), "{err}");
+    assert!(!err.contains("`door`"), "{err}");
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazrad")])"#);
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+}
+
 /// What an instance gives a part is held to the schema, hidden or not, once;
 /// a target that names two parts is a warning and nothing more (issue #175).
 #[test]

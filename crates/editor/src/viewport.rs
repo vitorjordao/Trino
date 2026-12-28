@@ -437,7 +437,7 @@ impl Sight {
 /// everything that changes the picture (but the modes [`Viewport`] keeps a
 /// `_rendered` of): a still view is not drawn again later, and what is left out
 /// stays on screen as it was.
-#[derive(PartialEq)]
+#[derive(Debug, PartialEq)]
 struct RenderKey {
     /// The scene's content; what plays, flows or scrolls has a new one on
     /// every frame.

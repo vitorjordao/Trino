@@ -590,6 +590,38 @@ fn what_another_of_the_same_name_says_is_told_too() {
     assert_eq!(given.breaks, said);
 }
 
+/// Two of one name, and only one of them is like any of its prefab: what is
+/// wrong may be the other's own, so it is told.
+#[test]
+fn what_one_of_two_of_a_name_says_is_told() {
+    let mut lib = post_and_red(&arm_and_hook("./hook", "tags: []"));
+    lib.insert_prefab(RED, variant(POST, &to("")));
+    let a = instance(
+        "a",
+        POST,
+        &format!(r#"(target: "hook", removed: true), {}"#, to("")),
+    );
+    let (like, own) = (instance("b", POST, ""), instance("b", RED, &to("./hook")));
+    for (beside, told) in [
+        (like.clone(), 0),
+        (own.clone(), 1),
+        (format!("{like}, {own}"), 1),
+        (format!("{own}, {like}"), 1),
+    ] {
+        let mut lib = lib.clone();
+        let mut s = scene(&format!("{a}, {beside}"));
+        let one = change(&s, "hook: removed");
+        let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+        let of = |who: &str| given.breaks.iter().filter(|b| b.starts_with(who)).count();
+        assert_eq!(
+            (of("post/arm: "), of("b/post/arm: "), given.breaks.len()),
+            (1, told, 1 + told),
+            "{beside}: {:?}",
+            given.breaks
+        );
+    }
+}
+
 /// The same thing taken out in three places: given to the variant that gave
 /// it, the other two have nothing to take out, and the answer names them.
 #[test]

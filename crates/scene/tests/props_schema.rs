@@ -1,7 +1,7 @@
 //! `assets/props.schema.ron` (issue #175, ADR 0092): what it accepts, what it
 //! refuses in a scene, and that a project without it is as before.
 
-use trino_scene::schema::{PROPS_SCHEMA_FILE, PropsSchema};
+use trino_scene::schema::{GizmoShape, PROPS_SCHEMA_FILE, PropGizmo, PropsSchema};
 use trino_scene::{Library, Prefab, PropValue, Scene, bake, resolve};
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
@@ -123,6 +123,47 @@ fn a_schema_changes_no_baked_byte() {
     assert!(a.1.is_empty(), "{:?}", a.1);
 }
 
+/// A gizmo's options are read, written back, and left out when they say
+/// nothing: a file from before them is written as it was.
+#[test]
+fn a_gizmo_has_options() {
+    let with = |gizmo: &str| {
+        format!(
+            r#"(version: 1, kinds: [(kind: "zone", fields: [
+            (key: "size", default: Vec3((2.0, 2.0, 2.0)), gizmo: {gizmo}),
+            (key: "center", default: Vec3((0.0, 1.0, 0.0))),
+        ])])"#
+        )
+    };
+    let gizmo = |s: &PropsSchema| s.kinds[0].fields[0].gizmo.clone().unwrap();
+    let all = r#"Box(offset: "center", scaled: true, color: (255, 120, 60), arrow: true, label: "Pushes (out)")"#;
+    let s = PropsSchema::from_ron(&with(all)).unwrap();
+    assert_eq!(
+        gizmo(&s),
+        PropGizmo {
+            shape: GizmoShape::Box,
+            offset: Some("center".into()),
+            scaled: true,
+            color: Some([255, 120, 60]),
+            arrow: true,
+            label: "Pushes (out)".into(),
+        }
+    );
+    let text = s.to_ron();
+    assert_eq!(PropsSchema::from_ron(&text).unwrap(), s, "{text}");
+    // Some of them, over lines and with a comment.
+    let some = "Box( // who\n label: \"A\",\n )";
+    let s = PropsSchema::from_ron(&with(some)).unwrap();
+    assert_eq!((gizmo(&s).label.as_str(), gizmo(&s).scaled), ("A", false));
+    assert_eq!(PropsSchema::from_ron(&s.to_ron()).unwrap(), s);
+    // None of them, both ways to write it.
+    for none in ["Box", "Box()"] {
+        let s = PropsSchema::from_ron(&with(none)).unwrap();
+        assert_eq!(gizmo(&s), GizmoShape::Box.into());
+        assert!(s.to_ron().contains("gizmo: Box,"), "{}", s.to_ron());
+    }
+}
+
 /// What an instance puts in a prefab's part is held to the schema too.
 #[test]
 fn an_instances_value_is_checked() {
@@ -163,6 +204,25 @@ fn a_schema_with_a_mistake_is_refused() {
         (
             one(r#"(key: "a", default: I32(1), gizmo: Sphere)"#),
             "a Sphere gizmo shows f32",
+        ),
+        (one(r#"(key: "a", default: F32(1.0), gizmo: Cube)"#), "Cube"),
+        (
+            one(r#"(key: "a", default: F32(1.0), gizmo: Sphere(colour: (1, 2, 3)))"#),
+            "colour",
+        ),
+        (
+            one(r#"(key: "a", default: F32(1.0), gizmo: Sphere(offset: "b"))"#),
+            "offset is `b`, which is not another field",
+        ),
+        (
+            one(r#"(key: "a", default: Vec3((0.0, 0.0, 0.0)), gizmo: Point(offset: "a"))"#),
+            "offset is `a`, which is not another field",
+        ),
+        (
+            one(
+                r#"(key: "a", default: F32(1.0), gizmo: Sphere(offset: "b")), (key: "b", default: F32(1.0))"#,
+            ),
+            "offset is `b`, which is not another field",
         ),
         (
             one(r#"(key: "a", default: I32(1)), (key: "a", default: I32(1))"#),

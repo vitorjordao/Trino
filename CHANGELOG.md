@@ -165,6 +165,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Shape tool in the editor's Scene view** (T; GitHub #331, [ADR 0102](docs/adr/0102-shape-tool.md)): dots that
+  change the size, the radius and the offset of a collider, the reach and the cones of a light, the props with a
+  gizmo, and the way the scene's sun shines (with nothing selected). They take the magnet's steps and land on
+  vertices and surfaces; Shift moves both sides of a box.
+- **Options of a `gizmo` in `assets/props.schema.ron`** (ADR 0102): `Box(offset: "center", scaled: true, color:
+  (255, 120, 60), arrow: true, label: "Pushes")`. A schema without them reads, and is written, as before; an
+  engine from before them refuses one that has them. For tools in Rust: `trino_scene::schema::PropGizmo` was an
+  enum of the four shapes and is a struct with the options; the shapes are `GizmoShape`, in its field `shape`
+  (`GizmoShape::Box.into()` is a gizmo without options).
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;
@@ -185,6 +194,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - Esc during a drag puts everything back, with no undo step: it cleared the selection and the drag went
     on. Ctrl+Z during a drag undoes it, and a drag ends when its entities are deleted, reordered or
     reloaded: it went on with the entity that took their place;
+  - in a view along an axis of the world that drag leaves the position along the axis as it is: it wrote some
+    tenths of a millimetre there. Another tool's key during a drag is for the next one;
   - a drag ends when another tab hides the view, and anything held in the editor is let go when its window
     loses the focus: a value dragged is written as it is then, an asset on its way to a view is not added.
 - **A tag list, a Problems tab and unsaved edits that survive a crash** (GitHub #335,

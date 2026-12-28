@@ -57,6 +57,8 @@ pub struct Work {
     pub vertices: usize,
     /// Vertices looked for behind the surfaces.
     pub looks: usize,
+    /// Things the Shape tool gave dots ([`super::knobs`]).
+    pub dotted: usize,
 }
 
 /// A mesh's points and triangles, read once.

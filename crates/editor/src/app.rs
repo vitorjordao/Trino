@@ -228,6 +228,9 @@ pub enum Cmd {
     /// GameObject › Align View to Selected: the Scene view looks along the
     /// active entity's forward axis.
     AlignViewToSelected,
+    /// The Scene view through the camera of an entity (issue #339), or its own
+    /// again.
+    LookThrough(Option<Vec<usize>>),
     /// The scene's game camera (`environment.camera`) takes the Scene
     /// view's eye and pivot / the Scene view takes the game camera's.
     CameraToView,
@@ -713,6 +716,8 @@ pub struct App {
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
     pub animate: bool,
+    /// The entities' particle effects play in the views, with the animations.
+    pub effects: bool,
     pub anim_start: Instant,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
@@ -1239,6 +1244,7 @@ impl App {
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
+            effects: true,
             anim_start: Instant::now(),
             rev: 0,
             scene_rev: 0,
@@ -1436,6 +1442,8 @@ impl App {
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
             lib: &self.lib,
+            particles: &self.particles,
+            effects: self.effects,
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -2474,6 +2482,10 @@ impl App {
                         e.transform.pos = [144.0, 104.0, 0.0];
                         e
                     }
+                    AssetPayload::Effect(l) => {
+                        let name = l.strip_prefix("particles/").unwrap_or(l);
+                        crate::panels::hierarchy::new_effect(name, at)
+                    }
                     AssetPayload::Material(l) => {
                         return Err(format!("{l} is a material: drop it on a model"));
                     }
@@ -2913,6 +2925,14 @@ impl App {
                 let dist = self.scene_view.cam.dist;
                 self.scene_view.cam.look_from(at, at + ahead * (dist / len));
             }
+            Cmd::LookThrough(path) => {
+                if let Some(path) = &path {
+                    crate::carried::camera_of(&self.resolved, path)
+                        .ok_or("this entity has no camera to look through")?;
+                    self.run(Cmd::FocusTab(Tab::Scene), ctx)?;
+                }
+                self.scene_view.look_through(path);
+            }
             Cmd::CameraToView => {
                 if self.doc.is_prefab() {
                     return Err("a prefab has no game camera: go back to the scene".into());
@@ -3128,6 +3148,7 @@ impl App {
     fn swap_scene_view(&mut self, leaving: &Path) {
         self.scene_cams
             .insert(leaving.to_path_buf(), self.scene_view.cam);
+        self.scene_view.look_through(None);
         match self.scene_cams.get(&self.doc.path) {
             Some(cam) => self.scene_view.cam = *cam,
             None => {
@@ -3610,6 +3631,10 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.animate, "Preview animations");
+                ui.add_enabled(
+                    self.animate,
+                    egui::Checkbox::new(&mut self.effects, "Preview particle effects"),
+                );
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
@@ -4212,6 +4237,32 @@ impl App {
                     parent: None,
                     entity: Box::new(light),
                 },
+            );
+        }
+        add(
+            "Create camera".into(),
+            "GameObject",
+            Cmd::Create {
+                parent: None,
+                entity: Box::new(crate::panels::hierarchy::new_camera([t.x, 0.0, t.z])),
+            },
+        );
+        for name in self.particles.keys() {
+            let effect = crate::panels::hierarchy::new_effect(name, [t.x, 0.0, t.z]);
+            add(
+                format!("Create particle effect: {name}"),
+                "GameObject",
+                Cmd::Create {
+                    parent: None,
+                    entity: Box::new(effect),
+                },
+            );
+        }
+        for (camera, _) in self.resolved.cameras() {
+            add(
+                format!("Look through camera: {}", camera.name),
+                "View",
+                Cmd::LookThrough(Some(camera.owner.clone())),
             );
         }
         add("Move to view".into(), "Ctrl+Alt+F", Cmd::MoveToView);
@@ -6151,6 +6202,8 @@ impl egui_dock::TabViewer for TabView<'_> {
                     physics_cells: app.physics_cells,
                     props_schema: app.lib.props_schema.as_ref(),
                     lib: &app.lib,
+                    particles: &app.particles,
+                    effects: app.effects,
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,
@@ -6207,6 +6260,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                         }
                         ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
+                        ViewAction::ToggleEffects => app.effects = !app.effects,
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));
                             app.scroll_to_budget = true;

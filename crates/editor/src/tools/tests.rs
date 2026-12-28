@@ -17,6 +17,11 @@ use crate::ops;
 use crate::project::{ModelAsset, Project};
 use crate::viewport::ViewInput;
 
+static NO_EFFECTS: std::collections::BTreeMap<
+    String,
+    trino_asset_pipeline::particles::ParticlesDef,
+> = std::collections::BTreeMap::new();
+
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 /// A scene and what its views need of the project.
@@ -162,6 +167,8 @@ impl World {
             physics_cells: u64::MAX,
             props_schema: None,
             lib: &self.lib,
+            particles: &NO_EFFECTS,
+            effects: false,
             access: (&self.palettes, Default::default()),
             captions: None,
         }

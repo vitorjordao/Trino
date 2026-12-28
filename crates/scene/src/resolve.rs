@@ -620,6 +620,8 @@ impl DrawItem {
             receiver: new.receiver,
             glow: new.glow,
             light: new.light,
+            particles: new.particles.clone(),
+            camera: new.camera,
             character: new.character,
             anim_graph: new.anim_graph.clone(),
             semantic: new.semantic,

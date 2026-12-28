@@ -492,6 +492,30 @@ impl OrbitCam {
         self.goal_yaw = d.x.atan2(-d.z);
     }
 
+    /// Be there at once (as near `target` as asked, however near that is).
+    pub fn put(&mut self, eye: Vec3, target: Vec3) {
+        self.look_from(eye, target);
+        self.fly_stop();
+        self.target = self.goal_target;
+        (self.yaw, self.pitch) = (self.goal_yaw, self.goal_pitch);
+        self.dist = self.goal_dist;
+    }
+
+    /// Where it is going: another one once somebody moves the view.
+    pub fn goal(&self) -> [f32; 7] {
+        let t = self.goal_target;
+        let ortho = f32::from(u8::from(self.ortho));
+        [
+            t.x,
+            t.y,
+            t.z,
+            self.goal_yaw,
+            self.goal_pitch,
+            self.goal_dist,
+            ortho,
+        ]
+    }
+
     /// The view's rotation as an entity's Euler angles (degrees, the
     /// scene's convention): an object given it faces where the view looks
     /// (its +Z along the view, +Y up). GameObject › Align With View.

@@ -37,6 +37,9 @@ pub const GRAPH: Kinds = 1 << 6;
 pub const FLOWS: Kinds = 1 << 7;
 /// A texture that scrolls.
 pub const SCROLLS: Kinds = 1 << 8;
+/// It plays a particle effect.
+pub const EFFECT: Kinds = 1 << 9;
+pub const CAMERA: Kinds = 1 << 10;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Entry {
@@ -81,6 +84,8 @@ impl Entry {
             (GRAPH, item.anim_graph.is_some()),
             (FLOWS, item.params.water.is_some() || item.liquid.is_some()),
             (SCROLLS, item.params.uv_scroll != Default::default()),
+            (EFFECT, item.particles.is_some()),
+            (CAMERA, item.camera.is_some()),
         ];
         Entry {
             kinds: bits.iter().filter(|b| b.1).map(|b| b.0).sum(),
@@ -192,6 +197,12 @@ impl Index {
 
     pub fn is(&self, i: usize, kinds: Kinds) -> bool {
         self.entries[i].kinds & kinds != 0
+    }
+
+    /// Every item that is one of `kinds`, in the scene's order.
+    pub fn all(&self, kinds: Kinds) -> impl Iterator<Item = usize> + '_ {
+        let is = move |(_, e): &(usize, &Entry)| e.kinds & kinds != 0;
+        self.entries.iter().enumerate().filter(is).map(|(i, _)| i)
     }
 
     pub fn has(&self, kinds: Kinds) -> bool {

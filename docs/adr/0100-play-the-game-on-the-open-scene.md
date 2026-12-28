@@ -58,8 +58,9 @@ did not reload: the running game followed the editor or not by luck. Each watche
 files with what it last saw. And the two take turns at baking into the folder (a lock beside it, which the
 system lets go with the program that held it), so neither bake builds on what the other has half done. A game
 *loading* from the folder takes no turn, since a bake can last longer than a frame: each baked file is written
-beside its place and put there by a rename, so a load reads the old file or the new one, whole. It may read
-one file of a bake and not the next yet; the event at the end of that bake has it load them again.
+beside its place and put there by a rename, so a load reads the old file or the new one, whole (on Windows,
+where the system refuses the rename, it is written in place). It may read one file of a bake and not the next
+yet; the event at the end of that bake has it load them again.
 
 ### 4. What the Play button does is the person's choice for the project
 

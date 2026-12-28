@@ -130,7 +130,9 @@ impl Allowed {
         let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
         // One editor at a time, from the read to the write. Where the system
         // has no locks it goes on without.
-        let turn = std::fs::File::create(file.with_extension("lock"))?;
+        let mut open = std::fs::File::options();
+        open.write(true).create(true).truncate(false);
+        let turn = open.open(file.with_extension("lock"))?;
         let _ = turn.lock();
         let mut all = Self::read(&file)?;
         all.retain(|l| l != line);

@@ -90,7 +90,10 @@ pub fn record_path(out_dir: &Path) -> PathBuf {
 pub(crate) fn turn(out_dir: &Path) -> Option<std::fs::File> {
     let path = record_path(out_dir).with_extension("trino-lock");
     std::fs::create_dir_all(path.parent()?).ok()?;
-    let file = std::fs::File::create(path).ok()?;
+    // (Not cut to nothing on opening: it may be locked by the other.)
+    let mut open = std::fs::File::options();
+    let file = open.write(true).create(true).truncate(false);
+    let file = file.open(path).ok()?;
     file.lock().ok()?;
     Some(file)
 }
@@ -1014,7 +1017,10 @@ mod tests {
     }
 
     /// A game that loads a baked file while it is baked again reads the old
-    /// bytes or the new ones, never the beginning of the new.
+    /// bytes or the new ones, never the beginning of the new. (Windows may
+    /// refuse to replace a file at the moment it is opened, and it is then
+    /// written in place: not a promise there.)
+    #[cfg(unix)]
     #[test]
     fn a_baked_file_is_replaced_whole() {
         use std::sync::atomic::{AtomicBool, Ordering};
@@ -1032,10 +1038,7 @@ mod tests {
                 done.store(true, Ordering::Relaxed);
             });
             while !done.load(Ordering::Relaxed) {
-                // (Where a file someone replaces can't be opened: again.)
-                let Ok(read) = std::fs::read(&path) else {
-                    continue;
-                };
+                let read = std::fs::read(&path).unwrap();
                 assert_eq!(read.len(), 4 << 20);
                 assert!(read.iter().all(|b| *b == read[0]));
             }

@@ -235,7 +235,7 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
     ];
     assert_eq!(in_pieces(), all);
     assert!(!out.contains("note: "), "{out}");
-    for east in ["isle/east", "isle/../isle/./east"] {
+    let one_named = |east: &str| {
         declare(&[("east", east)]);
         let rows = check();
         assert_eq!(rows.len(), 2, "{east}: {rows:?}");
@@ -251,6 +251,18 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
         assert_eq!(out.matches("note: ").count(), 1, "{out}");
         assert!(out.contains(note), "{out}");
         assert_eq!(report(), [("scene east".to_string(), true)], "{east}");
+    };
+    one_named("isle/east");
+    one_named("isle/../isle/./east");
+    // The level has it by a link, and the manifest where it is.
+    #[cfg(unix)]
+    {
+        let [link, file] = ["isle", "far"].map(|d| root.join(format!("scenes/{d}/east.scene.ron")));
+        std::fs::create_dir(root.join("scenes/far")).unwrap();
+        std::fs::rename(&link, &file).unwrap();
+        std::os::unix::fs::symlink("../far/east.scene.ron", &link).unwrap();
+        one_named("far/east");
+        std::fs::rename(file, link).unwrap();
     }
 
     // Not when the level is declared itself: it is loaded whole, with that part.
@@ -542,6 +554,25 @@ fn a_scene_has_its_mistake_once_under_every_name() {
             said(odd);
             std::fs::remove_file(file).unwrap();
         }
+    }
+    // Two links to one, and the manifest has neither.
+    #[cfg(unix)]
+    {
+        let text = r#"(version: 11, name: "bad", environment: (post: Some((grading:
+            Some("luts/none")))), entities: [])"#;
+        write(root, "scenes/far/bad.scene.ron", text);
+        for link in ["a", "b"] {
+            let link = root.join(format!("scenes/{link}.scene.ron"));
+            std::os::unix::fs::symlink("far/bad.scene.ron", link).unwrap();
+        }
+        declare(&[]);
+        let r = json(&xtask(root, &["assets", "check", "--json"]));
+        assert_eq!(names(&r["scenes"], "file"), ["scenes/a.scene.ron"]);
+        let r = json(&xtask(root, &["post", "check", "--json"]));
+        let [found] = &r["findings"].as_array().unwrap()[..] else {
+            panic!("{r}");
+        };
+        assert!(found.to_string().contains("luts/none"), "{found}");
     }
 }
 

@@ -117,7 +117,8 @@ fn an_entitys_effect_plays_in_the_views() {
     assert_eq!(h.state().scene_view.pixels(), still);
     let drawn = h.state().scene_view.stats.renders;
     h.run_steps(5);
-    assert_eq!(h.state().scene_view.stats.renders, drawn);
+    let view = &h.state().scene_view;
+    assert_eq!(view.stats.renders, drawn, "{}", view.drawn_for);
     // Without the animations it does not play either; the button starts both.
     h.state_mut().animate = false;
     click(&mut h, "Play effects");

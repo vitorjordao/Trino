@@ -355,6 +355,9 @@ pub struct Viewport {
     uploaded_gen: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
+    /// Why the last frame was drawn, for a test that expected none.
+    #[cfg(test)]
+    pub drawn_for: String,
     last_selected: Option<Vec<usize>>,
     grid: ModelId,
     pub stats: Stats,
@@ -546,6 +549,8 @@ impl Viewport {
             uploaded_gen: u64::MAX,
             rendered: None,
             flash: None,
+            #[cfg(test)]
+            drawn_for: String::new(),
             last_selected: None,
             grid,
             stats: Stats {
@@ -1499,6 +1504,14 @@ impl Viewport {
             || picture_changed
             || effects
         {
+            #[cfg(test)]
+            {
+                self.drawn_for = format!(
+                    "{:?} -> {key:?}, flash {flashing}, camera {cam_moving}, resolution \
+                     {dynres_live}, eyes {flipping}, picture {picture_changed}, effects {effects}",
+                    self.rendered
+                );
+            }
             self.ao_rendered = self.ao_view;
             self.shadow_rendered = self.shadow_view;
             self.cvd_rendered = self.cvd_view;

@@ -118,10 +118,10 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
         println!("ok  {} ({items} draw items)", path.display());
     }
     println!(
-        "{} material(s), {} prefab(s), {} scene(s)",
+        "{} material(s), {} prefab(s), {} scene file(s)",
         lib.materials.len(),
         lib.prefabs.len(),
-        scenes.len()
+        report.files.len()
     );
     for p in report.warnings() {
         eprintln!("warning: {p}");

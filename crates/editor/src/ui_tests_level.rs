@@ -13,7 +13,7 @@ use egui_kittest::{
     Harness,
     kittest::{NodeT, Queryable},
 };
-use trino_scene::{PropValue, Scene};
+use trino_scene::{Entity, PropValue, Scene};
 
 type H = Harness<'static, App>;
 
@@ -170,6 +170,13 @@ fn a_level_of_ten_thousand_is_made_edited_saved_and_played() {
     // (The scene's own first entity has none; a row and a cell have one.)
     let cells = ROWS * CELLS;
     assert_eq!(blocks, [1, ROWS + 2 * cells, cells, cells, cells]);
+    // A name path leads to one entity: no two siblings share a name.
+    let alone = |list: &[Entity]| {
+        let names: std::collections::HashSet<_> = list.iter().map(|e| &e.name).collect();
+        names.len() == list.len()
+    };
+    assert!(alone(&made.entities));
+    made.walk(|_, e| assert!(alone(&e.children), "under {}", e.name));
 
     // 4. An edit, which is one undo step.
     let first = find(&made, "cell");
@@ -218,11 +225,20 @@ fn a_level_of_ten_thousand_is_made_edited_saved_and_played() {
     assert!(said.is_empty(), "{said:?}");
     assert_eq!(checker.report.scenes.len(), 1);
 
-    // 7. Played, here.
+    // 7. Played in the Game view, whose sample runtime has a fixed size: it says
+    // what it leaves out. (`trino-app-pc` tests that the scene player, which
+    // Play starts in a window of its own, has all of a level this large.)
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     h.run_steps(8);
     let play = h.state().game_view.play.as_ref().expect("a play session");
     assert!(play.frames > 0);
+    assert_eq!(play.game.world.len() + play.left_out, ALL);
+    let told = format!("{} of this scene's are not in it", play.left_out);
+    assert!(play.left_out > 0);
+    assert!(
+        h.state().log.entries.iter().any(|t| t.text.contains(&told)),
+        "{told}"
+    );
     drop(h);
     leave_temp_project(&repo);
 }

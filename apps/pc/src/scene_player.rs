@@ -275,3 +275,41 @@ impl ScenePlayer {
         r.end_frame();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_platform_pc::{PcRenderer, SimProfile};
+
+    /// Issue #340: a level of ten thousand entities is played whole, whatever
+    /// depth they are at. (The model is not loaded, so that each entity is one
+    /// draw counted as such.)
+    #[test]
+    fn a_level_of_ten_thousand_is_played_whole() {
+        let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+            Ok(r) => r,
+            Err(e) => {
+                assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+                eprintln!("skipping: {e}");
+                return;
+            }
+        };
+        let cell = |k: usize| {
+            let place = format!("(pos: ({k}, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1))");
+            format!("(name: \"c{k}\", model: Some((path: \"models/none\")), transform: {place})")
+        };
+        let cells: Vec<String> = (0..100).map(cell).collect();
+        let row = |k: usize| format!("(name: \"r{k}\", children: [{}])", cells.join(", "));
+        let rows: Vec<String> = (0..100).map(row).collect();
+        let text = format!(
+            "(version: 3, name: \"level\", entities: [{}])",
+            rows.join(", ")
+        );
+        let file = std::env::temp_dir().join(format!("trino-level-{}.ron", std::process::id()));
+        std::fs::write(&file, text).unwrap();
+        let player = ScenePlayer::load(file.clone());
+        std::fs::remove_file(&file).unwrap();
+        player.unwrap().render(&mut r);
+        assert_eq!(r.stats().not_loaded, 100 * 100);
+    }
+}

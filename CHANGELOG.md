@@ -213,6 +213,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   show, a platform's variant or the prefab having its own there, nothing is written and the editor says
   what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
   the logical paths, and a new material may be named with one (`props/bark`).
+- **Play here says what it leaves out**: it plays the first 130 entities of a scene, and said nothing about
+  the rest. It now tells how many they are; Play this scene, in its own window, has them all.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,

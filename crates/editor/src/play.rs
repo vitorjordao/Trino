@@ -231,6 +231,9 @@ pub struct PlaySession {
     pub replay: Option<ReplayView>,
     /// The scene's name (recordings carry it: `scene/<name>`).
     pub scene_name: String,
+    /// Entities of the scene the runtime has no room for: it is the engine's
+    /// sample game, whose memory is fixed ([`showcase::CAPACITY`]).
+    pub left_out: usize,
 }
 
 impl PlaySession {
@@ -269,6 +272,7 @@ impl PlaySession {
             &baked,
             Vec2::new(screen.0 as f32, screen.1 as f32),
         ));
+        let left_out = baked.nodes().count().saturating_sub(game.world.len());
         // TSCN carries no AO (consoles bake theirs): the scene's own.
         game.ao = scene.environment.core_ao();
         game.linear_light = scene.environment.core_linear_light();
@@ -293,6 +297,7 @@ impl PlaySession {
             recording: None,
             replay: None,
             scene_name: scene.name.clone(),
+            left_out,
         })
     }
 

@@ -339,7 +339,7 @@ Keys worth knowing (F1 lists all):
   `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
-- Ctrl+Shift+P / Esc: start / stop Play here.
+- Ctrl+Shift+P / Esc: start / stop Play here (it has room for 130 entities, and says how many it leaves out).
 - Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
   scene's settings).
 - **GameObject › Arrange**: align, distribute, array, drop to surface.

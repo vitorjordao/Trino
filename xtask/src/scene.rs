@@ -12,7 +12,8 @@
 //!   whose key has another type in another scene (issue #174). With
 //!   `assets/props.schema.ron` every `props`, in scenes and prefabs, hidden
 //!   entities included, is held to it (issue #175), and what an instance
-//!   gives a part too. An override whose target names several parts, and a
+//!   gives a part too, and with `assets/tags.ron` every tag to that list
+//!   (issue #335). An override whose target names several parts, and a
 //!   transform whose `rot` and `quat` are two rotations (issue #327), are
 //!   warnings, and the exit code stays 0.
 //! - `scene export [--platform pc|n64|3ds] <scene.ron> <out.rs>` writes the
@@ -27,10 +28,8 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use trino_scene::prefab::ambiguous_overrides;
-use trino_scene::{
-    Library, Scene, Target, codegen, resolve_for, rotation_errors, rotation_mismatches,
-};
+use trino_asset_pipeline::scene_check::{self, Checker};
+use trino_scene::{Library, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
                      cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] \
@@ -83,60 +82,6 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
 }
 
-/// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there).
-fn platform_problems(root: &Path, scene: &Scene, lib: &Library) -> Vec<String> {
-    let Ok(manifest) = trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml"))
-    else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    // (target, entity, model) already reported: a tier drawing what its
-    // console draws is that console's problem, reported once.
-    let mut missing: Vec<(Target, String, String)> = Vec::new();
-    // The hardware tiers too: an `n64_expanded` variant may draw a model
-    // only that tier has (issue #54).
-    for target in Target::EVERY {
-        let r = resolve_for(scene, lib, 0.0, target);
-        for item in &r.items {
-            let paths = item
-                .model
-                .iter()
-                .map(|(_, p)| p)
-                .chain(item.lod.iter().filter_map(|l| match &l.draw {
-                    trino_scene::LodDraw::Model(_, p) => Some(p),
-                    _ => None,
-                }));
-            for path in paths {
-                let name = path.strip_prefix("models/").unwrap_or(path);
-                if let Some(decl) = manifest.models.get(name)
-                    && !decl.bakes_for(target)
-                {
-                    let key = (item.name.to_string(), path.to_string());
-                    if target.base() != target
-                        && missing.contains(&(target.base(), key.0.clone(), key.1.clone()))
-                    {
-                        continue;
-                    }
-                    missing.push((target, key.0, key.1));
-                    let msg = format!(
-                        "{}: draws `{path}` on {}, but the manifest bakes it only for {} \
-                         (give the entity a {} variant)",
-                        item.name,
-                        target.label(),
-                        decl.platforms.as_deref().unwrap_or_default().join(", "),
-                        target.key()
-                    );
-                    if !out.contains(&msg) {
-                        out.push(msg);
-                    }
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Materials + prefabs from disk, plus baked model bounds (`Auto`
 /// colliders resolve against them).
 pub fn load_library(root: &Path) -> Library {
@@ -159,167 +104,18 @@ fn platform_message(path: &Path, target: Target, w: &str) -> String {
 
 fn check(root: &Path, files: &[&str]) -> ExitCode {
     let lib = load_library(root);
-    let mut problems = lib.errors.clone();
-    // A project may have no manifest yet; one that doesn't load is an error
-    // (every check below that needs it would pass unseen).
-    let path = root.join("assets/manifest.toml");
-    let manifest = match trino_asset_pipeline::Manifest::load(&path) {
-        Ok(m) => Some(m),
-        Err(e) => {
-            if path.is_file() {
-                problems.push(e);
-            }
-            None
-        }
-    };
-    // Said and not refused: the file does something, on the first part.
-    let mut notes = Vec::new();
-    let mut note = |e: &trino_scene::Entity, file: &Path| {
-        let mut out = Vec::new();
-        ambiguous_overrides(e, "", &lib.prefabs, &mut out);
-        rotation_mismatches(e, "", &lib.prefabs, &mut out);
-        notes.extend(out.into_iter().map(|n| format!("{}: {n}", file.display())));
-    };
-    for (logical, prefab) in &lib.prefabs {
-        note(&prefab.root, &Library::prefab_file(root, logical));
-    }
-    for (logical, prefab) in &lib.prefabs {
-        let mut out = Vec::new();
-        rotation_errors(&prefab.root, "", &lib.prefabs, &mut out);
-        let file = Library::prefab_file(root, logical);
-        problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
-    }
-    if let Some(s) = &lib.props_schema {
-        for (logical, prefab) in &lib.prefabs {
-            let mut out = Vec::new();
-            s.check_tree(&prefab.root, "", &lib.prefabs, &mut out);
-            let file = Library::prefab_file(root, logical);
-            problems.extend(out.into_iter().map(|p| format!("{}: {p}", file.display())));
-        }
-    }
-    // (kind, key) -> (type, scene, entity): a kind's keys have one type in
-    // the whole project, not only in one scene (the reader's `get_f32` would
-    // see `None` in the other scene). A key the project's schema has is held
-    // to the schema instead.
-    let mut kinds: std::collections::BTreeMap<
-        (String, String),
-        (trino_scene::PropType, String, String),
-    > = Default::default();
     let scenes: Vec<PathBuf> = if files.is_empty() {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
-            .map(|d| {
-                d.flatten()
-                    .map(|e| e.path())
-                    .filter(|p| p.to_string_lossy().ends_with(".scene.ron"))
-                    .collect()
-            })
-            .unwrap_or_default();
-        v.sort();
-        v
+        scene_check::scene_files(root)
     } else {
         files.iter().map(|f| root.join(f)).collect()
     };
+    let mut check = Checker::new(root, &lib);
     for path in &scenes {
-        match Scene::load(path) {
-            Ok(scene) => {
-                let r = resolve_for(&scene, &lib, 0.0, Target::Pc);
-                for t in [
-                    Target::N64,
-                    Target::N3ds,
-                    Target::N64Expanded,
-                    Target::N3dsNew,
-                ] {
-                    // Only what the console's variants add to the PC's list.
-                    for w in resolve_for(&scene, &lib, 0.0, t).warnings {
-                        if !r.warnings.contains(&w) {
-                            problems.push(platform_message(path, t, &w));
-                        }
-                    }
-                }
-                problems.extend(
-                    r.warnings
-                        .iter()
-                        .map(|w| format!("{}: {w}", path.display())),
-                );
-                problems.extend(
-                    platform_problems(root, &scene, &lib)
-                        .into_iter()
-                        .map(|w| format!("{}: {w}", path.display())),
-                );
-                problems.extend(
-                    trino_scene::anim::scene_problems(root, &r.items)
-                        .into_iter()
-                        .map(|w| format!("{}: {w}", path.display())),
-                );
-                if let Some(manifest) = &manifest {
-                    problems.extend(
-                        trino_asset_pipeline::groups::props_asset_problems(&scene, &lib, manifest)
-                            .into_iter()
-                            .map(|w| format!("{}: {w}", path.display())),
-                    );
-                }
-                for e in &scene.entities {
-                    note(e, path);
-                }
-                // `resolve` has said so of what it draws.
-                let mut wrong = Vec::new();
-                for e in &scene.entities {
-                    rotation_errors(e, "", &lib.prefabs, &mut wrong);
-                }
-                wrong.retain(|w| !r.warnings.contains(w));
-                problems.extend(
-                    wrong
-                        .into_iter()
-                        .map(|w| format!("{}: {w}", path.display())),
-                );
-                // `resolve` holds what it draws to the schema; an entity
-                // that is hidden is still a file's mistake.
-                let mut hidden = Vec::new();
-                if let Some(s) = &lib.props_schema {
-                    for e in &scene.entities {
-                        s.check_tree(e, "", &lib.prefabs, &mut hidden);
-                    }
-                }
-                hidden.retain(|w| !r.warnings.contains(w));
-                problems.extend(
-                    hidden
-                        .into_iter()
-                        .map(|w| format!("{}: {w}", path.display())),
-                );
-                let here = path.display().to_string();
-                for item in &r.items {
-                    let Some(p) = &item.props else { continue };
-                    for f in &p.fields {
-                        let declared = lib.props_schema.as_ref();
-                        if declared.is_some_and(|s| s.declares(&p.kind, &f.key)) {
-                            continue;
-                        }
-                        let ty = f.value.ty();
-                        let key = (p.kind.clone(), f.key.clone());
-                        match kinds.get(&key) {
-                            Some((t, scene, entity)) if *t != ty && *scene != here => {
-                                problems.push(format!(
-                                    "{here}: {}: props `{}` is {}, but `{entity}` in {scene} has \
-                                     it as {} in kind `{}` (a kind's key has one type in the \
-                                     project)",
-                                    item.name,
-                                    f.key,
-                                    ty.label(),
-                                    t.label(),
-                                    p.kind
-                                ));
-                            }
-                            Some(_) => {}
-                            None => {
-                                kinds.insert(key, (ty, here.clone(), item.name.clone()));
-                            }
-                        }
-                    }
-                }
-                println!("ok  {} ({} draw items)", path.display(), r.items.len());
-            }
-            Err(e) => problems.push(e),
-        }
+        check.scene_file(path);
+    }
+    let report = check.report;
+    for (path, items) in &report.scenes {
+        println!("ok  {} ({items} draw items)", path.display());
     }
     println!(
         "{} material(s), {} prefab(s), {} scene(s)",
@@ -327,17 +123,15 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
         lib.prefabs.len(),
         scenes.len()
     );
-    for n in &notes {
-        eprintln!("warning: {n}");
+    for p in report.warnings() {
+        eprintln!("warning: {p}");
     }
-    if problems.is_empty() {
-        ExitCode::SUCCESS
-    } else {
-        for p in &problems {
-            eprintln!("error: {p}");
-        }
-        ExitCode::FAILURE
+    let mut code = ExitCode::SUCCESS;
+    for p in report.errors() {
+        eprintln!("error: {p}");
+        code = ExitCode::FAILURE;
     }
+    code
 }
 
 fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool) -> ExitCode {
@@ -842,8 +636,16 @@ mod tests {
         let mut e = trino_scene::Entity::new("statue")
             .with_model(trino_scene::ModelComponent::new("models/big"));
         let lib = Library::default();
+        let platform_problems = |scene: &Scene| -> Vec<String> {
+            let mut check = Checker::new(tmp.path(), &lib);
+            check.scene(Path::new("s.scene.ron"), scene);
+            let all = check.report.problems.into_iter();
+            all.inspect(|p| assert_eq!(p.entity.as_deref(), Some(&[0][..]), "{p}"))
+                .map(|p| p.message)
+                .collect()
+        };
         scene.entities.push(e.clone());
-        let problems = platform_problems(tmp.path(), &scene, &lib);
+        let problems = platform_problems(&scene);
         assert_eq!(problems.len(), 2, "{problems:?}");
         assert!(problems[0].contains("on N64") && problems[1].contains("on 3DS"));
         assert!(problems[0].contains("give the entity a n64 variant"));
@@ -856,7 +658,7 @@ mod tests {
         e.platforms.n64 = Some(small.clone());
         e.platforms.n3ds = Some(small);
         scene.entities[0] = e.clone();
-        assert!(platform_problems(tmp.path(), &scene, &lib).is_empty());
+        assert!(platform_problems(&scene).is_empty());
 
         // A tier's own variant is checked on that tier.
         e.platforms.n64_expanded = Some(trino_scene::Variant {
@@ -864,7 +666,7 @@ mod tests {
             ..Default::default()
         });
         scene.entities[0] = e;
-        let problems = platform_problems(tmp.path(), &scene, &lib);
+        let problems = platform_problems(&scene);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert!(problems[0].contains("on N64+Pak"));
         assert!(problems[0].contains("give the entity a n64_expanded variant"));

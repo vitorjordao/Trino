@@ -339,6 +339,21 @@ impl PropsSchema {
         } else {
             format!("{parent}/{}", e.name)
         };
+        self.check_entity(e, &name, prefabs, out);
+        for c in &e.children {
+            self.check_tree(c, &name, prefabs, out);
+        }
+    }
+
+    /// [`check_tree`](Self::check_tree) for `e` alone, whose name path is
+    /// `name`.
+    pub fn check_entity(
+        &self,
+        e: &Entity,
+        name: &str,
+        prefabs: &BTreeMap<String, Prefab>,
+        out: &mut Vec<String>,
+    ) {
         let own = e.props.iter().flat_map(|p| self.check(p));
         out.extend(own.map(|p| format!("{name}: {p}")));
         if let Some(inst) = &e.prefab
@@ -356,9 +371,6 @@ impl PropsSchema {
                 let wrong = o.props.iter().filter_map(|f| kind.check(f));
                 out.extend(wrong.map(|p| format!("{at}: {p}")));
             }
-        }
-        for c in &e.children {
-            self.check_tree(c, &name, prefabs, out);
         }
     }
 }

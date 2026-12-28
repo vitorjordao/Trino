@@ -44,6 +44,8 @@ pub enum Tab {
     /// What the assets take of each console's RAM, by group (issue #56).
     Memory,
     Console,
+    /// What is wrong with the scene, one row each (issue #335).
+    Problems,
     /// The UI screens (`ui/*.ui.ron`, issue #58).
     Ui,
     /// Accessibility (issue #60): semantic palettes, the views' color-vision
@@ -74,13 +76,14 @@ impl Tab {
     }
 
     /// Every tab, in the Window menu's order.
-    pub const ALL: [Tab; 18] = [
+    pub const ALL: [Tab; 19] = [
         Tab::Scene,
         Tab::Game,
         Tab::Hierarchy,
         Tab::Inspector,
         Tab::Assets,
         Tab::Console,
+        Tab::Problems,
         Tab::Animation,
         Tab::Ui,
         Tab::Mixer,
@@ -108,6 +111,7 @@ impl Tab {
             Tab::Quality => (icon::SPEEDOMETER, "Quality"),
             Tab::Memory => (icon::MEMORY, "Memory"),
             Tab::Console => (icon::TERMINAL, "Console"),
+            Tab::Problems => (icon::WARNING, "Problems"),
             Tab::Ui => (icon::LAYOUT, "UI"),
             Tab::Accessibility => (icon::EYE, "Accessibility"),
             Tab::Localization => (icon::TRANSLATE, "Localization"),
@@ -449,7 +453,7 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 }
 
 /// A document's file text as its scene (a prefab is a one-root scene).
-fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
+pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
         DocKind::Prefab { logical } => Prefab::from_ron(text).map(|p| {
@@ -613,6 +617,13 @@ pub struct App {
     pub parked: Option<Doc>,
     /// Other open scenes (tabs), not in front.
     pub open_docs: Vec<Doc>,
+    /// The Problems tab (issue #335).
+    pub problems: crate::panels::problems::Problems,
+    /// Unsaved edits kept on the side (`crate::autosave`): a person's
+    /// session, or `TRINO_EDITOR_AUTOSAVE`.
+    pub autosave: Option<crate::autosave::Autosave>,
+    /// What an editor that died left, until it is dealt with.
+    pub left: Vec<crate::autosave::Left>,
     /// Command palette (Ctrl+K): open + query.
     pub palette: Option<String>,
     /// A clip being recorded for the docs: the pointer and caption drawn
@@ -911,6 +922,7 @@ impl App {
                 Doc::scene(scene_path, Scene::new(name), String::new())
             }
         };
+        let (autosave, left) = crate::autosave::open(&root, &mut log);
         // Dev hook (screenshots/tests): TRINO_EDITOR_SELECT=<name>[,<name>…]
         // selects them (the first is active) and frames it in the Scene view.
         let mut cmds = Vec::new();
@@ -1251,6 +1263,9 @@ impl App {
                 _ => None,
             },
             open_docs: Vec::new(),
+            problems: Default::default(),
+            autosave,
+            left,
             // Dev hook: TRINO_EDITOR_PALETTE=<query> opens the palette.
             palette: std::env::var("TRINO_EDITOR_PALETTE").ok(),
             play_here_on_start: matches!(
@@ -1862,6 +1877,23 @@ impl App {
                         .log
                         .toast(Level::Error, format!("{}: {e}", p.display())),
                 }
+            } else if s == trino_scene::tags::TAGS_FILE {
+                // The project's tags (issue #335): the Inspector offers them.
+                let read = text.as_deref().map(trino_scene::tags::TagList::from_ron);
+                match read.transpose() {
+                    Ok(tags) => {
+                        if tags != self.lib.tags {
+                            self.lib.tags = tags;
+                            self.log.toast(
+                                Level::Ok,
+                                format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
+                            );
+                        }
+                    }
+                    Err(e) => self
+                        .log
+                        .toast(Level::Error, format!("{}: {e}", p.display())),
+                }
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
                     Ok(Some(logical)) => {
@@ -1970,7 +2002,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
+    pub(crate) fn run(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
         match cmd {
             Cmd::Select(path) => {
                 // Selecting an entity or nothing leaves the asset shown in
@@ -2652,7 +2684,10 @@ impl App {
                 }
                 let mut scene = Scene::new(name);
                 let mut ground = Entity::new("spawn");
-                ground.tags.push("spawn".into());
+                // (Not where the project's tag list would refuse it.)
+                if self.lib.tags.as_ref().is_none_or(|t| t.has("spawn")) {
+                    ground.tags.push("spawn".into());
+                }
                 scene.entities.push(ground);
                 // The scene in front stays open in its tab, edits and all.
                 self.show_scene(Doc::scene(path, scene, String::new()));
@@ -2959,7 +2994,7 @@ impl App {
 
     /// Whether `path` is a scene in front, parked under a prefab or in a
     /// tab.
-    fn scene_is_open(&self, path: &Path) -> bool {
+    pub(crate) fn scene_is_open(&self, path: &Path) -> bool {
         (self.doc.path == path && !self.doc.is_prefab())
             || self.parked.as_ref().is_some_and(|d| d.path == path)
             || self.open_docs.iter().any(|d| d.path == path)
@@ -2967,7 +3002,7 @@ impl App {
 
     /// Bring `doc` to front: the scene that was there stays open in its
     /// tab, with its edits and its Scene view.
-    fn show_scene(&mut self, doc: Doc) {
+    pub(crate) fn show_scene(&mut self, doc: Doc) {
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -3000,8 +3035,10 @@ impl App {
 
     /// Write every open document that has unsaved edits.
     pub fn save_all(&mut self) -> Result<(), String> {
+        let mut saved = Vec::new();
         if self.doc.dirty() {
             self.save_doc()?;
+            saved.push(self.doc.path.clone());
         }
         let mut lost = Vec::new();
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
@@ -3012,7 +3049,12 @@ impl App {
         }
         for (path, lost) in lost {
             self.warn_lost(&path, &lost);
+            saved.push(path);
         }
+        if !saved.is_empty() {
+            self.check_files(saved);
+        }
+        self.keep_unsaved();
         self.flush_pending();
         Ok(())
     }
@@ -3036,7 +3078,18 @@ impl App {
             format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
         );
         self.warn_lost(&path, &lost);
+        self.check_saved();
+        self.keep_unsaved();
         Ok(())
+    }
+
+    /// Keep the edits no file has, now (a save has just made them fewer, a
+    /// recovery more).
+    pub fn keep_unsaved(&mut self) {
+        if let Some(keep) = &mut self.autosave {
+            let others = self.parked.iter().chain(&self.open_docs);
+            keep.look(std::iter::once(&self.doc).chain(others));
+        }
     }
 
     fn handle_paste(&mut self, ctx: &egui::Context) {
@@ -3049,6 +3102,7 @@ impl App {
         let typed = !ctx.egui_wants_keyboard_input()
             && !flying
             && self.closing.is_none()
+            && self.left.is_empty()
             && self.dialog.is_none()
             && self.palette.is_none()
             && self.game_view.play.is_none();
@@ -3915,15 +3969,18 @@ impl App {
                     ui.label(RichText::new(format!("{} {w}", icon::WARNING)).color(c::WARN));
                 }
                 if !self.resolved.warnings.is_empty() {
-                    ui.label(
-                        RichText::new(format!(
-                            "{} {} scene issue(s)",
-                            icon::WARNING,
-                            self.resolved.warnings.len()
-                        ))
-                        .color(c::WARN),
-                    )
-                    .on_hover_text(self.resolved.warnings.join("\n"));
+                    let text = RichText::new(format!(
+                        "{} {} scene issue(s)",
+                        icon::WARNING,
+                        self.resolved.warnings.len()
+                    ));
+                    let label = egui::Label::new(text.color(c::WARN));
+                    let r = ui
+                        .add(label.sense(egui::Sense::click()))
+                        .on_hover_text(self.resolved.warnings.join("\n"));
+                    if r.clicked() {
+                        self.cmds.push(Cmd::FocusTab(Tab::Problems));
+                    }
                 }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     if let Some(last) = self.log.last() {
@@ -4752,13 +4809,17 @@ impl App {
                 self.close_confirmed = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            Leave::Launcher => self.close_project = true,
+            Leave::Launcher => {
+                self.close_confirmed = true;
+                self.close_project = true;
+            }
             Leave::Tab => {
                 if let Some(i) = self.closing_tab_index() {
                     let d = self.open_docs.remove(i);
                     self.log.info(format!("closed {}", d.path.display()));
                 }
                 self.closing_tab = None;
+                self.keep_unsaved();
             }
             // After an update: the new editor on this project, then out.
             Leave::Restart => {
@@ -5080,9 +5141,10 @@ impl App {
         // (RMB is checked too: a flight the view didn't see end, because
         // another tab took its place, must not mute the shortcuts.)
         let flying = self.scene_view.flying() && ctx.input(|i| i.pointer.secondary_down());
-        // (Nor under the "unsaved changes" question: it must be answered
-        // first, and its Esc is its own.)
-        if ctx.egui_wants_keyboard_input() || flying || self.closing.is_some() {
+        // (Nor under the "unsaved changes" and "recover" questions: they must
+        // be answered first, and their Esc is their own.)
+        let asking = self.closing.is_some() || !self.left.is_empty();
+        if ctx.egui_wants_keyboard_input() || flying || asking {
             return;
         }
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -5803,8 +5865,10 @@ impl eframe::App for App {
         self.scene_picker_window(&ctx);
         crate::update::frame(self, &ctx);
         self.leave_window(&ctx);
+        crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx);
         self.run_cmds(&ctx);
+        self.poll_problems(&ctx);
         self.update_title(&ctx);
         #[cfg(test)]
         if let Some(demo) = &self.demo {
@@ -5817,6 +5881,7 @@ impl eframe::App for App {
         if settled {
             self.flush_pending();
         }
+        crate::autosave::frame(self, &ctx);
 
         if self.log.show_toasts(&ctx) {
             ctx.request_repaint();
@@ -5836,6 +5901,18 @@ impl eframe::App for App {
         self.flush_pending();
         if let Some(child) = self.play.take() {
             child.stop();
+        }
+        // The copies go when somebody said what to do with the edits. The
+        // window may also end with nobody asked: the display server went
+        // away, macOS' Quit.
+        let answered = self.close_confirmed || !self.any_dirty();
+        if !answered {
+            self.keep_unsaved();
+        }
+        match self.autosave.take() {
+            Some(keep) if answered => keep.end(),
+            Some(keep) => keep.leave(),
+            None => {}
         }
     }
 }
@@ -5909,6 +5986,7 @@ fn default_dock(width: f32) -> egui_dock::DockState<Tab> {
             Tab::Memory,
             Tab::Accessibility,
             Tab::Console,
+            Tab::Problems,
         ],
     );
     dock
@@ -5931,6 +6009,12 @@ impl egui_dock::TabViewer for TabView<'_> {
                 t = format!("{t}  {} {w}", icon::WARNING);
             }
         }
+        if *tab == Tab::Problems {
+            let n = self.app.problems_count();
+            if n > 0 {
+                t = format!("{t}  {n}");
+            }
+        }
         t.into()
     }
 
@@ -5943,6 +6027,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Scene
             | Tab::Game
             | Tab::Console
+            | Tab::Problems
             | Tab::Assets
             | Tab::Mixer
             | Tab::Quality
@@ -6127,6 +6212,7 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Memory => crate::panels::memory::ui(app, ui),
             Tab::Accessibility => crate::panels::access::ui(app, ui),
             Tab::Console => app.log.ui(ui),
+            Tab::Problems => crate::panels::problems::ui(app, ui),
             Tab::Ui => crate::panels::ui_screens::ui(app, ui),
             Tab::Localization => crate::panels::localization::ui(app, ui),
             Tab::Project => crate::panels::shipping::ui(app, ui),

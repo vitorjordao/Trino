@@ -74,6 +74,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
   `scene check` and the bake do.
+- **`cargo xtask scene check` with no file named reads the scenes in subfolders of `scenes/` too**: a
+  mistake there passed unseen (GitHub #335).
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -166,6 +168,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
   Allow is pressed there.
 - **Pause and Step in Play here**, with the same keys.
+- **A tag list, a Problems tab and unsaved edits that survive a crash** (GitHub #335,
+  [ADR 0104](docs/adr/0104-tags-problems-autosave.md)): with `assets/tags.ron` a misspelt tag fails
+  `scene check` and the Inspector offers the names; what the check finds is a list in the editor, run
+  at each save, and a click selects the entity and frames it; an editor that died offers its unsaved
+  scenes on the next start. For tools in Rust: `trino_scene::Library` has a new public field, `tags`,
+  and `Resolved` a private one, so it comes from `resolve` and no longer from a literal.
 - **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
   `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
   from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites

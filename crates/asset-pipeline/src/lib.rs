@@ -48,6 +48,7 @@ pub mod record;
 pub mod resolve;
 pub mod rig;
 pub mod saves;
+pub mod scene_check;
 pub mod services;
 pub mod ship;
 pub mod stamp;

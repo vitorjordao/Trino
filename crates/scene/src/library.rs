@@ -42,6 +42,9 @@ pub struct Library {
     /// What the project's `props` hold (`assets/props.schema.ron`, issue
     /// #175); `None` without the file, and nothing is checked against it.
     pub props_schema: Option<crate::schema::PropsSchema>,
+    /// The tags an entity may have (`assets/tags.ron`, issue #335); `None`
+    /// without the file, and a tag is any text.
+    pub tags: Option<crate::tags::TagList>,
     /// Files that failed to parse (path: error) — shown, never fatal.
     pub errors: Vec<String>,
 }
@@ -86,6 +89,10 @@ impl Library {
         }
         match crate::schema::PropsSchema::load(root) {
             Ok(s) => lib.props_schema = s,
+            Err(e) => lib.errors.push(e),
+        }
+        match crate::tags::TagList::load(root) {
+            Ok(t) => lib.tags = t,
             Err(e) => lib.errors.push(e),
         }
         for (logical, path) in scan(&root.join(MATERIALS_DIR), MATERIAL_EXT, "materials") {

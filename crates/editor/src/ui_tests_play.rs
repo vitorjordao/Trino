@@ -446,9 +446,19 @@ fn the_projects_command_runs_after_a_save_and_says_how_it_went() {
     assert!(said(h.state(), "baking scenes/showcase.scene.ron"));
     assert_eq!(order(), "bake\n");
 
+    // Edits the editor keeps by itself are not a save, allowed or not.
+    let keep = crate::autosave::Autosave::start(project, Duration::from_secs(3600));
+    h.state_mut().autosave = Some(keep.unwrap());
+    nudge(&mut h);
+    h.state_mut().keep_unsaved();
+    h.state().autosave.as_ref().unwrap().wait();
+    let mut sessions = std::fs::read_dir(project.join(crate::autosave::DIR)).unwrap();
+    assert!(sessions.any(|d| d.unwrap().path().join("index.ron").exists()));
+    h.run_steps(5);
+    assert!(idle(h.state()) && order() == "bake\n");
+
     // It fails: an error with the line that says why.
     write(project, "fail", "");
-    nudge(&mut h);
     run(&mut h, Cmd::Save);
     wait_for(&mut h, "the failure", |a| {
         a.log.entries.iter().any(|e| {

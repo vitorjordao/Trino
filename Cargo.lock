@@ -4449,6 +4449,7 @@ dependencies = [
  "png",
  "pollster",
  "ron",
+ "serde",
  "showcase",
  "tempfile",
  "trino-asset-pipeline",

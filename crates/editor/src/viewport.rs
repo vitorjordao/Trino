@@ -865,6 +865,11 @@ impl Viewport {
         self.flash.as_ref().is_some_and(glow)
     }
 
+    /// The path of the entity whose camera it looks through.
+    pub fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
+        self.through.iter_mut().for_each(|t| f(&mut t.path));
+    }
+
     /// Look through the camera of the entity at `path`; `None`: no longer,
     /// the view stays where it was.
     pub fn look_through(&mut self, path: Option<Vec<usize>>) {
@@ -1859,7 +1864,7 @@ impl Viewport {
 
         // ---- picking ------------------------------------------------------
         let look = self.tools.look;
-        let pick = |pos: Pos2| -> Option<Vec<usize>> {
+        let pick = |pos: Pos2| -> Option<usize> {
             let models = |id| input.project.bounds_of(id);
             let items = &input.resolved.items;
             input.index.pick(&proj, items, &models, look, pos)
@@ -1868,7 +1873,8 @@ impl Viewport {
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
         self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
-            mouse.and_then(pick)
+            let owner = |i: usize| input.resolved.items[i].owner.clone();
+            mouse.and_then(pick).map(owner)
         } else {
             None
         };
@@ -1880,9 +1886,22 @@ impl Viewport {
         {
             let hit = response.interact_pointer_pos().and_then(pick);
             let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            // One click takes an instance, and the next one, with it selected,
+            // the part under the pointer. (Of an instance with a part selected
+            // the parts are entities, each with its own.)
+            let owner = |i: usize| input.resolved.items[i].owner.clone();
+            let part = |i: usize| {
+                let its = input.selected == Some(&input.resolved.items[i].owner[..]);
+                let its = its && input.extra.is_empty();
+                let of = || crate::parts::of_item(input.scene, input.lib, input.resolved, i);
+                its.then(of).flatten()
+            };
             match hit {
-                Some(path) if additive => actions.push(ViewAction::ToggleSelect(path)),
-                hit => actions.push(ViewAction::Select(hit)),
+                Some(i) if additive => actions.push(ViewAction::ToggleSelect(owner(i))),
+                hit => {
+                    let path = hit.map(|i| part(i).unwrap_or_else(|| owner(i)));
+                    actions.push(ViewAction::Select(path));
+                }
             }
         }
 

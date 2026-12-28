@@ -5,6 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::parts::{PARTS, split};
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use trino_asset_pipeline::{Primitive, Shape};
 use trino_scene::clip::top_level;
@@ -52,8 +53,8 @@ struct Row {
     has_children: bool,
     visible: bool,
     prefab: Option<String>,
-    /// Display-only rows: parts inside a prefab instance.
-    ghost: bool,
+    /// For a part of an instance, what it is to it.
+    part: Option<State>,
     /// Shown for what is under it, not found by the search.
     above: bool,
 }
@@ -124,7 +125,7 @@ struct Folds {
 type Of = ([u64; 4], String);
 
 struct Line {
-    /// The entity's, or for a part its instance's.
+    /// The entity's, or the part's ([`crate::parts`]).
     path: Vec<usize>,
     depth: usize,
     part: Option<Part>,
@@ -132,12 +133,36 @@ struct Line {
     above: bool,
 }
 
-/// A row that is no entity of the document: a part of a prefab instance, shown
-/// and not edited here.
+/// A row that is no entity of the document: a part of a prefab instance.
 struct Part {
     name: String,
     glyph: &'static str,
     visible: bool,
+    has_children: bool,
+    /// The prefab it is itself an instance of.
+    prefab: Option<String>,
+    state: State,
+}
+
+/// What a part is to the instance it is in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// As the prefab has it.
+    Same,
+    /// The instance changes something in it.
+    Changed,
+    /// The instance's own.
+    Added,
+    /// The instance does without it. (The row is of no part.)
+    Gone,
+}
+
+/// Does `a` come before `b` in the list? An instance's parts come before its
+/// own children.
+fn before(a: &[usize], b: &[usize]) -> bool {
+    let place = |p: &usize| p.wrapping_add(1);
+    const { assert!(PARTS.wrapping_add(1) == 0) };
+    a.iter().map(place).lt(b.iter().map(place))
 }
 
 impl Outline {
@@ -209,18 +234,19 @@ impl Outline {
                     part: None,
                     above: searching && !it,
                 });
-                // Prefab instances start collapsed (their parts are read-only).
+                // Prefab instances start collapsed.
                 let open = if e.prefab.is_some() {
                     app.expanded.contains(path)
                 } else {
                     !app.collapsed.contains(path) || searching
                 };
                 if open {
-                    // Prefab contents (read-only preview).
                     if let Some(inst) = &e.prefab
                         && let Ok((root, _)) = app.lib.expand(inst)
                     {
-                        self.parts(&root.children, path, path.len());
+                        path.push(PARTS);
+                        self.part(app, &Says::new(inst), &root, path, Some(String::new()));
+                        path.pop();
                     }
                     self.list(app, &e.children, path);
                 }
@@ -229,25 +255,73 @@ impl Outline {
         }
     }
 
-    fn parts(&mut self, list: &[Entity], owner: &[usize], depth: usize) {
-        for e in list {
+    /// Add the row of the part `e`, which is at `path`, and those under it.
+    /// `target` is its name in the overrides; `None` for what the instance
+    /// adds.
+    fn part(
+        &mut self,
+        app: &App,
+        says: &Says,
+        e: &Entity,
+        path: &mut Vec<usize>,
+        target: Option<String>,
+    ) {
+        let said = target.as_ref().and_then(|t| says.of.get(t.as_str()));
+        let state = match (&target, said) {
+            (None, _) => State::Added,
+            (_, Some(said)) if said.changed => State::Changed,
+            _ => State::Same,
+        };
+        self.lines.push(Line {
+            path: path.clone(),
+            depth: path.len() - 1,
+            part: Some(Part {
+                name: e.name.clone(),
+                glyph: entity_glyph(e).0,
+                visible: e.visible,
+                has_children: !e.children.is_empty() || said.is_some_and(|s| !s.gone.is_empty()),
+                prefab: e.prefab.as_ref().map(|i| i.path.clone()),
+                state,
+            }),
+            above: false,
+        });
+        if app.collapsed.contains(path) {
+            return;
+        }
+        let theirs = e.children.len() - said.map_or(0, |s| s.added.min(e.children.len()));
+        for (i, child) in e.children.iter().enumerate() {
+            let below = target.as_ref().filter(|_| i < theirs);
+            let below = below.map(|t| match t.as_str() {
+                "" => child.name.clone(),
+                t => format!("{t}/{}", child.name),
+            });
+            path.push(i);
+            self.part(app, says, child, path, below);
+            path.pop();
+        }
+        let gone = said.into_iter().flat_map(|s| &s.gone).enumerate();
+        for (i, name) in gone {
+            // (Where no part is.)
+            let path = [&path[..], &[e.children.len() + i]].concat();
             self.lines.push(Line {
-                path: owner.to_vec(),
-                depth,
+                depth: path.len() - 1,
+                path,
                 part: Some(Part {
-                    name: e.name.clone(),
-                    glyph: entity_glyph(e).0,
-                    visible: e.visible,
+                    name: name.to_string(),
+                    glyph: icon::TRASH,
+                    visible: true,
+                    has_children: false,
+                    prefab: None,
+                    state: State::Gone,
                 }),
                 above: false,
             });
-            self.parts(&e.children, owner, depth + 1);
         }
     }
 
-    /// Which row is the entity's at `path`.
+    /// Which row is the entity's, or the part's, at `path`.
     fn row_of(&self, path: &[usize]) -> Option<usize> {
-        let at = self.lines.partition_point(|l| l.path.as_slice() < path);
+        let at = self.lines.partition_point(|l| before(&l.path, path));
         self.lines.get(at).filter(|l| l.path == path).map(|_| at)
     }
 
@@ -260,16 +334,23 @@ impl Outline {
         let high = above.map_or(0, |l| l.path.len() - 1);
         let low = below.map_or(0, |l| l.depth).max(top);
         let level = level.min(high).max(low);
-        // After the one above at that level, or before the one below. (Among the
-        // parts of a prefab it is neither: they are a level under the instance.)
+        // After the one above at that level, or before the one below. (After the
+        // parts of an instance come its own children, from the first on.)
         let (path, after) = match above {
             Some(l) if high >= level => (&l.path[..=level], 1),
             _ => (&below?.path[..], 0),
         };
         let (last, parent) = path.split_last().filter(|(_, p)| p.len() == level)?;
+        // (Nothing goes between an instance and its parts.)
+        if (*last, after) == (PARTS, 0) {
+            return None;
+        }
         let place = Place {
             parent: (!parent.is_empty()).then(|| parent.to_vec()),
-            at: last + after,
+            at: match *last {
+                PARTS => 0,
+                last => last + after,
+            },
         };
         Some((place, level))
     }
@@ -278,9 +359,13 @@ impl Outline {
     /// `a`; `None` when either has no row.
     fn between(&self, a: &[usize], b: &[usize]) -> Option<Vec<Vec<usize>>> {
         let (a, b) = (self.row_of(a)?, self.row_of(b)?);
-        let rows = self.lines[a.min(b)..=a.max(b)].iter();
-        let rows = rows.filter(|l| l.part.is_none()).map(|l| l.path.clone());
-        let mut all: Vec<_> = rows.collect();
+        let rows = &self.lines[a.min(b)..=a.max(b)];
+        let entities: HashSet<&[usize]> = rows.iter().map(|l| l.path.as_slice()).collect();
+        // (An instance is there with its parts.)
+        let with_its = |l: &&Line| split(&l.path).is_some_and(|(i, _)| entities.contains(i));
+        let gone = |l: &&Line| l.part.as_ref().is_some_and(|p| p.state == State::Gone);
+        let rows = rows.iter().filter(|l| !with_its(l) && !gone(l));
+        let mut all: Vec<_> = rows.map(|l| l.path.clone()).collect();
         if a > b {
             all.rotate_right(1);
         }
@@ -304,11 +389,15 @@ impl Outline {
                     depth: line.depth,
                     name: part.name.clone(),
                     glyph: part.glyph,
-                    color: c::PREFAB.gamma_multiply(0.7),
-                    has_children: false,
+                    color: match part.state {
+                        State::Added => c::OK,
+                        State::Gone => c::ERROR,
+                        _ => c::PREFAB.gamma_multiply(0.7),
+                    },
+                    has_children: part.has_children,
                     visible: part.visible,
-                    prefab: None,
-                    ghost: true,
+                    prefab: part.prefab.clone(),
+                    part: Some(part.state),
                     above: false,
                 });
             }
@@ -323,7 +412,7 @@ impl Outline {
                 has_children: !e.children.is_empty() || e.prefab.is_some(),
                 visible: e.visible,
                 prefab: e.prefab.as_ref().map(|p| p.path.clone()),
-                ghost: false,
+                part: None,
                 above: line.above,
             })
         };
@@ -332,6 +421,38 @@ impl Outline {
             laid: laid.collect(),
             all,
         }
+    }
+}
+
+/// What an instance says of its parts, by their names.
+struct Says<'a> {
+    of: HashMap<String, Said<'a>>,
+}
+
+#[derive(Default)]
+struct Said<'a> {
+    changed: bool,
+    added: usize,
+    /// The names of those under it that it does without.
+    gone: Vec<&'a str>,
+}
+
+impl Says<'_> {
+    fn new(inst: &trino_scene::PrefabInstance) -> Says<'_> {
+        let mut of: HashMap<String, Said> = HashMap::new();
+        for o in &inst.overrides {
+            let target = o.target.trim_matches('/');
+            if o.removed {
+                let (up, name) = target.rsplit_once('/').unwrap_or(("", target));
+                of.entry(up.to_string()).or_default().gone.push(name);
+                continue;
+            }
+            let said = of.entry(target.to_string()).or_default();
+            said.added += o.added.len();
+            let mut what = o.changes().into_iter();
+            said.changed |= what.any(|c| !matches!(c, trino_scene::Changed::Added { .. }));
+        }
+        Says { of }
     }
 }
 
@@ -553,17 +674,24 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             Vec2::new(ui.available_width(), row_h),
             Sense::click_and_drag(),
         );
-        let is_sel = !row.ghost
-            && (selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice()));
-        if !row.ghost && reveal.as_ref() == Some(&row.path) {
+        let gone = row.part == Some(State::Gone);
+        let is_sel = selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice());
+        if reveal.as_ref() == Some(&row.path) {
             ui.scroll_to_rect(rect, None);
         }
         // Painted by hand below: tell accessibility (screen readers, the
         // kittest UI tests) what the row is.
+        let label = match row.part {
+            None => row.name.clone(),
+            Some(State::Same) => format!("{}, a part", row.name),
+            Some(State::Changed) => format!("{}, a part changed here", row.name),
+            Some(State::Added) => format!("{}, added here", row.name),
+            Some(State::Gone) => format!("{}, removed here", row.name),
+        };
         resp.widget_info(|| {
-            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, is_sel, &row.name)
+            egui::WidgetInfo::selected(egui::WidgetType::SelectableLabel, true, is_sel, &label)
         });
-        let id = ui.id().with(("row", &row.path, row.ghost, &row.name));
+        let id = ui.id().with(("row", &row.path, gone, &row.name));
         let t_sel = ui
             .ctx()
             .animate_bool_with_time(id.with("sel"), is_sel, 0.15);
@@ -602,7 +730,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     let edge = app.outline.edge(line, level, top);
                     edge.map(|(to, level)| (to, Some((level, y))))
                 }
-                None if row.ghost => None,
+                None if gone => None,
                 None => {
                     let (parent, at) = (Some(row.path.clone()), usize::MAX);
                     Some((Place { parent, at }, None))
@@ -621,14 +749,16 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         // any row.
         let over = matches!(place, Some((true, _, None)))
             || (resp.dnd_hover_payload::<AssetPayload>()).is_some_and(|p| match *p {
-                AssetPayload::Material(_) => {
+                // (A part takes one by being opened: what is wrong with it is
+                // said when it is dropped.)
+                AssetPayload::Material(_) if row.part.is_none() => {
                     let platform = app.scene_view.target();
                     let on = crate::dress::Target::row(&app.doc.scene, &row.path, platform);
                     crate::dress::check(&app.doc.scene, &app.lib, &on).is_ok()
                 }
                 _ => true,
             });
-        if !row.ghost && over {
+        if !gone && over {
             painter.rect_stroke(
                 rect,
                 CornerRadius::same(5),
@@ -640,8 +770,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         let x0 = rect.min.x + LEFT - 20.0 + row.depth as f32 * STEP;
         let cy = rect.center().y;
         // Expander caret.
-        if row.has_children && !row.ghost {
-            let open = if row.prefab.is_some() {
+        // (What is in the prefab of a part is that prefab's.)
+        if row.has_children {
+            let instance = row.prefab.is_some() && row.part.is_none();
+            let open = if instance {
                 app.expanded.contains(&row.path)
             } else {
                 !app.collapsed.contains(&row.path) || searching
@@ -664,7 +796,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 },
             );
             if cresp.clicked() {
-                expand_toggle = Some((row.path.clone(), row.prefab.is_some()));
+                expand_toggle = Some((row.path.clone(), instance));
             }
         }
         let alpha = if row.visible && !row.above { 1.0 } else { 0.4 };
@@ -679,7 +811,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         let renaming = app
             .renaming
             .as_ref()
-            .filter(|(p, _)| *p == row.path && !row.ghost)
+            .filter(|(p, _)| *p == row.path && !gone)
             .is_some();
         let text_x = x0 + 40.0;
         if renaming {
@@ -719,37 +851,81 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 }
             }
         } else {
-            let color = if row.ghost {
-                c::PREFAB.gamma_multiply(0.75)
-            } else if is_sel {
-                Color32::WHITE
-            } else {
-                c::TEXT.gamma_multiply(alpha)
+            let color = match row.part {
+                _ if is_sel => Color32::WHITE,
+                Some(State::Same) => c::PREFAB.gamma_multiply(0.75 * alpha),
+                Some(State::Changed) => c::TEXT.gamma_multiply(alpha),
+                Some(State::Added) => c::OK.gamma_multiply(alpha),
+                Some(State::Gone) => c::TEXT_FAINT,
+                None => c::TEXT.gamma_multiply(alpha),
             };
             let clip = Rect::from_min_max(
                 Pos2::new(text_x, rect.min.y),
                 Pos2::new(rect.max.x - 46.0, rect.max.y),
             );
-            let font = if row.ghost {
+            let font = if row.part.is_some() {
                 egui::FontId::proportional(12.5)
             } else {
                 egui::FontId::proportional(13.5)
             };
-            painter.with_clip_rect(clip).text(
+            let drawn = painter.with_clip_rect(clip).text(
                 Pos2::new(text_x, cy),
                 egui::Align2::LEFT_CENTER,
                 &row.name,
                 font,
                 color,
             );
+            if gone {
+                painter.hline(drawn.x_range(), cy, Stroke::new(1.0, color));
+            }
+        }
+
+        if gone {
+            let back = Rect::from_center_size(Pos2::new(rect.max.x - 14.0, cy), Vec2::splat(18.0));
+            let r = ui.interact(back, id.with("back"), Sense::click());
+            let put_back = format!("Put {} back", row.name);
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &put_back));
+            let color = if r.hovered() {
+                Color32::WHITE
+            } else {
+                c::TEXT_FAINT
+            };
+            let font = egui::FontId::proportional(13.0);
+            let glyph = icon::ARROW_COUNTER_CLOCKWISE;
+            painter.text(
+                back.center(),
+                egui::Align2::CENTER_CENTER,
+                glyph,
+                font,
+                color,
+            );
+            let mut put = r.on_hover_text(&put_back).clicked();
+            resp.context_menu(|ui| put |= ui.button(&put_back).clicked());
+            if put && let Some((instance, up)) = split(&row.path) {
+                let up = &up[..up.len() - 1];
+                app.cmds.push(Cmd::PutBack {
+                    instance: instance.to_vec(),
+                    under: up.to_vec(),
+                    name: row.name.clone(),
+                });
+            }
+            if resp.clicked()
+                && let Some((instance, _)) = split(&row.path)
+            {
+                app.cmds.push(Cmd::Select(Some(instance.to_vec())));
+            }
+            continue;
         }
 
         // Right side: prefab badge + visibility eye.
-        if !row.ghost {
+        {
             let eye = Rect::from_center_size(Pos2::new(rect.max.x - 14.0, cy), Vec2::splat(18.0));
             let show_eye = resp.hovered() || !row.visible || ui.rect_contains_pointer(eye);
             if show_eye {
                 let er = ui.interact(eye, id.with("eye"), Sense::click());
+                let does = if row.visible { "Hide" } else { "Show" };
+                let does = format!("{does} {}", row.name);
+                er.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &does));
                 painter.text(
                     eye.center(),
                     egui::Align2::CENTER_CENTER,
@@ -769,13 +945,19 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     toggles.push(row.path.clone());
                 }
             }
-            if row.prefab.is_some() {
+            let badge = match row.part {
+                Some(State::Changed) => Some((icon::PENCIL_SIMPLE, c::TEXT_WEAK)),
+                Some(State::Added) => Some((icon::PLUS, c::OK)),
+                _ if row.prefab.is_some() => Some((icon::LINK, c::PREFAB.gamma_multiply(0.8))),
+                _ => None,
+            };
+            if let Some((glyph, color)) = badge {
                 painter.text(
                     Pos2::new(rect.max.x - 34.0, cy),
                     egui::Align2::CENTER_CENTER,
-                    icon::LINK,
+                    glyph,
                     egui::FontId::proportional(12.0),
-                    c::PREFAB.gamma_multiply(0.8),
+                    color,
                 );
             }
         }
@@ -789,12 +971,6 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 to: to.parent,
                 at: to.at,
             });
-        }
-        if row.ghost {
-            if resp.clicked() {
-                app.cmds.push(Cmd::Select(Some(row.path.clone())));
-            }
-            continue;
         }
         if resp.clicked() {
             let held = ui.input(|i| i.modifiers);
@@ -814,7 +990,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             });
         }
         if resp.double_clicked() {
-            app.renaming = Some((row.path.clone(), row.name.clone()));
+            app.start_rename(&row.path);
         }
         if resp.drag_started() {
             // The whole selection goes when the row is in it.
@@ -830,10 +1006,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             app.cmds
                 .push(Cmd::AddAssetUnder((*p).clone(), row.path.clone()));
         }
-        let path = row.path.clone();
+        let (path, part) = (row.path.clone(), row.part);
         let prefab = row.prefab.clone();
         resp.context_menu(|ui| {
-            context_menu(app, ui, &path, prefab.as_deref());
+            context_menu(app, ui, &path, prefab.as_deref(), part);
         });
     }
 
@@ -892,9 +1068,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     resp.context_menu(|ui| create_menu(app, ui, None));
 
     for p in toggles {
-        if let Some(mut e) = app.doc.scene.own(&p) {
-            e.visible = !e.visible;
-        }
+        app.edit_at(&p, |e| e.visible = !e.visible);
     }
     match expand_toggle {
         Some((p, true)) if !app.expanded.remove(&p) => {
@@ -909,26 +1083,25 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.renaming = None;
     }
     if let Some((p, name)) = rename_commit
-        && let Some(mut e) = app.doc.scene.own(&p)
         && !name.trim().is_empty()
     {
-        e.name = name.trim().to_string();
+        app.edit_at(&p, |e| e.name = name.trim().to_string());
     }
 }
 
-fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option<&str>) {
+fn context_menu(
+    app: &mut App,
+    ui: &mut egui::Ui,
+    path: &[usize],
+    prefab: Option<&str>,
+    part: Option<State>,
+) {
     ui.set_min_width(200.0);
-    if ui
-        .button(format!("{}  Rename", icon::PENCIL_SIMPLE))
-        .clicked()
-    {
-        let name = app
-            .doc
-            .scene
-            .get(path)
-            .map(|e| e.name.clone())
-            .unwrap_or_default();
-        app.renaming = Some((path.to_vec(), name));
+    // (A part of the prefab has its name, and is what it is there.)
+    let own = part.is_none_or(|p| p == State::Added);
+    let rename = egui::Button::new(format!("{}  Rename", icon::PENCIL_SIMPLE));
+    if ui.add_enabled(own, rename).clicked() {
+        app.start_rename(path);
     }
     // On a row of the selection they do it to all of it.
     let of_all =
@@ -978,24 +1151,15 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
             {
                 app.cmds.push(Cmd::EditPrefab(p.to_string()));
             }
-            if ui
-                .button(format!("{}  Unpack (make real)", icon::LINK_BREAK))
-                .clicked()
-            {
+            let unpack = egui::Button::new(format!("{}  Unpack (make real)", icon::LINK_BREAK));
+            if ui.add_enabled(own, unpack).clicked() {
                 app.cmds.push(Cmd::Unpack(path.to_vec()));
             }
         }
         None => {
-            if ui
-                .button(format!("{}  Create prefab from this…", icon::PACKAGE))
-                .clicked()
-            {
-                let name = app
-                    .doc
-                    .scene
-                    .get(path)
-                    .map(|e| e.name.clone())
-                    .unwrap_or_default();
+            let make = egui::Button::new(format!("{}  Create prefab from this…", icon::PACKAGE));
+            if ui.add_enabled(own, make).clicked() {
+                let name = app.name_at(path).unwrap_or_default();
                 app.cmds
                     .push(Cmd::Open(Dialog::make_prefab(path.to_vec(), &name)));
             }
@@ -1272,25 +1436,31 @@ mod tests {
     fn outline(s: &Scene) -> Outline {
         let mut o = Outline::default();
         s.walk(|path, e| {
-            let mut line = |part: Option<Part>, depth: usize| {
-                o.lines.push(Line {
-                    path: path.to_vec(),
-                    depth,
-                    part,
-                    above: false,
-                })
-            };
             if e.name == "c0" {
                 return;
             }
-            line(None, path.len() - 1);
-            for name in ["p", "q"].iter().filter(|_| e.name == "d") {
-                let part = Part {
-                    name: name.to_string(),
-                    glyph: "",
-                    visible: true,
-                };
-                line(Some(part), path.len());
+            o.lines.push(Line {
+                path: path.to_vec(),
+                depth: path.len() - 1,
+                part: None,
+                above: false,
+            });
+            // (An instance of `p`, which has a `q`.)
+            let parts: &[(&str, &[usize])] = &[("p", &[PARTS]), ("q", &[PARTS, 0])];
+            for (name, at) in parts.iter().filter(|_| e.name == "d") {
+                o.lines.push(Line {
+                    path: [path, at].concat(),
+                    depth: path.len() + at.len() - 1,
+                    part: Some(Part {
+                        name: name.to_string(),
+                        glyph: "",
+                        visible: true,
+                        has_children: false,
+                        prefab: None,
+                        state: State::Same,
+                    }),
+                    above: false,
+                });
             }
         });
         o
@@ -1307,10 +1477,15 @@ mod tests {
             let mut seen = HashSet::new();
             for pointed in 0..6 {
                 let Some((place, level)) = outline(&s).edge(at, pointed, 0) else {
-                    // Among the parts of `d`, and over the first of them.
-                    assert!(at + 2 == lines || at + 1 == lines, "edge {at}");
+                    // Between `d` and its parts.
+                    assert_eq!(at + 2, lines, "edge {at}");
                     continue;
                 };
+                // Among the parts: the instance adds it there.
+                if let Some((instance, _)) = place.parent.as_deref().and_then(split) {
+                    assert!(instance == [3] && at + 1 >= lines, "edge {at}");
+                    continue;
+                }
                 let mut after = s.clone();
                 let new = Clip {
                     entities: vec![Entity::new("new")],
@@ -1326,14 +1501,14 @@ mod tests {
             }
             levels += seen.len();
             // As near to the one pointed at as there is.
-            if let Some((_, level)) = outline(&s).edge(at, 1, 0) {
+            if let Some((_, level)) = outline(&s).edge(at, 1, 0).filter(|_| at + 1 != lines) {
                 let near = seen.iter().map(|l| l.abs_diff(1)).min();
                 assert_eq!(near, Some(level.abs_diff(1)));
             }
         }
-        // One at each edge but two; under `y` two groups end, one under `a2` and
-        // one under `b0`.
-        assert_eq!(levels, lines + 1 - 2 + 2 + 1 + 1);
+        // One at each edge but two; under `y` two groups end, one under `a2`, one
+        // under `b0` and one under the parts of `d`.
+        assert_eq!(levels, lines + 1 - 2 + 2 + 1 + 1 + 1);
     }
 
     /// In a prefab nothing goes over the root, nor after it.
@@ -1370,6 +1545,8 @@ mod tests {
         assert_eq!(up[1..], want[..4]);
         // One with no row, and an instance with its parts.
         assert!(between(&[2, 0], &[1]).is_none());
-        assert_eq!(between(&[2], &[3]).unwrap(), [vec![2], vec![3]]);
+        let (p, q): (&[usize], &[usize]) = (&[3, PARTS], &[3, PARTS, 0]);
+        assert_eq!(between(&[2], q).unwrap(), [vec![2], vec![3]]);
+        assert_eq!(between(q, p).unwrap(), [q.to_vec(), p.to_vec()]);
     }
 }

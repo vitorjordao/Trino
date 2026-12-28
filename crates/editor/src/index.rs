@@ -241,7 +241,7 @@ impl Index {
         &self.cells
     }
 
-    /// What a click at `pos` selects: the nearest model or pin under it, or
+    /// The item a click at `pos` is on: the nearest model or pin under it, or
     /// where only the colliders show, collider or pin.
     pub fn pick(
         &self,
@@ -250,7 +250,7 @@ impl Index {
         models: Models,
         look: Look,
         pos: Pos2,
-    ) -> Option<Vec<usize>> {
+    ) -> Option<usize> {
         if !proj.rect.contains(pos) {
             return None;
         }
@@ -279,7 +279,7 @@ impl Index {
                 best = Some((t, i));
             }
         }
-        best.map(|(_, i)| items[i].owner.clone())
+        best.map(|(_, i)| i)
     }
 
     /// The entities a box select takes: those whose origin shows inside
@@ -373,7 +373,7 @@ mod tests {
                 let found = index.pick(&proj, items, &models, look, at);
                 let depth = pick(&proj, items, look, |i| index.is(i, PIN), at);
                 assert_eq!(found.is_some(), depth.is_some());
-                let part = found.map_or(0..0, |f| resolved.under(&f));
+                let part = found.map_or(0..0, |i| resolved.under(&items[i].owner));
                 hits += usize::from(depth.is_some());
                 solid += usize::from(depth.is_some() && look == Look::Colliders);
                 // The one found is as near as any.

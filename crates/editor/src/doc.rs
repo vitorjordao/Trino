@@ -71,8 +71,26 @@ impl Mark {
     }
 }
 
-/// An undo or redo step: what takes the scene there, and the selection.
-type Step = (Patch, Option<Vec<usize>>);
+/// What a step did besides its scene: to a prefab's file, which had one text
+/// and has another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    pub logical: String,
+    pub file: PathBuf,
+    pub was: String,
+    pub now: String,
+}
+
+impl Beside {
+    fn back(self) -> Beside {
+        let (was, now) = (self.now, self.was);
+        Beside { was, now, ..self }
+    }
+}
+
+/// An undo or redo step: what takes the scene there, the selection, and what
+/// it did besides (from `now`, it goes to `was`).
+type Step = (Patch, Option<Vec<usize>>, Option<Beside>);
 
 pub struct Doc {
     pub kind: DocKind,
@@ -101,6 +119,10 @@ pub struct Doc {
     pub disk_text: Arc<str>,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// What the next step does besides the scene, and what the last one that
+    /// was undone or redone asks for.
+    beside: Option<Beside>,
+    asked: Option<Beside>,
 }
 
 /// How many entities `list` holds, all the way down.
@@ -132,6 +154,8 @@ impl Doc {
             disk_text: disk_text.into(),
             undo: Vec::new(),
             redo: Vec::new(),
+            beside: None,
+            asked: None,
         }
     }
 
@@ -175,7 +199,7 @@ impl Doc {
     /// Take in what was edited since the last call: once a frame before the
     /// scene is resolved, and before a question is asked right after edits.
     pub fn sync(&mut self) {
-        if self.scene.touched().is_empty() {
+        if self.scene.touched().is_empty() || self.scene.is_open() {
             return;
         }
         let (places, now) = self.scene.take_touched();
@@ -277,15 +301,26 @@ impl Doc {
         self.extra = paths;
     }
 
-    /// Drop selections that no longer point at an entity.
+    /// Take back what was edited since the last [`sync`](Self::sync), which
+    /// may differ in `places` too.
+    pub(crate) fn take_back(&mut self, places: &Places) {
+        let (mut all, now) = self.scene.take_touched();
+        all.merge(places);
+        let _ = diff(now, &mut self.seen, &all).apply(now);
+        #[cfg(test)]
+        assert!(self.seen == self.scene, "an edit was not taken back");
+    }
+
+    /// Drop selections that no longer point at an entity, or at a part of an
+    /// instance ([`crate::parts`], which knows whether it has it).
     fn prune_selection(&mut self) {
-        if let Some(sel) = &self.selected
-            && self.scene.get(sel).is_none()
-        {
-            self.selected = None;
-        }
         let scene = &self.scene;
-        self.extra.retain(|p| scene.get(p).is_some());
+        let there = |p: &Vec<usize>| match crate::parts::split(p) {
+            Some((instance, _)) => scene.get(instance).is_some_and(|e| e.prefab.is_some()),
+            None => scene.get(p).is_some(),
+        };
+        self.selected = self.selected.take().filter(there);
+        self.extra.retain(there);
     }
 
     pub fn is_prefab(&self) -> bool {
@@ -364,7 +399,8 @@ impl Doc {
     fn push_undo(&mut self) {
         self.edits += 1;
         let back = self.committed.catch_up(self.scene.take_touched().1);
-        self.undo.push((back, self.selected.clone()));
+        let beside = self.beside.take();
+        self.undo.push((back, self.selected.clone(), beside));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -380,6 +416,20 @@ impl Doc {
         }
         self.push_undo();
         true
+    }
+
+    /// The edits that are not a step yet, one at least, did this besides: they
+    /// are one now.
+    pub fn commit_with(&mut self, beside: Beside) {
+        self.beside = Some(beside);
+        if !self.commit(true) {
+            self.beside = None;
+        }
+    }
+
+    /// What the last undo or redo is to do besides the scene, asked once.
+    pub fn take_asked(&mut self) -> Option<Beside> {
+        self.asked.take()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -411,23 +461,25 @@ impl Doc {
         let (_, now) = self.scene.take_touched();
         let edit = diff(now, &mut self.committed.scene, &self.committed.places);
         if !edit.is_empty()
-            && let Some((below, _)) = self.undo.last_mut()
+            && let Some((below, ..)) = self.undo.last_mut()
         {
             // The step under it leads from the committed scene as well, and
             // will be taken from the edit.
             *below = edit.clone().then(std::mem::take(below));
         }
         let edit = self.scene.apply(edit);
-        let (back, selected) = self.go(step);
-        self.undo.push((back.then(edit), selected));
+        let (back, selected, beside) = self.go(step);
+        self.undo.push((back.then(edit), selected, beside));
         true
     }
 
     /// Take the scene, all of it committed, where `step` leads. What comes
     /// back leads here.
-    fn go(&mut self, (patch, selected): Step) -> Step {
+    fn go(&mut self, (patch, selected, beside): Step) -> Step {
         self.edits += 1;
-        let back = (self.scene.apply(patch), self.selected.take());
+        self.asked = beside.clone();
+        let beside = beside.map(Beside::back);
+        let back = (self.scene.apply(patch), self.selected.take(), beside);
         self.sync();
         let _ = self.committed.catch_up(self.scene.take_touched().1);
         self.selected = selected;

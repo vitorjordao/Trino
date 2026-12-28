@@ -72,6 +72,7 @@ mod overlay;
 mod pacing;
 mod palette;
 mod panels;
+mod parts;
 mod play;
 mod preview;
 mod profiler;
@@ -104,6 +105,8 @@ mod ui_tests_kept;
 mod ui_tests_large;
 #[cfg(test)]
 mod ui_tests_materials;
+#[cfg(test)]
+mod ui_tests_overrides;
 #[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]

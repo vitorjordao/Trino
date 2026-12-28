@@ -11,6 +11,7 @@ pub mod lod;
 pub mod memory;
 pub mod mixer;
 pub mod net;
+pub mod overrides;
 pub mod particles;
 pub mod platforms;
 pub mod problems;

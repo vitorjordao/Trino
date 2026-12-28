@@ -130,6 +130,15 @@ impl Dialog {
         }
     }
 
+    /// Every path of an entity in it.
+    pub fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
+        match self {
+            Dialog::NewMaterial { assign: path, .. } => path.iter_mut().for_each(f),
+            Dialog::MakePrefab { path, .. } => f(path),
+            _ => {}
+        }
+    }
+
     pub fn make_prefab(path: Vec<usize>, entity_name: &str) -> Self {
         let name: String = entity_name
             .to_lowercase()

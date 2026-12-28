@@ -2775,12 +2775,18 @@ impl Viewport {
                             }
                             let on = input.animate && input.effects;
                             let tip = "Preview particle effects (with the animations)";
-                            let r = theme::toggle_icon(ui, on, icon::SPARKLE, tip);
-                            r.widget_info(|| {
-                                let kind = egui::WidgetType::Button;
-                                egui::WidgetInfo::selected(kind, true, on, "Play effects")
-                            });
-                            if r.clicked() {
+                            // (No room for it in a narrow window: View › Preview
+                            // particle effects.)
+                            let room = ui.available_width() >= 33.0;
+                            let clicked = room && {
+                                let r = theme::toggle_icon(ui, on, icon::SPARKLE, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Button;
+                                    egui::WidgetInfo::selected(kind, true, on, "Play effects")
+                                });
+                                r.clicked()
+                            };
+                            if clicked {
                                 // (On, they play: whatever held them back.)
                                 if input.animate || !input.effects {
                                     actions.push(ViewAction::ToggleEffects);

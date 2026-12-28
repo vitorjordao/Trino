@@ -69,6 +69,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
+- **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
+  open, three and a half to save and a seventh of a second for each frame of a drag; now each is
+  well under its budget (3 s, 1 s, 16 ms). Files, undo and what is on screen are the same. In a scene
+  of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
+  what is selected is drawn over the others.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
@@ -161,6 +166,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
+  while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
+  change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is
+  `resolve_for` in the memory of the last one. `Resolved::under` and `under_from` are the items of an
+  entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
+  compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
+  that are compared, in a build with debug assertions.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

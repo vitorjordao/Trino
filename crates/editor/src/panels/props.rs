@@ -16,7 +16,7 @@ use trino_scene::{
 
 use super::marks::{Marks, Row};
 use super::pickers::{self, Element};
-pub use super::pickers::{Choices, kinds_menu};
+pub use super::pickers::{Choices, Names, kinds_menu};
 use crate::app::Cmd;
 use crate::multi::blocks::{BlockEdit, Which};
 use crate::multi::clip::Part;

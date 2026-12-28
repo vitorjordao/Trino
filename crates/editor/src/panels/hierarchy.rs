@@ -42,35 +42,160 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
     }
 }
 
-fn collect(app: &App, filter: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
-    let needle = filter.to_lowercase();
-    fn matches(e: &Entity, needle: &str) -> bool {
-        e.name.to_lowercase().contains(needle) || e.children.iter().any(|c| matches(c, needle))
+/// A scene with more entities than this has only the rows in sight, and a
+/// panel's height around them, laid out: ten thousand cost the panel tens of
+/// milliseconds a frame.
+const ALL_ROWS: usize = 300;
+
+/// The rows a frame lays out, each with its place in the list.
+struct Rows {
+    laid: Vec<(usize, Row)>,
+    /// How many the list has.
+    all: usize,
+}
+
+/// The tree as the panel lists it: every row there is, laid out or not. It is
+/// made again when the tree, the library, the groups open or the search
+/// change, and not on every frame.
+#[derive(Default)]
+pub struct Outline {
+    of: Option<Of>,
+    /// In the order of the tree: by path, an instance's parts after it.
+    lines: Vec<Line>,
+}
+
+/// What an [`Outline`] was made from: the revisions of the tree, the library,
+/// the groups closed and the instances opened, and the search.
+type Of = ([u64; 4], String);
+
+struct Line {
+    /// The entity's, or for a part its instance's.
+    path: Vec<usize>,
+    depth: usize,
+    part: Option<Part>,
+}
+
+/// A row that is no entity of the document: a part of a prefab instance, shown
+/// and not edited here.
+struct Part {
+    name: String,
+    glyph: &'static str,
+    visible: bool,
+}
+
+impl Outline {
+    /// Bring it up to `app` with the search `filter`.
+    fn follow(&mut self, app: &mut App, filter: &str) {
+        app.doc.sync();
+        let revs = [
+            app.doc.tree_rev(),
+            app.lib.rev(),
+            app.collapsed.rev(),
+            app.expanded.rev(),
+        ];
+        let same = |(r, f): &Of| *r == revs && f == filter;
+        if self.of.as_ref().is_some_and(same) {
+            return;
+        }
+        self.of = Some((revs, filter.into()));
+        self.lines.clear();
+        let needle = filter.to_lowercase();
+        self.list(app, &app.doc.scene.entities, &mut Vec::new(), &needle);
     }
-    fn rec(
-        app: &App,
-        list: &[Entity],
-        path: &mut Vec<usize>,
-        depth: usize,
-        needle: &str,
-        rows: &mut Vec<Row>,
-    ) {
+
+    /// Add the rows of `list`, under `path`; whether there are any.
+    fn list(&mut self, app: &App, list: &[Entity], path: &mut Vec<usize>, needle: &str) -> bool {
+        fn found(e: &Entity, needle: &str) -> bool {
+            e.name.to_lowercase().contains(needle) || e.children.iter().any(|c| found(c, needle))
+        }
+        let from = self.lines.len();
         for (i, e) in list.iter().enumerate() {
-            if !needle.is_empty() && !matches(e, needle) {
-                continue;
-            }
+            trino_scene::tally::visit();
             path.push(i);
-            let (glyph, color) = entity_glyph(e);
+            let at = self.lines.len();
+            self.lines.push(Line {
+                path: path.clone(),
+                depth: path.len() - 1,
+                part: None,
+            });
             // Prefab instances start collapsed (their parts are read-only).
-            let expanded = if e.prefab.is_some() {
+            let open = if e.prefab.is_some() {
                 app.expanded.contains(path)
             } else {
                 !app.collapsed.contains(path) || !needle.is_empty()
             };
-            rows.push(Row {
-                path: path.clone(),
+            let mut below = false;
+            if open {
+                // Prefab contents (read-only preview).
+                if let Some(inst) = &e.prefab
+                    && let Ok((root, _)) = app.lib.expand(inst)
+                {
+                    self.parts(&root.children, path, path.len());
+                }
+                below = self.list(app, &e.children, path, needle);
+            }
+            let shown = needle.is_empty() || below || {
+                let under = if open { &[] } else { &e.children[..] };
+                e.name.to_lowercase().contains(needle) || under.iter().any(|c| found(c, needle))
+            };
+            if !shown {
+                self.lines.truncate(at);
+            }
+            path.pop();
+        }
+        self.lines.len() > from
+    }
+
+    fn parts(&mut self, list: &[Entity], owner: &[usize], depth: usize) {
+        for e in list {
+            self.lines.push(Line {
+                path: owner.to_vec(),
                 depth,
+                part: Some(Part {
+                    name: e.name.clone(),
+                    glyph: entity_glyph(e).0,
+                    visible: e.visible,
+                }),
+            });
+            self.parts(&e.children, owner, depth + 1);
+        }
+    }
+
+    /// Which row is the entity's at `path`.
+    fn row_of(&self, path: &[usize]) -> Option<usize> {
+        let at = self.lines.partition_point(|l| l.path.as_slice() < path);
+        self.lines.get(at).filter(|l| l.path == path).map(|_| at)
+    }
+
+    /// The rows `in_sight`, and those of the entities in `always` wherever
+    /// they are: the one to scroll to, the one being renamed or dragged.
+    fn rows(&self, app: &App, in_sight: std::ops::Range<usize>, always: &[Vec<usize>]) -> Rows {
+        let all = self.lines.len();
+        let mut lay: Vec<usize> = (in_sight.start.min(all)..in_sight.end.min(all)).collect();
+        lay.extend(always.iter().filter_map(|p| self.row_of(p)));
+        lay.sort_unstable();
+        lay.dedup();
+        let row = |at: usize| {
+            let line = &self.lines[at];
+            let path = line.path.clone();
+            if let Some(part) = &line.part {
+                return Some(Row {
+                    path,
+                    depth: line.depth,
+                    name: part.name.clone(),
+                    glyph: part.glyph,
+                    color: c::PREFAB.gamma_multiply(0.7),
+                    has_children: false,
+                    visible: part.visible,
+                    prefab: None,
+                    ghost: true,
+                });
+            }
+            let e = app.doc.scene.get(&path)?;
+            let (glyph, color) = entity_glyph(e);
+            Some(Row {
+                path,
+                depth: line.depth,
                 name: e.name.clone(),
                 glyph,
                 color,
@@ -78,47 +203,14 @@ fn collect(app: &App, filter: &str) -> Vec<Row> {
                 visible: e.visible,
                 prefab: e.prefab.as_ref().map(|p| p.path.clone()),
                 ghost: false,
-            });
-            if expanded {
-                // Prefab contents (read-only preview).
-                if let Some(inst) = &e.prefab
-                    && let Ok((root, _)) = app.lib.expand(inst)
-                {
-                    for part in &root.children {
-                        ghost_rows(part, path, depth + 1, rows);
-                    }
-                }
-                rec(app, &e.children, path, depth + 1, needle, rows);
-            }
-            path.pop();
+            })
+        };
+        let laid = lay.into_iter().filter_map(|at| Some((at, row(at)?)));
+        Rows {
+            laid: laid.collect(),
+            all,
         }
     }
-    fn ghost_rows(e: &Entity, owner: &[usize], depth: usize, rows: &mut Vec<Row>) {
-        let (glyph, _) = entity_glyph(e);
-        rows.push(Row {
-            path: owner.to_vec(),
-            depth,
-            name: e.name.clone(),
-            glyph,
-            color: c::PREFAB.gamma_multiply(0.7),
-            has_children: false,
-            visible: e.visible,
-            prefab: None,
-            ghost: true,
-        });
-        for child in &e.children {
-            ghost_rows(child, owner, depth + 1, rows);
-        }
-    }
-    rec(
-        app,
-        &app.doc.scene.entities,
-        &mut Vec::new(),
-        0,
-        &needle,
-        &mut rows,
-    );
-    rows
 }
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
@@ -161,8 +253,30 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 
     let filter = app.hierarchy_filter.clone();
-    let rows = collect(app, &filter);
-    if rows.is_empty() {
+    let row_h = 24.0;
+    let gap = ui.spacing().item_spacing.y;
+    let in_sight = if app.doc.entities() <= ALL_ROWS {
+        0..usize::MAX
+    } else {
+        let (top, clip) = (ui.cursor().min.y, ui.clip_rect());
+        let row = |y: f32| ((y - top) / (row_h + gap)).max(0.0) as usize;
+        row(clip.min.y - clip.height())..row(clip.max.y + clip.height()) + 1
+    };
+    let always = [
+        reveal.clone(),
+        app.renaming.as_ref().map(|(p, _)| p.clone()),
+        egui::DragAndDrop::payload::<RowDrag>(ui.ctx()).map(|d| d.0.clone()),
+    ];
+    let always: Vec<_> = always.into_iter().flatten().collect();
+    let mut outline = std::mem::take(&mut app.outline);
+    outline.follow(app, &filter);
+    let rows = outline.rows(app, in_sight, &always);
+    app.outline = outline;
+    #[cfg(test)]
+    {
+        app.tally.rows = rows.laid.len();
+    }
+    if rows.all == 0 {
         if app.doc.scene.entities.is_empty() {
             theme::empty_state(
                 ui,
@@ -215,20 +329,38 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut expand_toggle: Option<(Vec<usize>, bool)> = None;
     let mut rename_commit: Option<(Vec<usize>, String)> = None;
     let selected = app.doc.sel.active().cloned();
-    let extra = app.doc.sel.others().to_vec();
-    let row_h = 24.0;
+    // The rows laid out that are selected. (The selection can be as long as
+    // the list.)
+    let laid: std::collections::HashSet<&[usize]> =
+        rows.laid.iter().map(|(_, r)| r.path.as_slice()).collect();
+    let others = app.doc.sel.others().iter();
+    let extra: std::collections::HashSet<&[usize]> = others
+        .filter_map(|p| laid.get(p.as_slice()).copied())
+        .collect();
     // A rename whose row is not drawn (filtered out by the search) has no
     // field to end it: it is dropped below, or the field would appear and
     // take the keyboard whenever the row came back.
     let was_renaming = app.renaming.is_some();
     let mut rename_shown = false;
-    for row in &rows {
+    // The room of `n` rows that are not laid out. (Each takes a widget id all
+    // the same: a row keeps its own as the list scrolls.)
+    let skip = |ui: &mut egui::Ui, n: usize| {
+        if n > 0 {
+            let h = n as f32 * (row_h + gap) - gap;
+            ui.allocate_space(Vec2::new(ui.available_width(), h));
+            ui.skip_ahead_auto_ids(n - 1);
+        }
+    };
+    let mut next = 0;
+    for (at, row) in &rows.laid {
+        skip(ui, at - next);
+        next = at + 1;
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), row_h),
             Sense::click_and_drag(),
         );
-        let is_sel =
-            !row.ghost && (selected.as_ref() == Some(&row.path) || extra.contains(&row.path));
+        let is_sel = !row.ghost
+            && (selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice()));
         if !row.ghost && reveal.as_ref() == Some(&row.path) {
             ui.scroll_to_rect(rect, None);
         }
@@ -462,6 +594,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    skip(ui, rows.all - next);
+
     // Empty area: drop to unparent, click to deselect.
     let rest = ui.available_rect_before_wrap();
     let rest = Rect::from_min_size(rest.min, Vec2::new(rest.width(), rest.height().max(40.0)));
@@ -493,7 +627,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     resp.context_menu(|ui| create_menu(app, ui, None));
 
     for p in toggles {
-        if let Some(e) = app.doc.scene.get_mut(&p) {
+        if let Some(mut e) = app.doc.scene.own(&p) {
             e.visible = !e.visible;
         }
     }
@@ -510,7 +644,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.renaming = None;
     }
     if let Some((p, name)) = rename_commit
-        && let Some(e) = app.doc.scene.get_mut(&p)
+        && let Some(mut e) = app.doc.scene.own(&p)
         && !name.trim().is_empty()
     {
         e.name = name.trim().to_string();

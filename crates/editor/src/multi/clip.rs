@@ -136,7 +136,7 @@ impl Pasted {
 /// Give the values `text` has to `part` of each entity at `paths`; an error
 /// says why it gives none.
 pub fn paste(
-    scene: &mut trino_scene::Scene,
+    scene: &mut crate::changes::Tracked,
     paths: &[Vec<usize>],
     part: &Part,
     text: &str,
@@ -165,12 +165,12 @@ pub fn paste(
         }
     };
     for path in paths {
-        let Some(e) = scene.get_mut(path) else {
+        let Some(mut e) = scene.own(path) else {
             continue;
         };
         let done = match &edit {
-            Some(edit) => edit.apply(e, schema),
-            None => values.put(e),
+            Some(edit) => edit.apply(&mut e, schema),
+            None => values.put(&mut e),
         };
         *(if done { &mut to.done } else { &mut to.left }) += 1;
     }

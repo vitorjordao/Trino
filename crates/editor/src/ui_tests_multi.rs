@@ -9,6 +9,7 @@ use egui_kittest::kittest::{NodeT, Queryable};
 use trino_scene::{BlockRef, Entity, PropValue, Scene, ShapeDef};
 
 use crate::app::{App, AssetSel, Cmd, Tab};
+use crate::large_scene::{busy, level};
 use crate::panels::assets::AssetTab;
 use crate::panels::pickers;
 use crate::ui_tests::{
@@ -1197,52 +1198,6 @@ fn an_inspector_of_several_fits() {
     }
 }
 
-/// The time this thread has had a processor for: what else the machine does
-/// changes it little.
-fn busy() -> std::time::Duration {
-    #[cfg(target_os = "linux")]
-    {
-        unsafe extern "C" {
-            fn clock_gettime(clock: i32, to: *mut [i64; 2]) -> i32;
-        }
-        let mut t = [0i64; 2];
-        // SAFETY: `t` is a `timespec` of a 64-bit Linux, written whole; 3 is
-        // CLOCK_THREAD_CPUTIME_ID.
-        if unsafe { clock_gettime(3, &mut t) } == 0 {
-            return std::time::Duration::new(t[0] as u64, t[1] as u32);
-        }
-    }
-    static START: std::sync::LazyLock<std::time::Instant> =
-        std::sync::LazyLock::new(std::time::Instant::now);
-    START.elapsed()
-}
-
-/// A level of the shape of issue #329's: `n` entities in groups of fifty, a
-/// collider on three in ten, data on one in two.
-fn level(n: usize) -> Scene {
-    let mut s = Scene::new("large");
-    for g in 0..n / 50 {
-        let mut group = Entity::new(format!("group-{g:03}"));
-        for i in g * 50 + 1..(g + 1) * 50 {
-            let mut e = Entity::new(format!("part-{i:05}")).at([i as f32, 0.0, g as f32]);
-            if i % 10 < 3 {
-                e.collider = Some(Default::default());
-            }
-            if i % 2 == 0 {
-                e.props = Some(
-                    trino_scene::PropsComponent::new("patrol")
-                        .with("speed", PropValue::F32(1.5))
-                        .with("sight", PropValue::F32(4.0))
-                        .with("door", PropValue::Entity("group-000/part-00001".into())),
-                );
-            }
-            group.children.push(e);
-        }
-        s.entities.push(group);
-    }
-    s
-}
-
 /// On ten thousand entities a reference opens, is searched and stays open
 /// within a frame's time: the names are worked out once, filtered once for
 /// what is typed, and the rows in view are all that is laid out. No window.
@@ -1255,17 +1210,17 @@ fn a_reference_opens_within_a_frame_on_ten_thousand_entities() {
     let scene = level(10_000);
     let resolved = trino_scene::resolve(&scene, &Default::default(), 0.0);
     assert_eq!(resolved.items.len(), 10_000);
-    let state = Rc::new(RefCell::new((String::new(), 1u64)));
+    let state = Rc::new(RefCell::new((String::new(), pickers::Names::default())));
     let spent = Rc::new(RefCell::new(0.0f32));
     let (now, took) = (state.clone(), spent.clone());
     let mut h = Harness::builder()
         .with_size(egui::vec2(400.0, 500.0))
         .build_ui(move |ui| {
-            let (name, stamp) = &mut *now.borrow_mut();
+            let (name, names) = &mut *now.borrow_mut();
             let choices = pickers::Choices {
                 assets: Vec::new(),
                 scene: &resolved,
-                stamp: *stamp,
+                names,
                 prefab_root: None,
                 asked: Default::default(),
             };
@@ -1277,40 +1232,52 @@ fn a_reference_opens_within_a_frame_on_ten_thousand_entities() {
         });
     crate::theme::install(&h.ctx);
     h.run_steps(3);
-    use pickers::work::{FILTERS, LISTS, ROWS};
-    let count = || (LISTS.get(), FILTERS.get());
+    use pickers::work::{FILTERS, LISTS, NAMES, ROWS};
+    let count = || (NAMES.get(), LISTS.get(), FILTERS.get());
     let mut best = f32::MAX;
     for i in 0..5 {
+        NAMES.set(0);
         LISTS.set(0);
         FILTERS.set(0);
         ROWS.set(0);
         *spent.borrow_mut() = 0.0;
         h.get_by_label("Target").click_accesskit();
         h.run_steps(4);
-        assert_eq!(count(), (1, 1), "worked out once, on opening ({i})");
+        assert_eq!(count(), (1, 1, 1), "worked out once, on opening ({i})");
         assert!(ROWS.get() < 200, "{} rows laid out", ROWS.get());
         best = best.min(*spent.borrow());
-        if i == 4 {
-            break;
-        }
         egui::Popup::close_all(&h.ctx);
         h.run_steps(4);
+        state.borrow_mut().1 = Default::default();
     }
     eprintln!("opening a reference on 10,000 entities: {best:.2} ms at most a frame");
     assert!(best < FRAME_MS, "{best} ms in one frame");
 
-    // Typed: filtered once more, with the names it has.
+    // Opened again on the same scene, the names are there. Typed: filtered
+    // once more.
+    let open = |h: &mut Harness<'_, ()>| {
+        NAMES.set(0);
+        LISTS.set(0);
+        FILTERS.set(0);
+        h.get_by_label("Target").click_accesskit();
+        h.run_steps(4);
+    };
+    open(&mut h);
+    egui::Popup::close_all(&h.ctx);
+    h.run_steps(4);
+    open(&mut h);
+    assert_eq!(count(), (0, 1, 1));
     *spent.borrow_mut() = 0.0;
     h.get_by_label("Search options").type_text("part-09876");
     h.run_steps(5);
-    assert_eq!(count(), (1, 2));
+    assert_eq!(count(), (0, 1, 2));
     assert!(h.query_by_label("group-197/part-09876").is_some());
     let typed = *spent.borrow();
     eprintln!("typing in it: {typed:.2} ms at most a frame");
     // The scene is another one: worked out again, with the words kept.
-    state.borrow_mut().1 += 1;
+    state.borrow_mut().1 = Default::default();
     h.run_steps(3);
-    assert_eq!(count(), (2, 3));
+    assert_eq!(count(), (1, 2, 3));
     assert!(h.query_by_label("group-197/part-09876").is_some());
     h.key_press(egui::Key::Enter);
     h.run_steps(3);
@@ -1331,10 +1298,10 @@ fn a_selection_of_thousands_is_looked_at_once() {
     let mut watch = Watch::default();
     let was = alone(&mut doc.scene, &path).unwrap();
     let from = busy();
-    let first = watch.mixed(&doc, &was);
+    let first = watch.mixed(&mut doc, &was);
     let look = busy() - from;
     assert_eq!(first.others, 9_799);
-    let again = watch.mixed(&doc, &was);
+    let again = watch.mixed(&mut doc, &was);
     assert!(
         std::rc::Rc::ptr_eq(&first, &again),
         "nothing changed: not looked at"
@@ -1351,7 +1318,7 @@ fn a_selection_of_thousands_is_looked_at_once() {
     doc.commit(true);
     let was = alone(&mut doc.scene, &path).unwrap();
     assert!(
-        !std::rc::Rc::ptr_eq(&first, &watch.mixed(&doc, &was)),
+        !std::rc::Rc::ptr_eq(&first, &watch.mixed(&mut doc, &was)),
         "edited: again"
     );
     assert!(doc.undo());

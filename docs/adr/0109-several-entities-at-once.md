@@ -104,8 +104,9 @@ red that it does not take it), and has a button that goes to what is named.
 A name leads to the first entity that has it, so one dropped that another hides (two of a name, or one called
 `a/b` beside the `b` in `a`), and one that is hidden, is refused with the reason.
 
-The names are worked out when the list opens and again when the document has another edit; what is typed filters
-them once; only the rows in view are laid out. `Choices::stamp` says which edit of which document the resolved scene is of.
+The names are worked out when a list first opens and kept until the scene has others (`pickers::Names`, which the app
+starts anew when it resolves the scene whole, ADR 0099); what is typed filters them once; only the rows in view are laid
+out.
 
 On 10,000 entities of the shape of issue #329's (groups of fifty, data on one in two), what the field takes of the
 processor in its most expensive frame (five runs of the test, a development build, Ryzen 7 7700):

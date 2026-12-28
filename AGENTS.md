@@ -76,8 +76,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   (scene camera at N64/3DS/PC resolution and look), Hierarchy tree (parenting by drag,
   rename, visibility, prefab instances), Inspector (components, inline material editing,
   prefab overrides, scene environment), Assets browser (rendered thumbnails), Console,
-  toasts, status bar. Snapshot **undo/redo**, copy/paste entities **as RON** (Ctrl+C/V —
-  round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
+  toasts, status bar. **Undo/redo** (a step holds what the edit changed), copy/paste entities **as
+  RON** (Ctrl+C/V — round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
   scene (`TRINO_SCENE`, live reload) or the game, in a separate process. Every UI action
   writes a text file.
   Agent hooks: the `editor` skill.

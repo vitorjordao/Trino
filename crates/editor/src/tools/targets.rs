@@ -18,7 +18,7 @@ use eframe::egui::{Pos2, Vec2};
 use trino_core::physics::{Solid, raycast_solids};
 use trino_core::render3d::Mesh;
 use trino_core::{Aabb, Blend, Mat34, SpriteId, SubmeshSurface, Vec3};
-use trino_scene::DrawItem;
+use trino_scene::{DrawItem, Resolved};
 
 use super::group;
 use super::snap::Snap;
@@ -698,32 +698,36 @@ pub struct Body {
 }
 
 impl Body {
-    /// What `items` draw of the entities at `paths` and below them.
+    /// What is drawn in `all` of the entities at `paths` and below them.
     pub fn new(
-        items: &[DrawItem],
+        all: &Resolved,
         project: &Project,
         paths: &[Vec<usize>],
         colliders: bool,
         work: &mut Work,
     ) -> Body {
         let models = models(project);
-        let paths: HashSet<&[usize]> = paths.iter().map(Vec::as_slice).collect();
+        let selected: HashSet<&[usize]> = paths.iter().map(Vec::as_slice).collect();
         let mut body = Body {
             things: Vec::new(),
             origins: Vec::new(),
         };
-        for item in items {
-            if paths.contains(item.owner.as_slice()) && !item.from_prefab {
-                body.origins.push(translation(&item.matrix));
-            }
-            if (1..=item.owner.len()).any(|n| paths.contains(&item.owner[..n])) {
+        // (Each once, in the scene's order.)
+        let mut from = 0;
+        for path in crate::ops::top_level(paths) {
+            let part = all.under_from(from, &path);
+            from = part.end;
+            work.gathered += part.len();
+            for item in &all.items[part] {
+                if selected.contains(item.owner.as_slice()) && !item.from_prefab {
+                    body.origins.push(translation(&item.matrix));
+                }
                 // (One with no collider is still as big as it is.)
                 let thing = Thing::of(&models, item, colliders);
                 let thing = thing.or_else(|| Thing::of(&models, item, false));
                 body.things.extend(thing);
             }
         }
-        work.gathered += items.len();
         body
     }
 

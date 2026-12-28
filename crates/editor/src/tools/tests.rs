@@ -26,6 +26,7 @@ struct World {
     resolved: Resolved,
     lib: Library,
     palettes: trino_scene::access::PalettesDef,
+    index: crate::index::Index,
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
@@ -73,7 +74,7 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         events: Default::default(),
         thumb: None,
         logical,
-        tmdl,
+        tmdl: tmdl.into(),
     }
 }
 
@@ -107,6 +108,7 @@ impl World {
             resolved: Resolved::default(),
             lib: Library::default(),
             palettes: Default::default(),
+            index: Default::default(),
         };
         w.resolve();
         w
@@ -137,9 +139,10 @@ impl World {
             project: &self.project,
             selected: Some(selected),
             extra,
+            index: &self.index,
+            content: Default::default(),
             scene_rev: 0,
             rev: 1,
-            time: 0.0,
             animate: false,
             lod_preview: None,
             budgets: None,
@@ -539,6 +542,32 @@ fn the_center_is_the_middle_of_what_is_drawn() {
     assert_eq!(tools.work.gathered, 2 * once);
 }
 
+/// The center is that of what is selected now: another selection of the same
+/// scene, or the same with one more.
+#[test]
+fn the_center_follows_the_selection() {
+    let w = World::new(vec![
+        drawn("a", "box", [0.0; 3]),
+        drawn("b", "box", [4.0, 0.0, 0.0]),
+        drawn("c", "box", [8.0, 0.0, 0.0]),
+    ]);
+    let proj = view(Vec3::new(0.0, 2.0, -20.0), Vec3::ZERO);
+    let mut tools = Tools {
+        pivot: Pivot::Center,
+        ..Default::default()
+    };
+    let mut center = |active: usize, extra: &[Vec<usize>]| {
+        let path = [active];
+        let g = tools.gizmo(GizmoMode::Translate, &proj, &w.input(&path, extra));
+        g.unwrap().origin.x
+    };
+    assert_eq!(center(0, &[]), 0.0);
+    assert_eq!(center(1, &[]), 4.0);
+    assert_eq!(center(1, &[vec![0]]), 2.0);
+    assert_eq!(center(1, &[vec![0], vec![2]]), 4.0);
+    assert_eq!(center(1, &[vec![2]]), 6.0);
+}
+
 /// The space decides the gizmo's axes.
 #[test]
 fn the_gizmo_follows_the_space() {
@@ -877,7 +906,7 @@ fn a_pane_of_a_model_hides_nothing() {
             }
         }
         let mut a = asset("pane", primitive::Shape::Box { size: [6.0; 3] });
-        a.tmdl = m.encode().unwrap();
+        a.tmdl = m.encode().unwrap().into();
         a
     };
     let world = |a: ModelAsset, surfaces: &[u8]| {
@@ -945,7 +974,7 @@ fn hidden_corners_do_not_use_the_looks_up() {
         m.colors.extend(behind.colors);
         m.indices.extend(behind.indices.iter().map(|i| i + first));
         let mut a = asset("both", primitive::Shape::Box { size: [4.0; 3] });
-        a.tmdl = m.encode().unwrap();
+        a.tmdl = m.encode().unwrap().into();
         let mut w = World::new(vec![
             drawn("a", "box", [-6.0, 0.0, 0.0]),
             drawn("both", "both", [0.0; 3]),
@@ -1022,7 +1051,7 @@ fn big() -> World {
     let tmdl = ball.build().encode().unwrap();
     for i in 0..2000 {
         let mut a = asset(&format!("m{i}"), primitive::Shape::Box { size: [0.8; 3] });
-        a.tmdl = tmdl.clone();
+        a.tmdl = tmdl.clone().into();
         w.project.models.insert(a.logical.clone(), a);
     }
     w.scene.entities = (0..10_000usize)

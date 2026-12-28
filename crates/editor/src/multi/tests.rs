@@ -747,7 +747,7 @@ fn an_override_is_compared_whatever_form_it_is_in() {
     }
     assert_eq!(of(&d, 3, "leg", "hp"), Some(PropValue::I32(5)));
     // An edit that is not for a part leaves it in the form it is in.
-    d.scene = was.clone();
+    *d.scene = was.clone();
     asked(
         &mut d,
         |e| e.prefab.as_mut().unwrap().overrides[1].tint = Some([9; 4]),
@@ -759,6 +759,18 @@ fn an_override_is_compared_whatever_form_it_is_in() {
         let leg = fields::override_of(d.scene.entities[i].prefab.as_ref().unwrap(), "leg");
         assert_eq!(leg.tint, Some([9; 4]));
     }
+    // One taken off goes from who has it in the other form too.
+    let hp = |hp: u8| {
+        inst(&format!(
+            r#"(target: "bulb", props: [(key: "speed", value: F32(1.5)), (key: "hp", value: I32({hp}))])"#
+        ))
+    };
+    let mut d = doc(&[&hp(7), &hp(8)]);
+    let without = entity(&inst(
+        r#"(target: "bulb", blocks: [(kind: "patrol", fields: [(key: "speed", value: F32(1.5))])])"#,
+    ));
+    asked(&mut d, |e| *e = without, |e| e.forms = forms.clone());
+    assert_eq!([0, 1].map(|i| of(&d, i, "bulb", "hp")), [None, None]);
 }
 
 /// Ticked in one, an override of a part goes to the instances without it, and
@@ -895,7 +907,9 @@ fn a_value_that_is_no_number_is_no_edit() {
     let of = |x: &str| {
         format!(
             r#"(name: "e", transform: (pos: ({x}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), props: Some((kind: "k", fields: [
-                (key: "l", value: F32s([{x}, 1.0]))])))"#
+                (key: "l", value: F32s([{x}, 1.0]))])),
+                model: Some((path: "models/a", lod: [(distance: 5.0,
+                    platforms: (n64: Some(At({x}))))])))"#
         )
     };
     let mut d = doc(&[&of("NaN"), &of("2.0")]);
@@ -994,33 +1008,33 @@ fn another_prefab_leaves_no_override_of_the_old_one() {
     }
 }
 
-/// The marks and the names of the rooms are worked out again after an edit,
-/// for another selection, and only then.
+/// The marks are worked out again after an edit, one of this frame too, and
+/// for another selection; only then.
 #[test]
 fn what_is_kept_of_a_selection_follows_the_scene() {
-    let room = r#"(name: "room", vis: Some(Cell(size: (1.0, 1.0, 1.0))))"#;
-    let mut d = doc(&[r#"(name: "a")"#, r#"(name: "b", visible: false)"#, room]);
+    let mut d = doc(&[
+        r#"(name: "a")"#,
+        r#"(name: "b", visible: false)"#,
+        r#"(name: "c")"#,
+    ]);
     let mut watch = Watch::default();
-    let shown = |d: &Doc| d.scene.entities[0].clone();
+    let mut look = |d: &mut Doc| {
+        let shown = d.scene.entities[0].clone();
+        watch.mixed(d, &shown)
+    };
     let visible = |m: &Mixed| m.count(At::of("visible"));
-    let first = watch.mixed(&d, &shown(&d));
+    let first = look(&mut d);
     assert_eq!((first.others, visible(&first)), (2, 1));
-    assert!(Rc::ptr_eq(&first, &watch.mixed(&d, &shown(&d))));
-    // An edit in progress is told; one that ended is in the number.
+    assert!(Rc::ptr_eq(&first, &look(&mut d)));
+    // The undo step of an edit in progress is not there yet.
     let done = frame(&mut d, &["visible"], false, |_| {});
     assert!(done.edited);
-    watch.edited();
-    assert_eq!(visible(&watch.mixed(&d, &shown(&d))), 0);
+    assert_eq!(visible(&look(&mut d)), 0);
     d.commit(true);
     d.scene.entities[1].visible = false;
-    d.commit(true);
-    assert_eq!(visible(&watch.mixed(&d, &shown(&d))), 1);
+    assert_eq!(visible(&look(&mut d)), 1);
     d.select_many(vec![vec![0], vec![2]]);
-    assert_eq!(watch.mixed(&d, &shown(&d)).others, 1);
-    assert_eq!(watch.cells(&d).as_slice(), ["room"]);
-    d.scene.entities[2].name = "hall".into();
-    d.commit(true);
-    assert_eq!(watch.cells(&d).as_slice(), ["hall"]);
+    assert_eq!(look(&mut d).others, 1);
 }
 
 /// A block takes a field it lacks with the values pasted on it.
@@ -1034,6 +1048,7 @@ fn a_field_a_block_lacks_is_pasted() {
     let mut scene = Scene::new("t");
     scene.entities = vec![Entity::new("b")];
     scene.entities[0].set_blocks(vec![speed(5.0)]);
+    let mut scene = Tracked::new(scene);
     paste(&mut scene, &[vec![0]], &part, &text, Some(&schema())).unwrap();
     assert_eq!(scene.entities[0].blocks().next(), from.blocks().next());
 }
@@ -1561,7 +1576,7 @@ fn a_block_edit_is_done_to_the_same_block_of_each() {
         s.entities.iter().map(one).collect()
     };
     let done = |edit: BlockEdit| {
-        let mut s2 = scene.clone();
+        let mut s2 = Tracked::new(scene.clone());
         let left = edit.apply_all(&mut s2, &paths, Some(&s));
         (left, shape(&s2))
     };

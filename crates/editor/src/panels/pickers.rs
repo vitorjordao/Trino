@@ -4,10 +4,11 @@
 //! what is named.
 //!
 //! A scene may have ten thousand entities. Their names are worked out when a
-//! list opens, and again when the scene changes under it; what is typed
-//! filters them once; only the rows in view are laid out.
+//! list first opens and kept ([`Names`]) until the scene has others; what is
+//! typed filters them once; only the rows in view are laid out.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, RichText};
@@ -21,13 +22,36 @@ use crate::panels::hierarchy::RowDrag;
 use crate::theme::{self, c, icon, several};
 use crate::viewport::AssetPayload;
 
+/// The options of a list: each one's text, and what it is.
+pub type List<T> = Arc<Vec<(String, T)>>;
+
+/// The entities and blocks of a scene that references can name: lists as long
+/// as it, each made when one first opens and kept until an entity or a block
+/// may be another one (then the app starts this anew).
+pub struct Names {
+    /// Another number than any other's.
+    rev: u64,
+    entities: OnceCell<List<()>>,
+    /// By their kind.
+    blocks: OnceCell<HashMap<String, List<BlockRef>>>,
+}
+
+impl Default for Names {
+    fn default() -> Names {
+        Names {
+            rev: crate::changes::new_rev(),
+            entities: OnceCell::new(),
+            blocks: OnceCell::new(),
+        }
+    }
+}
+
 /// What the reference and asset pickers offer.
 pub struct Choices<'a> {
     /// Logical paths (`models/boar`).
     pub assets: Vec<String>,
     pub scene: &'a Resolved,
-    /// Another number when `scene` is another one.
-    pub stamp: u64,
+    pub names: &'a Names,
     /// The root's name in a prefab's own document: references are relative
     /// to it there.
     pub prefab_root: Option<String>,
@@ -49,25 +73,38 @@ impl Choices<'_> {
         })
     }
 
-    pub fn entities(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.nodes().map(|(name, _)| name).collect();
-        names.sort();
-        names.dedup();
-        names
+    pub fn entities(&self) -> List<()> {
+        let all = self.names.entities.get_or_init(|| {
+            #[cfg(test)]
+            work::add(&work::NAMES);
+            let mut names: Vec<String> = self.nodes().map(|(name, _)| name).collect();
+            names.sort();
+            names.dedup();
+            plain(names)
+        });
+        all.clone()
     }
 
     /// The blocks of `kind` a reference can point at, in the scene's order.
-    fn blocks(&self, kind: &str) -> Vec<(String, BlockRef)> {
-        let mut all = Vec::new();
-        for (entity, item) in self.nodes() {
-            let of_kind = numbered(item.blocks()).filter(|(_, p)| p.kind == kind);
-            all.extend(of_kind.map(|(nth, _)| {
-                let entity = entity.clone();
-                let to = BlockRef { entity, nth };
-                (block_text(&to), to)
-            }));
-        }
-        all
+    pub fn blocks(&self, kind: &str) -> List<BlockRef> {
+        let all = self.names.blocks.get_or_init(|| {
+            #[cfg(test)]
+            work::add(&work::NAMES);
+            let mut all = HashMap::<String, Vec<(String, BlockRef)>>::new();
+            for (entity, item) in self.nodes() {
+                for (nth, p) in numbered(item.blocks()) {
+                    let entity = entity.clone();
+                    let to = BlockRef { entity, nth };
+                    let to = (block_text(&to), to);
+                    match all.get_mut(&p.kind) {
+                        Some(of_kind) => of_kind.push(to),
+                        None => drop(all.insert(p.kind.clone(), vec![to])),
+                    }
+                }
+            }
+            all.into_iter().map(|(k, l)| (k, Arc::new(l))).collect()
+        });
+        all.get(kind).cloned().unwrap_or_default()
     }
 
     /// How a reference names the entity at `path`, a row of the Hierarchy; an
@@ -145,11 +182,13 @@ struct Search {
     found: Arc<Vec<usize>>,
 }
 
-/// How many times a list was worked out or filtered: the tests count it.
+/// How many times the names of a scene were gone through, a list asked for its
+/// options or filtered, a row laid out: the tests count it.
 #[cfg(test)]
 pub mod work {
     use std::cell::Cell;
     thread_local! {
+        pub static NAMES: Cell<usize> = const { Cell::new(0) };
         pub static LISTS: Cell<usize> = const { Cell::new(0) };
         pub static FILTERS: Cell<usize> = const { Cell::new(0) };
         pub static ROWS: Cell<usize> = const { Cell::new(0) };
@@ -318,7 +357,7 @@ impl<'a> Combo<'a> {
     pub fn show<T: Clone + Send + Sync + 'static>(
         &self,
         ui: &mut egui::Ui,
-        options: &dyn Fn() -> Vec<(String, T)>,
+        options: &dyn Fn() -> List<T>,
     ) -> (Option<Option<(String, T)>>, egui::Response) {
         let none = self.none.unwrap_or("(none)");
         let shown = match self.shown {
@@ -340,13 +379,13 @@ impl<'a> Combo<'a> {
             ui.set_max_width(width);
             combo.show_ui(ui, |ui| {
                 let id = ui.id().with("options");
-                let before = kept::<Arc<Vec<(String, T)>>>(ui, id);
+                let before = kept::<List<T>>(ui, id);
                 let all = match before.filter(|k| k.stamp == self.stamp) {
                     Some(k) => k.what,
                     None => {
                         #[cfg(test)]
                         work::add(&work::LISTS);
-                        Arc::new(options())
+                        options()
                     }
                 };
                 keep(ui, id, self.stamp, all.clone());
@@ -372,8 +411,8 @@ impl<'a> Combo<'a> {
 }
 
 /// The options of a list that are their own text.
-pub fn plain(names: impl IntoIterator<Item = String>) -> Vec<(String, ())> {
-    names.into_iter().map(|n| (n, ())).collect()
+pub fn plain(names: impl IntoIterator<Item = String>) -> List<()> {
+    Arc::new(names.into_iter().map(|n| (n, ())).collect())
 }
 
 /// What of `T` is dropped on `resp`, which shows that it takes it, or in red
@@ -470,7 +509,7 @@ pub fn asset(
         none: unset,
         ..Combo::new(name, now, beside(ui))
     };
-    let all = || names().into_iter().map(|n| (n.clone(), n)).collect();
+    let all = || Arc::new(names().into_iter().map(|n| (n.clone(), n)).collect());
     asset_combo(ui, &combo, now, &all, ask)
 }
 
@@ -480,7 +519,7 @@ pub fn asset_combo(
     ui: &mut egui::Ui,
     combo: &Combo,
     now: &str,
-    options: &dyn Fn() -> Vec<(String, String)>,
+    options: &dyn Fn() -> List<String>,
     ask: &mut dyn FnMut(Cmd),
 ) -> Option<String> {
     let (picked, resp) = combo.show(ui, options);
@@ -515,10 +554,10 @@ fn select_button(ui: &mut egui::Ui, to: &str, choices: &Choices, name: &str) {
 pub fn entity(ui: &mut egui::Ui, v: &mut String, choices: &Choices, name: &str) {
     let combo = Combo {
         none: Some("(none)"),
-        stamp: choices.stamp,
+        stamp: choices.names.rev,
         ..Combo::new(name, v, beside(ui))
     };
-    let (picked, resp) = combo.show(ui, &|| plain(choices.entities()));
+    let (picked, resp) = combo.show(ui, &|| choices.entities());
     let dropped = row_dropped(ui, &resp, choices, Ok);
     select_button(ui, v, choices, name);
     if let Some(p) = picked {
@@ -534,7 +573,7 @@ pub fn block(ui: &mut egui::Ui, v: &mut BlockRef, kind: &str, choices: &Choices,
     let now = block_text(v);
     let combo = Combo {
         none: Some("(none)"),
-        stamp: choices.stamp,
+        stamp: choices.names.rev,
         ..Combo::new(name, &now, beside(ui))
     };
     let (picked, resp) = combo.show(ui, &|| choices.blocks(kind));
@@ -702,7 +741,7 @@ mod tests {
         let choices = |scene, root: Option<&str>| Choices {
             assets: Vec::new(),
             scene,
-            stamp: 0,
+            names: Box::leak(Box::default()),
             prefab_root: root.map(String::from),
             asked: Default::default(),
         };
@@ -710,7 +749,10 @@ mod tests {
         lamp.children = vec![Entity::new("post")];
         let scene = of(vec![lamp.clone()]);
         let own = choices(&scene, Some("lamp"));
-        assert_eq!(own.entities(), [".", "./post"]);
+        let names = |c: &Choices| -> Vec<String> {
+            c.entities().iter().map(|(name, _)| name.clone()).collect()
+        };
+        assert_eq!(names(&own), [".", "./post"]);
         assert_eq!(own.name_of(&[0]).unwrap(), ".");
         assert_eq!(own.name_of(&[0, 0]).unwrap(), "./post");
         assert_eq!(own.owner_of("."), Some(vec![0]));
@@ -722,7 +764,7 @@ mod tests {
         all.extend([lamp, hidden]);
         let scene = of(all);
         let c = choices(&scene, None);
-        assert_eq!(c.entities(), ["a", "lamp", "lamp/post"]);
+        assert_eq!(names(&c), ["a", "lamp", "lamp/post"]);
         assert_eq!(c.name_of(&[0]).unwrap(), "a");
         assert_eq!(c.name_of(&[3]).unwrap(), "lamp");
         for path in [&[1][..], &[3, 0]] {

@@ -29,21 +29,19 @@ use trino_scene::prefab::{BlockOverride, TransformOverride};
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
     AnimComponent, AnimGraphComponent, ColliderComponent, Entity, LampShadowDef, LightComponent,
-    LightKindDef, ModelComponent, OutlineComponent, PrefabInstance, Scene, ShapeDef,
-    SoundComponent, SpriteComponent, Transform, VisComponent,
+    LightKindDef, ModelComponent, OutlineComponent, PrefabInstance, ShapeDef, SoundComponent,
+    SpriteComponent, Transform, VisComponent,
 };
 
+use crate::changes::Tracked;
 use crate::doc::Doc;
 pub use fields::{At, Fields};
 
 /// An entity without what is under it. The children stay where they are: a
 /// group of thousands is not copied to edit its name.
-pub fn alone(scene: &mut Scene, path: &[usize]) -> Option<Entity> {
-    let e = scene.get_mut(path)?;
-    let children = std::mem::take(&mut e.children);
-    let copy = e.clone();
-    e.children = children;
-    Some(copy)
+pub fn alone(scene: &mut Tracked, path: &[usize]) -> Option<Entity> {
+    let own = scene.own(path)?;
+    Some(Entity::clone(&own))
 }
 
 /// Give `to` what an edit changed of an entity, from `was` to `now`
@@ -172,51 +170,31 @@ impl Mixed {
     }
 }
 
-/// What the Inspector works out of the whole selection, or of the whole
-/// scene, kept until one of them changes: with ten thousand entities selected
-/// an idle frame looks at none, nor at the list of them.
+/// What the Inspector works out of the whole selection, kept until the scene
+/// or the selection is another: with ten thousand entities selected an idle
+/// frame looks at none, nor at the list of them.
 #[derive(Default)]
 pub struct Watch {
-    mixed: (Option<Key>, Rc<Mixed>),
-    cells: (Option<Key>, Rc<Vec<String>>),
+    /// The scene ([`Doc::rev`]) and the selection it is of.
+    of: Option<(u64, u64)>,
+    mixed: Rc<Mixed>,
 }
-
-/// Which document and how it is ([`Doc::stamp`]), and which selection.
-type Key = (u64, u64);
 
 impl Watch {
     /// Where the others selected differ from `active`, the one shown.
-    pub fn mixed(&mut self, doc: &Doc, active: &Entity) -> Rc<Mixed> {
+    pub fn mixed(&mut self, doc: &mut Doc, active: &Entity) -> Rc<Mixed> {
         if doc.sel.others().is_empty() {
             return Rc::default();
         }
-        let key = Some((doc.stamp(), doc.sel.rev()));
-        if self.mixed.0 != key {
+        // (An edit of this frame is in it too.)
+        doc.sync();
+        let of = Some((doc.rev(), doc.sel.rev()));
+        if self.of != of {
             let others = doc.sel.others().iter();
             let others = others.filter_map(|p| doc.scene.get(p));
-            self.mixed = (key, Rc::new(Mixed::of(active, others)));
+            (self.of, self.mixed) = (of, Rc::new(Mixed::of(active, others)));
         }
-        self.mixed.1.clone()
-    }
-
-    /// The selection was edited, and the undo step is not there yet.
-    pub fn edited(&mut self) {
-        self.mixed.0 = None;
-    }
-
-    /// The names of the rooms of the scene.
-    pub fn cells(&mut self, doc: &Doc) -> Rc<Vec<String>> {
-        let key = Some((doc.stamp(), 0));
-        if self.cells.0 != key {
-            let mut names = Vec::new();
-            doc.scene.walk(|_, e| {
-                if matches!(e.vis, Some(VisComponent::Cell { .. })) {
-                    names.push(e.name.clone());
-                }
-            });
-            self.cells = (key, Rc::new(names));
-        }
-        self.cells.1.clone()
+        self.mixed.clone()
     }
 }
 
@@ -289,13 +267,13 @@ impl Edit {
         }
         let paths = doc.selection();
         for p in &paths {
-            let Some(e) = doc.scene.get_mut(p) else {
+            let Some(mut e) = doc.scene.own(p) else {
                 continue;
             };
             if !self.reset.is_empty() {
-                reset(e, schema, &self.reset);
+                reset(&mut e, schema, &self.reset);
             }
-            self.each.iter().for_each(|what| what(e));
+            self.each.iter().for_each(|what| what(&mut e));
         }
         done.edited = true;
         if let Some(edit) = self.block {
@@ -345,9 +323,10 @@ impl Edit {
         let others = doc.sel.others().to_vec();
         for p in &others {
             let began = doc.before_edit(p).map(places);
-            let Some(to) = doc.scene.get_mut(p) else {
+            let Some(mut own) = doc.scene.own(p) else {
                 continue;
             };
+            let to = &mut *own;
             let had = places(to);
             let kept = to.prefab.clone().filter(|_| !forms.is_empty());
             forms.iter().for_each(|f| f.put(to));

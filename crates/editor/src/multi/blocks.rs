@@ -283,7 +283,7 @@ impl BlockEdit {
     /// that have the block; how many were left out.
     pub fn apply_all(
         &self,
-        scene: &mut trino_scene::Scene,
+        scene: &mut crate::changes::Tracked,
         paths: &[Vec<usize>],
         schema: Option<&PropsSchema>,
     ) -> usize {
@@ -299,11 +299,11 @@ impl BlockEdit {
         };
         let mut left = 0;
         for path in paths {
-            let Some(e) = scene.get_mut(path) else {
+            let Some(mut e) = scene.own(path) else {
                 continue;
             };
-            let has = matches!(self, BlockEdit::Add(p) if of_kind(e, p) > had);
-            left += usize::from(has || !self.apply(e, schema));
+            let has = matches!(self, BlockEdit::Add(p) if of_kind(&e, p) > had);
+            left += usize::from(has || !self.apply(&mut e, schema));
         }
         left
     }

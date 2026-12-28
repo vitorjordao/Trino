@@ -307,3 +307,47 @@ pub fn toggles(
     });
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::changes::Noted;
+    use trino_scene::{Entity, Library, ModelComponent, Prefab, PrefabInstance, Scene};
+
+    /// A prefab changed on disk changes the problems of a scene that places
+    /// it, with no edit of the scene.
+    #[test]
+    fn the_problems_follow_the_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("manifest.toml");
+        let text = "version = 1\n[groups.cave]\n[models.bat]\nfile = \"bat.glb\"\n\
+                    groups = [\"cave\"]\n";
+        std::fs::write(&file, text).unwrap();
+        let mut groups = Groups::new(None);
+        groups.sync(&file);
+        assert!(groups.manifest.is_some());
+
+        let mut scene = Scene::new("s");
+        let mut placed = Entity::new("placed");
+        placed.prefab = Some(PrefabInstance::new("prefabs/p"));
+        scene.entities = vec![placed];
+        let text = scene.to_ron();
+        let doc = crate::doc::Doc::scene("scenes/s.scene.ron".into(), scene, text);
+        let mut lib = Noted::new(Library::default());
+        let empty = Prefab::new(Entity::new("P"));
+        lib.prefabs.insert("prefabs/p".into(), empty.clone());
+        let ctx = egui::Context::default();
+        let none: [String; 0] = [];
+        assert_eq!(groups.scene_problems(&ctx, &doc, &lib), none);
+
+        let bat = Entity::new("P").with_model(ModelComponent::new("models/bat"));
+        lib.prefabs.insert("prefabs/p".into(), Prefab::new(bat));
+        let said = groups.scene_problems(&ctx, &doc, &lib);
+        assert!(
+            said.len() == 1 && said[0].contains("models/bat"),
+            "{said:?}"
+        );
+        lib.prefabs.insert("prefabs/p".into(), empty);
+        assert_eq!(groups.scene_problems(&ctx, &doc, &lib), none);
+    }
+}

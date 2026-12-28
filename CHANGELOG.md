@@ -79,8 +79,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
 - **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
-  open, three and a half to save and a seventh of a second for each frame of a drag; now each is
-  well under its budget (3 s, 1 s, 16 ms). Files, undo and what is on screen are the same. In a scene
+  open, three and a half to save and a fifth of a second for each frame of a drag; now it opens in a
+  tenth of a second, saves in a third, and a frame of a drag of one entity takes 4 ms (20 to 38 ms when
+  the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
 - **A scene's file refused over unsaved edits is loaded when it is written again after they are undone**

@@ -1413,6 +1413,12 @@ pub mod edit {
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-')
     }
 
+    /// A valid name in folders: [`valid_name`]s with `/` between them (a
+    /// material's or a prefab's, whose files may be in folders).
+    pub fn valid_path(path: &str) -> bool {
+        path.split('/').all(valid_name)
+    }
+
     #[cfg(test)]
     mod tests {
         use super::*;
@@ -1734,6 +1740,17 @@ pub mod edit {
             let parsed: super::super::Manifest = toml::from_str(&moved).unwrap();
             assert_eq!(parsed.models["crate"].file, "models/crate.glb");
             assert!(valid_name("rock-02") && !valid_name("Rock") && !valid_name(""));
+            assert!(valid_path("rock-02") && valid_path("props/cave/rock-02"));
+            for bad in [
+                "",
+                "/rock",
+                "props/",
+                "props//rock",
+                "../rock",
+                "Props/rock",
+            ] {
+                assert!(!valid_path(bad), "{bad}");
+            }
             let with_sprite =
                 add_sprite(&moved, "bark", "sprites/imported/bark.png", "CI8").unwrap();
             let parsed: super::super::Manifest = toml::from_str(&with_sprite).unwrap();

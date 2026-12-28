@@ -214,6 +214,34 @@ fn animation_graph_survives_an_outside_edit_that_removes_the_shown_layer() {
     leave_temp_project(&repo);
 }
 
+/// A state held when the window's focus goes stays where it was taken, in the
+/// file too.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_state_held_is_written_when_the_focus_goes() {
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    open_graph(&mut h, "models/strider", "strider", None);
+    let first = graph(&h).def.states[0].0.clone();
+    let written = || {
+        let def = AnimGraphDef::load(std::path::Path::new("assets/anim/strider.anim.ron")).unwrap();
+        let of = |(n, _): &&(String, (f32, f32))| *n == first;
+        def.layout.iter().find(of).map(|(_, at)| *at)
+    };
+    for told in [true, false] {
+        let canvas = h.get_by_label_contains("Graph canvas").rect();
+        let at = graph(&h).pos(0);
+        let from = canvas.min + at.to_vec2() + egui::vec2(20.0, 12.0);
+        let to = from + egui::vec2(24.0, 36.0);
+        crate::ui_tests_tools::lose_the_focus_holding(&mut h, [from, to], told);
+        let now = graph(&h).pos(0);
+        assert!((now - at).length() > 20.0, "{told}: {at:?} to {now:?}");
+        assert_eq!(written(), Some((now.x, now.y)), "{told}");
+    }
+    leave_temp_project(&repo);
+}
+
 /// Graph mode's own controls (issues 8, 10, 15, 16): the model picker is
 /// there, Play isn't stopped by the Clips mode's one-shot having ended, a
 /// graph file with a syntax error is listed (with its error) instead of

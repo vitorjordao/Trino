@@ -33,7 +33,14 @@ pub const SECTIONS: &[Section] = &[
             ("Arrow keys", "Walk forward / back / sideways"),
             ("F", "Frame the selection"),
             ("Q W E R", "View, Move, Rotate, Scale tools"),
+            ("X", "World / local axes (Global / Local)"),
+            ("Z", "Active entity / selection's center (Pivot / Center)"),
             ("Hold Ctrl while dragging", "Snap (the magnet keeps it on)"),
+            ("Hold V", "Vertex snap"),
+            (
+                "Hold Ctrl + Shift",
+                "Surface snap, from the Move tool's middle",
+            ),
             (
                 "Scene gizmo (top right)",
                 "The axis widget: click an axis, the centre for orthographic",

@@ -82,7 +82,11 @@ The keys and buttons are Unity's.
 | Arrow keys | Walk forward / back / sideways |
 | F | Frame the selection (it becomes the orbit pivot) |
 | Q W E R | View, Move, Rotate, Scale tools |
-| Hold Ctrl while dragging | Snap (the magnet button keeps it on) |
+| X | World / local axes (Global / Local) |
+| Z | Active entity / selection's center (Pivot / Center) |
+| Hold Ctrl while dragging | Snap (the magnet button keeps it on; the steps and the grid are beside it) |
+| Hold V | Vertex snap |
+| Hold Ctrl + Shift | Surface snap, from the Move tool's middle |
 | Scene gizmo (top right) | The axis widget: click an axis to look along it, the centre for orthographic |
 
 ## 4. Select and edit objects

@@ -419,15 +419,18 @@ pub fn vec3_row(
                 FontId::new(9.5, bold()),
                 c::BG0,
             );
-            changed |= ui
-                .add_sized(
-                    [w, 22.0],
-                    drag(&mut v[i])
-                        .speed(speed)
-                        .suffix(suffix)
-                        .max_decimals(decimals),
-                )
-                .changed();
+            let r = ui.add_sized(
+                [w, 22.0],
+                drag(&mut v[i])
+                    .speed(speed)
+                    .suffix(suffix)
+                    .max_decimals(decimals),
+            );
+            // (`Rotation Y`: its own name in the accessibility tree.)
+            let name = format!("{label} {axis}");
+            ui.ctx()
+                .accesskit_node_builder(r.id, |node| node.set_label(name));
+            changed |= r.changed();
         }
     });
     changed

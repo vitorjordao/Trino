@@ -689,6 +689,17 @@ impl Quat {
         axis_quat(k, angles[k]) * (axis_quat(j, angles[j]) * axis_quat(i, angles[i]))
     }
 
+    /// The rotation of an authored transform's `rot`, in **degrees**: X, then
+    /// Y, then Z ([`EulerOrder::Xyz`]), the rotation
+    /// [`Mat34::from_rotation_scale_translation`] approximates. The one place
+    /// a scene's angles become a quaternion (the editor, an importer, a
+    /// project's own bake), with the same bits on every target.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn from_euler_degrees(rot: [f32; 3]) -> Quat {
+        let [x, y, z] = rot.map(f32::to_radians);
+        Quat::from_euler(EulerOrder::Xyz, Vec3::new(x, y, z))
+    }
+
     /// The Euler angles (about X, Y, Z, radians) that [`from_euler`](Quat::from_euler)
     /// turns back into this rotation in `order`: the middle angle in
     /// `[-pi/2, pi/2]`, the other two in `[-pi, pi]`. At gimbal lock (the middle

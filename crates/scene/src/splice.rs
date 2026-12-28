@@ -81,8 +81,26 @@ impl Parser<'_> {
         }
     }
 
+    /// Past what a file may have before its value: comments, and any number
+    /// of `#![enable(implicit_some)]`.
+    fn head(&mut self) -> Option<()> {
+        self.skip()?;
+        while self.text[self.at..].starts_with("#!") {
+            self.at += self.text[self.at..].find(']')? + 1;
+            self.skip()?;
+        }
+        Some(())
+    }
+
     fn word(&mut self) -> &str {
         let from = self.at;
+        // `r#None`: how `ron` writes a name that is a word of its own, as
+        // the variant `None` of an enum.
+        let b = &self.text.as_bytes()[from..];
+        let raw = |c: &u8| c.is_ascii_alphabetic() || *c == b'_';
+        if b.starts_with(b"r#") && b.get(2).is_some_and(raw) {
+            self.at += 2;
+        }
         while self
             .peek()
             .is_some_and(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'.'))
@@ -205,8 +223,27 @@ impl Parser<'_> {
     }
 }
 
+/// The first field of a file, `name: word`, without reading the rest.
+pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
+    let mut p = Parser { text, at: 0 };
+    p.head()?;
+    p.word();
+    p.skip()?;
+    if p.peek()? != b'(' {
+        return None;
+    }
+    p.at += 1;
+    p.skip()?;
+    let key = p.field()?;
+    p.skip()?;
+    let value = p.word().to_string();
+    p.skip()?;
+    matches!(p.peek()?, b',' | b')').then_some((key, value))
+}
+
 fn parse(text: &str) -> Option<Node> {
     let mut p = Parser { text, at: 0 };
+    p.head()?;
     let node = p.value(0)?;
     p.skip()?;
     (p.at == text.len()).then_some(node)

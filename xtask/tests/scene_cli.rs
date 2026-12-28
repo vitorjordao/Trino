@@ -626,3 +626,81 @@ fn scene_check_reads_what_instances_change() {
     let said = "twins: the override of `leg` changes the first of 2 parts named `leg`";
     assert!(err.contains("warning: ") && err.contains(said), "{err}");
 }
+
+/// Two rotations in one transform are a warning, a `quat` that is none is an
+/// error, hidden entities included (issue #327).
+#[test]
+fn scene_check_reads_the_exact_rotations() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let check = |quat: &str| {
+        let body = format!(
+            r#"(version: 12, name: "r", entities: [(name: "off", visible: false, children: [
+                (name: "door", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 90.0, 0.0),
+                    quat: {quat}, scale: (1.0, 1.0, 1.0)))])])"#
+        );
+        let file = write(dir.path(), "r.scene.ron", &body);
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["scene", "check", &file])
+            .current_dir(root())
+            .env("TRINO_PROJECT", dir.path())
+            .output()
+            .expect("spawn xtask");
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, said) = check("(0.0, 0.70710677, 0.0, 0.7071068)");
+    assert!(ok && !said.contains("quat"), "{said}");
+    let (ok, said) = check("(0.0, 0.0, 0.0, 1.0)");
+    assert!(ok, "{said}");
+    let want = "off/door: `rot` and `quat` are 90.00 degrees apart";
+    assert!(said.contains("warning: ") && said.contains(want), "{said}");
+    let (ok, said) = check("(0.0, 0.0, 0.0, 0.0)");
+    let want = "off/door: its `quat` is not a rotation";
+    assert!(
+        !ok && said.contains("error: ") && said.contains(want),
+        "{said}"
+    );
+
+    // What an instance gives a part, shown or hidden (once each), a hidden
+    // part, and the root of a prefab nobody placed.
+    const NONE: &str = "pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                        quat: (0.0, 0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+    std::fs::create_dir_all(dir.path().join("prefabs")).unwrap();
+    let prefab = |name: &str, body: &str| {
+        let file = dir.path().join(format!("prefabs/{name}.prefab.ron"));
+        std::fs::write(file, format!("(version: 10, root: ({body}))")).unwrap();
+    };
+    prefab("lamp", r#"name: "lamp", children: [(name: "bulb")]"#);
+    let body = |shown: bool| {
+        format!(
+            r#"(version: 12, name: "r", entities: [(name: "l", visible: {shown}, prefab: Some((
+                path: "prefabs/lamp", overrides: [(target: "bulb",
+                    transform: (quat: (0.0, 0.0, 0.0, 0.0)))])))])"#
+        )
+    };
+    let check = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["scene", "check"])
+            .current_dir(root())
+            .env("TRINO_PROJECT", dir.path())
+            .output()
+            .expect("spawn xtask");
+        (o.status.success(), text(&o.stderr))
+    };
+    for shown in [true, false] {
+        write(&dir.path().join("scenes"), "r.scene.ron", &body(shown));
+        let (ok, said) = check();
+        let hits = said.matches("l/lamp/bulb: its `quat` is not a rotation");
+        assert_eq!((ok, hits.count()), (false, 1), "shown {shown}: {said}");
+    }
+    std::fs::remove_file(dir.path().join("scenes/r.scene.ron")).unwrap();
+    prefab(
+        "post",
+        &format!(r#"name: "post", children: [(name: "cap", visible: false, transform: ({NONE}))]"#),
+    );
+    prefab("root", &format!(r#"name: "alone", transform: ({NONE})"#));
+    let (ok, said) = check();
+    for want in ["post/cap: its `quat`", "alone: its `quat`"] {
+        assert!(!ok && said.contains(want), "{want}: {said}");
+    }
+}

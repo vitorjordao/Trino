@@ -647,3 +647,28 @@ fn a_matrix_says_whether_it_mirrors_and_keeps_shapes() {
         assert!(m.is_uniform() && !m.mirrors(), "three times {r:?}");
     }
 }
+
+/// The one conversion from a scene's angles (issue #327): the rotation
+/// `Mat34::from_rotation_scale_translation` approximates, and the same bits
+/// wherever it runs.
+#[test]
+fn from_euler_degrees_is_the_scenes_rotation() {
+    for rot in [
+        [0.0, 0.0, 0.0],
+        [10.0, 20.0, 30.0],
+        [-75.0, 90.0, 180.0],
+        [721.5, -89.9, 0.01],
+    ] {
+        let q = Quat::from_euler_degrees(rot);
+        let [x, y, z] = rot.map(f32::to_radians);
+        let m = Mat34::from_rotation_scale_translation(Vec3::new(x, y, z), Vec3::ONE, Vec3::ZERO);
+        for v in [X, Y, Vec3::new(0.0, 0.0, 1.0)] {
+            let d = q.rotate(v) - m.transform_dir(v);
+            assert!(d.dot(d).sqrt() < 4e-3, "{rot:?}: {d:?}");
+        }
+    }
+    let q = Quat::from_euler_degrees([10.0, 20.0, 30.0]);
+    let bits = [q.x, q.y, q.z, q.w].map(f32::to_bits);
+    let want = [1_025_258_240, 1_044_503_018, 1_047_857_823, 1_064_540_335];
+    assert_eq!(bits, want, "{q:?}");
+}

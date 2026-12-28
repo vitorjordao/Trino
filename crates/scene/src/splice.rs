@@ -241,6 +241,23 @@ pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
     matches!(p.peek()?, b',' | b')').then_some((key, value))
 }
 
+/// The names of the fields of what `text` holds, a bracket or each of a list,
+/// and of what is in its fields `below`, at any depth. `None` when it is not
+/// read here.
+pub(crate) fn fields(text: &str, below: &str) -> Option<Vec<String>> {
+    fn of(node: &Node, below: &str, out: &mut Vec<String>) {
+        for item in node.group.iter().flat_map(|g| &g.items) {
+            out.extend(item.key.clone());
+            if item.key.as_deref().is_none_or(|k| k == below) {
+                of(&item.node, below, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    of(&parse(text)?, below, &mut out);
+    Some(out)
+}
+
 fn parse(text: &str) -> Option<Node> {
     let mut p = Parser { text, at: 0 };
     p.head()?;
@@ -311,6 +328,12 @@ fn line_end(text: &str, from: usize, to: usize) -> Option<usize> {
     let mut breaks = text[from..to].match_indices('\n').map(|(i, _)| from + i);
     let i = breaks.find(|i| !inside(*i))?;
     Some(i - usize::from(i > from && text.as_bytes()[i - 1] == b'\r'))
+}
+
+/// Does it end inside a comment that takes the rest of its line?
+fn ends_open(text: &str) -> bool {
+    let last = comments(text, 0, text.len()).pop();
+    last.is_some_and(|(_, to, line)| line && to == text.len())
 }
 
 /// The white space the line of `at` starts with.
@@ -756,10 +779,12 @@ impl<'a> Splice<'a> {
             let lead = match w {
                 Write::Keep(i) | Write::Edit(i, ..) => {
                     let lead = &disk[pieces[*i].lead..g.items[*i].start];
-                    if lead.contains('\n') || (*i == 0) == (n == 0) {
-                        format!("{}{lead}", headings[*i])
+                    if !headings[*i].is_empty() {
+                        self.under(&headings[*i], lead, &new_line)
+                    } else if lead.contains('\n') || (*i == 0) == (n == 0) {
+                        lead.into()
                     } else if apart {
-                        format!("{}{new_line}{}", headings[*i], lead.trim_start())
+                        format!("{new_line}{}", lead.trim_start())
                     } else if n == 0 {
                         lead.trim_start().into()
                     } else {
@@ -813,7 +838,11 @@ impl<'a> Splice<'a> {
                 }
             }
         }
-        let rest = format!("{}{}", headings[pieces.len()], &disk[tail..close]);
+        let mut rest = format!("{}{}", headings[pieces.len()], &disk[tail..close]);
+        if ends_open(&rest) {
+            rest.push_str(self.eol);
+            rest.push_str(line);
+        }
         if open && line_end(&rest, 0, rest.len()).is_none() {
             out.push_str(self.eol);
             out.push_str(line);
@@ -821,6 +850,19 @@ impl<'a> Splice<'a> {
         out.push_str(&rest);
         out.push_str(&disk[close..d.end]);
         out
+    }
+
+    /// What comes before an item, with the headings of those that went over
+    /// it. The empty line that makes them headings comes along: without it they
+    /// would be about the item.
+    fn under(&self, heading: &str, lead: &str, new_line: &str) -> String {
+        let below = lead.trim_start();
+        let white = &lead[..lead.len() - below.len()];
+        match white.matches('\n').count() {
+            0 => format!("{heading}{}{new_line}{below}", self.eol),
+            1 => format!("{heading}{}{lead}", self.eol),
+            _ => format!("{heading}{lead}"),
+        }
     }
 
     /// Where the comments before an item that are not about it end: at the

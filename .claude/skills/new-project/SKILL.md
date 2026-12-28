@@ -106,6 +106,7 @@ cargo xtask editor                                           # the editor's laun
 | `[n64]` | `package` (staticlib crate); `save` (`eeprom16k` = 2 KB: framing leaves 2040 B). Needed only when n64 is targeted |
 | `[3ds]` | `package`, `bin`, `icon` (a 48×48 PNG). Needed only when 3ds is targeted |
 | `[web]` | `package` (the wasm host crate, default `<name>-web`), `canvas_id`, `page_title`, `template` (the project's own page, `web/index.html` in new projects), `files` (a folder copied beside it); all optional |
+| `[editor]` | `after_save` (a list: a program and its arguments, `"{files}"` where the saved files go): what the editor runs after a scene or prefab is saved, once the person allows it (ADR 0100) |
 | `[test]` | `n64_goldens`/`n3ds_goldens` (frames the self-test dumps, in order); `n64_max_frame_us` (gate on `TRINO_FRAME` averages); `watch` dirs |
 
 - **Target platforms:** `platforms = ["pc", "n64", "3ds", "web"]` under `[project]`

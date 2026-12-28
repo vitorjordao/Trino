@@ -11,13 +11,15 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
-use trino_asset_pipeline::particles::{EffectPlayback, ParticlesDef, load_all};
+use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
     Button, Camera3, Color, InputState, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
 pub struct ScenePlayer {
+    /// The project's folder.
+    root: PathBuf,
     path: PathBuf,
     /// What a change of reads the scene again: its file and its parts.
     files: Vec<PathBuf>,
@@ -32,6 +34,8 @@ pub struct ScenePlayer {
     target: Vec3,
     fov: f32,
     stamp: u128,
+    /// The files of the project's effects ([`particles::files`]).
+    effect_files: Vec<PathBuf>,
     last_check: Instant,
     /// The entities' animation graphs, and the time they have yet to play.
     graphs: trino_asset_pipeline::anim_graph::GraphPlayback,
@@ -57,8 +61,10 @@ pub struct ScenePlayer {
     particle_scale: f32,
 }
 
-/// Sum of modification times of everything a scene depends on.
-fn fingerprint(files: &[PathBuf]) -> u128 {
+/// Sum of modification times of everything a scene of the project at `root`
+/// depends on: its `files`, which are its own and its parts', and `effects`,
+/// which are [`particles::files`].
+fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     let mtime = |p: &Path| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
@@ -66,16 +72,10 @@ fn fingerprint(files: &[PathBuf]) -> u128 {
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos())
     };
-    let mut sum = files
-        .iter()
-        .fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
-    for dir in [
-        "prefabs",
-        "assets/materials",
-        "assets/anim",
-        "assets/shared/particles",
-    ] {
-        let mut stack = vec![PathBuf::from(dir)];
+    let named = files.iter().chain(effects);
+    let mut sum = named.fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
+    for dir in ["prefabs", "assets/materials", "assets/anim"] {
+        let mut stack = vec![root.join(dir)];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
                 let p = e.path();
@@ -118,21 +118,23 @@ fn listed(path: &Path) -> Vec<PathBuf> {
 /// How a scene is read: [`read`], but for a test that saves in the middle.
 type Read<'a> = &'a dyn Fn(&Path) -> (Vec<PathBuf>, Result<Scene, String>);
 
-/// What `read` gives, with the stamp of its files from before they were read: a
-/// file saved during the read is a change still to come. `known` is the list as
-/// it was; a level that names other parts now is read again under its new one.
+/// What `read` gives, with what `stamp` says of its files from before they were
+/// read: a file saved during the read is a change still to come. `known` is the
+/// list as it was; a level that names other parts now is read again under its
+/// new one.
 fn read_stamped(
     path: &Path,
     known: &[PathBuf],
+    stamp: &dyn Fn(&[PathBuf]) -> u128,
     read: Read,
 ) -> (u128, Vec<PathBuf>, Result<Scene, String>) {
     let mut files = known.to_vec();
     let mut tries = 4;
     loop {
-        let stamp = fingerprint(&files);
+        let before = stamp(&files);
         let (now, scene) = read(path);
         if now == files {
-            return (stamp, now, scene);
+            return (before, now, scene);
         }
         tries -= 1;
         if tries == 0 {
@@ -144,21 +146,29 @@ fn read_stamped(
 }
 
 /// Materials + prefabs + baked model bounds (for `Auto` colliders).
-fn load_library() -> Library {
-    let mut lib = Library::load(Path::new(""));
-    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(Path::new("assets"));
+fn load_library(root: &Path) -> Library {
+    let mut lib = Library::load(root);
+    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
     lib
 }
 
 impl ScenePlayer {
+    /// The scene at `path`, of the project in the working folder.
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        Self::load_with(path, &read)
+        Self::load_in(Path::new(""), path)
     }
 
-    fn load_with(path: PathBuf, read: Read) -> Result<Self, String> {
-        let (stamp, files, scene) = read_stamped(&path, &listed(&path), read);
+    fn load_in(root: &Path, path: PathBuf) -> Result<Self, String> {
+        Self::load_with(root, path, &read)
+    }
+
+    fn load_with(root: &Path, path: PathBuf, read: Read) -> Result<Self, String> {
+        let effect_files = particles::files(&root.join("assets"));
+        // (Before they are read: what changes meanwhile is read again.)
+        let stamp = |files: &[PathBuf]| fingerprint(root, files, &effect_files);
+        let (stamp, files, scene) = read_stamped(&path, &listed(&path), &stamp, read);
         let scene = scene?;
-        let lib = load_library();
+        let lib = load_library(root);
         for e in &lib.errors {
             eprintln!("library: {e}");
         }
@@ -170,9 +180,11 @@ impl ScenePlayer {
         );
         let dist = d.dot(d).sqrt().max(1.0);
         let player = ScenePlayer {
-            stamp,
+            root: root.to_path_buf(),
             files,
             path,
+            stamp,
+            effect_files,
             yaw: d.x.atan2(-d.z),
             pitch: (d.y / dist).clamp(-1.0, 1.0).asin(),
             dist,
@@ -191,14 +203,14 @@ impl ScenePlayer {
             .with_tier(trino_runner_pc::tier_from_env()),
             time: 0.0,
             last_check: Instant::now(),
-            graphs: trino_asset_pipeline::anim_graph::GraphPlayback::new(Path::new(".")),
+            graphs: trino_asset_pipeline::anim_graph::GraphPlayback::new(&root.join(".")),
             pending: 0.0,
             reported: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
             effects: EffectPlayback::default(),
-            defs: load_all(Path::new("assets")),
+            defs: particles::load_all(&root.join("assets")),
             through: None,
             select: false,
             particle_scale: 1.0,
@@ -225,22 +237,25 @@ impl ScenePlayer {
         self.look(&read);
     }
 
-    /// Read the scene again if one of its files changed.
+    /// Read the scene again if a file it depends on changed.
     fn look(&mut self, read: Read) {
-        if fingerprint(&self.files) == self.stamp {
+        if fingerprint(&self.root, &self.files, &self.effect_files) == self.stamp {
             return;
         }
-        let (stamp, files, scene) = read_stamped(&self.path, &self.files, read);
+        // (The manifest may name others now.)
+        self.effect_files = particles::files(&self.root.join("assets"));
+        let stamp = |files: &[PathBuf]| fingerprint(&self.root, files, &self.effect_files);
+        let (stamp, files, scene) = read_stamped(&self.path, &self.files, &stamp, read);
         self.stamp = stamp;
         self.files = files;
         match scene {
             Ok(scene) => {
                 self.scene = scene;
-                self.lib = load_library();
+                self.lib = load_library(&self.root);
                 self.graphs.clear();
                 self.reported.clear();
                 self.effects.clear();
-                self.defs = load_all(Path::new("assets"));
+                self.defs = particles::load_all(&self.root.join("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
                 println!("scene reloaded ({})", self.path.display());
@@ -414,52 +429,105 @@ impl ScenePlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trino_core::{Caps, Material, ModelId, ModelParams, Transform3};
+    use trino_core::{Caps, LocalLight, Material, ModelId, ModelParams, Transform3};
+    use trino_platform_pc::{PcRenderer, SimProfile};
 
-    /// What reaches a renderer: the camera, the models and the billboards.
-    #[derive(Default)]
+    /// What reaches a renderer: the camera, the models, the billboards' sizes
+    /// and the lamps.
     struct Seen {
+        caps: Caps,
         eye: Vec3,
         fov: f32,
         models: usize,
-        billboards: usize,
+        billboards: Vec<f32>,
+        lamps: Vec<LocalLight>,
+    }
+
+    impl Default for Seen {
+        fn default() -> Self {
+            Seen {
+                caps: Caps::PC,
+                eye: Vec3::ZERO,
+                fov: 0.0,
+                models: 0,
+                billboards: Vec::new(),
+                lamps: Vec::new(),
+            }
+        }
     }
 
     impl Renderer for Seen {
         fn caps(&self) -> &Caps {
-            &Caps::PC
+            &self.caps
         }
         fn begin_frame(&mut self, _: Color) {
-            *self = Seen::default();
+            let caps = self.caps;
+            *self = Seen {
+                caps,
+                ..Seen::default()
+            };
         }
         fn set_camera(&mut self, c: &Camera3) {
             (self.eye, self.fov) = (c.eye, c.fov_y);
+        }
+        fn set_local_lights(&mut self, lights: &[LocalLight]) {
+            self.lamps = lights.to_vec();
         }
         fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
         fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
             self.models += 1;
         }
-        fn draw_billboard(&mut self, _: SpriteId, _: Vec3, _: &trino_core::BillboardParams) {
-            self.billboards += 1;
+        fn draw_billboard(&mut self, _: SpriteId, _: Vec3, p: &trino_core::BillboardParams) {
+            self.billboards.push(p.size.x);
         }
         fn end_frame(&mut self) {}
+    }
+
+    const DT: f32 = 1.0 / 30.0;
+
+    /// One frame, with Select down or up.
+    fn frame(p: &mut ScenePlayer, r: &mut Seen, held: bool) {
+        let mut input = InputState::default();
+        input.set(Button::Select, held);
+        p.update(&input, DT);
+        p.render(r);
+    }
+
+    fn repo() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    }
+
+    /// An empty project of the test `name`'s own.
+    fn project(name: &str) -> PathBuf {
+        let root = repo().join("target/test-projects/scene-player").join(name);
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    /// Write `file`, each time later than the last as its date says.
+    fn write(root: &Path, file: &str, text: &str) {
+        static AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let later = AT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = root.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        let date = SystemTime::now() + std::time::Duration::from_secs(later * 10);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(date).unwrap();
     }
 
     /// The camp of issue #339: its fire burns, Select goes through its two
     /// cameras and back, and the lookout leaves out what is past its `far`.
     #[test]
     fn the_player_plays_effects_and_shows_the_scenes_cameras() {
-        // (The other test of this program does not look at the folder.)
-        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        std::env::set_current_dir(repo).unwrap();
-        let mut p = ScenePlayer::load("scenes/camp.scene.ron".into()).unwrap();
+        let repo = repo();
+        let mut p = ScenePlayer::load_in(&repo, repo.join("scenes/camp.scene.ron")).unwrap();
         let mut r = Seen::default();
         let mut frame = |p: &mut ScenePlayer, held: bool| {
-            let mut input = InputState::default();
-            input.set(Button::Select, held);
-            p.update(&input, 1.0 / 30.0);
-            p.render(&mut r);
-            (r.eye, r.fov.to_degrees().round(), r.models, r.billboards)
+            frame(p, &mut r, held);
+            let fov = r.fov.to_degrees().round();
+            (r.eye, fov, r.models, r.billboards.len())
         };
         let first = frame(&mut p, false);
         for _ in 0..45 {
@@ -481,12 +549,178 @@ mod tests {
         assert_eq!(frame(&mut p, true).0, orbit, "and back to the orbit");
 
         // The preset's share of the particles, on what has presets.
-        p.particle_scale = 0.25;
-        for _ in 0..90 {
-            frame(&mut p, false);
+        #[derive(Clone, Copy)]
+        struct Preset(f32);
+        impl trino_core::Platform for Preset {
+            fn now_micros(&self) -> u64 {
+                0
+            }
+            fn log(&self, _: &str) {}
+            fn quality(&self) -> trino_core::QualitySettings {
+                trino_core::QualitySettings {
+                    particle_scale: self.0,
+                    ..trino_core::QualitySettings::HIGH
+                }
+            }
         }
-        let few = frame(&mut p, false).3;
-        assert!(few > 0 && few < fire / 2, "{few} of {fire}");
+        let mut flying = |target: Target, scale: f32| {
+            p.platform = target;
+            for _ in 0..120 {
+                p.set_access(&Preset(scale));
+                frame(&mut p, false);
+            }
+            frame(&mut p, false).3
+        };
+        for (target, max) in [(Target::Pc, 60), (Target::Web, 60)] {
+            let (full, few) = (flying(target, 1.0), flying(target, 0.25));
+            assert!((30..=max).contains(&full), "{full} on {target:?}");
+            // (One that just died may leave its place empty for some frames.)
+            assert!((max / 4 - 3..=max / 4).contains(&few), "{few} of {full}");
+        }
+        // A simulated console plays its own caps, whatever the PC's preset.
+        for (console, least) in [(Target::N64, 20), (Target::N3dsNew, 30)] {
+            let own = flying(console, 0.25);
+            assert!(own > least, "{own} on {console:?}");
+        }
+    }
+
+    /// An effect is read again when its file changes, wherever the manifest has
+    /// it, and when the manifest gets another or its file comes at last.
+    #[test]
+    fn a_change_of_an_effect_shows_while_the_player_runs() {
+        let root = project("effects");
+        let effect = |size: f32| {
+            format!(
+                "(version: 1, sprite: \"sprites/dot\", rate: 60.0, life: (0.5, 0.5), \
+                 size: ({size:?}, {size:?}))"
+            )
+        };
+        let mut manifest = String::from("version = 1\n");
+        let mut declare = |name: &str, file: &str| {
+            manifest += &format!("\n[particles.{name}]\nfile = \"{file}\"\n");
+            write(&root, "assets/manifest.toml", &manifest);
+        };
+        declare("fire", "particles/fire.particles.ron");
+        declare("spark", "b.particles.ron");
+        write(
+            &root,
+            "assets/shared/particles/fire.particles.ron",
+            &effect(1.0),
+        );
+        write(&root, "assets/shared/b.particles.ron", &effect(2.0));
+        let carry = |name: &str| {
+            format!("(name: \"{name}\", particles: Some((effect: \"particles/{name}\")))")
+        };
+        let all = ["fire", "spark", "late"].map(carry).join(", ");
+        let scene = format!("(version: 15, name: \"s\", entities: [{all}])");
+        write(&root, "scenes/s.scene.ron", &scene);
+
+        let mut p = ScenePlayer::load_in(&root, root.join("scenes/s.scene.ron")).unwrap();
+        // The sizes that fly, each once, after the player has looked (it does
+        // every 0.4 s) or not.
+        let sizes = |p: &mut ScenePlayer, looks: bool| {
+            let ago = std::time::Duration::from_secs(if looks { 1 } else { 0 });
+            p.last_check = Instant::now() - ago;
+            let mut r = Seen::default();
+            for _ in 0..5 {
+                frame(p, &mut r, false);
+            }
+            let mut s = r.billboards;
+            s.sort_by(f32::total_cmp);
+            s.dedup();
+            s
+        };
+        assert_eq!(sizes(&mut p, true), [1.0, 2.0]);
+        assert_eq!(p.reported, ["late: no effect `particles/late`"]);
+        // Nothing changed: nothing starts again.
+        let before = p.effects.len();
+        assert_eq!(sizes(&mut p, true), [1.0, 2.0]);
+        assert!(p.effects.len() > before, "{before}");
+
+        let fire = "assets/shared/particles/fire.particles.ron";
+        write(&root, fire, &effect(3.0));
+        assert_eq!(sizes(&mut p, true), [2.0, 3.0]);
+        // Outside `particles/`.
+        write(&root, "assets/shared/b.particles.ron", &effect(4.0));
+        assert_eq!(sizes(&mut p, true), [3.0, 4.0]);
+        // The PC's own, over the shared one.
+        write(&root, "assets/pc/b.particles.ron", &effect(5.0));
+        assert_eq!(sizes(&mut p, true), [3.0, 5.0]);
+        // A new one in the manifest, and then its file.
+        declare("late", "fx/late.particles.ron");
+        assert_eq!(sizes(&mut p, true), [3.0, 5.0]);
+        write(&root, "assets/shared/fx/late.particles.ron", &effect(6.0));
+        assert_eq!(sizes(&mut p, true), [3.0, 5.0, 6.0]);
+        assert_eq!(p.reported, [""; 0]);
+    }
+
+    /// Another camera is a cut: its lamps are there from the first frame, not
+    /// faded in over those of the view before.
+    #[test]
+    fn select_does_not_fade_the_lamps_of_the_last_view() {
+        let root = project("lamps");
+        write(&root, "assets/manifest.toml", "version = 1\n");
+        let place = |x: f32| {
+            format!(
+                "transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0))"
+            )
+        };
+        let at = |name: &str, x: f32| {
+            format!(
+                "(name: \"{name}\", {}, camera: Some(()), children: [(name: \"lamp\", \
+                 transform: (pos: (0.0, 0.0, 3.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
+                 light: Some((radius: 4.0)))])",
+                place(x)
+            )
+        };
+        let scene = format!(
+            "(version: 15, name: \"s\", entities: [{}, {}])",
+            at("west", -50.0),
+            at("east", 50.0)
+        );
+        write(&root, "scenes/s.scene.ron", &scene);
+        let mut p = ScenePlayer::load_in(&root, root.join("scenes/s.scene.ron")).unwrap();
+        // One lamp at a time: a view's own takes the place of the last one's.
+        let mut r = Seen::default();
+        r.caps.max_local_lights = 1;
+        for x in [-50.0, 50.0] {
+            frame(&mut p, &mut r, true);
+            let lit: Vec<_> = r.lamps.iter().map(|l| (l.pos.x, l.intensity)).collect();
+            assert_eq!(lit, [(x, 1.0)]);
+            frame(&mut p, &mut r, false);
+        }
+    }
+
+    /// Issue #340: a level of ten thousand entities is played whole, whatever
+    /// depth they are at. (The model is not loaded, so that each entity is one
+    /// draw counted as such.)
+    #[test]
+    fn a_level_of_ten_thousand_is_played_whole() {
+        let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+            Ok(r) => r,
+            Err(e) => {
+                assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+                eprintln!("skipping: {e}");
+                return;
+            }
+        };
+        let cell = |k: usize| {
+            let place = format!("(pos: ({k}, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1))");
+            format!("(name: \"c{k}\", model: Some((path: \"models/none\")), transform: {place})")
+        };
+        let cells: Vec<String> = (0..100).map(cell).collect();
+        let row = |k: usize| format!("(name: \"r{k}\", children: [{}])", cells.join(", "));
+        let rows: Vec<String> = (0..100).map(row).collect();
+        let text = format!(
+            "(version: 3, name: \"level\", entities: [{}])",
+            rows.join(", ")
+        );
+        let file = std::env::temp_dir().join(format!("trino-level-{}.ron", std::process::id()));
+        std::fs::write(&file, text).unwrap();
+        let player = ScenePlayer::load(file.clone());
+        std::fs::remove_file(&file).unwrap();
+        player.unwrap().render(&mut r);
+        assert_eq!(r.stats().not_loaded, 100 * 100);
     }
 
     /// Issue #337: a level in several files plays whole, and a save of any of
@@ -508,12 +742,12 @@ mod tests {
             r#"(version: 11, name: "a", entities: [(name: "one")])"#,
         );
         // Not there yet: said, and no player.
-        assert!(ScenePlayer::load(level.clone()).is_err());
+        assert!(ScenePlayer::load_in(dir.path(), level.clone()).is_err());
         let b = file(
             "b",
             r#"(version: 11, name: "b", entities: [(name: "two")])"#,
         );
-        let mut p = ScenePlayer::load(level).unwrap();
+        let mut p = ScenePlayer::load_in(dir.path(), level).unwrap();
         let names = |p: &ScenePlayer| -> Vec<String> {
             p.scene.entities.iter().map(|e| e.name.clone()).collect()
         };
@@ -580,7 +814,8 @@ mod tests {
         let reads = std::cell::Cell::new(0);
         // As the player starts: with the list the level's own file has.
         assert_eq!(listed(&level), both);
-        let (stamp, files, scene) = read_stamped(&level, &listed(&level), &|path: &Path| {
+        let stamp_of = |files: &[PathBuf]| fingerprint(dir.path(), files, &[]);
+        let (stamp, files, scene) = read_stamped(&level, &listed(&level), &stamp_of, &|path| {
             let got = read(path);
             reads.set(reads.get() + 1);
             std::thread::sleep(std::time::Duration::from_millis(20));
@@ -590,10 +825,10 @@ mod tests {
         assert_eq!(files, both);
         assert_eq!(reads.get(), 1, "a list that is right is read once");
         assert_eq!(scene.unwrap().entities[0].name, "one");
-        assert_ne!(stamp, fingerprint(&files), "the save is still to come");
+        assert_ne!(stamp, stamp_of(&files), "the save is still to come");
         // Under the list of before, once more under the new one.
         let old = std::slice::from_ref(&level);
-        let (_, files, scene) = read_stamped(&level, old, &|path: &Path| {
+        let (_, files, scene) = read_stamped(&level, old, &stamp_of, &|path| {
             reads.set(reads.get() + 1);
             read(path)
         });
@@ -602,7 +837,7 @@ mod tests {
 
         // A list that never settles ends, and is read again at the next look.
         let turn = std::cell::Cell::new(0);
-        let (stamp, files, _) = read_stamped(&level, &[], &|_: &Path| {
+        let (stamp, files, _) = read_stamped(&level, &[], &stamp_of, &|_| {
             turn.set(turn.get() + 1);
             (
                 vec![PathBuf::from(turn.get().to_string())],
@@ -641,7 +876,7 @@ mod tests {
             }
         };
         save("one");
-        let mut p = ScenePlayer::load_with(level, &then("two")).unwrap();
+        let mut p = ScenePlayer::load_with(dir.path(), level, &then("two")).unwrap();
         assert_eq!(name(&p), "one", "what was read");
         p.look(&then("three"));
         assert_eq!(name(&p), "two", "saved while it opened");

@@ -570,8 +570,8 @@ fn a_problem_in_a_structure_leads_to_its_entity() {
 }
 
 /// An effect nobody declared shows nothing: it is said once, with its entity,
-/// on whatever platform plays it. One that is there is not, unless the scene
-/// loads none of its groups.
+/// on whatever platform plays it, and once of a prefab that has it. One that is
+/// there is not, unless the scene loads none of its groups.
 #[test]
 fn an_effect_the_manifest_has_not_got_is_a_problem() {
     let tmp = tempfile::tempdir().unwrap();
@@ -607,7 +607,15 @@ fn an_effect_the_manifest_has_not_got_is_a_problem() {
     );
     let r = check(root);
     let found = of(&r, "camp.scene.ron");
-    assert_eq!(r.problems.len(), found.len(), "{:#?}", r.problems);
+    let torch = of(&r, "torch.prefab.ron");
+    assert_eq!(torch.len(), 1, "{torch:?}");
+    assert_eq!(torch[0].0, Some(&[0, 0][..]));
+    assert!(
+        torch[0]
+            .1
+            .starts_with("stick/flame: plays `particles/fier`")
+    );
+    assert_eq!(r.problems.len(), found.len() + 1, "{:#?}", r.problems);
     let one = |part: &str| {
         let hits: Vec<_> = found.iter().filter(|(_, m)| m.contains(part)).collect();
         assert_eq!(hits.len(), 1, "{part}: {found:#?}");
@@ -668,9 +676,10 @@ fn what_an_instance_adds_and_what_a_variant_changes_is_checked_once() {
         r#"(version: 16, name: "yard", entities: [
             (name: "first"),
             (name: "p", prefab: Some((path: "prefabs/tall", overrides: [
+                (target: "", added: [(name: "eye", camera: Some((fov: 0.0)), platforms: (pc: Some((disabled: true))))]),
                 (target: "bell", added: [(name: "rope", visible: false,
                   props: Some((kind: "bell", fields: [(key: "n", value: I32(1)), (key: "n", value: I32(1))])), children: [
-                    (name: "knot", tags: ["knt"], transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), quat: (0.0, 0.0, 0.0, 0.0)),
+                    (name: "knot", camera: Some((fov: 0.0)), tags: ["knt"], transform: (pos: (1.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), quat: (0.0, 0.0, 0.0, 0.0)),
                      props: Some((kind: "bell", fields: [(key: "n", value: I32(7))]))),
                     (name: "end", prefab: Some((path: "prefabs/post", overrides: [
                         (target: "", added: [(name: "tip", tags: ["tp"])])]))),
@@ -700,12 +709,221 @@ fn what_an_instance_adds_and_what_a_variant_changes_is_checked_once() {
         said(yard, "rope: props has the key `n` twice"),
         Some(vec![1])
     );
+    // Of no platform, drawn or not.
+    for at in ["p/post/bell/rope/knot", "p/post/eye"] {
+        let camera = format!("{at}: camera field of view 0");
+        assert_eq!(said(yard, &camera), Some(vec![1]));
+        assert!(
+            !r.problems
+                .iter()
+                .any(|p| p.message.contains("] ") && p.message.contains(at))
+        );
+    }
     said("post.prefab.ron", "`bel`");
     said("tall.prefab.ron", "`flg`");
     said("tall.prefab.ron", "`n` is 9");
     // (And where the scene shows it, as any prefab's own.)
     said(yard, "p/post/bell: props `n` is 9");
-    assert_eq!(r.problems.len(), 9, "{:#?}", r.problems);
+    assert_eq!(r.problems.len(), 11, "{:#?}", r.problems);
+}
+
+/// What a variant says of nothing in its base is that file's mistake: not of
+/// the variants of it, the prefabs and the scenes that have an instance.
+#[test]
+fn a_variants_mistakes_are_said_in_its_own_file_and_there_only() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let instance = |name: &str, of: &str| {
+        format!("(name: \"{name}\", prefab: Some((path: \"prefabs/{of}\"))), ")
+    };
+    write(
+        root,
+        "prefabs/post.prefab.ron",
+        r#"(version: 9, root: (name: "post", children: [(name: "arm")]))"#,
+    );
+    write(
+        root,
+        "prefabs/red.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/post", overrides: [
+            (target: "antenna", visible: Some(false)),
+            (target: "arm", light: Some(Remove), tint: Some((1, 2, 3, 255)), props: [(key: "n", value: I32(9))]),
+        ]))"#,
+    );
+    write(
+        root,
+        "prefabs/blue.prefab.ron",
+        r#"(version: 14, base: (path: "prefabs/red"))"#,
+    );
+    let row = instance("in", "blue");
+    let row = format!("(version: 9, root: (name: \"row\", children: [{row}]))");
+    write(root, "prefabs/row.prefab.ron", &row);
+    let all = ["red", "blue", "row"].map(|of| instance(of, of)).concat();
+    let hidden = all.replace("prefab:", "visible: false, prefab:");
+    let yard = format!("(version: 9, name: \"yard\", entities: [{all}{hidden}])");
+    write(root, "scenes/yard.scene.ron", &yard);
+    // Where only a console draws them, too.
+    let off = "platforms: (pc: Some((disabled: true))), prefab:";
+    let away = all.replace("prefab:", off);
+    let away = format!("(version: 9, name: \"away\", entities: [{away}])");
+    write(root, "scenes/away.scene.ron", &away);
+    let r = check(root);
+    let said = of(&r, "red.prefab.ron");
+    for what in [
+        "override target `antenna` not found",
+        "removes its light, but it has none",
+        "gives a tint to a part without a model",
+        "sets props, but it has none",
+    ] {
+        let hits = said.iter().filter(|(_, m)| m.contains(what)).count();
+        assert_eq!(hits, 1, "{what}: {said:#?}");
+    }
+    assert_eq!(r.problems.len(), 4, "{:#?}", r.problems);
+}
+
+/// What an entity carries is the same everywhere, and so is what is wrong with
+/// it: said once, of no platform, whichever has the entity; one alone, a
+/// console's bigger tier, none (it is hidden), or a prefab no scene uses.
+#[test]
+fn what_an_entity_carries_is_checked_wherever_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[particles.fire]\nfile = \"fire.particles.ron\"\n",
+    );
+    let off = "Some((disabled: true))";
+    let only = |on: &str| {
+        let all = ["pc", "n64", "n3ds", "web", "n64_expanded", "n3ds_new"];
+        let of = all.map(|p| {
+            let v = if p == on { "Some(())" } else { off };
+            format!("{p}: {v}")
+        });
+        format!("platforms: ({})", of.join(", "))
+    };
+    let mut places: Vec<(String, String)> = Vec::new();
+    for on in ["pc", "n64", "n3ds", "web", "n64_expanded", "n3ds_new"] {
+        places.push((on.to_string(), only(on)));
+    }
+    places.push(("hidden".into(), "visible: false".into()));
+    let wrong = [
+        (
+            r#"particles: Some((effect: "sprites/x"))"#,
+            "`sprites/x` is not a particle effect (`particles/<name>`)",
+        ),
+        (
+            r#"particles: Some((effect: "particles/x"))"#,
+            "plays `particles/x`, which the manifest does not declare (`[particles.x]` with its \
+             `file`)",
+        ),
+        (
+            "camera: Some((fov: 0.0))",
+            "camera field of view 0: 1 to 170 degrees",
+        ),
+    ];
+    for (place, how) in &places {
+        for (what, want) in wrong {
+            // (Beside one that is right, and under a parent.)
+            let entities = format!(
+                r#"(name: "ok", particles: Some((effect: "particles/fire")), camera: Some(()), {how}),
+                (name: "up", children: [(name: "e", {what}, {how})])"#
+            );
+            let scene = format!(r#"(version: 15, name: "s", entities: [{entities}])"#);
+            write(root, "scenes/s.scene.ron", &scene);
+            write(
+                root,
+                "prefabs/unused.prefab.ron",
+                &format!(r#"(version: 13, root: (name: "un", children: [{entities}]))"#),
+            );
+            let r = check(root);
+            assert_eq!(
+                of(&r, "s.scene.ron"),
+                [(Some(&[1, 0][..]), format!("up/e: {want}").as_str())],
+                "{place}"
+            );
+            assert_eq!(
+                of(&r, "unused.prefab.ron"),
+                [(Some(&[0, 1, 0][..]), format!("un/up/e: {want}").as_str())],
+                "{place}"
+            );
+            assert_eq!(r.problems.len(), 2, "{place}: {:#?}", r.problems);
+        }
+    }
+    // Other things that only the Web's variant has wrong are said too.
+    write(
+        root,
+        "scenes/s.scene.ron",
+        r#"(version: 11, name: "s", entities: [(name: "m", model: Some((path: "models/m")),
+            platforms: (web: Some((material: Some("materials/gone")))))])"#,
+    );
+    let r = check(root);
+    let want = "[web] m: unknown material `materials/gone`";
+    assert_eq!(of(&r, "s.scene.ron"), [(Some(&[0][..]), want)]);
+}
+
+/// A tint, or a material, given to a part without a model did nothing in every
+/// version, and a scene with one was baked. It still is, to the same bytes:
+/// `scene check` warns, once, in the file that says it.
+#[test]
+fn a_tint_on_a_part_without_a_model_is_a_warning_and_no_more() {
+    use trino_asset_pipeline::model::bake_scene_with_bounds;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let hook = r#"(version: 9, root: (name: "post", children: [(name: "hook")]))"#;
+    write(root, "prefabs/post.prefab.ron", hook);
+    let scene = |prefab: &str, overrides: &str| {
+        format!(
+            "(version: 9, name: \"s\", entities: [(name: \"a\", prefab: Some((path: \
+             \"prefabs/{prefab}\", overrides: [{overrides}])))])"
+        )
+    };
+    let baked = || {
+        let at = root.join("assets");
+        let file = "scenes/s.scene.ron";
+        bake_scene_with_bounds(&at, file, Default::default(), trino_scene::Target::Pc).unwrap()
+    };
+    write(root, "scenes/s.scene.ron", &scene("post", ""));
+    let plain = baked();
+    for given in [
+        "tint: Some((1, 2, 3, 255))",
+        "material: Some(\"materials/x\")",
+    ] {
+        let over = format!("(target: \"hook\", {given})");
+        write(root, "scenes/s.scene.ron", &scene("post", &over));
+        assert_eq!(baked(), plain, "{given}");
+        let r = check(root);
+        let [p] = &r.problems[..] else {
+            panic!("{:?}", r.problems);
+        };
+        assert_eq!(
+            (p.level, p.entity.as_deref()),
+            (Level::Warning, Some(&[0][..]))
+        );
+        assert!(p.message.starts_with("a: override of `hook` gives a "));
+        // Of a variant, in its own file and not in the scene's.
+        let red = format!("(version: 14, base: (path: \"prefabs/post\", overrides: [{over}]))");
+        write(root, "prefabs/red.prefab.ron", &red);
+        write(root, "scenes/s.scene.ron", &scene("red", ""));
+        assert_eq!(baked(), plain, "{given}");
+        let r = check(root);
+        assert_eq!((r.errors().count(), r.warnings().count()), (0, 1));
+        assert_eq!(of(&r, "red.prefab.ron").len(), 1);
+        std::fs::remove_file(root.join("prefabs/red.prefab.ron")).unwrap();
+    }
+    // What only the newer files can say does stop it.
+    let over = "(target: \"hook\", light: Some(Remove))";
+    let new = scene("post", over).replace("version: 9", "version: 16");
+    write(root, "scenes/s.scene.ron", &new);
+    let at = root.join("assets");
+    let e = bake_scene_with_bounds(
+        &at,
+        "scenes/s.scene.ron",
+        Default::default(),
+        trino_scene::Target::Pc,
+    );
+    assert!(e.unwrap_err().contains("removes its light"));
+    assert_eq!(check(root).errors().count(), 1);
 }
 
 /// Issue #337: a level in several files is one scene, and what is wrong with
@@ -994,7 +1212,7 @@ fn a_problem_is_of_its_own_entity_and_not_of_the_other_of_that_name() {
 /// What only a console's variant breaks is of the entity that has it, whatever
 /// another of that name has on every platform. What is wrong in a prefab's own
 /// file is of no entity, and a console that shows it first in another instance
-/// has nothing to add.
+/// has nothing to add; in a variant's, it is said there alone.
 #[test]
 fn what_a_console_adds_is_told_by_its_entity() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1037,9 +1255,25 @@ fn what_a_console_adds_is_told_by_its_entity() {
     let tall = r#", prefab: Some((path: "prefabs/tall"))"#;
     let not_n64 = format!("{tall}, platforms: (n64: Some((disabled: true)))");
     let all = said(&not_n64, tall);
-    // (In the variant's file, and at the first instance that shows it.)
-    let gone = |f: &str| of(&all, f, "prefab `prefabs/tall`: override target `bel`");
-    assert_eq!((gone("north.scene.ron"), all.len()), (1, 2), "{all:#?}");
+    let gone = of(&all, "tall.prefab.ron", "tall: override target `bel`");
+    assert_eq!((gone, all.len()), (1, 1), "{all:#?}");
+
+    // (A path from the scene's root is no mistake of a prefab opened alone: it
+    // is told at the first instance that shows it.)
+    write(
+        root,
+        "prefabs/tall.prefab.ron",
+        r#"(version: 11, root: (name: "tall", props: Some((kind: "bell", fields: [
+            (key: "to", value: Entity("yard/lever")),
+        ]))))"#,
+    );
+    let all = said(&not_n64, tall);
+    let path = |f: &str| {
+        let on = |start: &str| of(&all, f, &format!("{start}prefab `prefabs/tall`: "));
+        [on(""), on("[n64] ")]
+    };
+    let told = [path("north.scene.ron"), path("south.scene.ron")];
+    assert_eq!(told, [[1, 0], [0, 0]], "{all:#?}");
 }
 
 /// The type of a kind's key across the files of a level: against another scene

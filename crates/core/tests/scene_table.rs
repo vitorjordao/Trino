@@ -61,7 +61,198 @@ fn an_effect_goes_with_its_entity() {
     assert_eq!(s.particles()[0].pos.x, 5.0);
     // Flattened to a point, it keeps the effect's own direction.
     s.place(&JET, &Mat34 { m: [[0.0; 4]; 3] });
-    assert_eq!(s.emitter.direction, JET.emitter.direction);
+    let d = s.emitter.direction - JET.emitter.direction;
+    assert!(d.dot(d) < 1e-8, "{:?}", s.emitter.direction);
+}
+
+/// [`JET`] with room for all it gives birth to: one every third frame.
+const STEADY: Effect = Effect {
+    emitter: Emitter {
+        rate: 20.0,
+        ..JET.emitter
+    },
+    max: 16,
+};
+
+fn steady(id: u32, x: f32) -> EffectSource<'static> {
+    EffectSource {
+        effect: &STEADY,
+        ..source(id, x)
+    }
+}
+
+/// Where a jet along `own` goes from an entity turned by `rot` (radians about
+/// X, Y and Z) and scaled by `scale`.
+fn jet_from(own: Vec3, rot: [f32; 3], scale: [f32; 3]) -> Vec3 {
+    let v = |a: [f32; 3]| Vec3::new(a[0], a[1], a[2]);
+    let m = Mat34::from_rotation_scale_translation(v(rot), v(scale), Vec3::ZERO);
+    let effect = Effect {
+        emitter: Emitter {
+            direction: own,
+            ..JET.emitter
+        },
+        ..JET
+    };
+    let mut s: ParticleSystem<1> = ParticleSystem::from_effect(&effect, 1);
+    s.place(&effect, &m);
+    s.burst(1);
+    s.particles()[0].vel * 0.5
+}
+
+/// A scale changes nothing: not one that differs from axis to axis, not a
+/// mirror, not one that flattens. Only a turn turns the effect.
+#[test]
+fn what_scales_an_entity_does_not_bend_its_effect() {
+    const QUARTER: f32 = core::f32::consts::FRAC_PI_2;
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let ahead = Vec3::new(0.0, 0.0, 1.0);
+    let slant = Vec3::new(0.48, 0.6, 0.64);
+    let is = |own, rot, scale, want: Vec3| {
+        let got = jet_from(own, rot, scale);
+        let d = got - want;
+        assert!(d.dot(d) < 1e-4, "{own:?} {rot:?} {scale:?}: {got:?}");
+    };
+    for turn in [[0.0; 3], [0.3, -0.8, 0.5], [0.0, 2.6, 0.0], [1.2, 0.0, 0.0]] {
+        let plain = jet_from(slant, turn, [1.0; 3]);
+        for scale in [
+            [4.0, 1.0, 1.0],
+            [0.2, 5.0, 1.0],
+            [1.0, 0.01, 30.0],
+            // Flattened: a tile on the floor, a sheet, a wall.
+            [1.0, 0.0, 1.0],
+            [2.0, 3.0, 0.0],
+            [0.0, 1.0, 4.0],
+        ] {
+            is(slant, turn, scale, plain);
+        }
+    }
+    // Mirrored along whatever it is, smoke goes up, wherever the entity faces.
+    for scale in [
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
+        [1.0, 1.0, -1.0],
+        [-2.0, -2.0, -2.0],
+        [3.0, -0.5, 1.0],
+    ] {
+        for yaw in [0.0, 0.7, QUARTER, 2.5, 2.0 * QUARTER, -2.0] {
+            is(up, [0.0, yaw, 0.0], scale, up);
+        }
+    }
+    // And it goes with the turn of a mirrored one, all the way over.
+    for pitch in [0.4, QUARTER, 2.4] {
+        let want = jet_from(up, [pitch, 0.0, 0.0], [1.0; 3]);
+        is(up, [pitch, 0.0, 0.0], [1.0, -1.0, 1.0], want);
+        is(up, [pitch, 0.0, 0.0], [-1.0, 1.0, 1.0], want);
+    }
+    // A torch on the wall, and the mirrored one.
+    let wall = Vec3::new(-1.0, 0.0, 0.0);
+    is(up, [0.0, 0.0, QUARTER], [-1.0, 1.0, 1.0], wall);
+    is(ahead, [0.0, 2.5, 0.0], [-1.0, 1.0, 1.0], {
+        jet_from(ahead, [0.0, 2.5, 0.0], [1.0; 3])
+    });
+    // On its head it is turned (as two mirrors are), and the smoke goes down.
+    is(up, [0.0, 0.0, 2.0 * QUARTER], [1.0, 2.0, 1.0], up * -1.0);
+    is(up, [0.0; 3], [-1.0, -1.0, 1.0], up * -1.0);
+    // A line keeps its own way, and gives the others one.
+    is(up, [0.0, 0.0, QUARTER], [0.0, 1.0, 0.0], wall);
+    is(ahead, [0.0, QUARTER, 0.0], [0.0, 0.0, 1.0], wall * -1.0);
+    let side = jet_from(up, [0.0, QUARTER, 0.0], [0.0, 0.0, 1.0]);
+    assert!((side.dot(side) - 1.0).abs() < 1e-2, "{side:?}");
+}
+
+/// Born where the entity is now, not where it was when it first came.
+#[test]
+fn the_effect_of_an_entity_that_moves_goes_with_it() {
+    let mut p: EffectPlayer<1, 16> = EffectPlayer::new();
+    for step in 0..60 {
+        p.update(DT, 1.0, [steady(1, step as f32)]);
+    }
+    // Half a second of them, each where the entity was then.
+    let s = p.system_mut(1).unwrap();
+    assert_eq!(s.origin.x, 59.0);
+    let x = s.particles().iter().map(|p| p.pos.x);
+    let (first, last) = (x.clone().fold(99.0, f32::min), x.fold(0.0, f32::max));
+    assert!((27.0..36.0).contains(&first), "{first}");
+    assert!(last > 55.0, "{last}: none born where it is");
+}
+
+/// More sources than places: the first of the list play, though the last ones
+/// were there before them, and what those had in the air is not cut.
+#[test]
+fn the_nearest_take_the_places_of_the_far_ones() {
+    let mut p: EffectPlayer<1, 16> = EffectPlayer::new();
+    let alive = |p: &mut EffectPlayer<1, 16>, id| p.system_mut(id).map_or(0, |s| s.len());
+    for _ in 0..30 {
+        assert_eq!(p.update(DT, 1.0, [steady(1, 0.0), steady(2, 9.0)]), 1);
+    }
+    let full = alive(&mut p, 1);
+    // The second comes near. The first goes on for a while, then fades.
+    let turned = [steady(2, 9.0), steady(1, 0.0)];
+    let mut before = full;
+    let mut waited = 0;
+    while alive(&mut p, 2) == 0 {
+        assert_eq!(p.update(DT, 1.0, turned), 1, "one waits, whichever");
+        let now = p.len();
+        assert!(now + 2 >= before, "cut: {now} after {before}");
+        before = now;
+        waited += 1;
+        assert!(waited < 100, "it never plays");
+    }
+    // (Half a second of patience, and the half second a particle lives.)
+    assert!((56..=66).contains(&waited), "{waited}");
+    for _ in 0..600 {
+        p.update(DT, 1.0, turned);
+    }
+    let (one, two) = (alive(&mut p, 1), alive(&mut p, 2));
+    assert!(one == 0 && two.abs_diff(full) <= 1, "{one} {two} of {full}");
+    // Of three that want two places, the last offered gives up its own.
+    let mut p: EffectPlayer<2, 16> = EffectPlayer::new();
+    let by = |ids: [u32; 3]| ids.map(|id| steady(id, 0.0));
+    for _ in 0..30 {
+        p.update(DT, 1.0, by([1, 2, 3]));
+    }
+    for _ in 0..90 {
+        p.update(DT, 1.0, by([3, 1, 2]));
+    }
+    let plays = [1, 2, 3].map(|id| p.system_mut(id).is_some());
+    assert_eq!(plays, [true, false, true]);
+    // One that does not play is before nobody.
+    let quiet = EffectSource {
+        playing: false,
+        ..steady(9, 0.0)
+    };
+    for _ in 0..90 {
+        p.update(DT, 1.0, [quiet, steady(3, 0.0), steady(1, 0.0)]);
+    }
+    assert!(p.system_mut(1).is_some_and(|s| s.emitting));
+}
+
+/// Two at one distance change places in the list from frame to frame: the one
+/// that plays plays on, as if it were alone.
+#[test]
+fn two_that_change_places_in_the_list_do_not_flicker() {
+    let mut p: EffectPlayer<1, 16> = EffectPlayer::new();
+    let mut alone = p;
+    for frame in 0..600 {
+        // (Every frame, then every tenth.)
+        let swap = if frame < 300 { frame } else { frame / 10 };
+        let two = [steady(1, 0.0), steady(2, 9.0)];
+        let list = if swap % 2 == 0 { two } else { [two[1], two[0]] };
+        assert_eq!(p.update(DT, 1.0, list), 1);
+        alone.update(DT, 1.0, [steady(1, 0.0)]);
+        let of = |p: &mut EffectPlayer<1, 16>| p.system_mut(1).unwrap().particles().to_vec();
+        assert_eq!(of(&mut p), of(&mut alone), "frame {frame}");
+    }
+    // One that comes back before its last particle is gone goes on.
+    for _ in 0..45 {
+        p.update(DT, 1.0, [steady(2, 9.0), steady(1, 0.0)]);
+    }
+    let few = p.len();
+    assert!(p.system_mut(1).is_some_and(|s| !s.emitting) && few > 0);
+    for _ in 0..30 {
+        p.update(DT, 1.0, [steady(1, 0.0), steady(2, 9.0)]);
+    }
+    assert!(p.system_mut(1).unwrap().len() > few);
 }
 
 #[test]
@@ -190,6 +381,25 @@ fn a_camera_looks_along_its_node() {
     );
     let flat = VIEW.at(&Mat34 { m: [[0.0; 4]; 3] });
     assert!(flat.target != flat.eye && flat.up != Vec3::ZERO);
+    // Turned a quarter and scaled any way, it sees what it saw.
+    let turn = Vec3::new(0.0, core::f32::consts::FRAC_PI_2, 0.0);
+    for scale in [
+        [1.0, 1.0, 1.0],
+        [5.0, 0.2, 1.0],
+        [1.0, 1.0, 0.0],
+        [1.0, 0.0, 1.0],
+        [-1.0, 1.0, 1.0],
+        [1.0, -1.0, 1.0],
+    ] {
+        let s = Vec3::new(scale[0], scale[1], scale[2]);
+        let m = Mat34::from_rotation_scale_translation(turn, s, Vec3::ZERO);
+        let c = VIEW.at(&m);
+        let near = |a: Vec3, b: Vec3| (a - b).dot(a - b) < 1e-4;
+        assert!(near(c.target, Vec3::new(1.0, 0.0, 0.0)), "{scale:?}: {c:?}");
+        assert!(near(c.up, Vec3::new(0.0, 1.0, 0.0)), "{scale:?}: {c:?}");
+        let past = Vec3::new(21.0, 0.0, 0.0);
+        assert!(!VIEW.reaches(&m, past, 0.5) && VIEW.reaches(&m, past, 1.5));
+    }
 }
 
 #[test]

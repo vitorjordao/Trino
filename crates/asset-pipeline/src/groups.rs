@@ -29,7 +29,7 @@
 //!   `groups/boot.tbnd`): the PC's and the Web's boot files stay as they
 //!   were, with no ROM to fit.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::Deserialize;
 use trino_core::bundle::{self, Codec, Entry, EntryKind, FLAG_EXTERNAL};
@@ -350,37 +350,37 @@ pub fn props_asset_problems(
 }
 
 /// Entities that play an effect the manifest does not declare (issue #339):
-/// nothing would show there. On every platform, prefab parts included; each
-/// with the entity of the scene it is in.
+/// nothing would show there. An effect is the same on every platform, so this
+/// goes by what the file says: whichever platform has the entity, hidden ones
+/// and prefab parts included; each with the entity of the scene it is in.
 pub fn effect_problems(
     scene: &Scene,
     lib: &Library,
     manifest: &Manifest,
 ) -> Vec<(Vec<usize>, String)> {
     let known = manifest.logicals();
-    let mut out: Vec<(Vec<usize>, String)> = Vec::new();
-    for target in Target::EVERY {
-        for item in resolve_for(scene, lib, 0.0, target).items {
-            let Some(p) = &item.particles else {
-                continue;
-            };
-            // (One that is no effect's path is told by the resolve.)
-            let effect = &p.effect;
-            let Some(name) = effect.strip_prefix("particles/") else {
-                continue;
-            };
-            if known.contains(effect) {
-                continue;
-            }
-            let say = format!(
-                "{}: plays `{effect}`, which the manifest does not declare (`[particles.{name}]` \
-                 with its `file`)",
-                item.name
-            );
-            let new = (item.owner, say);
-            if !out.contains(&new) {
-                out.push(new);
-            }
+    let mut said = HashSet::new();
+    let mut out = Vec::new();
+    for e in trino_scene::authored(scene, lib).entities {
+        let Some(p) = &e.entity.particles else {
+            continue;
+        };
+        // (One that is no effect's path says so itself.)
+        let effect = &p.effect;
+        let Some(name) = effect.strip_prefix("particles/") else {
+            continue;
+        };
+        if known.contains(effect) {
+            continue;
+        }
+        let say = format!(
+            "{}: plays `{effect}`, which the manifest does not declare (`[particles.{name}]` \
+             with its `file`)",
+            e.name
+        );
+        let new = (e.owner, say);
+        if said.insert(new.clone()) {
+            out.push(new);
         }
     }
     out

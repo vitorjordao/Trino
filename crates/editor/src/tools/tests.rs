@@ -12,20 +12,27 @@ use super::group::Frame;
 use super::snap::{Snap, Steps};
 use super::targets::Work;
 use super::{Held, Look, Pivot, Space, Tools};
-use crate::gizmo::Proj;
+use crate::gizmo::{OrbitCam, Proj, axis_view};
 use crate::ops;
 use crate::project::{ModelAsset, Project};
 use crate::viewport::ViewInput;
 
+static NO_EFFECTS: std::collections::BTreeMap<
+    String,
+    trino_asset_pipeline::particles::ParticlesDef,
+> = std::collections::BTreeMap::new();
+
 const UP: Vec3 = Vec3::new(0.0, 1.0, 0.0);
 
 /// A scene and what its views need of the project.
-struct World {
-    scene: Scene,
-    project: Project,
-    resolved: Resolved,
-    lib: Library,
+pub(super) struct World {
+    pub scene: Scene,
+    pub(super) project: Project,
+    pub resolved: Resolved,
     palettes: trino_scene::access::PalettesDef,
+    index: crate::index::Index,
+    /// Its prefabs and its schema of props.
+    pub lib: Library,
 }
 
 fn near(a: Vec3, b: Vec3) -> bool {
@@ -73,11 +80,11 @@ fn asset(name: &str, shape: primitive::Shape) -> ModelAsset {
         events: Default::default(),
         thumb: None,
         logical,
-        tmdl,
+        tmdl: tmdl.into(),
     }
 }
 
-fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
+pub(super) fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
     let mut e = Entity::new(name).at(pos);
     e.model = Some(ModelComponent {
         path: format!("models/{model}"),
@@ -89,7 +96,7 @@ fn drawn(name: &str, model: &str, pos: [f32; 3]) -> Entity {
 impl World {
     /// `entities`, drawn with a unit box (`box`), a ramp of 45 degrees
     /// (`ramp`, rising along +Z) and a flat unit square (`plane`).
-    fn new(entities: Vec<Entity>) -> World {
+    pub fn new(entities: Vec<Entity>) -> World {
         let mut project = Project::new(std::path::PathBuf::from("."));
         for (name, shape) in [
             ("box", primitive::Shape::Box { size: [1.0; 3] }),
@@ -105,8 +112,9 @@ impl World {
             scene,
             project,
             resolved: Resolved::default(),
-            lib: Library::default(),
             palettes: Default::default(),
+            index: Default::default(),
+            lib: Library::default(),
         };
         w.resolve();
         w
@@ -122,24 +130,22 @@ impl World {
         self.project.collision.insert(id, blob.unwrap());
     }
 
-    fn resolve(&mut self) {
-        self.lib = Library {
-            model_bounds: self.project.model_bounds(),
-            ..Library::default()
-        };
+    pub fn resolve(&mut self) {
+        self.lib.model_bounds = self.project.model_bounds();
         self.resolved = trino_scene::resolve(&self.scene, &self.lib, 0.0);
     }
 
-    fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
+    pub fn input<'a>(&'a self, selected: &'a [usize], extra: &'a [Vec<usize>]) -> ViewInput<'a> {
         ViewInput {
             scene: &self.scene,
             resolved: &self.resolved,
             project: &self.project,
             selected: Some(selected),
             extra,
+            index: &self.index,
+            content: Default::default(),
             scene_rev: 0,
             rev: 1,
-            time: 0.0,
             animate: false,
             lod_preview: None,
             budgets: None,
@@ -156,8 +162,11 @@ impl World {
             },
             scene_path: std::path::Path::new(""),
             physics_cells: u64::MAX,
-            props_schema: None,
+            props_schema: self.lib.props_schema.as_ref(),
             lib: &self.lib,
+            particles: &NO_EFFECTS,
+            effects: false,
+            prefab: false,
             access: (&self.palettes, Default::default()),
             captions: None,
         }
@@ -195,7 +204,7 @@ impl World {
     }
 }
 
-fn view(eye: Vec3, target: Vec3) -> Proj {
+pub(super) fn view(eye: Vec3, target: Vec3) -> Proj {
     let cam = Camera3 {
         eye,
         target,
@@ -204,6 +213,21 @@ fn view(eye: Vec3, target: Vec3) -> Proj {
     };
     let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
     Proj::new(&cam, (800, 600), rect)
+}
+
+/// The six views along an axis from `dist` metres, parallel and in
+/// perspective: which axis, and the view.
+pub(super) fn axis_views(target: Vec3, dist: f32) -> Vec<(usize, Proj)> {
+    let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+    let views = [true, false].map(|ortho| {
+        (0..6).map(move |side| {
+            let mut cam = OrbitCam::default();
+            (cam.yaw, cam.pitch) = axis_view(side, 0.6);
+            (cam.target, cam.dist, cam.ortho) = (target, dist, ortho);
+            (side % 3, Proj::new(&cam.camera(), (800, 600), rect))
+        })
+    });
+    views.into_iter().flatten().collect()
 }
 
 fn vertex() -> Held {
@@ -537,6 +561,32 @@ fn the_center_is_the_middle_of_what_is_drawn() {
     input.scene_rev += 1;
     center(&mut tools, &input);
     assert_eq!(tools.work.gathered, 2 * once);
+}
+
+/// The center is that of what is selected now: another selection of the same
+/// scene, or the same with one more.
+#[test]
+fn the_center_follows_the_selection() {
+    let w = World::new(vec![
+        drawn("a", "box", [0.0; 3]),
+        drawn("b", "box", [4.0, 0.0, 0.0]),
+        drawn("c", "box", [8.0, 0.0, 0.0]),
+    ]);
+    let proj = view(Vec3::new(0.0, 2.0, -20.0), Vec3::ZERO);
+    let mut tools = Tools {
+        pivot: Pivot::Center,
+        ..Default::default()
+    };
+    let mut center = |active: usize, extra: &[Vec<usize>]| {
+        let path = [active];
+        let g = tools.gizmo(GizmoMode::Translate, &proj, &w.input(&path, extra));
+        g.unwrap().origin.x
+    };
+    assert_eq!(center(0, &[]), 0.0);
+    assert_eq!(center(1, &[]), 4.0);
+    assert_eq!(center(1, &[vec![0]]), 2.0);
+    assert_eq!(center(1, &[vec![0], vec![2]]), 4.0);
+    assert_eq!(center(1, &[vec![2]]), 6.0);
 }
 
 /// The space decides the gizmo's axes.
@@ -877,7 +927,7 @@ fn a_pane_of_a_model_hides_nothing() {
             }
         }
         let mut a = asset("pane", primitive::Shape::Box { size: [6.0; 3] });
-        a.tmdl = m.encode().unwrap();
+        a.tmdl = m.encode().unwrap().into();
         a
     };
     let world = |a: ModelAsset, surfaces: &[u8]| {
@@ -945,7 +995,7 @@ fn hidden_corners_do_not_use_the_looks_up() {
         m.colors.extend(behind.colors);
         m.indices.extend(behind.indices.iter().map(|i| i + first));
         let mut a = asset("both", primitive::Shape::Box { size: [4.0; 3] });
-        a.tmdl = m.encode().unwrap();
+        a.tmdl = m.encode().unwrap().into();
         let mut w = World::new(vec![
             drawn("a", "box", [-6.0, 0.0, 0.0]),
             drawn("both", "both", [0.0; 3]),
@@ -1022,7 +1072,7 @@ fn big() -> World {
     let tmdl = ball.build().encode().unwrap();
     for i in 0..2000 {
         let mut a = asset(&format!("m{i}"), primitive::Shape::Box { size: [0.8; 3] });
-        a.tmdl = tmdl.clone();
+        a.tmdl = tmdl.clone().into();
         w.project.models.insert(a.logical.clone(), a);
     }
     w.scene.entities = (0..10_000usize)
@@ -1165,5 +1215,40 @@ fn big_scene_drag_times() {
         let mean = started.elapsed() / 200;
         println!("{name}: first {first:?}, then {mean:?} a place, worst {worst:?}");
         println!("    {:?}", tools.work);
+    }
+}
+
+/// The middle of the Move tool in the front view from 40 m: nothing along the
+/// view, neither what the sums leave there nor a step of the grid.
+#[test]
+fn a_move_in_an_axis_view_keeps_the_depth() {
+    let pos = [0.1, 0.2, 0.123_456_7];
+    for (axis, proj) in axis_views(Vec3::ZERO, 40.0) {
+        for grid in [false, true] {
+            let mut w = World::new(vec![drawn("a", "box", pos)]);
+            let steps = Steps {
+                length: 0.5,
+                grid,
+                ..Steps::default()
+            };
+            let held = Held {
+                snap: Snap { on: grid, steps },
+                ..Held::default()
+            };
+            let mut tools = Tools::default();
+            let from = proj.project(Vec3::new(pos[0], pos[1], pos[2])).unwrap();
+            let input = w.input(&[0], &[]);
+            let mode = GizmoMode::Translate;
+            let g = tools.gizmo(mode, &proj, &input).unwrap();
+            assert!(tools.begin(&g, mode, (Handle::Free, None), &proj, &input, from));
+            let to = from + Vec2::new(110.0, 65.0);
+            let edits = tools.drag(&proj, &input, to, &held).unwrap();
+            w.scene.entities[0].transform = edits[0].1;
+            let now = w.scene.entities[0].transform.pos;
+            for k in 0..3 {
+                let same = now[k].to_bits() == pos[k].to_bits();
+                assert_eq!(same, k == axis, "{now:?} from {axis}, grid {grid}");
+            }
+        }
     }
 }

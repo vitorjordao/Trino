@@ -82,6 +82,8 @@ The keys and buttons are Unity's.
 | Arrow keys | Walk forward / back / sideways |
 | F | Frame the selection (it becomes the orbit pivot) |
 | Q W E R | View, Move, Rotate, Scale tools |
+| T | Shape tool, in the place of the Rect tool: dots on the collider (Edit Collider), the light and the props with a gizmo; on the sun with nothing selected. Shift moves both sides of a box |
+| Ctrl + click a vertex | The same, on a point of a path, with the Shape tool (Delete over it too). Shift + click or drag its line adds one; Unity's Edit Collider takes a plain click there, which selects here |
 | X | World / local axes (Global / Local) |
 | Z | Active entity / selection's center (Pivot / Center) |
 | Hold Ctrl while dragging | Snap (the magnet button keeps it on; the steps and the grid are beside it) |
@@ -108,6 +110,8 @@ The keys and buttons are Unity's.
 | Component | Component (Inspector › Add component) |
 | Prefab / variant | `prefabs/<name>.prefab.ron` with per-instance overrides |
 | Main Camera | The scene's camera in Scene Settings (GameObject › Game Camera › Align With View) |
+| Other cameras, Camera Preview | The Camera component: its picture shows in the Scene view while it is selected, and **Look through** shows the scene from it |
+| Particle System | An effect (Assets › Particles) and the Particle effect component that plays it |
 | Tags | Tags on the entity (Inspector) |
 | Static / LOD Group | The LOD component: a chain of lighter meshes per platform |
 
@@ -244,7 +248,9 @@ watch the budget HUD. The N64 is the design ceiling, so what you author runs eve
 | Ctrl+S / Ctrl+Shift+S | Save / Save As |
 | Ctrl+Z / Ctrl+Y | Undo / Redo |
 | Ctrl+D / Delete / F2 | Duplicate / Delete / Rename |
-| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste an entity (as RON text) |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / Cut / Paste the selected entities (as RON text) |
+| Shift+click / Ctrl+click in the Hierarchy | Select a range / add one or take it away |
+| Shift+C | Select Children |
 | Double-click a prefab | Opens it (Prefab Mode); the breadcrumb goes back to the scene |
 | Assets › Reimport All | The same (a project opens without rebaking unchanged assets) |
 | Ctrl+Shift+N | GameObject › Create Empty |

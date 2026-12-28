@@ -3,14 +3,18 @@
 //! round: an instance in the place of an entity that is almost its prefab,
 //! the differences kept as overrides.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::library::{Library, PrefabVariant};
+use crate::platform::{on, once};
 use crate::prefab::{
     BlockOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride, apply_overrides,
     find_by_name_path_ref,
 };
-use crate::{Entity, PropField, PropsComponent, Scene, Transform};
+use crate::{
+    Entity, ModelComponent, PropField, PropsComponent, Scene, Target, authored, resolve_for,
+};
 
 /// One thing an instance changes ([`PrefabInstance::changes`]).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -226,9 +230,31 @@ impl Override {
         out
     }
 
+    /// [`take`](Self::take), whichever way it says it: a value of the part's
+    /// first block (of the kind `first`) is in `props` or in `blocks`.
+    pub(crate) fn take_either(&mut self, what: &Changed, first: Option<&str>) -> Override {
+        let mut out = self.take(what);
+        let other = match (what, first) {
+            (Changed::Prop(key), Some(kind)) => Changed::Field {
+                kind: kind.to_string(),
+                nth: 0,
+                key: key.clone(),
+            },
+            (Changed::Field { kind, nth: 0, key }, Some(first)) if kind == first => {
+                Changed::Prop(key.clone())
+            }
+            _ => return out,
+        };
+        let more = self.take(&other);
+        if out.is_empty() {
+            out = more;
+        }
+        out
+    }
+
     /// What `new` changes too, over what this one did. `first` is the kind of
     /// the part's first block: `props` and `blocks` may both name it.
-    fn merge(&mut self, new: Override, first: Option<&str>) {
+    pub(crate) fn merge(&mut self, new: Override, first: Option<&str>) {
         let Override {
             target: _,
             material,
@@ -284,11 +310,225 @@ impl Override {
         self.removed |= removed;
         self.added.extend(added);
     }
+
+    /// What of it does something in the prefab with the tree `root`, and what
+    /// is wrong with the rest.
+    fn fit(mut self, root: &Entity) -> (Override, Vec<String>) {
+        if self.problems(root).is_empty() {
+            return (self, Vec::new());
+        }
+        let first = find_by_name_path_ref(root, &self.target).and_then(first_kind);
+        let mut fit = Override {
+            target: self.target.clone(),
+            added: std::mem::take(&mut self.added),
+            ..Override::default()
+        };
+        let mut unfit = Vec::new();
+        for what in self.changes() {
+            let mut one = self.take(&what);
+            let wrong = one.problems(root);
+            if !wrong.is_empty() {
+                // (A model taken out is taken out, whatever is said over it.)
+                (one.material, one.tint) = (None, None);
+                unfit.extend(wrong);
+            }
+            if one.problems(root).is_empty() {
+                fit.merge(one, first);
+            }
+        }
+        (fit, unfit)
+    }
+
+    /// Taking out what `part`, the prefab's, has not is nothing to say.
+    fn settle(&mut self, part: &Entity) {
+        fn moot<T>(change: &mut Option<Swap<T>>, own: &Option<T>) {
+            if matches!(change, Some(Swap::Remove)) && own.is_none() {
+                *change = None;
+            }
+        }
+        moot(&mut self.model, &part.model);
+        moot(&mut self.collider, &part.collider);
+        moot(&mut self.light, &part.light);
+    }
+}
+
+/// `changes` with one override for each part, and of those what does something
+/// in the prefab with the tree `root`; then the parts it does not have, and
+/// what is wrong with the rest.
+pub(crate) fn fitting(
+    changes: Vec<Override>,
+    root: &Entity,
+) -> (Vec<Override>, Vec<String>, Vec<String>) {
+    let mut at: HashMap<String, usize> = HashMap::new();
+    let (mut joined, mut stale) = (Vec::<Override>::new(), Vec::new());
+    for o in changes {
+        let target = target_path(&o.target);
+        let Some(part) = find_by_name_path_ref(root, &target) else {
+            stale.push(o.target);
+            continue;
+        };
+        let i = *at.entry(target).or_insert(joined.len());
+        if i == joined.len() {
+            joined.push(Override {
+                target: o.target.clone(),
+                ..Override::default()
+            });
+        }
+        joined[i].merge(o, first_kind(part));
+    }
+    let mut unfit = Vec::new();
+    let fit = joined.into_iter().filter_map(|o| {
+        let (o, wrong) = o.fit(root);
+        unfit.extend(wrong);
+        (!o.is_empty()).then_some(o)
+    });
+    (fit.collect(), stale, unfit)
+}
+
+/// The names of the part `target`, one by one. (`arm/lamp/` is one more way to
+/// write `arm/lamp`.)
+fn names(target: &str) -> impl Iterator<Item = &str> {
+    target.split('/').filter(|s| !s.is_empty())
+}
+
+/// A target as the name path of the part it finds.
+pub(crate) fn target_path(target: &str) -> String {
+    names(target).collect::<Vec<_>>().join("/")
+}
+
+/// Do the two targets find the same part?
+fn same_part(a: &str, b: &str) -> bool {
+    names(a).eq(names(b))
+}
+
+/// Is `target` the part `up`, or under it?
+fn is_under(target: &str, up: &str) -> bool {
+    let mut target = names(target);
+    names(up).all(|n| target.next() == Some(n))
+}
+
+/// Equal, or with a `NaN` in the same places: a difference that can not be
+/// told is none.
+pub(crate) fn same<T: PartialEq + std::fmt::Debug>(a: &T, b: &T) -> bool {
+    a == b || format!("{a:?}") == format!("{b:?}")
+}
+
+/// Where a name path from the root of a prefab leads in an instance of it.
+enum Whose<'a> {
+    /// To this part of the prefab.
+    Part(&'a Entity),
+    /// To an entity the instance adds, the `nth` of its override `at`, or to
+    /// `rest` under that one.
+    Added { at: usize, nth: usize, rest: String },
+}
+
+/// The overrides of an instance, found by the part they are of.
+struct Said {
+    all: Vec<Option<Override>>,
+    /// Name path of a part -> which of them are of it.
+    of: BTreeMap<String, Vec<usize>>,
+}
+
+impl Said {
+    fn new(overrides: Vec<Override>) -> Said {
+        let mut of: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+        for (i, o) in overrides.iter().enumerate() {
+            of.entry(target_path(&o.target)).or_default().push(i);
+        }
+        let all = overrides.into_iter().map(Some).collect();
+        Said { all, of }
+    }
+
+    fn of(&self, part: &str) -> impl Iterator<Item = (usize, &Override)> {
+        let at = self.of.get(part).into_iter().flatten();
+        at.filter_map(|at| Some((*at, self.all[*at].as_ref()?)))
+    }
+
+    /// Whose the entity `path` is, in an instance of the prefab with the tree
+    /// `root`. `None` when there is none, or a part that no override can name.
+    fn whose<'a>(&self, root: &'a Entity, path: &str) -> Option<Whose<'a>> {
+        let (mut part, mut here) = (root, String::new());
+        let mut left = names(path);
+        while let Some(name) = left.next() {
+            let there = child_path(&here, name);
+            let mut called = part.children.iter().filter(|c| c.name == name);
+            match called.next() {
+                Some(c) if !self.of(&there).any(|(_, o)| o.removed) => {
+                    (part, here) = (c, there);
+                    continue;
+                }
+                // (The second of two parts with the name is found by it now.)
+                Some(_) if called.next().is_some() => return None,
+                _ => {}
+            }
+            let rest = left.collect::<Vec<_>>().join("/");
+            let (at, nth) = self.of(&here).find_map(|(at, o)| {
+                let nth = o.added.iter().position(|a| a.name == name)?;
+                Some((at, nth))
+            })?;
+            return Some(Whose::Added { at, nth, rest });
+        }
+        Some(Whose::Part(part))
+    }
+
+    /// `change`, of a part of a variant's tree, as the variant's own: these are
+    /// what it changes in its base, whose tree is `root`. False when the part
+    /// is nowhere.
+    fn merge(&mut self, root: &Entity, mut change: Override) -> bool {
+        let target = target_path(&change.target);
+        let part = match self.whose(root, &target) {
+            None => return false,
+            Some(Whose::Part(part)) => part,
+            // One the variant adds: the change goes in it.
+            Some(Whose::Added { at, nth, rest }) => {
+                let Some(o) = &mut self.all[at] else {
+                    return false;
+                };
+                if change.removed && rest.is_empty() {
+                    o.added.remove(nth);
+                    if o.is_empty() {
+                        self.all[at] = None;
+                    }
+                    return true;
+                }
+                change.target = rest;
+                return apply_overrides(&mut o.added[nth], &[change]).is_empty();
+            }
+        };
+        if change.removed {
+            let gone = |up: &String, _: &mut Vec<usize>| is_under(up, &target);
+            // (`0` is the character after `/`: all under it is before that.)
+            let under = target.clone()..format!("{target}0");
+            for (_, all) in self.of.extract_if(under, gone) {
+                all.into_iter().for_each(|at| self.all[at] = None);
+            }
+        }
+        // All that is said of the part in one: an older one would show where
+        // the new one says nothing any more.
+        let mut one = Override {
+            target: target.clone(),
+            ..Override::default()
+        };
+        let of_it = self.of.remove(&target).unwrap_or_default();
+        let mut said: Vec<Override> = Vec::new();
+        said.extend(of_it.iter().filter_map(|at| self.all[*at].take()));
+        for o in said.into_iter().chain([change]) {
+            one.merge(o, first_kind(part));
+        }
+        one.settle(part);
+        if !one.is_empty() {
+            let at = of_it.first().copied().unwrap_or(self.all.len());
+            self.all.resize_with(self.all.len().max(at + 1), || None);
+            self.all[at] = Some(one);
+            self.of.insert(target, vec![at]);
+        }
+        true
+    }
 }
 
 /// What of the name path `path` is below `up` (`""` for `up` itself), if it
 /// is there.
-fn below<'a>(path: &'a str, up: &str) -> Option<&'a str> {
+pub(crate) fn below<'a>(path: &'a str, up: &str) -> Option<&'a str> {
     if up.is_empty() {
         return Some(path);
     }
@@ -327,12 +567,71 @@ impl PrefabInstance {
         }
         (!taken.is_empty()).then_some(taken)
     }
+
+    /// [`take`](Self::take) `change`, and what else it says of the same thing:
+    /// the older of two would show when the newer is gone. `first` is the kind
+    /// of the part's first block.
+    fn take_all(&mut self, change: &Change, first: Option<&str>) -> Option<Override> {
+        let mut what = change.what.clone();
+        let of = |o: &Override| same_part(&o.target, &change.target);
+        let said = self.overrides.get(change.at).filter(|o| of(o))?;
+        if !said.changes().contains(&what) {
+            return None;
+        }
+        let same = |other: &Changed| match (&what, other) {
+            (Changed::Removed | Changed::Added { .. }, _) => false,
+            (Changed::Model, Changed::Material | Changed::Tint) => true,
+            (Changed::Material | Changed::Tint, Changed::Model) => true,
+            (
+                Changed::Prop(key),
+                Changed::Field {
+                    kind,
+                    nth: 0,
+                    key: k,
+                },
+            )
+            | (
+                Changed::Field {
+                    kind,
+                    nth: 0,
+                    key: k,
+                },
+                Changed::Prop(key),
+            ) => Some(kind.as_str()) == first && k == key,
+            (what, other) => what == other,
+        };
+        let whats = self.overrides.iter().filter(|o| of(o));
+        let whats = whats.flat_map(Override::changes);
+        if whats.filter(same).count() <= 1 {
+            return self.take(change);
+        }
+        // Said as often as that: as the one override that does what all do.
+        let mut one = Override {
+            target: change.target.clone(),
+            ..Override::default()
+        };
+        let at = self.overrides[..change.at]
+            .iter()
+            .filter(|o| !of(o))
+            .count();
+        for o in self.overrides.extract_if(.., |o| of(o)) {
+            one.merge(o, first);
+        }
+        if one.model.is_some() && matches!(what, Changed::Material | Changed::Tint) {
+            what = Changed::Model;
+        }
+        let taken = one.take_either(&what, first);
+        if !one.is_empty() {
+            self.overrides.insert(at, one);
+        }
+        (!taken.is_empty()).then_some(taken)
+    }
 }
 
 /// Call `f` with every entity reference in `e` and under it, and whether an
 /// instance in it says it of its own prefab's part: there, `./` is that
 /// prefab's root.
-fn each_ref(e: &mut Entity, nested: bool, f: &mut dyn FnMut(&mut String, bool)) {
+pub(crate) fn each_ref(e: &mut Entity, nested: bool, f: &mut dyn FnMut(&mut String, bool)) {
     for field in e.blocks_mut().flat_map(|b| &mut b.fields) {
         field.value.each_ref_mut("", &mut |_, r| f(r, nested));
     }
@@ -354,13 +653,13 @@ fn each_ref_of(o: &mut Override, nested: bool, f: &mut dyn FnMut(&mut String, bo
     }
 }
 
-fn is_relative(r: &str) -> bool {
+pub(crate) fn is_relative(r: &str) -> bool {
     r.is_empty() || r == "." || r.starts_with("./")
 }
 
 /// `r`, a name path of the scene, as the parts under `root` write it. `None`
 /// when it is not under it.
-fn relative(r: &str, root: &str) -> Option<String> {
+pub(crate) fn relative(r: &str, root: &str) -> Option<String> {
     match below(r, root)? {
         "" => Some(".".into()),
         rest => Some(format!("./{rest}")),
@@ -368,7 +667,7 @@ fn relative(r: &str, root: &str) -> Option<String> {
 }
 
 /// `r`, as the parts under `root` write it, as a name path of the scene.
-fn absolute(r: &str, root: &str) -> String {
+pub(crate) fn absolute(r: &str, root: &str) -> String {
     match r.strip_prefix("./") {
         Some(rest) => format!("{root}/{rest}"),
         None if r == "." => root.to_string(),
@@ -412,16 +711,58 @@ pub struct Given {
     /// The parts that were not there to be changed.
     pub stale: Vec<String>,
     /// What of the changes means nothing to the prefab (a prop it does not
-    /// have, another type), in words: it is not in the instance any more.
+    /// have, another type), in words: it is in neither of the two any more.
     pub unfit: Vec<String>,
+    /// What stays on the instance after all, in words: a change of a part that
+    /// no override of the prefab, a variant, can name.
+    pub kept: Vec<String>,
+    /// What a bake says now and did not, in its words: of any other instance of
+    /// the prefab (the names are from its root), of another prefab of the
+    /// library that comes from it or has one in it, of this scene. A part that
+    /// names one that was hidden or taken out, a
+    /// portal to a cell of this scene, the same thing taken out in two places.
+    pub breaks: Vec<String>,
 }
+
+/// The name of an instance that stands for any.
+const ANY: &str = "\u{1}";
+
+/// What a bake says on a platform.
+type Told = (Target, String);
 
 impl Library {
     /// Put `prefab` in the library as `logical`, or in the place of the one
     /// there, and work out the variants that come from it.
     pub fn insert_prefab(&mut self, logical: impl Into<String>, prefab: Prefab) {
-        self.prefabs.insert(logical.into(), prefab);
-        self.derive_variants();
+        let logical = logical.into();
+        self.prefabs.insert(logical.clone(), prefab);
+        self.derive_from(&logical);
+    }
+
+    /// `logical` changed, or is gone: work it out again, if it is a variant,
+    /// and the variants that come from it.
+    pub(crate) fn derive_from(&mut self, logical: &str) {
+        self.variants.remove(logical);
+        let mut of: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (name, p) in &self.prefabs {
+            if let Some(base) = &p.base {
+                of.entry(&base.path).or_default().push(name);
+            }
+        }
+        let is_variant = |name: &str| self.prefabs.get(name).is_some_and(|p| p.base.is_some());
+        let mut found = BTreeSet::new();
+        let mut next = vec![logical];
+        while let Some(name) = next.pop() {
+            for variant in of.get(name).into_iter().flatten() {
+                if found.insert(variant.to_string()) {
+                    next.push(variant);
+                }
+            }
+        }
+        if is_variant(logical) {
+            found.insert(logical.to_string());
+        }
+        self.derive(found.into_iter().collect());
     }
 
     /// Work out the tree of every variant from its base's. Call it after a
@@ -430,26 +771,36 @@ impl Library {
     pub fn derive_variants(&mut self) {
         self.variants.clear();
         let variants = self.prefabs.iter().filter(|(_, p)| p.base.is_some());
-        let mut waiting: Vec<String> = variants.map(|(name, _)| name.clone()).collect();
+        self.derive(variants.map(|(name, _)| name.clone()).collect());
+    }
+
+    fn derive(&mut self, mut waiting: Vec<String>) {
         // A base before its variants, however many steps down.
         while !waiting.is_empty() {
             let (ready, rest): (Vec<_>, Vec<_>) = waiting.iter().cloned().partition(|name| {
                 let base = self.prefabs[name].base.as_ref();
                 base.is_none_or(|b| !waiting.contains(&b.path))
             });
+            // (With none, what is left is in a circle, or comes from one.)
             let stuck = ready.is_empty();
-            for name in if stuck { &rest } else { &ready } {
-                let (root, variant) = self.derive(name, stuck);
+            let (now, later) = match stuck {
+                true => rest
+                    .into_iter()
+                    .partition(|name| self.comes_from(name, name)),
+                false => (ready, rest),
+            };
+            for name in &now {
+                let (root, variant) = self.derived(name, stuck);
                 self.variants.insert(name.clone(), variant);
                 if let Some(p) = self.prefabs.get_mut(name) {
                     p.root = root;
                 }
             }
-            waiting = if stuck { Vec::new() } else { rest };
+            waiting = later;
         }
     }
 
-    fn derive(&self, name: &str, stuck: bool) -> (Entity, PrefabVariant) {
+    fn derived(&self, name: &str, stuck: bool) -> (Entity, PrefabVariant) {
         let none = |why: String| {
             let variant = PrefabVariant {
                 broken: Some(why),
@@ -486,44 +837,198 @@ impl Library {
         self.variants.get(logical)?.broken.as_deref()
     }
 
-    /// Give `changes`, taken from an instance, to the prefab `logical`: every
-    /// instance has them. A variant keeps them as its own.
-    fn give(&mut self, logical: &str, changes: Vec<Override>) -> Result<Given, String> {
+    /// What the prefab `logical` is with `changes`, taken from an instance:
+    /// every instance has them. A variant keeps them as its own. The second is
+    /// what it has no place for.
+    fn given(
+        &self,
+        logical: &str,
+        changes: Vec<Override>,
+    ) -> Result<(Given, Vec<Override>), String> {
         if let Some(why) = self.broken(logical) {
             return Err(format!("prefab `{logical}`: {why}"));
         }
+        self.no_circle(logical, &changes)?;
         let unknown = || format!("unknown prefab `{logical}`");
         let prefab = self.prefabs.get(logical).ok_or_else(unknown)?;
         let mut content = prefab.clone();
-        let unfit = changes.iter().flat_map(|c| c.problems(&prefab.root));
-        let unfit = unfit.collect();
-        let stale = match &mut content.base {
-            None => apply_overrides(&mut content.root, &changes),
+        let (mut changes, stale, unfit) = fitting(changes, &prefab.root);
+        let mut kept: Vec<Override> = Vec::new();
+        match &mut content.base {
+            None => drop(apply_overrides(&mut content.root, &changes)),
             Some(inst) => {
                 let base = self.prefabs.get(&inst.path).ok_or_else(unknown)?;
-                let mut stale = Vec::new();
+                // (What is said of a part that one of them removes goes too.)
+                changes.sort_by_key(|c| (c.removed, Reverse(c.target.len())));
+                let gone: Vec<_> = changes.iter().filter(|c| c.removed).cloned().collect();
+                let mut said = Said::new(std::mem::take(&mut inst.overrides));
                 for c in changes {
-                    let target = c.target.clone();
-                    let there = find_by_name_path_ref(&prefab.root, &target).is_some();
-                    if !there || !merge_into(inst, &base.root, c) {
-                        stale.push(target);
+                    let whole = c.clone();
+                    if !said.merge(&base.root, c) {
+                        kept.push(whole);
                     }
                 }
-                stale
+                inst.overrides = said.all.into_iter().flatten().collect();
+                // (Nor does it stay: it would be of the next part of that name.)
+                kept.retain(|k| {
+                    let itself = |g: &Override| k.removed && same_part(&k.target, &g.target);
+                    let mut ups = gone.iter().filter(|g| is_under(&k.target, &g.target));
+                    ups.all(itself)
+                });
             }
+        }
+        let why = |o: &Override| {
+            format!(
+                "`{}` can not be changed in `{logical}`, a variant, {NO_NAME}: rename it in the \
+                 prefab it comes from",
+                o.target
+            )
         };
-        self.insert_prefab(logical, content);
-        Ok(Given {
+        let given = Given {
             prefab: logical.to_string(),
-            content: self.prefabs[logical].clone(),
+            content,
             stale,
             unfit,
-        })
+            kept: kept.iter().map(why).collect(),
+            breaks: Vec::new(),
+        };
+        Ok((given, kept))
+    }
+
+    /// Put what [`given`](Self::given) made in the library, and `left` in the
+    /// place of the instance at `path`. When one of `changes`, what was given,
+    /// names what no other instance has it is an error, and everything is as it
+    /// was.
+    fn keep(
+        &mut self,
+        scene: &mut Scene,
+        path: &[usize],
+        left: PrefabInstance,
+        mut given: Given,
+        changes: &mut [Override],
+    ) -> Result<Given, String> {
+        let logical = given.prefab.clone();
+        let targets = self.apart(scene);
+        let before = self.told(&logical, scene, targets);
+        let prefab = self.prefabs[&logical].clone();
+        self.insert_prefab(&logical, given.content);
+        let instance = put_at(scene, path, left);
+        let mut now = self.told(&logical, scene, targets);
+        for (now, before) in now.iter_mut().zip(before) {
+            let before: HashSet<Told> = before.into_iter().collect();
+            now.retain(|m| !before.contains(m));
+        }
+        let root = &self.prefabs[&logical].root.name.clone();
+        // (In a part that is hidden too: the bake says nothing of it, yet.)
+        let astray = self.astray(&logical);
+        let refers = now[0]
+            .iter()
+            .filter_map(|(_, m)| Some(m.split_once("refers to `")?.1));
+        let refers = refers.filter_map(|m| m.split('`').next());
+        let nowhere = refers.chain(astray.iter().map(|to| &**to)).collect();
+        if let Some((part, r)) = named_in(changes, root, &nowhere) {
+            let part = part_name(&part, root);
+            let why = format!(
+                "`{part}` refers to `{r}`, which other instances of `{logical}` would not have (it \
+                 is not in the prefab or hidden there, or two have the name): the change stays on \
+                 the instance"
+            );
+            self.insert_prefab(logical, prefab);
+            instance.map(|was| put_at(scene, path, was));
+            return Err(why);
+        }
+        // (An instance in the scene, or in another prefab, that is like any of
+        // its prefab has the same to say: once is enough.)
+        let with: Vec<&str> = self.with_one_of(&logical).collect();
+        let said = with.iter().zip(&now);
+        let said: HashMap<&str, HashSet<&Told>> =
+            said.map(|(p, all)| (*p, all.iter().collect())).collect();
+        let mut new = Vec::new();
+        for (i, all) in now.iter().enumerate().filter(|(_, all)| !all.is_empty()) {
+            let any = with.get(i).map(|p| any_instance(p));
+            let all_of_it = authored(any.as_ref().unwrap_or(scene), self);
+            let mut instances: HashMap<&str, Vec<&str>> = HashMap::new();
+            for e in &all_of_it.entities {
+                if let Some(i) = &e.entity.prefab {
+                    instances.entry(&e.name).or_default().push(&i.path);
+                }
+            }
+            let is_known = |(on, m): &Told| {
+                let mut ups = m.match_indices('/').map(|(at, _)| &m[..at]);
+                ups.any(|up| {
+                    let short = (*on, m.replace(&format!("{up}/"), &format!("{ANY}/")));
+                    let says = |p: &&str| said.get(p).is_some_and(|all| all.contains(&short));
+                    let of = instances.get(up).filter(|_| up != ANY);
+                    of.is_some_and(|of| of.iter().all(says))
+                })
+            };
+            new.extend(all.iter().filter(|m| !is_known(m)).cloned());
+        }
+        let all = once(new).into_iter();
+        let all = all.map(|(m, these)| {
+            let m = m
+                .replace(&format!("{ANY}/"), "")
+                .replace(ANY, "an instance");
+            format!("{m}{}", on(&these, targets))
+        });
+        given.breaks = all.collect();
+        given.content = self.prefabs[&logical].clone();
+        Ok(given)
+    }
+
+    /// The prefab `logical`, and those that come from it or have one in them.
+    fn with_one_of<'a>(&'a self, logical: &'a str) -> impl Iterator<Item = &'a str> {
+        let others = self.prefabs.keys().map(|p| &**p);
+        let others = others.filter(move |p| *p != logical && self.contains(p, logical));
+        std::iter::once(logical).chain(others)
+    }
+
+    /// What a bake says on `targets`: of any instance of the prefab `logical`,
+    /// of any of each other that has one in it, and, last, of `scene`.
+    fn told(&self, logical: &str, scene: &Scene, targets: &[Target]) -> Vec<Vec<Told>> {
+        let of = |scene: &Scene| -> Vec<Told> {
+            let on = |t: &Target| (*t, resolve_for(scene, self, 0.0, *t).warnings);
+            let all = targets.iter().map(on);
+            all.flat_map(|(t, all)| all.into_iter().map(move |m| (t, m)))
+                .collect()
+        };
+        let any = self.with_one_of(logical).map(|p| of(&any_instance(p)));
+        any.chain([of(scene)]).collect()
+    }
+
+    /// The names that lead nowhere, or to several, in any instance of the
+    /// prefab `logical`, whether it is seen or not.
+    fn astray(&self, logical: &str) -> HashSet<String> {
+        let scene = any_instance(logical);
+        let all = authored(&scene, self);
+        let mut out = HashSet::new();
+        for (i, e) in all.entities.iter().enumerate() {
+            let fields = e.entity.blocks().flat_map(|b| &b.fields);
+            let refs = fields.flat_map(|f| f.value.refs());
+            let wrong = refs.filter_map(|r| all.target(i, r).err());
+            out.extend(wrong.filter_map(|why| Some(why.split('`').nth(1)?.to_string())));
+        }
+        out
+    }
+
+    /// Is `base` one of the bases of the prefab `logical`?
+    fn comes_from(&self, logical: &str, base: &str) -> bool {
+        let up = |name: &str| Some(self.prefabs.get(name)?.base.as_ref()?.path.as_str());
+        let mut seen = BTreeSet::new();
+        let ups = std::iter::successors(up(logical), |name| up(name));
+        let mut ups = ups.take_while(|name| seen.insert(*name));
+        ups.any(|name| name == base)
     }
 
     /// Give one change of the instance at `path` to its prefab. The others
     /// stay on the instance, and it looks the same. One that means nothing to
-    /// the prefab is an error with the reason, and stays where it is.
+    /// the prefab, or names what other instances would not have, is an error
+    /// with the reason, and stays where it is. One that takes away what a part
+    /// of the prefab names is given, and [`Given::breaks`] says which.
+    ///
+    /// Of several entities added under a part, the one given comes before the
+    /// others: what goes by the first of a name (the cell of a portal) may find
+    /// another one.
     pub fn apply_change_to_prefab(
         &mut self,
         scene: &mut Scene,
@@ -532,17 +1037,15 @@ impl Library {
     ) -> Result<Given, String> {
         let mut instance = instance_at(scene, path)?.clone();
         let gone = || format!("the instance does not change this any more ({change})");
-        let mut taken = instance.take(change).ok_or_else(gone)?;
-        self.as_its_own(
-            scene,
-            path,
-            &instance.path,
-            std::slice::from_mut(&mut taken),
-        )?;
-        let logical = &instance.path;
+        let logical = instance.path.clone();
         let unknown = || format!("unknown prefab `{logical}`");
-        let root = &self.prefabs.get(logical).ok_or_else(unknown)?.root;
-        if find_by_name_path_ref(root, &taken.target).is_none() {
+        let root = &self.prefabs.get(&logical).ok_or_else(unknown)?.root;
+        let part = find_by_name_path_ref(root, &change.target);
+        let mut taken = instance.take_all(change, part.and_then(first_kind));
+        let taken = taken.as_mut().ok_or_else(gone)?;
+        let change = Some(change);
+        self.as_its_own(scene, path, &logical, std::slice::from_mut(taken), change)?;
+        if part.is_none() {
             return Err(format!("`{}` is not in `{logical}`", taken.target));
         }
         let unfit = taken.problems(root);
@@ -551,166 +1054,35 @@ impl Library {
         }
         if taken.removed {
             // What it said of the part and of what was under it goes too.
-            let gone = |o: &Override| below(&o.target, &taken.target).is_some();
+            let gone = |o: &Override| is_under(&o.target, &taken.target);
             instance.overrides.retain(|o| !gone(o));
         }
-        let given = self.give(&instance.path, vec![taken])?;
-        if let Some(i) = scene.get_mut(path).and_then(|e| e.prefab.as_mut()) {
-            *i = instance;
+        // What it said of parts that were not there is not said of the ones
+        // the prefab has from now on.
+        let new = taken.added.iter();
+        let new = new.map(|a| child_path(&target_path(&taken.target), &a.name));
+        let mut new: Vec<String> = new.collect();
+        new.retain(|part| find_by_name_path_ref(root, part).is_none());
+        let of_new = |o: &mut Override| new.iter().any(|part| is_under(&o.target, part));
+        let stale = instance.overrides.extract_if(.., of_new);
+        let stale: Vec<String> = stale.map(|o| o.target).collect();
+        let (mut given, _) = self.given(&logical, vec![taken.clone()])?;
+        if let Some(why) = given.kept.pop() {
+            return Err(why);
         }
-        Ok(given)
-    }
-
-    /// Give `inst` the tree `edited`: the one it [expands](Self::expand) to
-    /// after somebody worked on it, its references from its root (`./x`). Only
-    /// what differs is written; what `inst` says already stays, a stale
-    /// change too, and a value put back to the prefab's follows it again.
-    /// Says whether anything changed.
-    ///
-    /// What an instance can not have of its own is an error, and `inst` stays
-    /// as it was. (Names of parts and their order are not looked at.)
-    pub fn edit_instance(
-        &self,
-        inst: &mut PrefabInstance,
-        edited: &Entity,
-    ) -> Result<bool, String> {
-        let (was, _) = self.expand(inst)?;
-        let root = &self.prefabs[&inst.path].root;
-        let refuse = |target: &str, lost: Vec<String>| {
-            let part = if target.is_empty() {
-                &root.name
-            } else {
-                target
-            };
-            Err(format!(
-                "`{part}` can not have its own {} in an instance: change the prefab, or unpack",
-                lost.join(", ")
-            ))
-        };
-        let (changes, lost) = differences(edited, &was, "");
-        if !lost.is_empty() {
-            return refuse("", lost);
-        }
-        let mut new = inst.clone();
-        for change in changes {
-            let target = change.target.clone();
-            // (A part of the prefab taken out and put in again would not
-            // follow it any more.)
-            if change.removed
-                && own_part(inst, root, &target).is_some()
-                && let Some(mine) = find_by_name_path_ref(edited, &target)
-                && let Some(theirs) = find_by_name_path_ref(&was, &target)
-            {
-                return refuse(&target, differences(mine, theirs, "").1);
-            }
-            if change.removed
-                && let Some(new) = renamed(edited, &was, &target)
-                && own_part(inst, root, &target).is_some()
-            {
-                return Err(format!(
-                    "`{target}` can not be called `{new}` in one instance: rename it in the prefab"
-                ));
-            }
-            let what = change.changes();
-            if !merge_into(&mut new, root, change) {
-                return Err(format!("`{target}` is not in the prefab"));
-            }
-            for what in what {
-                self.drop_if_same(&mut new, &target, &what);
-            }
-        }
-        let changed = new != *inst;
-        *inst = new;
-        Ok(changed)
-    }
-
-    /// Open the instance at `path` in its scene: its parts are entities like
-    /// any other, under it and after its own children, until
-    /// [`close_instance`](Self::close_instance). What draws, saves or keeps a
-    /// scene has to see it closed.
-    pub fn open_instance(&self, scene: &mut Scene, path: &[usize]) -> Result<Opened, String> {
-        let name = scene.draw_name(path).ok_or("no entity at that path")?;
-        let (mut tree, _) = self.expand(instance_at(scene, path)?)?;
-        let root = format!("{name}/{}", tree.name);
-        each_ref(&mut tree, false, &mut |r, nested| {
-            if !nested {
-                *r = absolute(r, &root);
-            }
-        });
-        let entity = scene.get_mut(path).ok_or("no entity at that path")?;
-        let closed = entity.clone();
-        entity.prefab = None;
-        entity.children.push(tree.clone());
-        Ok(Opened {
-            path: path.to_vec(),
-            at: closed.children.len(),
-            closed,
-            tree,
-            root,
-        })
-    }
-
-    /// Close an instance [opened](Self::open_instance) in the scene: what was
-    /// changed in its parts is what it changes in its prefab
-    /// ([`edit_instance`](Self::edit_instance)). Says whether anything was.
-    ///
-    /// On an error the entity and its children are what they were when it was
-    /// opened.
-    pub fn close_instance(&self, scene: &mut Scene, opened: Opened) -> Result<bool, String> {
-        let entity = scene.get_mut(&opened.path);
-        let entity = entity.ok_or("no entity at that path")?;
-        let changed = self.closed(entity, &opened);
-        if changed.is_err() {
-            *entity = opened.closed;
-        }
-        changed
-    }
-
-    fn closed(&self, entity: &mut Entity, opened: &Opened) -> Result<bool, String> {
-        let Opened { tree, root, .. } = opened;
-        let mut instance = opened.closed.prefab.clone().ok_or("not an instance")?;
-        let is_it = |e: &Entity| e.name == tree.name;
-        // (One of the instance's own children may have come or gone.)
-        let at = match entity.children.get(opened.at) {
-            Some(e) if is_it(e) => Some(opened.at),
-            _ => entity.children.iter().rposition(is_it),
-        };
-        let mut edited = entity.children.remove(at.ok_or_else(|| {
-            format!(
-                "`{}` is the root of `{}`: it can not be removed or renamed in an instance",
-                tree.name, instance.path
-            )
-        })?);
-        let mut changed = false;
-        if edited != *tree {
-            each_ref(&mut edited, false, &mut |r, nested| {
-                if !nested && let Some(short) = relative(r, root) {
-                    *r = short;
-                }
-            });
-            changed = self.edit_instance(&mut instance, &edited)?;
-        }
-        entity.prefab = Some(instance);
-        Ok(changed)
-    }
-
-    /// Take `what` of the part `target` out of `inst` if the prefab has it so.
-    fn drop_if_same(&self, inst: &mut PrefabInstance, target: &str, what: &Changed) {
-        let changes = inst.changes().into_iter();
-        for change in changes.filter(|c| c.target == target && c.what == *what) {
-            let mut less = inst.clone();
-            less.take(&change);
-            if self.expand(&less).ok() == self.expand(inst).ok() {
-                *inst = less;
-                return;
-            }
-        }
+        given.stale = stale;
+        let taken = std::slice::from_mut(taken);
+        self.keep(scene, path, instance, given, taken)
     }
 
     /// Push the per-instance overrides of the instance at `path` into its
     /// prefab (Unity's *Apply overrides*): the prefab changes for every
     /// instance, this instance's overrides are cleared. Stale overrides
-    /// (targets renamed away) are dropped and reported.
+    /// (targets renamed away) are dropped and reported. A change that a variant
+    /// has no way to say stays on the instance, which looks the same, and is
+    /// reported too ([`Given::kept`]). With nothing else to give, or when what
+    /// is given names what no other instance would have, it is an error, and
+    /// nothing changes.
     pub fn apply_overrides_to_prefab(
         &mut self,
         scene: &mut Scene,
@@ -721,340 +1093,218 @@ impl Library {
         if all.is_empty() {
             return Err("this instance has no overrides to apply".into());
         }
-        self.as_its_own(scene, path, &logical, &mut all)?;
-        let given = self.give(&logical, all)?;
-        if let Some(i) = scene.get_mut(path).and_then(|e| e.prefab.as_mut()) {
-            i.overrides.clear();
+        self.as_its_own(scene, path, &logical, &mut all, None)?;
+        let (given, kept) = self.given(&logical, all.clone())?;
+        if let Some(why) = given
+            .kept
+            .first()
+            .filter(|_| given.content == self.prefabs[&logical])
+        {
+            return Err(why.clone());
         }
-        Ok(given)
+        let left = PrefabInstance {
+            path: logical,
+            overrides: kept,
+        };
+        self.keep(scene, path, left, given, &mut all)
     }
 
     /// The references in `changes` of the instance at `path`, as its prefab
     /// writes them. One to something outside the instance is an error: in the
-    /// prefab it would point every instance at that one entity.
+    /// prefab it would point every instance at that one entity. So is one to an
+    /// entity that the instance adds and keeps, when `alone` is all that goes:
+    /// the others would have nothing there.
     fn as_its_own(
         &self,
         scene: &Scene,
         path: &[usize],
         prefab: &str,
         changes: &mut [Override],
+        alone: Option<&Change>,
     ) -> Result<(), String> {
         let unknown = || format!("unknown prefab `{prefab}`");
         let prefab = self.prefabs.get(prefab).ok_or_else(unknown)?;
         let name = scene.draw_name(path).ok_or("no entity at that path")?;
         let root = format!("{name}/{}", prefab.root.name);
+        let all = Said::new(instance_at(scene, path)?.overrides.clone());
+        let goes = |at: usize, nth: usize| {
+            let added = |c: &Change| matches!(c.what, Changed::Added { nth: n, .. } if n == nth);
+            alone.is_none_or(|c| c.at == at && added(c))
+        };
         let mut outside = None;
         for o in changes {
             let target = o.target.clone();
             each_ref_of(o, false, &mut |r, nested| {
-                if is_relative(r) {
-                    return;
+                if nested && is_relative(r) {
+                    return; // (That one's own.)
                 }
-                match relative(r, &root).filter(|_| !nested) {
-                    Some(short) => *r = short,
-                    None => _ = outside.get_or_insert((target.clone(), r.clone())),
-                }
+                let own = match is_relative(r) {
+                    true => Some(r.clone()),
+                    false => relative(r, &root).filter(|_| !nested),
+                };
+                let whose_is = match own {
+                    None => "this scene's",
+                    Some(short) => {
+                        let below = short.strip_prefix("./").unwrap_or_default();
+                        match all.whose(&prefab.root, below) {
+                            Some(Whose::Added { at, nth, .. }) if !goes(at, nth) => {
+                                "only in this instance"
+                            }
+                            _ => return *r = short,
+                        }
+                    }
+                };
+                outside.get_or_insert((target.clone(), r.clone(), whose_is));
             });
         }
         match outside {
             None => Ok(()),
-            Some((target, r)) => Err(format!(
-                "`{}` refers to `{r}`, which is this scene's: the prefab can not name it, so \
+            Some((target, r, whose_is)) => Err(format!(
+                "`{}` refers to `{r}`, which is {whose_is}: the prefab can not name it, so \
                  the change stays on the instance",
-                match target.as_str() {
-                    "" => &prefab.root.name,
-                    part => part,
-                }
+                part_name(&target, &prefab.root.name)
             )),
         }
     }
 
     /// Turn the instance at `path`, with what it changes, into a variant
-    /// `logical` of its prefab (returned, for the caller to save), and into
-    /// an instance of that.
+    /// `logical` of its prefab (returned, for the caller to save, without what
+    /// changes nothing there), and into an instance of that. One that is there
+    /// already is an error: its instances would become another thing.
     pub fn make_variant(
         &mut self,
         scene: &mut Scene,
         path: &[usize],
         logical: &str,
-    ) -> Result<Prefab, String> {
+    ) -> Result<Given, String> {
         let mut base = instance_at(scene, path)?.clone();
         let old = base.path.clone();
         if let Some(why) = self.broken(&old) {
             return Err(format!("prefab `{old}`: {why}"));
         }
-        if old == logical {
+        if self.contains(&old, logical) {
             return Err(format!("`{logical}` can not be a variant of itself"));
         }
-        self.as_its_own(scene, path, &old, &mut base.overrides)?;
+        if self.prefabs.contains_key(logical) {
+            return Err(format!("there is a prefab `{logical}` already"));
+        }
+        self.no_circle(logical, &base.overrides)?;
+        self.as_its_own(scene, path, &old, &mut base.overrides, None)?;
+        let unknown = || format!("unknown prefab `{old}`");
+        let root = &self.prefabs.get(&old).ok_or_else(unknown)?.root;
+        let stale;
+        let unfit;
+        (base.overrides, stale, unfit) = fitting(base.overrides, root);
         self.insert_prefab(logical, Prefab::variant(base));
         if let Some(i) = scene.get_mut(path).and_then(|e| e.prefab.as_mut()) {
             *i = PrefabInstance::new(logical);
         }
-        Ok(self.prefabs[logical].clone())
+        Ok(Given {
+            prefab: logical.to_string(),
+            content: self.prefabs[logical].clone(),
+            stale,
+            unfit,
+            kept: Vec::new(),
+            breaks: Vec::new(),
+        })
     }
 
     /// Does an instance of the prefab `logical` have one of `other` in it
     /// (`other` itself included)? Such a one inside `other` is a cycle.
     pub fn contains(&self, logical: &str, other: &str) -> bool {
-        fn uses(lib: &Library, e: &Entity, other: &str, seen: &mut Vec<String>) -> bool {
-            let mut inside = e.prefab.iter();
-            inside.any(|i| {
-                let mut added = i.overrides.iter().flat_map(|o| &o.added);
-                reaches(lib, &i.path, other, seen) || added.any(|a| uses(lib, a, other, seen))
-            }) || e.children.iter().any(|c| uses(lib, c, other, seen))
+        self.reaches(logical, other, &mut Vec::new())
+    }
+
+    /// Is there an instance in `e`, or under it, that has one of `other` in it?
+    fn uses(&self, e: &Entity, other: &str, seen: &mut Vec<String>) -> bool {
+        e.prefab.iter().any(|i| {
+            let mut added = i.overrides.iter().flat_map(|o| &o.added);
+            self.reaches(&i.path, other, seen) || added.any(|a| self.uses(a, other, seen))
+        }) || e.children.iter().any(|c| self.uses(c, other, seen))
+    }
+
+    fn reaches(&self, logical: &str, other: &str, seen: &mut Vec<String>) -> bool {
+        if logical == other {
+            return true;
         }
-        fn reaches(lib: &Library, logical: &str, other: &str, seen: &mut Vec<String>) -> bool {
-            if logical == other {
-                return true;
-            }
-            if seen.iter().any(|s| s == logical) {
-                return false;
-            }
-            seen.push(logical.to_string());
-            let Some(p) = lib.prefabs.get(logical) else {
-                return false;
-            };
-            let base = p.base.as_ref();
-            base.is_some_and(|b| reaches(lib, &b.path, other, seen))
-                || uses(lib, &p.root, other, seen)
+        if seen.iter().any(|s| s == logical) {
+            return false;
         }
-        reaches(self, logical, other, &mut Vec::new())
+        seen.push(logical.to_string());
+        let Some(p) = self.prefabs.get(logical) else {
+            return false;
+        };
+        let base = p.base.as_ref();
+        base.is_some_and(|b| self.reaches(&b.path, other, seen)) || self.uses(&p.root, other, seen)
+    }
+
+    /// An error when `changes` put the prefab `logical` inside itself.
+    fn no_circle(&self, logical: &str, changes: &[Override]) -> Result<(), String> {
+        let mut added = changes.iter().flat_map(|o| &o.added);
+        match added.find(|a| self.uses(a, logical, &mut Vec::new())) {
+            None => Ok(()),
+            Some(a) => Err(format!(
+                "`{}` has an instance of `{logical}` in it, and a prefab can not be inside itself",
+                a.name
+            )),
+        }
     }
 }
 
-fn instance_at<'a>(scene: &'a Scene, path: &[usize]) -> Result<&'a PrefabInstance, String> {
+/// The part `target`, to tell somebody of it.
+fn part_name<'a>(target: &'a str, root: &'a str) -> &'a str {
+    match target {
+        "" => root,
+        part => part,
+    }
+}
+
+/// A scene with an instance of `logical` that says nothing.
+fn any_instance(logical: &str) -> Scene {
+    let mut any = Scene::new("any");
+    any.entities.push(Entity {
+        prefab: Some(PrefabInstance::new(logical)),
+        ..Entity::new(ANY)
+    });
+    any
+}
+
+/// The first name in `changes`, of a prefab whose root is `root`, that is one
+/// of `nowhere`, as any instance of it has them: the part it is said of, and it.
+fn named_in(
+    changes: &mut [Override],
+    root: &str,
+    nowhere: &HashSet<&str>,
+) -> Option<(String, String)> {
+    let mut found = None;
+    if nowhere.is_empty() {
+        return found;
+    }
+    let root = format!("{ANY}/{root}");
+    for o in changes {
+        let target = o.target.clone();
+        each_ref_of(o, false, &mut |r, nested| {
+            if !nested && found.is_none() && nowhere.contains(&*absolute(r, &root)) {
+                found = Some((target.clone(), r.clone()));
+            }
+        });
+    }
+    found
+}
+
+/// `instance` in the place of the one at `path`.
+fn put_at(scene: &mut Scene, path: &[usize], instance: PrefabInstance) -> Option<PrefabInstance> {
+    let there = scene.get_mut(path)?.prefab.as_mut()?;
+    Some(std::mem::replace(there, instance))
+}
+
+pub(crate) fn instance_at<'a>(
+    scene: &'a Scene,
+    path: &[usize],
+) -> Result<&'a PrefabInstance, String> {
     let entity = scene.get(path).ok_or("no entity at that path")?;
     let instance = entity.prefab.as_ref();
     instance.ok_or_else(|| "entity is not a prefab instance".into())
-}
-
-/// The part `target` of the prefab with the tree `root`, unless `inst` takes
-/// it out.
-fn own_part<'a>(inst: &PrefabInstance, root: &'a Entity, target: &str) -> Option<&'a Entity> {
-    let mut gone = inst.overrides.iter().filter(|o| o.removed);
-    let gone = gone.any(|o| !o.target.is_empty() && below(target, &o.target).is_some());
-    find_by_name_path_ref(root, target).filter(|_| !gone)
-}
-
-/// `change`, of a part of a variant's tree, as the variant's own: `inst` is
-/// its base with what it changes, `root` the base's tree. False when the part
-/// is nowhere.
-fn merge_into(inst: &mut PrefabInstance, root: &Entity, mut change: Override) -> bool {
-    let target = change.target.clone();
-    let Some(part) = own_part(inst, root, &target) else {
-        // One the variant adds: the change goes in it.
-        for o in &mut inst.overrides {
-            let Some(rest) = below(&target, &o.target).filter(|r| !r.is_empty()) else {
-                continue;
-            };
-            let (name, inner) = rest.split_once('/').unwrap_or((rest, ""));
-            let Some(i) = o.added.iter().position(|a| a.name == name) else {
-                continue;
-            };
-            if change.removed && inner.is_empty() {
-                o.added.remove(i);
-                inst.overrides.retain(|o| !o.is_empty());
-                return true;
-            }
-            change.target = inner.into();
-            return apply_overrides(&mut o.added[i], &[change]).is_empty();
-        }
-        return false;
-    };
-    let first = part.blocks().next().map(|b| b.kind.clone());
-    if change.removed {
-        let gone = |o: &Override| below(&o.target, &target).is_some();
-        inst.overrides.retain(|o| target.is_empty() || !gone(o));
-    }
-    let same = inst.overrides.iter_mut().rfind(|o| o.target == target);
-    match same {
-        Some(o) => o.merge(change, first.as_deref()),
-        None => inst.overrides.push(change),
-    }
-    true
-}
-
-/// An instance [opened](Library::open_instance) in its scene.
-#[derive(Clone, Debug)]
-#[must_use = "the scene has the instance unpacked until it is closed"]
-pub struct Opened {
-    /// The instance's entity, and which of its children the parts are.
-    pub path: Vec<usize>,
-    pub at: usize,
-    /// The entity as it was.
-    closed: Entity,
-    /// The parts as they were opened, and the root's name path.
-    tree: Entity,
-    root: String,
-}
-
-/// The new name of the part `target` of `was`, when all `edited` does to it is
-/// to call it something else.
-fn renamed(edited: &Entity, was: &Entity, target: &str) -> Option<String> {
-    let (parent, _) = target.rsplit_once('/').unwrap_or(("", target));
-    let part = find_by_name_path_ref(was, target)?;
-    let before = find_by_name_path_ref(was, parent)?;
-    let now = find_by_name_path_ref(edited, parent)?;
-    let new = |e: &&Entity| !before.children.iter().any(|b| b.name == e.name);
-    let same = |e: &&Entity| {
-        Entity {
-            name: part.name.clone(),
-            ..(*e).clone()
-        } == *part
-    };
-    let it = now.children.iter().filter(new).find(same)?;
-    Some(it.name.clone())
-}
-
-/// What putting an instance in an entity's place does
-/// ([`Library::replace_with`]).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Replaced {
-    /// The entity's name path.
-    pub entity: String,
-    /// What the instance changes in the prefab to be what the entity was.
-    pub changes: Vec<Change>,
-    /// What an instance can not have of its own: the prefab's is there now.
-    pub lost: Vec<String>,
-}
-
-/// Where the references to an entity that becomes an instance lead.
-struct Moved {
-    /// It was an instance already: its prefab's root.
-    was: Option<String>,
-    /// The new prefab's root.
-    root: String,
-    /// The children that stay the entity's own.
-    stay: Vec<String>,
-}
-
-impl Library {
-    /// Put an instance of the prefab `logical` in the place of each entity at
-    /// `paths` (one below another goes with it), where it is and with its
-    /// name. With `keep`, what is different in the entity becomes the
-    /// instance's overrides; without, the prefab is taken as it is, and the
-    /// answer's `changes` are what that loses. References from the rest of
-    /// the scene to what moved follow it.
-    ///
-    /// On a copy of the scene it is the report of what would change.
-    pub fn replace_with(
-        &self,
-        scene: &mut Scene,
-        paths: &[Vec<usize>],
-        logical: &str,
-        keep: bool,
-    ) -> Result<Vec<Replaced>, String> {
-        if let Some(why) = self.broken(logical) {
-            return Err(format!("prefab `{logical}`: {why}"));
-        }
-        let prefab = self.prefabs.get(logical);
-        let prefab = prefab.ok_or_else(|| format!("unknown prefab `{logical}`"))?;
-        let top = |p: &&Vec<usize>| !paths.iter().any(|q| q.len() < p.len() && p.starts_with(q));
-        // First where everything goes, then each entity with its references
-        // already there.
-        let mut moved = HashMap::new();
-        let mut trees = Vec::new();
-        for path in paths.iter().filter(top) {
-            let entity = scene.get(path).ok_or("no entity at that path")?;
-            let name = scene.draw_name(path).ok_or("no entity at that path")?;
-            let (tree, was) = match &entity.prefab {
-                Some(i) => {
-                    let (tree, _) = self.expand(i).map_err(|e| format!("{name}: {e}"))?;
-                    let was = tree.name.clone();
-                    (tree, Some(was))
-                }
-                None => (entity.clone(), None),
-            };
-            let ours = |c: &&Entity| prefab.root.children.iter().any(|p| p.name == c.name);
-            let plain = was.is_none() && prefab.root.transform == Transform::default();
-            // (An entity of the scene: easier to edit, and nothing that names
-            // it has to change.)
-            let stay = entity.children.iter().filter(|c| plain && !ours(c));
-            let place = Moved {
-                was,
-                root: prefab.root.name.clone(),
-                stay: stay.map(|c| c.name.clone()).collect(),
-            };
-            moved.insert(name.clone(), place);
-            trees.push((path.clone(), name, tree));
-        }
-        let mut done = Vec::new();
-        for (path, name, mut tree) in trees {
-            let place = &moved[&name];
-            let root = format!("{name}/{}", place.root);
-            let mut own = Vec::new();
-            // (Where the root stands is the prefab's to say.)
-            tree.transform = prefab.root.transform;
-            if place.was.is_none() {
-                let stays = |c: &mut Entity| place.stay.contains(&c.name);
-                own = tree.children.extract_if(.., stays).collect();
-                tree.visible = prefab.root.visible; // The instance's own is it.
-            }
-            each_ref(&mut tree, false, &mut |r, nested| {
-                if nested || is_relative(r) {
-                    return; // (An instance's own, from its root as before.)
-                }
-                let to = follow(r, &moved);
-                *r = relative(&to, &root).unwrap_or(to);
-            });
-            let (overrides, lost) = differences(&tree, &prefab.root, "");
-            let mut instance = PrefabInstance {
-                path: logical.to_string(),
-                overrides,
-            };
-            let lost = lost.into_iter().map(|l| format!("{name}: {l}"));
-            done.push(Replaced {
-                entity: name.clone(),
-                changes: instance.changes(),
-                lost: lost.collect(),
-            });
-            if !keep {
-                instance.overrides.clear();
-            }
-            let Some(entity) = scene.get_mut(&path) else {
-                continue;
-            };
-            if place.was.is_none() {
-                *entity = Entity {
-                    transform: entity.transform,
-                    visible: entity.visible,
-                    part: entity.part,
-                    children: own,
-                    ..Entity::new(entity.name.clone())
-                };
-            }
-            entity.prefab = Some(instance);
-        }
-        for e in &mut scene.entities {
-            each_ref(e, false, &mut |r, _| {
-                if !is_relative(r) {
-                    *r = follow(r, &moved);
-                }
-            });
-        }
-        Ok(done)
-    }
-}
-
-/// Where the name path `r` leads when the entities in `moved` are instances.
-fn follow(r: &str, moved: &HashMap<String, Moved>) -> String {
-    let ends = r.match_indices('/').map(|(at, _)| at).chain([r.len()]);
-    for at in ends {
-        let (name, Some(m)) = (&r[..at], moved.get(&r[..at])) else {
-            continue;
-        };
-        let rest = r[at..].trim_start_matches('/');
-        let (first, _) = rest.split_once('/').unwrap_or((rest, ""));
-        return match &m.was {
-            Some(was) if first == was => format!("{name}/{}{}", m.root, &rest[was.len()..]),
-            Some(_) => r.to_string(),
-            None if m.stay.iter().any(|s| s == first) => r.to_string(),
-            None if rest.is_empty() => format!("{name}/{}", m.root),
-            None => format!("{name}/{}/{rest}", m.root),
-        };
-    }
-    r.to_string()
 }
 
 /// Did somebody ask for the same bits? (`NaN` included: a difference that can
@@ -1064,8 +1314,12 @@ fn same3(a: [f32; 3], b: [f32; 3]) -> bool {
 }
 
 /// What an instance changes in the part `theirs` (at `target` in its prefab)
-/// to have `mine` there, and what no override says.
-fn differences(mine: &Entity, theirs: &Entity, target: &str) -> (Vec<Override>, Vec<String>) {
+/// to have `mine` there, what is under it aside, and what no override says.
+pub(crate) fn own_differences(
+    mine: &Entity,
+    theirs: &Entity,
+    target: &str,
+) -> (Override, Vec<String>) {
     // (Whole, so that a new field does not compile until it is decided here.)
     let Entity {
         name: _,
@@ -1089,8 +1343,8 @@ fn differences(mine: &Entity, theirs: &Entity, target: &str) -> (Vec<Override>, 
         props: _,
         blocks: _,
         platforms,
+        children: _,
         part: _,
-        children,
     } = mine;
     let mut o = Override {
         target: target.to_string(),
@@ -1099,17 +1353,17 @@ fn differences(mine: &Entity, theirs: &Entity, target: &str) -> (Vec<Override>, 
     let mut lost = Vec::new();
     let whole = [
         ("tags", *tags == theirs.tags),
-        ("sprite", *sprite == theirs.sprite),
-        ("prefab", *prefab == theirs.prefab),
-        ("sound", *sound == theirs.sound),
-        ("cell or portal", *vis == theirs.vis),
-        ("glow", *glow == theirs.glow),
-        ("particles", *particles == theirs.particles),
-        ("camera", *camera == theirs.camera),
-        ("character", *character == theirs.character),
-        ("outline", *outline == theirs.outline),
-        ("animation graph", *anim_graph == theirs.anim_graph),
-        ("platforms", *platforms == theirs.platforms),
+        ("sprite", same(sprite, &theirs.sprite)),
+        ("prefab", same(prefab, &theirs.prefab)),
+        ("sound", same(sound, &theirs.sound)),
+        ("cell or portal", same(vis, &theirs.vis)),
+        ("glow", same(glow, &theirs.glow)),
+        ("particles", same(particles, &theirs.particles)),
+        ("camera", same(camera, &theirs.camera)),
+        ("character", same(character, &theirs.character)),
+        ("outline", same(outline, &theirs.outline)),
+        ("animation graph", same(anim_graph, &theirs.anim_graph)),
+        ("platforms", same(platforms, &theirs.platforms)),
     ];
     lost.extend(
         whole
@@ -1120,85 +1374,125 @@ fn differences(mine: &Entity, theirs: &Entity, target: &str) -> (Vec<Override>, 
     let (was, t) = (theirs.transform, &mut o.transform);
     t.pos = (!same3(transform.pos, was.pos)).then_some(transform.pos);
     t.scale = (!same3(transform.scale, was.scale)).then_some(transform.scale);
-    if !same3(transform.rot, was.rot) || transform.quat != was.quat {
+    if !same3(transform.rot, was.rot) || !same(&transform.quat, &was.quat) {
         t.set_rotation(transform);
     }
     o.visible = (*visible != theirs.visible).then_some(*visible);
-    if model != &theirs.model {
-        // The material and the tint alone, where that is all there is.
-        if let (Some(m), Some(was)) = (model, &theirs.model) {
-            let mut like = was.clone();
-            (like.material, like.tint) = (m.material.clone(), m.tint);
-            let said = |new: bool, had: bool| new || !had;
-            if like == *m
-                && said(m.material.is_some(), was.material.is_some())
-                && said(m.tint.is_some(), was.tint.is_some())
-            {
+    if !same(model, &theirs.model) {
+        match (model, &theirs.model) {
+            // The material and the tint alone, where that is all there is.
+            (Some(m), Some(was)) if like(m, was) => {
                 o.material = m.material.clone().filter(|_| m.material != was.material);
                 o.tint = m.tint.filter(|_| m.tint != was.tint);
             }
-        }
-        if o.material.is_none() && o.tint.is_none() {
-            o.model = Some(swap(model));
+            _ => o.model = Some(swap(model)),
         }
     }
-    if collider != &theirs.collider {
+    if !same(collider, &theirs.collider) {
         o.collider = Some(swap(collider));
     }
-    if light != &theirs.light {
+    if !same(light, &theirs.light) {
         o.light = Some(swap(light));
     }
-    if shadow != &theirs.shadow {
+    if !same(shadow, &theirs.shadow) {
         o.shadow = *shadow;
         lost.extend(shadow.is_none().then(|| "shadow".to_string()));
     }
     if !block_differences(mine, theirs, &mut o) {
         lost.push("props".into());
     }
-    // Children by name, the way an override finds them: the first of a name.
-    let mut out = Vec::new();
-    let mut taken = vec![false; children.len()];
-    let mut new = Vec::new();
-    for (i, c) in theirs.children.iter().enumerate() {
-        let nth = theirs.children[..i].iter().filter(|x| x.name == c.name);
-        let nth = nth.count();
-        let mut same = (0..children.len()).filter(|j| children[*j].name == c.name);
-        let at = same.nth(nth);
-        if let Some(j) = at {
-            taken[j] = true;
-        }
-        let their = match target {
-            "" => c.name.clone(),
-            _ => format!("{target}/{}", c.name),
-        };
-        let part = at.map(|j| (&children[j], differences(&children[j], c, &their)));
-        match part {
-            Some((_, (diff, gone))) if diff.is_empty() && gone.is_empty() => {}
-            _ if nth > 0 || c.name.is_empty() || c.name.contains('/') => {
-                lost.push(format!("`{}`, which no override can name", c.name));
-            }
-            Some((_, (diff, gone))) if gone.is_empty() => out.extend(diff),
-            // Not there, or there and not to be said: whole.
-            other => {
-                out.push(Override {
-                    target: their,
-                    removed: true,
-                    ..Override::default()
-                });
-                new.extend(other.map(|(mine, _)| mine.clone()));
-            }
-        }
-    }
-    let rest = children.iter().zip(&taken).filter(|(_, taken)| !**taken);
-    o.added = new;
-    o.added.extend(rest.map(|(c, _)| c.clone()));
-    if !o.is_empty() {
-        out.insert(0, o);
-    }
-    (out, lost)
+    (o, lost)
 }
 
-fn swap<T: Clone>(new: &Option<T>) -> Swap<T> {
+/// Is `mine` the model `theirs` but for a material and a tint, which an
+/// override can give and not take away?
+pub(crate) fn like(mine: &ModelComponent, theirs: &ModelComponent) -> bool {
+    let but = ModelComponent {
+        material: mine.material.clone(),
+        tint: mine.tint,
+        ..theirs.clone()
+    };
+    same(&but, mine)
+        && (mine.material.is_some() || theirs.material.is_none())
+        && (mine.tint.is_some() || theirs.tint.is_none())
+}
+
+/// The same entity, with the same under it, by another name?
+pub(crate) fn same_but_name(a: &Entity, b: &Entity) -> bool {
+    // (The first line is all that most of them need.)
+    a.transform == b.transform
+        && a.children.len() == b.children.len()
+        && {
+            let (diff, lost) = own_differences(a, b, "");
+            diff.is_empty() && lost.is_empty()
+        }
+        && a.children == b.children
+}
+
+/// The name path of the child `name` of the part `target`.
+pub(crate) fn child_path(target: &str, name: &str) -> String {
+    match target {
+        "" => name.to_string(),
+        _ => format!("{target}/{name}"),
+    }
+}
+
+/// Name -> the first of `list` that has it: the one an override finds.
+pub(crate) fn first_places(list: &[Entity]) -> HashMap<&str, usize> {
+    let all = list.iter().enumerate().rev();
+    all.map(|(i, e)| (e.name.as_str(), i)).collect()
+}
+
+/// Can an override name the `i`th of `list`, whose first of each name are
+/// `firsts`?
+pub(crate) fn nameable(list: &[Entity], firsts: &HashMap<&str, usize>, i: usize) -> bool {
+    let name = list[i].name.as_str();
+    !name.is_empty() && !name.contains('/') && firsts.get(name) == Some(&i)
+}
+
+/// Why one can not.
+pub(crate) const NO_NAME: &str =
+    "where no override can name it (another part has its name, or it has none)";
+
+/// Which of `mine` each of `was` is, by name. Of several with one name, first
+/// the ones that did not change.
+pub(crate) fn pairs(was: &[Entity], mine: &[Entity]) -> Vec<Option<usize>> {
+    // Name -> how many there were, and the ones there are.
+    let mut all: HashMap<&str, (usize, Vec<usize>)> = HashMap::new();
+    for e in was {
+        all.entry(e.name.as_str()).or_default().0 += 1;
+    }
+    for (i, e) in mine.iter().enumerate() {
+        if let Some((_, now)) = all.get_mut(e.name.as_str()) {
+            now.push(i);
+        }
+    }
+    let mut out = vec![None; was.len()];
+    let mut rest = Vec::new();
+    for (at, e) in was.iter().enumerate() {
+        let (before, now) = all.get_mut(e.name.as_str()).expect("counted");
+        let same = match now[..] {
+            [_] if *before == 1 => Some(0),
+            _ => now.iter().position(|i| mine[*i] == *e),
+        };
+        match same {
+            Some(i) => out[at] = Some(now.remove(i)),
+            None => rest.push(at),
+        }
+    }
+    for at in rest {
+        let (_, now) = all.get_mut(was[at].name.as_str()).expect("counted");
+        out[at] = (!now.is_empty()).then(|| now.remove(0));
+    }
+    out
+}
+
+/// The kind of a part's first block, which `props` in an override is about.
+pub(crate) fn first_kind(part: &Entity) -> Option<&str> {
+    part.blocks().next().map(|b| b.kind.as_str())
+}
+
+pub(crate) fn swap<T: Clone>(new: &Option<T>) -> Swap<T> {
     match new {
         Some(new) => Swap::Replace(new.clone()),
         None => Swap::Remove,
@@ -1220,7 +1514,7 @@ fn block_differences(mine: &Entity, theirs: &Entity, o: &mut Override) -> bool {
     let many = ours.len() > 1;
     for ((nth, a), b) in crate::props::numbered(ours.iter().copied()).zip(&those) {
         let fields = a.fields.iter().zip(&b.fields);
-        let fields = fields.filter(|(x, y)| x.value != y.value);
+        let fields = fields.filter(|(x, y)| !same(&x.value, &y.value));
         let fields: Vec<PropField> = fields.map(|(x, _)| x.clone()).collect();
         let enabled = (a.enabled != b.enabled).then_some(a.enabled);
         if !many && enabled.is_none() {

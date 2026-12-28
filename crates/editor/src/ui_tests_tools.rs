@@ -27,7 +27,7 @@ use crate::ui_tests::{
 };
 
 /// The unit crate; its origin is the middle of its bottom.
-fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
+pub(crate) fn crate_at(name: &str, pos: [f32; 3]) -> Entity {
     let mut e = Entity::new(name).at(pos);
     e.model = Some(ModelComponent {
         path: "models/crate".into(),
@@ -42,7 +42,7 @@ fn placed(mut e: Entity, rot: [f32; 3], scale: [f32; 3]) -> Entity {
 }
 
 /// The editor on a scene of `entities`, seen from the front and above.
-fn editor(
+pub(crate) fn editor(
     entities: Vec<Entity>,
     size: Vec2,
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
@@ -57,22 +57,19 @@ fn editor(
     Some((h, tmp, repo))
 }
 
-const WIDE: Vec2 = Vec2::new(1600.0, 940.0);
+pub(crate) const WIDE: Vec2 = Vec2::new(1600.0, 940.0);
 
-fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
+pub(crate) fn tools<'a>(h: &'a Harness<'static, App>) -> &'a Tools {
     &h.state().scene_view.tools
 }
 
-fn select(h: &mut Harness<'static, App>, names: &[&str]) {
-    let mut paths: Vec<Vec<usize>> = names
+pub(crate) fn select(h: &mut Harness<'static, App>, names: &[&str]) {
+    let paths: Vec<Vec<usize>> = names
         .iter()
         .map(|n| find(&h.state().doc.scene, n))
         .collect();
-    let active = paths.remove(0);
-    h.state_mut().cmds.push(Cmd::Select(Some(active)));
-    h.run_steps(3);
-    h.state_mut().doc.extra = paths;
-    h.run_steps(2);
+    h.state_mut().cmds.push(Cmd::SelectMany(paths));
+    h.run_steps(5);
 }
 
 fn transform(h: &Harness<'static, App>, name: &str) -> Transform {
@@ -85,12 +82,12 @@ fn at(h: &Harness<'static, App>, name: &str) -> Vec3 {
     ops::world_position(scene, &find(scene, name)).unwrap()
 }
 
-fn near(a: Vec3, b: Vec3) -> bool {
+pub(crate) fn near(a: Vec3, b: Vec3) -> bool {
     let d = a - b;
     d.dot(d).sqrt() < 2e-3
 }
 
-fn proj(h: &Harness<'static, App>) -> Proj {
+pub(crate) fn proj(h: &Harness<'static, App>) -> Proj {
     // (The view's top-right corner anchors the axis widget.)
     let widget = h.get_by_label("View orientation").rect().center();
     let (iw, ih) = h.state().scene_view.internal_size();
@@ -105,7 +102,7 @@ fn proj(h: &Harness<'static, App>) -> Proj {
 fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
     let proj = proj(h);
     let doc = &h.state().doc;
-    let sel = doc.selected.clone().unwrap();
+    let sel = doc.sel.active().cloned().unwrap();
     let t = tools(h);
     let own = t.space == Space::Local || h.state().scene_view.gizmo == GizmoMode::Scale;
     let frame = if own {
@@ -117,7 +114,7 @@ fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
 }
 
 /// Hold the button from the first place to the last, through the others.
-fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
+pub(crate) fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
     h.hover_at(path[0]);
     h.run_steps(2);
     h.drag_at(path[0]);
@@ -132,7 +129,7 @@ fn drag(h: &mut Harness<'static, App>, path: &[Pos2]) {
 }
 
 /// One undo puts back `before` and says there is no more; a redo the drag.
-fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
+pub(crate) fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
     let after = h.state().doc.scene.clone();
     assert!(after != *before, "the drag changed something");
     assert!(h.state_mut().doc.undo());
@@ -143,8 +140,10 @@ fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
     h.run_steps(3);
 }
 
-fn no_errors(h: &Harness<'static, App>) {
-    assert_eq!(h.state().log.counts().1, 0);
+pub(crate) fn no_errors(h: &Harness<'static, App>) {
+    let all = h.state().log.entries.iter();
+    let errors = all.filter(|e| e.level == crate::log::Level::Error);
+    assert_eq!(errors.map(|e| &e.text).collect::<Vec<_>>(), [""; 0]);
 }
 
 /// The acceptance line of issue #332: a selection under rotated, scaled and
@@ -272,13 +271,18 @@ fn local_axes_by_button_key_and_menu() {
     let far = d.dot(own);
     assert!(far > 0.3 && near(d, own * far), "{d:?}");
 
-    // The Scale tool's are always the entity's: the button and the menu's
-    // item say they change nothing there.
+    // The Scale and the Shape tool's are always the entity's: the button and
+    // the menu's item say they change nothing there.
     let says = |h: &Harness<'static, App>| {
-        let hint = h.query_all_by_label_contains("No effect on the Scale tool");
+        let hint = h.query_all_by_label_contains("always along the entity's own axes");
         hint.count() > 0
     };
-    for (key, none) in [(Key::W, false), (Key::E, false), (Key::R, true)] {
+    for (key, none) in [
+        (Key::W, false),
+        (Key::E, false),
+        (Key::R, true),
+        (Key::T, true),
+    ] {
         h.key_press(key);
         h.run_steps(2);
         h.hover_at(h.get_by_label("Local axes").rect().center());
@@ -408,7 +412,10 @@ fn snap_steps_of_the_session_and_of_the_project() {
     h.key_press(Key::Escape);
     h.run_steps(3);
     assert!(h.query_by_label("Move step").is_none(), "closed");
-    assert!(h.state().doc.selected.is_some(), "and that is all Esc did");
+    assert!(
+        h.state().doc.sel.active().is_some(),
+        "and that is all Esc did"
+    );
     let x = moved(&mut h);
     assert_eq!(x, 1.2, "a multiple of the step, not of the way");
 
@@ -526,7 +533,7 @@ fn vertex_and_surface_snap_by_toggle_and_by_key() {
 
 /// Press the green arrow of the active entity and go up, the button still
 /// down at the end. How the arrow goes on the screen, a pixel long.
-fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
+pub(crate) fn hold_up(h: &mut Harness<'static, App>, keys: Modifiers) -> (Pos2, Vec2) {
     let (g, p) = (gizmo(h), proj(h));
     let px = |k: f32| {
         p.project(g.origin + Vec3::new(0.0, g.len * k, 0.0))
@@ -588,7 +595,7 @@ fn a_drag_ends_with_what_it_dragged() {
     // (And with no drag Esc is the selection's again.)
     h.key_press(Key::Escape);
     h.run_steps(2);
-    assert_eq!(h.state().doc.selected, None);
+    assert_eq!(h.state().doc.sel.active(), None);
 
     // Ctrl+Z.
     select(&mut h, &["a"]);
@@ -1085,7 +1092,8 @@ fn wireframe_and_colliders_only() {
         h.drop_at(at);
         h.run_steps(3);
         let doc = &h.state().doc;
-        doc.selected
+        doc.sel
+            .active()
             .as_ref()
             .map(|p| doc.scene.get(p).unwrap().name.clone())
     };

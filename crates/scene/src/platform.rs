@@ -212,6 +212,36 @@ impl PlatformVariants {
             .or_else(|| target.fallback().and_then(|f| self.own(f)))
     }
 
+    /// Where the entity is there and where it is not, and nothing else.
+    pub(crate) fn only_shown(&self) -> PlatformVariants {
+        self.each(|v| Variant {
+            visible: v.visible,
+            disabled: v.disabled,
+            ..Variant::default()
+        })
+    }
+
+    /// The rest of it: what the entity is, where it is there.
+    pub(crate) fn but_shown(&self) -> PlatformVariants {
+        self.each(|v| Variant {
+            visible: None,
+            disabled: false,
+            ..v.clone()
+        })
+    }
+
+    /// `of` each variant, without those that say nothing then.
+    fn each(&self, of: impl Fn(&Variant) -> Variant) -> PlatformVariants {
+        let mut all = self.clone();
+        for t in Target::EVERY {
+            if let Some(v) = all.get_mut(t) {
+                *v = of(v);
+            }
+        }
+        all.prune();
+        all
+    }
+
     /// The variant written for `target` itself, without a fallback (what
     /// a file stores; the editor counts these).
     pub fn own(&self, target: Target) -> Option<&Variant> {
@@ -309,6 +339,33 @@ impl Variant {
             None => visible,
         }
     }
+}
+
+/// `told` once each, in its order, with the targets it was told of.
+pub(crate) fn once<T: Clone + Eq + std::hash::Hash>(
+    told: impl IntoIterator<Item = (Target, T)>,
+) -> Vec<(T, Vec<Target>)> {
+    let mut at = std::collections::HashMap::new();
+    let mut out: Vec<(T, Vec<Target>)> = Vec::new();
+    for (target, what) in told {
+        let i = *at.entry(what.clone()).or_insert(out.len());
+        match out.get_mut(i) {
+            Some((_, on)) if on.contains(&target) => {}
+            Some((_, on)) => on.push(target),
+            None => out.push((what, vec![target])),
+        }
+    }
+    out
+}
+
+/// ` (N64, N64+Pak)` after what is so on these of `all` the targets looked at,
+/// nothing when it is so on every one.
+pub(crate) fn on(these: &[Target], all: &[Target]) -> String {
+    if all.iter().all(|t| these.contains(t)) {
+        return String::new();
+    }
+    let labels: Vec<_> = these.iter().map(|t| t.label()).collect();
+    format!(" ({})", labels.join(", "))
 }
 
 #[cfg(test)]

@@ -54,12 +54,24 @@ pub enum Action {
     /// Bake the assets again (a damaged baked file is rewritten from its
     /// master) and reload them. Names the asset that failed.
     Rebake { logical: String },
+    /// Run this command after each save, from now on (`trino.toml`'s
+    /// `[editor] after_save`, ADR 0100). It carries the command the entry
+    /// showed: that one is allowed, whatever the file says by then.
+    AllowAfterSave { command: Vec<String> },
 }
 
 impl Action {
     pub fn label(&self) -> &'static str {
         match self {
             Action::Rebake { .. } => "Re-bake",
+            Action::AllowAfterSave { .. } => "Allow",
+        }
+    }
+
+    fn glyph(&self) -> &'static str {
+        match self {
+            Action::Rebake { .. } => icon::ARROWS_CLOCKWISE,
+            Action::AllowAfterSave { .. } => icon::CHECK,
         }
     }
 }
@@ -162,14 +174,25 @@ impl Log {
     pub fn toast(&mut self, level: Level, text: impl Into<String>) {
         let text = text.into();
         self.push(level, text.clone());
+        self.toast_only(level, text);
+    }
+
+    /// A toast about an entry that is in the log already, in other words.
+    pub fn toast_only(&mut self, level: Level, text: impl Into<String>) {
         if self.toasts.len() >= 4 {
             self.toasts.pop_front();
         }
         self.toasts.push_back(Toast {
             born: Instant::now(),
             level,
-            text,
+            text: text.into(),
         });
+    }
+
+    /// The toasts on screen, oldest first.
+    #[cfg(test)]
+    pub fn toasts(&self) -> Vec<&str> {
+        self.toasts.iter().map(|t| t.text.as_str()).collect()
     }
 
     /// The button an entry's click asked for, once.
@@ -200,6 +223,13 @@ impl Log {
     #[cfg(test)]
     pub fn dismiss_toasts(&mut self) {
         self.toasts.clear();
+    }
+
+    /// Is an error with this in it on the screen?
+    #[cfg(test)]
+    pub fn shows_error(&self, text: &str) -> bool {
+        let mut errors = self.toasts.iter().filter(|t| t.level == Level::Error);
+        errors.any(|t| t.text.contains(text))
     }
 
     /// Paint live toasts; returns true while any is animating.
@@ -291,6 +321,7 @@ impl Log {
             .corner_radius(CornerRadius::same(6))
             .inner_margin(Margin::same(6))
             .show(ui, |ui| {
+                let room = ui.available_height();
                 egui::ScrollArea::vertical()
                     .stick_to_bottom(true)
                     .auto_shrink([false, false])
@@ -317,20 +348,36 @@ impl Log {
                                     Level::Info => c::TEXT,
                                     other => other.color(),
                                 };
-                                ui.label(RichText::new(&e.text).monospace().color(color));
-                                if let Some(a) = &e.action
-                                    && ui
-                                        .add(egui::Button::new(
-                                            RichText::new(format!(
-                                                "{} {}",
-                                                icon::ARROWS_CLOCKWISE,
-                                                a.label()
-                                            ))
-                                            .color(c::ACCENT),
-                                        ))
-                                        .clicked()
-                                {
+                                let text = |t: &str| RichText::new(t).monospace().color(color);
+                                let Some(a) = &e.action else {
+                                    ui.label(text(&e.text));
+                                    return;
+                                };
+                                let (head, asked) = match e.text.split_once('\n') {
+                                    Some((head, asked)) => (head, Some(asked)),
+                                    None => (e.text.as_str(), None),
+                                };
+                                ui.label(text(head));
+                                let all = asked.is_none_or(|asked| {
+                                    ui.end_row();
+                                    let shown = box_of(ui, room, e.at, text(asked));
+                                    ui.end_row();
+                                    shown
+                                });
+                                let label = format!("{} {}", a.glyph(), a.label());
+                                let button =
+                                    egui::Button::new(RichText::new(label).color(c::ACCENT));
+                                if ui.add(button).clicked() {
                                     clicked = Some(a.clone());
+                                }
+                                if !all {
+                                    let len = asked.unwrap_or_default().chars().count();
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{len} characters: scroll the box to read them all"
+                                        ))
+                                        .color(c::WARN),
+                                    );
                                 }
                             });
                         }
@@ -340,6 +387,31 @@ impl Log {
             self.clicked = clicked;
         }
     }
+}
+
+/// `text` in a box that shows its beginning, however long it is, and scrolls
+/// inside itself: what a button is about does not leave the Console (`room`
+/// points high) by the top while the button stays. Whether all of it shows.
+fn box_of(ui: &mut egui::Ui, room: f32, id: Instant, text: RichText) -> bool {
+    let frame = egui::Frame::new()
+        .fill(c::BG2)
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(Margin::symmetric(6, 4));
+    // (Asked for twice: below the Console's fold there is no height left, and
+    // egui then takes its own least.)
+    let height = (room * 0.4).clamp(32.0, 160.0);
+    let area = frame.show(ui, |ui| {
+        // (Not the row's own layout, which centers what is in it.)
+        ui.vertical(|ui| {
+            egui::ScrollArea::vertical()
+                .id_salt(id)
+                .max_height(height)
+                .min_scrolled_height(height)
+                .show(ui, |ui| ui.add(egui::Label::new(text).wrap()))
+        })
+    });
+    let area = area.inner.inner;
+    area.content_size.y <= area.inner_rect.height() + 1.0
 }
 
 #[cfg(test)]

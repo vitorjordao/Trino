@@ -538,15 +538,10 @@ pub fn shot(
     let env = &scene.environment;
     let through = match camera {
         None => None,
-        Some(name) => Some(resolved.camera(name).ok_or_else(|| {
-            let all: Vec<&str> = resolved.cameras().map(|(i, _)| i.name.as_str()).collect();
-            let all = if all.is_empty() {
-                "none".into()
-            } else {
-                all.join(", ")
-            };
-            format!("--camera {name}: the scene's cameras are {all}")
-        })?),
+        Some(name) => {
+            let named = resolved.camera(name);
+            Some(named.map_err(|why| format!("--camera {name}: {why}"))?)
+        }
     };
     let camera = through.map_or(env.core_camera(), |(item, c)| c.at(&item.matrix));
     let mut effects = trino_asset_pipeline::particles::EffectPlayback::default();

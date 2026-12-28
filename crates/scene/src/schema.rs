@@ -10,6 +10,11 @@
 //!             (key: "sight", default: F32(4.0), min: 0.5, unit: "m", gizmo: Sphere),
 //!             (key: "path", default: Vec3s([]), gizmo: Path, help: "Where it walks"),
 //!         ]),
+//!         (kind: "zone", fields: [
+//!             (key: "size", default: Vec3((2.0, 2.0, 2.0)), min: 0.0,
+//!              gizmo: Box(offset: "center", color: (255, 120, 60), label: "Pushes")),
+//!             (key: "center", default: Vec3((0.0, 1.0, 0.0))),
+//!         ]),
 //!     ],
 //! )
 //! ```
@@ -126,11 +131,67 @@ pub struct FieldSchema {
     pub block: String,
 }
 
-/// How the Scene view shows a field of the selected entity. Lengths are the
-/// world's: a gizmo moves and turns with its entity, and the entity's scale
-/// does not change it.
+/// How the Scene view shows a field of the selected entity (ADR 0102), and
+/// what its Shape tool drags: `gizmo: Sphere`, or with options
+/// `gizmo: Box(offset: "center", color: (255, 120, 60), label: "Pushes")`.
+///
+/// It moves and turns with its entity. Lengths are the world's: the entity's
+/// scale does not change them unless `scaled` says so. What is the same for
+/// every entity is written here; what is not is another field of the block,
+/// named by its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropGizmo {
+    pub shape: GizmoShape,
+    /// The key of the `Vec3` that says where its center is from the entity.
+    pub offset: Option<String>,
+    /// It takes the entity's scale, as a collider does.
+    pub scaled: bool,
+    pub color: Option<[u8; 3]>,
+    /// Which way it goes: along a `Path`, to a `Point`, out of a `Sphere` or
+    /// a `Box` along the entity's +Z.
+    pub arrow: bool,
+    /// Shown beside it, instead of the field's key.
+    pub label: String,
+    /// A `Path` goes on from its last point to the first (ADR 0108).
+    pub closed: GizmoSwitch,
+    /// A `Path` is the smooth curve through its points, not straight lines.
+    pub smooth: GizmoSwitch,
+}
+
+/// A yes or no of a gizmo: the same for every entity (`closed: true`), or
+/// what a `Bool` field of the block says, named by its key (`closed: "loop"`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(
+    untagged,
+    expecting = "expected true, false or the key of a Bool field"
+)]
+pub enum GizmoSwitch {
+    Always(bool),
+    Field(String),
+}
+
+impl Default for GizmoSwitch {
+    fn default() -> Self {
+        GizmoSwitch::Always(false)
+    }
+}
+
+impl GizmoSwitch {
+    /// What it is for an entity with this block, as a game reads it: no when
+    /// the block lacks the field, and the first of a key written twice.
+    pub fn of(&self, block: &[PropField]) -> bool {
+        match self {
+            GizmoSwitch::Always(on) => *on,
+            GizmoSwitch::Field(key) => {
+                let field = block.iter().find(|f| f.key == *key);
+                field.is_some_and(|f| f.value == PropValue::Bool(true))
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PropGizmo {
+pub enum GizmoShape {
     /// An `F32`: a radius around the entity.
     Sphere,
     /// A `Vec3`: the full size of a box centered on the entity.
@@ -141,15 +202,135 @@ pub enum PropGizmo {
     Path,
 }
 
-impl PropGizmo {
+impl GizmoShape {
     /// The type of field it can show.
     pub fn ty(self) -> PropType {
         let (kind, list) = match self {
-            PropGizmo::Sphere => (PropKind::F32, false),
-            PropGizmo::Box | PropGizmo::Point => (PropKind::Vec3, false),
-            PropGizmo::Path => (PropKind::Vec3, true),
+            GizmoShape::Sphere => (PropKind::F32, false),
+            GizmoShape::Box | GizmoShape::Point => (PropKind::Vec3, false),
+            GizmoShape::Path => (PropKind::Vec3, true),
         };
         PropType { kind, list }
+    }
+}
+
+impl From<GizmoShape> for PropGizmo {
+    fn from(shape: GizmoShape) -> Self {
+        PropGizmo {
+            shape,
+            offset: None,
+            scaled: false,
+            color: None,
+            arrow: false,
+            label: String::new(),
+            closed: GizmoSwitch::default(),
+            smooth: GizmoSwitch::default(),
+        }
+    }
+}
+
+/// The options of a [`PropGizmo`], as they are written.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct GizmoOptions {
+    #[serde(deserialize_with = "bare")]
+    offset: Option<String>,
+    scaled: bool,
+    #[serde(deserialize_with = "bare")]
+    color: Option<[u8; 3]>,
+    arrow: bool,
+    label: String,
+    #[serde(deserialize_with = "bare")]
+    closed: Option<GizmoSwitch>,
+    #[serde(deserialize_with = "bare")]
+    smooth: Option<GizmoSwitch>,
+}
+
+/// A [`GizmoShape`] with its options.
+#[derive(Deserialize)]
+enum WithOptions {
+    Sphere(GizmoOptions),
+    Box(GizmoOptions),
+    Point(GizmoOptions),
+    Path(GizmoOptions),
+}
+
+impl PropGizmo {
+    fn parse(text: &str) -> Result<Self, String> {
+        // (An enum's variant is written with its options or without, never
+        // both: the shape alone is another type.)
+        if let Ok(shape) = ron::from_str::<GizmoShape>(text) {
+            return Ok(shape.into());
+        }
+        let (shape, o) = match ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::UNWRAP_VARIANT_NEWTYPES)
+            .from_str(text)
+            .map_err(|e| format!("gizmo: {}", e.code))?
+        {
+            WithOptions::Sphere(o) => (GizmoShape::Sphere, o),
+            WithOptions::Box(o) => (GizmoShape::Box, o),
+            WithOptions::Point(o) => (GizmoShape::Point, o),
+            WithOptions::Path(o) => (GizmoShape::Path, o),
+        };
+        if shape != GizmoShape::Path && (o.closed.is_some() || o.smooth.is_some()) {
+            return Err(format!(
+                "gizmo: `closed` and `smooth` are a Path's, not a {shape:?}'s"
+            ));
+        }
+        Ok(PropGizmo {
+            shape,
+            offset: o.offset,
+            scaled: o.scaled,
+            color: o.color,
+            arrow: o.arrow,
+            label: o.label,
+            closed: o.closed.unwrap_or_default(),
+            smooth: o.smooth.unwrap_or_default(),
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for PropGizmo {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = <Box<ron::value::RawValue>>::deserialize(d)?;
+        PropGizmo::parse(text.get_ron()).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for PropGizmo {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStructVariant;
+        if *self == PropGizmo::from(self.shape) {
+            return self.shape.serialize(s);
+        }
+        let name = match self.shape {
+            GizmoShape::Sphere => "Sphere",
+            GizmoShape::Box => "Box",
+            GizmoShape::Point => "Point",
+            GizmoShape::Path => "Path",
+        };
+        let mut v = s.serialize_struct_variant("PropGizmo", self.shape as u32, name, 7)?;
+        if let Some(offset) = &self.offset {
+            v.serialize_field("offset", offset)?;
+        }
+        if self.scaled {
+            v.serialize_field("scaled", &true)?;
+        }
+        if let Some(color) = &self.color {
+            v.serialize_field("color", color)?;
+        }
+        if self.arrow {
+            v.serialize_field("arrow", &true)?;
+        }
+        if !self.label.is_empty() {
+            v.serialize_field("label", &self.label)?;
+        }
+        for (name, on) in [("closed", &self.closed), ("smooth", &self.smooth)] {
+            if *on != GizmoSwitch::default() {
+                v.serialize_field(name, on)?;
+            }
+        }
+        v.end()
     }
 }
 
@@ -217,6 +398,49 @@ fn check_field(fields: &[FieldSchema], of: &str, key: &str, f: &PropField, out: 
     }
 }
 
+/// What is wrong with the gizmo `g` of the field `f`, one of `fields`.
+fn gizmo_problems(
+    g: &PropGizmo,
+    f: &FieldSchema,
+    fields: &[FieldSchema],
+    at: &str,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    let ty = f.ty();
+    if g.shape.ty() != ty {
+        out.push(format!(
+            "{at} is {}: a {:?} gizmo shows {}",
+            ty.label(),
+            g.shape,
+            g.shape.ty().label()
+        ));
+    } else if depth > 0 {
+        return out.push(format!("{at}: a field of a structure has no gizmo"));
+    }
+    if let Some(key) = &g.offset {
+        let place = fields.iter().find(|x| x.key == *key).map(FieldSchema::ty);
+        if *key == f.key || place != Some(GizmoShape::Point.ty()) {
+            out.push(format!(
+                "{at}: its gizmo's offset is `{key}`, which is not another field of the \
+                 kind with a vec3"
+            ));
+        }
+    }
+    for (name, on) in [("closed", &g.closed), ("smooth", &g.smooth)] {
+        let GizmoSwitch::Field(key) = on else {
+            continue;
+        };
+        let is = fields.iter().find(|x| x.key == *key).map(FieldSchema::ty);
+        if is.is_none_or(|t| t.kind != PropKind::Bool || t.list) {
+            out.push(format!(
+                "{at}: its gizmo's {name} is `{key}`, which is not a field of the kind with \
+                 a bool"
+            ));
+        }
+    }
+}
+
 /// What is wrong with the fields a kind or a structure declares; `at` is what
 /// they are of, `depth` how many structures deep.
 fn field_problems(
@@ -250,14 +474,8 @@ fn field_problems(
         } else if let Some(p) = f.range_problem(&f.default) {
             out.push(format!("{at}: its default is {p}"));
         }
-        if let Some(g) = f.gizmo.filter(|g| g.ty() != ty) {
-            out.push(format!(
-                "{at} is {}: a {g:?} gizmo shows {}",
-                ty.label(),
-                g.ty().label()
-            ));
-        } else if f.gizmo.is_some() && depth > 0 {
-            out.push(format!("{at}: a field of a structure has no gizmo"));
+        if let Some(g) = &f.gizmo {
+            gizmo_problems(g, f, fields, &at, depth, out);
         }
         // What each of the types that need it says, and no other does.
         for (has, name, wants) in [

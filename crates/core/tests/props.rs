@@ -80,6 +80,9 @@ fn a_section_reads_back_every_type() {
     assert_eq!(stops.f32(0), None, "another element type");
     let names = p.get_list("names").unwrap();
     assert_eq!((names.str(0), names.str(1)), (Some("a"), Some("bc")));
+    // (A path has points in a list of places, and in no other.)
+    let points = |l| trino_core::path::PathPoints::count(&l);
+    assert_eq!((points(stops), points(names)), (2, 0));
     let gates = p.get_list("gates").unwrap();
     assert_eq!((gates.entity(0), gates.entity(1)), (Some(0), Some(5)));
     assert!(p.get_list("empty").unwrap().is_empty());

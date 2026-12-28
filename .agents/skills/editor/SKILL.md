@@ -99,9 +99,30 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
     project or the package): `cargo run -p x-pc` alone fails with "could not determine
     which binary to run". xtask's `run pc`, `headless run`, `replay run`, `quality
     bench` and `net local` use the same rule (`Project::pc_bin_flag`).
-  - **What the button runs** (`App::play_runs_scene`): the game where the project has
-    one (`App::has_game`), the open scene otherwise; the caret menu's "Play this
-    scene" / "Play the game" pick the other and the button repeats the pick.
+  - **What the button runs** (`play_game.rs`, `App::play_mode`): Play here, the open scene in
+    the scene player, the project's game on the open scene (the default where the project has one,
+    `App::has_game`), or the game from its own beginning. The caret menu picks, the button repeats
+    the pick, and `target/editor/play.txt` keeps it per project (interactive runs only).
+  - **The game on the open scene** (ADR 0100, `docs/PLAY_FROM_EDITOR.md`): the editor sets
+    `TRINO_PLAY_*` (scene, file, point, entity) and writes Pause / Step (F9 / F10) into
+    `target/editor/play-control-<pid>.txt`. The names and the file's text are
+    `trino_platform_pc::play_link`'s, which the runner reads them with: change both ends there. The
+    buttons are on only after the game's line `TRINO_PLAY_CONTROLS` (`GameProcess::listen_for`,
+    looked for before a flood of lines is cut).
+  - **`[editor] after_save`** (`after_save.rs`, parsed by `asset-pipeline/src/editor_config.rs`): the
+    project's command after a save by the person. Every place that writes a scene or a prefab for them
+    calls `AfterSave::saved`; a new one must too, and joins
+    `ui_tests_play.rs::every_save_of_a_scene_or_a_prefab_tells_the_command`. It never runs before Allow
+    (the Console's button), and the answer is in the user's config folder, shared by every open editor:
+    read again before each run, changed under a lock. `TRINO_EDITOR_AFTER_SAVE=allow` for a script. Play
+    waits for it (`App::play_waits`) and does not start on what it failed to make
+    (`App::launch_if_made`); leaving waits too (`App::closing_waits`). While it runs the window asks for
+    frames (`AfterSave::needs_a_frame`): nothing else draws a still editor. A file leaves `unmade` only
+    with a run that was told of it (a command without `{files}` has `TRINO_SAVED`).
+  - **What a program leaves behind may still hold its last lines** (`exec > >(tee log)`): end a process
+    group after its pipes are read to the end or were quiet, never when its leader ends
+    (`GameProcess::reap`), and say so when lines may be missing. A test of it needs a helper that is slow
+    on purpose: with a plain `tee` the loss shows in a third of the runs.
   - **The run is a `GameProcess`** (`game_process.rs`): its stdout and stderr go to
     the Console (cargo's build lines too), the toolbar says `building` until cargo's
     `Running` line (`ready_at` names another line: Run in Browser waits for `[web]
@@ -313,11 +334,34 @@ Keys worth knowing (F1 lists all):
   - V held: from a vertex to a vertex. Ctrl + Shift held: the Move tool's middle
     (`Handle::Free`) goes over surfaces. Both are toggles too, beside the magnet.
   - Steps: `Tools::session` until saved to the project's `assets/editor.ron` (`tools/snap.rs`).
-- **A new handle** (a collider's face, a path's point) uses `tools/handle.rs` (`PointDrag`: a point
+- **Shape tool** (T; ADR 0102, `tools/knobs.rs`): dots on the active entity's collider, light and props with a
+  gizmo, on what an instance's overrides give its parts, and on the sun with nothing selected. Shift takes both
+  sides of a box. Magnet, Ctrl, V and Ctrl + Shift work as with the Move tool. A faint dot is on a line seen end
+  on and stays: turn the view. **A path's points** (ADR 0108 §6, `tools/points.rs`): drag one; Shift + click
+  or drag the line adds one there; Ctrl + click a point, or Delete with the mouse on it, deletes it. The view says
+  what a click would do while Shift or Ctrl is held. A path's point comes before a center at its place, and
+  for Ctrl + click and Delete before any other dot near it. Another number with a dot is a `Kind` (what it is,
+  `dots`, `along`, `out`, `dragged`, `value`, `text`); another form is a `volume::Form`.
+- **`ui.input(|i| ..)` holds egui's lock**: a `Response` method (`drag_started_by`, `clicked`) or `ui.ctx()` inside
+  it waits for the same lock and hangs (a debug build panics after 10 s: "Failed to acquire RwLock"). Ask
+  before the closure. Only a UI test finds it: the tools' own tests have no `Context`.
+- **A test drags at least some 10 pixels**: below egui's threshold a press and a move are a click and no
+  drag starts. Look at where the points are on the screen before looking for the fault in the tool.
+- **A key the view takes for itself** (Delete over a path's point) comes again while it is held: take its
+  repeats and a second tap too (`Viewport::{deleting, deleted_at}`), or `App::shortcuts` gets the next one and
+  deletes the entity. In a test, `Event::Key` pressed twice without a release is such a repeat. Test a new dot on
+  an **ordinary entity** (a collider with no offset, a path from (0, 0, 0)): a fixture that keeps the dots apart
+  does not see which one is taken.
+- **A new handle** uses `tools/handle.rs` (`PointDrag`: a point
   held along a line or on a plane, `over_dot`, `draw_dot`) and `tools/snap.rs` (`Snap::position`,
   `length`, `angle`), and returns its edit as a `ViewAction`: `App` makes one undo step of what
   changed between two settled frames. Take where the drag began at its start, and compute each frame
   from there: adding up the frames drifts and loses the bits of what is put back.
+- **Test a handle in the six views along an axis too**, parallel and in perspective
+  (`tools/tests.rs::axis_views`): there two ends of a shape lie over its center, a line is a point, and from
+  2 km away the sums leave digits. Three slanted views passed while no offset could be grabbed in the front view.
+- **A key can come in the middle of a drag**: `Viewport` asks `Tools::busy` for the tool of the drag, not
+  `Viewport::gizmo`, until the button is up.
 - **Test a drag by the point it holds**: project the point after the edit and ask that it is under the
   mouse, from both sides, with the entity away from the middle of the view. A test of how far the rings
   turned passed while they turned against the mouse (the world is left-handed); one with the entity in
@@ -339,9 +383,24 @@ Keys worth knowing (F1 lists all):
   `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
-- Ctrl+Shift+P / Esc: start / stop Play here.
-- Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
-  scene's settings).
+- Ctrl+Shift+P / Esc: start / stop Play here (it has room for 130 entities, and says how many it leaves out).
+  F9: pause or go on; F10: one step (Play here, or a game that takes them).
+- Ctrl/Shift+click in the Scene view: multi-select; in the Hierarchy Shift+click is a range. Shift+C: the
+  children. Esc or Shift+D: deselect (the Inspector shows the scene's settings).
+- **Hierarchy** (`panels/hierarchy.rs`, ADR 0110): a row's upper and lower quarter are the edge between two
+  rows, its middle the row. `Outline::edge` says which place an edge and a level are (its test puts a row at
+  every one and looks where it comes out). A drag carries a `RowDrag { row, paths }`: a field that takes one
+  entity reads `row` (`theme::dropped::<RowDrag>`). A `Line` with a `part` is a row that is no entity of the
+  document. The search is `trino_scene::search`: a new component does not compile until `has:` has a name for it.
+- **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
+  rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
+  cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
+- **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
+  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
+  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
+  something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
+  on the way to does not happen.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.
@@ -353,6 +412,23 @@ Keys worth knowing (F1 lists all):
   pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
   What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
   (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
+- With several selected the Inspector edits them all (`multi/`, ADR 0109): ≠ at a label and a dash for what
+  they differ in, a bar for what is not the default, and a click on the label for "Reset to default" and "Give
+  all the value shown". An edit is what changed, never the new value whole: a new leaf type goes in
+  `multi/fields.rs`, a button that is no edit of a value asks `marks.each(|e| ..)`, and a widget that takes a number
+  says `several::wrote()` (chosen: everybody's) or `several::moved(..)` (dragged or stepped: by as much).
+  `Doc::sel` (`selection.rs`) is set whole, so a command that selects something leaves nobody beside it.
+  An entity's row dragged from the Hierarchy, or a tile from Assets, goes on a reference.
+  In a test the marked label is a button named "Reach: Mixed light.radius" or "speed: Changed Prop speed" (ask
+  for the end with `contains`: an exact name that is not there passes any `is_none()`), an element of a
+  list is moved by "Element 2 of waits", and the buttons after a component are "Copy the values of light",
+  "Paste values on light", "Reset light to its defaults" and "Remove light".
+- Three traps with egui's lists. `ComboBox::truncate()` cuts at the end of the row, not at `width()`: before a
+  button, put it in a `ui.scope` with `set_max_width`. A menu closes by itself for the mouse only: call
+  `ui.close()` for the keyboard. In a test, a drag after `scroll_to_me()` needs the panel at rest, or it
+  takes nothing and "nothing moved" passes: wait for the rectangle to stay, and end with a drag that works.
+- A paste asked for by a button waits three frames for the system's text (`App::pasting`): in a test, send
+  `Event::Paste` within two steps of the click, or it says that the clipboard is empty.
 - Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
 - Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
   `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
@@ -386,8 +462,27 @@ The Scene view draws collider, cell and portal wireframes.
 lit by the ones their platform picks from their camera, without fades, so a still view is the same
 picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
 
+**Effects and cameras** (ADR 0107, `carried.rs`): Create › Particle effect or Camera, Add component, or an
+effect dragged from Assets. `Effects` plays the scene's in both views (`App::effects`, with
+`App::animate`), asks for a frame only while one plays or has particles in the air
+(`EffectPlayback::is_idle`), and draws through `Placed`, which puts the billboards where the
+near-orthographic view has the world: anything else drawn with a `RenderCam` needs its `scale` too. Play
+here has its own beside the game (`play.rs::Effects`), drawn through `ShowcaseGame::render_with`.
+`Through` is the Scene view looking through a camera (`CameraAt`: an entity, and which of its own it is, for
+an instance with several): it puts `Viewport::cam` beside it each frame and is over when the cam's goal is
+another one, so new navigation needs nothing for it. The view's own cam waits in it: whatever stores or
+replaces `scene_view.cam` calls `look_through(None)` first. The selected camera's picture is
+`Viewport::draw_picture`, a render target: what every shot of the scene draws goes in `draw_shot`, or the
+picture lacks it.
+
+**A path kept from frame to frame** is another entity's after an edit before it. `Doc::follow(path)` has
+`Doc::sync` carry one through every edit, whatever made it (`changes::carry`, by what the entity is), and
+`Doc::followed()` is where it is now, `None` when it is gone or not to be told from another: say so then
+(`Through::keep` gives the reason), never go on with the old path. There is one, the camera looked
+through; for more, make it a list.
+
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
-(`panels/props.rs`; the gizmos are `viewport::prop_lines`). A prefab instance's parts have a **More**
+(`panels/props.rs`; the gizmos are `tools/prop_gizmo.rs`, drawn by `viewport::props`). A prefab instance's parts have a **More**
 fold with their own position, props, shadow and collider. A new widget over file data uses
 `theme::drag`/`theme::slider` and a test that selects an entity with a wrong value and finds the
 document unchanged, shown and after a Tab through its number boxes (`egui::DragValue` and
@@ -457,15 +552,19 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `unity.rs` | Help › Coming from Unity: the cheat sheet's rows (kept equal to `docs/unity/README.md` by a test) |
 | `update.rs` | the updater's state and window over `trino-install` (Help menu, launcher) |
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
-| `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
+| `doc.rs` | the document (scene or prefab being edited) + undo/redo (auto-coalescing; a step holds what differs) |
+| `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
-| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
+| `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
-| `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`), its effects beside it |
+| `play_game.rs` | what the Play button runs and where the game starts, the link with a running game (Pause, Step) |
+| `after_save.rs` | `[editor] after_save`: the project's command after a save, and the person's Allow |
+| `carried.rs` | the scene's effects in the views, the view through a camera, the selected camera's picture and lines |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -474,12 +573,18 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `anim_graph_panel.rs` | Graph mode: the canvas of one machine at a time (`GraphEdit::layer`: 0 the base, `k` layer `k-1`; `states_in`/`transitions_in` pick its vectors), parameters, the layer list with mode, weight and the mask (`mask_view`: the rest skeleton from the front, click a joint; or the per-joint boxes), the 2D blend space (`blend_2d`: drag points, click or drag the value), the transition mode, the fold notes of the previewed look; the preview pushes `GraphEdit::layered_pose` into its renderer (the look's tier folds it) |
 | `panels/particles.rs` | Assets › Particles inspector: fields, caps per platform, the live preview (`ParticlesView`) with Burst |
 | `preview.rs` | a small offscreen preview with its own `PcRenderer` (Animation tab, particle inspector) |
+| `multi/` | an edit of the active entity written to every one selected: `fields.rs` (write and compare, by field), `blocks.rs` (blocks of props by kind and nth), `clip.rs` (values on the clipboard), `mod.rs` (`Edit`, `Mixed`, `Watch`, `Form`, defaults) |
+| `selection.rs` | the active entity and the ones selected with it, one value set whole, with a number that says it changed |
+| `panels/marks.rs`, `panels/pickers.rs` | the label of a row (mixed, not the default, its menu) and what comes after a component; the searchable field of every reference and the handles of a list |
 | `panels/lod.rs` | Inspector › Model › LOD: the chain (mesh / impostor / cull), per-platform starts, cost per level, the preview slider |
 | `panels/impostor.rs` | Model asset › Impostor: settings, Bake (the same `impostor::bake` as the CLI), atlas preview, fresh/stale badge |
 | `panels/platforms.rs` | Inspector › Platforms: per-platform variants (grid of PC/N64/3DS columns, stacked when narrow) |
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_multi.rs` | several entities in the Inspector, references searched and dropped, lists, defaults, values copied |
+| `ui_tests_large.rs`, `large_scene.rs` | scenes of thousands of entities: the work of a frame counted, and the times (`TRINO_LARGE=500,2000,10000`, release) |
+| `ui_tests_play.rs` | playing the project's game: the menu, Pause and Step, the command after a save, a template built and played for real |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
 | `audio.rs` | audio measuring on a worker (`audio::encode`, like the bake), per-platform totals for the budgets, the preview player (an offline-capable `PcAudio`), the Mixer's `MixState` |
@@ -488,6 +593,31 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `ui_screens.rs`, `panels/ui_screens.rs` | the UI tab (issue #58): edits `ui/*.ui.ron` live — tree (add/duplicate/delete/drag), inspector, preview through the real renderer profile per target (3DS: both screens) and language, focus-order/selection/overflow overlays, issues from `validate` + `audit`; saves when the pointer and keyboard are idle, keeping the leading comments; outside edits reload. Tests: `ui_tests.rs::ui_tab_edits_screens_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
 | `profiler.rs`, `panels/profiler.rs`, `panels/profiler_reports.rs` | the Profiler tab (issues #62, #79): traces A/B from `target/traces/` through `trino-trace`, timeline, frame flame graph, zone and diff tables, live reload, the budget's measured N64 line; the Reports view (live PC frame, `target/perf/` reports) and the A/B view (see "Profiler tab") |
 | `localization.rs`, `panels/localization.rs` | the Localization tab (issue #59): keys × languages from `assets/i18n/*.ron` (default first, pseudo-locales last), cells marked own / fallback (amber) / missing (red), edits written through `write_echo` (comments are not kept), add or remove keys and languages, a pseudo-locale, CSV at `assets/i18n/strings.csv`, `check()` issues with click-to-select, glyph coverage and N64 TMEM per checked font and language measured on a worker; the preview language is editor-wide (UI tab, Play's `TRINO_LANG`). Wide tables page sideways (‹ ›) so the layout audit stays clean. Tests: `ui_tests.rs::localization_tab_edits_the_tables_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
+
+## Large scenes (issue #329, ADR 0099)
+
+A frame does the work of what is in sight and of what was edited, not of the scene. To keep it so:
+
+- **Write through the narrowest door.** `doc.scene.own(path)` for one entity but for its children (what a
+  panel asks for on every frame: a level is often one entity that holds the rest), `get_mut(path)` for one
+  with them, `environment_mut()`, `requires_mut()`; anything else that writes to `doc.scene` counts as an
+  edit of everything (right, and slow). `app.lib` gets a new revision on every write: a panel edits a copy
+  and puts it back when it changed, or every frame would be an edit of the library.
+- **What is made from the scene is kept by its content**: `App::content()`, (document, library, baked
+  assets). A view is given the content of what it shows (`ViewInput::content`).
+- **No walk over `resolved.items` or the entities on every frame**: `resolved.under(path)` is an
+  entity's items, `Index` has the kinds, the origins and the picking. What a panel shows of the whole
+  scene (the cells' names, who has a material) is in `App::census()`, made again when the tree changes and
+  not when an entity moves (`Doc::tree_rev`); the Hierarchy's rows are kept the same way (`Outline`). A
+  list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
+  What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
+  edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+- **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
+  the item is made from it.
+- `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go
+  through and what is compared (`Scene::walk` and an entity's `==` count themselves; a loop of your own says
+  `trino_scene::tally::visit()`), and bounds the time of the rest, loosely. Every other UI test compares
+  what is kept with what is made anew, on every frame.
 
 ## Water (ADR 0015)
 
@@ -902,8 +1032,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
 - New structural edits go through `Cmd` (undo + echo guards stay correct).
 - Watcher paths are compared without `./` (`Library::logical_for_file` normalizes) — use
   root `Path::new("")`, never `"."`.
-- Views re-render only when their `RenderKey` changes; request a repaint for anything
-  animated (toasts, flashes, camera easing).
+- Views re-render only when their `RenderKey` changes, so it names everything that changes
+  the picture: a toggle, and the end of a preview or of a flash as much as its start. What
+  it leaves out stays on screen as it was: a still view is not drawn again later. What
+  plays raises `App::rev` on every frame (`has_anim`: on the PC, or on the console the Game
+  view shows). A new input of a view's picture goes in the key and in
+  `ui_tests_kept.rs::a_still_view_shows_each_change_of_its_picture`. Request a repaint for
+  anything animated (toasts, flashes, camera easing).
 - Hand-painted widgets must expose `widget_info` (accessibility), otherwise screen
   readers and the kittest flows cannot find them (see the Hierarchy rows).
 - Extend `ui_tests.rs` for new panel flows (run them with `cargo test -p trino-editor

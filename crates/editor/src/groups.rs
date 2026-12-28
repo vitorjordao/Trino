@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::hash::{Hash, Hasher};
 use std::path::Path;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, RichText};
@@ -29,7 +30,7 @@ type Plans = Result<Vec<MemoryPlan>, String>;
 pub struct Groups {
     /// Hash of the manifest text the rest was read from.
     key: u64,
-    pub manifest: Option<Manifest>,
+    pub manifest: Option<Arc<Manifest>>,
     /// `boot` first, then the declared groups.
     pub names: Vec<String>,
     /// Each asset's groups, by logical path (`["boot"]` when it names none).
@@ -40,8 +41,9 @@ pub struct Groups {
     pub new_name: String,
     plans: Option<(u64, Plans)>,
     pending: Option<(u64, Receiver<Plans>)>,
-    /// `assets check`'s scene problems, for (scene rev, manifest key).
-    problems: Option<((u64, u64), Vec<String>)>,
+    /// `assets check`'s scene problems, for (scene, library, manifest key).
+    problems: Option<(crate::kept::Content, Vec<String>)>,
+    problems_job: crate::later::Later<Vec<String>>,
 }
 
 impl Groups {
@@ -57,6 +59,7 @@ impl Groups {
             plans: None,
             pending: None,
             problems: None,
+            problems_job: Default::default(),
         }
     }
 
@@ -82,7 +85,7 @@ impl Groups {
                     (l, g)
                 })
                 .collect();
-            self.manifest = Some(m);
+            self.manifest = Some(Arc::new(m));
         }
         if self
             .filter
@@ -156,19 +159,33 @@ impl Groups {
 
     /// What `cargo xtask assets check` says about `scene`'s groups
     /// (`trino_asset_pipeline::groups::scene_problems`), again only when
-    /// the scene (`rev`) or the manifest moved.
+    /// the scene, the library or the manifest moved; a large scene's come
+    /// from a thread.
     pub fn scene_problems(
         &mut self,
-        scene: &trino_scene::Scene,
-        lib: &trino_scene::Library,
-        rev: u64,
+        ctx: &egui::Context,
+        doc: &crate::doc::Doc,
+        lib: &crate::changes::Noted<trino_scene::Library>,
     ) -> Vec<String> {
-        let key = (rev, self.key);
-        if self.problems.as_ref().is_none_or(|(k, _)| *k != key) {
-            let p = self.manifest.as_ref().map_or_else(Vec::new, |m| {
-                trino_asset_pipeline::groups::scene_problems(scene, lib, m)
+        use trino_asset_pipeline::groups::scene_problems;
+        let key = (doc.rev(), lib.rev(), self.key);
+        if self.problems_job.turn_to(doc.id()) {
+            self.problems = None;
+        }
+        let have = self.problems.as_ref().map(|p| p.0);
+        if let Some(m) = &self.manifest
+            && doc.entities() > crate::later::IN_FRAME
+        {
+            let made = self.problems_job.frame(ctx, key, have, || {
+                let (scene, lib, m) = (doc.scene.clone(), (**lib).clone(), m.clone());
+                move || scene_problems(&scene, &lib, &m)
             });
-            self.problems = Some((key, p));
+            if made.is_some() {
+                self.problems = made;
+            }
+        } else if have != Some(key) {
+            let made = |m: &Arc<Manifest>| scene_problems(&doc.scene, lib, m);
+            self.problems = Some((key, self.manifest.as_ref().map_or_else(Vec::new, made)));
         }
         self.problems
             .as_ref()

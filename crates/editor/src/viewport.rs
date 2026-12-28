@@ -254,6 +254,7 @@ pub struct Viewport {
     pub show_colliders: bool,
     collider_marks: Overlay<Body>,
     pin_marks: Overlay<(Vec3, bool)>,
+    collision: Option<CollisionLine>,
     /// Scene view: the screen-space AO as the scene sets it, forced on
     /// (defaults when the scene has none), off, or the occlusion alone.
     pub ao_view: AoView,
@@ -376,6 +377,7 @@ impl Viewport {
             show_colliders: true,
             collider_marks: Overlay::default(),
             pin_marks: Overlay::default(),
+            collision: None,
             ao_view: AoView::Game,
             ao_rendered: AoView::Game,
             shadow_view: ShadowView::Game,
@@ -1506,6 +1508,7 @@ impl Viewport {
             }
         }
         if self.kind == ViewKind::Game && self.show_budget {
+            let collision = self.collision_line(input);
             // Panel-wide painter: the overlay sits over the letterbox area
             // when there is room, never clipped by the game image.
             let lines = self.budget_overlay(
@@ -1515,7 +1518,7 @@ impl Viewport {
                 input.tmem,
                 input.audio,
                 input.memory.map(|m| (m, input.scene)),
-                crate::budget::collision_line(input.resolved, input.project, self.target()),
+                collision,
             );
             if let Some(lines) = lines {
                 let hud = ui
@@ -1591,6 +1594,17 @@ impl Viewport {
             }
         }
         actions
+    }
+
+    /// The budget's collision line (it bakes the scene's physics to weigh
+    /// them), made again when the scene changes.
+    fn collision_line(&mut self, input: &ViewInput) -> Option<(String, crate::budget::Level)> {
+        let of = (input.content, self.target());
+        if self.collision.as_ref().is_none_or(|c| c.0 != of) {
+            let line = crate::budget::collision_line(input.resolved, input.project, of.1);
+            self.collision = Some((of, line));
+        }
+        self.collision.as_ref().and_then(|c| c.1.clone())
     }
 
     /// Console budget panel (top right of the Game view).
@@ -2670,6 +2684,12 @@ fn outline(
         }
     }
 }
+
+/// The budget's line, and what it is of.
+type CollisionLine = (
+    (crate::kept::Content, Target),
+    Option<(String, crate::budget::Level)>,
+);
 
 /// What [`colliders`] shows of an item: all it is given, so what is kept of
 /// the last frame is never of less.

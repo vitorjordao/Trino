@@ -2916,8 +2916,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
     }
     let top = ui.cursor().min;
     let names = app.groups.names.clone();
-    let rev = app.view_input().rev;
-    let problems = app.groups.scene_problems(&app.doc.scene, &app.lib, rev);
+    let problems = app.groups.scene_problems(ui.ctx(), &app.doc, &app.lib);
     let plans = app
         .groups
         .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation)

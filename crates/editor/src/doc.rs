@@ -72,6 +72,7 @@ pub struct Doc {
     /// Additional selected entities (Ctrl/Shift+click, box select). Group
     /// operations (delete, duplicate, align, move) act on all of them.
     pub extra: Vec<Vec<usize>>,
+    id: u64,
     /// The scene at the last sync: what `rev` numbers.
     seen: Scene,
     rev: u64,
@@ -97,6 +98,7 @@ impl Doc {
         Doc {
             kind: DocKind::Scene,
             path,
+            id: new_rev(),
             seen: scene.clone(),
             rev: new_rev(),
             log: VecDeque::new(),
@@ -110,6 +112,11 @@ impl Doc {
             undo: Vec::new(),
             redo: Vec::new(),
         }
+    }
+
+    /// The document's own number, whatever its content.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     /// The number of the scene's content as of the last [`sync`](Self::sync):

@@ -58,7 +58,7 @@ pub struct ModelAsset {
     /// Manifest key (`crate` for `models/crate`).
     pub name: String,
     pub id: u32,
-    pub tmdl: Vec<u8>,
+    pub tmdl: std::sync::Arc<Vec<u8>>,
     pub verts: usize,
     pub tris: usize,
     pub joints: usize,
@@ -96,7 +96,7 @@ impl ModelAsset {
     pub fn tmdl_for(&self, r: &PcRenderer) -> Vec<u8> {
         match (r.profile(), &self.graded) {
             (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g.clone(),
-            _ => self.tmdl.clone(),
+            _ => self.tmdl.to_vec(),
         }
     }
 
@@ -330,7 +330,7 @@ impl Project {
                 root_motion: opts.root_motion,
                 events: opts.events,
                 thumb: None,
-                tmdl: m.tmdl,
+                tmdl: m.tmdl.into(),
             };
             self.model_ids.insert(m.id, m.logical.clone());
             self.models.insert(m.logical, asset);
@@ -739,7 +739,7 @@ impl Thumbnailer {
     }
 
     pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
-        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.clone());
+        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
         self.render(ModelId(m.id), c, m.radius.max(0.01), &ModelParams::DEFAULT)
     }
@@ -789,7 +789,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
-            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.clone());
+            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
             return egui::ColorImage::new(

@@ -804,6 +804,7 @@ pub struct App {
     /// impostors applied; `budget::BUDGET_TARGETS`), with the content key
     /// it is for.
     pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
+    budget_job: crate::later::Later<crate::budget::Budgets>,
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -812,7 +813,7 @@ pub struct App {
     /// the console bake of a model with its own source there (an
     /// `assets/n64/...` override), or `None` for a model that platform does
     /// not bake. With the project generation it was read at.
-    pub console_models: (u64, ConsoleModels),
+    pub console_models: (u64, std::sync::Arc<ConsoleModels>),
     /// eframe's wgpu device (panels with their own preview renderer).
     pub render_state: eframe::egui_wgpu::RenderState,
 }
@@ -1289,7 +1290,8 @@ impl App {
             budgets: None,
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
-            console_models: (u64::MAX, ConsoleModels::new()),
+            console_models: (u64::MAX, Default::default()),
+            budget_job: Default::default(),
             particles: load_particles(&root.join("assets")),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
@@ -1486,23 +1488,43 @@ impl App {
     /// `budget::BUDGET_TARGETS` order: the PC bakes of the models, except
     /// where a console has its own.
     pub fn platform_budgets(&self) -> crate::budget::Budgets {
-        use trino_scene::budget;
-        let env = &self.doc.scene.environment;
-        let (camera, light) = (env.core_camera(), env.core_light());
-        crate::budget::BUDGET_TARGETS.map(|t| {
-            let resolved = trino_scene::resolve_for(&self.doc.scene, &self.lib, 0.0, t);
-            budget::estimate(
-                &resolved,
-                &|id| match self.console_models.1.get(&(t, id.0)) {
-                    Some(own) => own.as_deref(),
-                    None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
-                },
-                &camera,
-                &light,
-                budget::screen_of(t, trino_core::Vec2::new(640.0, 480.0)),
-                t,
-            )
+        let consoles = &self.console_models.1;
+        crate::budget::budgets_of(&self.doc.scene, &self.lib, &|t, id| match consoles
+            .get(&(t, id.0))
+        {
+            Some(own) => own.as_deref(),
+            None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
         })
+    }
+
+    /// `budgets` for the scene as it is, or on their way for a large one.
+    fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
+        let have = self.budgets.as_ref().map(|b| b.0);
+        if self.resolved.items.len() <= crate::later::IN_FRAME {
+            if have != Some(content) {
+                self.budgets = Some((content, self.platform_budgets()));
+            }
+            return;
+        }
+        if self.budget_job.turn_to(self.doc.id()) {
+            self.budgets = None;
+        }
+        let made = self.budget_job.frame(ctx, content, have, || {
+            let (scene, lib) = (self.doc.scene.clone(), self.lib.clone());
+            let consoles = self.console_models.1.clone();
+            let models = self.project.models.values();
+            let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
+                models.map(|m| (m.id, m.tmdl.clone())).collect();
+            move || {
+                crate::budget::budgets_of(&scene, &lib, &|t, id| match consoles.get(&(t, id.0)) {
+                    Some(own) => own.as_deref(),
+                    None => models.get(&id.0).map(|m| m.as_slice()),
+                })
+            }
+        });
+        if made.is_some() {
+            self.budgets = made;
+        }
     }
 
     // ------------------------------------------------------------ files --
@@ -5619,12 +5641,10 @@ impl eframe::App for App {
         if self.console_models.0 != self.project.generation {
             self.console_models = (
                 self.project.generation,
-                console_models(&self.project.assets_dir()),
+                std::sync::Arc::new(console_models(&self.project.assets_dir())),
             );
         }
-        if self.budgets.as_ref().map(|b| b.0) != Some(content) {
-            self.budgets = Some((content, self.platform_budgets()));
-        }
+        self.keep_budgets(&ctx, content);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
             && self.ripples.is_empty()

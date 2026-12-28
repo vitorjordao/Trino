@@ -56,6 +56,45 @@ fn a_long_hierarchy_goes_to_its_rows() {
     leave_temp_project(&repo);
 }
 
+/// The platform budgets of a large scene come from a thread once it stops
+/// changing, and are the ones the frame would have made; while it changes,
+/// the ones before stay.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_budgets_of_a_large_scene_come_when_it_is_still() {
+    let Some((mut h, _tmp, repo)) = editor(600) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    let text = |b: &crate::budget::Budgets| format!("{b:?}");
+    let come = |h: &mut Harness<'static, App>| {
+        let content = h.state().content();
+        for _ in 0..1_000 {
+            if h.state().budgets.as_ref().is_some_and(|b| b.0 == content) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            h.step();
+        }
+        let a = h.state();
+        let (of, budgets) = a.budgets.as_ref().expect("budgets");
+        assert_eq!(*of, content);
+        assert_eq!(text(budgets), text(&a.platform_budgets()));
+        text(budgets)
+    };
+    let first = come(&mut h);
+    for i in 0..5 {
+        // (The camera looks away, a step at a time.)
+        h.state_mut().doc.scene.environment_mut().camera.eye[0] += 100.0 * i as f32;
+        h.step();
+        assert_eq!(text(&h.state().budgets.as_ref().unwrap().1), first);
+    }
+    assert_ne!(come(&mut h), first);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// A panel drawn before a view can edit what the view shows a frame later:
 /// the view is told of the content it has, not of the edit, or what it keeps
 /// (the marks) would pass for up to date.

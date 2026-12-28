@@ -279,6 +279,20 @@ fn doors_of_one_name_are_told_by_their_place() {
     assert_eq!(doors.collect::<Vec<_>>(), want.iter().collect::<Vec<_>>());
 }
 
+/// Of two doors in the place of one, the one that joins something is it.
+#[test]
+fn a_door_that_joins_nothing_is_not_the_one_there_was() {
+    let new = [door("yard", "nowhere"), door("yard", "attic")];
+    let lib = post_and_red(&house("post", &[&new.join(", ")]));
+    let rooms = ["yard", "hall", "attic"].map(|name| cell(name, 1.0));
+    let a = house("a", &[&door("yard", "hall")]);
+    let mut s = scene(&format!("{a}, {}", rooms.join(", ")));
+    let done = lib.replace_with(&mut s, &[vec![0]], POST, false).unwrap();
+    let doors = done[0].lost.iter().filter(|l| l.contains("portal"));
+    let said = "a: the portal `a/post/door` joined the cell `hall`, and joins `attic` now";
+    assert_eq!(doors.collect::<Vec<_>>(), [said]);
+}
+
 /// An instance's own child stays where it is, with its name: a door to it is
 /// called by that name when the new prefab has one like it.
 #[test]
@@ -464,6 +478,7 @@ fn a_part_that_others_name_goes_and_is_told() {
             let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
             assert_eq!(given.breaks, [said], "{path}: {what}");
             assert_eq!((given.stale.len(), given.unfit.len()), (0, 0));
+            assert_eq!(given.content, lib.prefabs[path]);
             assert_eq!(tree(&s, &lib, 0), before);
             assert_eq!(
                 wrong(&s, &lib, Target::Pc),
@@ -562,7 +577,11 @@ fn what_breaks_in_a_prefab_that_holds_one_is_told() {
             let of = |who: &str| breaks.clone().filter(|b| b.starts_with(who)).count();
             let own = usize::from(!to_hook.is_empty());
             assert_eq!(
-                (of("wall/g: "), of("post/arm: "), given.breaks.len()),
+                (
+                    of("in `prefabs/wall`: wall/g: "),
+                    of("post/arm: "),
+                    given.breaks.len()
+                ),
                 (1, own, 1 + own),
                 "{:?}",
                 given.breaks
@@ -570,6 +589,123 @@ fn what_breaks_in_a_prefab_that_holds_one_is_told() {
             assert!(breaks.clone().any(|b| b.contains("`wall/p/post/hook`")));
         }
     }
+}
+
+/// Two files with the same thing wrong, whose roots have one name: each is told
+/// with its path. A variant that has it from its base is not.
+#[test]
+fn what_breaks_in_two_prefabs_is_told_of_each() {
+    let said = |file: &str, part: &str, hook: &str| {
+        format!(
+            "in `prefabs/{file}`: {part}: props `to` refers to `{hook}`, which is not in the scene \
+             (a typo, or the entity is hidden or left out on this platform)"
+        )
+    };
+    let mut lib = post_and_red(&arm_and_hook("", "tags: []"));
+    for name in [RED, "prefabs/blue"] {
+        lib.insert_prefab(name, variant(POST, &to("./hook")));
+    }
+    lib.insert_prefab("prefabs/pink", variant(RED, ""));
+    let all = [
+        instance("a", POST, r#"(target: "hook", removed: true)"#),
+        instance("r", RED, ""),
+        instance("b", "prefabs/blue", ""),
+        instance("p", "prefabs/pink", ""),
+    ];
+    let mut s = scene(&all.join(", "));
+    bakes(&s, &lib);
+    let one = change(&s, "hook: removed");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let want = ["blue", "red"].map(|file| said(file, "post/arm", "post/hook"));
+    assert_eq!(given.breaks, want);
+
+    let mut lib = post_and_red(&arm_and_hook("", "tags: []"));
+    let wall = [instance("p", POST, ""), guard("./p/post/hook")];
+    for name in ["prefabs/wall-1", "prefabs/wall-2"] {
+        lib.insert_prefab(name, prefab(&house("wall", &[&wall.join(", ")])));
+    }
+    let mut s = scene(&all[0]);
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let want = ["wall-1", "wall-2"].map(|file| said(file, "wall/g", "wall/p/post/hook"));
+    assert_eq!(given.breaks, want);
+
+    // The scene's own, in the same words: twice, for there are two.
+    let doors = [door("yard", "hall"), cell("yard", 1.0)].join(", ");
+    let mut lib = post_and_red(&house("post", &[&doors, &cell("hall", 4.0)]));
+    let out = r#"(target: "hall", removed: true), (target: "door", removed: true)"#;
+    let beside = [instance("b", POST, ""), house("post", &[&doors])];
+    let mut s = scene(&format!(
+        "{}, {}",
+        instance("a", POST, out),
+        beside.join(", ")
+    ));
+    let one = change(&s, "hall: removed");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let said = "post/door: portal names unknown cell `hall` — portal ignored";
+    assert_eq!(given.breaks, [said, said]);
+}
+
+/// What breaks in the scene, or in a variant, on some platforms alone: the PC
+/// is not one of them, or the prefab has the same wrong on the others.
+#[test]
+fn what_breaks_on_a_platform_alone_is_told() {
+    let mut lib = post_and_red(&arm_and_hook("", "tags: []"));
+    let out = instance("a", POST, r#"(target: "hook", removed: true)"#);
+    let there = with(&guard("b/post/hook"), &hidden_on(&["pc", "web"]));
+    let mut s = scene(&format!("{out}, {}, {there}", instance("b", POST, "")));
+    bakes(&s, &lib);
+    let one = change(&s, "hook: removed");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let [said] = &given.breaks[..] else {
+        panic!("{:?}", given.breaks);
+    };
+    assert!(said.starts_with("g: props `to` refers to `b/post/hook`"));
+    assert!(said.ends_with(" (N64, 3DS, N64+Pak, New 3DS)"), "{said}");
+
+    // Two of a name, in the same words: one line, and each platform once.
+    let mut lib = post_and_red(&house("post", &[&cell("hall", 4.0)]));
+    let there = with(&door("yard", "b/post/hall"), &hidden_on(&["pc", "web"]));
+    let out = instance("a", POST, r#"(target: "hall", removed: true)"#);
+    let all = [
+        out,
+        instance("b", POST, ""),
+        there.clone(),
+        there,
+        cell("yard", 1.0),
+    ];
+    let mut s = scene(&all.join(", "));
+    let one = change(&s, "hall: removed");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let said = "door: portal names unknown cell `b/post/hall` — portal ignored \
+                (N64, 3DS, N64+Pak, New 3DS)";
+    assert_eq!(given.breaks, [said]);
+
+    // One more hook is one too many where the prefab's own is there. Where it
+    // is not, `b` and `red` have theirs.
+    let post = arm_and_hook("./hook", &hidden_on(&["n64"]));
+    let mine = with(
+        r#"(name: "hook")"#,
+        &hidden_on(&["pc", "n3ds", "web", "n3ds_new"]),
+    );
+    let mine = format!(r#"(target: "", added: [{mine}])"#);
+    let mut lib = post_and_red(&post);
+    lib.insert_prefab(RED, variant(POST, &mine));
+    let more = r#"(target: "", added: [(name: "hook")])"#;
+    let mut s = scene(&[instance("a", POST, more), instance("b", POST, &mine)].join(", "));
+    let one = change(&s, "added hook");
+    let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
+    let said = |who: &str, root: &str, on: &str| {
+        format!(
+            "{who}{root}/arm: props `to` refers to `{root}/hook`, but 2 entities have that name{on}"
+        )
+    };
+    let (most, rest) = (" (PC, 3DS, Web, New 3DS)", " (N64, N64+Pak)");
+    let want = [
+        said("", "post", most),
+        said("in `prefabs/red`: ", "post", rest),
+        said("", "b/post", rest),
+    ];
+    assert_eq!(given.breaks, want);
 }
 
 /// A variant that was hidden is shown, and gets an instance of its base, whose
@@ -591,7 +727,7 @@ fn what_another_of_the_same_name_says_is_told_too() {
 }
 
 /// Two of one name, and only one of them is like any of its prefab: what is
-/// wrong may be the other's own, so it is told.
+/// wrong may be the other's own, an instance or not, so it is told.
 #[test]
 fn what_one_of_two_of_a_name_says_is_told() {
     let mut lib = post_and_red(&arm_and_hook("./hook", "tags: []"));
@@ -602,11 +738,15 @@ fn what_one_of_two_of_a_name_says_is_told() {
         &format!(r#"(target: "hook", removed: true), {}"#, to("")),
     );
     let (like, own) = (instance("b", POST, ""), instance("b", RED, &to("./hook")));
+    let plain = arm_and_hook("b/post/hook", "tags: []").replace("(tags: [], name: \"hook\")", "");
+    let plain = house("b", &[&plain]);
     for (beside, told) in [
         (like.clone(), 0),
         (own.clone(), 1),
         (format!("{like}, {own}"), 1),
         (format!("{own}, {like}"), 1),
+        (format!("{like}, {plain}"), 1),
+        (format!("{plain}, {like}"), 1),
     ] {
         let mut lib = lib.clone();
         let mut s = scene(&format!("{a}, {beside}"));
@@ -631,7 +771,11 @@ fn what_others_take_out_too_is_told() {
     lib.insert_prefab(RED, variant(POST, gives));
     let takes = r#"(target: "hook", light: Some(Remove))"#;
     lib.insert_prefab("prefabs/blue", variant(RED, takes));
-    let mut s = scene(&[instance("a", RED, takes), instance("b", RED, takes)].join(", "));
+    // (`blue` is wrong once, whoever has one.)
+    let blue = instance("n", "prefabs/blue", "");
+    lib.insert_prefab("prefabs/wall", prefab(&house("wall", &[&blue])));
+    let all = [instance("a", RED, takes), instance("b", RED, takes), blue];
+    let mut s = scene(&all.join(", "));
     bakes(&s, &lib);
     let one = change(&s, "hook: light");
     let given = lib.apply_change_to_prefab(&mut s, &[0], &one).unwrap();
@@ -639,10 +783,7 @@ fn what_others_take_out_too_is_told() {
         panic!("{:?}", given.breaks);
     };
     let said = "override of `hook` removes its light, but it has none in the prefab";
-    assert!(
-        blue.contains("prefabs/blue") && blue.ends_with(said),
-        "{blue}"
-    );
+    assert_eq!(*blue, format!("prefab `prefabs/blue`: {said}"));
     assert_eq!(*b, format!("b: {said}"));
     assert_eq!(changes(&s, 0), NONE);
 }
@@ -737,6 +878,20 @@ fn a_change_a_variant_can_not_say_stays() {
     assert_eq!(changes(&s, 0), ["arm/blade: visibility"]);
     assert_eq!(tree(&s, &lib, 0), before);
     assert!(!tree(&s, &lib, 1).children[1].visible);
+
+    // A part taken out that has no place there stays out of the instance.
+    let mut lib = post_and_red(&post);
+    lib.insert_prefab(RED, red.clone());
+    let mut s = two(
+        RED,
+        &format!(r#"(target: "arm", removed: true), {}"#, hide("base")),
+    );
+    let before = tree(&s, &lib, 0);
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    assert!(given.kept[0].starts_with("`arm` can not"), "{given:?}");
+    assert_eq!((given.kept.len(), given.stale.len()), (1, 0));
+    assert_eq!(changes(&s, 0), ["arm: removed"]);
+    assert_eq!(tree(&s, &lib, 0), before);
 
     // The part it is of taken out too, it says nothing: on the instance it
     // would be of the next one of that name.

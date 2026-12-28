@@ -649,6 +649,9 @@ fn a_change_goes_to_the_prefab_alone() {
 /// Does `told`, which names what is in any instance, say `why`, of one that is
 /// among the parts of another?
 fn is_said(told: &str, why: &str) -> bool {
+    // (Without the path of the prefab it is in.)
+    let bare = told.strip_prefix("in `").and_then(|t| t.split_once("`: "));
+    let told = bare.map_or(told, |(_, told)| told);
     let mut ups = why.match_indices("/post").map(|(at, _)| &why[..at]);
     told.contains(why) || ups.any(|up| told.starts_with(&why.replace(&format!("{up}/"), "")))
 }

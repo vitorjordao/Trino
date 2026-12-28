@@ -212,6 +212,50 @@ fn a_change_goes_in_the_part_its_name_finds() {
     assert_eq!(tree(&s, &lib, 0), before);
 }
 
+/// The base has two parts of the name and the variant took the first out: a
+/// change of the second is refused, and not put in one the variant added.
+#[test]
+fn a_change_of_the_second_of_a_name_does_not_go_in_another() {
+    let mut lib = library();
+    let arm = r#"(name: "arm", children: [(name: "blade")])"#;
+    let two = format!("(name: \"post\", children: [{arm}, {arm}])");
+    lib.insert_prefab(POST, prefab(&two));
+    let own = format!(r#"(target: "arm", removed: true), (target: "", added: [{arm}])"#);
+    lib.insert_prefab(RED, variant(POST, &own));
+    let hide = r#"(target: "arm/blade", visible: Some(false))"#;
+    let mut s = scene(&instance("a", RED, hide));
+    let was = (s.clone(), lib.prefabs.clone());
+    assert!(!tree(&s, &lib, 0).children[0].children[0].visible);
+    let change = all_changes(&s, 0).remove(0);
+    let e = lib.apply_change_to_prefab(&mut s, &[0], &change);
+    assert!(e.unwrap_err().contains("where no override can name it"));
+    assert_eq!((&s, &lib.prefabs), (&was.0, &was.1));
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    assert_eq!(given.stale, ["arm/blade"]);
+    assert_eq!(lib.prefabs, was.1);
+}
+
+/// A model in one override of a part and a tint in the next are one thing: the
+/// tint has the model under it.
+#[test]
+fn what_two_overrides_say_of_a_part_goes_together() {
+    let hook = r#"(name: "post", children: [(name: "hook")])"#;
+    let said = r#"(target: "hook", model: Some(Replace((path: "models/bell")))),
+        (target: "hook/", tint: Some((1, 2, 3, 255)))"#;
+    for path in [POST, RED] {
+        let mut lib = Library::default();
+        lib.insert_prefab(POST, prefab(hook));
+        lib.insert_prefab(RED, variant(POST, ""));
+        let mut s = scene(&instance("a", path, said));
+        let before = tree(&s, &lib, 0);
+        let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+        assert_eq!(given.unfit, [""; 0]);
+        assert_eq!(tree(&s, &lib, 0), before);
+        let model = before.children[0].model.as_ref().unwrap();
+        assert_eq!(model.tint, Some([1, 2, 3, 255]));
+    }
+}
+
 /// What an instance says of nothing is not in the variant made of it.
 #[test]
 fn a_variant_is_made_of_what_does_something() {
@@ -312,6 +356,25 @@ fn a_name_of_what_stays_on_the_instance_does_not_go() {
         lib.apply_change_to_prefab(&mut s, &[0], &change).unwrap();
         assert_eq!(wrong(&s, &lib), [""; 0], "{overrides}");
     }
+}
+
+/// A name that only starts like the one of the parts' root is no part's.
+#[test]
+fn a_name_that_starts_like_the_roots_is_the_scenes() {
+    let mut lib = library();
+    let lamp = r#"(target: "arm", props: [(key: "lamp", value: Entity("a/post-2"))])"#;
+    let own = r#"children: [(name: "post-2")], prefab:"#;
+    let text = |more: &str| {
+        let all = format!("{lamp}{more}");
+        scene(&instance("a", POST, &all).replacen("prefab:", own, 1))
+    };
+    let mut s = text("");
+    assert_eq!(wrong(&s, &lib), [""; 0]);
+    edited(&mut s, &lib, 0, |root| root.children[1].visible = false).unwrap();
+    assert_eq!(s, text(r#", (target: "base", visible: Some(false))"#));
+    let change = all_changes(&s, 0).remove(0);
+    let e = lib.apply_change_to_prefab(&mut s, &[0], &change);
+    assert!(e.unwrap_err().contains("which is this scene's"));
 }
 
 /// What was said of a part that is not there is not said of an entity given to
@@ -435,6 +498,15 @@ fn a_prefab_that_changes_while_an_instance_is_open_is_followed() {
     let want = "the prefab changed while it was open: `arm/lamp` is not in `prefabs/post`";
     assert_eq!(done.notes, [want]);
     assert_eq!(changes(&same, 0).len(), 3);
+
+    // What had no place before is not the new one's doing.
+    lib.insert_prefab(POST, old.clone());
+    let mut s = post(r#"(target: "gone", visible: Some(false))"#);
+    let opened = lib.open_instance(&mut s, &[0]).unwrap();
+    lib.insert_prefab(POST, prefab(&new));
+    s.entities[0].children[0].children[0].visible = false;
+    let done = lib.close_instance(&mut s, &opened).unwrap();
+    assert_eq!((done.changed, done.notes), (true, vec![]));
 
     // With no edit there is nothing to say, whatever happened to the prefab.
     for gone in [false, true] {
@@ -780,6 +852,47 @@ fn a_door_joins_the_cells_it_did() {
     }
 }
 
+/// A door of the prefab the entity was an instance of is followed too, though
+/// its names are in a file: it becomes the instance's own.
+#[test]
+fn a_door_of_the_old_prefab_joins_the_cell_it_did() {
+    let den = format!("(name: \"den\", children: [{}])", cell("hall", 9.0));
+    let (hall, door) = (cell("hall", 4.0), door("yard", "hall"));
+    let mut lib = Library::default();
+    let old = format!("(name: \"old\", children: [{den}, {hall}, {door}])");
+    lib.insert_prefab("prefabs/old", prefab(&old));
+    let new = format!("(name: \"post\", children: [{hall}, {den}, {door}])");
+    lib.insert_prefab(POST, prefab(&new));
+    let text = [instance("a", "prefabs/old", ""), cell("yard", 1.0)].join(", ");
+    let (before, after, lost) = doors_after(&lib, &text, true);
+    assert_eq!(before, ["yard a/old/den/hall"]);
+    assert_eq!((&*after[0], lost.len()), ("yard a/post/den/hall", 0));
+}
+
+/// A door that names its cell in more words is not the prefab's any more, and
+/// goes after the other parts with the cell under it: what another door looked
+/// for there is looked at again.
+#[test]
+fn a_door_renamed_moves_the_cells_under_it() {
+    let hall = cell("hall", 4.0);
+    let gate = door("yard", "hall").replace("\"door\"", "\"gate\"");
+    let gate = gate.replacen(
+        "vis:",
+        &format!("children: [{}], vis:", cell("den", 2.0)),
+        1,
+    );
+    let cup = format!("(name: \"cup\", children: [{}])", cell("den", 3.0));
+    let mut lib = Library::default();
+    let post = format!("(name: \"post\", children: [{gate}, {hall}, {cup}])");
+    lib.insert_prefab(POST, prefab(&post));
+    let cellar = format!("(name: \"cellar\", children: [{}])", cell("hall", 9.0));
+    let a = format!("(name: \"a\", children: [{cellar}, {gate}, {hall}, {cup}])");
+    let text = [a, door("yard", "den"), cell("yard", 1.0)].join(", ");
+    let (before, after, lost) = doors_after(&lib, &text, true);
+    assert_eq!(before, ["yard a/gate/den"]);
+    assert_eq!((&*after[0], &lost[..]), ("yard a/post/gate/den", &[][..]));
+}
+
 /// A door that can not go on joining what it did is told.
 #[test]
 fn a_door_that_joins_another_cell_is_said() {
@@ -835,6 +948,12 @@ fn a_door_that_joins_another_cell_is_said() {
     let (_, _, lost) = doors_after(&lib, &text, true);
     let said = "a: the portal `door` joined the cell `a/hall`, and joins `a/post/hall` now";
     assert_eq!(lost, [said]);
+    // Of a door in what moves, by the name it has now.
+    let with_door = |first: f32| format!("{}, {}", two(first), door("yard", "hall"));
+    lib.insert_prefab(POST, prefab(&house("post", &with_door(4.0))));
+    let text = [house("a", &with_door(6.0)), cell("yard", 1.0)].join(", ");
+    let (_, _, lost) = doors_after(&lib, &text, true);
+    assert_eq!(lost, [said.replace("`door`", "`a/post/door`")]);
 }
 
 /// Everything an instance said that did nothing is told when it becomes one

@@ -60,8 +60,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`trino_scene::Override` has four more fields, `Prefab` one, `base`, and `ColliderOverride` is an alias of
   `Swap<ColliderComponent>`** (ADR 0103). Only a tool of the project that builds scenes in Rust sees it: build
   a prefab with `Prefab::new`, and put it in a library with `Library::insert_prefab`, which works out its
-  variants. `Library::apply_overrides_to_prefab` returns a `Given`, and refuses a change that names something
-  outside the instance.
+  variants. `Library::apply_overrides_to_prefab` returns a `Given`, whose `unfit` and `stale` name what is in no
+  file, and refuses a change that names something outside the instance.
 - **`trino_scene::Entity` and `DrawItem` have two more fields, `particles` and `camera`** (ADR 0107). Only
   a tool that names every field of one of them has to change: end the literal in `..`.
 - **`SceneError` has one more variant, `BadTables`** (ADR 0107): what `BakedScene::validate_tables` says of a
@@ -310,8 +310,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   Unpacking an instance keeps the references between its parts: they led nowhere. The editor does not open
   a variant yet: its file is edited as text.
   Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone.
-  Baked scenes are what they were. `scene check` finds more: a material or a tint given to a part without a
-  model, and what a hidden instance removes that is not there.
+  Baked scenes are what they were, and what baked still bakes. `scene check` finds more: it warns of a material
+  or a tint given to a part without a model, and refuses what a hidden instance removes that is not there.
   For code that uses `trino_scene`: prefabs go in a `Library` with `insert_prefab`; `Library::variants` says
   which are variants and what is wrong with them; `Override::stale_blocks` and `Override::collider_problem`
   are gone, `Override::problems` and `part_problems` say what they did.

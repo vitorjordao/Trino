@@ -914,6 +914,9 @@ fn a_material_on_nothing_is_said_and_not_given() {
     };
     let inner = hidden(instance("a", POST, &format!("(target: \"hook\", {tint})")));
     assert_eq!(notes(&inner), [format!("b/{}", want[0])]);
+    let inner = instance("b", POST, &format!("(target: \"hook\", {tint})"));
+    let inner = post(&format!("(target: \"hook\", added: [{inner}])"));
+    assert_eq!(notes(&inner), [want[0].replacen('a', "a/post/hook/b", 1)]);
     let was = s.clone();
     let change = s.entities[0].prefab.as_ref().unwrap().changes().remove(0);
     let e = lib.apply_change_to_prefab(&mut s, &[0], &change);

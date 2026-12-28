@@ -16,6 +16,7 @@
 //!   scene's), its glows drawn, the consoles' assets and environment
 //!   graded as their bake grades them: before/after images.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,6 +24,7 @@ use serde_json::json;
 use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::{Color, Family, Lut, LutId, Material, ModelId, Renderer};
 use trino_render_wgpu::{PcRenderer, PostView};
+use trino_scene::level::{real_files, without_parts};
 
 const LUT_USAGE: &str = "xtask: usage:\n  \
     cargo xtask lut neutral [--size 2..64] [--out <file.png>] [--json]\n  \
@@ -241,21 +243,25 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         .iter()
         .map(|(n, d)| (format!("scenes/{n}"), root.join(&d.file), d.bake_grading))
         .collect();
+    // (The manifest may call one `scenes/../scenes/x`: it is that scene.)
+    let mut known: BTreeSet<Vec<PathBuf>> = scenes.iter().map(|(_, f, _)| real_files(f)).collect();
     if let Ok(dir) = std::fs::read_dir(root.join("scenes")) {
-        use trino_scene::level::real_file;
-        for e in dir.flatten() {
-            let p = e.path();
-            // (The manifest may call it `./scenes/x`.)
-            let listed = scenes.iter().any(|(_, f, _)| real_file(f) == real_file(&p));
-            if !listed && p.to_string_lossy().ends_with(".scene.ron") {
-                scenes.push((p.display().to_string(), p, false));
-            }
-        }
+        let files = dir.flatten().map(|e| e.path());
+        let mut files: Vec<PathBuf> = files
+            .filter(|p| p.to_string_lossy().ends_with(".scene.ron"))
+            .collect();
+        files.sort();
+        files.retain(|p| known.insert(real_files(p)));
+        scenes.extend(
+            files
+                .into_iter()
+                .map(|p| (p.display().to_string(), p, false)),
+        );
     }
     // (The environment of a level's part is for when it is opened alone, or
     // baked alone: when the manifest names it.)
     let files = scenes.iter().map(|(_, f, _)| f.clone()).collect();
-    let whole = trino_scene::level::without_parts(files);
+    let whole: BTreeSet<PathBuf> = without_parts(files).into_iter().collect();
     let mut named = m.scenes.len();
     scenes.retain(|(_, f, _)| {
         let declared = named > 0;

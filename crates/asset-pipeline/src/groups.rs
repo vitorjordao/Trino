@@ -461,9 +461,10 @@ pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<
     let of_an_entity = props_asset_problems(scene, lib, manifest)
         .into_iter()
         .chain(effect_problems(scene, lib, manifest));
+    let mut said = std::collections::HashSet::new();
     let mut out: Vec<String> = Vec::new();
     for (_, message) in of_an_entity {
-        if !out.contains(&message) {
+        if said.insert(message.clone()) {
             out.push(message);
         }
     }

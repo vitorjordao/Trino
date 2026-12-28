@@ -216,8 +216,9 @@ baked next to the nodes and read without allocation with `BakedScene::props(node
 (ADR 0053); `assets/props.schema.ron` gives each field a type, a range, a unit and a gizmo in
 the editor (ADR 0092), which its Shape tool drags (ADR 0102), and a field can be a choice, flags, a
 structure, a list of structures, a reference to one block of another entity or a curve (ADR 0098). A prefab
-instance can move a part, change one key of its props, its
-shadow or its collider and still follow its prefab. A model baked with `submeshes = true` keeps one range per glTF material (up to
+instance can move a part, change one key of its props, its model, light,
+shadow or collider, take parts out and add its own, and still follow its prefab; a prefab variant is a
+prefab that follows another one the same way (ADR 0103). A model baked with `submeshes = true` keeps one range per glTF material (up to
 8, a texture each) and an entity gives each range a material with `materials: [..]`
 (ADR 0059).
 

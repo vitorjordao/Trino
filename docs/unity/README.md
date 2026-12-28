@@ -107,7 +107,8 @@ The keys and buttons are Unity's.
 |---|---|
 | GameObject | Entity (a row of the Hierarchy) |
 | Component | Component (Inspector › Add component) |
-| Prefab / variant | `prefabs/<name>.prefab.ron` with per-instance overrides |
+| Prefab / variant | `prefabs/<name>.prefab.ron`; Create variant… on an instance or a prefab |
+| Overrides (Apply, Revert) | Inspector › Overrides of an instance: one at a time or all |
 | Main Camera | The scene's camera in Scene Settings (GameObject › Game Camera › Align With View) |
 | Other cameras, Camera Preview | The Camera component: its picture shows in the Scene view while it is selected, and **Look through** shows the scene from it |
 | Particle System | An effect (Assets › Particles) and the Particle effect component that plays it |

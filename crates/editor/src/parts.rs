@@ -1006,6 +1006,11 @@ mod tests {
                 removed: true,
                 ..Default::default()
             },
+            Override {
+                target: String::new(),
+                added: vec![with("kite", vec![])],
+                ..Default::default()
+            },
         ];
         let (tree, _) = lib.expand(&inst).unwrap();
         let of = |path: &[usize]| whose(&lib, &inst, &tree, path);
@@ -1014,6 +1019,9 @@ mod tests {
         assert_eq!(of(&[base]), Some(Whose::Prefab("base".into())));
         assert_eq!(of(&[base, 0]), Some(Whose::Added));
         assert_eq!(of(&[base, 0, 0]), Some(Whose::Added));
+        // (As many children as the prefab's root has, and the last is no part.)
+        assert_eq!(tree.children.len(), 3);
+        assert_eq!(of(&[2]), Some(Whose::Added));
         assert_eq!(of(&[9]), None);
         inst.path = "prefabs/none".into();
         assert_eq!(whose(&lib, &inst, &tree, &[]), None);

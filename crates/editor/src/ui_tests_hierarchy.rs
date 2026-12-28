@@ -556,7 +556,7 @@ fn a_search_over_ten_thousand_is_made_once() {
 }
 
 /// The text the editor puts on the clipboard.
-fn copied(h: &mut Harness<'static, App>, event: egui::Event) -> String {
+pub fn copied(h: &mut Harness<'static, App>, event: egui::Event) -> String {
     h.event(event);
     for _ in 0..6 {
         h.step();

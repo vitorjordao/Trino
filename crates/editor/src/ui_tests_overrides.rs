@@ -534,6 +534,25 @@ fn a_variant_is_opened_edited_and_saved() {
     assert!(e.children.is_empty(), "nothing the file has no place for");
     assert_eq!(e.prefab.unwrap().overrides[1].added.len(), 1);
     undo(&mut h);
+    // So is what is dropped on its row, or put nowhere in particular.
+    let model = || AssetPayload::Model("models/crate".into());
+    let bag = Box::new(Entity::new("bag"));
+    let nowhere = Cmd::Create {
+        parent: None,
+        entity: bag,
+    };
+    for (put, name) in [
+        (Cmd::AddAssetUnder(model(), vec![0]), "crate"),
+        (nowhere, "bag"),
+    ] {
+        run(&mut h, put);
+        let e = h.state().doc.scene.entities[0].clone();
+        assert!(e.children.is_empty());
+        let says = e.prefab.unwrap().overrides;
+        let root = says.iter().find(|o| o.target.is_empty()).unwrap();
+        assert_eq!(root.added[0].name, name);
+        undo(&mut h);
+    }
     let edited = h.state().doc.scene.clone();
     let deleted = run(&mut h, Cmd::Delete(vec![0]));
     said(&deleted, "the prefab root cannot be deleted");
@@ -903,5 +922,96 @@ fn the_view_looks_through_a_parts_camera() {
     assert_eq!(through(&h), Some(part(&LEFT, &[0, 0])));
     run(&mut h, Cmd::Select(None));
     assert_eq!(through(&h), Some(part(&LEFT, &[0, 0])));
+    leave_temp_project(&repo);
+}
+
+/// Parts of two instances selected together: each command is each one's own
+/// change and one step for all; and a part copied is an entity like any other.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn several_parts_are_worked_on_at_once() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let both = vec![part(&LEFT, &[1]), part(&RIGHT, &[0])];
+    run(&mut h, Cmd::SelectMany(both.clone()));
+    assert_eq!(h.state().doc.selection(), both);
+    h.key_press(Key::Delete);
+    h.run_steps(4);
+    assert_eq!(changes(&h, &LEFT), ["cap: removed"]);
+    assert_eq!(changes(&h, &RIGHT), ["post: removed"]);
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+    assert!(!h.state().doc.can_undo(), "one step");
+
+    run(&mut h, Cmd::SelectMany(both.clone()));
+    run(&mut h, Cmd::DuplicateInPlace);
+    let added = |h: &Window, at: &[usize]| {
+        let all = overrides(h, at);
+        all.iter()
+            .flat_map(|o| o.added.iter().map(|e| e.name.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!((added(&h, &LEFT).len(), added(&h, &RIGHT).len()), (1, 1));
+    assert_eq!(
+        drawn(&h, "stand/cap").len() + drawn(&h, "stand/post").len(),
+        4
+    );
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+
+    // Copied from one instance, beside the crate of the scene.
+    run(&mut h, Cmd::Select(Some(part(&LEFT, &[1]))));
+    let text = crate::ui_tests_hierarchy::copied(&mut h, egui::Event::Copy);
+    assert!(h.state().doc.scene == before, "a copy changes nothing");
+    run(&mut h, Cmd::Select(Some(vec![2])));
+    h.event(egui::Event::Paste(text));
+    h.run_steps(4);
+    let scene = &h.state().doc.scene;
+    assert_eq!(scene.entities.len(), before.entities.len() + 1);
+    let pasted = scene.entities.last().unwrap();
+    assert_eq!(
+        (pasted.name.as_str(), pasted.transform.pos),
+        ("cap", [0.0, 1.5, 0.0])
+    );
+    assert!(pasted.model.is_some() && pasted.prefab.is_none());
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+    leave_temp_project(&repo);
+}
+
+/// Its prefab's file changes while a part is selected: what is edited next is
+/// the part as it is now, not as it was when it was selected.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_selected_part_follows_its_prefab() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "cap, a part");
+    let mut there = Prefab::from_ron(&text(STAND)).unwrap();
+    there.root.children[1].transform.pos[1] = 1.75;
+    // (And it is the third of its brothers now.)
+    let new = crate_at("new", [0.0, 0.0, -1.5]);
+    there.root.children.insert(0, new);
+    std::fs::write(file_of(STAND), there.to_ron()).unwrap();
+    let moved = [[-3.0, 1.75, 0.0], [3.0, 1.75, 0.0]];
+    for _ in 0..100 {
+        if drawn(&h, "stand/cap") == moved {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert_eq!(drawn(&h, "stand/cap"), moved);
+    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[2])));
+    set_value(&mut h, "Position X", 0.5);
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    assert_eq!(
+        drawn(&h, "stand/cap"),
+        [[-2.5, 1.75, 0.0], [3.0, 1.75, 0.0]]
+    );
     leave_temp_project(&repo);
 }

@@ -488,8 +488,8 @@ Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
 ```
 
 An instance of it names parts as an instance of the base does (`gate/post/arm`: the root's name is the base's).
-The editor does not open a variant yet: edit its file as text. `scene check` says what is wrong with one in its
-own file, not in the scenes that use it.
+The editor opens one like any prefab (Create variant… makes one). `scene check` says what is wrong with one in
+its own file, not in the scenes that use it.
 
 ## Loop
 

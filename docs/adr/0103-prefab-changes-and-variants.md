@@ -207,7 +207,6 @@ changes, and lists for each entity what it would keep as overrides and what it w
 - An override of a part inside a prefab nested in the prefab: that instance's own overrides, in the
   prefab's file, say it.
 - `unity import` still unpacks what it unpacked (ADR 0056).
-
 - The parts of an instance that is itself a part: such a part is selected, moved and removed whole. What an
   instance says of another one's inside is that one's to say (above), and a path has one mark.
 - The Hierarchy's search finds entities, and an instance by what its parts have (ADR 0110), not the parts.

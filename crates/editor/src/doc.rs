@@ -1,20 +1,29 @@
 //! The document being edited — a scene, or a prefab opened for editing
 //! (Blender-style "edit the source, every instance follows") — with
-//! snapshot undo/redo.
+//! undo/redo.
 //!
-//! Undo is diff-free: after each UI frame the app calls [`Doc::commit`];
-//! if the scene differs from the last committed snapshot and no pointer
-//! button / text field is still active, the old snapshot goes on the undo
+//! No edit says what it does: after each UI frame the app calls
+//! [`Doc::commit`]; if the scene differs from the last committed one and no
+//! pointer button / text field is still active, what differs goes on the undo
 //! stack. Drags and typing coalesce into one step automatically, and every
 //! edit path (inspector, gizmo, hierarchy, file reload) is covered without
-//! per-command bookkeeping. Dirty state compares against the saved snapshot,
+//! per-command bookkeeping. Dirty state compares against the saved scene,
 //! so undoing back to it makes the document clean again.
+//!
+//! The comparisons look only where something was handed out for writing, and
+//! a step holds only what differs ([`crate::changes`], issue #329).
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use trino_scene::{Entity, Prefab, Scene};
 
+use crate::changes::{Patch, Places, Tracked, diff, new_rev};
+
 const MAX_UNDO: usize = 200;
+/// More than a frame ever makes.
+const MAX_LOG: usize = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DocKind {
@@ -25,23 +34,66 @@ pub enum DocKind {
     },
 }
 
+/// A scene the edited one is compared with, and where they may differ.
+struct Mark {
+    scene: Scene,
+    places: Places,
+    /// Do they differ? As of the last [`Doc::sync`].
+    differs: bool,
+}
+
+impl Mark {
+    fn new(scene: &Scene) -> Mark {
+        Mark {
+            scene: scene.clone(),
+            places: Places::default(),
+            differs: false,
+        }
+    }
+
+    /// It becomes `now`, by changing only what differs. What comes back
+    /// takes it from there to what it was.
+    fn catch_up(&mut self, now: &mut Scene) -> Patch {
+        let patch = diff(&mut self.scene, now, &self.places);
+        self.places = Places::default();
+        self.differs = false;
+        patch.apply(&mut self.scene)
+    }
+}
+
+/// An undo or redo step: what takes the scene there, and the selection.
+type Step = (Patch, Option<Vec<usize>>);
+
 pub struct Doc {
     pub kind: DocKind,
     pub path: PathBuf,
-    pub scene: Scene,
+    pub scene: Tracked,
     /// The active (primary) selection: the inspector and the gizmo follow it.
     pub selected: Option<Vec<usize>>,
     /// Additional selected entities (Ctrl/Shift+click, box select). Group
     /// operations (delete, duplicate, align, move) act on all of them.
     pub extra: Vec<Vec<usize>>,
-    committed: Scene,
-    saved: Scene,
+    id: u64,
+    /// The scene at the last sync: what `rev` numbers.
+    seen: Scene,
+    rev: u64,
+    /// The last revisions, and where the one after each differs from it.
+    log: VecDeque<(u64, Places)>,
+    /// How many entities `seen` has.
+    entities: usize,
+    committed: Mark,
+    saved: Mark,
     /// How many times an edit has ended, an undo or a redo too.
     pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
-    pub disk_text: String,
-    undo: Vec<(Scene, Option<Vec<usize>>)>,
-    redo: Vec<(Scene, Option<Vec<usize>>)>,
+    pub disk_text: Arc<str>,
+    undo: Vec<Step>,
+    redo: Vec<Step>,
+}
+
+/// How many entities `list` holds, all the way down.
+pub fn count(list: &[Entity]) -> usize {
+    list.iter().map(|e| 1 + count(&e.children)).sum()
 }
 
 impl Doc {
@@ -49,15 +101,99 @@ impl Doc {
         Doc {
             kind: DocKind::Scene,
             path,
-            committed: scene.clone(),
-            saved: scene.clone(),
-            scene,
+            id: new_rev(),
+            seen: scene.clone(),
+            rev: new_rev(),
+            log: VecDeque::new(),
+            entities: count(&scene.entities),
+            committed: Mark::new(&scene),
+            saved: Mark::new(&scene),
+            scene: Tracked::new(scene),
             selected: None,
             extra: Vec::new(),
             edits: 0,
-            disk_text,
+            disk_text: disk_text.into(),
             undo: Vec::new(),
             redo: Vec::new(),
+        }
+    }
+
+    /// The document's own number, whatever its content.
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    /// The number of the scene's content as of the last [`sync`](Self::sync):
+    /// another one after any change, of any document. What is made from the
+    /// scene keeps it to know when to be made again.
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    /// Where the scene may differ from what it was at `rev`; `None` for a
+    /// revision too old, or of another document.
+    pub fn since(&self, rev: u64) -> Option<Places> {
+        let mut places = Places::default();
+        if rev == self.rev {
+            return Some(places);
+        }
+        let from = self.log.iter().position(|(r, _)| *r == rev)?;
+        for (_, p) in self.log.iter().skip(from) {
+            places.merge(p);
+        }
+        Some(places)
+    }
+
+    /// How many entities the scene has, as of the last sync.
+    pub fn entities(&self) -> usize {
+        self.entities
+    }
+
+    /// Take in what was edited since the last call: once a frame before the
+    /// scene is resolved, and before a question is asked right after edits.
+    pub fn sync(&mut self) {
+        if self.scene.touched().is_empty() {
+            return;
+        }
+        let (places, now) = self.scene.take_touched();
+        let patch = diff(&mut self.seen, now, &places);
+        if patch.is_empty() {
+            return;
+        }
+        let places = patch.places();
+        let _ = patch.apply(&mut self.seen);
+        if self.log.len() == MAX_LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.rev, places.clone()));
+        self.rev = new_rev();
+        self.entities = count(&self.seen.entities);
+        for mark in [&mut self.committed, &mut self.saved] {
+            mark.places.merge(&places);
+            mark.differs = mark.places.differ(now, &mark.scene);
+        }
+        #[cfg(test)]
+        self.check();
+    }
+
+    /// Every test that edits a document asks whether what was noted is what
+    /// a comparison of everything says.
+    #[cfg(test)]
+    fn check(&self) {
+        if self.entities <= crate::kept::CHECKED {
+            assert!(self.seen == self.scene, "an edit was not seen");
+            for mark in [&self.committed, &self.saved] {
+                assert_eq!(mark.differs, mark.scene != self.scene);
+            }
+        }
+    }
+
+    /// Does the scene differ from `mark`, edits not synced yet included?
+    fn differs(&self, mark: &Mark) -> bool {
+        if self.scene.touched().is_empty() {
+            mark.differs
+        } else {
+            *self.scene != mark.scene
         }
     }
 
@@ -138,7 +274,7 @@ impl Doc {
     }
 
     pub fn dirty(&self) -> bool {
-        self.scene != self.saved
+        self.differs(&self.saved)
     }
 
     /// The text a save writes. What didn't change since the file was read
@@ -151,9 +287,9 @@ impl Doc {
     /// undoable step, and unsaved.
     pub fn recover(&mut self, scene: Scene) {
         self.commit(true);
+        *self.scene = scene;
+        self.sync();
         self.push_undo();
-        self.scene = scene.clone();
-        self.committed = scene;
         self.prune_selection();
     }
 
@@ -166,25 +302,27 @@ impl Doc {
         std::fs::write(&self.path, &text)
             .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
         let lost = trino_scene::lost_comments(&self.disk_text, &text);
-        self.disk_text = text;
-        self.saved = self.scene.clone();
+        self.disk_text = text.into();
+        self.sync();
+        let _ = self.saved.catch_up(self.scene.take_touched().1);
         Ok(lost)
     }
 
     /// Replace content from disk (external edit), as an undoable step.
     pub fn reload_from(&mut self, scene: Scene, text: String) {
+        *self.scene = scene;
+        self.sync();
         self.push_undo();
-        self.scene = scene.clone();
-        self.committed = scene.clone();
-        self.saved = scene;
-        self.disk_text = text;
+        let _ = self.saved.catch_up(self.scene.take_touched().1);
+        self.disk_text = text.into();
         self.prune_selection();
     }
 
+    /// The scene as it is becomes the committed one, the way back a step.
     fn push_undo(&mut self) {
         self.edits += 1;
-        self.undo
-            .push((self.committed.clone(), self.selected.clone()));
+        let back = self.committed.catch_up(self.scene.take_touched().1);
+        self.undo.push((back, self.selected.clone()));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -194,16 +332,16 @@ impl Doc {
     /// Record an undo step if the scene changed and the user is done
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
-        if !settled || self.scene == self.committed {
+        self.sync();
+        if !settled || !self.committed.differs {
             return false;
         }
         self.push_undo();
-        self.committed = self.scene.clone();
         true
     }
 
     pub fn can_undo(&self) -> bool {
-        !self.undo.is_empty() || self.scene != self.committed
+        !self.undo.is_empty() || self.differs(&self.committed)
     }
 
     pub fn can_redo(&self) -> bool {
@@ -213,31 +351,47 @@ impl Doc {
     pub fn undo(&mut self) -> bool {
         // Uncommitted in-flight change: commit it first so it can be redone.
         self.commit(true);
-        let Some((scene, sel)) = self.undo.pop() else {
+        let Some(step) = self.undo.pop() else {
             return false;
         };
-        self.edits += 1;
-        self.redo.push((self.scene.clone(), self.selected.clone()));
-        self.scene = scene.clone();
-        self.committed = scene;
-        self.selected = sel;
-        self.extra.clear();
-        self.prune_selection();
+        let back = self.go(step);
+        self.redo.push(back);
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some((scene, sel)) = self.redo.pop() else {
+        let Some(step) = self.redo.pop() else {
             return false;
         };
+        // An edit still in flight: the step leads from the committed scene,
+        // and its undo comes back to the edit.
+        self.sync();
+        let (_, now) = self.scene.take_touched();
+        let edit = diff(now, &mut self.committed.scene, &self.committed.places);
+        if !edit.is_empty()
+            && let Some((below, _)) = self.undo.last_mut()
+        {
+            // The step under it leads from the committed scene as well, and
+            // will be taken from the edit.
+            *below = edit.clone().then(std::mem::take(below));
+        }
+        let edit = self.scene.apply(edit);
+        let (back, selected) = self.go(step);
+        self.undo.push((back.then(edit), selected));
+        true
+    }
+
+    /// Take the scene, all of it committed, where `step` leads. What comes
+    /// back leads here.
+    fn go(&mut self, (patch, selected): Step) -> Step {
         self.edits += 1;
-        self.undo.push((self.scene.clone(), self.selected.clone()));
-        self.scene = scene.clone();
-        self.committed = scene;
-        self.selected = sel;
+        let back = (self.scene.apply(patch), self.selected.take());
+        self.sync();
+        let _ = self.committed.catch_up(self.scene.take_touched().1);
+        self.selected = selected;
         self.extra.clear();
         self.prune_selection();
-        true
+        back
     }
 }
 
@@ -288,6 +442,66 @@ mod tests {
     }
 
     #[test]
+    fn redo_over_an_uncommitted_change_can_come_back_to_it() {
+        let mut d = doc();
+        d.scene.entities.push(Entity::new("b"));
+        assert!(d.undo());
+        d.scene.entities[0].name = "in flight".into();
+        assert!(d.redo());
+        assert_eq!(
+            (d.scene.entities.len(), &*d.scene.entities[0].name),
+            (2, "a")
+        );
+        assert!(d.undo());
+        assert_eq!(
+            (d.scene.entities.len(), &*d.scene.entities[0].name),
+            (1, "in flight")
+        );
+    }
+
+    /// The step under the redone one is taken from the edit, not from the
+    /// committed scene it was made for.
+    #[test]
+    fn undo_goes_on_past_an_uncommitted_change() {
+        let mut d = doc();
+        d.scene.entities.push(Entity::new("b"));
+        d.commit(true);
+        d.scene.entities.push(Entity::new("c"));
+        assert!(d.undo());
+        d.scene.entities.insert(0, Entity::new("in flight"));
+        assert!(d.redo() && d.undo());
+        assert_eq!(d.scene.entities[0].name, "in flight");
+        assert!(d.undo());
+        assert_eq!(*d.scene, *doc().scene);
+        assert!(d.redo() && d.redo());
+        assert_eq!(d.scene.entities[2].name, "c");
+    }
+
+    /// What was handed out and not changed is no edit; a question asked
+    /// before the sync counts the edits.
+    #[test]
+    fn a_revision_is_a_content() {
+        let mut d = doc();
+        let first = d.rev();
+        let _ = d.scene.get_mut(&[0]);
+        d.scene.environment_mut();
+        d.sync();
+        assert_eq!(d.rev(), first);
+        assert!(!d.dirty() && !d.can_undo());
+        d.scene.get_mut(&[0]).unwrap().visible = false;
+        assert!(d.dirty() && d.can_undo(), "before the sync");
+        assert_eq!(d.rev(), first);
+        assert!(!d.commit(false));
+        assert_ne!(d.rev(), first);
+        assert!(d.dirty() && d.can_undo());
+        // Back by hand: nothing to save, nothing to undo.
+        d.scene.get_mut(&[0]).unwrap().visible = true;
+        d.sync();
+        assert!(!d.dirty() && !d.can_undo());
+        assert_ne!(doc().rev(), doc().rev(), "no two documents share one");
+    }
+
+    #[test]
     fn multi_selection_toggles_and_prunes() {
         let mut d = doc();
         d.scene.entities.push(Entity::new("b"));
@@ -324,7 +538,7 @@ mod tests {
         d.save().unwrap();
         assert!(!d.dirty(), "saving makes the document clean");
         let on_disk = std::fs::read_to_string(&d.path).unwrap();
-        assert_eq!(on_disk, d.disk_text);
+        assert_eq!(*on_disk, *d.disk_text);
         assert_eq!(Scene::from_ron(&on_disk).unwrap(), d.scene);
 
         // An external edit replaces the scene, prunes a stale selection and

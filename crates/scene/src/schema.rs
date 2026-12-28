@@ -54,8 +54,8 @@ use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
 
 use crate::anim::{bare, bare_ser};
-use crate::prefab::{Prefab, find_by_name_path_ref};
-use crate::props::{MAX_FLAGS, MAX_STRUCT_DEPTH, PropType};
+use crate::prefab::Prefab;
+use crate::props::{Given, MAX_FLAGS, MAX_STRUCT_DEPTH, NO_ASSET, PropType};
 use crate::{Entity, PropField, PropValue, PropsComponent};
 
 pub const PROPS_SCHEMA_FILE: &str = "assets/props.schema.ron";
@@ -300,6 +300,14 @@ fn field_problems(
                 ));
             }
         }
+        if ty.kind == PropKind::Struct && ty.list {
+            // One of the list, which the default need not have, by the
+            // scene's own rules (`PropsSchema::problems` has the rest).
+            let mut own = Vec::new();
+            crate::props::field_problems(&f.new_group(), &f.key, 0, &mut own);
+            own.retain(|p| !p.ends_with(NO_ASSET));
+            out.extend(own.into_iter().map(|p| format!("{at}: {p}")));
+        }
         field_problems(&f.fields, &at, kinds, depth + 1, out);
     }
 }
@@ -497,7 +505,7 @@ impl PropsSchema {
             // The scene's own rules: names, keys twice, finite numbers. (An
             // asset with no default is one to pick.)
             let own = k.new_props().problems();
-            let own = own.iter().filter(|p| !p.ends_with("empty asset path"));
+            let own = own.iter().filter(|p| !p.ends_with(NO_ASSET));
             out.extend(own.map(|p| format!("kind `{}`: {p}", k.kind)));
             field_problems(
                 &k.fields,
@@ -556,35 +564,16 @@ impl PropsSchema {
         prefabs: &BTreeMap<String, Prefab>,
         out: &mut Vec<String>,
     ) {
-        let many = e.blocks().count() > 1;
-        for (nth, block) in crate::props::numbered(e.blocks()) {
-            let at = crate::props::at_block(name, many, &block.kind, nth);
-            out.extend(self.check(block).into_iter().map(|p| format!("{at}: {p}")));
-        }
-        if let Some(inst) = &e.prefab
-            && let Some(prefab) = prefabs.get(&inst.path)
-        {
-            for o in &inst.overrides {
-                let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
-                    continue;
-                };
-                // The part's name path, as `resolve` gives it.
-                let mut at = format!("{name}/{}", prefab.root.name);
-                for below in o.target.split('/').filter(|s| !s.is_empty()) {
-                    at = format!("{at}/{below}");
+        crate::props::each_given(e, name, prefabs, &mut |at, given| {
+            let wrong = match given {
+                Given::Block(p) => self.check(p),
+                Given::Changes(kind, fields) => {
+                    let kind = self.kind(kind).into_iter();
+                    kind.flat_map(|k| fields.iter().flat_map(|f| k.check_all(f)))
+                        .collect()
                 }
-                let many = part.blocks().count() > 1;
-                for (nth, block) in crate::props::numbered(part.blocks()) {
-                    let Some(kind) = self.kind(&block.kind) else {
-                        continue;
-                    };
-                    let at = crate::props::at_block(&at, many, &block.kind, nth);
-                    let first = part.blocks().next().is_some_and(|f| std::ptr::eq(f, block));
-                    let wrong = o.fields_of(first, &block.kind, nth);
-                    let wrong = wrong.flat_map(|f| kind.check_all(f));
-                    out.extend(wrong.map(|p| format!("{at}: {p}")));
-                }
-            }
-        }
+            };
+            out.extend(wrong.into_iter().map(|p| format!("{at}: {p}")));
+        });
     }
 }

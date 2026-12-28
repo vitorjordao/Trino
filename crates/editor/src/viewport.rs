@@ -12,6 +12,7 @@
 //! The texture is re-registered only when the framebuffer size changes
 //! (re-registering per frame is the classic egui-wgpu leak).
 
+use std::ops::Range;
 use std::time::Instant;
 
 use eframe::egui::{
@@ -24,9 +25,11 @@ use trino_core::{
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
 };
 use trino_platform_pc::{AoView, PcRenderer, PostView, ShadowView, SimProfile, StereoView};
-use trino_scene::{Resolved, Scene, Target, Transform};
+use trino_scene::{DrawItem, Resolved, Scene, Target, Transform};
 
 use crate::gizmo::{self, AxisEvent, OrbitCam, Proj, RenderCam};
+use crate::index::{self, Index};
+use crate::overlay::{Frame, Into, Items, Overlay};
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 use crate::tools::gizmo::{GizmoMode, Handle};
@@ -113,12 +116,16 @@ pub struct ViewInput<'a> {
     pub resolved: &'a Resolved,
     pub project: &'a Project,
     pub selected: Option<&'a [usize]>,
-    /// Additional selected entities (multi-select).
+    /// What there is to look up in `resolved`, and what is selected of it.
+    pub index: &'a Index,
+    /// The other selected entities (`index` has the items of them all).
     pub extra: &'a [Vec<usize>],
     /// Bumped by the app on any content change.
     pub rev: u64,
     /// Raised by an edit, a reload or another asset, not by what only plays.
     pub scene_rev: u64,
+    /// The content `resolved` is of.
+    pub content: crate::kept::Content,
     pub time: f32,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
@@ -174,7 +181,7 @@ pub struct ViewInput<'a> {
 /// slot in the simulated color-vision mode (the palettes the editor edits,
 /// so a change shows before any bake).
 pub fn view_params(
-    item: &trino_scene::DrawItem,
+    item: &DrawItem,
     access: &(
         &trino_scene::access::PalettesDef,
         trino_core::access::AccessSettings,
@@ -267,6 +274,9 @@ pub struct Viewport {
     /// Draw collider wireframes (world boxes — exactly what the physics
     /// uses): green = solid, yellow = trigger.
     pub show_colliders: bool,
+    collider_marks: Overlay<Body>,
+    pin_marks: Overlay<(Vec3, bool)>,
+    collision: Option<CollisionLine>,
     /// Scene view: the screen-space AO as the scene sets it, forced on
     /// (defaults when the scene has none), off, or the occlusion alone.
     pub ao_view: AoView,
@@ -419,6 +429,9 @@ impl Viewport {
             cam: OrbitCam::default(),
             show_grid: true,
             show_colliders: true,
+            collider_marks: Overlay::default(),
+            pin_marks: Overlay::default(),
+            collision: None,
             ao_view: AoView::Game,
             ao_rendered: AoView::Game,
             shadow_view: ShadowView::Game,
@@ -620,6 +633,25 @@ impl Viewport {
         let grading = input.scene.environment.post.as_ref()?.grading.as_deref()?;
         let lut = input.project.lut(grading).filter(|_| baked)?;
         Some(input.scene.environment.graded(&lut))
+    }
+
+    /// The marks laid out in the last frame, of items that may have one.
+    #[cfg(test)]
+    pub fn marks_made(&self) -> usize {
+        self.collider_marks.made + self.pin_marks.made
+    }
+
+    /// The entity under the pointer.
+    #[cfg(test)]
+    pub fn hovered(&self) -> Option<&[usize]> {
+        self.hover.as_deref()
+    }
+
+    /// Keep the marks of a scene of more than `over` items as a picture.
+    #[cfg(test)]
+    pub fn keep_marks(&mut self, over: usize) {
+        self.collider_marks.live = over;
+        self.pin_marks.live = over;
     }
 
     /// Internal resolution of this view's renderer.
@@ -1148,7 +1180,9 @@ impl Viewport {
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
-        let anim_time = if input.animate { input.time } else { 0.0 };
+        let clocked = input.index.has(index::FLOWS | index::SCROLLS);
+        let moving = input.animate && clocked;
+        let anim_time = if moving { input.time } else { 0.0 };
         let key = (
             input.rev,
             internal,
@@ -1257,11 +1291,8 @@ impl Viewport {
 
         // ---- selection + gizmo ------------------------------------------
         let sel_item = input.selected.and_then(|sel| {
-            input
-                .resolved
-                .items
-                .iter()
-                .find(|i| i.owner == sel && !i.from_prefab)
+            let part = &input.resolved.items[input.resolved.under(sel)];
+            part.first().filter(|i| i.owner == sel && !i.from_prefab)
         });
         // The View tool shows no gizmo: its left drag pans.
         let editing = self.kind == ViewKind::Scene;
@@ -1459,7 +1490,7 @@ impl Viewport {
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
                     actions.push(ViewAction::SelectMany(
-                        box_hits(&proj, input, rect),
+                        input.index.inside(&proj, &input.resolved.items, rect),
                         shift || command,
                     ));
                 }
@@ -1501,7 +1532,11 @@ impl Viewport {
 
         // ---- picking ------------------------------------------------------
         let look = self.tools.look;
-        let pick = |pos: Pos2| -> Option<Vec<usize>> { pick(&proj, input, look, pos) };
+        let pick = |pos: Pos2| -> Option<Vec<usize>> {
+            let models = |id| input.project.bounds_of(id);
+            let items = &input.resolved.items;
+            input.index.pick(&proj, items, &models, look, pos)
+        };
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
@@ -1526,8 +1561,19 @@ impl Viewport {
         // ---- overlays -------------------------------------------------------
         // While playing, the Game view shows only the game.
         let playing = self.play.is_some();
+        let of = (input.project.generation, input.physics_cells, self.target());
         if editing && (self.show_colliders || look == Look::Colliders) {
-            colliders(&painter, &proj, input);
+            let frame = Frame::new(&painter, &proj, of);
+            let key = |i: usize| Body::of(input, i);
+            let draw = |p: &egui::Painter, i, _| colliders(p, &proj, input, i);
+            let items = Items {
+                all: input.resolved.items.len(),
+                selected: None,
+                held: input.index.parts(),
+            };
+            let to = (&painter, &self.render_state);
+            let shown = (frame, input.content);
+            self.collider_marks.show(to, shown, items, key, draw);
             vis_volumes(&painter, &proj, input);
         }
         if self.kind == ViewKind::Scene && !playing {
@@ -1551,30 +1597,48 @@ impl Viewport {
             && Some(h.as_slice()) != input.selected
             && !playing
         {
-            outline(
-                &painter,
-                &proj,
-                input,
-                h,
-                Stroke::new(1.0, Color32::from_white_alpha(90)),
-            );
-        }
-        if let Some(sel) = input.selected.filter(|_| !playing) {
-            outline(&painter, &proj, input, sel, Stroke::new(1.6, c::ACCENT));
+            let part = input.resolved.under(h);
+            let stroke = Stroke::new(1.0, Color32::from_white_alpha(90));
+            outline(&painter, &proj, input, part, stroke);
         }
         if !playing {
-            for extra in input.extra {
-                outline(
-                    &painter,
-                    &proj,
-                    input,
-                    extra,
-                    Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
-                );
+            let mut active = input.selected.is_some();
+            for part in input.index.parts() {
+                let stroke = match std::mem::take(&mut active) {
+                    true => Stroke::new(1.6, c::ACCENT),
+                    false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
+                };
+                outline(&painter, &proj, input, part.clone(), stroke);
             }
         }
         if !playing {
-            markers(&painter, &proj, input, self.hover.as_deref());
+            let frame = Frame::new(&painter, &proj, of);
+            let hover = self.hover.as_deref();
+            let first = |path: &[usize]| input.resolved.under(path).next();
+            let items = Items {
+                all: input.resolved.items.len(),
+                selected: input.selected.and_then(first),
+                held: input.index.parts(),
+            };
+            let key = |i: usize| {
+                let light = input.index.is(i, index::LIGHT);
+                let shown = (input.index.origin(i), light);
+                input.index.is(i, index::PIN).then_some(shown)
+            };
+            let draw = |p: &egui::Painter, i, to| {
+                let hover = hover.filter(|_| to == Into::Frame);
+                markers(p, &proj, input, i, hover)
+            };
+            let to = (&painter, &self.render_state);
+            let shown = (frame, input.content);
+            self.pin_marks.show(to, shown, items, key, draw);
+            if let Some(i) = hover.and_then(first)
+                && input.index.is(i, index::PIN)
+                && self.pin_marks.pictures(i)
+                && let Some(p) = proj.project(input.index.origin(i))
+            {
+                pin_name(&painter, p, &input.resolved.items[i]);
+            }
         }
         if self.kind == ViewKind::Scene
             && let Some(g) = &gizmo
@@ -1616,7 +1680,8 @@ impl Viewport {
                 match on {
                     Some(Ok(target)) => {
                         let stroke = Stroke::new(1.5, c::MATERIAL);
-                        outline(&painter, &proj, input, &target.path, stroke);
+                        let part = input.resolved.under(&target.path);
+                        outline(&painter, &proj, input, part, stroke);
                         let on = target.label(input.scene);
                         note(m, format!("{} {l} on {on}", icon::PALETTE), c::ACCENT_TEXT);
                         if dropped {
@@ -1715,6 +1780,7 @@ impl Viewport {
             }
         }
         if self.kind == ViewKind::Game && self.show_budget {
+            let collision = self.collision_line(input);
             // Panel-wide painter: the overlay sits over the letterbox area
             // when there is room, never clipped by the game image.
             let lines = self.budget_overlay(
@@ -1724,7 +1790,7 @@ impl Viewport {
                 input.tmem,
                 input.audio,
                 input.memory.map(|m| (m, input.scene)),
-                crate::budget::collision_line(input.resolved, input.project, self.target()),
+                collision,
             );
             if let Some(lines) = lines {
                 let hud = ui
@@ -1800,6 +1866,17 @@ impl Viewport {
             }
         }
         actions
+    }
+
+    /// The budget's collision line (it bakes the scene's physics to weigh
+    /// them), made again when the scene changes.
+    fn collision_line(&mut self, input: &ViewInput) -> Option<(String, crate::budget::Level)> {
+        let of = (input.content, self.target());
+        if self.collision.as_ref().is_none_or(|c| c.0 != of) {
+            let line = crate::budget::collision_line(input.resolved, input.project, of.1);
+            self.collision = Some((of, line));
+        }
+        self.collision.as_ref().and_then(|c| c.1.clone())
     }
 
     /// Console budget panel (top right of the Game view).
@@ -2855,73 +2932,15 @@ pub(crate) fn scene_view_fog(fog: Fog, dist: f32) -> Fog {
     }
 }
 
-/// The entities a box select takes: those whose origin shows inside
-/// `rect`, nearest the eye first (the first becomes the active one).
-fn box_hits(proj: &Proj, input: &ViewInput, rect: Rect) -> Vec<Vec<usize>> {
-    let mut hits: Vec<(f32, Vec<usize>)> = Vec::new();
-    for item in &input.resolved.items {
-        let origin = gizmo::translation(&item.matrix);
-        if let Some(p) = proj.project(origin)
-            && rect.contains(p)
-            && !hits.iter().any(|(_, o)| *o == item.owner)
-        {
-            hits.push((proj.depth(origin), item.owner.clone()));
-        }
-    }
-    hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-    hits.into_iter().map(|(_, o)| o).collect()
-}
-
-fn pick(proj: &Proj, input: &ViewInput, look: Look, pos: Pos2) -> Option<Vec<usize>> {
-    if !proj.rect.contains(pos) {
-        return None;
-    }
-    let (o, d) = proj.ray(pos);
-    let mut best: Option<(f32, &Vec<usize>)> = None;
-    for item in &input.resolved.items {
-        // Where only the colliders show, one is picked by its box.
-        let shown = item.collider.filter(|_| look == Look::Colliders);
-        let boxed = shown.and_then(|c| {
-            let b = c.local_aabb();
-            let (lo, hi) = ([b.min.x, b.min.y, b.min.z], [b.max.x, b.max.y, b.max.z]);
-            gizmo::ray_obb(o, d, &item.matrix, lo, hi)
-        });
-        let t = boxed.or_else(|| match &item.model {
-            Some(_) if look == Look::Colliders => None,
-            Some((id, _)) => input
-                .project
-                .model_by_id(*id)
-                .and_then(|m| gizmo::ray_obb(o, d, &item.matrix, m.min, m.max)),
-            None if is_marker(input, item) => {
-                let p = gizmo::translation(&item.matrix);
-                proj.project(p)
-                    .filter(|s| (*s - pos).length() < 10.0)
-                    .map(|_| proj.depth(p))
-            }
-            None => None,
-        });
-        if let Some(t) = t
-            && best.is_none_or(|(bt, _)| t < bt)
-        {
-            best = Some((t, &item.owner));
-        }
-    }
-    best.map(|(_, p)| p.clone())
-}
-
+/// The boxes of the models of an entity, its items `part`.
 fn outline(
     painter: &egui::Painter,
     proj: &Proj,
     input: &ViewInput,
-    path: &[usize],
+    part: Range<usize>,
     stroke: Stroke,
 ) {
-    for item in input
-        .resolved
-        .items
-        .iter()
-        .filter(|i| i.owner.starts_with(path))
-    {
+    for item in &input.resolved.items[part] {
         if let Some((id, _)) = &item.model
             && let Some(m) = input.project.model_by_id(*id)
         {
@@ -2932,14 +2951,44 @@ fn outline(
     }
 }
 
+/// The budget's line, and what it is of.
+type CollisionLine = (
+    (crate::kept::Content, Target),
+    Option<(String, crate::budget::Level)>,
+);
+
+/// What [`colliders`] shows of an item: all it is given, so what is kept of
+/// the last frame is never of less.
+#[derive(PartialEq)]
+struct Body {
+    collider: Option<trino_core::physics::Collider>,
+    character: Option<trino_core::physics::Character>,
+    cell: u8,
+    matrix: trino_core::Mat34,
+}
+
+impl Body {
+    fn of(input: &ViewInput, i: usize) -> Option<Body> {
+        input.index.is(i, index::COLLIDER).then(|| {
+            let item = &input.resolved.items[i];
+            Body {
+                collider: item.collider,
+                character: item.character,
+                cell: item.cell,
+                matrix: item.matrix,
+            }
+        })
+    }
+}
+
 /// Collider gizmos (issue #66), per shape, in what `trino_core::physics`
 /// collides against: solid boxes (and round shapes' boxes, with their
 /// rings), one-way boxes with an up arrow, ramps as their wedge, mesh
 /// colliders as their triangles, triggers filled, character bodies with
 /// their step height.
-fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
+fn colliders(painter: &egui::Painter, proj: &Proj, input: &ViewInput, items: Range<usize>) {
     use trino_core::physics::{BoundsReason, ColliderPath, Shape, SurfaceKind};
-    for item in &input.resolved.items {
+    for item in items.filter_map(|i| Body::of(input, i)) {
         if let Some(ch) = item.character {
             character_gizmo(painter, proj, gizmo::translation(&item.matrix), &ch);
         }
@@ -3490,7 +3539,10 @@ pub fn cell_physics(
 /// cell is labelled with its physics (issue #115) and grayed when that is
 /// unloaded.
 fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
-    let physics = cell_physics(input.resolved);
+    if !input.index.has(index::VOLUME) {
+        return;
+    }
+    let physics = input.index.cell_physics();
     for item in &input.resolved.items {
         let (half, color) = match item.vis {
             Some(trino_core::VisVolume::Cell { half }) => (half, c::CELL),
@@ -3578,14 +3630,12 @@ pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
 
 /// The selected entities' lights: their reach and cone.
 fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
-    for item in &input.resolved.items {
-        let picked = |p: &[usize]| item.owner.starts_with(p);
+    for i in input.index.picked(index::LIGHT) {
+        let item = &input.resolved.items[i];
         let Some(l) = item.light else { continue };
-        if input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p)) {
-            let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
-            for [a, b] in light_lines(&l.at(&item.matrix)) {
-                line(painter, proj, a, b, stroke);
-            }
+        let stroke = Stroke::new(1.2, c::LIGHT.gamma_multiply(0.8));
+        for [a, b] in light_lines(&l.at(&item.matrix)) {
+            line(painter, proj, a, b, stroke);
         }
     }
 }
@@ -3643,11 +3693,8 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     let Some(schema) = input.props_schema else {
         return;
     };
-    for item in &input.resolved.items {
-        let picked = |p: &[usize]| item.owner.starts_with(p);
-        if !(input.selected.is_some_and(picked) || input.extra.iter().any(|p| picked(p))) {
-            continue;
-        }
+    for i in input.index.picked(index::PROPS) {
+        let item = &input.resolved.items[i];
         let fields = item
             .blocks()
             .filter_map(|p| Some((p, schema.kind(&p.kind)?)));
@@ -3673,50 +3720,48 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
-/// True empties (no model, sprite, prefab or children) get a pin marker.
-fn is_marker(input: &ViewInput, item: &trino_scene::DrawItem) -> bool {
-    item.model.is_none()
-        && item.sprite.is_none()
-        && !item.from_prefab
-        && input
-            .scene
-            .get(&item.owner)
-            .is_some_and(|e| e.prefab.is_none() && e.children.is_empty())
-}
-
-fn markers(painter: &egui::Painter, proj: &Proj, input: &ViewInput, hover: Option<&[usize]>) {
-    for item in &input.resolved.items {
-        if !is_marker(input, item) {
-            continue;
-        }
-        let Some(p) = proj.project(gizmo::translation(&item.matrix)) else {
+/// The pins of the true empties ([`index::PIN`]).
+fn markers(
+    painter: &egui::Painter,
+    proj: &Proj,
+    input: &ViewInput,
+    items: Range<usize>,
+    hover: Option<&[usize]>,
+) {
+    let pins = [icon::MAP_PIN, icon::LIGHTBULB].map(|i| crate::overlay::glyph(painter, i, 11.0));
+    // What a pin at a point covers.
+    let seen = painter.clip_rect().expand(12.0);
+    for i in items.filter(|i| input.index.is(*i, index::PIN)) {
+        let Some(p) = proj.project(input.index.origin(i)) else {
             continue;
         };
+        let item = &input.resolved.items[i];
         let selected = input.selected == Some(item.owner.as_slice());
         let hovered = hover == Some(item.owner.as_slice());
+        // (A name goes further than its pin.)
+        if !(selected || hovered || seen.contains(p)) {
+            continue;
+        }
         let col = if selected { c::ACCENT } else { c::TEXT_WEAK };
         painter.circle(p, 9.0, c::BG0.gamma_multiply(0.8), Stroke::new(1.5, col));
-        painter.text(
-            p,
-            egui::Align2::CENTER_CENTER,
-            if item.light.is_some() {
-                icon::LIGHTBULB
-            } else {
-                icon::MAP_PIN
-            },
-            egui::FontId::proportional(11.0),
-            col,
-        );
+        let pin = &pins[usize::from(input.index.is(i, index::LIGHT))];
+        let at = egui::Align2::CENTER_CENTER.anchor_size(p, pin.size());
+        painter.galley(at.min, pin.clone(), col);
         if selected || hovered {
-            painter.text(
-                p + Vec2::new(13.0, 0.0),
-                egui::Align2::LEFT_CENTER,
-                item.name.rsplit('/').next().unwrap_or(&item.name),
-                egui::FontId::proportional(12.0),
-                Color32::from_white_alpha(200),
-            );
+            pin_name(painter, p, item);
         }
     }
+}
+
+/// The name beside the pin of what is selected or under the pointer.
+fn pin_name(painter: &egui::Painter, p: Pos2, item: &DrawItem) {
+    painter.text(
+        p + Vec2::new(13.0, 0.0),
+        egui::Align2::LEFT_CENTER,
+        item.name.rsplit('/').next().unwrap_or(&item.name),
+        egui::FontId::proportional(12.0),
+        Color32::from_white_alpha(200),
+    );
 }
 
 /// Bounding sphere of an entity subtree (focus / frame selection).
@@ -3724,12 +3769,7 @@ pub fn selection_sphere(input: &ViewInput, path: &[usize]) -> Option<(Vec3, f32)
     let mut lo = [f32::MAX; 3];
     let mut hi = [f32::MIN; 3];
     let mut any = false;
-    for item in input
-        .resolved
-        .items
-        .iter()
-        .filter(|i| i.owner.starts_with(path))
-    {
+    for item in &input.resolved.items[input.resolved.under(path)] {
         let mut add = |p: Vec3| {
             any = true;
             for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {

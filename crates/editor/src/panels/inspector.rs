@@ -101,7 +101,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         .doc
         .scene
         .draw_name(path)
-        .and_then(|n| app.resolved.items.iter().find(|i| i.name == n))
+        .and_then(|n| {
+            let mut own = app.resolved.items[app.resolved.under(path)].iter();
+            own.find(|i| i.name == n)
+        })
         .and_then(|i| i.collider.map(|c| (c.path(&i.matrix), i.matrix)));
     // Animation graphs (issue #65): name, model, states and parameters.
     let graphs: Vec<(String, trino_scene::anim::AnimGraphDef)> =
@@ -131,6 +134,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let schema = app.lib.props_schema.clone();
     let prop_choices = props::Choices {
         scene: &app.resolved,
+        names: &app.names,
         prefab_root: {
             let root = app.doc.scene.entities.first();
             let root = root.filter(|_| app.doc.is_prefab());
@@ -406,7 +410,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 });
             }
             if let Some(name) = m.material.clone()
-                && let Some(def) = lib.materials.get_mut(&name)
+                && let Some(mut def) = lib.materials.get(&name).cloned()
             {
                 ui.indent("mat-inline", |ui| {
                     egui::CollapsingHeader::new(
@@ -421,7 +425,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 .size(11.5)
                                 .color(c::TEXT_FAINT),
                         );
-                        if material_editor(ui, def, &sprite_names) {
+                        if material_editor(ui, &mut def, &sprite_names) {
+                            lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
                         if def.water.is_some()
@@ -671,9 +676,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .size(11.5)
                             .color(c::TEXT_FAINT),
                         );
-                        if let Some(prefab) = lib.prefabs.get_mut(&inst.path)
-                            && part_source_editor(ui, &mut prefab.root, "", &material_names)
+                        // (A copy: the library is noted as changed when it is.)
+                        let root = lib.prefabs.get(&inst.path).map(|p| p.root.clone());
+                        if let Some(mut root) = root
+                            && part_source_editor(ui, &mut root, "", &material_names)
+                            && let Some(prefab) = lib.prefabs.get_mut(&inst.path)
                         {
+                            prefab.root = root;
                             cmds.push(Cmd::SavePrefab(inst.path.clone()));
                         }
                     });
@@ -2363,7 +2372,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     let users = app.material_users(logical);
     let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
     let thumb = app.material_thumbs.get(logical).map(|(_, t)| t.clone());
-    let Some(def) = app.lib.materials.get_mut(logical) else {
+    let Some(mut def) = app.lib.materials.get(logical).cloned() else {
         theme::empty_state(ui, icon::PALETTE, "Material not found", logical);
         return;
     };
@@ -2377,7 +2386,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
-        changed = material_editor(ui, def, &sprite_names);
+        changed = material_editor(ui, &mut def, &sprite_names);
     });
     card().show(ui, |ui| {
         ui.label(RichText::new(format!("Used by {users} entit{} in this scene", if users == 1 { "y" } else { "ies" })).color(c::TEXT_WEAK));
@@ -2385,6 +2394,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         ui.label(RichText::new("Everything here is evaluated by the engine's software T&L: identical on PC, N64 and 3DS.").size(11.5).color(c::TEXT_FAINT));
     });
     if changed {
+        app.lib.materials.insert(logical.to_string(), def);
         app.cmds.push(Cmd::SaveMaterial(logical.to_string()));
     }
 }
@@ -2528,7 +2538,7 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     let cam_now = app.scene_view.cam;
-    let env = &mut app.doc.scene.environment;
+    let env = app.doc.scene.environment_mut();
 
     theme::component(ui, "env-look", icon::PALETTE, c::TEXT, "Background", |ui| {
         theme::prop(ui, "Clear", |ui| theme::color_rgb(ui, &mut env.clear));
@@ -3100,8 +3110,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
     }
     let top = ui.cursor().min;
     let names = app.groups.names.clone();
-    let rev = app.view_input().rev;
-    let problems = app.groups.scene_problems(&app.doc.scene, &app.lib, rev);
+    let problems = app.groups.scene_problems(ui.ctx(), &app.doc, &app.lib);
     let plans = app
         .groups
         .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation)
@@ -3120,7 +3129,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
                 if let Some(next) =
                     crate::groups::toggles(ui, "requires", &names, &scene.requires, &[boot])
                 {
-                    scene.requires = next;
+                    *scene.requires_mut() = next;
                 }
             });
             let cells = scene.cell_groups();
@@ -3268,7 +3277,6 @@ fn reason_list(
     n: u32,
     open: bool,
 ) {
-    let names = budget.off_path(label);
     egui::CollapsingHeader::new(
         RichText::new(format!("{prefix}: {n} × {label}"))
             .size(12.0)
@@ -3277,7 +3285,7 @@ fn reason_list(
     .id_salt(("budget-reason", prefix, label))
     .default_open(open)
     .show(ui, |ui| {
-        for name in names {
+        theme::rows(ui, budget.off_path(label), |ui, name| {
             let r = ui
                 .add(
                     egui::Button::new(
@@ -3293,7 +3301,8 @@ fn reason_list(
             if r.clicked() {
                 *picked = Some(name.to_string());
             }
-        }
+            r
+        });
     });
 }
 
@@ -4755,7 +4764,7 @@ fn budget_section(
             format!("{} draws sent but unseen (outside the view):", wasted.len()),
             c::WARN,
         );
-        for w in wasted {
+        theme::rows(ui, wasted, |ui, w| {
             let r = ui
                 .add(
                     egui::Label::new(
@@ -4771,7 +4780,8 @@ fn budget_section(
             if r.clicked() {
                 picked = Some(w.clone());
             }
-        }
+            r
+        });
     }
     picked
 }

@@ -507,7 +507,7 @@ impl OrbitCam {
 // ----------------------------------------------------------- projection --
 
 /// Maps world points to panel pixels for one rendered image.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub struct Proj {
     pub view: Mat34,
     pub eye: Vec3,

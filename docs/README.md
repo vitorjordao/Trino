@@ -161,6 +161,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0101](adr/0101-transform-tools.md) | The editor's transform tools: local axes and pivot, steps of the project and the session, the absolute grid, vertex and surface snap, a selection as one body and what a transform cannot hold of it, view modes |
 | [0103](adr/0103-prefab-changes-and-variants.md) | What an instance changes in its prefab, one thing at a time: a part's model and light, parts removed and added, one given to the prefab or taken back; variants, a prefab with a `base`; an instance in the place of an entity |
 | [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
+| [0105](adr/0105-levels-in-several-files.md) | A level in several files: a scene lists its parts, `Scene::load` joins them into what one file would be, and `scene check` says each problem in the file it is in |
 | [0106](adr/0106-materials-and-folders.md) | A material dropped on a surface in the Scene view, a slot for each submesh, folders in the asset browser; why the Scene view does not run a project's own shading |
 | [0107](adr/0107-effects-and-cameras-on-entities.md) | A particle effect and a camera on an entity: tables beside the nodes (TSCN v19), a player of effects with fixed arrays, a `far` that leaves whole models out |
 

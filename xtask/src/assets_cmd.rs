@@ -81,7 +81,8 @@ fn scenes(root: &Path) -> Result<Vec<SceneFile>, String> {
         })
         .unwrap_or_default();
     files.sort();
-    files
+    // (A part of a level is in the level: alone it names what it has not got.)
+    trino_scene::level::without_parts(files)
         .into_iter()
         .map(|p| {
             let scene = Scene::load(&p)?;

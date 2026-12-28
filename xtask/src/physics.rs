@@ -233,7 +233,8 @@ fn scenes(root: &Path, files: &[&str]) -> Vec<PathBuf> {
             })
             .unwrap_or_default();
         v.sort();
-        v
+        // (A part of a level collides in the level.)
+        trino_scene::level::without_parts(v)
     } else {
         files.iter().map(|f| root.join(f)).collect()
     }

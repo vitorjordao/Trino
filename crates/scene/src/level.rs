@@ -1,0 +1,240 @@
+//! A level in several files (issue #337, ADR 0105): a scene that lists others,
+//! its **parts**, edited, baked and played together as if they were one file.
+//!
+//! ```ron
+//! // scenes/valley.scene.ron
+//! (version: 17, name: "valley", parts: ["valley/north", "valley/river"], entities: [ .. ])
+//! ```
+//!
+//! A part is `<the level's folder>/<name>.scene.ron`: a scene like any other.
+//! In the level it gives its entities, after the level's own and in the order
+//! of the list, and the groups it `requires`; its environment is its own, for
+//! when it is opened alone. [`Scene::load`] joins them, so everything that
+//! reads a scene file reads the level.
+
+use std::collections::BTreeSet;
+use std::path::{Component, Path, PathBuf};
+
+use crate::{Entity, Scene};
+
+const EXTENSION: &str = ".scene.ron";
+
+/// A level as its files are: what an editor holds.
+#[derive(Clone, Debug)]
+pub struct Level {
+    /// Every file's entities. [`Entity::part`] of a root says whose it is;
+    /// the rest is the level's own.
+    pub scene: Scene,
+    /// In the order of [`Scene::parts`].
+    pub parts: Vec<Part>,
+}
+
+/// One of a level's parts.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub file: PathBuf,
+    /// The file's text as it was read.
+    pub text: String,
+    /// What the file says besides its entities.
+    pub own: Scene,
+    /// Why it is not in the level: it cannot be read, or is no part.
+    pub broken: Option<String>,
+}
+
+/// Where a part named `part` is, for the level at `level`.
+pub fn part_file(level: &Path, part: &str) -> PathBuf {
+    let folder = level.parent().unwrap_or(Path::new(""));
+    folder.join(format!("{part}{EXTENSION}"))
+}
+
+/// Why `part` is no name of a part, if it is not: a path below the level's
+/// folder, with `/` on every system and no extension.
+pub fn part_name_problem(part: &str) -> Option<String> {
+    if part.ends_with(EXTENSION) {
+        let name = part.trim_end_matches(EXTENSION);
+        return Some(format!("write it without the extension, \"{name}\""));
+    }
+    let plain = |c| matches!(c, Component::Normal(_));
+    let below = !part.contains('\\')
+        && part.split('/').all(|c| !c.is_empty() && c != ".")
+        && Path::new(part).components().all(plain);
+    (!below).then(|| {
+        "a part is a file in the level's folder or below it: \"north\", \"valley/north\"".into()
+    })
+}
+
+impl Level {
+    /// The level at `path`, a scene with no parts too. A part that is missing
+    /// or broken is an error.
+    pub fn load(path: &Path) -> Result<Level, String> {
+        let named = |e: String| format!("{}: {e}", path.display());
+        let level = Level::open(path, &read(path)?).map_err(named)?;
+        match level.parts.iter().find_map(|p| p.broken.clone()) {
+            Some(e) => Err(named(e)),
+            None => Ok(level),
+        }
+    }
+
+    /// The level whose own file is `path`, with `text`, its parts from disk.
+    /// A broken part is there, without entities, saying why.
+    pub fn open(path: &Path, text: &str) -> Result<Level, String> {
+        let scene = Scene::from_ron(text)?;
+        let mut level = Level {
+            parts: Vec::new(),
+            scene,
+        };
+        for i in 0..level.scene.parts.len() {
+            let (part, entities) = level.read_part(path, i);
+            level.scene.entities.extend(entities);
+            level.parts.push(part);
+        }
+        Ok(level)
+    }
+
+    fn read_part(&self, path: &Path, i: usize) -> (Part, Vec<Entity>) {
+        let names = &self.scene.parts;
+        let name = &names[i];
+        let file = part_file(path, name);
+        let mut part = Part {
+            text: String::new(),
+            own: Scene::new(name.rsplit('/').next().unwrap_or(name)),
+            broken: None,
+            file,
+        };
+        let mut scene = || {
+            if let Some(why) = part_name_problem(name) {
+                return Err(why);
+            }
+            if names[..i].contains(name) {
+                return Err("it is in the list twice".into());
+            }
+            if part.file == path {
+                return Err("a level is not a part of itself".into());
+            }
+            if i >= u16::MAX as usize {
+                return Err("too many parts".into());
+            }
+            part.text = read(&part.file)?;
+            let scene =
+                Scene::from_ron(&part.text).map_err(|e| format!("{}: {e}", part.file.display()))?;
+            if !scene.parts.is_empty() {
+                return Err(format!(
+                    "{} has parts of its own: a level is one list of files",
+                    part.file.display()
+                ));
+            }
+            Ok(scene)
+        };
+        match scene() {
+            Ok(mut scene) => {
+                let mut entities = std::mem::take(&mut scene.entities);
+                entities.iter_mut().for_each(|e| e.part = i as u16 + 1);
+                part.own = scene;
+                (part, entities)
+            }
+            Err(why) => {
+                part.broken = Some(format!("part `{name}`: {why}"));
+                (part, Vec::new())
+            }
+        }
+    }
+
+    /// Every file of the level, its own first.
+    pub fn files(&self, path: &Path) -> Vec<PathBuf> {
+        let parts = self.parts.iter().map(|p| p.file.clone());
+        std::iter::once(path.to_path_buf()).chain(parts).collect()
+    }
+
+    /// What part `i` (from 0) has as a scene of its own: what its file says.
+    pub fn part(&self, i: usize) -> Scene {
+        part_scene(&self.scene, &self.parts[i].own, i)
+    }
+
+    /// The level as one file would say it.
+    pub fn flat(mut self) -> Scene {
+        for part in &self.parts {
+            for group in &part.own.requires {
+                if !self.scene.requires.contains(group) {
+                    self.scene.requires.push(group.clone());
+                }
+            }
+        }
+        let mut scene = self.scene;
+        // (An editor may have moved a root to another file.)
+        scene.entities.sort_by_key(|e| e.part);
+        scene.entities.iter_mut().for_each(clear);
+        scene.parts.clear();
+        scene
+    }
+}
+
+/// The scene file of part `i` (from 0) of the level `scene`: `own`, which is
+/// what the file says besides its entities, with the roots that are in it.
+pub fn part_scene(scene: &Scene, own: &Scene, i: usize) -> Scene {
+    let mut out = own.clone();
+    out.entities = roots(scene, i as u16 + 1);
+    out
+}
+
+/// The file and the index in it of the level's root `root`: 0 is the level's
+/// own file, `i` its part `i - 1`.
+pub fn place(scene: &Scene, root: usize) -> Option<(usize, usize)> {
+    let part = scene.entities.get(root)?.part;
+    let before = scene.entities[..root].iter().filter(|e| e.part == part);
+    Some((part.into(), before.count()))
+}
+
+/// The roots of file `part`, as the file says them.
+pub(crate) fn roots(scene: &Scene, part: u16) -> Vec<Entity> {
+    let mut out: Vec<Entity> = scene
+        .entities
+        .iter()
+        .filter(|e| e.part == part)
+        .cloned()
+        .collect();
+    out.iter_mut().for_each(clear);
+    out
+}
+
+/// Forget whose `e` and what is below it are.
+pub(crate) fn clear(e: &mut Entity) {
+    e.part = 0;
+    e.children.iter_mut().for_each(clear);
+}
+
+/// Does `e` or anything below it say whose it is?
+pub(crate) fn marked(e: &Entity) -> bool {
+    e.part != 0 || e.children.iter().any(marked)
+}
+
+fn read(path: &Path) -> Result<String, String> {
+    std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
+}
+
+/// The parts each of `files` lists, by file; the ones that list none, or
+/// cannot be read, are left out.
+pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let listed = |file: &PathBuf| {
+        // (Most scenes are no level, and reading a large one is slow.)
+        let text = std::fs::read_to_string(file)
+            .ok()
+            .filter(|t| t.contains("parts"))?;
+        let scene = Scene::from_ron(&text)
+            .ok()
+            .filter(|s| !s.parts.is_empty())?;
+        let named = scene
+            .parts
+            .iter()
+            .filter(|p| part_name_problem(p).is_none());
+        Some((file.clone(), named.map(|p| part_file(file, p)).collect()))
+    };
+    files.iter().filter_map(listed).collect()
+}
+
+/// `files` without the ones another of them has as a part: what a tool goes
+/// through to see each entity of a project once, where it is.
+pub fn without_parts(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
+    let parts: BTreeSet<PathBuf> = parts_of(&files).into_iter().flat_map(|(_, p)| p).collect();
+    files.retain(|f| !parts.contains(f));
+    files
+}

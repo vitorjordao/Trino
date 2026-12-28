@@ -1019,6 +1019,7 @@ impl Library {
                 *entity = Entity {
                     transform: entity.transform,
                     visible: entity.visible,
+                    part: entity.part,
                     children: own,
                     ..Entity::new(entity.name.clone())
                 };
@@ -1088,6 +1089,7 @@ fn differences(mine: &Entity, theirs: &Entity, target: &str) -> (Vec<Override>, 
         props: _,
         blocks: _,
         platforms,
+        part: _,
         children,
     } = mine;
     let mut o = Override {

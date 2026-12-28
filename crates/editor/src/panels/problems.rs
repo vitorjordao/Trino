@@ -132,6 +132,13 @@ impl Problems {
             for s in &scenes {
                 check.scene_file(&root.join(s));
             }
+            // (A level in several files is checked whole, whichever was
+            // saved: every one of them is known now.)
+            let mut scenes = scenes;
+            let read = check.report.files.into_iter();
+            scenes.extend(read.map(|f| crate::scenes::normalize(&root, &f)));
+            scenes.sort();
+            scenes.dedup();
             let problems = check.report.problems.into_iter();
             let _ = say.send(Checked {
                 rows: problems.map(|p| Row::of(p, &root)).collect(),

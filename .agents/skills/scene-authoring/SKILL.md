@@ -83,6 +83,18 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
   (`cargo xtask assets group <asset> <group>` moves it), and checks each tier's RAM.
   Versions 1–5 migrate to 6 on save.
 
+### A level in several files: `parts` (scene v17, issue #337, ADR 0105)
+
+```ron
+(version: 17, name: "valley", parts: ["valley/north", "valley/river"], entities: [ .. ])
+```
+
+Each part is a scene file in the level's folder or below it (`scenes/valley/north.scene.ron`), written like
+any other. The level has its own entities, then each part's; the environment is the level's. References
+cross the files by name path (`Entity("yard/lever")`), so root names that are referred to are unique in the
+level. Bake, export and play the level's file; `cargo xtask scene check` checks a level whole, whichever of its
+files it is given. A part has no parts of its own.
+
 ## Per-platform variants (`platforms`)
 
 One scene, three looks — no `cfg` in game code. A platform without a variant draws the

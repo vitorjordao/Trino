@@ -19,6 +19,8 @@ use trino_scene::{Library, Scene, Target, resolve_for};
 
 pub struct ScenePlayer {
     path: PathBuf,
+    /// What a change of reads the scene again: its file and its parts.
+    files: Vec<PathBuf>,
     scene: Scene,
     lib: Library,
     /// Whose platform variants to draw (the `TRINO_SIM` profile).
@@ -56,7 +58,7 @@ pub struct ScenePlayer {
 }
 
 /// Sum of modification times of everything a scene depends on.
-fn fingerprint(scene: &Path) -> u128 {
+fn fingerprint(files: &[PathBuf]) -> u128 {
     let mtime = |p: &Path| {
         std::fs::metadata(p)
             .and_then(|m| m.modified())
@@ -64,7 +66,9 @@ fn fingerprint(scene: &Path) -> u128 {
             .and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok())
             .map_or(0, |d| d.as_nanos())
     };
-    let mut sum = mtime(scene);
+    let mut sum = files
+        .iter()
+        .fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
     for dir in [
         "prefabs",
         "assets/materials",
@@ -86,6 +90,22 @@ fn fingerprint(scene: &Path) -> u128 {
     sum
 }
 
+/// The scene at `path`, and the files to look at for a change: a level's parts
+/// too, one that is not there yet included.
+fn read(path: &Path) -> (Vec<PathBuf>, Result<Scene, String>) {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string());
+    let level = text.and_then(|t| trino_scene::level::Level::open(path, &t));
+    let named = |e: String| format!("{}: {e}", path.display());
+    match level {
+        Err(e) => (vec![path.to_path_buf()], Err(named(e))),
+        Ok(level) => {
+            let broken = level.parts.iter().find_map(|p| p.broken.clone());
+            let scene = |level: trino_scene::level::Level| broken.map_or(Ok(level.flat()), Err);
+            (level.files(path), scene(level).map_err(named))
+        }
+    }
+}
+
 /// Materials + prefabs + baked model bounds (for `Auto` colliders).
 fn load_library() -> Library {
     let mut lib = Library::load(Path::new(""));
@@ -95,7 +115,8 @@ fn load_library() -> Library {
 
 impl ScenePlayer {
     pub fn load(path: PathBuf) -> Result<Self, String> {
-        let scene = Scene::load(&path)?;
+        let (files, scene) = read(&path);
+        let scene = scene?;
         let lib = load_library();
         for e in &lib.errors {
             eprintln!("library: {e}");
@@ -108,7 +129,8 @@ impl ScenePlayer {
         );
         let dist = d.dot(d).sqrt().max(1.0);
         let player = ScenePlayer {
-            stamp: fingerprint(&path),
+            stamp: fingerprint(&files),
+            files,
             path,
             yaw: d.x.atan2(-d.z),
             pitch: (d.y / dist).clamp(-1.0, 1.0).asin(),
@@ -159,12 +181,13 @@ impl ScenePlayer {
             return;
         }
         self.last_check = Instant::now();
-        let stamp = fingerprint(&self.path);
-        if stamp == self.stamp {
+        if fingerprint(&self.files) == self.stamp {
             return;
         }
-        self.stamp = stamp;
-        match Scene::load(&self.path) {
+        let (files, scene) = read(&self.path);
+        self.stamp = fingerprint(&files);
+        self.files = files;
+        match scene {
             Ok(scene) => {
                 self.scene = scene;
                 self.lib = load_library();
@@ -418,5 +441,53 @@ mod tests {
         }
         let few = frame(&mut p, false).3;
         assert!(few > 0 && few < fire / 2, "{few} of {fire}");
+    }
+
+    /// Issue #337: a level in several files plays whole, and a save of any of
+    /// them reloads it.
+    #[test]
+    fn a_level_reloads_when_one_of_its_parts_is_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = |name: &str, text: &str| {
+            let path = dir.path().join(format!("{name}.scene.ron"));
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let level = r#"(version: 17, name: "l", parts: ["a", "b"], entities: [(name: "own")])"#;
+        let level = file("l", level);
+        file(
+            "a",
+            r#"(version: 11, name: "a", entities: [(name: "one")])"#,
+        );
+        // Not there yet: said, and no player.
+        assert!(ScenePlayer::load(level.clone()).is_err());
+        let b = file(
+            "b",
+            r#"(version: 11, name: "b", entities: [(name: "two")])"#,
+        );
+        let mut p = ScenePlayer::load(level).unwrap();
+        let names = |p: &ScenePlayer| -> Vec<String> {
+            p.scene.entities.iter().map(|e| e.name.clone()).collect()
+        };
+        assert_eq!(names(&p), ["own", "one", "two"]);
+
+        let mut look = |p: &mut ScenePlayer| {
+            p.last_check = Instant::now() - std::time::Duration::from_secs(1);
+            p.maybe_reload();
+            names(p)
+        };
+        file(
+            "b",
+            r#"(version: 11, name: "b", entities: [(name: "two"), (name: "three")])"#,
+        );
+        assert_eq!(look(&mut p), ["own", "one", "two", "three"]);
+        // Gone, the old one stays; back again, it is read.
+        std::fs::remove_file(&b).unwrap();
+        assert_eq!(look(&mut p).len(), 4);
+        file(
+            "b",
+            r#"(version: 11, name: "b", entities: [(name: "four")])"#,
+        );
+        assert_eq!(look(&mut p), ["own", "one", "four"]);
     }
 }

@@ -259,6 +259,7 @@ impl Library {
         let transform = entity.transform;
         let mut instance = Entity::new(name);
         instance.transform = transform;
+        instance.part = entity.part;
         instance.prefab = Some(PrefabInstance::new(logical));
         *entity = instance;
         self.insert_prefab(logical, prefab.clone());

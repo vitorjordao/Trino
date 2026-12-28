@@ -1064,7 +1064,11 @@ fn ares_command(ares: &Path, rom: &Path, args: &[&str]) -> (Command, Option<Stri
         cmd.args(args).arg(rom);
         return (cmd, None);
     }
-    let name = format!("trino-ares-{}", std::process::id());
+    // (One name a boot: Docker may still be removing the last one's container
+    // when the next starts.)
+    static BOOTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let boot = BOOTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("trino-ares-{}-{boot}", std::process::id());
     let dir = rom.parent().expect("rom in a directory");
     let file = rom.file_name().expect("rom file name").to_string_lossy();
     let mut cmd = Command::new("docker");

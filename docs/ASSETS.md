@@ -666,6 +666,10 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   section's offset and length in the data table), and the section, `u32 count` then 40 bytes a light,
   ascending by node (`trino_core::scene_light::SCENE_LIGHT_BYTES` lists them). Exported code has the
   same table as `LIGHTS`. Worked example: `scenes/lanterns.scene.ron`.
+- **Levels in several files** (scene v17, [ADR 0105](adr/0105-levels-in-several-files.md)): `parts:
+  ["valley/north", "valley/river"]` lists scene files in the level's folder or below it. Declare the level in
+  the manifest: it bakes with all of them, to the bytes one file would give. A console that loads a level in
+  pieces declares each piece as a scene of its own.
 - **Prefab variants** (prefab v14, [ADR 0103](adr/0103-prefab-changes-and-variants.md)): a prefab
   file with a `base` (an instance: a path and its overrides) in the place of its `root`. It follows the base.
 - **Effects and cameras** (scene v15, prefab v13, TSCN v19,

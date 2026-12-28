@@ -559,3 +559,109 @@ fn what_an_instance_adds_and_what_a_variant_changes_is_checked_once() {
     said(yard, "p/post/bell: props `n` is 9");
     assert_eq!(r.problems.len(), 8, "{:#?}", r.problems);
 }
+
+/// Issue #337: a level in several files is one scene, and what is wrong with
+/// it is said where it is written.
+#[test]
+fn a_level_is_checked_whole_and_each_problem_is_in_its_own_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let part = |parts: &str| {
+        let text = format!(
+            r#"(version: 17, name: "valley", parts: [{parts}], entities: [
+                (name: "gate", props: Some((kind: "gate", fields: [
+                    (key: "to", value: Entity("pen/lever")),
+                ]))),
+                (name: "well", props: Some((kind: "well", fields: [
+                    (key: "to", value: Entity("nowhere")),
+                ]))),
+            ])"#
+        );
+        write(root, "scenes/valley.scene.ron", &text);
+    };
+    part(r#""valley/north", "valley/river""#);
+    write(
+        root,
+        "scenes/valley/north.scene.ron",
+        r#"(version: 13, name: "north", entities: [
+            (name: "rock"),
+            (name: "pen", children: [
+                (name: "lever", props: Some((kind: "lever", fields: [
+                    (key: "gate", value: Entity("gate")),
+                    (key: "boat", value: Entity("boats")),
+                ]))),
+            ]),
+        ])"#,
+    );
+    write(
+        root,
+        "scenes/valley/river.scene.ron",
+        r#"(version: 13, name: "river", entities: [
+            (name: "boat", tags: ["hazrad"], props: Some((kind: "lever", fields: [
+                (key: "gate", value: Text("gate")),
+            ]))),
+        ])"#,
+    );
+    write(root, "assets/tags.ron", TAGS);
+    let r = check(root);
+    let short = |found: Vec<(Option<&[usize]>, &str)>| -> Vec<(Vec<usize>, String)> {
+        let cut = |m: &str| m.chars().take(44).collect::<String>();
+        let at = |p: Option<&[usize]>| p.unwrap_or_default().to_vec();
+        found.into_iter().map(|(p, m)| (at(p), cut(m))).collect()
+    };
+    let valley = short(of(&r, "valley.scene.ron"));
+    assert_eq!(valley.len(), 1, "{valley:?}");
+    assert_eq!(valley[0].0, [1]);
+    assert!(valley[0].1.starts_with("well: "), "{valley:?}");
+    // (The gate names an entity of the other file, and is right.)
+    let north = short(of(&r, "north.scene.ron"));
+    assert_eq!(north.len(), 1, "{north:?}");
+    assert_eq!(north[0].0, [1, 0], "its place in its own file");
+    assert!(north[0].1.starts_with("pen/lever: "), "{north:?}");
+    let river = of(&r, "river.scene.ron");
+    assert_eq!(river.len(), 2, "{river:?}");
+    assert!(
+        river.iter().all(|(at, _)| *at == Some(&[0][..])),
+        "{river:?}"
+    );
+    assert!(r.problems.iter().all(|p| p.across.is_none()), "one scene");
+    // One scene, three files, each read once.
+    assert_eq!(r.scenes.len(), 1);
+    assert_eq!(r.scenes[0], (root.join("scenes/valley.scene.ron"), 5));
+    let mut files = r.files.clone();
+    files.sort();
+    assert_eq!(files, scene_files(root));
+
+    // A part alone asks for its level, and says as much.
+    let lib = Library::load(root);
+    let mut one = Checker::new(root, &lib);
+    one.scene_file(&root.join("./scenes/valley/river.scene.ron"));
+    assert_eq!(one.report.problems, r.problems);
+
+    // In two levels, its own mistakes once, and what each level breaks.
+    write(
+        root,
+        "scenes/lake.scene.ron",
+        r#"(version: 17, name: "lake", parts: ["valley/north"], entities: [])"#,
+    );
+    let two = check(root);
+    assert_eq!(two.scenes.len(), 2);
+    let north: Vec<&str> = of(&two, "north.scene.ron")
+        .iter()
+        .map(|(_, m)| *m)
+        .collect();
+    assert_eq!(north.len(), 2, "{north:?}");
+    std::fs::remove_file(root.join("scenes/lake.scene.ron")).unwrap();
+
+    // A part that is not there is said, and the rest still is.
+    part(r#""valley/north", "valley/rivver""#);
+    let r = check(root);
+    let valley = of(&r, "valley.scene.ron");
+    assert_eq!(valley.len(), 2, "{valley:?}");
+    let gone = valley.iter().find(|(at, _)| at.is_none()).unwrap();
+    assert!(
+        gone.1.starts_with("part `valley/rivver`: cannot read"),
+        "{gone:?}"
+    );
+    assert_eq!(of(&r, "north.scene.ron").len(), 1);
+}

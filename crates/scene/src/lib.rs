@@ -41,6 +41,7 @@ pub mod codegen;
 pub mod curve;
 pub mod i18n;
 pub mod lamp;
+pub mod level;
 pub mod library;
 pub mod liquid;
 pub mod material;
@@ -75,6 +76,7 @@ pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
+/// v17: the other files a level is in (`parts`, issue #337, ADR 0105).
 /// v16: what an instance changes in its prefab grows: a part's model and light,
 /// parts it removes and adds (issue #334, ADR 0103).
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,
@@ -108,7 +110,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 16;
+pub const SCENE_VERSION: u32 = 17;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -123,6 +125,12 @@ pub struct Scene {
     /// report and strict mode count them together.
     #[serde(default = "boot_only")]
     pub requires: Vec<String>,
+    /// The other files of the level (issue #337, ADR 0105): each a scene in
+    /// this one's folder or below it, `valley/north` for
+    /// `valley/north.scene.ron`. [`Scene::load`] joins them and leaves this
+    /// empty; [`Scene::from_ron`] reads one file, see [`level`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
     #[serde(default)]
     pub environment: Environment,
     #[serde(default)]
@@ -1267,6 +1275,10 @@ pub struct Entity {
     /// visibility, or not there at all) — see [`platform`].
     #[serde(default, skip_serializing_if = "PlatformVariants::is_empty")]
     pub platforms: PlatformVariants,
+    /// Of a root of a level held by its files ([`level::Level`]): 0 is in the
+    /// level's own, `i` in its part `i - 1`. In no file, and 0 everywhere else.
+    #[serde(skip)]
+    pub part: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Entity>,
 }
@@ -1303,6 +1315,7 @@ impl Entity {
             props: None,
             blocks: Vec::new(),
             platforms: PlatformVariants::default(),
+            part: 0,
             children: Vec::new(),
         }
     }
@@ -1985,6 +1998,7 @@ impl Scene {
             version: SCENE_VERSION,
             name: name.into(),
             requires: boot_only(),
+            parts: Vec::new(),
             environment: Environment::default(),
             entities: Vec::new(),
         }
@@ -1997,7 +2011,8 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v15 is v16 without what issue #334 adds to an override, v14 is v15
+            // v16 is v17 without `parts` (issue #337), v15 is v16 without
+            // what issue #334 adds to an override, v14 is v15
             // without the components of issue #339,
             // v13 is v14 without the types of issue #326, v12 is v13 without
             // `blocks` (issue #325), v11 is v12 without exact
@@ -2008,7 +2023,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=15 => {
+            2..=16 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2033,7 +2048,9 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(uses_parts) {
+        if !self.parts.is_empty() {
+            17
+        } else if uses(uses_parts) {
             16
         } else if uses(carried::uses) {
             15
@@ -2048,8 +2065,28 @@ impl Scene {
         }
     }
 
+    /// The scene's file. Of a level, its own file: the parts' entities are in
+    /// theirs ([`level::part_scene`]).
     pub fn to_ron(&self) -> String {
-        with_version(to_ron_pretty(self), self.file_version())
+        let own = self.own();
+        with_version(to_ron_pretty(&*own), own.file_version())
+    }
+
+    /// What this scene's own file has.
+    fn own(&self) -> std::borrow::Cow<'_, Scene> {
+        if !self.entities.iter().any(level::marked) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut own = Scene {
+            entities: Vec::new(),
+            requires: self.requires.clone(),
+            parts: self.parts.clone(),
+            environment: self.environment.clone(),
+            name: self.name.clone(),
+            version: self.version,
+        };
+        own.entities = level::roots(self, 0);
+        std::borrow::Cow::Owned(own)
     }
 
     /// The scene as text, changing in `disk` (its file's text) only what
@@ -2061,7 +2098,7 @@ impl Scene {
     pub fn to_ron_over(&self, disk: &str) -> String {
         // (v1 has other fields: nothing of its text can stay.)
         let versions = 2..=SCENE_VERSION;
-        rewrite(disk, versions, self, Scene::from_ron, Scene::to_ron)
+        rewrite(disk, versions, &*self.own(), Scene::from_ron, Scene::to_ron)
     }
 
     /// Every asset the scene names, by logical path (`models/boar`,
@@ -2134,10 +2171,10 @@ impl Scene {
         out
     }
 
+    /// The scene at `path`, with every part of a level in it, as if it were
+    /// one file.
     pub fn load(path: &std::path::Path) -> Result<Scene, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))
+        Ok(level::Level::load(path)?.flat())
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {

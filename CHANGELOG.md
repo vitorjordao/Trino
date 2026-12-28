@@ -286,6 +286,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   default, byte for byte. The editor's views draw it too.
 - **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
   decals still take three a triangle.
+- **A level in several files** (GitHub #337, [ADR 0105](docs/adr/0105-levels-in-several-files.md)):
+  `parts: ["valley/north", "valley/river"]` in a scene lists other scene files whose entities are in it.
+  It bakes, exports, plays and is checked as if it were one file, with the same bytes; references cross
+  the files. Scenes are v17, written only for a level with parts. A project's own tool that reads scenes reads
+  a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
+  (`part`, `parts`).
 - **More that a prefab instance can change, and prefab variants** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own

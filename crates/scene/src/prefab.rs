@@ -103,7 +103,9 @@ impl From<Prefab> for PrefabFile {
 }
 
 impl Prefab {
-    pub fn new(root: Entity) -> Self {
+    pub fn new(mut root: Entity) -> Self {
+        // (One taken from a level belongs to none of its files now.)
+        crate::level::clear(&mut root);
         Prefab {
             version: PREFAB_VERSION,
             base: None,

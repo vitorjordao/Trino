@@ -1135,6 +1135,13 @@ since #122.
     apply_overrides_to_prefab, edit_instance, open_instance, close_instance, make_variant, replace_with}`; `prefab_as_scene` around an edit of a prefab's own
     document (`./x` is from its root there).
   - Tests: `crates/scene/tests/prefab_changes.rs`.
+- **Levels in several files (2026-12-28, ADR 0105, issue #337):** scene v17 for a scene with `parts:
+  ["valley/north", ..]` (scene files in its folder or below); prefabs and TSCN unchanged.
+  - `Scene::load` joins them into what one file would be (`parts` empty): read a scene **file** with it.
+    `Scene::from_ron` is the text of one file. `level::Level` keeps whose each root is (`Entity::part`, in no
+    file): what rebuilds an entity in its place copies it.
+  - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
+  - Tests: `crates/scene/tests/level.rs`, `crates/asset-pipeline/tests/scene_check.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.

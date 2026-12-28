@@ -250,6 +250,16 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
             }
         }
     }
+    // (The environment of a level's part is for when it is opened alone, or
+    // baked alone: when the manifest names it.)
+    let files = scenes.iter().map(|(_, f, _)| f.clone()).collect();
+    let whole = trino_scene::level::without_parts(files);
+    let mut named = m.scenes.len();
+    scenes.retain(|(_, f, _)| {
+        let declared = named > 0;
+        named = named.saturating_sub(1);
+        declared || whole.contains(f)
+    });
     for (what, file, bake) in &scenes {
         let scene = match trino_scene::Scene::load(file) {
             Ok(s) => s,

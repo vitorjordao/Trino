@@ -336,7 +336,8 @@ pub struct Viewport {
     drawn: u64,
     /// Delete is held on after it took a point of a path out.
     deleting: bool,
-    /// Where the mouse was then, until it leaves the place or clicks.
+    /// Where the mouse was when a point was taken out, by Delete or by a
+    /// click, until it leaves the place or clicks.
     deleted_at: Option<Pos2>,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
@@ -1342,9 +1343,10 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
-        // Delete with the mouse on a path's point is the point's. After it,
-        // held on or pressed again, it is nobody's until the mouse is
-        // elsewhere or clicks: the entity's would be the next.
+        // Delete with the mouse on a path's point is the point's. After a
+        // point is taken out, by it or by Ctrl + click, Delete is nobody's,
+        // held on or pressed, until the mouse is elsewhere or clicks: the
+        // entity's would be the next.
         let typing = ui.ctx().egui_wants_keyboard_input();
         let (down, at, pressed) = ui.input(|i| {
             let down = i.key_down(egui::Key::Delete);

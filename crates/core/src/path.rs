@@ -183,7 +183,7 @@ pub struct Segment {
 }
 
 impl Segment {
-    /// Where it is `t` (0 to 1) into it.
+    /// Where it is `t` (held to 0..1) into it.
     pub fn point(&self, t: f32) -> Vec3 {
         let (from, to) = (self.from, self.to);
         let t = crate::scalar::clamp01(t);
@@ -289,7 +289,7 @@ impl<P: PathPoints> Path<P> {
         Some(Segment { from, to, curve })
     }
 
-    /// Where it is `t` (0 to 1) into a segment. `None` past the last segment.
+    /// Where it is `t` (held to 0..1) into a segment. `None` past the last segment.
     pub fn point(&self, segment: usize, t: f32) -> Option<Vec3> {
         Some(self.segment(segment)?.point(t))
     }

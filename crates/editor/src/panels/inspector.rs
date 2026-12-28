@@ -650,7 +650,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         items: shown,
                         root: format!("{draw_name}/{}", root.name),
                         at: place,
-                        tree: lib.expand(inst).ok().map(|(own, _)| own),
+                        lib,
+                        inst: inst.clone(),
+                        tree: Default::default(),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()

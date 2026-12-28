@@ -396,11 +396,21 @@ mod tests {
         let at = with(1, 0.1, &grid(0.85, true));
         assert!(near(at, Vec3::new(4.27, 0.3, 2.0), 1e-5), "{at:?}");
         // An end that is on the grid but for its last digits is an end too; one
-        // some way off it leaves the place to the new point.
-        for (end, t, want) in [(1.000_001, 0.95, 0.95), (1.02, 0.95, 1.0)] {
+        // some way off it, for the step it has, leaves the place to the new
+        // point. (In the world's meters, whatever scale the points are under.)
+        for (scale, step, end, t, want) in [
+            (1.0, 1.0, 1.000_001, 0.95, 0.95),
+            (1.0, 1.0, 1.02, 0.95, 1.0),
+            (1.0, 0.1, 1.005, 0.97, 1.0),
+            (10.0, 1.0, 1.02, 0.95, 1.0),
+        ] {
             let p = Points {
-                points: vec![[-3.0, 0.0, 0.0], [0.0; 3], [end, 0.0, 0.0]],
-                space: Mat34::IDENTITY,
+                points: vec![[-3.0 / scale, 0.0, 0.0], [0.0; 3], [end / scale, 0.0, 0.0]],
+                space: Mat34::from_rotation_scale_translation(
+                    Vec3::ZERO,
+                    Vec3::new(scale, scale, scale),
+                    Vec3::ZERO,
+                ),
                 ..p.clone()
             };
             let on = OnLine {
@@ -408,9 +418,9 @@ mod tests {
                 at: p.path().point(1, t).unwrap(),
                 px: 0.0,
             };
-            let (now, new) = p.with(&on, &grid(1.0, true), ANY).unwrap();
+            let (now, new) = p.with(&on, &grid(step, true), ANY).unwrap();
             let x = now.at(new).x;
-            assert!((x - want).abs() < 1e-4, "{end}: {x}");
+            assert!((x - want).abs() < 1e-4, "{scale}, {step}, {end}: {x}");
         }
     }
 

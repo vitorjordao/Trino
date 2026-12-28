@@ -2153,3 +2153,91 @@ fn the_nearest_line_takes_the_new_point() {
         assert_eq!(now, want);
     }
 }
+
+/// Ctrl + click is for the path's point the mouse is on. A drag with Ctrl is a
+/// drag, of the dot it begins on: the magnet is the other way round, no more.
+#[test]
+fn a_drag_with_ctrl_takes_the_dot_it_begins_on() {
+    let proj = views()[0];
+    let held = Held::default();
+    let by = proj.world_per_px(Vec3::ZERO, 5.0);
+    let up = proj.project(Vec3::new(0.0, 1.0, 0.0)).unwrap();
+    // The collider's center some pixels from a point of the path, and a radius
+    // of zero at the same place as one, dragged its own way.
+    for (radius, x, to) in [(2.0, -by, Pos2::new(90.0, 70.0)), (0.0, 0.0, up)] {
+        let new = || {
+            let mut e = Entity::new("e");
+            e.collider = collides(ShapeDef::Sphere { radius }, [x, 0.0, 0.0]);
+            e.set_blocks(vec![patrol(0.0, false)]);
+            world(vec![e])
+        };
+        let from = proj.project(Vec3::new(x, 0.0, 0.0)).unwrap();
+        let mut ends = Vec::new();
+        for keys in [Keys::None, Keys::Ctrl] {
+            let mut w = new();
+            drop(hold(&mut w, &proj, &held, [from, to], keys));
+            ends.push(w);
+            // And with the button held a while before the mouse goes.
+            let (mut w, mut tools) = (new(), Tools::default());
+            for (at, starts) in [(from + Vec2::new(0.5, 0.0), true), (to, false)] {
+                let mouse = with_keys(holding(from, at, starts), keys);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+            }
+            ends.push(w);
+        }
+        for (i, w) in ends.iter().enumerate() {
+            let e = &w.scene.entities[0];
+            assert_eq!(stops(e.blocks().next().unwrap()), RIGHT_ANGLE, "{i}");
+            assert!(e.collider != new().scene.entities[0].collider, "{i}");
+            // (The same way in, with Ctrl and without.)
+            assert!(e.collider == ends[i % 2].scene.entities[0].collider, "{i}");
+        }
+    }
+}
+
+/// Delete is for the path's point the mouse is on, wherever the button went
+/// down and whatever it holds; with a point held, for that one.
+#[test]
+fn delete_is_for_the_point_that_the_mouse_is_on() {
+    let proj = views()[0];
+    let held = Held::default();
+    let mut w = one_path();
+    let ball = proj.project(Vec3::new(-3.0, 0.0, 0.0)).unwrap();
+    let [a, c] = [0, 2].map(|i| proj.project(paths(&w)[0].0.at(i)).unwrap());
+    assert!((ball - a).length() > 30.0);
+    let delete = |from: Pos2, at: Pos2| Mouse {
+        delete: true,
+        ..holding(from, at, false)
+    };
+    // The collider's center, dragged onto a point from afar.
+    let mut tools = hold(&mut w, &proj, &held, [ball, a], Keys::None);
+    assert!(tools.dragging());
+    let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &delete(ball, a), &held);
+    assert!(shown.deleted() && !tools.dragging());
+    edit.unwrap().apply(&mut w.scene);
+    let left = |w: &World| stops(w.scene.entities[0].blocks().next().unwrap());
+    assert_eq!(left(&w), RIGHT_ANGLE[1..]);
+
+    // The last point, dragged onto the first.
+    let mut w = one_path();
+    let mut tools = hold(&mut w, &proj, &held, [c, a], Keys::None);
+    frame(&mut w, &mut tools, SEL, &proj, delete(c, a), &held).unwrap();
+    assert_eq!(left(&w), RIGHT_ANGLE[..2]);
+}
+
+/// Of two points some pixels apart, Ctrl + click takes the nearest one out, not
+/// the first.
+#[test]
+fn the_nearest_point_is_the_one_taken_out() {
+    let proj = views()[0];
+    let near = proj.world_per_px(Vec3::ZERO, 5.0);
+    let mut w = one_path();
+    let b = w.scene.entities[0].blocks_mut().next().unwrap();
+    b.fields[0].value = PropValue::Vec3s(vec![[0.0; 3], [near, 0.0, 0.0], [3.0, 0.0, 0.0]]);
+    w.resolve();
+    let at = proj.project(Vec3::new(near, 0.0, 0.0)).unwrap();
+    let (shown, edit) = click(&mut w, &proj, &Held::default(), at, Keys::Ctrl);
+    assert!(edit.is_some() && !shown.deleted(), "only at the click");
+    let now = stops(w.scene.entities[0].blocks().next().unwrap());
+    assert_eq!(now, [[0.0; 3], [3.0, 0.0, 0.0]]);
+}

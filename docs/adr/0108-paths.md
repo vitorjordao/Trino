@@ -82,11 +82,10 @@ offset, and of what an instance's overrides give its parts. Each of these is one
   far a drag goes. The grid is a place, so with it on the new point is on it at once, in the ways its
   segment goes, unless that is where one of the segment's ends is, give or take a hundredth of a step (an end
   that was computed is not on the grid to the last digit).
-- **Ctrl + click on a point takes it out**, and so does **Delete** with the mouse on it. A drag with Ctrl is
-  still a drag, with the magnet the other way round. While Delete is held its key repeats go to nobody: the
-  next one would delete the entity.
-  Pressed again it does nothing either, until the mouse leaves the place (8 pixels, what grabs a dot: a hand on
-  the keyboard moves it a little) or clicks.
+- **Ctrl + click on a point takes it out**, and so does **Delete** with the mouse on it. A drag with Ctrl is still a
+  drag, of the dot it began on, with the magnet the other way round. While Delete is held its key repeats go to
+  nobody: the next one would delete the entity. After either of the two, Delete pressed again does nothing, until the
+  mouse leaves the place (8 pixels, what grabs a dot: a hand on the keyboard moves it a little) or clicks.
 - With Shift or Ctrl held, the view says what a click would do, and shows the new point where it would be.
   A dot under the mouse comes before the line that goes through it.
 - **A path's point comes before a center at the same place**, the collider's offset or a `Point`. A path mostly

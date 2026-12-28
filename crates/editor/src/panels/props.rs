@@ -5,13 +5,15 @@
 //! Showing a value never writes it: one the schema refuses stays as the file
 //! has it, with a warning, until somebody edits it.
 
+use std::cell::OnceCell;
+
 use eframe::egui::{self, RichText};
 use trino_core::Mat34;
 use trino_scene::curve::{KeyDef, TangentDef, WrapDef};
 use trino_scene::props::{block_label, numbered};
 use trino_scene::schema::{FieldSchema, GizmoShape, KindSchema, PROPS_SCHEMA_FILE, PropsSchema};
 use trino_scene::{
-    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Override,
+    BlockOverride, BlockRef, ColliderOverride, CurveProp, DrawItem, Entity, Library, Override,
     PrefabInstance, PropField, PropValue, PropsComponent, Resolved,
 };
 
@@ -972,10 +974,13 @@ pub struct Parts<'a> {
     pub items: &'a [DrawItem],
     /// The name of its root there (`post/turret`).
     pub root: String,
-    /// Where the instance is, and its parts as it has them: for the ones that
-    /// are hidden, which the view does not have.
+    /// Where the instance is, and what it is: for the parts that are hidden,
+    /// which the view does not have.
     pub at: Option<Mat34>,
-    pub tree: Option<Entity>,
+    pub lib: &'a Library,
+    pub inst: PrefabInstance,
+    /// Its parts as it has them, worked out for the first hidden one asked for.
+    pub tree: OnceCell<Option<Entity>>,
 }
 
 impl Parts<'_> {
@@ -988,7 +993,8 @@ impl Parts<'_> {
         };
         let shown = self.items.iter().find(|i| is(&i.name));
         shown.map(|i| i.matrix).or_else(|| {
-            let mut part = self.tree.as_ref()?;
+            let own = || self.lib.expand(&self.inst).ok().map(|(own, _)| own);
+            let mut part = self.tree.get_or_init(own).as_ref()?;
             let mut at = self.at?.mul(&part.transform.matrix());
             for name in target.split('/').filter(|n| !n.is_empty()) {
                 part = part.children.iter().find(|c| c.name == name)?;
@@ -1254,7 +1260,57 @@ pub fn stale(ui: &mut egui::Ui, root: &Entity, inst: &mut PrefabInstance) {
 
 #[cfg(test)]
 mod tests {
+    use trino_core::Vec3;
+
     use super::*;
+
+    /// The whole prefab is copied for a hidden part alone: an instance's
+    /// Inspector is drawn on every frame.
+    #[test]
+    fn only_a_hidden_part_makes_the_instances_tree() {
+        let mut root = Entity::new("post");
+        for (name, x) in [("seen", 1.0), ("unseen", 2.0)] {
+            let mut part = Entity::new(name);
+            part.transform.pos = [x, 0.0, 0.0];
+            part.visible = name == "seen";
+            root.children.push(part);
+        }
+        let mut lib = Library::default();
+        let prefab = trino_scene::Prefab::new(root);
+        lib.prefabs.insert("prefabs/post".into(), prefab);
+        let inst = PrefabInstance::new("prefabs/post");
+        let mut e = Entity::new("e");
+        e.prefab = Some(inst.clone());
+        let mut scene = trino_scene::Scene::new("s");
+        scene.entities.push(e);
+        let resolved = trino_scene::resolve(&scene, &lib, 0.0);
+        let choices = Choices {
+            assets: Vec::new(),
+            scene: &resolved,
+            prefab_root: None,
+        };
+        let parts = Parts {
+            schema: None,
+            choices: &choices,
+            collider: crate::panels::inspector::ColliderChoices {
+                models: &[],
+                layers: &[],
+                path: None,
+            },
+            items: &resolved.items,
+            root: "e/post".into(),
+            at: Some(Mat34::IDENTITY),
+            lib: &lib,
+            inst,
+            tree: OnceCell::new(),
+        };
+        let x = |part: &str| parts.place(part).map(|at| at.transform_point(Vec3::ZERO).x);
+        assert_eq!(x("seen"), Some(1.0));
+        assert!(parts.tree.get().is_none(), "the view had it");
+        assert_eq!(x("unseen"), Some(2.0));
+        assert!(parts.tree.get().is_some());
+        assert_eq!(x("none"), None);
+    }
 
     #[test]
     fn another_kind_keeps_the_values_that_fit() {

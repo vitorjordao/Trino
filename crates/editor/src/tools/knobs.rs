@@ -1135,12 +1135,12 @@ pub struct Shown {
     new: Option<(usize, Dot, Vec3)>,
     /// A click takes the hot one out.
     goes: bool,
-    /// Delete took a point out.
+    /// A point was taken out, by Delete or by a click.
     deleted: bool,
 }
 
 impl Shown {
-    /// Was Delete for a point, and not for the entity?
+    /// Was a point taken out? A Delete here and now is not for the entity.
     pub fn deleted(&self) -> bool {
         self.deleted
     }
@@ -1197,7 +1197,9 @@ impl Tools {
             && let Some(at) = out.or(again).or(mouse.press).or(mouse.over)
         {
             let way = again.or(mouse.press).map_or(Vec2::ZERO, gone);
-            let first = mouse.removes || mouse.delete;
+            // (A drag with Ctrl is a drag, of the dot it began on.)
+            let drags = again.is_some() || mouse.starts;
+            let first = mouse.delete || (mouse.removes && !drags);
             let u = first.then(|| point(at)).flatten();
             let u = u.or_else(|| under(&shown.things, proj, at, way, false));
             shown.on = u.is_some();
@@ -1248,7 +1250,7 @@ impl Tools {
                 // (One held is let go: its drag and this are one edit.)
                 self.end_dot();
                 done = shown.things[i].without(dot).map(|t| (i, t));
-                (shown.hot, shown.deleted) = (None, mouse.delete);
+                (shown.hot, shown.deleted) = (None, true);
             }
         }
         if let Some((i, now)) = done {

@@ -709,8 +709,8 @@ since #122.
     placed in the world first, since a curve does not survive an uneven scale.
   - The Shape tool moves its points, adds one (Shift on the line) and deletes one (Ctrl + click, Delete over it):
     `tools/points.rs` has the sums, `tools/knobs.rs` the gestures. A path's point comes before a center at its
-    place. What the view takes a key for it also takes the key's repeats and next taps for
-    (`Viewport::{deleting, deleted_at}`): they would be the entity's.
+    place. What the view takes a key for it also takes the key's repeats and next taps for, and the Delete
+    after a Ctrl + click (`Viewport::{deleting, deleted_at}`): they would be the entity's.
   - A point written twice is a corner in a smooth path. `Path::segment` is one segment for many places on it.
   - Lengths are measured where the entity is, hidden or not: axes under a stretched parent are not square.
   - Tests: `crates/core/tests/path.rs`, `tools/{prop_gizmo,points}.rs`, `tools/knobs/tests.rs`,

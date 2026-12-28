@@ -41,6 +41,9 @@ fn it_goes_through_its_points_to_the_bit_and_does_not_jump() {
         for s in 0..path.segments() {
             assert_eq!(path.point(s, 0.0), Some(CORNER[s]));
             assert_eq!(path.point(s, 1.0), Some(CORNER[(s + 1) % 4]));
+            // Past its ends it stays on them.
+            assert_eq!(path.point(s, -0.5), Some(CORNER[s]));
+            assert_eq!(path.point(s, 1.5), Some(CORNER[(s + 1) % 4]));
             // Beside its ends too, and no step is longer than the others by much.
             for (t, end) in [(1e-4, CORNER[s]), (1.0 - 1e-4, CORNER[(s + 1) % 4])] {
                 assert!(dist(path.point(s, t).unwrap(), end) < 0.01, "{path:?} {s}");

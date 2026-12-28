@@ -652,3 +652,108 @@ fn points_of(scene: &Scene, name: &str, block: usize) -> Vec<[f32; 3]> {
     let e = entity_of(scene, name);
     list(&e.blocks().nth(block).unwrap().fields, "stops")
 }
+
+/// After a point is taken out, by Delete or by Ctrl + click, Delete is nobody's
+/// while the mouse is about there: the entity would be the next.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn after_a_point_delete_does_not_take_the_entity() {
+    for by_key in [true, false] {
+        let Some((mut h, _tmp, repo)) = editor() else {
+            return;
+        };
+        let loaded = scene(&h);
+        shape(&mut h, "guard");
+        let p = px(&h, on_path(&h, "guard", 0, 1, 0.0));
+        h.hover_at(p);
+        h.run_steps(2);
+        if by_key {
+            // Held down while the mouse goes away: nothing more.
+            press(&mut h, true);
+            assert_eq!(points(&h, "guard", 0).len(), 2);
+            h.hover_at(p + Vec2::new(0.0, -60.0));
+            h.run_steps(2);
+            for _ in 0..3 {
+                press(&mut h, true);
+            }
+            press(&mut h, false);
+            assert_eq!(scene(&h).entities.len(), loaded.entities.len());
+            one_step(&mut h, "guard", &loaded);
+            h.hover_at(p);
+            h.run_steps(2);
+            press(&mut h, true);
+            press(&mut h, false);
+        } else {
+            // (`click_with` takes the mouse away after it: here it stays.)
+            h.input_mut().modifiers = ctrl();
+            for pressed in [true, false] {
+                h.event(Event::PointerButton {
+                    pos: p,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: ctrl(),
+                });
+                h.run_steps(1);
+            }
+            h.input_mut().modifiers = Modifiers::NONE;
+            h.run_steps(3);
+        }
+        assert_eq!(points(&h, "guard", 0).len(), 2, "{by_key}");
+        for (off, entities) in [(0.0, 0), (3.0, 0), (7.0, 0), (10.0, 1)] {
+            h.hover_at(p + Vec2::new(0.0, -off));
+            h.run_steps(2);
+            press(&mut h, true);
+            press(&mut h, false);
+            let gone = loaded.entities.len() - scene(&h).entities.len();
+            assert_eq!(gone, entities, "{by_key}, {off} px away");
+        }
+        no_errors(&h);
+        leave_temp_project(&repo);
+    }
+}
+
+/// A hidden instance's part, under a root and a parent part with places of
+/// their own and with one itself, is measured as when it is shown.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_hidden_part_is_measured_where_it_would_be() {
+    let one = |name: &str, visible: bool| {
+        format!(
+            r#"(name: "{name}", visible: {visible},
+                transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 1.0, 1.0)),
+                prefab: Some((path: "prefabs/deep", overrides: [(target: "side/post", props: [
+                    (key: "track", value: Vec3s([(0.0, 0.0, 0.0), (0.0, 0.0, 1.0), (2.0, 0.0, 1.0)])),
+                ])])))"#
+        )
+    };
+    let (seen, unseen) = (one("seen", true), one("unseen", false));
+    let text = format!(r#"(version: 11, name: "deep", entities: [{seen}, {unseen}])"#);
+    let prefab = r#"(version: 8, root: (name: "deep",
+        transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 3.0)), children: [
+            (name: "side",
+            transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 2.0)), children: [
+                (name: "post",
+                transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.5, 1.0, 1.0)),
+                props: Some((kind: "rail", fields: [
+                    (key: "track", value: Vec3s([])), (key: "loop", value: Bool(true)),
+                ])))])]))"#;
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(WIDE, |_, to| {
+        std::fs::write(to.join("scenes/showcase.scene.ron"), &text).unwrap();
+        std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
+        std::fs::write(to.join("prefabs/deep.prefab.ron"), prefab).unwrap();
+    }) else {
+        return;
+    };
+    h.state_mut().scene_view.cam = OrbitCam::default();
+    h.run_steps(6);
+    let says = "0\u{2013}1: 6.00 m, 1\u{2013}2: 6.00 m, 2\u{2013}0: 8.49 m";
+    select(&mut h, &["seen"]);
+    h.get_by_label_contains("More (1 own)").click_accesskit();
+    h.run_steps(8);
+    h.get_by_label(says);
+    select(&mut h, &["unseen"]);
+    h.run_steps(4);
+    h.get_by_label(says);
+    no_errors(&h);
+    leave_temp_project(&repo);
+}

@@ -4798,6 +4798,7 @@ impl App {
             self.simulate_controller,
         ) {
             Ok(session) => {
+                let left_out = session.left_out;
                 self.game_view.play = Some(session);
                 self.focus_tab = Some(Tab::Game);
                 self.log.toast(
@@ -4807,6 +4808,17 @@ impl App {
                         icon::PLAY
                     ),
                 );
+                if left_out > 0 {
+                    self.log.toast(
+                        Level::Warn,
+                        format!(
+                            "{} Play here has room for {} entities: {left_out} of this scene's are \
+                             not in it. Play this scene, in its own window, has them all.",
+                            icon::WARNING,
+                            showcase::CAPACITY
+                        ),
+                    );
+                }
             }
             Err(e) => self.log.toast(Level::Error, e),
         }

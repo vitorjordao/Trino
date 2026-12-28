@@ -294,6 +294,9 @@ pub struct PlaySession {
     effects: Effects,
     /// The quality's share of the effects' particles.
     pub particle_scale: f32,
+    /// Entities of the scene the runtime has no room for: it is the engine's
+    /// sample game, whose memory is fixed ([`showcase::CAPACITY`]).
+    pub left_out: usize,
 }
 
 impl PlaySession {
@@ -340,6 +343,7 @@ impl PlaySession {
             &baked,
             Vec2::new(screen.0 as f32, screen.1 as f32),
         ));
+        let left_out = baked.nodes().count().saturating_sub(game.world.len());
         // TSCN carries no AO (consoles bake theirs): the scene's own.
         game.ao = scene.environment.core_ao();
         game.linear_light = scene.environment.core_linear_light();
@@ -368,6 +372,7 @@ impl PlaySession {
             held: false,
             due: 0,
             scene_name: scene.name.clone(),
+            left_out,
         })
     }
 

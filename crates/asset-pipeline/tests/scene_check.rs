@@ -250,3 +250,55 @@ fn a_problem_says_who_else_finds_it() {
     assert!(!prefab.is_empty(), "{:#?}", r.problems);
     assert!(prefab.iter().any(|p| p.resolved), "{prefab:#?}");
 }
+
+/// A message about one block of several (`post [door #2]: ..`, ADR 0097)
+/// leads to the entity that has it, and so does what an instance changes in a
+/// block its prefab has not, hidden or not.
+#[test]
+fn a_problem_of_a_block_leads_to_its_entity() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "assets/manifest.toml", "version = 1\n");
+    write(
+        root,
+        "prefabs/gate.prefab.ron",
+        r#"(version: 11, root: (name: "gate", props: Some((kind: "door"))))"#,
+    );
+    let gone = r#"prefab: Some((path: "prefabs/gate", overrides: [
+        (target: "", blocks: [(kind: "door", nth: 1, enabled: false)])]))"#;
+    let scene = |name: &str, lift: &str, more: &str| {
+        let text = format!(
+            r#"(version: 13, name: "{name}", entities: [(name: "yard", children: [
+                (name: "post", blocks: [(kind: "door"), (kind: "door", fields: [
+                    (key: "lift", value: {lift}), (key: "cue", value: Asset("sounds/none"))])]),
+                {more}])])"#
+        );
+        write(root, &format!("scenes/{name}.scene.ron"), &text);
+    };
+    scene("a", "F32(0.5)", "");
+    let more = format!(r#"(name: "seen", {gone}), (name: "off", visible: false, {gone})"#);
+    scene("b", "I32(1)", &more);
+    let r = check(root);
+    let b = of(&r, "b.scene.ron");
+    let at = |want: &str| {
+        let mut of_it = b.iter().filter(|(_, m)| m.contains(want));
+        let first = of_it.next().unwrap_or_else(|| panic!("{want}: {b:?}"));
+        assert!(of_it.next().is_none(), "{want} said twice: {b:?}");
+        first.0
+    };
+    assert_eq!(at("post [door #2]: props `lift` is i32"), Some(&[0, 0][..]));
+    assert_eq!(at("names the asset `sounds/none`"), Some(&[0, 0][..]));
+    assert_eq!(at("yard/seen: override of"), Some(&[0, 1][..]));
+    assert_eq!(at("yard/off: override of"), Some(&[0, 2][..]));
+    // A prefab says it too, whether a scene uses it or not.
+    let wrap = format!(r#"(version: 11, root: (name: "wrap", children: [(name: "in", {gone})]))"#);
+    write(root, "prefabs/wrap.prefab.ron", &wrap);
+    let r = check(root);
+    let said = of(&r, "wrap.prefab.ron");
+    let want =
+        "wrap/in: override of `` changes its block `door #2`, which the prefab does not have";
+    assert_eq!(said, [(Some(&[0, 0][..]), want)]);
+    let clash = r.problems.iter().find(|p| p.message.contains("is i32"));
+    let other = clash.unwrap().across.as_ref().unwrap();
+    assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
+}

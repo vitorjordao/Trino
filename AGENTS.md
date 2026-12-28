@@ -647,6 +647,11 @@ since #122.
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
     whole canonical text. `lost_comments` is what the editor then says it lost.
   - Tests: `crates/scene/tests/{props_schema,save_over,instance_overrides}.rs`, `ui_tests.rs`.
+- **Several blocks of props (2026-12-27, ADR 0097, issue #325):** one block is `Entity::props`, several
+  are `Entity::blocks` (scene v13, prefab v11): read `Entity::blocks()` / `DrawItem::blocks()`, never
+  `props` alone; write `set_blocks`. TSCN v17 only for a node with several or a disabled one: an entry per
+  block in the props section, the disabled flag in the top bit of the kind's length. `BlockOverride` names
+  a block by (kind, nth from 0). Tests: `crates/scene/tests/blocks.rs`.
 - **Tag list, Problems tab, kept edits (2026-12-27, ADR 0104, issue #335):** no format changes.
   - `assets/tags.ron` (`trino_scene::tags`, `Library::tags`), optional: with it `scene check` refuses
     any other tag and the Inspector's "+ tag" menu offers the list. The bake does not ask.

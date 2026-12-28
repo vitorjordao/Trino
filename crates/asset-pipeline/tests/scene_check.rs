@@ -1256,21 +1256,26 @@ fn a_level_that_does_not_parse_has_no_false_mistakes_in_its_parts() {
     assert!(!own.unwrap().message.contains("parts"), "{own:?}");
     std::fs::remove_file(&alone).unwrap();
 
-    // Another level lists one of them, and the broken one too.
-    let lake = r#"(version: 17, name: "lake", parts: ["bay", "bay/south"], entities: [])"#;
-    write(root, "scenes/lake.scene.ron", lake);
-    let r = check(root);
-    assert_eq!(r.problems.len(), 2, "{:#?}", r.problems);
-    let own = r.problems.iter().filter(|p| p.file.as_ref() == Some(&bay));
-    assert_eq!(own.count(), 1, "once, from both: {:#?}", r.problems);
-    let gate = r.problems.iter().find(|p| p.message.contains("`lever`"));
-    let gate = gate.unwrap();
-    assert_eq!(gate.levels, [root.join("scenes/lake.scene.ron")]);
-    assert!(gate.shared, "the bay has it too");
+    // Another level lists one of them, and the broken one too; read before the
+    // bay itself is, or after it.
+    for name in ["aqua", "lake"] {
+        let other =
+            format!(r#"(version: 17, name: "{name}", parts: ["bay", "bay/south"], entities: [])"#);
+        let file = format!("scenes/{name}.scene.ron");
+        write(root, &file, &other);
+        let r = check(root);
+        assert_eq!(r.problems.len(), 2, "{name}: {:#?}", r.problems);
+        let own = r.problems.iter().filter(|p| p.file.as_ref() == Some(&bay));
+        assert_eq!(own.count(), 1, "{name}, once: {:#?}", r.problems);
+        let gate = r.problems.iter().find(|p| p.message.contains("`lever`"));
+        let gate = gate.unwrap();
+        assert_eq!(gate.levels, [root.join(&file)]);
+        assert!(gate.shared, "the bay has it too");
+        std::fs::remove_file(root.join(file)).unwrap();
+    }
 
     let south = root.join("scenes/bay/south.scene.ron");
     std::fs::write(&bay, text.replace("] entities", "], entities")).unwrap();
-    std::fs::remove_file(root.join("scenes/lake.scene.ron")).unwrap();
     std::fs::write(&south, b"(version: 13, name: \"\xff\")").unwrap();
     let r = check(root);
     assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);

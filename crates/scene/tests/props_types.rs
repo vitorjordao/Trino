@@ -838,7 +838,7 @@ fn a_tool_writes_the_schema_with_a_fixed_text() {
                     ..FieldSchema::new("opens", PropValue::Block(BlockRef::default()))
                 },
                 FieldSchema {
-                    gizmo: Some(trino_scene::schema::PropGizmo::Sphere),
+                    gizmo: Some(trino_scene::schema::GizmoShape::Sphere.into()),
                     ..FieldSchema::new("sight", PropValue::F32(4.0))
                 },
             ],

@@ -2,6 +2,8 @@
 //! materials, expanded prefab instances. The editor viewport renders this
 //! list every frame; [`crate::codegen`] bakes it into game code.
 
+use std::collections::HashSet;
+
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
     AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
@@ -302,15 +304,6 @@ impl Resolved {
             self.warned.resize(self.warnings.len(), path.to_vec());
         }
     }
-
-    /// A props problem: a warning every tool shows, and an error for the
-    /// tools that write the scene out ([`Resolved::props_errors`]).
-    fn props_problem(&mut self, message: String) {
-        if !self.props_errors.contains(&message) {
-            self.warnings.push(message.clone());
-            self.props_errors.push(message);
-        }
-    }
 }
 
 impl Resolved {
@@ -376,6 +369,22 @@ struct Ctx<'a> {
     /// Name path of the prefab instance's root the entities being visited
     /// belong to (what `./x` in a prop reference is relative to).
     scope: Option<String>,
+    /// The props problems so far and whose each is.
+    said: HashSet<(Vec<usize>, String)>,
+}
+
+impl Ctx<'_> {
+    /// A props problem of the scene's entity at `owner`: a warning every tool
+    /// shows, and an error for the ones that write the scene out
+    /// ([`Resolved::props_errors`]). Once for each entity, whatever the names:
+    /// two of one name may be in two files of a level. With no `owner`, once
+    /// in the scene (what is wrong with a prefab, however many instances).
+    fn props_problem(&mut self, owner: &[usize], message: String) {
+        if self.said.insert((owner.to_vec(), message.clone())) {
+            self.out.warnings.push(message.clone());
+            self.out.props_errors.push(message);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -411,6 +420,7 @@ pub fn resolve_for(scene: &Scene, lib: &Library, time: f32, target: Target) -> R
         cells: Vec::new(),
         portals: Vec::new(),
         scope: None,
+        said: HashSet::new(),
     };
     let p2 = Parent2D {
         pos: [0.0; 2],
@@ -648,12 +658,13 @@ fn link_props(ctx: &mut Ctx) {
         problems.push(e);
     }
     for (i, p) in problems.into_iter().enumerate() {
-        ctx.out.props_problem(p);
         // (The writer's own is the whole scene's.)
         let owner = problem_of
             .get(i)
-            .map(|&item| ctx.out.items[item].owner.clone());
-        ctx.out.warn_of(&owner.unwrap_or_default());
+            .map(|&item| ctx.out.items[item].owner.clone())
+            .unwrap_or_default();
+        ctx.props_problem(&owner, p);
+        ctx.out.warn_of(&owner);
     }
     ctx.out.props = resolved;
 }
@@ -1013,10 +1024,10 @@ fn visit(
     for (nth, p) in crate::props::numbered(e.blocks()) {
         let at = crate::props::at_block(&name, many, &p.kind, nth);
         for problem in p.problems() {
-            ctx.out.props_problem(format!("{at}: {problem}"));
+            ctx.props_problem(owner, format!("{at}: {problem}"));
         }
         for problem in ctx.lib.props_schema.iter().flat_map(|s| s.check(p)) {
-            ctx.out.props_problem(format!("{at}: {problem}"));
+            ctx.props_problem(owner, format!("{at}: {problem}"));
         }
         let mut abs = p.clone();
         let scope = ctx.scope.clone();
@@ -1033,7 +1044,7 @@ fn visit(
             });
         }
         for m in bad {
-            ctx.out.props_problem(m);
+            ctx.props_problem(owner, m);
         }
         blocks.push(abs);
     }
@@ -1097,7 +1108,7 @@ fn visit(
                     }
                     let (said, props) = ctx.lib.instance_problems(inst);
                     for p in props {
-                        ctx.out.props_problem(format!("{name}: {p}"));
+                        ctx.props_problem(owner, format!("{name}: {p}"));
                     }
                     let said = said.into_iter().map(|p| format!("{name}: {p}"));
                     ctx.out.warnings.extend(said);
@@ -1105,7 +1116,7 @@ fn visit(
                         // (Once per variant, however many instances.)
                         let (said, props) = ctx.lib.variant_problems(&inst.path);
                         for p in props {
-                            ctx.out.props_problem(p);
+                            ctx.props_problem(&[], p);
                         }
                         for p in said {
                             if !ctx.out.warnings.contains(&p) {
@@ -1116,8 +1127,7 @@ fn visit(
                         // file names one entity for every instance (once per
                         // prefab, however many instances).
                         for p in prefab.absolute_refs() {
-                            ctx.out
-                                .props_problem(format!("prefab `{}`: {p}", inst.path));
+                            ctx.props_problem(&[], format!("prefab `{}`: {p}", inst.path));
                         }
                     }
                     ctx.stack.push(inst.path.clone());

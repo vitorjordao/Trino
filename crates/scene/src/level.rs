@@ -41,7 +41,33 @@ pub struct Part {
     pub broken: Option<String>,
 }
 
+/// The file at `path` as the disk has it: a link, or a name in another case
+/// where the disk makes no difference, is one file under two names. One that is
+/// not there is in its folder as the disk has that.
+pub fn real_file(path: &Path) -> PathBuf {
+    let real = |p: &Path| match p.as_os_str().is_empty() {
+        true => std::fs::canonicalize("."),
+        false => std::fs::canonicalize(p),
+    };
+    let in_folder = || Some(real(path.parent()?).ok()?.join(path.file_name()?));
+    let there = real(path).ok().or_else(in_folder);
+    there.unwrap_or_else(|| crate::library::clean(path))
+}
+
 impl Part {
+    /// What is wrong with the file itself, when that is why it is broken: its
+    /// text is no scene. Any other reason is about the list it is in.
+    pub fn own_problem(&self) -> Option<&str> {
+        let why = self.broken.as_deref()?;
+        let at = format!("`: {}: ", self.file.display());
+        why.split_once(&at).map(|(_, why)| why)
+    }
+
+    /// Does the file list parts of its own? Then it is a level, and in no other.
+    pub fn is_level(&self) -> bool {
+        self.broken.is_some() && Scene::from_ron(&self.text).is_ok_and(|own| !own.parts.is_empty())
+    }
+
     /// The text of this part, the `i`-th (from 0) of the level `scene`, when
     /// it is not the one its file has any more: only the edited files of a
     /// level are written. A broken part's never is.
@@ -97,15 +123,12 @@ impl Level {
             parts: Vec::new(),
             scene,
         };
-        // The files as the disk has them: a link, or a name in other case where
-        // the disk makes no difference, is the same file under two names.
-        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
-        let own = real(path);
+        let own = real_file(path);
         let mut seen = BTreeSet::new();
         for i in 0..level.scene.parts.len() {
             let name = &level.scene.parts[i];
             let refused = part_name_problem(name).or_else(|| {
-                let file = real(&part_file(path, name));
+                let file = real_file(&part_file(path, name));
                 if file == own {
                     Some("a level is not a part of itself".into())
                 } else if i >= u16::MAX as usize {
@@ -257,16 +280,18 @@ pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
     files.iter().filter_map(listed).collect()
 }
 
-/// `files` without the ones another of them has as a part: what a tool goes
-/// through to see each entity of a project once, where it is. One with parts of
-/// its own stays: it is in no level, whatever lists it, and what is in its parts
-/// is seen nowhere else.
+/// `files` without the ones another of them has as a part, under whatever name
+/// ([`real_file`]): what a tool goes through to see each entity of a project
+/// once, where it is. One with parts of its own stays: it is in no level,
+/// whatever lists it, and what is in its parts is seen nowhere else.
 pub fn without_parts(mut files: Vec<PathBuf>) -> Vec<PathBuf> {
     let levels = parts_of(&files);
-    let mut parts: BTreeSet<PathBuf> = levels.iter().flat_map(|(_, p)| p.clone()).collect();
+    let parts = levels.iter().flat_map(|(_, parts)| parts);
+    let mut parts: BTreeSet<PathBuf> = parts.map(|p| real_file(p)).collect();
     for (level, _) in &levels {
-        parts.remove(level);
+        parts.remove(&real_file(level));
     }
-    files.retain(|f| !parts.contains(f));
+    // (Most projects have no level.)
+    files.retain(|f| parts.is_empty() || !parts.contains(&real_file(f)));
     files
 }

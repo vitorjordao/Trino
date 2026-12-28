@@ -2340,6 +2340,20 @@ pub fn rotation_mismatches(
         "" => e.name.clone(),
         _ => format!("{parent}/{}", e.name),
     };
+    own_rotation_mismatches(e, &name, prefabs, out);
+    for c in &e.children {
+        rotation_mismatches(c, &name, prefabs, out);
+    }
+}
+
+/// [`rotation_mismatches`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+fn own_rotation_mismatches(
+    e: &Entity,
+    name: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     let own = e.transform.rotation_mismatch();
     out.extend(own.map(|p| format!("{name}: {p}")));
     for (inst, prefab) in e
@@ -2352,13 +2366,25 @@ pub fn rotation_mismatches(
             let wrong = part.and_then(|p| o.transform.over(p.transform).rotation_mismatch());
             out.extend(wrong.map(|p| format!("{name}: the override of `{}`: {p}", o.target)));
         }
-        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+        for (at, a) in inst.added_at(name, &prefab.root.name) {
             rotation_mismatches(a, &at, prefabs, out);
         }
     }
-    for c in &e.children {
-        rotation_mismatches(c, &name, prefabs, out);
-    }
+}
+
+/// What the file does with `e`, whose name path is `name`, and maybe was not
+/// meant to: [`prefab::ambiguous_overrides`], [`prefab::first_block_overrides`]
+/// and [`rotation_mismatches`]. Not of what is below it, so a tool that goes
+/// through a scene knows whose each message is.
+pub fn entity_notes(
+    e: &Entity,
+    name: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    prefab::own_ambiguous_overrides(e, name, prefabs, out);
+    prefab::own_first_block_overrides(e, name, prefabs, out);
+    own_rotation_mismatches(e, name, prefabs, out);
 }
 
 /// The `quat`s `e` has that are no rotation ([`Transform::quat_problem`]):

@@ -929,8 +929,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
 - New structural edits go through `Cmd` (undo + echo guards stay correct).
 - Watcher paths are compared without `./` (`Library::logical_for_file` normalizes) — use
   root `Path::new("")`, never `"."`.
-- Views re-render only when their `RenderKey` changes; request a repaint for anything
-  animated (toasts, flashes, camera easing).
+- Views re-render only when their `RenderKey` changes, so it names everything that changes
+  the picture: a toggle, and the end of a preview or of a flash as much as its start. What
+  it leaves out stays on screen as it was: a still view is not drawn again later. What
+  plays raises `App::rev` on every frame (`has_anim`: on the PC, or on the console the Game
+  view shows). A new input of a view's picture goes in the key and in
+  `ui_tests_kept.rs::a_still_view_shows_each_change_of_its_picture`. Request a repaint for
+  anything animated (toasts, flashes, camera easing).
 - Hand-painted widgets must expose `widget_info` (accessibility), otherwise screen
   readers and the kittest flows cannot find them (see the Hierarchy rows).
 - Extend `ui_tests.rs` for new panel flows (run them with `cargo test -p trino-editor

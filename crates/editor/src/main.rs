@@ -86,6 +86,8 @@ mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]
+mod ui_tests_large;
+#[cfg(test)]
 mod ui_tests_shell;
 mod unity;
 mod update;

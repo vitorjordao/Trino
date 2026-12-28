@@ -10,9 +10,40 @@
 //!             (key: "sight", default: F32(4.0), min: 0.5, unit: "m", gizmo: Sphere),
 //!             (key: "path", default: Vec3s([]), gizmo: Path, help: "Where it walks"),
 //!         ]),
+//!         (kind: "zone", fields: [
+//!             (key: "size", default: Vec3((2.0, 2.0, 2.0)), min: 0.0,
+//!              gizmo: Box(offset: "center", color: (255, 120, 60), label: "Pushes")),
+//!             (key: "center", default: Vec3((0.0, 1.0, 0.0))),
+//!         ]),
 //!     ],
 //! )
 //! ```
+//!
+//! The types of issue #326 (ADR 0098) say more:
+//!
+//! ```ron
+//! (key: "mode", default: Enum("walk"), options: ["idle", "walk", "run"]),
+//! (key: "hurt_by", default: Flags([]), options: ["fire", "ice"]),
+//! (key: "stops", default: Structs([]), fields: [
+//!     (key: "at", default: Vec3((0.0, 0.0, 0.0))),
+//!     (key: "wait", default: F32(1.0), min: 0.0, unit: "s"),
+//! ]),
+//! (key: "opens", default: Block((entity: "")), block: "door"),
+//! (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.0)]))),
+//! ```
+//!
+//! ## Written by a tool
+//!
+//! The file may be generated from the project's own code. What such a tool can
+//! rely on: `version` stays 1 while a file written today reads the same (a new
+//! release only adds fields that may be left out), the order of `kinds` and of
+//! `fields` is only the order the editor shows, and **the order of `options`
+//! is what is baked** (the index, or the bit): add new ones at the end or bake
+//! the scenes again. An unknown field is an error, so a file for a newer
+//! engine is refused and not misread. [`PropsSchema`] can be built in Rust
+//! ([`FieldSchema::new`], then what else there is to say) and written with
+//! [`PropsSchema::to_ron`]; [`PropsSchema::problems`] says what is wrong with
+//! one. The same schema is always the same text.
 //!
 //! A field's type is its default's: the notation is the one scenes use
 //! ([`PropValue`]). With the file, `scene check`, the bake and `scene export`
@@ -28,8 +59,8 @@ use serde::{Deserialize, Serialize};
 use trino_core::PropKind;
 
 use crate::anim::{bare, bare_ser};
-use crate::prefab::{Prefab, find_by_name_path_ref};
-use crate::props::PropType;
+use crate::prefab::Prefab;
+use crate::props::{Given, MAX_FLAGS, MAX_STRUCT_DEPTH, NO_ASSET, PropType};
 use crate::{Entity, PropField, PropValue, PropsComponent};
 
 pub const PROPS_SCHEMA_FILE: &str = "assets/props.schema.ron";
@@ -88,13 +119,43 @@ pub struct FieldSchema {
         skip_serializing_if = "Option::is_none"
     )]
     pub gizmo: Option<PropGizmo>,
+    /// What an `Enum` or a `Flags` (at most [`MAX_FLAGS`]) chooses from: the
+    /// game reads the position, or that bit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<String>,
+    /// The fields of a `Struct`, or of each of a `Structs`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fields: Vec<FieldSchema>,
+    /// The kind of the block a `Block` points at.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub block: String,
 }
 
-/// How the Scene view shows a field of the selected entity. Lengths are the
-/// world's: a gizmo moves and turns with its entity, and the entity's scale
-/// does not change it.
+/// How the Scene view shows a field of the selected entity (ADR 0102), and
+/// what its Shape tool drags: `gizmo: Sphere`, or with options
+/// `gizmo: Box(offset: "center", color: (255, 120, 60), label: "Pushes")`.
+///
+/// It moves and turns with its entity. Lengths are the world's: the entity's
+/// scale does not change them unless `scaled` says so. What is the same for
+/// every entity is written here; what is not is another field of the block,
+/// named by its key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PropGizmo {
+    pub shape: GizmoShape,
+    /// The key of the `Vec3` that says where its center is from the entity.
+    pub offset: Option<String>,
+    /// It takes the entity's scale, as a collider does.
+    pub scaled: bool,
+    pub color: Option<[u8; 3]>,
+    /// Which way it goes: along a `Path`, to a `Point`, out of a `Sphere` or
+    /// a `Box` along the entity's +Z.
+    pub arrow: bool,
+    /// Shown beside it, instead of the field's key.
+    pub label: String,
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PropGizmo {
+pub enum GizmoShape {
     /// An `F32`: a radius around the entity.
     Sphere,
     /// A `Vec3`: the full size of a box centered on the entity.
@@ -105,15 +166,117 @@ pub enum PropGizmo {
     Path,
 }
 
-impl PropGizmo {
+impl GizmoShape {
     /// The type of field it can show.
     pub fn ty(self) -> PropType {
         let (kind, list) = match self {
-            PropGizmo::Sphere => (PropKind::F32, false),
-            PropGizmo::Box | PropGizmo::Point => (PropKind::Vec3, false),
-            PropGizmo::Path => (PropKind::Vec3, true),
+            GizmoShape::Sphere => (PropKind::F32, false),
+            GizmoShape::Box | GizmoShape::Point => (PropKind::Vec3, false),
+            GizmoShape::Path => (PropKind::Vec3, true),
         };
         PropType { kind, list }
+    }
+}
+
+impl From<GizmoShape> for PropGizmo {
+    fn from(shape: GizmoShape) -> Self {
+        PropGizmo {
+            shape,
+            offset: None,
+            scaled: false,
+            color: None,
+            arrow: false,
+            label: String::new(),
+        }
+    }
+}
+
+/// The options of a [`PropGizmo`], as they are written.
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
+struct GizmoOptions {
+    #[serde(deserialize_with = "bare")]
+    offset: Option<String>,
+    scaled: bool,
+    #[serde(deserialize_with = "bare")]
+    color: Option<[u8; 3]>,
+    arrow: bool,
+    label: String,
+}
+
+/// A [`GizmoShape`] with its options.
+#[derive(Deserialize)]
+enum WithOptions {
+    Sphere(GizmoOptions),
+    Box(GizmoOptions),
+    Point(GizmoOptions),
+    Path(GizmoOptions),
+}
+
+impl PropGizmo {
+    fn parse(text: &str) -> Result<Self, String> {
+        // (An enum's variant is written with its options or without, never
+        // both: the shape alone is another type.)
+        if let Ok(shape) = ron::from_str::<GizmoShape>(text) {
+            return Ok(shape.into());
+        }
+        let (shape, o) = match ron::Options::default()
+            .with_default_extension(ron::extensions::Extensions::UNWRAP_VARIANT_NEWTYPES)
+            .from_str(text)
+            .map_err(|e| format!("gizmo: {}", e.code))?
+        {
+            WithOptions::Sphere(o) => (GizmoShape::Sphere, o),
+            WithOptions::Box(o) => (GizmoShape::Box, o),
+            WithOptions::Point(o) => (GizmoShape::Point, o),
+            WithOptions::Path(o) => (GizmoShape::Path, o),
+        };
+        Ok(PropGizmo {
+            shape,
+            offset: o.offset,
+            scaled: o.scaled,
+            color: o.color,
+            arrow: o.arrow,
+            label: o.label,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for PropGizmo {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let text = <Box<ron::value::RawValue>>::deserialize(d)?;
+        PropGizmo::parse(text.get_ron()).map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for PropGizmo {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStructVariant;
+        if *self == PropGizmo::from(self.shape) {
+            return self.shape.serialize(s);
+        }
+        let name = match self.shape {
+            GizmoShape::Sphere => "Sphere",
+            GizmoShape::Box => "Box",
+            GizmoShape::Point => "Point",
+            GizmoShape::Path => "Path",
+        };
+        let mut v = s.serialize_struct_variant("PropGizmo", self.shape as u32, name, 5)?;
+        if let Some(offset) = &self.offset {
+            v.serialize_field("offset", offset)?;
+        }
+        if self.scaled {
+            v.serialize_field("scaled", &true)?;
+        }
+        if let Some(color) = &self.color {
+            v.serialize_field("color", color)?;
+        }
+        if self.arrow {
+            v.serialize_field("arrow", &true)?;
+        }
+        if !self.label.is_empty() {
+            v.serialize_field("label", &self.label)?;
+        }
+        v.end()
     }
 }
 
@@ -134,7 +297,219 @@ fn numbers(v: &PropValue) -> Vec<(f64, bool)> {
     }
 }
 
+/// What is wrong with a field `key` against the ones declared as `fields` by
+/// `of`, those of its structures too.
+fn check_field(fields: &[FieldSchema], of: &str, key: &str, f: &PropField, out: &mut Vec<String>) {
+    let Some(s) = fields.iter().find(|s| s.key == f.key) else {
+        return out.push(format!(
+            "props `{key}` is not a field of {of} in {PROPS_SCHEMA_FILE}"
+        ));
+    };
+    if s.ty() != f.value.ty() {
+        return out.push(format!(
+            "props `{key}` is {}, but the schema has it as {} in {of}",
+            f.value.ty().label(),
+            s.ty().label(),
+        ));
+    }
+    if let Some(p) = s.range_problem(&f.value) {
+        out.push(format!("props `{key}` is {p}"));
+    }
+    let chosen = match &f.value {
+        PropValue::Enum(v) => std::slice::from_ref(v),
+        PropValue::Enums(v) | PropValue::Flags(v) => v,
+        _ => &[],
+    };
+    for (i, v) in chosen.iter().enumerate() {
+        if !s.options.contains(v) {
+            out.push(format!(
+                "props `{key}` is `{v}`, which is not one of the schema's options ({})",
+                s.options.join(", ")
+            ));
+        } else if matches!(f.value, PropValue::Flags(_)) && chosen[..i].contains(v) {
+            out.push(format!("props `{key}` has the flag `{v}` twice"));
+        }
+    }
+    let list = f.value.ty().list;
+    for (i, group) in f.value.groups().iter().enumerate() {
+        let at = if list {
+            format!("{key}[{i}]")
+        } else {
+            key.to_string()
+        };
+        for x in group {
+            let inner = format!("{at}.{}", x.key);
+            check_field(&s.fields, &format!("`{key}`"), &inner, x, out);
+        }
+    }
+}
+
+/// What is wrong with the gizmo `g` of the field `f`, one of `fields`.
+fn gizmo_problems(
+    g: &PropGizmo,
+    f: &FieldSchema,
+    fields: &[FieldSchema],
+    at: &str,
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    let ty = f.ty();
+    if g.shape.ty() != ty {
+        out.push(format!(
+            "{at} is {}: a {:?} gizmo shows {}",
+            ty.label(),
+            g.shape,
+            g.shape.ty().label()
+        ));
+    } else if depth > 0 {
+        return out.push(format!("{at}: a field of a structure has no gizmo"));
+    }
+    if let Some(key) = &g.offset {
+        let place = fields.iter().find(|x| x.key == *key).map(FieldSchema::ty);
+        if *key == f.key || place != Some(GizmoShape::Point.ty()) {
+            out.push(format!(
+                "{at}: its gizmo's offset is `{key}`, which is not another field of the \
+                 kind with a vec3"
+            ));
+        }
+    }
+}
+
+/// What is wrong with the fields a kind or a structure declares; `at` is what
+/// they are of, `depth` how many structures deep.
+fn field_problems(
+    fields: &[FieldSchema],
+    at: &str,
+    kinds: &[KindSchema],
+    depth: usize,
+    out: &mut Vec<String>,
+) {
+    if depth > MAX_STRUCT_DEPTH {
+        return out.push(format!(
+            "{at} is over {MAX_STRUCT_DEPTH} structures one inside another"
+        ));
+    }
+    for f in fields {
+        let at = format!("{at}: `{}`", f.key);
+        let ty = f.ty();
+        let number = matches!(
+            ty.kind,
+            PropKind::I32 | PropKind::F32 | PropKind::Vec2 | PropKind::Vec3
+        );
+        let limits = [f.min, f.max];
+        if limits.iter().any(Option::is_some) && !number {
+            out.push(format!("{at} is {}, which has no range", ty.label()));
+        } else if limits.iter().flatten().any(|l| !l.is_finite())
+            || matches!(limits, [Some(a), Some(b)] if a > b)
+        {
+            out.push(format!("{at}: min and max are not a range"));
+        } else if ty.kind == PropKind::I32 && limits.iter().flatten().any(|l| l.fract() != 0.0) {
+            out.push(format!("{at} is {}: min and max must be whole", ty.label()));
+        } else if let Some(p) = f.range_problem(&f.default) {
+            out.push(format!("{at}: its default is {p}"));
+        }
+        if let Some(g) = &f.gizmo {
+            gizmo_problems(g, f, fields, &at, depth, out);
+        }
+        // What each of the types that need it says, and no other does.
+        for (has, name, wants) in [
+            (
+                !f.options.is_empty(),
+                "options",
+                matches!(ty.kind, PropKind::Enum | PropKind::Flags),
+            ),
+            (!f.fields.is_empty(), "fields", ty.kind == PropKind::Struct),
+            (!f.block.is_empty(), "block", ty.kind == PropKind::Block),
+        ] {
+            match (has, wants) {
+                (true, false) => out.push(format!("{at} is {}, which has no `{name}`", ty.label())),
+                (false, true) => out.push(format!("{at} is {}: it needs `{name}`", ty.label())),
+                _ => {}
+            }
+        }
+        for (i, o) in f.options.iter().enumerate() {
+            if o.is_empty() || f.options[..i].contains(o) {
+                out.push(format!("{at}: the option `{o}` is empty or there twice"));
+            }
+        }
+        if ty.kind == PropKind::Flags && f.options.len() > MAX_FLAGS {
+            out.push(format!("{at}: flags have at most {MAX_FLAGS} options"));
+        }
+        if !f.block.is_empty() && !kinds.iter().any(|k| k.kind == f.block) {
+            out.push(format!("{at}: `{}` is not a kind of this schema", f.block));
+        }
+        if ty.kind as u8 >= PropKind::Enum as u8 {
+            let default = PropField::new(&f.key, f.default.clone());
+            let mut own = Vec::new();
+            check_field(std::slice::from_ref(f), "", &f.key, &default, &mut own);
+            out.extend(own.into_iter().map(|p| format!("{at}: its default: {p}")));
+        }
+        for (i, x) in f.fields.iter().enumerate() {
+            if x.key.is_empty() || f.fields[..i].iter().any(|y| y.key == x.key) {
+                out.push(format!(
+                    "{at}: the field `{}` is empty or there twice",
+                    x.key
+                ));
+            }
+        }
+        if ty.kind == PropKind::Struct && ty.list {
+            // One of the list, which the default need not have, by the
+            // scene's own rules (`PropsSchema::problems` has the rest).
+            let mut own = Vec::new();
+            crate::props::field_problems(&f.new_group(), &f.key, 0, &mut own);
+            own.retain(|p| !p.ends_with(NO_ASSET));
+            out.extend(own.into_iter().map(|p| format!("{at}: {p}")));
+        }
+        field_problems(&f.fields, &at, kinds, depth + 1, out);
+    }
+}
+
 impl FieldSchema {
+    /// A field with nothing said but its type and what a new one has: set the
+    /// rest on it. A tool that starts from here builds with a later engine,
+    /// whose fields may have more to say.
+    pub fn new(key: impl Into<String>, default: PropValue) -> Self {
+        FieldSchema {
+            key: key.into(),
+            default,
+            min: None,
+            max: None,
+            unit: String::new(),
+            help: String::new(),
+            gizmo: None,
+            options: Vec::new(),
+            fields: Vec::new(),
+            block: String::new(),
+        }
+    }
+
+    /// A field of a structure.
+    pub fn field(&self, key: &str) -> Option<&FieldSchema> {
+        self.fields.iter().find(|f| f.key == key)
+    }
+
+    /// A new structure: every field at its default.
+    pub fn new_group(&self) -> Vec<PropField> {
+        let new = |f: &FieldSchema| PropField::new(&f.key, f.new_value());
+        self.fields.iter().map(new).collect()
+    }
+
+    /// The value a new field has: the default, a structure's with the fields
+    /// it leaves out.
+    pub fn new_value(&self) -> PropValue {
+        let mut v = self.default.clone();
+        if let PropValue::Struct(own) = &mut v {
+            let mut all = self.new_group();
+            for f in &mut all {
+                if let Some(x) = own.iter().find(|x| x.key == f.key) {
+                    f.value = x.value.clone();
+                }
+            }
+            *own = all;
+        }
+        v
+    }
+
     pub fn ty(&self) -> PropType {
         self.default.ty()
     }
@@ -184,6 +559,14 @@ impl FieldSchema {
 }
 
 impl KindSchema {
+    pub fn new(kind: impl Into<String>, fields: Vec<FieldSchema>) -> Self {
+        KindSchema {
+            kind: kind.into(),
+            help: String::new(),
+            fields,
+        }
+    }
+
     pub fn field(&self, key: &str) -> Option<&FieldSchema> {
         self.fields.iter().find(|f| f.key == key)
     }
@@ -196,34 +579,34 @@ impl KindSchema {
             fields: self
                 .fields
                 .iter()
-                .map(|f| PropField::new(f.key.clone(), f.default.clone()))
+                .map(|f| PropField::new(f.key.clone(), f.new_value()))
                 .collect(),
         }
     }
 
-    /// What is wrong with a field of this kind.
+    /// The first thing wrong with a field of this kind.
     pub fn check(&self, f: &PropField) -> Option<String> {
-        let Some(s) = self.field(&f.key) else {
-            return Some(format!(
-                "props `{}` is not a field of kind `{}` in {PROPS_SCHEMA_FILE}",
-                f.key, self.kind
-            ));
-        };
-        if s.ty() != f.value.ty() {
-            return Some(format!(
-                "props `{}` is {}, but the schema has it as {} in kind `{}`",
-                f.key,
-                f.value.ty().label(),
-                s.ty().label(),
-                self.kind
-            ));
-        }
-        let p = s.range_problem(&f.value)?;
-        Some(format!("props `{}` is {p}", f.key))
+        self.check_all(f).into_iter().next()
+    }
+
+    /// What is wrong with a field of this kind: what is inside a structure
+    /// by its own path (`stops[2].wait`).
+    pub fn check_all(&self, f: &PropField) -> Vec<String> {
+        let mut out = Vec::new();
+        let of = format!("kind `{}`", self.kind);
+        check_field(&self.fields, &of, &f.key, f, &mut out);
+        out
     }
 }
 
 impl PropsSchema {
+    pub fn new(kinds: Vec<KindSchema>) -> Self {
+        PropsSchema {
+            version: PROPS_SCHEMA_VERSION,
+            kinds,
+        }
+    }
+
     /// The project's schema, `None` without the file.
     pub fn load(root: &Path) -> Result<Option<Self>, String> {
         let path = root.join(PROPS_SCHEMA_FILE);
@@ -274,37 +657,15 @@ impl PropsSchema {
             // The scene's own rules: names, keys twice, finite numbers. (An
             // asset with no default is one to pick.)
             let own = k.new_props().problems();
-            let own = own.iter().filter(|p| !p.ends_with("empty asset path"));
+            let own = own.iter().filter(|p| !p.ends_with(NO_ASSET));
             out.extend(own.map(|p| format!("kind `{}`: {p}", k.kind)));
-            for f in &k.fields {
-                let at = format!("kind `{}`: `{}`", k.kind, f.key);
-                let ty = f.ty();
-                let number = matches!(
-                    ty.kind,
-                    PropKind::I32 | PropKind::F32 | PropKind::Vec2 | PropKind::Vec3
-                );
-                let limits = [f.min, f.max];
-                if limits.iter().any(Option::is_some) && !number {
-                    out.push(format!("{at} is {}, which has no range", ty.label()));
-                } else if limits.iter().flatten().any(|l| !l.is_finite())
-                    || matches!(limits, [Some(a), Some(b)] if a > b)
-                {
-                    out.push(format!("{at}: min and max are not a range"));
-                } else if ty.kind == PropKind::I32
-                    && limits.iter().flatten().any(|l| l.fract() != 0.0)
-                {
-                    out.push(format!("{at} is {}: min and max must be whole", ty.label()));
-                } else if let Some(p) = f.range_problem(&f.default) {
-                    out.push(format!("{at}: its default is {p}"));
-                }
-                if let Some(g) = f.gizmo.filter(|g| g.ty() != ty) {
-                    out.push(format!(
-                        "{at} is {}: a {g:?} gizmo shows {}",
-                        ty.label(),
-                        g.ty().label()
-                    ));
-                }
-            }
+            field_problems(
+                &k.fields,
+                &format!("kind `{}`", k.kind),
+                &self.kinds,
+                0,
+                &mut out,
+            );
         }
         out
     }
@@ -314,7 +675,7 @@ impl PropsSchema {
     /// reads none.
     pub fn check(&self, p: &PropsComponent) -> Vec<String> {
         match self.kind(&p.kind) {
-            Some(k) => p.fields.iter().filter_map(|f| k.check(f)).collect(),
+            Some(k) => p.fields.iter().flat_map(|f| k.check_all(f)).collect(),
             // (An empty kind is an error of its own.)
             None if p.kind.is_empty() => Vec::new(),
             None => vec![format!(
@@ -355,35 +716,16 @@ impl PropsSchema {
         prefabs: &BTreeMap<String, Prefab>,
         out: &mut Vec<String>,
     ) {
-        let many = e.blocks().count() > 1;
-        for (nth, block) in crate::props::numbered(e.blocks()) {
-            let at = crate::props::at_block(name, many, &block.kind, nth);
-            out.extend(self.check(block).into_iter().map(|p| format!("{at}: {p}")));
-        }
-        if let Some(inst) = &e.prefab
-            && let Some(prefab) = prefabs.get(&inst.path)
-        {
-            for o in &inst.overrides {
-                let Some(part) = find_by_name_path_ref(&prefab.root, &o.target) else {
-                    continue;
-                };
-                // The part's name path, as `resolve` gives it.
-                let mut at = format!("{name}/{}", prefab.root.name);
-                for below in o.target.split('/').filter(|s| !s.is_empty()) {
-                    at = format!("{at}/{below}");
+        crate::props::each_given(e, name, prefabs, &mut |at, given| {
+            let wrong = match given {
+                Given::Block(p) => self.check(p),
+                Given::Changes(kind, fields) => {
+                    let kind = self.kind(kind).into_iter();
+                    kind.flat_map(|k| fields.iter().flat_map(|f| k.check_all(f)))
+                        .collect()
                 }
-                let many = part.blocks().count() > 1;
-                for (nth, block) in crate::props::numbered(part.blocks()) {
-                    let Some(kind) = self.kind(&block.kind) else {
-                        continue;
-                    };
-                    let at = crate::props::at_block(&at, many, &block.kind, nth);
-                    let first = part.blocks().next().is_some_and(|f| std::ptr::eq(f, block));
-                    let wrong = o.fields_of(first, &block.kind, nth);
-                    let wrong = wrong.filter_map(|f| kind.check(f));
-                    out.extend(wrong.map(|p| format!("{at}: {p}")));
-                }
-            }
-        }
+            };
+            out.extend(wrong.into_iter().map(|p| format!("{at}: {p}")));
+        });
     }
 }

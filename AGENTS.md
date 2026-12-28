@@ -641,7 +641,8 @@ since #122.
     with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
     bake and the export refuse what it does not allow. It is never baked and fills nothing in.
     Without it: as before, and no Props section in the Inspector.
-  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - Editor: `panels/props.rs`, `tools/prop_gizmo.rs::drawn` (metres, not scaled by the entity unless the
+    gizmo says so).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
   - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
@@ -663,6 +664,12 @@ since #122.
     editor lives; the next start offers what a dead one left). `TRINO_EDITOR_AUTOSAVE=<seconds>|off`;
     scripted runs keep nothing.
   - Tests: `crates/asset-pipeline/tests/scene_check.rs`, `crates/editor/src/ui_tests_problems.rs`.
+- **More types of props (2026-12-27, ADR 0098, issue #326):** `Enum`, `Flags`, `Struct`, `Block`, `Curve`
+  (+ `Enums`, `Structs`, `Blocks`); scene v14, prefab v12, TSCN v18 only for a scene that uses one. Names in
+  RON, the option's index or bit in the blob (`options` of the schema: new ones at the end). A structure's
+  fields are records of the same table, level by level, `last` on the final one: the writer is
+  `props::write_section`, the validator reads each record once. `PropFields` reads a block and a structure.
+  Editor: `panels/props.rs`, tests in `ui_tests_props.rs`.
 - **Exact rotations (2026-12-27, ADR 0096, issue #327):** `Transform::quat` (scene v12, prefab v10)
   is the rotation when present, `rot` is for people; `set_rot` changes both through
   `Quat::from_euler_degrees`, the only such conversion. Scenes and prefabs are **written with the lowest version that
@@ -685,8 +692,19 @@ since #122.
     positions and scales: the shear a transform cannot hold is left out.
   - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
     snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
-  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - New handles start from `handle.rs` and `Snap`.
   - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
+  light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
+  - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
+    `ViewAction::SetShape` with whole values, one undo step. It stays its own tool's until the button is up
+    (`Tools::busy`), whatever key is pressed.
+  - A dot on a line seen end on goes nowhere (`handle::can_go`): test a new one in the six axis views too
+    (`tools/tests.rs::axis_views`).
+  - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
+    label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
+    what differs is another field of the block named by its key.
+  - Tests: `tools/knobs/tests.rs`, `ui_tests_handles.rs`, `crates/scene/tests/props_schema.rs`.
 - **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
   from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
   a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
@@ -1130,6 +1148,17 @@ since #122.
   - Tests: `crates/{core,scene}/tests/scene_lights.rs`, `xtask/tests/scene_lights.rs`
     (`scenes/lanterns.scene.ron`, twenty lamps), the browsers' `scene_lights` golden, the `scene
     lights` self-test step (14 KB: in the N64's ROM only with `TRINO_N64_SCENE_LIGHTS=1`).
+- **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
+  "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
+  scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.
+  - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
+    cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
+  - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player and `scene shot`
+    (the editor plays none yet). `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
+  - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
+    platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web
   (`Caps::{max_runtime_textures, max_runtime_texels}`); the consoles and their profiles refuse.
   - `r.write_texture(SpriteId::from_path("runtime/canvas"), &TextureImage { width, height, rgba },

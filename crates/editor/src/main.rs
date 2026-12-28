@@ -81,6 +81,8 @@ mod ui_tests_anim;
 #[cfg(test)]
 mod ui_tests_crawl;
 #[cfg(test)]
+mod ui_tests_handles;
+#[cfg(test)]
 mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_materials;
@@ -88,6 +90,8 @@ mod ui_tests_materials;
 mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_problems;
+#[cfg(test)]
+mod ui_tests_props;
 #[cfg(test)]
 mod ui_tests_shell;
 #[cfg(test)]

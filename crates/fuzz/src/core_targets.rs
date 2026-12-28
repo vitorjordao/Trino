@@ -315,48 +315,152 @@ fn physics_section(view: &trino_core::scene::TscnView) {
 /// Walk a props section end to end: whatever the bytes say, nothing
 /// panics, hangs or allocates (issue #174).
 fn props_section(section: &trino_core::PropsSection<'_>) {
-    use trino_core::PropValue;
+    // Structures of a damaged section can share their fields, so what a walk
+    // meets is bounded and not what the section holds.
+    let mut left = 4096;
     for p in section.iter().take(4096) {
         keep((p.node(), p.kind(), p.len(), p.enabled()));
-        for (key, value) in p.fields().take(256) {
-            keep(key);
-            match value {
-                PropValue::List(list) => {
-                    keep(list.kind());
-                    for i in 0..list.len().min(256) {
-                        keep((
-                            list.i32(i),
-                            list.f32(i),
-                            list.bool(i),
-                            list.str(i),
-                            list.vec2(i),
-                            list.vec3(i),
-                            list.color(i),
-                            list.asset(i),
-                            list.entity(i),
-                        ));
-                    }
-                }
-                other => {
-                    keep(other);
-                }
-            }
-            keep((
-                p.get_i32(key),
-                p.get_f32(key),
-                p.get_bool(key),
-                p.get_str(key),
-                p.get_vec2(key),
-                p.get_vec3(key),
-                p.get_color(key),
-                p.get_asset(key),
-                p.get_ref(key),
-            ));
-        }
+        props_fields(&p, 0, &mut left);
         keep(section.props(p.node()).is_some());
         keep(section.blocks(p.node()).take(256).count());
         keep(section.block(p.node(), p.kind(), 1).is_some());
     }
+}
+
+/// The fields of a block, or of a structure `depth` deep.
+fn props_fields(p: &trino_core::PropFields<'_>, depth: usize, left: &mut usize) {
+    use trino_core::PropValue;
+    for (key, value) in p.fields().take(256) {
+        if *left == 0 || depth == 64 {
+            return;
+        }
+        *left -= 1;
+        keep(key);
+        match value {
+            PropValue::List(list) => {
+                keep(list.kind());
+                for i in 0..list.len().min(256) {
+                    keep((
+                        list.i32(i),
+                        list.f32(i),
+                        list.bool(i),
+                        list.str(i),
+                        list.vec2(i),
+                        list.vec3(i),
+                        list.color(i),
+                        list.asset(i),
+                        list.entity(i),
+                    ));
+                    keep((list.enum_index(i), list.flags(i), list.block(i)));
+                    if let Some(f) = list.fields(i) {
+                        props_fields(&f, depth + 1, left);
+                    }
+                }
+            }
+            PropValue::Struct(f) => props_fields(&f, depth + 1, left),
+            PropValue::Curve(c) => {
+                for t in [f32::NEG_INFINITY, -1.0, 0.5, 1e9, f32::NAN] {
+                    keep(c.evaluate(t));
+                }
+                keep((c.pre(), c.post(), c.key(0), c.key(usize::MAX)));
+            }
+            other => {
+                keep(other);
+            }
+        }
+        keep((
+            p.get_i32(key),
+            p.get_f32(key),
+            p.get_bool(key),
+            p.get_str(key),
+            p.get_vec2(key),
+            p.get_vec3(key),
+            p.get_color(key),
+            p.get_asset(key),
+            p.get_ref(key),
+        ));
+        keep((
+            p.get_enum(key),
+            p.get_flags(key),
+            p.get_struct(key),
+            p.get_block(key),
+            p.get_curve(key),
+        ));
+    }
+}
+
+/// What `parse` promises of the fields it accepted: each reads back, by its
+/// key and by its type, and so do those of the structures in it. How many
+/// there are, all told.
+fn props_read_back(p: &trino_core::PropFields<'_>, entries: usize, depth: usize) -> usize {
+    use trino_core::{PropKind, PropValue};
+    let empty = usize::from(p.is_empty());
+    let most = trino_core::props::PROPS_MAX_DEPTH + empty;
+    assert!(depth <= most, "a structure too deep");
+    assert_eq!(p.fields().count(), p.len(), "a field does not read back");
+    let mut all = p.len();
+    for (key, value) in p.fields() {
+        assert_eq!(p.get(key), Some(value), "a key reads another value");
+        match value {
+            PropValue::I32(_) => assert!(p.get_i32(key).is_some()),
+            PropValue::F32(v) => assert!(p.get_f32(key).is_some() && v.is_finite()),
+            PropValue::Bool(_) => assert!(p.get_bool(key).is_some()),
+            PropValue::Str(_) => assert!(p.get_str(key).is_some()),
+            PropValue::Vec2(_) => assert!(p.get_vec2(key).is_some()),
+            PropValue::Vec3(_) => assert!(p.get_vec3(key).is_some()),
+            PropValue::Color(_) => assert!(p.get_color(key).is_some()),
+            PropValue::Asset(_) => assert!(p.get_asset(key).is_some()),
+            PropValue::Entity(_) => {}
+            PropValue::Enum(v) => assert_eq!(p.get_enum(key), Some(v)),
+            PropValue::Flags(v) => assert_eq!(p.get_flags(key), Some(v)),
+            PropValue::Struct(f) => {
+                assert_eq!(p.get_struct(key), Some(f));
+                all += props_read_back(&f, entries, depth + 1);
+            }
+            PropValue::Block(b) => {
+                assert!(b.is_none_or(|b| b < entries), "a block past the entries");
+                assert_eq!(p.get_block(key).is_some(), b.is_some());
+            }
+            PropValue::Curve(c) => {
+                assert_eq!(p.get_curve(key), Some(c));
+                assert!(!c.is_empty());
+                let keys = (0..c.len()).map(|i| c.key(i).expect("a key does not read back"));
+                let keys: Vec<trino_core::CurveKey> = keys.collect();
+                assert!(keys.windows(2).all(|w| w[0].time < w[1].time));
+                // The core's curve over the same keys.
+                let own = trino_core::Curve::new(&keys, c.pre(), c.post());
+                for t in [-1.0, 0.0, 0.3, 1e9, keys[0].time] {
+                    let (read, own) = (c.evaluate(t), own.evaluate(t));
+                    assert!(read.to_bits() == own.to_bits() || read.is_nan() && own.is_nan());
+                }
+            }
+            PropValue::List(list) => {
+                assert!(p.get_list(key).is_some());
+                for i in 0..list.len() {
+                    let read = match list.kind() {
+                        PropKind::I32 => list.i32(i).is_some(),
+                        PropKind::F32 => list.f32(i).is_some_and(f32::is_finite),
+                        PropKind::Bool => list.bool(i).is_some(),
+                        PropKind::Str => list.str(i).is_some(),
+                        PropKind::Vec2 => list.vec2(i).is_some(),
+                        PropKind::Vec3 => list.vec3(i).is_some(),
+                        PropKind::Color => list.color(i).is_some(),
+                        PropKind::Asset => list.asset(i).is_some(),
+                        PropKind::Entity | PropKind::Block => true,
+                        PropKind::Enum => list.enum_index(i).is_some(),
+                        PropKind::Flags => list.flags(i).is_some(),
+                        PropKind::Struct => list.fields(i).is_some(),
+                        PropKind::Curve => false,
+                    };
+                    assert!(read, "a list element does not read back");
+                    if let Some(f) = list.fields(i) {
+                        all += props_read_back(&f, entries, depth + 1);
+                    }
+                }
+            }
+        }
+    }
+    all
 }
 
 /// A props section's bytes on their own (issue #174): the reader on
@@ -364,7 +468,7 @@ fn props_section(section: &trino_core::PropsSection<'_>) {
 /// every entry, field and list element reads back, and what the validator
 /// accepted for `node_count` nodes never names one past them.
 pub fn props(data: &[u8]) {
-    use trino_core::{PropKind, PropValue, PropsSection};
+    use trino_core::PropsSection;
     // Unvalidated, bounded to a few nodes: nothing panics or hangs.
     props_section(&PropsSection::new(data).for_nodes(4));
     props_section(&PropsSection::new(data));
@@ -375,6 +479,7 @@ pub fn props(data: &[u8]) {
     assert_eq!(sec.iter().count(), sec.len(), "an entry does not read back");
     let mut last = None;
     let mut blocks = 0;
+    let mut fields = 0;
     for p in sec.iter() {
         assert!(last.is_none_or(|l| l <= p.node()), "entries not ascending");
         if last != Some(p.node()) {
@@ -386,40 +491,13 @@ pub fn props(data: &[u8]) {
                 .count();
         }
         last = Some(p.node());
-        assert_eq!(p.fields().count(), p.len(), "a field does not read back");
-        for (key, value) in p.fields() {
-            assert_eq!(p.get(key), Some(value), "a key reads another value");
-            match value {
-                PropValue::I32(_) => assert!(p.get_i32(key).is_some()),
-                PropValue::F32(v) => assert!(p.get_f32(key).is_some() && v.is_finite()),
-                PropValue::Bool(_) => assert!(p.get_bool(key).is_some()),
-                PropValue::Str(_) => assert!(p.get_str(key).is_some()),
-                PropValue::Vec2(_) => assert!(p.get_vec2(key).is_some()),
-                PropValue::Vec3(_) => assert!(p.get_vec3(key).is_some()),
-                PropValue::Color(_) => assert!(p.get_color(key).is_some()),
-                PropValue::Asset(_) => assert!(p.get_asset(key).is_some()),
-                PropValue::Entity(_) => {}
-                PropValue::List(list) => {
-                    assert!(p.get_list(key).is_some());
-                    for i in 0..list.len() {
-                        let read = match list.kind() {
-                            PropKind::I32 => list.i32(i).is_some(),
-                            PropKind::F32 => list.f32(i).is_some_and(f32::is_finite),
-                            PropKind::Bool => list.bool(i).is_some(),
-                            PropKind::Str => list.str(i).is_some(),
-                            PropKind::Vec2 => list.vec2(i).is_some(),
-                            PropKind::Vec3 => list.vec3(i).is_some(),
-                            PropKind::Color => list.color(i).is_some(),
-                            PropKind::Asset => list.asset(i).is_some(),
-                            PropKind::Entity => true,
-                        };
-                        assert!(read, "a list element does not read back");
-                    }
-                }
-            }
-        }
+        fields += props_read_back(&p, sec.len(), 0);
     }
     assert_eq!(blocks, sec.len(), "a block its node does not have");
+    // Every record is one block's or one structure's: none is shared, and
+    // none is nobody's.
+    let held = u32::from_le_bytes(data[4..8].try_into().expect("the header"));
+    assert_eq!(fields, held as usize, "a field shared or of nobody");
     // The same bytes held to a node count: every index is below it.
     if let Ok(four) = PropsSection::parse_for(data, 4) {
         for p in four.iter() {
@@ -459,6 +537,20 @@ pub fn tscn(data: &[u8]) {
                 assert!(picker.lights().iter().all(|l| l.intensity.is_finite()));
             }
             keep(picker.shadows().count());
+            // v19's effects and cameras (issue #339): a whole one is of the
+            // scene's nodes, and its views are ones a renderer takes.
+            let whole = scene.validate_tables().is_ok();
+            let (effects, cameras) = (scene.effects(), scene.cameras());
+            for e in effects.iter().take(4096) {
+                assert!(!whole || effects.of(e.node as usize) == Some(e));
+                keep(e);
+            }
+            for c in cameras.iter().take(4096) {
+                let matrix = scene.nodes().nth(c.node as usize).map(|n| n.matrix);
+                assert!(!whole || matrix.is_some());
+                keep(c.at(&matrix.unwrap_or(trino_core::Mat34::IDENTITY)));
+                assert!(!whole || (c.near > 0.0 && c.far.is_finite()));
+            }
             for node in scene.nodes().take(4096) {
                 keep(node.position());
                 keep(node.world_aabb());

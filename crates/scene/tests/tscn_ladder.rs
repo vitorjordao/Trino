@@ -13,6 +13,8 @@
 //! | a stylized liquid on some node, with or without the rest | v15: v12's layout |
 //! | a light on some node, with or without the rest | v16: v12's layout plus the lights pointer |
 //! | several blocks of props on a node or one that is off, with or without the rest | v17: v16's layout |
+//! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
+//! | a particle effect or a camera on some node, with or without the rest | v19: v16's layout plus two pointers |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -25,7 +27,7 @@ use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
     TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TEXTURE_VERSION, TSCN_VERSION, TscnView,
+    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -78,8 +80,30 @@ fn with_blocks(s: Scene) -> Scene {
     s
 }
 
+/// A scene whose first node has a structure in its props.
+fn with_types(s: Scene) -> Scene {
+    let mut s = with_props(s);
+    let inner = trino_scene::PropField::new("x", PropValue::I32(1));
+    let first = s.entities[0].props.take().unwrap();
+    s.entities[0].props = Some(first.with("s", PropValue::Struct(vec![inner])));
+    s
+}
+
 fn with_light(mut s: Scene) -> Scene {
     s.entities[1].light = Some(trino_scene::LightComponent::default());
+    s
+}
+
+/// A scene whose first node carries a particle effect.
+fn with_fire(mut s: Scene) -> Scene {
+    s.entities[0].particles = Some(trino_scene::ParticlesComponent::new("particles/fire"));
+    s
+}
+
+/// A scene whose last node is a camera.
+fn with_eye(mut s: Scene) -> Scene {
+    let last = s.entities.last_mut().unwrap();
+    last.camera = Some(trino_scene::CameraComponent::default());
     s
 }
 
@@ -184,7 +208,8 @@ fn data_table_len(blob: &[u8]) -> usize {
         + match version(blob) {
             TSCN_PROPS_VERSION => 8,
             TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
-            TSCN_LIGHTS_VERSION | TSCN_BLOCKS_VERSION => 24,
+            TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => 24,
+            TSCN_TABLES_VERSION => 40,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -290,23 +315,35 @@ fn each_version_loads_and_the_next_is_refused() {
             bake(&with_blocks(with_light(turned()))),
             TSCN_BLOCKS_VERSION,
         ),
+        (bake(&with_types(turned())), TSCN_TYPES_VERSION),
+        (bake(&with_types(with_light(turned()))), TSCN_TYPES_VERSION),
+        (bake(&with_fire(turned())), TSCN_TABLES_VERSION),
+        (bake(&with_eye(turned())), TSCN_TABLES_VERSION),
+        (bake(&with_eye(with_fire(turned()))), TSCN_TABLES_VERSION),
+        (bake(&with_fire(with_props(turned()))), TSCN_TABLES_VERSION),
+        (
+            bake(&with_fire(with_types(with_light(turned())))),
+            TSCN_TABLES_VERSION,
+        ),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_BLOCKS_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_TABLES_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_BLOCKS_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_TABLES_VERSION + 1)
         );
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();
         view.validate_props().unwrap();
         view.validate_surfaces().unwrap();
         view.validate_lights().unwrap();
+        view.validate_tables().unwrap();
         let baked = BakedScene::parse(Box::leak(blob.into_boxed_slice())).unwrap();
         baked.validate_props().unwrap();
         baked.validate_surfaces().unwrap();
         baked.validate_lights().unwrap();
+        baked.validate_tables().unwrap();
     }
 }
 
@@ -425,5 +462,32 @@ fn a_light_makes_it_v16_and_leaves_the_rest() {
             assert_eq!(y.light, (i == 1) as u16);
             assert_eq!((x.name, x.matrix, x.model), (y.name, y.matrix, y.model));
         }
+    }
+}
+
+/// An effect or a camera, each alone, changes nothing of what was there: the
+/// same nodes and physics, and in the environment where the two sections are.
+#[test]
+fn an_effect_or_a_camera_alone_makes_it_v19_and_leaves_the_rest() {
+    let before = bake(&turned());
+    let nodes = |b: &[u8]| {
+        let end = b.len() - data_table_len(b);
+        b[end - 3 * trino_core::scene::TSCN_NODE_BYTES..end].to_vec()
+    };
+    for (with, effects, cameras) in [
+        (with_fire(turned()), 1, 0),
+        (with_eye(turned()), 0, 1),
+        (with_eye(with_fire(turned())), 1, 1),
+    ] {
+        let blob = bake(&with);
+        assert_eq!(version(&blob), TSCN_TABLES_VERSION);
+        assert_eq!(physics_bytes(&blob), physics_bytes(&before));
+        assert!(nodes(&blob) == nodes(&before));
+        let baked = BakedScene::parse(blob.leak()).unwrap();
+        baked.validate_tables().unwrap();
+        let has = (baked.effects().len(), baked.cameras().len());
+        assert_eq!(has, (effects, cameras));
+        assert_eq!(baked.effects().of(0).is_some(), effects == 1);
+        assert_eq!(baked.cameras().of(2).is_some(), cameras == 1);
     }
 }

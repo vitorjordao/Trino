@@ -45,6 +45,10 @@ pub struct DrawItem {
     pub glow: Option<trino_core::Glow>,
     /// Its light in its own space (`light`, issue #176).
     pub light: Option<trino_core::SceneLight>,
+    /// Its particle effect (`particles`, issue #339).
+    pub particles: Option<crate::ParticlesComponent>,
+    /// The camera it is (`camera`, issue #339), at `matrix`.
+    pub camera: Option<trino_core::SceneCamera>,
     /// Its character body (`character`, issue #66).
     pub character: Option<trino_core::physics::Character>,
     /// The animation graph it plays (`anim_graph`, issue #65): a player
@@ -146,6 +150,8 @@ impl DrawItem {
             || self.vis.is_some()
             || self.glow.is_some()
             || self.light.is_some()
+            || self.particles.is_some()
+            || self.camera.is_some()
             || self.props.is_some()
     }
 
@@ -485,6 +491,8 @@ pub(crate) fn absolute_ref(scope: Option<&str>, r: &str) -> Result<String, Strin
 /// Resolve every item's entity references to node indices, check the
 /// props against each other and fill [`Resolved::props`] (issue #174).
 fn link_props(ctx: &mut Ctx) {
+    use crate::props::Name;
+    use crate::schema::FieldSchema;
     use trino_core::props::NO_NODE;
     if ctx.out.items.iter().all(|i| i.props.is_none()) {
         return;
@@ -500,6 +508,40 @@ fn link_props(ctx: &mut Ctx) {
         }));
         by_name.entry(item.name.as_str()).or_default().push(i);
     }
+    // Item index -> where its blocks start among the section's entries.
+    let mut entry = 0u32;
+    let first_entry: Vec<u32> = ctx
+        .out
+        .items
+        .iter()
+        .zip(&node_of)
+        .map(|(item, node)| {
+            let first = entry;
+            entry += node.map_or(0, |_| item.blocks().count() as u32);
+            first
+        })
+        .collect();
+    let items = &ctx.out.items;
+    // The item and the node an entity's name path is, or why there is none.
+    let find = |target: &str| -> Result<(usize, u32), String> {
+        match by_name.get(target).map_or(&[][..], |v| v) {
+            [] => Err(format!(
+                "`{target}`, which is not in the scene \
+                 (a typo, or the entity is hidden or left out on this platform)"
+            )),
+            [one] => match node_of[*one] {
+                Some(n) => Ok((*one, n)),
+                None => Err(format!(
+                    "`{target}`, which is not a scene node (a sprite-only entity)"
+                )),
+            },
+            many => Err(format!(
+                "`{target}`, but {} entities have that name",
+                many.len()
+            )),
+        }
+    };
+    let project = ctx.lib.props_schema.as_ref();
     let mut problems: Vec<String> = Vec::new();
     // Whose each problem is: an index into the items.
     let mut problem_of: Vec<usize> = Vec::new();
@@ -507,71 +549,85 @@ fn link_props(ctx: &mut Ctx) {
     // kind -> key -> (type, first entity that has it).
     let mut schema: std::collections::BTreeMap<
         &str,
-        std::collections::BTreeMap<&str, (crate::PropType, &str)>,
+        std::collections::BTreeMap<std::borrow::Cow<str>, (crate::PropType, &str)>,
     > = Default::default();
     for (i, item) in ctx.out.items.iter().enumerate() {
         let Some(node) = node_of[i] else { continue };
         for (at, props) in item.blocks_at() {
             let mut fields = Vec::with_capacity(props.fields.len());
+            let declared = project.and_then(|s| s.kind(&props.kind));
             for f in &props.fields {
                 // One rule at every stage (ADR 0053 §3): a reference that cannot
                 // be resolved is an error, and reads as unset, element by
                 // element; the field and the list's length stay.
-                let mut unset = |why: String| {
-                    problems.push(format!("{at}: props `{}` refers to {why}", f.key));
-                    NO_NODE
-                };
-                let value = f.value.map_refs(&mut |target: &String| {
-                    if target.is_empty() {
-                        return Ok::<u32, std::convert::Infallible>(NO_NODE);
-                    }
-                    let hits = by_name.get(target.as_str()).map_or(&[][..], |v| &v[..]);
-                    Ok(match hits {
-                        [] => unset(format!(
-                            "`{target}`, which is not in the scene \
-                         (a typo, or the entity is hidden or left out on this platform)"
-                        )),
-                        [one] => match node_of[*one] {
-                            Some(n) => n,
-                            None => unset(format!(
-                                "`{target}`, which is not a scene node (a sprite-only entity)"
-                            )),
-                        },
-                        many => unset(format!(
-                            "`{target}`, but {} entities have that name",
-                            many.len()
-                        )),
+                let mut link = |key: &str, field: Option<&FieldSchema>, name: Name| {
+                    let block;
+                    let found = match name {
+                        Name::Entity("") => return NO_NODE,
+                        Name::Entity(r) => find(r).map(|(_, node)| node),
+                        // (What the schema refuses it has said already.)
+                        Name::Option(_) | Name::Block(_) if project.is_none() => {
+                            let needs = format!("{at}: {}", crate::props::needs_schema(key));
+                            if problems.last() != Some(&needs) {
+                                problems.push(needs);
+                            }
+                            return NO_NODE;
+                        }
+                        Name::Option(o) => {
+                            let options = field.map_or(&[][..], |f| &f.options);
+                            let i = options.iter().position(|x| x == o);
+                            return i.map_or(NO_NODE, |i| i as u32);
+                        }
+                        Name::Block(r) => {
+                            let Some(field) = field.filter(|f| !f.block.is_empty()) else {
+                                return NO_NODE;
+                            };
+                            if r.entity.is_empty() {
+                                return NO_NODE;
+                            }
+                            block = crate::props::block_label(&field.block, r.nth);
+                            find(&r.entity).and_then(|(item, _)| {
+                                let mut all = crate::props::numbered(items[item].blocks());
+                                let same = |(nth, p): (usize, &crate::PropsComponent)| {
+                                    nth == r.nth && p.kind == field.block
+                                };
+                                all.position(same)
+                                    .map(|i| first_entry[item] + i as u32)
+                                    .ok_or_else(|| {
+                                        format!("`{}`, which has no block `{block}`", r.entity)
+                                    })
+                            })
+                        }
+                    };
+                    found.unwrap_or_else(|why| {
+                        problems.push(format!("{at}: props `{key}` refers to {why}"));
+                        NO_NODE
                     })
-                });
-                let value = match value {
-                    Ok(v) => v,
-                    Err(never) => match never {},
                 };
+                let field = declared.and_then(|k| k.field(&f.key));
+                let value = f.value.bake(&f.key, field, &mut link);
                 fields.push(crate::PropField {
                     key: f.key.clone(),
                     value,
                 });
                 // The type of a key is the type it has on every entity of its kind.
                 // (The project's schema, when it has the key, was asked already.)
-                let ty = f.value.ty();
-                let declared = ctx.lib.props_schema.as_ref();
-                if declared.is_some_and(|s| s.declares(&props.kind, &f.key)) {
+                if field.is_some() {
                     continue;
                 }
-                let known = schema
-                    .entry(props.kind.as_str())
-                    .or_default()
-                    .entry(f.key.as_str())
-                    .or_insert((ty, item.name.as_str()));
-                if known.0 != ty {
-                    problems.push(format!(
-                        "{at}: props `{}` is {}, but `{}` has it as {} in kind `{}`",
-                        f.key,
-                        ty.label(),
-                        known.1,
-                        known.0.label(),
-                        props.kind
-                    ));
+                let of_kind = schema.entry(props.kind.as_str()).or_default();
+                for (key, ty) in f.types() {
+                    let known = of_kind.entry(key.clone());
+                    let known = known.or_insert((ty, item.name.as_str()));
+                    if known.0 != ty {
+                        problems.push(format!(
+                            "{at}: props `{key}` is {}, but `{}` has it as {} in kind `{}`",
+                            ty.label(),
+                            known.1,
+                            known.0.label(),
+                            props.kind
+                        ));
+                    }
                 }
             }
             resolved.push(crate::NodeProps {
@@ -968,19 +1024,13 @@ fn visit(
         for f in &mut abs.fields {
             // A relative reference outside a prefab is an error and reads as
             // unset (`""`), element by element (the rule of `link_props`).
-            let value = f.value.map_refs(&mut |r: &String| {
-                Ok::<String, std::convert::Infallible>(match absolute_ref(scope.as_deref(), r) {
-                    Ok(a) => a,
-                    Err(e) => {
-                        bad.push(format!("{at}: props `{}` refers to {e}", f.key));
-                        String::new()
-                    }
-                })
+            let crate::PropField { key, value } = f;
+            value.each_ref_mut(key, &mut |key, r| {
+                *r = absolute_ref(scope.as_deref(), r).unwrap_or_else(|e| {
+                    bad.push(format!("{at}: props `{key}` refers to {e}"));
+                    String::new()
+                });
             });
-            f.value = match value {
-                Ok(v) => v,
-                Err(never) => match never {},
-            };
         }
         for m in bad {
             ctx.out.props_problem(m);
@@ -991,6 +1041,7 @@ fn visit(
     for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
+    ctx.out.warnings.extend(crate::carried_problems(e, &name));
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -1012,6 +1063,8 @@ fn visit(
         receiver,
         glow: e.glow.as_ref().map(|g| g.core()),
         light: e.light.as_ref().map(|l| l.core()),
+        particles: e.particles.clone(),
+        camera: e.camera.map(|c| c.core(0)),
         character: e.character.as_ref().map(|c| c.to_core()),
         anim_graph,
         from_prefab,

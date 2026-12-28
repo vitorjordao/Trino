@@ -129,23 +129,19 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // Props (issue #175): the project's schema, and what its references and
     // asset paths offer.
     let schema = app.lib.props_schema.clone();
-    let prop_choices = match &schema {
-        None => Default::default(),
-        Some(_) => props::Choices {
-            entities: props::entity_choices(
-                &app.resolved,
-                app.doc
-                    .is_prefab()
-                    .then(|| app.doc.scene.entities.first().map(|e| e.name.as_str()))
-                    .flatten(),
-            ),
-            assets: model_names
-                .iter()
-                .map(|(n, _)| n.clone())
-                .chain(sprite_names.iter().cloned())
-                .chain(sound_names.iter().cloned())
-                .collect(),
+    let prop_choices = props::Choices {
+        scene: &app.resolved,
+        prefab_root: {
+            let root = app.doc.scene.entities.first();
+            let root = root.filter(|_| app.doc.is_prefab());
+            root.map(|e| e.name.clone())
         },
+        assets: model_names
+            .iter()
+            .map(|(n, _)| n.clone())
+            .chain(sprite_names.iter().cloned())
+            .chain(sound_names.iter().cloned())
+            .collect(),
     };
     let collider_choices = ColliderChoices {
         models: &collision_models,
@@ -2754,10 +2750,8 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
 /// ambient (one or two colors) and the rim. Edits only: a direction or a
 /// strength outside a slider's range is shown as it is.
 pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
-    let d = light.dir;
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-    let mut elev = (-d[1] / len).clamp(-1.0, 1.0).asin().to_degrees();
-    let mut azim = d[0].atan2(d[2]).to_degrees();
+    use crate::tools::knobs::{sun_angles, sun_dir};
+    let (mut azim, mut elev) = sun_angles(light.dir);
     let mut changed = false;
     theme::prop(ui, "Azimuth", |ui| {
         let r = ui.add(theme::slider(&mut azim, -180.0..=180.0).suffix("°"));
@@ -2770,8 +2764,7 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
         changed |= r.changed();
     });
     if changed {
-        let (a, e) = (azim.to_radians(), elev.to_radians());
-        light.dir = [e.cos() * a.sin(), -e.sin(), e.cos() * a.cos()];
+        light.dir = sun_dir(azim, elev);
     }
     theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut light.color));
     theme::prop(ui, "Ambient", |ui| {

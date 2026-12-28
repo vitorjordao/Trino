@@ -779,6 +779,105 @@ fn scene_check_names_the_block() {
     assert!(ok && said(&err), "a warning refuses nothing: {err}");
 }
 
+/// Issue #326: what is wrong with a choice, a flag, a field of a structure, a
+/// reference to a block or a curve is said with the entity and the path of
+/// the key, and so is an asset or a reference inside a structure.
+#[test]
+fn scene_check_names_the_field_in_a_structure() {
+    let tmp = tempfile::tempdir().unwrap();
+    let scene = |fields: &str| {
+        format!(
+            r#"(version: 14, name: "a", entities: [
+                (name: "yard", children: [(name: "guard", props: Some((kind: "guard", fields: [{fields}])))]),
+                (name: "gate", visible: false, props: Some((kind: "door"))),
+                (name: "s-1", prefab: Some((path: "prefabs/spawner"))),
+            ])"#
+        )
+    };
+    props_project(tmp.path(), &[]);
+    let write = |to: &str, text: &str| std::fs::write(tmp.path().join(to), text).unwrap();
+    let schema = |opens: &str| {
+        format!(
+            r#"(version: 1, kinds: [
+                (kind: "door"),
+                (kind: "guard", fields: [
+                    (key: "mode", default: Enum("walk"), options: ["idle", "walk"]),
+                    (key: "hurt_by", default: Flags([]), options: ["fire"]),
+                    (key: "stops", default: Structs([]), fields: [
+                        (key: "wait", default: F32(1.0), min: 0.0),
+                        (key: "cue", default: Asset("")),
+                        (key: "to", default: Entity("")),
+                        (key: "opens", default: Block((entity: "")), block: "{opens}"),
+                    ]),
+                    (key: "fade", default: Curve((keys: [(time: 0.0, value: 1.0)]))),
+                ]),
+            ])"#
+        )
+    };
+    write("assets/props.schema.ron", &schema("door"));
+    let prefab = |to: &str| {
+        format!(
+            r#"(version: 12, root: (name: "spawner", props: Some((kind: "guard", fields: [
+                (key: "stops", value: Structs([[], [(key: "to", value: Entity("{to}"))]]))]))))"#
+        )
+    };
+    write("prefabs/spawner.prefab.ron", &prefab("."));
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let good = r#"(key: "mode", value: Enum("idle")), (key: "hurt_by", value: Flags(["fire"])),
+        (key: "stops", value: Structs([[(key: "cue", value: Asset("sounds/pop"))]]))"#;
+    write("scenes/a.scene.ron", &scene(good));
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+    for (field, want) in [
+        (
+            r#"(key: "mode", value: Enum("fly"))"#,
+            "`mode` is `fly`, which is not one of the schema's options (idle, walk)",
+        ),
+        (
+            r#"(key: "hurt_by", value: Flags(["mud"]))"#,
+            "`hurt_by` is `mud`, which is not one",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[], [(key: "wait", value: F32(-1.0))]]))"#,
+            "`stops[1].wait` is -1, out of the schema's range",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "cue", value: Asset("sounds/popp"))]]))"#,
+            "`stops[0].cue` names the asset `sounds/popp`",
+        ),
+        (
+            r#"(key: "stops", value: Structs([[(key: "opens", value: Block((entity: "gate")))]]))"#,
+            "`stops[0].opens` refers to `gate`, which is not in the scene",
+        ),
+        (
+            r#"(key: "fade", value: Curve((keys: [])))"#,
+            "`fade`: a curve needs at least one key",
+        ),
+    ] {
+        write("scenes/a.scene.ron", &scene(field));
+        let (ok, err) = check();
+        let want = format!("a.scene.ron: yard/guard: props {want}");
+        assert!(!ok && err.contains(&want), "{want}: {err}");
+    }
+    write("scenes/a.scene.ron", &scene(good));
+    write("prefabs/spawner.prefab.ron", &prefab("yard/guard"));
+    let (ok, err) = check();
+    let want =
+        "part `spawner`: props `stops[1].to` refers to `yard/guard`, a path from the scene root";
+    assert!(!ok && err.contains(want), "{err}");
+    write("prefabs/spawner.prefab.ron", &prefab("."));
+    write("assets/props.schema.ron", &schema("gate"));
+    let (ok, err) = check();
+    assert!(
+        !ok && err.contains("`gate` is not a kind of this schema"),
+        "{err}"
+    );
+}
+
 /// Two rotations in one transform are a warning, a `quat` that is none is an
 /// error, hidden entities included (issue #327).
 #[test]

@@ -6,10 +6,11 @@
 use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES,
-    TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TEXTURE_VERSION, TSCN_VERSION, has_material,
-    node_liquid, node_surfaces,
+    TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
+    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
+    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
+    TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_liquid,
+    node_surfaces,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -56,6 +57,8 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
 
     // Several blocks on a node, or a disabled one (v17, issue #325, ADR 0097).
     let blocks = props.is_some() && crate::props::needs_blocks(&resolved.props);
+    // A field of a type from `Enum` up (v18, issue #326, ADR 0098).
+    let types = props.is_some() && crate::props::needs_types(&resolved.props);
 
     // The surfaces section (v12, issue #177, ADR 0059): one surface per
     // submesh for the nodes that draw a model under `materials`. Written
@@ -84,8 +87,13 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     // The lights section (v16, issue #176, ADR 0088).
     let lit = scene_lights(&items);
     let lights = lights_section(&lit);
+    // The effects and the cameras (v19, issue #339, ADR 0107).
+    let effects = table_section(&scene_effects(&items), trino_core::SceneEffect::to_bytes);
+    let cameras = table_section(&scene_cameras(&items), trino_core::SceneCamera::to_bytes);
+    let tables = effects.is_some() || cameras.is_some();
     // The last two sit in v12's layout, and v16's holds it.
-    let v12 = surfaces.is_some() || material || texture || lights.is_some() || blocks;
+    let v12 =
+        surfaces.is_some() || material || texture || lights.is_some() || blocks || types || tables;
     // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
     // section that an older reader would call damaged.
     let liquid = items.iter().any(|it| has_liquid(it));
@@ -144,8 +152,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    if lights.is_some() || blocks {
+    if lights.is_some() || blocks || types || tables {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
+    }
+    let tables_at = out.len();
+    if tables {
+        out.extend_from_slice(&[0; TSCN_ENV_TABLES_BYTES]);
     }
 
     let mut strings = Vec::new();
@@ -437,6 +449,19 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if blocks {
         version = TSCN_BLOCKS_VERSION;
     }
+    if types {
+        version = TSCN_TYPES_VERSION;
+    }
+    if tables {
+        version = TSCN_TABLES_VERSION;
+        for (section, to) in [(&effects, tables_at), (&cameras, tables_at + 8)] {
+            let Some(section) = section else { continue };
+            let at = strings.len() as u32;
+            strings.extend_from_slice(section);
+            out[to..to + 4].copy_from_slice(&at.to_le_bytes());
+            out[to + 4..to + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
+        }
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -464,6 +489,36 @@ pub(crate) fn scene_lights(items: &[&crate::DrawItem]) -> Vec<trino_core::SceneL
     })
     .take(trino_core::scene_light::MAX_SCENE_LIGHTS)
     .collect()
+}
+
+/// The particle effects of the exported `items`, each with its node.
+pub(crate) fn scene_effects(items: &[&crate::DrawItem]) -> Vec<trino_core::SceneEffect> {
+    let all = items.iter().enumerate();
+    all.filter_map(|(i, it)| Some(it.particles.as_ref()?.core(i as u32)))
+        .collect()
+}
+
+/// The cameras of the exported `items`, each with its node.
+pub(crate) fn scene_cameras(items: &[&crate::DrawItem]) -> Vec<trino_core::SceneCamera> {
+    let all = items.iter().enumerate();
+    all.filter_map(|(i, it)| {
+        Some(trino_core::SceneCamera {
+            node: i as u32,
+            ..it.camera?
+        })
+    })
+    .collect()
+}
+
+/// A section of the v19 tables (`u32 count`, then the records), or `None`
+/// without any.
+fn table_section<T, const B: usize>(records: &[T], bytes: fn(&T) -> [u8; B]) -> Option<Vec<u8>> {
+    if records.is_empty() {
+        return None;
+    }
+    let mut out = (records.len() as u32).to_le_bytes().to_vec();
+    out.extend(records.iter().flat_map(bytes));
+    Some(out)
 }
 
 /// The lights section (`u32 count`, then the records), or `None` without

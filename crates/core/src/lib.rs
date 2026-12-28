@@ -81,6 +81,7 @@ pub mod save;
 pub mod scalar;
 pub mod scene;
 pub mod scene_light;
+pub mod scene_table;
 pub mod services;
 pub mod shadow;
 pub mod sky_table;
@@ -169,7 +170,9 @@ pub use post::{
     Tonemap, draw_glow,
 };
 pub use precompile::{LinearPasses, PrecompileMode, PrecompileRequest, PrecompileStatus};
-pub use props::{NO_NODE, PropKind, PropList, PropValue, Props, PropsError, PropsSection};
+pub use props::{
+    NO_NODE, PropCurve, PropFields, PropKind, PropList, PropValue, Props, PropsError, PropsSection,
+};
 pub use quality::{
     AoSetting, DynRes, FrameLimit, GpuClass, PostSetting, PresetTable, QualityInfo, QualityPreset,
     QualitySettings, QualitySource, ShadowSetting,
@@ -200,6 +203,9 @@ pub use scene::{
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
+};
+pub use scene_table::{
+    SceneCamera, SceneCameras, SceneEffect, SceneEffects, SceneRecord, SceneTable,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,

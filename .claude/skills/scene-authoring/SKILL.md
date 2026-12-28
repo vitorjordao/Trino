@@ -222,6 +222,22 @@ See `scenes/interior.scene.ron` for a working portal example.
   `EntityStore::light_sources(LIGHTS, cells)`. Exported code without that call is dark. The editor, the
   scene player and `scene shot` do it for you.
 
+### Effects and cameras (scene v15, prefab v13; issue #339, ADR 0107)
+
+- `particles: Some((effect: "particles/campfire"))` plays an effect of the manifest at the entity; the
+  effect's direction turns with it, its scale changes nothing, a mirror neither (make another effect for a
+  bigger fire).
+  `playing: false` waits for the game. The caps per platform are the effect file's.
+- `camera: Some((fov: 45.0, far: Some(20.0)))` is another view of the scene, along the entity's +Z:
+  `rot: (90.0, 0.0, 0.0)` looks down. `far` leaves out models that lie wholly past it; it clips nothing, and
+  0 or less is no end.
+- See them: `TRINO_SCENE=<scene>` plays the effects and Select goes through the cameras; `cargo xtask scene
+  shot <scene> --camera <entity>` draws one's view (more of the path when two end in that name).
+- In a game: `EffectPlayer<S, N>` over the exported `EFFECTS` (or `BakedScene::effects()`), the nearest
+  offered first: the first `S` that play have the places. And
+  `CAMERAS.of(node).map(|c| c.at(&matrix))`. Nothing plays or looks by itself.
+- `scenes/camp.scene.ron` has all of it; its fire is a prefab whose parts carry the effects.
+
 ### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
@@ -332,6 +348,15 @@ props: Some((
 - **Types:** `I32`, `F32`, `Bool`, `Text`, `Vec2`, `Vec3`, `Color((r, g, b, a))`, `Asset("path")`,
   `Entity("path")`; lists: `I32s`, `F32s`, `Bools`, `Texts`, `Vec2s`, `Vec3s`, `Colors`, `Assets`,
   `Entities`. Keys and kinds up to 255 bytes. Floats finite.
+- **Types that need the schema** (scene v14, prefab v12, TSCN v18, ADR 0098): `Enum("walk")`,
+  `Enums([..])` and `Flags(["fire", "wind"])` name the field's `options: ["idle", "walk"]`;
+  `Struct([(key: "range", value: F32(2.5))])` and `Structs([[..], [..]])` have its `fields: [(key: ..,
+  default: ..)]` (four deep at most); `Block((entity: "gate", nth: 1))` and `Blocks([..])` point at the
+  second block of the kind `block: "door"` on `gate`. `Curve((post: Loop, keys: [(time: 0.0, value: 1.0),
+  (time: 2.0, value: 0.0)]))` is the body of a `.curve.ron`; it and structures need no schema. The game reads
+  the option's position (`get_enum`), a bit each (`get_flags`), `get_struct`, `get_list(..).fields(i)`,
+  `get_block`, `get_curve`: **never reorder `options`**, add at the end. Messages go to the end of the path:
+  `guard: props `stops[1].wait` is bool, but the schema has it as f32`.
 - **References** are name paths from the scene root (`gameplay/warp-exit`, as the game's
   `find` sees them). Inside a prefab instance the path goes through the instance and the
   prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
@@ -364,10 +389,13 @@ props: Some((
 - **Schema (`assets/props.schema.ron`, ADR 0092):** `(version: 1, kinds: [(kind: "warp", help: "..",
   fields: [(key: "lift", default: F32(0.25), min: 0.0, max: 4.0, unit: "m", gizmo: Sphere)])])`. The
   default's variant is the type. Gizmos: `Sphere` (`F32`), `Box` and `Point` (`Vec3`), `Path` (`Vec3s`),
-  in metres, not scaled by the entity. With the file, every kind and key must be in it and every
+  in metres, not scaled by the entity; with options (ADR 0102): `gizmo: Box(offset: "center", scaled:
+  true, color: (255, 120, 60), arrow: true, label: "Pushes")`, `offset` being the key of another `Vec3` field of
+  the kind (an unknown option or key is an error). With the file, every kind and key must be in it and every
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
-  editor writes. Without the file, the first entity of a kind defines the types.
+  editor writes. Without the file, the first entity of a kind defines the types. A tool of the project may
+  write the file (`trino_scene::schema::PropsSchema`, `to_ron`, `problems`; the format is stable).
 - **Tags (`assets/tags.ron`, ADR 0104):** `(version: 1, tags: [(name: "player", help: "..")])`. With the
   file, `scene check` refuses a tag that is not in it (and names the closest one); add a new tag
   there first. Without it a tag is any text.

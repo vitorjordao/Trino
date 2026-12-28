@@ -624,9 +624,20 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
   fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A
   field's type is its default's; `min`, `max`, `unit`, `help` and `gizmo` (`Sphere`, `Box`, `Point`,
-  `Path`) are optional. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
+  `Path`) are optional. A gizmo takes options ([ADR 0102](adr/0102-shape-tool.md)): `gizmo: Box(offset:
+  "center", scaled: true, color: (255, 120, 60), arrow: true, label: "Pushes")`, where `offset` is the key of
+  another `Vec3` field of the kind; in the editor the Shape tool (T) drags all but `Path`. `scene check`, the bake and `scene export` then refuse an unknown kind or key,
   another type and a number out of range; the editor has a field and a gizmo for each. The file is
-  not baked, and a default is never filled in.
+  not baked, and a default is never filled in. **It can be written by a tool** from the project's own code:
+  its format is stable (`version` 1 only gains fields that may be left out), and `trino_scene::schema` says
+  what a generator can rely on and has the types to build, check and write one.
+- **More types of props** (scene v14, prefab v12, TSCN v18,
+  [ADR 0098](adr/0098-more-types-of-props.md)): `Enum("walk")` and `Flags(["fire"])` choose from the
+  field's `options` in the schema, `Struct([(key: .., value: ..)])` and the list `Structs([[..], [..]])`
+  have its `fields`, `Block((entity: "gate", nth: 1))` points at a block of the kind `block`, and
+  `Curve((keys: [(time: 0.0, value: 1.0), (time: 1.0, value: 0.0)]))` is a curve file's body; `Enums` and
+  `Blocks` are lists. Names are baked as the option's position or bit, so **a new option goes at the end**,
+  or the scenes are baked again. A scene that uses none bakes as before.
 - **Materials per submesh** (`materials` on an entity's `model`, scene v9 and prefab v7
   unchanged, TSCN v12, [ADR 0059](adr/0059-tmdl-submeshes.md)): `model: Some((path:
   "models/house", materials: ["materials/wall", "materials/roof"]))`. Entry `i` is the material
@@ -657,6 +668,14 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   section's offset and length in the data table), and the section, `u32 count` then 40 bytes a light,
   ascending by node (`trino_core::scene_light::SCENE_LIGHT_BYTES` lists them). Exported code has the
   same table as `LIGHTS`. Worked example: `scenes/lanterns.scene.ron`.
+- **Effects and cameras** (scene v15, prefab v13, TSCN v19,
+  [ADR 0107](adr/0107-effects-and-cameras-on-entities.md)): `particles: Some((effect:
+  "particles/campfire", playing: false))` and `camera: Some((fov: 60.0, near: 0.05, far: Some(40.0)))` on
+  an entity; `playing` is `true`, and the camera's fields are the engine's own with no `far`, when left
+  out. A scene with either bakes **TSCN v19**: 16 bytes more at the end of v16's environment (the
+  offset and length of each section), then `u32 count` and 12 bytes an effect
+  (`trino_core::scene_table::SCENE_EFFECT_BYTES`) or 16 a camera, ascending by node. Exported code has
+  them as `EFFECTS` and `CAMERAS`. Worked example: `scenes/camp.scene.ron`.
 - **Collision** (TSCN v7, [ADR 0035](adr/0035-physics-2.md)):
   - **Colliders.** An entity's `collider: Some((shape: Box(size: (1, 1, 1)), offset: (0,
     0.5, 0), trigger: false, layer: "world", one_way: false))`.

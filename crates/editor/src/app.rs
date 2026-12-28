@@ -2342,7 +2342,7 @@ impl App {
             }
             Cmd::Copy(path) => {
                 let e = self.doc.scene.get(&path).ok_or("nothing selected")?;
-                let text = ron::ser::to_string_pretty(e, ron::ser::PrettyConfig::default())
+                let text = ron::ser::to_string_pretty(e, trino_scene::pretty_config())
                     .map_err(|e| e.to_string())?;
                 ctx.copy_text(text);
                 self.log.toast(

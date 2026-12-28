@@ -2241,12 +2241,15 @@ impl Scene {
     }
 }
 
-/// Pretty RON with stable formatting (diffable), its lines ended by `\n` on
-/// every system: ron's own default is `\r\n` on Windows.
+/// Where every pretty RON text of the engine starts from: its lines end by `\n`
+/// on every system, while ron's own default is `\r\n` on Windows.
+pub fn pretty_config() -> ron::ser::PrettyConfig {
+    ron::ser::PrettyConfig::new().new_line("\n")
+}
+
+/// Pretty RON with stable formatting (diffable).
 pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
-    let config = ron::ser::PrettyConfig::default()
-        .new_line("\n")
-        .struct_names(false);
+    let config = pretty_config().struct_names(false);
     ron::ser::to_string_pretty(value, config).expect("serialization cannot fail")
 }
 

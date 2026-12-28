@@ -159,7 +159,7 @@ impl AchievementsDef {
     }
 
     pub fn to_ron(&self) -> String {
-        let cfg = ron::ser::PrettyConfig::new()
+        let cfg = crate::pretty_config()
             .depth_limit(3)
             .struct_names(false)
             .indentor("    ".to_string());

@@ -290,6 +290,14 @@ fn a_problem_of_a_block_leads_to_its_entity() {
     assert_eq!(at("names the asset `sounds/none`"), Some(&[0, 0][..]));
     assert_eq!(at("yard/seen: override of"), Some(&[0, 1][..]));
     assert_eq!(at("yard/off: override of"), Some(&[0, 2][..]));
+    // A prefab says it too, whether a scene uses it or not.
+    let wrap = format!(r#"(version: 11, root: (name: "wrap", children: [(name: "in", {gone})]))"#);
+    write(root, "prefabs/wrap.prefab.ron", &wrap);
+    let r = check(root);
+    let said = of(&r, "wrap.prefab.ron");
+    let want =
+        "wrap/in: override of `` changes its block `door #2`, which the prefab does not have";
+    assert_eq!(said, [(Some(&[0, 0][..]), want)]);
     let clash = r.problems.iter().find(|p| p.message.contains("is i32"));
     let other = clash.unwrap().across.as_ref().unwrap();
     assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");

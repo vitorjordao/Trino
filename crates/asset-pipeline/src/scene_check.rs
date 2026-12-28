@@ -282,6 +282,12 @@ impl<'a> Checker<'a> {
                 found.error(Some(&path), message);
             }
         }
+        // And the overrides of what a prefab does not have.
+        for w in trino_scene::authored(scene, lib).problems {
+            if !said.contains(w.as_str()) {
+                found.error(None, w);
+            }
+        }
     }
 
     /// Said and not refused: the file does something, on the first part.
@@ -356,12 +362,6 @@ impl<'a> Checker<'a> {
         }
         self.notes(&mut found);
         self.written(&mut found, &drawn);
-        // And the overrides of what a prefab does not have.
-        for w in trino_scene::authored(scene, lib).problems {
-            if !drawn.contains(w.as_str()) {
-                found.error(None, w);
-            }
-        }
         for item in &r.items {
             let wrong = self.kinds.check(file, item, lib.props_schema.as_ref());
             for (other, message) in wrong {

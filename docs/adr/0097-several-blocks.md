@@ -82,8 +82,9 @@ Every rule of ADR 0053 and ADR 0092 is held to each block. With several, the mes
   text of `X`, its comments and the one beside it go along (`splice::turned`).
 - An entity's blocks have no name to tell them apart by, only a kind that may repeat. When what a save sees
   can be read in two ways (the first of three went and the second changed; two changed places and both
-  changed), the block is written as a new one and the Console says which comments went. A comment is never
-  put beside another block.
+  changed), the block is written as a new one and the Console says which comments went. A comment is not
+  put beside another block, but for one case the text can not tell: a block removed and another of its kind
+  added in one save read as that block, edited, and its comments stay.
 - An override's `props` that becomes an entry of `blocks` is written as new text.
 
 ### 6. Without a schema

@@ -321,6 +321,7 @@ fn an_effect_that_shows_nothing_leaves_the_scene_still() {
             ("one that waits", Some(&waits)),
             ("one that is not there", Some(&none)),
             ("one that plays", Some(&plays)),
+            ("no effect again", None),
         ] {
             h.state_mut().doc.scene.entities[0].particles = effect.cloned();
             settle(&mut h);

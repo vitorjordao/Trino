@@ -317,8 +317,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `EffectPlayer` plays the effects from a game's loop, on every target: offered nearest first, the first ones
   have its places. The scene player plays them and goes through the cameras with Select; `cargo xtask scene
   shot --camera <entity>` draws one's view.
-  A scene without them has the bytes it had. In the editor the effects play in the views, the Scene view
-  looks through a camera, and the selected one has a small picture of what it sees.
+  A scene without them has the bytes it had. In the editor the effects play in the views and in Play here,
+  the Scene view looks through a camera and goes with it through renames, moves and undo, and the selected
+  one has a small picture of what it sees.
 - **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
   `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
   GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`

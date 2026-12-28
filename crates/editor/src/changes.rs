@@ -812,7 +812,7 @@ mod tests {
     fn a_path_is_carried_through_the_edits_that_move_it() {
         let s = cameras();
         type Edit = fn(&mut Scene);
-        let edits: [(&str, &[usize], Edit, Option<&[usize]>); 22] = [
+        let edits: [(&str, &[usize], Edit, Option<&[usize]>); 23] = [
             ("nothing", &[1, 1], |_| (), Some(&[1, 1])),
             ("renamed", &[3], |s| s.entities[3].name = "x".into(), Some(&[3])),
             ("moved", &[3], |s| s.entities[3].transform.pos[0] = 9.0, Some(&[3])),
@@ -827,6 +827,12 @@ mod tests {
             ("a copy after it", &[1, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[1, 1])),
             ("a copy of the other", &[2, 1], |s| { let e = s.entities[1].clone(); s.entities.insert(2, e) }, Some(&[3, 1])),
             ("put under another", &[3], |s| { let e = s.entities.remove(3); s.entities[0].children.push(e) }, Some(&[0, 0])),
+            ("another put before it while those around what holds it change places", &[1, 1], |s| {
+                s.entities.swap(0, 2);
+                let mut other = s.entities[1].children[1].clone();
+                other.transform.pos[0] = 7.0;
+                s.entities[1].children.insert(1, other);
+            }, Some(&[1, 2])),
             // (It stays where it is in the world, so its own place is another.)
             ("put under another that is elsewhere", &[3], |s| {
                 let mut e = s.entities.remove(3);

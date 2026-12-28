@@ -794,6 +794,11 @@ mod tests {
         let pc = trino_scene::Target::Pc;
         let mut s = session(&scene, pc);
         assert_eq!(s.particles(), 0);
+        // (Paused, the clock stands still, and so do they.)
+        let few = run(&mut s, 10);
+        s.game.look.paused = true;
+        assert_eq!((run(&mut s, 60), few > 10), (few, true));
+        s.game.look.paused = false;
         let all = run(&mut s, 60);
         assert!((58..=62).contains(&all), "two of thirty each: {all}");
         assert_eq!(drawn(&mut s), all);
@@ -803,10 +808,6 @@ mod tests {
         s.particle_scale = 1.0;
         run(&mut s, 60);
 
-        // The clock stands still, and so do they.
-        s.game.look.paused = true;
-        assert_eq!(run(&mut s, 60), all);
-        s.game.look.paused = false;
         // One gone and one hidden: what they had in the air ends.
         let ids: Vec<EntityId> = s.game.world.iter().map(|(id, _)| id).collect();
         s.game.world.despawn(ids[0]);

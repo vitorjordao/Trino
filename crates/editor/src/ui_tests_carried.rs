@@ -341,6 +341,14 @@ fn the_new_widgets_fit_a_small_window() {
             let area = all.iter().find(seen).map(|w| w.visible.area());
             assert!(area > Some(0.0), "{size:?}: {label} is not on the screen");
         }
+        // The picture's button, all of it in the view.
+        let view = scene_proj(&h).rect;
+        let all = widgets(&h, Some(&h.ctx));
+        let eyes = all.iter().filter(|w| w.label == icon::EYE);
+        let inside: Vec<_> = eyes.filter(|w| view.intersects(w.rect)).collect();
+        let whole = |w: &&crate::layout_audit::Widget| w.visible == w.rect;
+        let count = inside.iter().filter(|w| whole(w)).count();
+        assert_eq!(count, usize::from(picture), "{size:?}: {inside:?}");
         click(&mut h, &look);
         h.run_steps(4);
         h.get_by_label_contains("Looking through camera");
@@ -652,14 +660,14 @@ fn the_view_goes_where_its_camera_goes() {
     let mut all = h.state().log.entries.iter();
     assert!(!all.any(|e| e.text.contains("no longer")), "nothing to say");
     // On its own camera, "Align with view" has nothing to do.
-    let scene = h.state().doc.scene.clone();
-    cmd(&mut h, Cmd::Select(Some(vec![1])));
-    cmd(&mut h, Cmd::AlignWithView);
-    assert_eq!(h.state().doc.scene, scene);
-    // On another entity it is the camera's, its roll too.
     let turned = [10.0, 20.0, 30.0];
     let e = h.state_mut().doc.scene.get_mut(&[1]).unwrap();
     e.transform.set_rot(turned);
+    cmd(&mut h, Cmd::Select(Some(vec![1])));
+    let scene = h.state().doc.scene.clone();
+    cmd(&mut h, Cmd::AlignWithView);
+    assert_eq!(h.state().doc.scene, scene);
+    // On another entity it is the camera's, its roll too.
     cmd(&mut h, Cmd::Select(Some(vec![3])));
     cmd(&mut h, Cmd::AlignWithView);
     let t = entity(&h, "last").transform;
@@ -954,29 +962,41 @@ fn play_here_has_the_effects() {
     (camera.eye, camera.target) = ([0.0, 1.5, -5.0], [0.0, 0.5, 0.0]);
     h.run_steps(2);
     // (The preview is held back: a game has its effects all the same.)
-    h.state_mut().effects = false;
+    let app = h.state_mut();
+    app.effects = false;
+    // On a preset with half the particles: `campfire.particles.ron` has at
+    // most 40, and about 27 live at a time.
+    app.game_view
+        .set_profile_tier(SimProfile::Native, HwTier::Base, &app.project);
+    app.game_view.quality = trino_core::QualityPreset::Low;
+    h.run_steps(4);
     cmd(&mut h, Cmd::PlayHere);
     let alive = |h: &Harness<'static, App>| h.state().game_view.play.as_ref().unwrap().particles();
     // (It runs by the clock.)
     wait_for(&mut h, "the fire", |app| {
-        app.game_view.play.as_ref().unwrap().particles() > 10
+        app.game_view.play.as_ref().unwrap().particles() == 20
     });
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        h.run_steps(1);
+        assert!(alive(&h) <= 20, "{}", alive(&h));
+    }
     evidence(&mut h, "effect-in-play-here.png");
+    // Red where the fire is, and not once its entity is out of sight.
     let game = &h.state().game_view;
-    let (w, _) = game.internal_size();
-    let burning = game.pixels();
-    // The same moment with the effect out of sight.
-    assert!(alive(&h) > 10);
+    let (w, tall) = game.internal_size();
+    let camera = game.play.as_ref().unwrap().game.camera();
+    let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, tall as f32));
+    let proj = crate::gizmo::Proj::new(&camera, (w, tall), whole);
+    let foot = proj.project(Vec3::new(0.0, 0.1, 0.0)).unwrap();
+    let at = (foot.y as usize * w as usize + foot.x as usize) * 4;
+    let red = |h: &Harness<'static, App>| is_crate(&h.state().game_view.pixels(), at);
+    assert!(red(&h), "{foot:?}");
     h.state_mut().game_view.play.as_mut().unwrap().hide_all();
     wait_for(&mut h, "the last particle", |app| {
         app.game_view.play.as_ref().unwrap().particles() == 0
     });
-    let seen = changed(&h.state().game_view.pixels(), &burning, w).expect("it shows");
-    let camera = h.state().game_view.play.as_ref().unwrap().game.camera();
-    let size = h.state().game_view.internal_size();
-    let whole = Rect::from_min_size(Pos2::ZERO, Vec2::new(size.0 as f32, size.1 as f32));
-    let foot = crate::gizmo::Proj::new(&camera, size, whole).project(Vec3::ZERO);
-    assert!(seen.expand(6.0).contains(foot.unwrap()), "{seen:?} {foot:?}");
+    assert!(!red(&h), "{foot:?}");
     cmd(&mut h, Cmd::StopPlayHere);
     assert!(h.state().game_view.play.is_none());
     no_errors(&h);

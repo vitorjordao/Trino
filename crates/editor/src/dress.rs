@@ -89,22 +89,35 @@ pub fn owner_of(
         }
     };
     let part = prefab.and_then(|p| Some((p, inside(p)?)));
-    if let (Some((p, part)), Some(inst)) = (part, inst)
-        && let Some(twin) = called_twice(lib, &p.root, part)
-    {
+    // (First: names that are alike in the prefab inside are that one's.)
+    let part = part.filter(|(p, part)| has_model(&p.root, &names(part)));
+    let (Some((p, part)), Some(inst)) = (part, inst) else {
         return Err(format!(
+            "`{name}` is inside another prefab: open that one to change its material"
+        ));
+    };
+    match called_twice(lib, &p.root, part) {
+        Some(twin) => Err(format!(
             "two parts of {} are called `{twin}`: open it and give one another name",
             inst.path
-        ));
+        )),
+        None => Ok(Some(part.to_string())),
     }
-    part.filter(|(p, part)| {
-        let e = trino_scene::prefab::find_by_name_path_ref(&p.root, part);
-        e.is_some_and(|e| e.model.is_some())
-    })
-    .map(|(_, part)| Some(part.to_string()))
-    .ok_or_else(|| {
-        format!("`{name}` is inside another prefab: open that one to change its material")
-    })
+}
+
+/// The names on the way down to a part.
+fn names(part: &str) -> Vec<&str> {
+    part.split('/').filter(|n| !n.is_empty()).collect()
+}
+
+/// Whether an entity with a model is called `names`, one name for each level,
+/// in the file `e` is in: not in a prefab inside it.
+fn has_model(e: &Entity, names: &[&str]) -> bool {
+    let Some((first, rest)) = names.split_first() else {
+        return e.model.is_some();
+    };
+    let mut below = e.children.iter().filter(|c| c.name == *first);
+    below.any(|c| has_model(c, rest))
 }
 
 /// The first name on the way down to `part` that more than one entity below
@@ -123,7 +136,7 @@ fn called_twice<'a>(lib: &Library, root: &Entity, part: &'a str) -> Option<&'a s
             .map(|c| called(lib, c, rest))
             .sum()
     }
-    let names: Vec<&str> = part.split('/').filter(|n| !n.is_empty()).collect();
+    let names = names(part);
     let level = (1..=names.len()).find(|n| called(lib, root, &names[..*n]) > 1)?;
     Some(names[level - 1])
 }
@@ -159,11 +172,16 @@ pub fn check(scene: &Scene, lib: &Library, target: &Target) -> Result<(), String
             _ => format!("`{part}` has no model in {file}"),
         });
     };
-    // An instance swaps a part's `material`, never its list.
+    let variant = variant(at, target.platform);
+    // An instance swaps a part's `material`, never its list. (What the list
+    // has past the submeshes of the model drawn is on nothing.)
     let own = |i: usize| m.materials.get(i).is_some_and(|m| !m.is_empty());
     let hidden = match target.slot {
         Some((i, _)) => own(i).then_some(i),
-        None => (0..m.materials.len()).find(|i| own(*i)),
+        None => {
+            let drawn = variant.and_then(|(_, v)| v.model.as_ref());
+            (0..surfaces(lib, drawn.unwrap_or(&m.path))).find(|i| own(*i))
+        }
     };
     if let Some(i) = hidden {
         return Err(format!(
@@ -171,7 +189,7 @@ pub fn check(scene: &Scene, lib: &Library, target: &Target) -> Result<(), String
             at.name
         ));
     }
-    match variant(at, target.platform) {
+    match variant {
         Some((whose, v)) if v.material.is_some() => Err(format!(
             "the {whose} variant of `{}` in {file} has its own material: open the prefab and \
              change it in Inspector › Platforms",
@@ -179,6 +197,16 @@ pub fn check(scene: &Scene, lib: &Library, target: &Target) -> Result<(), String
         )),
         _ => Ok(()),
     }
+}
+
+/// How many entries of a `materials` list are on something of `model`: one for
+/// each submesh, the first alone for a model that is one, and as many as there
+/// are where the models are not known (as in `resolve`).
+fn surfaces(lib: &Library, model: &str) -> usize {
+    if lib.model_bounds.is_empty() {
+        return trino_core::MAX_SUBMESHES;
+    }
+    lib.model_submeshes.get(model).copied().unwrap_or(0).max(1)
 }
 
 /// The variant `e` is drawn with on `platform`, and the platform it was
@@ -262,8 +290,17 @@ pub struct Drawn<'a> {
     pub any_scale: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many meshes [`ray_mesh`] went through.
+    pub static WALKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Where the ray meets what is drawn of a mesh: the distance and the submesh.
+/// It goes through every vertex: for a mesh whose bound the ray enters.
 pub fn ray_mesh(o: Vec3, d: Vec3, mesh: &Mesh, drawn: &Drawn) -> Option<(f32, usize)> {
+    #[cfg(test)]
+    WALKED.set(WALKED.get() + 1);
     let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
     let count = mesh.pose(drawn.anim, &mut joints);
     let corners: Vec<Vec3> = (0..mesh.vertex_count)
@@ -471,6 +508,78 @@ mod tests {
         });
         let e = owner_of(&scene, &lib, &[1], "gate/Gate/lamp/Lamp").unwrap_err();
         assert!(e.contains("are called `Lamp`"), "{e}");
+    }
+
+    /// Names that are alike in a prefab inside are that one's to change, and
+    /// its parts take no material from here anyway.
+    #[test]
+    fn a_name_twice_in_the_prefab_inside_is_said_of_that_one() {
+        let (mut scene, mut lib) = scene();
+        let leg = || Entity::new("leg").with_model(ModelComponent::new("models/crate"));
+        let mut twins = Entity::new("Twins");
+        twins.children = vec![leg(), leg()];
+        lib.prefabs
+            .insert("prefabs/twins".into(), Prefab::new(twins));
+        let mut nest = Entity::new("Nest");
+        let mut inner = Entity::new("pair");
+        inner.prefab = Some(PrefabInstance::new("prefabs/twins"));
+        nest.children = vec![inner, leg()];
+        lib.prefabs.insert("prefabs/nest".into(), Prefab::new(nest));
+        let mut e = Entity::new("nest");
+        e.prefab = Some(PrefabInstance::new("prefabs/nest"));
+        scene.entities.push(e);
+        let at = [scene.entities.len() - 1];
+        let of = |lib: &Library, name: &str| owner_of(&scene, lib, &at, name);
+        let e = of(&lib, "nest/Nest/pair/Twins/leg").unwrap_err();
+        assert!(e.contains("is inside another prefab"), "{e}");
+        assert_eq!(of(&lib, "nest/Nest/leg"), Ok(Some("leg".into())));
+        // Two in this one, the first without a model: still this one's.
+        let nest = lib.prefabs.get_mut("prefabs/nest").unwrap();
+        nest.root.children.insert(0, Entity::new("leg"));
+        let e = of(&lib, "nest/Nest/leg").unwrap_err();
+        assert!(e.contains("two parts of prefabs/nest"), "{e}");
+    }
+
+    /// A list may be longer than its model has submeshes, and what is past
+    /// them is on nothing.
+    #[test]
+    fn a_material_past_the_last_submesh_hides_nothing() {
+        let (scene, mut lib) = scene();
+        let whole = at(&[1], Some("left"), None);
+        let list = |lib: &mut Library, on: &[&str]| {
+            let gate = lib.prefabs.get_mut("prefabs/gate").unwrap();
+            let left = gate.root.children[0].model.as_mut().unwrap();
+            left.materials = on.iter().map(|m| m.to_string()).collect();
+        };
+        let part = lib.prefabs["prefabs/gate"].root.children[0].model.clone();
+        let path = part.unwrap().path;
+        list(&mut lib, &["", "", "materials/stone"]);
+        // Where the models are not known the list is all there is to go by.
+        assert!(check(&scene, &lib, &whole).is_err());
+        for model in [&path, "models/slab"] {
+            lib.model_bounds.insert(model.into(), ([0.0; 3], [1.0; 3]));
+        }
+        lib.model_submeshes.insert(path.clone(), 2);
+        assert_eq!(check(&scene, &lib, &whole), Ok(()));
+        list(&mut lib, &["", "materials/stone", ""]);
+        let e = check(&scene, &lib, &whole).unwrap_err();
+        assert!(e.contains("submesh 1 of `left`"), "{e}");
+        // One surface takes the first entry, on this platform's model too.
+        lib.model_submeshes.insert(path, 0);
+        assert_eq!(check(&scene, &lib, &whole), Ok(()));
+        list(&mut lib, &["materials/stone", ""]);
+        assert!(check(&scene, &lib, &whole).is_err());
+        list(&mut lib, &["", "materials/stone", ""]);
+        lib.model_submeshes.insert("models/slab".into(), 2);
+        let gate = lib.prefabs.get_mut("prefabs/gate").unwrap();
+        gate.root.children[0].platforms.pc = Some(Variant {
+            model: Some("models/slab".into()),
+            ..Variant::default()
+        });
+        assert!(check(&scene, &lib, &whole).is_err());
+        list(&mut lib, &["materials/stone"]);
+        let e = check(&scene, &lib, &whole).unwrap_err();
+        assert!(e.contains("submesh 0 of `left`"), "{e}");
     }
 
     /// Where a variant decides what is seen, a drop would write what does not

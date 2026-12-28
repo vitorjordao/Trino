@@ -932,6 +932,10 @@ impl Viewport {
     /// behind a fence is hit through the gaps, and what is not in the picture
     /// (a LOD level that culls, a cell out of view, a face from behind) is
     /// not there. `Err` is why it takes no material from here.
+    ///
+    /// It is asked every frame while something is dragged: the vertices of a
+    /// model are gone through only where the ray enters its bound, nearest
+    /// first, up to the first surface nearer than the bounds left.
     pub(crate) fn surface_at(
         &self,
         proj: &Proj,
@@ -946,7 +950,20 @@ impl Viewport {
         let (o, d) = proj.ray(pos);
         let sight = self.sight(input);
         let any_scale = trino_core::Renderer::caps(&*self.renderer).any_scale;
-        let boxed = |item| {
+        let pose = |item: &DrawItem| item.params.anim.filter(|_| input.animate);
+        // A crowd often walks in step: the spheres of each model's last poses.
+        let mut spheres = std::collections::HashMap::<u32, Vec<_>>::new();
+        let mut sphere = |asset: &crate::project::ModelAsset, anim| {
+            let known = spheres.entry(asset.id).or_default();
+            let mut last = known.iter().rev().take(4);
+            if let Some((_, sphere)) = last.find(|(a, _)| *a == anim) {
+                return *sphere;
+            }
+            let sphere = asset.posed_sphere(anim);
+            known.push((anim, sphere));
+            sphere
+        };
+        let bound = |item| {
             let item: &DrawItem = item;
             let own = item.model.as_ref()?.0;
             let (drawn, impostor) = match sight.pick(input, item)? {
@@ -955,19 +972,23 @@ impl Viewport {
                 LodPick::None => return None,
             };
             let asset = input.project.model_by_id(drawn)?;
-            // (A pose takes the triangles out of the box they rest in.)
-            let t = match asset.joints {
-                0 => gizmo::ray_obb(o, d, &item.matrix, asset.min, asset.max)?,
-                _ => 0.0,
+            let world = &item.matrix;
+            let t = if asset.joints == 0 {
+                gizmo::ray_obb(o, d, world, asset.min, asset.max)?
+            } else {
+                // (A pose takes the triangles out of the box they rest in.)
+                let (center, radius) = sphere(asset, pose(item))?;
+                let center = world.transform_point(center);
+                gizmo::ray_sphere(o, d, center, radius * world.max_stretch())?
             };
             Some((t, item, asset, impostor))
         };
-        let mut boxes: Vec<_> = input.resolved.items.iter().filter_map(boxed).collect();
-        boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut bounds: Vec<_> = input.resolved.items.iter().filter_map(bound).collect();
+        bounds.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut best: Option<(f32, usize, usize, &DrawItem, bool, bool)> = None;
-        for (t, item, asset, impostor) in boxes {
+        for (t, item, asset, impostor) in bounds {
             if best.is_some_and(|(near, ..)| near < t) {
-                break; // every box from here on begins behind that surface
+                break; // every bound from here on begins behind that surface
             }
             let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&asset.tmdl) else {
                 continue;
@@ -975,7 +996,7 @@ impl Viewport {
             let own = item.model.as_ref().is_some_and(|(id, _)| id.0 == asset.id);
             let drawn = crate::dress::Drawn {
                 matrix: &item.matrix,
-                anim: item.params.anim.filter(|_| input.animate),
+                anim: pose(item),
                 // (As `DrawItem::draw_with`: a LOD level has one material.)
                 surfaces: if own { &item.surfaces } else { &[] },
                 double_sided: item.params.double_sided,

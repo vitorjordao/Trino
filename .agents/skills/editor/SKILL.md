@@ -307,6 +307,8 @@ Keys worth knowing (F1 lists all):
   (a variant or a prefab's list decides there, two parts with one name): a toast says it. A new rule of
   what a view draws (a cull, a LOD level, a side) goes in `Viewport::sight` or `dress::Drawn`, which the
   pointer reads too; `the_scene_view_takes_a_material_where_it_shows_one` compares it with the picture.
+  What is asked every frame of a drag tests a bound first: `ModelAsset::posed_sphere` for a model with joints
+  (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
 - Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
 - Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
   `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And

@@ -14,6 +14,7 @@ use trino_asset_pipeline::manifest::edit;
 use trino_asset_pipeline::{Manifest, Primitive};
 use trino_core::{
     Camera3, Color, DEFAULT_LIGHT, Mat34, Material, Mesh, ModelId, ModelParams, Renderer, Vec3,
+    render3d::{POSE_JOINTS, posed_sphere},
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -71,6 +72,8 @@ pub struct ModelAsset {
     /// Bind-pose AABB (model space).
     pub min: [f32; 3],
     pub max: [f32; 3],
+    /// What each joint moves (`Mesh::joint_reach`): a bound in any pose.
+    pub reach: Vec<Option<(Vec3, Vec3)>>,
     /// Bounding sphere (covers animation).
     pub center: [f32; 3],
     pub radius: f32,
@@ -105,6 +108,16 @@ impl ModelAsset {
 
     pub fn is_proxy(&self) -> bool {
         self.proxy.is_some()
+    }
+
+    /// A sphere around a model with joints in the pose `anim`, in its own
+    /// space, without posing a vertex. `None` for one that has none.
+    pub fn posed_sphere(&self, anim: Option<trino_core::AnimRef>) -> Option<(Vec3, f32)> {
+        let mesh = Mesh::from_tmdl(&self.tmdl).ok()?;
+        // (Where the joints are: `pose` has the inverse bind in it already.)
+        let mut joints = [Mat34::IDENTITY; POSE_JOINTS];
+        let count = mesh.pose_world(anim, &mut joints);
+        posed_sphere(&self.reach, &joints[..count])
     }
 }
 
@@ -311,6 +324,8 @@ impl Project {
                 .bounds()
                 .map(|(c, r)| ([c.x, c.y, c.z], r))
                 .unwrap_or(([0.0; 3], 1.0));
+            let mut reach = vec![None; mesh.joint_count()];
+            mesh.joint_reach(&mut reach);
             let joint_names = match (&src_path, mesh.joint_count() > 0) {
                 (Some(p), true) => pipeline::joint_names(p, &opts).unwrap_or_default(),
                 _ => Vec::new(),
@@ -337,6 +352,7 @@ impl Project {
                 id: m.id,
                 min,
                 max,
+                reach,
                 center,
                 radius,
                 clips,

@@ -679,7 +679,7 @@ pub struct App {
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
     pub animate: bool,
-    anim_start: Instant,
+    pub anim_start: Instant,
     rev: u64,
     rev_scene: Option<Scene>,
     lib_rev: u64,

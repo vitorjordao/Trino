@@ -16,8 +16,11 @@ kind. And a project that shades its models in its own code sees the engine's mat
 `dress.rs` has it apart from the interface: a `Target` is an entity, a part of the prefab it is an
 instance of or none, and a submesh or none.
 
-- **What is under the pointer** is what the view draws there, found with the model's box first and its
-  triangles after, the nearest hit first. The triangle gives the submesh. Drawn means: in the pose it
+- **What is under the pointer** is what the view draws there. A bound of each model comes first: its box, or,
+  for one with joints, a sphere around what they move in the pose it has (`Mesh::joint_reach`, once per model,
+  and `posed_sphere`; no vertex is posed for it). Then the triangles, only of the models whose bound the ray
+  enters, nearest first, up to a surface nearer than the bounds left: this is asked every frame of a drag, and
+  a scene may have thousands of models. The triangle gives the submesh. Drawn means: in the pose it
   has in the view, at the LOD level seen from there, not in a cell out of view, with back faces only on
   the submeshes that show them, and with a mirrored model's outside where the target draws it
   (`Caps::any_scale`; a console profile shows its inside). `Viewport::sight` picks the level and the cells
@@ -36,7 +39,9 @@ A drop that would write something other than what is under the pointer, or somet
 show, writes nothing, and the label and then a toast say why and where to change it (`dress::check`):
 
 - **a submesh of a prefab's part that has its own material there.** An override has one `material` for the
-  part and no list, and that material goes on the *other* submeshes;
+  part and no list, and that material goes on the *other* submeshes (what a list has past the model's last
+  submesh is on nothing, and refuses nothing);
+- **a part of a prefab inside the instance's own**: its materials are changed in that one;
 - **a part whose name another part has**, itself or on the way to it: an override finds its part by name, and
   finds the first;
 - **an entity or a part with a variant for the view's platform that decides the material**: the variant's own
@@ -112,5 +117,5 @@ could then compile the same source, in its own process, and none of the above ap
 
 `crates/editor/src/ui_tests_materials.rs` (the drop on each kind of surface, with the picture it gives; what
 is under the pointer against the view's own picture, every few pixels, mirrored, from behind, at a LOD level,
-posed and with a cell out of view; each refusal; the Inspector's slots; the folders), and the unit tests of `dress.rs`, `panels/assets.rs` and
+posed, in a crowd and with a cell out of view; how many models a hover goes through; each refusal; the Inspector's slots; the folders), and the unit tests of `dress.rs`, `panels/assets.rs` and
 `trino_asset_pipeline::manifest::edit::valid_path`.

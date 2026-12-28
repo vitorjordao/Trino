@@ -544,6 +544,10 @@ fn the_scene_view_takes_a_material_where_it_shows_one() {
     add_colors(&mut h);
     h.state_mut().scene_view.show_grid = false;
     h.state_mut().doc.scene.environment = Default::default();
+    // (The clips run for a hundred seconds already: at a speed of 0.005 a few
+    // frames more change nothing.)
+    let started = std::time::Duration::from_secs(100);
+    h.state_mut().anim_start = std::time::Instant::now().checked_sub(started).unwrap();
     let above = (Vec3::new(0.0, 67.0, -2.0), Vec3::new(0.0, 60.0, 1.0));
     let below = (Vec3::new(0.0, 53.0, -2.0), Vec3::new(0.0, 60.0, 1.0));
     let near = (Vec3::new(2.2, 61.6, -2.4), Vec3::new(0.0, 60.9, 0.0));
@@ -626,6 +630,93 @@ fn the_scene_view_takes_a_material_where_it_shows_one() {
         root_motion: false,
     });
     assert!(red(look("a graph", near, vec![graph])));
+    // One in front of another, in three poses, stretched and mirrored: each
+    // is found by a bound of its own, and the nearest first, whatever their
+    // order in the scene. The hop is held in the air, well out of where the
+    // model rests. (Apart enough not to go through each other: where two do,
+    // either may show.)
+    let posed = |i: usize, pos: [f32; 3], scale: [f32; 3]| {
+        let mut e = walker("models/strider", Some(["run", "idle", "hop"][i % 3]));
+        let m = e.model.as_mut().unwrap();
+        m.material = Some(["materials/red", "materials/blue"][i % 2].into());
+        if i % 3 == 2 {
+            m.anim.as_mut().unwrap().speed = 0.5 / 100.0;
+        }
+        e.transform.pos = pos;
+        e.transform.scale = scale;
+        e
+    };
+    let crowd = (0..12).map(|k| {
+        let i = k * 5 % 12;
+        let (row, col) = (i / 4, i % 4);
+        let scale = [[1.0; 3], [0.5, 1.7, 1.0], [-1.0, 1.0, 1.3]][(row + i) % 3];
+        posed(i, [col as f32 * 1.3 - 2.0, 60.0, row as f32 * 1.8], scale)
+    });
+    let crowd = crowd.collect();
+    let seen = look("a crowd", near, crowd);
+    assert!(both(seen), "{seen:?}");
+    leave_temp_project(&repo);
+}
+
+/// A hover is every frame: only the few models whose bound the ray enters
+/// have their vertices gone through, in a crowd that walks too.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_hover_goes_through_the_few_models_it_meets() {
+    use trino_scene::AnimComponent;
+    let Some((mut h, _tmp, repo)) = slab_app() else {
+        return;
+    };
+    let walker = |name: String, pos: [f32; 3]| {
+        let mut e = painted(&name, "models/robot", pos, &[]);
+        e.model.as_mut().unwrap().anim = Some(AnimComponent {
+            clip: "walk".into(),
+            speed: 1.0,
+        });
+        e
+    };
+    // The models gone through, and what is hit, at each of `n` x `n` points.
+    let mut hover = |entities: Vec<Entity>, (eye, at): (Vec3, Vec3), n: u32| {
+        let app = h.state_mut();
+        app.doc.scene.entities = entities;
+        app.scene_view.cam.look_from(eye, at);
+        h.run_steps(12);
+        let app = h.state();
+        let (input, view) = (app.view_input(), &app.scene_view);
+        assert!(input.animate);
+        let (w, tall) = view.internal_size();
+        let size = egui::vec2(w as f32, tall as f32);
+        let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+        let proj = crate::gizmo::Proj::new(&view.cam.camera(), (w, tall), rect);
+        let points = (0..n * n).map(|i| egui::vec2((i % n) as f32 + 0.5, (i / n) as f32 + 0.5));
+        let each = points.map(|p| {
+            crate::dress::WALKED.set(0);
+            let at = (p / n as f32 * size).to_pos2();
+            let hit = view.surface_at(&proj, &input, at, false);
+            let path = hit.map(|on| on.expect("a robot takes one").path);
+            (crate::dress::WALKED.get(), path)
+        });
+        each.collect::<Vec<_>>()
+    };
+    let field = (0..400).map(|i| {
+        let pos = [(i % 20) as f32 * 2.5, 60.0, (i / 20) as f32 * 2.5];
+        walker(format!("robot-{i}"), pos)
+    });
+    let eye = (Vec3::new(24.0, 90.0, -14.0), Vec3::new(24.0, 60.0, 22.0));
+    let seen = hover(field.collect(), eye, 40);
+    let hit: std::collections::BTreeSet<_> = seen.iter().filter_map(|s| s.1.clone()).collect();
+    assert!(hit.len() > 60, "{} of them hit", hit.len());
+    let most = seen.iter().map(|s| s.0).max().unwrap();
+    assert!(most <= 6, "{most} of 400 at one point");
+
+    // One behind another, the last one first in the scene: the first is hit,
+    // and those behind it are left.
+    let file = (0..60)
+        .rev()
+        .map(|i| walker(format!("robot-{i}"), [0.0, 60.0, i as f32 * 3.0]));
+    let eye = (Vec3::new(0.0, 60.8, -6.0), Vec3::new(0.0, 60.8, 0.0));
+    let seen = hover(file.collect(), eye, 1);
+    assert_eq!(seen, [(1, Some(vec![59]))]);
     leave_temp_project(&repo);
 }
 

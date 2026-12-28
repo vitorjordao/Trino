@@ -645,6 +645,19 @@ pub fn inverse(m: &Mat34) -> Mat34 {
     Mat34 { m: r }
 }
 
+/// Where a ray enters a sphere: 0 from inside it. `d` has length 1.
+pub fn ray_sphere(o: Vec3, d: Vec3, center: Vec3, radius: f32) -> Option<f32> {
+    let to = center - o;
+    let along = to.dot(d);
+    let out = to - d * along;
+    let half = radius * radius - out.dot(out);
+    if half < 0.0 {
+        return None;
+    }
+    let half = half.sqrt();
+    (along + half >= 0.0).then(|| (along - half).max(0.0))
+}
+
 /// Ray vs oriented box (`min..max` in the space of `world`). Returns the
 /// distance along the ray.
 pub fn ray_obb(o: Vec3, d: Vec3, world: &Mat34, min: [f32; 3], max: [f32; 3]) -> Option<f32> {
@@ -1582,6 +1595,20 @@ pub fn axis_widget(ui: &egui::Ui, proj: &Proj, center: Pos2, ortho: bool) -> Opt
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Where it enters, not where the center is: a surface before that is
+    /// before everything in the sphere.
+    #[test]
+    fn a_ray_enters_a_sphere_at_its_near_side() {
+        let (o, d) = (Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 0.0, 1.0));
+        let enters = |x: f32, z: f32| ray_sphere(o, d, Vec3::new(1.0 + x, 2.0, 3.0 + z), 5.0);
+        assert_eq!(enters(0.0, 20.0), Some(15.0));
+        assert_eq!(enters(3.0, 20.0), Some(16.0), "off the middle");
+        assert_eq!(enters(5.1, 20.0), None, "beside it");
+        assert_eq!(enters(0.0, 4.0), Some(0.0), "from inside");
+        assert_eq!(enters(0.0, -4.0), Some(0.0), "with the center behind");
+        assert_eq!(enters(0.0, -5.1), None, "behind");
+    }
 
     #[test]
     fn snapped_y_spin_stays_exact_and_continuous() {

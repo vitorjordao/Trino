@@ -153,6 +153,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
   written whole, like any scene with a `r#None` in it. So does a file that starts with `#![enable(..)]`.
 
+- **The editor's views draw a model's `materials`, one for each submesh, and its liquid** (GitHub #336).
+  They drew the first material on all of it. An asset dragged over the Scene view shows where it will land,
+  and one dropped on a row of the Hierarchy is no longer lost.
+
 ### New
 
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
@@ -189,6 +193,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   both. `trino_scene::authored` gives a project's own bake every entity as written, hidden ones
   included. A file without `quat` is written as before, with the version it had (v11, prefabs v9);
   one with it is v12 (v10).
+- **A material goes on the surface it is dropped on** (editor, GitHub #336,
+  [ADR 0106](docs/adr/0106-materials-and-folders.md)): dragged from Assets onto a model in the Scene view
+  it is that submesh's (Alt: the whole model's), and on a prefab's part this instance's. Where it would not
+  show, a platform's variant or the prefab having its own there, nothing is written and the editor says
+  what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
+  the logical paths, and a new material may be named with one (`props/bark`).
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,

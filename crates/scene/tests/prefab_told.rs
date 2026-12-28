@@ -572,6 +572,24 @@ fn what_breaks_in_a_prefab_that_holds_one_is_told() {
     }
 }
 
+/// A variant that was hidden is shown, and gets an instance of its base, whose
+/// root has the same name and the same thing wrong: each of them is told.
+#[test]
+fn what_another_of_the_same_name_says_is_told_too() {
+    let mut lib = post_and_red(&arm_and_hook("./no", "tags: []"));
+    let hidden = r#"(target: "", visible: Some(false))"#;
+    lib.insert_prefab(RED, variant(POST, hidden));
+    let n = instance("n", POST, "");
+    let both = format!(r#"(target: "", visible: Some(true), added: [{n}])"#);
+    let mut s = two(RED, &both);
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    let why = "which is not in the scene (a typo, or the entity is hidden or left out on this \
+               platform)";
+    let said = ["post", "post/n/post"]
+        .map(|post| format!("{post}/arm: props `to` refers to `{post}/no`, {why}"));
+    assert_eq!(given.breaks, said);
+}
+
 /// The same thing taken out in three places: given to the variant that gave
 /// it, the other two have nothing to take out, and the answer names them.
 #[test]

@@ -157,6 +157,12 @@ impl Groups {
         self.plans.as_ref().map(|(_, p)| p)
     }
 
+    /// No thread works on the problems.
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        self.problems_job.idle()
+    }
+
     /// What `cargo xtask assets check` says about `scene`'s groups
     /// (`trino_asset_pipeline::groups::scene_problems`), again only when
     /// the scene, the library or the manifest moved; a large scene's come

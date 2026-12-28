@@ -725,6 +725,17 @@ since #122.
   - Lengths are measured where the entity is, hidden or not: axes under a stretched parent are not square.
   - Tests: `crates/core/tests/path.rs`, `tools/{prop_gizmo,points}.rs`, `tools/knobs/tests.rs`,
     `ui_tests_paths.rs`.
+- **The Inspector on several entities (2026-12-28, ADR 0109, issue #330):** no format changes. The panels
+  edit the active entity; `multi::Edit` gives what changed from the copy kept before them, leaf by leaf and never
+  the whole value, to the others selected (`crates/editor/src/multi/`), so a panel has no second form. The
+  selection is `Doc::sel`, set whole. A button that is no edit of a value asks `marks.each(|e| ..)`, done to each
+  with its own values. A new component or field:
+  - is listed in `multi/fields.rs` (its macros destructure, so the build asks) and in `multi::{write, differ}`;
+  - has its row drawn with `marks.row("component.field")` (`panels/marks.rs`), which gives the ≠, the bar of what
+    is not the default and the menu of its label. `multi/tests.rs` fails on a path that is no field, and on one
+    that names something and is not in `multi::NO_DEFAULT`.
+  - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
+  - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

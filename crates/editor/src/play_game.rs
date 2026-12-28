@@ -361,11 +361,8 @@ impl App {
             }
             StartAt::View => request.at = Some(view_point(&self.scene_view.cam.settled())),
             StartAt::Selection => {
-                match doc
-                    .selected
-                    .as_ref()
-                    .and_then(|sel| entity_point(&doc.scene, sel))
-                {
+                let active = doc.sel.active();
+                match active.and_then(|sel| entity_point(&doc.scene, sel)) {
                     Some((at, name)) => {
                         request.at = Some(at);
                         request.entity = Some(name);

@@ -604,11 +604,12 @@ impl<'a> Checker<'a> {
         let level = match text.and_then(|t| trino_scene::level::Level::open(path, &t)) {
             Ok(level) => level,
             Err(why) => {
-                self.unread(&file, why);
+                let parts = self.unread(path, why);
                 if again {
                     self.once(before);
                 }
-                return Vec::new();
+                let levels = trino_scene::level::parts_of(&parts).into_iter();
+                return levels.map(|(level, _)| level).collect();
             }
         };
         let files = level.files(path);
@@ -629,7 +630,9 @@ impl<'a> Checker<'a> {
         }
         for part in &level.parts {
             match (part.own_problem(), &part.broken) {
-                (Some(why), _) => self.unread(&self.named(&part.file), why.into()),
+                (Some(why), _) => {
+                    self.unread(&part.file, why.into());
+                }
                 (None, Some(why)) => self.whole(&file, why.clone()),
                 (None, None) => {}
             }
@@ -663,16 +666,17 @@ impl<'a> Checker<'a> {
         alone
     }
 
-    /// The text of `file` is no scene, and `why`. What it lists as its parts is
-    /// in it still, and alone would seem to have mistakes it has not: it is not
-    /// checked, and that is said.
-    fn unread(&mut self, file: &Path, why: String) {
-        let level = trino_scene::level::parts_of(&[file.to_path_buf()]);
-        let parts = match level.is_empty() {
+    /// The text of the file at `path` is no scene, and `why`. What it lists as its
+    /// parts, which is returned, is in it still, and alone would seem to have
+    /// mistakes it has not: it is not checked, and that is said.
+    fn unread(&mut self, path: &Path, why: String) -> Vec<PathBuf> {
+        let level = trino_scene::level::parts_of(&[path.to_path_buf()]);
+        let said = match level.is_empty() {
             true => "",
             false => " (its parts are not checked in it until this is mended)",
         };
-        self.whole(file, format!("{why}{parts}"));
+        self.whole(&self.named(path), format!("{why}{said}"));
+        level.into_iter().flat_map(|(_, parts)| parts).collect()
     }
 
     /// The problems from `new` on that were said already are the same ones, in

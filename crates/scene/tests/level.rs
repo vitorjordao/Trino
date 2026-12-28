@@ -4,7 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use trino_scene::level::{
-    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, without_parts,
+    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, real_files,
+    without_parts,
 };
 use trino_scene::{
     Entity, Library, Prefab, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
@@ -393,7 +394,6 @@ fn a_level_with_a_mistake_in_it_has_its_parts() {
         ("no comma before", "[\"no\"],", "[\"no\"]"),
         ("no comma after", "river\"],", "river\"]"),
         ("no comma inside", "north\",", "north\""),
-        ("no end of the list", "river\"],", "river\","),
         ("no end of the file", "],\n)", ""),
     ] {
         let text = good.replace(was, is);
@@ -431,6 +431,99 @@ fn a_level_with_a_mistake_in_it_has_its_parts() {
     assert_eq!(without_parts(files), [level]);
 }
 
+/// Nor is a part lost when the mistake is in the list, or in what is around it:
+/// what the text may name, and is there, is one. Only that: `old` is a scene
+/// that the level's text has, and not as a part.
+#[test]
+fn a_mistake_in_the_list_itself_loses_no_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let files = ["level", "north", "valley/river", "old"];
+    let files = files.map(|name| {
+        let plain = r#"(version: 11, name: "p", entities: [])"#;
+        write(root, &format!("{name}.scene.ron"), plain)
+    });
+    let [level, north, river, old] = files.clone();
+    let parts = |body: &str| {
+        let text = format!(r#"(version: 17, {body}, entities: [(name: "old")])"#);
+        assert!(Scene::from_ron(&text).is_err(), "{body}");
+        write(root, "level.scene.ron", &text);
+        let mut all = parts_of(std::slice::from_ref(&level));
+        assert_eq!(all.len(), 1, "{body}");
+        all[0].1.sort();
+        let whole = [level.clone(), old.clone()];
+        assert_eq!(without_parts(files.to_vec()), whole, "{body}");
+        (all.remove(0).1, listed_parts(&text))
+    };
+    let both = [north, river];
+    let in_the_list = [
+        r#"parts: ["north, "valley/river"]"#,
+        r#"parts: [north", "valley/river"]"#,
+        r#"parts: [north, "valley/river"]"#,
+        r#"parts: ["north", "valley/river]"#,
+        r#"parts: ["north" "valley/river]"#,
+        r#"parts: ["nor"th", "valley/river"]"#,
+        r#"parts: ("north", "valley/river")"#,
+        r#"parts: ["north", "valley/river""#,
+        r#"parts ["north", "valley/river"]"#,
+        r#"parts = ["north", "valley/river"]"#,
+        r#"parts: ["north /* or "old", */, "valley/river"]"#,
+        "parts: [\"north, // not \"old\", nor the entities\n\"valley/river\"]",
+        // Before it, and it hides the list: in a string, in a comment.
+        r#"name: "the parts, parts: ["north", "valley/river"]"#,
+        r#"name: "a, parts: ["north, "valley/river"]"#,
+        r#"name: "a", /* parts: ["north", "valley/river"]"#,
+    ];
+    for body in in_the_list {
+        assert_eq!(parts(body), (both.to_vec(), vec![]), "{body}");
+    }
+    // Somewhere else, and the list is as it is written, whatever is beside it.
+    let names = ["north", "valley/river"].map(str::to_string);
+    for body in [
+        r#"name: "a" parts: ["north", /* (or "old */ "valley/river"]"#,
+        r#"name: "a" parts: ["north", "valley/river" /* " */]"#,
+        r#"/* parts: ["old"] */ name: "a" parts: ["north", "valley/river"]"#,
+        r#"/* /* a */ parts: ["old"] */ name: "a" parts: ["north", "valley/river"]"#,
+        r#"name: "a//b" parts: ["north", "valley/river"]"#,
+        r#"name: "\"parts\": [" parts: ["north", "valley/river"]"#,
+    ] {
+        assert_eq!(parts(body), (both.to_vec(), names.to_vec()), "{body}");
+    }
+    // And a scene that is no level has none for a word of its text.
+    for body in [
+        r#"name: "the parts, "old""#,
+        r#"name: "a, spare_parts: ["old"]"#,
+        r#"name: "a" spare_parts: ["old"]"#,
+        r#"/* parts: ["old"] */ name: "a" x: 1"#,
+        "// parts: [\"old\"]\nname: \"a\" x: 1",
+        "name: \"a, // parts: [\"old\"]\nx: 1",
+    ] {
+        let text = format!(r#"(version: 17, {body}, entities: [(name: "old")])"#);
+        assert!(Scene::from_ron(&text).is_err(), "{body}");
+        write(root, "level.scene.ron", &text);
+        assert_eq!(parts_of(std::slice::from_ref(&level)), [], "{body}");
+    }
+}
+
+/// A scene with no mistake in it lists what its reader has, whatever else its
+/// text has that looks like a list.
+#[test]
+fn a_good_scene_has_the_parts_it_is_read_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = write(root, "old.scene.ron", &Scene::new("old").to_ron());
+    for text in [
+        r#"/* parts: ["old"] */ (version: 11, name: "a", entities: [])"#,
+        // (What the format does not know is let through.)
+        r#"(version: 11, name: "a", entities: [(name: "b", parts: ["old"])])"#,
+    ] {
+        assert_eq!(Scene::from_ron(text).unwrap().parts, [""; 0]);
+        assert_eq!(listed_parts(text), [""; 0], "{text}");
+        let files = vec![write(root, "a.scene.ron", text), old.clone()];
+        assert_eq!(without_parts(files.clone()), files, "{text}");
+    }
+}
+
 /// A part that is there and is no text is wrong itself, like one that does not
 /// parse; the level's list is right.
 #[test]
@@ -464,4 +557,31 @@ fn a_file_that_is_not_there_is_in_its_real_folder() {
         std::os::unix::fs::symlink("a/b", root.join("link")).unwrap();
         assert_eq!(real_file(&root.join("link/gone")), root.join("a/b/gone"));
     }
+}
+
+/// Two paths are one scene when all their files are: a link in another folder has
+/// the parts that are there.
+#[cfg(unix)]
+#[test]
+fn a_level_is_its_file_and_its_parts() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let text = r#"(version: 17, name: "l", parts: ["p"], entities: [])"#;
+    let level = write(&root, "l.scene.ron", text);
+    let part = write(&root, "p.scene.ron", &Scene::new("p").to_ron());
+    let all = [level.clone(), part.clone()];
+    symlink("l.scene.ron", root.join("beside.scene.ron")).unwrap();
+    for name in ["l", "./l", "beside", "sub/../l"] {
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let path = root.join(format!("{name}.scene.ron"));
+        assert_eq!(real_files(&path), all, "{name}");
+    }
+    symlink("../l.scene.ron", root.join("sub/l.scene.ron")).unwrap();
+    let there = root.join("sub/p.scene.ron");
+    let far = real_files(&root.join("sub/l.scene.ron"));
+    assert_eq!(far, [level, there.clone()]);
+    symlink("../p.scene.ron", there).unwrap();
+    assert_eq!(real_files(&root.join("sub/l.scene.ron")), all);
+    assert_eq!(real_files(&part), std::slice::from_ref(&part));
 }

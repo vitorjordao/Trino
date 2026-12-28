@@ -1248,6 +1248,37 @@ fn a_level_that_does_not_parse_has_no_false_mistakes_in_its_parts() {
     let unchecked = "(its parts are not checked in it until this is mended)";
     assert!(own.message.ends_with(unchecked), "{own}");
     assert_eq!(r.files, from_ref(&bay), "what was looked at");
+    // In the list itself too, and with a level in it, which is in no other: that
+    // one is checked by itself.
+    let pond = r#"(version: 17, name: "pond", parts: ["pond/reeds"], entities: [])"#;
+    write(root, "scenes/pond.scene.ron", pond);
+    let reeds = r#"(version: 11, name: "reeds", entities: [(name: "reed")])"#;
+    write(root, "scenes/pond/reeds.scene.ron", reeds);
+    for list in [
+        r#"parts: ["pond, "bay/north", "bay/south"],"#,
+        r#"parts: [pond", "bay/north", "bay/south"],"#,
+        r#"parts: ["pond", bay/north, "bay/south"],"#,
+        r#"parts ["pond", "bay/north", "bay/south"],"#,
+        r#"parts: ["pond", "bay/north" /* (a "bay */, "bay/south"]"#,
+    ] {
+        let text = format!(r#"(version: 17, name: "bay", {list} entities: [(name: "lever")])"#);
+        std::fs::write(&bay, text).unwrap();
+        let r = check(root);
+        assert_eq!(r.problems.len(), 1, "{list}: {:#?}", r.problems);
+        assert_eq!(r.problems[0].file.as_ref(), Some(&bay), "{list}");
+        assert!(r.problems[0].message.ends_with(unchecked), "{list}");
+        let names = ["bay", "pond", "pond/reeds"];
+        let files = names.map(|n| root.join(format!("scenes/{n}.scene.ron")));
+        assert_eq!(r.files, files, "{list}");
+        // Whichever is asked for.
+        let lib = Library::load(root);
+        let mut c = Checker::new(root, &lib);
+        c.scene_file(&files[1]);
+        assert_eq!(c.report.files, files, "{list}");
+    }
+    std::fs::remove_file(root.join("scenes/pond.scene.ron")).unwrap();
+    std::fs::remove_file(root.join("scenes/pond/reeds.scene.ron")).unwrap();
+    std::fs::write(&bay, text).unwrap();
     // A scene with no parts has nothing to add.
     let alone = root.join("scenes/alone.scene.ron");
     std::fs::write(&alone, "(version: 11").unwrap();
@@ -1435,6 +1466,29 @@ fn a_part_listed_by_a_link_has_its_level_checked() {
     let r = check(root);
     assert_eq!(r.problems, []);
     assert_eq!(r.scenes.len(), 1, "{:?}", r.scenes);
+}
+
+/// A part with a mistake in its text, listed by one level and through a link by
+/// another: one mistake, in the file as it was first looked at.
+#[cfg(unix)]
+#[test]
+fn a_broken_part_under_two_names_is_one_mistake() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for (name, part) in [("a", "p"), ("b", "sub/p")] {
+        let level = format!(r#"(version: 17, name: "{name}", parts: ["{part}"], entities: [])"#);
+        write(root, &format!("scenes/{name}.scene.ron"), &level);
+    }
+    write(root, "scenes/p.scene.ron", "(version: 11, name: ");
+    std::fs::create_dir(root.join("scenes/sub")).unwrap();
+    let link = root.join("scenes/sub/p.scene.ron");
+    std::os::unix::fs::symlink("../p.scene.ron", link).unwrap();
+    let r = check(root);
+    assert_eq!(r.problems.len(), 1, "{:#?}", r.problems);
+    let own = &r.problems[0];
+    let file = |name: &str| root.join(format!("scenes/{name}.scene.ron"));
+    assert_eq!(own.file, Some(file("p")));
+    assert_eq!(own.levels, [file("a"), file("b")]);
 }
 
 /// A level under another name. Beside it, it is that level: its parts are in one.

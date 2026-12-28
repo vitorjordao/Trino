@@ -15,6 +15,7 @@
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+use crate::listed::Listed;
 use crate::{Entity, Scene};
 
 const EXTENSION: &str = ".scene.ron";
@@ -269,46 +270,59 @@ fn cannot_read(path: &Path, e: std::io::Error) -> String {
 }
 
 /// The names the scene file `text` lists as its parts. A level with a mistake in
-/// its text is no scene and has its parts still: then they are what stands
-/// between quotes in its first `parts: [ .. ]`.
+/// its text is no scene and has its parts still; none when the mistake is in the
+/// list, which leaves its names in doubt: [`parts_of`] looks for their files.
 pub fn listed_parts(text: &str) -> Vec<String> {
+    match listed(text) {
+        Listed::Names(names) => names,
+        Listed::Maybe(_) => Vec::new(),
+    }
+}
+
+fn listed(text: &str) -> Listed {
     // (Most scenes are no level, and reading a large one is slow.)
     if !text.contains("parts") {
-        return Vec::new();
+        return Listed::Names(Vec::new());
     }
-    if let Ok(scene) = Scene::from_ron(text) {
-        return scene.parts;
+    match Scene::from_ron(text) {
+        Ok(scene) => Listed::Names(scene.parts),
+        Err(_) => Listed::of(text),
     }
-    let list = |(at, key): (usize, &str)| {
-        let word = |c: char| c.is_alphanumeric() || c == '_';
-        let line = text[..at].rsplit('\n').next().unwrap_or_default();
-        if line.ends_with(word) || line.contains("//") {
-            return None;
-        }
-        let value = text[at + key.len()..].trim_start().strip_prefix(':')?;
-        value.trim_start().strip_prefix('[')
-    };
-    let Some(list) = text.match_indices("parts").find_map(list) else {
-        return Vec::new();
-    };
-    // (The `]` itself may be what is missing: the next field has one of these.)
-    let end = list.find([']', '(', ')']).unwrap_or(list.len());
-    let quoted = list[..end].split('"').skip(1).step_by(2);
-    quoted.map(str::to_string).collect()
 }
 
 /// The parts each of `files` lists, by file; the ones that list none, or
 /// cannot be read, are left out. One that is read and is no scene, for a
-/// mistake in it, is there ([`listed_parts`]): what it lists is in it still.
+/// mistake in it, is there: what it lists is in it still. When the mistake is in
+/// the list itself, its parts are the files that it may name.
 pub fn parts_of(files: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
+    let named = |file: &PathBuf, names: &[String]| -> Vec<PathBuf> {
+        let names = names.iter().filter(|p| part_name_problem(p).is_none());
+        names.map(|p| part_file(file, p)).collect()
+    };
     let listed = |file: &PathBuf| {
         let text = std::fs::read(file).ok()?;
-        let parts = listed_parts(&String::from_utf8_lossy(&text));
-        let named = parts.iter().filter(|p| part_name_problem(p).is_none());
-        let named = named.map(|p| part_file(file, p)).collect();
-        (!parts.is_empty()).then(|| (file.clone(), named))
+        let (level, parts) = match listed(&String::from_utf8_lossy(&text)) {
+            Listed::Names(names) => (!names.is_empty(), named(file, &names)),
+            Listed::Maybe(names) => {
+                let mut parts = named(file, &names);
+                parts.retain(|p| p != file && p.is_file());
+                (!parts.is_empty(), parts)
+            }
+        };
+        level.then(|| (file.clone(), parts))
     };
     files.iter().filter_map(listed).collect()
+}
+
+/// What tells the scene at `path` from another: its file and its parts', as the
+/// disk has them ([`real_file`]). A link beside a level is that level, and one in
+/// another folder has the parts that are there.
+pub fn real_files(path: &Path) -> Vec<PathBuf> {
+    let own = path.to_path_buf();
+    let levels = parts_of(std::slice::from_ref(&own));
+    let parts = levels.into_iter().flat_map(|(_, parts)| parts);
+    let files = std::iter::once(own).chain(parts);
+    files.map(|f| real_file(&f)).collect()
 }
 
 /// `files` without the ones another of them has as a part, under whatever name

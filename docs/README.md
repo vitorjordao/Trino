@@ -161,6 +161,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0099](adr/0099-large-scenes-in-the-editor.md) | The editor on scenes of ten thousand entities: a scene that notes where it is written, undo steps that hold the edit, one entity resolved again in place, marks kept as a picture, and a budget test that counts the work of a frame |
 | [0101](adr/0101-transform-tools.md) | The editor's transform tools: local axes and pivot, steps of the project and the session, the absolute grid, vertex and surface snap, a selection as one body and what a transform cannot hold of it, view modes |
 | [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
+| [0110](adr/0110-hierarchy-clipboard-and-search.md) | Copies, moves and searches in the Hierarchy: what a reference in a copy names, where a dropped row goes, the grammar of the search |
 | [0106](adr/0106-materials-and-folders.md) | A material dropped on a surface in the Scene view, a slot for each submesh, folders in the asset browser; why the Scene view does not run a project's own shading |
 
 ## Plans and history

@@ -35,6 +35,7 @@ pub mod anim;
 pub mod authored;
 pub mod bake;
 pub mod budget;
+pub mod clip;
 pub mod codegen;
 pub mod curve;
 pub mod i18n;
@@ -48,6 +49,7 @@ pub mod prefab;
 pub mod props;
 pub mod resolve;
 pub mod schema;
+pub mod search;
 pub mod services;
 mod splice;
 pub use splice::lost_comments;
@@ -2250,17 +2252,7 @@ impl Scene {
 
     /// A name not used by any entity: `base`, `base-2`, `base-3`, ...
     pub fn unique_name(&self, base: &str) -> String {
-        let mut taken = std::collections::HashSet::new();
-        self.walk(|_, e| {
-            taken.insert(e.name.clone());
-        });
-        if !taken.contains(base) {
-            return base.to_string();
-        }
-        (2..)
-            .map(|n| format!("{base}-{n}"))
-            .find(|n| !taken.contains(n))
-            .unwrap()
+        clip::Names::of(self).unique(base)
     }
 }
 

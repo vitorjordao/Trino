@@ -55,6 +55,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   one, `blocks`; `DrawItem` one, `more_props`** (ADR 0097). Only a tool of the project that builds scenes in
   Rust sees it: use `PropsComponent::new(kind)`, `Entity::new(name)` and `..Override::default()`, and read
   `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
+- **`PropValue`, `PropKind` and `trino_scene::PropValue` have more variants, and `FieldSchema` three more
+  fields** (ADR 0098). Only code that matches on every type of props, or builds a schema in Rust, sees it.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -212,6 +214,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   also reads what hidden instances change, and warns about an override's `props` on a part with several
   blocks. The Unity importer keeps every class of an object that becomes props, and
   a component that is off is a block with `enabled: false`.
+- **Choices, flags, structures, block references and curves in props** (GitHub #326,
+  [ADR 0098](docs/adr/0098-more-types-of-props.md)): `Enum`, `Flags`, `Struct`, `Block`, `Curve` and lists of
+  the first, the third and the fourth. The schema says the options, the fields and the kind; `scene check`
+  names a wrong one down to `stops[1].wait`, the Inspector edits each, and `get_enum`, `get_flags`,
+  `get_struct`, `get_block` and `get_curve` read them with no allocation. `assets/props.schema.ron` can be
+  written by a project's own tool: its format is stable. A scene that uses none keeps its bytes.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

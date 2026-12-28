@@ -157,6 +157,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0095](adr/0095-kept-dynamic-meshes.md) | A dynamic mesh the game names with an id and a version stays on the GPU: it is not compared nor sent again until the version changes; the PC and the Web |
 | [0096](adr/0096-exact-rotation.md) | A transform's exact rotation, a quaternion kept bit for bit beside the angles; a file says the lowest version that holds it; `authored`, the scene as written for a project's own bake |
 | [0097](adr/0097-several-blocks.md) | Several blocks of props on an entity, in order, a kind more than once, each on or off; an entry per block in the baked section (TSCN v17); an instance changes a block by kind and occurrence |
+| [0098](adr/0098-more-types-of-props.md) | Enumerations, flags, structures and lists of them, references to a block and curves in props: names in the scene, positions in the blob (TSCN v18), a schema a tool can write, what the reader weighs |
 | [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
 
 ## Plans and history

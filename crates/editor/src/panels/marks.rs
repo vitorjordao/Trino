@@ -13,7 +13,7 @@ use trino_scene::schema::PropsSchema;
 
 use crate::app::Cmd;
 use crate::multi::clip::Part;
-use crate::multi::{self, At, Mixed};
+use crate::multi::{self, At, Each, Mixed};
 use crate::theme::{self, c, icon, several};
 
 /// The marks of the entity shown, and what the person asked of them.
@@ -21,10 +21,13 @@ use crate::theme::{self, c, icon, several};
 pub struct Marks {
     mixed: Rc<Mixed>,
     changed: HashSet<At>,
+    /// The fields of the blocks that have a default (with others selected:
+    /// theirs may be another value where this one's is that).
+    defaults: HashSet<At>,
     /// Fields somebody chose a value for, whatever they had before.
     said: RefCell<Vec<At>>,
     reset: RefCell<Vec<At>>,
-    each: RefCell<Vec<fn(&mut Entity)>>,
+    each: RefCell<Vec<Each>>,
     cmds: RefCell<Vec<Cmd>>,
 }
 
@@ -33,7 +36,7 @@ pub struct Asked {
     pub said: Vec<At>,
     pub reset: Vec<At>,
     /// Done to every entity selected, with its own values.
-    pub each: Vec<fn(&mut Entity)>,
+    pub each: Vec<Each>,
     pub cmds: Vec<Cmd>,
 }
 
@@ -45,9 +48,14 @@ impl Marks {
     }
 
     pub fn new(e: &Entity, schema: Option<&PropsSchema>, mixed: Rc<Mixed>) -> Marks {
+        let mut defaults = HashSet::new();
+        if let (Some(schema), true) = (schema, mixed.others > 0) {
+            multi::blocks::resets(e, schema, &mut |at| _ = defaults.insert(at));
+        }
         Marks {
             mixed,
             changed: multi::changed(e, schema),
+            defaults,
             ..Marks::default()
         }
     }
@@ -59,21 +67,27 @@ impl Marks {
 
     /// The row of the field at `path` (`light.radius`).
     pub fn row<'a>(&'a self, path: &'a str) -> Row<'a> {
-        self.at(At::of(path), path)
+        Row {
+            marks: self,
+            at: At::of(path),
+            path,
+            of_block: false,
+        }
     }
 
-    /// The row of the field `at`, called `path`.
-    pub fn at<'a>(&'a self, at: At, path: &'a str) -> Row<'a> {
+    /// The row of the block of props at `at`, called `path`.
+    pub fn block<'a>(&'a self, at: At, path: &'a str) -> Row<'a> {
         Row {
             marks: self,
             at,
             path,
+            of_block: true,
         }
     }
 
-    /// Do `what` to every entity selected.
-    pub fn each(&self, what: fn(&mut Entity)) {
-        self.each.borrow_mut().push(what);
+    /// Do `what` to every entity selected, whatever each has.
+    pub fn each(&self, what: impl Fn(&mut Entity) + 'static) {
+        self.each.borrow_mut().push(Box::new(what));
     }
 
     pub fn ask(&self, cmd: Cmd) {
@@ -101,6 +115,8 @@ pub struct Row<'a> {
     at: At,
     /// Its name, for who does not see the marks.
     path: &'a str,
+    /// It is of a block of props: its default is the schema's.
+    of_block: bool,
 }
 
 impl<'a> Row<'a> {
@@ -110,9 +126,9 @@ impl<'a> Row<'a> {
         'a: 'b,
     {
         Row {
-            marks: self.marks,
             at: self.at.field(key),
             path,
+            ..*self
         }
     }
 
@@ -122,9 +138,9 @@ impl<'a> Row<'a> {
         'a: 'b,
     {
         Row {
-            marks: self.marks,
             at: self.at.index(i),
             path,
+            ..*self
         }
     }
 
@@ -142,6 +158,22 @@ impl<'a> Row<'a> {
         self.marks.mixed.count(self.at.has())
     }
 
+    /// How many of the others have fewer elements in the list this row is of:
+    /// an edit of one they lack is not theirs.
+    pub fn shorter(&self) -> usize {
+        self.marks.mixed.count(self.at.longer())
+    }
+
+    /// How many entities are selected beside the one shown.
+    pub fn others(&self) -> usize {
+        self.marks.others()
+    }
+
+    /// How many of the others have not this field of a block.
+    fn lack(&self) -> usize {
+        if self.of_block { self.without() } else { 0 }
+    }
+
     /// Whether the entities selected have several values here.
     pub fn is_mixed(&self) -> bool {
         self.marks.mixed.count(self.at) > 0
@@ -152,17 +184,9 @@ impl<'a> Row<'a> {
     pub fn edit<R>(&self, ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
         let (r, wrote) = several::row(self.is_mixed(), || add(ui));
         if wrote {
-            self.wrote(ui.ctx());
-        }
-        r
-    }
-
-    /// Somebody chose a value here. (What a drag gives the others follows
-    /// from what changed: a position goes along, it is not made the same.)
-    fn wrote(&self, ctx: &egui::Context) {
-        if ctx.dragged_id().is_none() {
             self.say();
         }
+        r
     }
 
     /// Everybody selected gets the value shown.
@@ -190,20 +214,22 @@ impl<'a> Row<'a> {
         speed: f64,
         suffix: &str,
     ) -> bool {
-        let ctx = ui.ctx().clone();
         let head = |ui: &mut egui::Ui| self.label(ui, label);
         theme::vec3_row_with(ui, label, head, v, (speed, suffix), &|i, add| {
             let axis = self.index(i, self.path);
             let ((), wrote) = several::row(axis.is_mixed(), add);
             if wrote {
-                axis.wrote(&ctx);
+                axis.say();
             }
         })
     }
 
     /// The label, with its marks and what can be done about them.
     pub fn label(&self, ui: &mut egui::Ui, label: &str) {
-        let (mixed, changed) = self.marks.state(self.at);
+        let (differ, changed) = self.marks.state(self.at);
+        let lack = self.lack();
+        // (One that lacks it has no other value, and an edit is not for it.)
+        let mixed = differ.max(lack);
         if mixed == 0 && !changed {
             return theme::row_label(ui, label);
         }
@@ -246,8 +272,14 @@ impl<'a> Row<'a> {
         let name = format!("{}: {what} {}", label.trim(), self.path);
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
         let mut says = Vec::new();
-        if mixed > 0 {
-            says.push(self.marks.others_say(mixed));
+        if differ > 0 {
+            says.push(self.marks.others_say(differ));
+        }
+        if lack > 0 {
+            let of = self.others();
+            says.push(format!(
+                "{lack} of the {of} others have no such field: an edit is not theirs"
+            ));
         }
         if changed {
             says.push("Not its default".to_string());
@@ -257,8 +289,9 @@ impl<'a> Row<'a> {
             for s in &says {
                 ui.label(RichText::new(s).size(11.5).color(c::TEXT_FAINT));
             }
-            if changed && ui.button("Reset to default").clicked() {
-                self.marks.reset.borrow_mut().push(self.at);
+            if self.resets() && ui.button("Reset to default").clicked() {
+                self.ask_reset();
+                ui.close();
             }
             if mixed > 0 && ui.button("Give all the value shown").clicked() {
                 self.say();
@@ -282,7 +315,7 @@ impl<'a> Row<'a> {
         ui.horizontal_wrapped(|ui| {
             self.values(ui);
             let name = format!("Reset {} to its defaults", self.path);
-            if self.is_changed()
+            if self.resets()
                 && theme::named_icon_button(ui, icon::ARROW_COUNTER_CLOCKWISE, &name).clicked()
             {
                 self.ask_reset();
@@ -314,7 +347,7 @@ impl<'a> Row<'a> {
 
     /// Above the fields of a component or of a block: who has it.
     pub fn who_has(&self, ui: &mut egui::Ui) {
-        let others = self.marks.others();
+        let others = self.others();
         let without = self.without();
         if without == 0 {
             return;
@@ -345,7 +378,18 @@ impl<'a> Row<'a> {
         self.marks.changed.contains(&self.at)
     }
 
-    /// Put all of it back to its default.
+    /// Whether there is anything to put back to a default: here, or in one of
+    /// the others, which have another value.
+    pub fn resets(&self) -> bool {
+        self.is_changed()
+            || self.is_mixed()
+                && match self.of_block {
+                    true => self.marks.defaults.contains(&self.at),
+                    false => multi::has_default(self.at),
+                }
+    }
+
+    /// Put all of it back to its default, each entity to its own.
     pub fn ask_reset(&self) {
         self.marks.reset.borrow_mut().push(self.at);
     }

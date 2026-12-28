@@ -219,7 +219,7 @@ fn a_selection_is_edited_as_one() {
                 for (was, now) in [(5.0, b), (13.0, c), (0.0, d)] {
                     assert!((now - was - by).abs() < 1e-4, "{was} to {now}, by {by}");
                 }
-                assert_eq!(h.state().doc.extra.len(), 19, "all still selected");
+                assert_eq!(h.state().doc.sel.others().len(), 19, "all still selected");
             }),
             ("a number typed is the same", &mut |h| {
                 write_in(h, "Position X", "7");
@@ -671,7 +671,8 @@ fn values_go_from_one_entity_to_others() {
         copied(h)
     };
     let paste = |h: &mut App_, button: &str, text: &str| {
-        press(h, button);
+        h.get_by_label(button).click_accesskit();
+        h.run_steps(2);
         h.event(egui::Event::Paste(text.into()));
         h.run_steps(4);
     };
@@ -704,10 +705,454 @@ fn values_go_from_one_entity_to_others() {
         "has the values of props `guard`, and this is props `lock`"
     ));
     assert_eq!(h.state().doc.scene, before);
+    // Asked for with others selected, it does not land on these.
+    select(&mut h, &["two"]);
+    h.get_by_label("Paste values on guard").click_accesskit();
+    h.run_steps(2);
+    let g0 = find(&h.state().doc.scene, "g0");
+    h.state_mut().doc.select_only(Some(g0));
+    h.event(egui::Event::Paste(block.clone()));
+    h.run_steps(4);
+    assert!(said(&h, "the selection is another one now"));
+    assert_eq!(h.state().doc.scene, before);
+    // The clipboard has no text: it says so, and waits no more.
+    press(&mut h, "Paste values on guard");
+    h.run_steps(4);
+    assert!(said(&h, "nothing to paste"));
     // With no button pressed, a paste is an entity for the scene.
     h.event(egui::Event::Paste("(name: \"pasted\")".into()));
     h.run_steps(4);
     find(&h.state().doc.scene, "pasted");
+    leave_temp_project(&repo);
+}
+
+/// Every command that leaves something else selected leaves nobody beside it:
+/// what is typed next is its own.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_command_selects_what_it_made_alone() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let three = ["one", "two", "g0"];
+    let xs = |h: &App_| three.map(|n| entity(h, n).transform.pos[0]);
+    let before = xs(&h);
+    let path = |h: &App_, name: &str| find(&h.state().doc.scene, name);
+    type Make<'a> = &'a dyn Fn(&App_) -> Cmd;
+    let commands: [(&str, Make); 4] = [
+        ("create", &|_| Cmd::Create {
+            parent: None,
+            entity: Box::new(Entity::new("new")),
+        }),
+        ("duplicate", &|h| Cmd::Duplicate(path(h, "one"))),
+        ("reparent", &|h| Cmd::Reparent {
+            from: path(h, "box"),
+            to: Some(path(h, "yard")),
+        }),
+        ("delete", &|h| Cmd::Delete(path(h, "box"))),
+    ];
+    for (what, cmd) in commands {
+        select(&mut h, &three);
+        assert_eq!(h.state().doc.selection().len(), 3);
+        let cmd = cmd(&h);
+        h.state_mut().cmds.push(cmd);
+        h.run_steps(4);
+        let selected = h.state().doc.selection();
+        assert_eq!(selected.len(), usize::from(what != "delete"), "{what}");
+        assert!(h.state().doc.sel.others().is_empty(), "{what}");
+        if what != "delete" {
+            write_in(&mut h, "Position X", "99");
+            let made = h.state().doc.scene.get(&selected[0]).unwrap();
+            assert_eq!(made.transform.pos[0], 99.0, "{what}");
+        }
+        assert_eq!(xs(&h), before, "{what}: these were not selected");
+    }
+    leave_temp_project(&repo);
+}
+
+/// The arrow keys move a number from where each has it, as a drag does, a
+/// position and any other; typed and then dragged, they start from what was
+/// typed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_step_of_the_arrow_keys_moves_each_from_its_place() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let three = ["one", "two", "g0"];
+    select(&mut h, &three);
+    let xs = |h: &App_| three.map(|n| entity(h, n).transform.pos[0]);
+    let near = |a: [f32; 3], b: [f32; 3]| {
+        let far = a.iter().zip(b).any(|(a, b)| (a - b).abs() > 1e-4);
+        assert!(!far, "{a:?}, not {b:?}");
+    };
+    let before = xs(&h);
+    h.get_by_label("Position X").focus();
+    h.run_steps(2);
+    h.key_press(egui::Key::ArrowUp);
+    h.run_steps(3);
+    let up = xs(&h);
+    let by = up[0] - before[0];
+    assert!(by > 0.0, "{by}");
+    near(up, before.map(|x| x + by));
+    h.key_press(egui::Key::ArrowDown);
+    h.run_steps(3);
+    near(xs(&h), before);
+    h.key_press(egui::Key::Enter);
+    h.run_steps(3);
+    // The bar of a screen reader is the same.
+    let (target_node, target_tree) = h.get_by_label("Position X").accesskit_node().locate();
+    h.event(egui::Event::AccessKitActionRequest(
+        egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Increment,
+            target_node,
+            target_tree,
+            data: None,
+        },
+    ));
+    h.run_steps(3);
+    let moved = xs(&h);
+    near(moved, before.map(|x| x + moved[0] - before[0]));
+
+    write_in(&mut h, "Position X", "5");
+    assert_eq!(xs(&h), [5.0; 3]);
+    let from = place(&mut h, "Position X").center();
+    drag(&mut h, from, from + egui::vec2(34.0, 0.0));
+    let [x, ..] = xs(&h);
+    assert!(x > 5.5, "{x}");
+    assert_eq!(xs(&h), [x; 3], "from what was typed");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(xs(&h), [5.0; 3], "the drag is a step of its own");
+    leave_temp_project(&repo);
+}
+
+/// What the buttons of the Inspector do is done to each with its own values,
+/// and what is chosen is everybody's though the one shown has it already.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_button_does_it_to_each_and_a_choice_is_of_all() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    for (name, scale, seen) in [("one", 2.0, true), ("two", 3.0, false), ("g0", 4.0, true)] {
+        let at = find(&h.state().doc.scene, name);
+        let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+        e.transform.scale = [scale, 1.0, 1.0];
+        e.visible = seen;
+        e.platforms.n64 = Some(trino_scene::Variant {
+            disabled: true,
+            scale: (name == "two").then_some([0.5; 3]),
+            ..Default::default()
+        });
+        if name == "two" {
+            let mut blocks: Vec<_> = e.blocks().cloned().collect();
+            let mut fields = blocks[0].fields.iter_mut();
+            let look = fields.find(|f| f.key == "look").unwrap();
+            look.value = PropValue::Asset("models/strider".into());
+            e.set_blocks(blocks);
+        }
+    }
+    h.state_mut().doc.commit(true);
+    let three = ["one", "two", "g0"];
+    select(&mut h, &three);
+    each_step_is_one_undo(
+        &mut h,
+        &mut [
+            ("the scale of each", &mut |h| {
+                press(h, "Uniform scale");
+                let scales = three.map(|n| entity(h, n).transform.scale);
+                assert_eq!(scales, [[2.0; 3], [3.0; 3], [4.0; 3]]);
+            }),
+            ("the eye shows all", &mut |h| {
+                press(h, "Visible (some are): show all");
+                assert_eq!(three.map(|n| entity(h, n).visible), [true; 3]);
+                assert!(h.query_by_label("Visible").is_some());
+            }),
+            ("the look the one shown has", &mut |h| {
+                assert_eq!(shows(h, "Prop look"), "\u{2014}");
+                press(h, "Prop look");
+                h.get_by_label("Search options").type_text("crate");
+                h.run_steps(3);
+                press(h, "models/crate");
+                let crates = PropValue::Asset("models/crate".into());
+                assert_eq!(
+                    three.map(|n| value(h, n, "look")),
+                    [(); 3].map(|()| crates.clone())
+                );
+            }),
+            ("back to the PC look, all of it", &mut |h| {
+                press(h, "N64: back to the PC look");
+                for n in three {
+                    assert_eq!(entity(h, n).platforms, Default::default(), "{n}");
+                }
+            }),
+        ],
+    );
+    leave_temp_project(&repo);
+}
+
+/// "Reset" is there when one of the others is not at the default, though the
+/// one shown is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_reset_reaches_the_others() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    select(&mut h, &["one"]);
+    ask(&mut h, "Changed Prop speed", "Reset to default");
+    ask(&mut h, "Changed light.radius", "Reset to default");
+    assert_eq!(value(&h, "one", "speed"), PropValue::F32(1.5));
+    let reach = trino_scene::LightComponent::default().radius;
+    let sound = |h: &App_, n: &str| entity(h, n).sound.unwrap();
+    for (name, path) in [("one", "sounds/jump"), ("two", "sounds/beep")] {
+        let at = find(&h.state().doc.scene, name);
+        let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+        let mut s = trino_scene::SoundComponent::new(path);
+        s.radius = 3.5;
+        e.sound = Some(s);
+    }
+    h.state_mut().doc.commit(true);
+    select(&mut h, &["one", "two", "g0"]);
+    each_step_is_one_undo(
+        &mut h,
+        &mut [
+            ("a field of props", &mut |h| {
+                ask(h, "Mixed Prop speed", "Reset to default");
+                for n in ["one", "two", "g0"] {
+                    assert_eq!(value(h, n, "speed"), PropValue::F32(1.5), "{n}");
+                }
+            }),
+            ("a field of a component", &mut |h| {
+                ask(h, "Mixed light.radius", "Reset to default");
+                for n in ["one", "two", "g0"] {
+                    assert_eq!(entity(h, n).light.unwrap().radius, reach, "{n}");
+                }
+            }),
+            ("a component: each keeps what it names", &mut |h| {
+                press(h, "Reset sound to its defaults");
+                let new = trino_scene::SoundComponent::new;
+                assert_eq!(sound(h, "one"), new("sounds/jump"));
+                assert_eq!(sound(h, "two"), new("sounds/beep"));
+                assert!(entity(h, "g0").sound.is_none(), "it had none");
+            }),
+        ],
+    );
+    leave_temp_project(&repo);
+}
+
+/// An element is edited where the others have it, and the list says it when
+/// one of them has fewer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_element_the_others_lack_is_said() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1400.0)) else {
+        return;
+    };
+    // (Three numbers; two.)
+    select(&mut h, &["one", "g0"]);
+    assert!(
+        h.query_by_label_contains("Fewer in the other one")
+            .is_some()
+    );
+    let waits = |h: &App_, n: &str| value(h, n, "waits");
+    write_in(&mut h, "Prop waits 0", "7");
+    assert_eq!(waits(&h, "one"), PropValue::I32s(vec![7, 2, 3]));
+    assert_eq!(waits(&h, "g0"), PropValue::I32s(vec![7, 9]));
+    write_in(&mut h, "Prop waits 2", "5");
+    assert_eq!(waits(&h, "one"), PropValue::I32s(vec![7, 2, 5]));
+    assert_eq!(waits(&h, "g0"), PropValue::I32s(vec![7, 9]));
+    select(&mut h, &["one", "two"]);
+    assert!(
+        h.query_by_label_contains("Fewer in the other one")
+            .is_none()
+    );
+    leave_temp_project(&repo);
+}
+
+/// A list is of the scene as it is: an entity made since is there. Enter takes
+/// the first that is left, and an entity a name can't reach is refused with
+/// the reason.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_reference_is_of_the_scene_as_it_is() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    select(&mut h, &["one"]);
+    let door = |h: &App_| value(h, "one", "door");
+    press(&mut h, "Prop door");
+    h.get_by_label("Search options").type_text("yard");
+    h.run_steps(3);
+    // (While it is open.)
+    let at = find(&h.state().doc.scene, "bare");
+    h.state_mut().doc.scene.get_mut(&at).unwrap().name = "back-yard".into();
+    h.state_mut().doc.commit(true);
+    h.run_steps(4);
+    for name in ["back-yard", "yard", "yard/post"] {
+        assert!(h.query_all_by_label(name).count() > 0, "{name}");
+    }
+    h.key_press(egui::Key::Enter);
+    h.run_steps(4);
+    assert_eq!(door(&h), PropValue::Entity("back-yard".into()));
+
+    let at = find(&h.state().doc.scene, "gate");
+    h.state_mut().doc.scene.get_mut(&at).unwrap().name = "two".into();
+    h.state_mut().doc.commit(true);
+    h.run_steps(4);
+    let to = place(&mut h, "Prop door").center();
+    let rows = h.query_all_by_label("two").map(|n| n.rect());
+    let second = rows.max_by(|a, b| a.min.y.total_cmp(&b.min.y)).unwrap();
+    drag(&mut h, second.center(), to);
+    assert_eq!(door(&h), PropValue::Entity("back-yard".into()));
+    let log = &h.state().log.entries;
+    let says = "another entity is called `two` too";
+    assert!(log.iter().any(|l| l.text.contains(says)));
+    leave_temp_project(&repo);
+}
+
+/// An instance written when its part had one block has the fields it changes
+/// in another place than one written since: ticked or typed in one, an
+/// override reaches the others and what each had of its own stays.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_override_of_an_old_instance_stays() {
+    let size = egui::vec2(1600.0, 1400.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, to| {
+        std::fs::write(to.join("assets/props.schema.ron"), SCHEMA).unwrap();
+        let prefab = r#"(version: 11, root: (name: "lamp", children: [(name: "bulb", blocks: [
+            (kind: "lock", fields: [(key: "n", value: I32(4)), (key: "hp", value: I32(1))]),
+            (kind: "guard", fields: [(key: "loud", value: Bool(false))])])]))"#;
+        std::fs::write(to.join("prefabs/lamp.prefab.ron"), prefab).unwrap();
+        let of = |name: &str, x: f32, n: i32| {
+            format!(
+                r#"(name: "{name}", prefab: Some((path: "prefabs/lamp", overrides: [
+                    (target: "bulb", transform: (pos: ({x:?}, 10.0, {x:?})),
+                        props: [(key: "n", value: I32({n}))])]))),"#
+            )
+        };
+        let all = [of("a", 0.0, 5), of("b", 45.0, 6)].concat();
+        let scene = format!(r#"(version: 14, name: "s", entities: [{all}])"#);
+        std::fs::write(to.join("scenes/showcase.scene.ron"), scene).unwrap();
+    }) else {
+        return;
+    };
+    select(&mut h, &["a", "b"]);
+    let more: Vec<_> = h.get_all_by_label_contains("More").collect();
+    more.last().unwrap().click_accesskit();
+    drop(more);
+    h.run_steps(8);
+    let bulb = |h: &App_, name: &str| entity(h, name).prefab.unwrap().overrides.remove(0);
+    let n = |h: &App_, name: &str, key: &str| {
+        let o = bulb(h, name);
+        let block = o.blocks.iter().find(|b| b.kind == "lock");
+        let own = block.and_then(|b| b.fields.iter().find(|f| f.key == key));
+        let own = own.or(o.props.iter().find(|f| f.key == key));
+        own.map(|f| f.value.clone())
+    };
+    let pos = |h: &App_, name: &str| bulb(h, name).transform.pos.unwrap();
+    each_step_is_one_undo(
+        &mut h,
+        &mut [
+            ("ticked", &mut |h| {
+                press(h, "Own lock hp");
+                for (name, own) in [("a", 5), ("b", 6)] {
+                    assert_eq!(n(h, name, "hp"), Some(PropValue::I32(1)), "{name}");
+                    assert_eq!(n(h, name, "n"), Some(PropValue::I32(own)), "{name}");
+                }
+            }),
+            ("one axis typed", &mut |h| {
+                write_in(h, "position X", "5");
+                assert_eq!(pos(h, "a"), [5.0, 10.0, 0.0]);
+                assert_eq!(pos(h, "b"), [5.0, 10.0, 45.0]);
+            }),
+            ("another dragged", &mut |h| {
+                let from = place(h, "position Z").center();
+                drag(h, from, from + egui::vec2(40.0, 0.0));
+                let (a, b) = (pos(h, "a")[2], pos(h, "b")[2]);
+                assert!(a > 0.5 && (b - 45.0 - a).abs() < 1e-4, "{a}, {b}");
+            }),
+        ],
+    );
+    leave_temp_project(&repo);
+}
+
+/// Another mesh, or another prefab, leaves nothing of the old one: not in the
+/// one shown, and not in the others.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn another_mesh_or_prefab_leaves_nothing_of_the_old_one() {
+    let Some((mut h, _tmp, repo)) = project(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let pairs = [["one", "two"], ["g0", "g1"]];
+    for name in pairs[0] {
+        let at = find(&h.state().doc.scene, name);
+        let mut m = trino_scene::ModelComponent::new("models/strider");
+        m.anim = Some(trino_scene::AnimComponent {
+            clip: "walk".into(),
+            speed: 1.0,
+        });
+        h.state_mut().doc.scene.get_mut(&at).unwrap().model = Some(m);
+    }
+    for name in pairs[1] {
+        let at = find(&h.state().doc.scene, name);
+        let mut i = trino_scene::PrefabInstance::new("prefabs/tree");
+        i.overrides = vec![trino_scene::Override {
+            target: "leaves".into(),
+            visible: Some(false),
+            ..Default::default()
+        }];
+        h.state_mut().doc.scene.get_mut(&at).unwrap().prefab = Some(i);
+    }
+    h.state_mut().doc.commit(true);
+    let pick = |h: &mut App_, field: &str, name: &str| {
+        // (The name of its row may be the same.)
+        let list = |h: &App_| {
+            let role = egui::accesskit::Role::ComboBox;
+            let list = h.get_by_role_and_label(role, field);
+            list.scroll_to_me();
+            list.rect()
+        };
+        list(h);
+        h.run_steps(30);
+        let place = list(h);
+        let role = egui::accesskit::Role::ComboBox;
+        h.get_by_role_and_label(role, field).click_accesskit();
+        h.run_steps(3);
+        // (A list of a few has no search box; the name is in the scene too.)
+        if h.query_by_label("Search options").is_some() {
+            h.get_by_label("Search options").type_text(name);
+            h.run_steps(3);
+        }
+        let far = |r: egui::Rect| (r.center() - place.center()).length();
+        let all = h.query_all_by_label_contains(name);
+        let near = all.min_by(|a, b| far(a.rect()).total_cmp(&far(b.rect())));
+        near.unwrap().click_accesskit();
+        h.run_steps(4);
+    };
+    each_step_is_one_undo(
+        &mut h,
+        &mut [
+            ("a mesh", &mut |h| {
+                select(h, &pairs[0]);
+                pick(h, "Model mesh", "crate");
+                for n in pairs[0] {
+                    let new = trino_scene::ModelComponent::new("models/crate");
+                    assert_eq!(entity(h, n).model, Some(new), "{n}");
+                }
+            }),
+            ("a prefab", &mut |h| {
+                select(h, &pairs[1]);
+                pick(h, "Source", "prefabs/lamp");
+                for n in pairs[1] {
+                    let new = trino_scene::PrefabInstance::new("prefabs/lamp");
+                    assert_eq!(entity(h, n).prefab, Some(new), "{n}");
+                }
+            }),
+        ],
+    );
     leave_temp_project(&repo);
 }
 
@@ -876,13 +1321,13 @@ fn a_reference_opens_within_a_frame_on_ten_thousand_entities() {
 /// of all is within a frame's time.
 #[test]
 fn a_selection_of_thousands_is_looked_at_once() {
-    use crate::multi::{Watch, alone, spread};
+    use crate::multi::{Edit, Watch, alone};
     let mut doc = crate::doc::Doc::scene("x.scene.ron".into(), level(10_000), String::new());
     let mut all = Vec::new();
     doc.scene.walk(|p, _| all.push(p.to_vec()));
     all.retain(|p| p.len() == 2);
     doc.select_many(all);
-    let path = doc.selected.clone().unwrap();
+    let path = doc.sel.active().cloned().unwrap();
     let mut watch = Watch::default();
     let was = alone(&mut doc.scene, &path).unwrap();
     let from = busy();
@@ -896,7 +1341,9 @@ fn a_selection_of_thousands_is_looked_at_once() {
     );
     let from = busy();
     doc.scene.get_mut(&path).unwrap().transform.pos[1] = 2.0;
-    assert!(spread(&mut doc, &was, &[], true));
+    let mut drag = Edit::of(was);
+    drag.moved = true;
+    assert!(drag.apply(&mut doc, None).edited);
     let edit = busy() - from;
     eprintln!("9,800 selected: looked at in {look:?}, edited in {edit:?}");
     let y = |doc: &crate::doc::Doc| doc.scene.entities[150].children[3].transform.pos[1];

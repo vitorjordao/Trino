@@ -1,11 +1,11 @@
 //! Several entities edited as one (issue #330, ADR 0109).
 //!
 //! The Inspector shows the active entity and edits it as it always did. When
-//! others are selected with it, [`spread`] compares the entity with what it
-//! was before the panels had it and gives the others what changed: a field,
-//! not the component it is in. So there is one Inspector, every edit of it is
-//! an edit of all the entities selected, and a field nobody touched keeps the
-//! value each of them has.
+//! others are selected with it, [`Edit::apply`] compares the entity with what
+//! it was before the panels had it and gives the others what changed and
+//! nothing beside it: an axis of a position, not the position, and not the
+//! component it is in. So there is one Inspector, every edit of it is an edit
+//! of all the entities selected, and what nobody touched is as each has it.
 //!
 //! | File | What |
 //! |---|---|
@@ -23,14 +23,14 @@ pub mod fields;
 mod tests;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
 
+use trino_scene::prefab::{BlockOverride, TransformOverride};
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
     AnimComponent, AnimGraphComponent, ColliderComponent, Entity, LampShadowDef, LightComponent,
-    LightKindDef, ModelComponent, OutlineComponent, Scene, ShapeDef, SoundComponent,
-    SpriteComponent, Transform, VisComponent,
+    LightKindDef, ModelComponent, OutlineComponent, PrefabInstance, Scene, ShapeDef,
+    SoundComponent, SpriteComponent, Transform, VisComponent,
 };
 
 use crate::doc::Doc;
@@ -81,18 +81,22 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
     }
     fields::write_set(&was.tags, tags, &mut to.tags, at("tags"), said);
     each! { transform visible sprite model prefab collider sound vis shadow glow light character platforms }
-    // An outline is around a model, and a graph moves the one it is made for.
-    let with = |to: &Entity| to.model.is_some();
-    if was.outline.is_some() || outline.is_none() || with(to) {
+    // An outline is around a model, and a graph moves the one it is made for:
+    // no other gets one, and one that has a graph of its own keeps it.
+    if to.outline.is_some() || to.model.is_some() {
         Fields::write(&was.outline, outline, &mut to.outline, at("outline"), said);
     }
     let path = |e: &Entity| e.model.as_ref().map(|m| m.path.clone());
-    if was.anim_graph.is_some() || anim_graph.is_none() || path(now) == path(to) {
+    let at = at("anim_graph");
+    if path(now) == path(to) || was.anim_graph.is_some() && anim_graph.is_none() {
+        Fields::write(&was.anim_graph, anim_graph, &mut to.anim_graph, at, said);
+    } else if let (Some(w), Some(n), Some(to)) = (&was.anim_graph, anim_graph, &mut to.anim_graph) {
+        let at = at.field("root_motion");
         Fields::write(
-            &was.anim_graph,
-            anim_graph,
-            &mut to.anim_graph,
-            at("anim_graph"),
+            &w.root_motion,
+            &n.root_motion,
+            &mut to.root_motion,
+            at,
             said,
         );
     }
@@ -170,27 +174,25 @@ impl Mixed {
 
 /// What the Inspector works out of the whole selection, or of the whole
 /// scene, kept until one of them changes: with ten thousand entities selected
-/// an idle frame looks at none.
+/// an idle frame looks at none, nor at the list of them.
 #[derive(Default)]
 pub struct Watch {
-    mixed: (Option<u64>, Rc<Mixed>),
-    cells: (Option<u64>, Rc<Vec<String>>),
+    mixed: (Option<Key>, Rc<Mixed>),
+    cells: (Option<Key>, Rc<Vec<String>>),
 }
+
+/// Which document and how it is ([`Doc::stamp`]), and which selection.
+type Key = (u64, u64);
 
 impl Watch {
     /// Where the others selected differ from `active`, the one shown.
     pub fn mixed(&mut self, doc: &Doc, active: &Entity) -> Rc<Mixed> {
-        if doc.extra.is_empty() {
+        if doc.sel.others().is_empty() {
             return Rc::default();
         }
-        let mut key = DefaultHasher::new();
-        (&doc.path, doc.edits, &doc.selected, &doc.extra).hash(&mut key);
-        let key = Some(key.finish());
+        let key = Some((doc.stamp(), doc.sel.rev()));
         if self.mixed.0 != key {
-            let others = doc
-                .extra
-                .iter()
-                .filter(|p| doc.selected.as_ref() != Some(*p));
+            let others = doc.sel.others().iter();
             let others = others.filter_map(|p| doc.scene.get(p));
             self.mixed = (key, Rc::new(Mixed::of(active, others)));
         }
@@ -204,9 +206,7 @@ impl Watch {
 
     /// The names of the rooms of the scene.
     pub fn cells(&mut self, doc: &Doc) -> Rc<Vec<String>> {
-        let mut key = DefaultHasher::new();
-        (&doc.path, doc.edits).hash(&mut key);
-        let key = Some(key.finish());
+        let key = Some((doc.stamp(), 0));
         if self.cells.0 != key {
             let mut names = Vec::new();
             doc.scene.walk(|_, e| {
@@ -235,14 +235,21 @@ pub struct Edit {
     pub was: Entity,
     /// See [`write`].
     pub said: Vec<At>,
-    /// The fields to put back to their default.
+    /// The fields to put back to their default, each entity to its own: what
+    /// a new light has is the same for all, the mesh of a model is not.
     pub reset: Vec<At>,
     /// Done to every entity selected, with its own values.
-    pub each: Vec<fn(&mut Entity)>,
+    pub each: Vec<Each>,
     pub block: Option<blocks::BlockEdit>,
-    /// A number is being dragged.
-    pub dragged: bool,
+    /// A number was dragged or stepped with the arrow keys: what was done to
+    /// it is "by as much", not "this much".
+    pub moved: bool,
+    /// How the overrides of the prefab shown are compared.
+    pub forms: Vec<Form>,
 }
+
+/// Something done to an entity, whatever values it has.
+pub type Each = Box<dyn Fn(&mut Entity)>;
 
 /// What came of an [`Edit`].
 #[derive(Debug, Default, PartialEq)]
@@ -253,104 +260,317 @@ pub struct Done {
 }
 
 impl Edit {
+    /// Nothing but what the panels changed of the entity itself.
+    pub fn of(was: Entity) -> Edit {
+        Edit {
+            was,
+            said: Vec::new(),
+            reset: Vec::new(),
+            each: Vec::new(),
+            block: None,
+            moved: false,
+            forms: Vec::new(),
+        }
+    }
+
     /// Put it in the document, for every entity selected. The undo step is
     /// the document's: one, as the edit is one.
-    pub fn apply(mut self, doc: &mut Doc, schema: Option<&PropsSchema>) -> Done {
-        let Some(path) = doc.selected.clone() else {
-            return Done::default();
-        };
-        if !self.reset.is_empty() {
-            if let Some(e) = doc.scene.get_mut(&path) {
-                reset(e, schema, &self.reset);
-            }
-            self.said.append(&mut self.reset);
-        }
+    pub fn apply(self, doc: &mut Doc, schema: Option<&PropsSchema>) -> Done {
         let mut done = Done {
-            edited: spread(doc, &self.was, &self.said, self.dragged),
+            edited: self.spread(doc),
             says: None,
         };
-        let paths = doc.selection();
-        for what in &self.each {
-            for p in &paths {
-                doc.scene.get_mut(p).into_iter().for_each(what);
-            }
-            done.edited = true;
+        if done.edited && !self.said.is_empty() {
+            done.says = left_out(doc, &self.said);
         }
+        // (A frame nobody asked anything in copies no path.)
+        if self.reset.is_empty() && self.each.is_empty() && self.block.is_none() {
+            return done;
+        }
+        let paths = doc.selection();
+        for p in &paths {
+            let Some(e) = doc.scene.get_mut(p) else {
+                continue;
+            };
+            if !self.reset.is_empty() {
+                reset(e, schema, &self.reset);
+            }
+            self.each.iter().for_each(|what| what(e));
+        }
+        done.edited = true;
         if let Some(edit) = self.block {
             let left = edit.apply_all(&mut doc.scene, &paths, schema);
-            done.edited = true;
-            done.says = (left > 0).then(|| {
-                format!(
-                    "{left} of the {} selected stayed as they were: {}",
-                    paths.len(),
-                    edit.why()
-                )
-            });
+            done.says = stayed(left, paths.len(), &edit.why()).or(done.says);
         }
         done
     }
+
+    /// Give what changed of the active entity to the others selected, as part
+    /// of the same undo step. Was there anything to give?
+    fn spread(&self, doc: &mut Doc) -> bool {
+        let was = &self.was;
+        let Some(path) = doc.sel.active().cloned() else {
+            return false;
+        };
+        if doc.sel.others().is_empty() {
+            return false;
+        }
+        let Some(mut now) = alone(&mut doc.scene, &path) else {
+            return false;
+        };
+        let mut changed = false;
+        if now != *was {
+            differ(was, &now, &mut |_| changed = true);
+        }
+        if !changed && self.said.is_empty() {
+            return false;
+        }
+        let moves = self.moved && places(was) != places(&now);
+        if moves {
+            doc.begin_move(&path, was);
+        } else {
+            doc.end_move();
+        }
+        let from = doc.before_edit(&path).filter(|_| moves).map(places);
+        // (Its overrides as the others' are compared; the entity stays as the
+        // panels left it.)
+        let mut was = was.clone();
+        let forms = match was.prefab == now.prefab {
+            true => &[][..],
+            false => &self.forms,
+        };
+        for e in [&mut was, &mut now] {
+            forms.iter().for_each(|f| f.put(e));
+        }
+        let others = doc.sel.others().to_vec();
+        for p in &others {
+            let began = doc.before_edit(p).map(places);
+            let Some(to) = doc.scene.get_mut(p) else {
+                continue;
+            };
+            let had = places(to);
+            let kept = to.prefab.clone().filter(|_| !forms.is_empty());
+            forms.iter().for_each(|f| f.put(to));
+            let formed = to.prefab.clone().filter(|_| !forms.is_empty());
+            write(&was, &now, to, &self.said);
+            let began = began.unwrap_or_else(|| had.clone());
+            if let Some(from) = &from {
+                along([&places(&was), &places(&now), from], &began, to);
+            }
+            back(&mut to.transform, &began.own);
+            back(&mut to.transform, &had.own);
+            // (Who got nothing keeps the form it was written in.)
+            if let (Some(kept), Some(formed), Some(to)) = (kept, formed, &mut to.prefab) {
+                forms.iter().for_each(|f| f.keep(&kept, &formed, to));
+            }
+        }
+        true
+    }
 }
 
-/// Give what changed of the active entity since `was` to the others selected,
-/// as part of the same undo step. `said` are fields somebody wrote whatever
-/// they had. While a number is dragged (`dragged`), one of the transform moves
-/// each entity's own by as much ([`along`]). Was there anything to give?
-pub fn spread(doc: &mut Doc, was: &Entity, said: &[At], dragged: bool) -> bool {
-    let Some(path) = doc.selected.clone() else {
-        return false;
+/// Which of the others selected kept something else where `said` gave them a
+/// value: it is not for them.
+fn left_out(doc: &Doc, said: &[At]) -> Option<String> {
+    let now = doc.scene.get(doc.sel.active()?)?;
+    let others = doc.sel.others();
+    let left = |p: &&Vec<usize>| {
+        let mut left = false;
+        if let Some(e) = doc.scene.get(p) {
+            differ(now, e, &mut |at| left |= said.contains(&at));
+        }
+        left
     };
-    let Some(now) = alone(&mut doc.scene, &path) else {
-        return false;
-    };
-    if doc.extra.is_empty() || said.is_empty() && now == *was {
-        return false;
+    let left = others.iter().filter(left).count();
+    stayed(left, others.len() + 1, "it is not for the model they have")
+}
+
+fn stayed(left: usize, of: usize, why: &str) -> Option<String> {
+    (left > 0).then(|| format!("{left} of the {of} selected stayed as they were: {why}"))
+}
+
+/// Where an instance writes what it changes in the fields of a part's first
+/// block. A part with one block has them in the override's `props`; one with
+/// several has a list for each, and may have the first's in `props` still, from
+/// before it had the others. Two instances are compared in the same form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Form {
+    /// The prefab, and the part of it.
+    pub prefab: String,
+    pub target: String,
+    /// The kind of the part's first block, and whether it has others.
+    pub kind: String,
+    pub several: bool,
+}
+
+impl Form {
+    /// The form of every part under `root`, the prefab called `prefab`.
+    pub fn of(prefab: &str, root: &Entity) -> Vec<Form> {
+        fn walk(prefab: &str, e: &Entity, target: &str, out: &mut Vec<Form>) {
+            let mut blocks = e.blocks();
+            if let Some(first) = blocks.next() {
+                out.push(Form {
+                    prefab: prefab.to_string(),
+                    target: target.to_string(),
+                    kind: first.kind.clone(),
+                    several: blocks.next().is_some(),
+                });
+            }
+            for child in &e.children {
+                let name = match target {
+                    "" => child.name.clone(),
+                    target => format!("{target}/{}", child.name),
+                };
+                walk(prefab, child, &name, out);
+            }
+        }
+        let mut all = Vec::new();
+        walk(prefab, root, "", &mut all);
+        all
     }
-    let from = doc.before_edit(&path).map(|e| e.transform);
-    let others = std::mem::take(&mut doc.extra);
-    for p in others.iter().filter(|p| **p != path) {
-        let base = doc.before_edit(p).map(|e| e.transform);
-        let Some(to) = doc.scene.get_mut(p) else {
+
+    /// Write what `e` changes there in this form: the same values. (A block's
+    /// own list is applied after `props`, so it wins.)
+    fn put(&self, e: &mut Entity) {
+        let Some(inst) = e.prefab.as_mut().filter(|i| i.path == self.prefab) else {
+            return;
+        };
+        fields::edit_override(inst, &self.target, |o| {
+            let first = |b: &BlockOverride| b.kind == self.kind && b.nth == 0;
+            let place = o.blocks.iter().position(first);
+            if self.several && !o.props.is_empty() {
+                let mut fields = std::mem::take(&mut o.props);
+                let i = place.unwrap_or_else(|| {
+                    o.blocks.push(BlockOverride {
+                        kind: self.kind.clone(),
+                        ..BlockOverride::default()
+                    });
+                    o.blocks.len() - 1
+                });
+                let own = &mut o.blocks[i].fields;
+                fields.retain(|f| own.iter().all(|x| x.key != f.key));
+                own.splice(0..0, fields);
+            } else if let (false, Some(i)) = (self.several, place) {
+                let own = std::mem::take(&mut o.blocks[i].fields);
+                o.props.retain(|f| own.iter().all(|x| x.key != f.key));
+                o.props.extend(own);
+                o.blocks.retain(|b| !b.is_empty());
+            }
+        });
+    }
+
+    /// Where `to` is still as [`put`](Self::put) left it, `kept` is how it was
+    /// written before that.
+    fn keep(&self, kept: &PrefabInstance, formed: &PrefabInstance, to: &mut PrefabInstance) {
+        let of = |i: &PrefabInstance| fields::override_of(i, &self.target);
+        if to.path == self.prefab && of(to) == of(formed) {
+            fields::edit_override(to, &self.target, |o| *o = of(kept));
+        }
+    }
+}
+
+/// What a drag, or a step of the arrow keys, moves: the entity, and the parts
+/// its instance puts somewhere.
+#[derive(Clone, Debug, PartialEq)]
+struct Places {
+    own: Transform,
+    parts: Vec<(String, TransformOverride)>,
+}
+
+fn places(e: &Entity) -> Places {
+    let parts = e.prefab.iter().flat_map(|i| &i.overrides);
+    let parts = parts.filter(|o| o.transform != TransformOverride::default());
+    Places {
+        own: e.transform,
+        parts: parts.map(|o| (o.target.clone(), o.transform)).collect(),
+    }
+}
+
+impl Places {
+    fn part(&self, target: &str) -> Option<&TransformOverride> {
+        let own = self.parts.iter().find(|(t, _)| t == target);
+        own.map(|(_, t)| t)
+    }
+}
+
+/// A move of the active entity's numbers, for another one: positions and
+/// angles go as far, scales grow as many times, all from where they were when
+/// the move began, so nothing is rounded twice.
+///
+/// `was` and `now` are this frame's; `from` is where the active entity began,
+/// `base` where this one did.
+fn along([was, now, from]: [&Places; 3], base: &Places, to: &mut Entity) {
+    let mut rot = to.transform.rot;
+    let [w, n, f] = [&was.own, &now.own, &from.own];
+    follow(
+        [&w.pos, &n.pos, &f.pos],
+        &base.own.pos,
+        plus,
+        &mut to.transform.pos,
+    );
+    follow([&w.rot, &n.rot, &f.rot], &base.own.rot, plus, &mut rot);
+    follow(
+        [&w.scale, &n.scale, &f.scale],
+        &base.own.scale,
+        times,
+        &mut to.transform.scale,
+    );
+    to.transform.set_rot(rot);
+    let Some(inst) = &mut to.prefab else {
+        return;
+    };
+    for (target, n) in &now.parts {
+        let (Some(w), Some(f), Some(b)) = (was.part(target), from.part(target), base.part(target))
+        else {
             continue;
         };
-        let had = to.transform;
-        write(was, &now, to, said);
-        let t = &mut to.transform;
-        if let (true, Some(from), Some(base)) = (dragged && said.is_empty(), from, base) {
-            along([&was.transform, &now.transform, &from], [&had, &base], t);
+        if w == n {
+            continue;
         }
-        // Back where the edit began, it is the rotation it was, to the bit.
-        if let Some(base) = base
-            && t.rot.map(f32::to_bits) == base.rot.map(f32::to_bits)
-            && t.rot != had.rot
-        {
-            t.quat = base.quat;
-        }
+        fields::edit_override(inst, target, |o| {
+            let t = &mut o.transform;
+            let mut each = |of: fn(&mut TransformOverride) -> &mut Option<[f32; 3]>, by| {
+                let [mut w, mut n, mut f, mut b] = [*w, *n, *f, *b];
+                let all = [&mut w, &mut n, &mut f, &mut b].map(|t| *of(t));
+                if let ([Some(w), Some(n), Some(f), Some(b)], Some(to)) = (all, of(t)) {
+                    follow([&w, &n, &f], &b, by, to);
+                }
+            };
+            each(|t| &mut t.pos, plus);
+            each(|t| &mut t.scale, times);
+            let all = [w, n, f, b].map(fields::turned);
+            if let ([Some(w), Some(n), Some(f), Some(b)], Some(mut to)) = (all, fields::turned(t)) {
+                let mut rot = to.rot;
+                follow([&w.rot, &n.rot, &f.rot], &b.rot, plus, &mut rot);
+                if rot != to.rot {
+                    to.set_rot(rot);
+                    back(&mut to, &b);
+                    t.set_rotation(&to);
+                }
+            }
+        });
     }
-    doc.extra = others;
-    true
 }
 
-/// A drag of the active entity's numbers, for another one: its position and
-/// its angles go as far, its scale grows as many times, all from where they
-/// were when the drag began, so nothing is rounded twice.
-///
-/// `was` and `now` are this frame's, `from` the active entity's when the drag
-/// began, `had` and `base` the other's before this frame and then.
-fn along([was, now, from]: [&Transform; 3], [had, base]: [&Transform; 2], to: &mut Transform) {
-    let mut angles = had.rot;
+/// `to` where `base` was, moved as `now` is from `from`, for the axes that
+/// moved.
+fn follow(
+    [was, now, from]: [&[f32; 3]; 3],
+    base: &[f32; 3],
+    by: fn(f32, f32, f32) -> f32,
+    to: &mut [f32; 3],
+) {
     for i in 0..3 {
-        if was.pos[i] != now.pos[i] {
-            to.pos[i] = plus(base.pos[i], now.pos[i], from.pos[i]);
-        }
-        if was.rot[i] != now.rot[i] {
-            angles[i] = plus(base.rot[i], now.rot[i], from.rot[i]);
-        }
-        if was.scale[i] != now.scale[i] {
-            to.scale[i] = times(base.scale[i], now.scale[i], from.scale[i]);
+        if was[i] != now[i] {
+            to[i] = by(base[i], now[i], from[i]);
         }
     }
-    (to.rot, to.quat) = (had.rot, had.quat);
-    to.set_rot(angles);
+}
+
+/// With the angles it had, a rotation is the one it was, to the bit.
+fn back(t: &mut Transform, base: &Transform) {
+    if t.rot.map(f32::to_bits) == base.rot.map(f32::to_bits) {
+        t.quat = base.quat;
+    }
 }
 
 /// The number a person reads: 0.1 and not the nearest `f32` to it.
@@ -371,7 +591,8 @@ fn times(base: f32, now: f32, from: f32) -> f32 {
     if now == from {
         return base;
     }
-    if from == 0.0 || now == 0.0 {
+    // (Nothing is so many times larger than nothing.)
+    if from == 0.0 {
         return plus(base, now, from);
     }
     let v = read(base) * read(now) / read(from);
@@ -461,6 +682,28 @@ pub fn portal(a: String, b: String) -> VisComponent {
         a,
         b,
     }
+}
+
+/// The fields that name something or say which one an entity is: a new one has
+/// none to be put back to, and a reset leaves them alone.
+const NO_DEFAULT: [&str; 12] = [
+    "visible",
+    "tags",
+    "model.path",
+    "sprite.path",
+    "prefab",
+    "prefab.path",
+    "sound.path",
+    "collider.shape.mesh",
+    "vis.a",
+    "vis.b",
+    "platforms",
+    "anim_graph.graph",
+];
+
+/// Whether [`reset`] can put the field at `at` of a component back.
+pub fn has_default(at: At) -> bool {
+    NO_DEFAULT.iter().all(|path| At::of(path) != at)
 }
 
 /// The fields of `e` that are not what a new one has: what can be reset. A

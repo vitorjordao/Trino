@@ -363,6 +363,17 @@ fn value(
         at.prop(ui, key, |ui| {
             ui.label(RichText::new(format!("{n} in the list")).color(c::TEXT_FAINT));
         });
+        let (shorter, of) = (at.shorter(), at.others());
+        if shorter > 0 {
+            let says = match (shorter, of) {
+                (1, 1) => "Fewer in the other one: an edit of what it lacks is not its".into(),
+                _ => format!(
+                    "Fewer in {shorter} of the {of} others: an edit of what they lack is not theirs"
+                ),
+            };
+            let says = RichText::new(says).size(11.5).color(c::ACCENT_TEXT);
+            ui.add(egui::Label::new(says).wrap());
+        }
     };
     let text = |ui: &mut egui::Ui, s: &mut String, name: &str| {
         let w = ui.available_width() - 4.0;
@@ -616,7 +627,7 @@ pub fn blocks(
         let label = all[i].label();
         let title = format!("Props ({label}{off})");
         theme::component(ui, &id, icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            let row = marks.at(all[i].at(), &label);
+            let row = marks.block(all[i].at(), &label);
             row.who_has(ui);
             if let Some(ask) = component(ui, p, schema, choices, (i, &all), row) {
                 asked = Some(ask);
@@ -733,7 +744,7 @@ fn buttons(
         if button(icon::CLIPBOARD_TEXT, format!("Paste values on {label}")) {
             row.ask(Cmd::PasteValues(Part::Block(this.clone())));
         }
-        if row.is_changed()
+        if row.resets()
             && button(
                 icon::ARROW_COUNTER_CLOCKWISE,
                 format!("Reset {label} to its defaults"),

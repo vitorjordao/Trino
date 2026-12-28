@@ -1,6 +1,14 @@
 //! The fields of what the Inspector edits, one by one (issue #330, ADR 0109):
 //! where two values differ, and what an edit of one gives the others.
 //!
+//! One rule for all of them: **what is written is what changed, and nothing
+//! beside it.** An edit reaches the smallest value that has no parts of its own
+//! (an axis, a color, a flag, the material of one submesh), and leaves what the
+//! others have next to it, in the order they have it. A thing that may be there
+//! or not (a component, an override, an element, a tag) comes or goes only when
+//! it came or went in the edited one, and a value is written whole only where
+//! `said` names it whole. `multi/tests.rs` holds every field to it.
+//!
 //! Every component is listed here by [`fields!`], which takes it apart whole:
 //! a field added to one of them does not compile until it is listed, so an
 //! edit of several entities cannot forget it.
@@ -62,17 +70,38 @@ impl At {
     pub fn kind(self) -> At {
         self.field("is")
     }
+
+    /// That the list here has more elements than another's: an edit of one of
+    /// those reaches nobody who lacks it.
+    pub fn longer(self) -> At {
+        self.field("longer")
+    }
 }
 
 /// Something edited field by field.
-pub trait Fields: Clone + PartialEq {
+pub trait Fields: Clone {
     /// Give `to` what an edit changed: the fields where `was` (the value
     /// edited, before) and `now` (after) differ, and the ones in `said`,
     /// differ or not. What `to` has no place for is left out.
+    ///
+    /// `differ` marks no field that this, told of it in `said`, would leave
+    /// as it is: a row that shows several values can always be settled.
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]);
 
     /// Every field where `a` and `b` differ, after those inside it. Do they?
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool;
+}
+
+/// Do no two of their fields differ?
+pub fn equal<T: Fields>(a: &T, b: &T) -> bool {
+    !T::differ(a, b, At::ENTITY, &mut |_| {})
+}
+
+/// `==`, where a value that is not equal to itself (it has a NaN) is like
+/// another that is not.
+fn alike<T: PartialEq>(a: &T, b: &T) -> bool {
+    let sound = |x: &T, y: &T| x == y;
+    a == b || !sound(a, a) && !sound(b, b)
 }
 
 /// What is one value: written whole.
@@ -80,12 +109,12 @@ macro_rules! whole {
     ($($ty:ty),* $(,)?) => {$(
         impl Fields for $ty {
             fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
-                if was != now || said.contains(&at) {
+                if !alike(was, now) || said.contains(&at) {
                     to.clone_from(now);
                 }
             }
             fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
-                let differ = a != b;
+                let differ = !alike(a, b);
                 if differ {
                     out(at);
                 }
@@ -187,8 +216,8 @@ impl<const N: usize> Fields for [f32; N] {
 
 /// What an entity, or an instance, may have or not. Having it is a field of
 /// its own ([`At::has`]): one that gets it leaves those that have one as they
-/// are, one that loses it takes it from all, and an edit of what is in it goes
-/// to those that have it.
+/// are, one that loses it takes it from all, and an edit of what is in it, all
+/// of it included, goes to those that have it.
 pub trait Part: Fields {}
 
 impl Part for SpriteComponent {}
@@ -208,14 +237,15 @@ impl Part for [f32; 3] {}
 
 impl<T: Part> Fields for Option<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
-        if said.contains(&at) {
-            return to.clone_from(now);
-        }
-        let had = to.is_some();
-        if had != now.is_some() && (was.is_some() != now.is_some() || said.contains(&at.has())) {
-            to.clone_from(now);
+        if to.is_some() != now.is_some() {
+            if was.is_some() != now.is_some() || said.contains(&at.has()) {
+                to.clone_from(now);
+            }
         } else if let (Some(now), Some(to)) = (now, to) {
-            T::write(was.as_ref().unwrap_or(now), now, to, at, said);
+            match said.contains(&at) {
+                true => to.clone_from(now),
+                false => T::write(was.as_ref().unwrap_or(now), now, to, at, said),
+            }
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
@@ -230,29 +260,81 @@ impl<T: Part> Fields for Option<T> {
     }
 }
 
-/// A list. One element that changed is a change of the same place in the
-/// others' lists, where they have it; another length or order is a new list,
-/// for all.
+/// What was done to a list, by its elements.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Done {
+    /// Each is where it was; some have another value.
+    Inside,
+    /// The one at `from` went to `to`.
+    Moved { from: usize, to: usize },
+    /// At `at`, `out` of them went and the next `put` of the new list came.
+    Cut { at: usize, out: usize, put: usize },
+}
+
+impl Done {
+    fn between<T: Fields>(was: &[T], now: &[T]) -> Done {
+        let pairs = was.iter().zip(now);
+        let at = pairs.clone().take_while(|(a, b)| equal(*a, *b)).count();
+        let both = was.len().min(now.len()) - at;
+        let ends = was.iter().rev().zip(now.iter().rev()).take(both);
+        let after = ends.take_while(|(a, b)| equal(*a, *b)).count();
+        let (was, now) = (&was[at..was.len() - after], &now[at..now.len() - after]);
+        let (out, put) = (was.len(), now.len());
+        if out != put {
+            return Done::Cut { at, out, put };
+        }
+        let same = |a: &[T], b: &[T]| a.iter().zip(b).all(|(a, b)| equal(a, b));
+        let last = at + out.saturating_sub(1);
+        match (was, now) {
+            ([first, rest @ ..], [start @ .., end])
+                if !rest.is_empty() && equal(first, end) && same(rest, start) =>
+            {
+                Done::Moved { from: at, to: last }
+            }
+            ([start @ .., end], [first, rest @ ..])
+                if !rest.is_empty() && equal(first, end) && same(rest, start) =>
+            {
+                Done::Moved { from: last, to: at }
+            }
+            _ => Done::Inside,
+        }
+    }
+}
+
+/// A list. What was done to one element, or to its place, is done to the same
+/// place of the others' lists, where they have it; the rest of each stays. One
+/// that came at the end goes to the end of each.
 impl<T: Fields> Fields for Vec<T> {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
-        let changed = was.iter().zip(now).filter(|(a, b)| a != b).count();
-        if said.contains(&at) || was.len() != now.len() || changed > 1 {
+        if said.contains(&at) || !equal(was, now) && equal(to, was) {
             return to.clone_from(now);
         }
-        for (i, to) in to.iter_mut().enumerate().take(now.len()) {
-            T::write(&was[i], &now[i], to, at.index(i), said);
+        let has = to.len();
+        match Done::between(was, now) {
+            Done::Inside => {
+                for (i, to) in to.iter_mut().enumerate().take(now.len()) {
+                    T::write(&was[i], &now[i], to, at.index(i), said);
+                }
+            }
+            Done::Moved { from, to: place } if from < has => {
+                let one = to.remove(from);
+                to.insert(place.min(has - 1), one);
+            }
+            Done::Moved { .. } => {}
+            Done::Cut { at, out, put } => {
+                let start = if at == was.len() { has } else { at.min(has) };
+                let new = now[at..at + put].iter().cloned();
+                to.splice(start..(start + out).min(has), new);
+            }
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let mut any = a.len() != b.len();
-        for (i, a) in a.iter().enumerate() {
-            any |= match b.get(i) {
-                Some(b) => T::differ(a, b, at.index(i), out),
-                None => {
-                    out(at.index(i));
-                    true
-                }
-            };
+        for (i, (a, b)) in a.iter().zip(b).enumerate() {
+            any |= T::differ(a, b, at.index(i), out);
+        }
+        if a.len() > b.len() {
+            out(at.longer());
         }
         if any {
             out(at);
@@ -267,7 +349,7 @@ struct Named<'a, T> {
     at: &'a dyn Fn(&T) -> At,
 }
 
-impl<T: Clone + PartialEq> Named<'_, T> {
+impl<T: Clone> Named<'_, T> {
     fn find<'l>(&self, list: &'l [T], one: &T) -> Option<&'l T> {
         list.iter().find(|x| (self.same)(x, one))
     }
@@ -395,21 +477,18 @@ impl Fields for PropValue {
 }
 
 /// Names that are there or not, in any order (tags, flags, groups): one that
-/// came goes to those without it, one that went goes from all.
+/// came goes to those without it, after the ones they have, one that went goes
+/// from all. (Where the list was the edited one's, it still is.)
 pub fn write_set(was: &[String], now: &[String], to: &mut Vec<String>, at: At, said: &[At]) {
-    if said.contains(&at) {
+    if said.contains(&at) || was != now && *to == was {
         return *to = now.to_vec();
     }
     to.retain(|x| now.contains(x) || !(was.contains(x) || said.contains(&at.field(x))));
-    let came = |x: &&String| !was.contains(x) || said.contains(&at.field(x));
-    let new: Vec<_> = now.iter().filter(came).cloned().collect();
-    for x in new {
-        if !to.contains(&x) {
-            to.push(x);
+    for x in now {
+        if (!was.contains(x) || said.contains(&at.field(x))) && !to.contains(x) {
+            to.push(x.clone());
         }
     }
-    // (In the order the one edited has them.)
-    to.sort_by_key(|x| now.iter().position(|n| n == x).unwrap_or(usize::MAX));
 }
 
 pub fn differ_set(a: &[String], b: &[String], at: At, out: &mut dyn FnMut(At)) -> bool {
@@ -655,10 +734,20 @@ impl Fields for ModelComponent {
         for slot in slots {
             let of = |list: &[SlotColorDef]| list.iter().find(|d| d.slot == slot).cloned();
             let (was, now) = (of(&was.palette), of(palette));
-            if was != now || said.contains(&at.field("palette").index(slot.into())) {
-                to.palette.retain(|d| d.slot != slot);
-                to.palette.extend(now);
-                to.palette.sort_by_key(|d| d.slot);
+            let slots = at.field("palette");
+            let given = said.contains(&slots) || said.contains(&slots.index(slot.into()));
+            if was == now && !given {
+                continue;
+            }
+            let place = to.palette.iter().position(|d| d.slot == slot);
+            match (place, now) {
+                (Some(i), Some(now)) => to.palette[i] = now,
+                (Some(i), None) => _ = to.palette.remove(i),
+                (None, Some(now)) => {
+                    let after = to.palette.iter().position(|d| d.slot > slot);
+                    to.palette.insert(after.unwrap_or(to.palette.len()), now);
+                }
+                (None, None) => {}
             }
         }
         if to.path != *path {
@@ -669,15 +758,21 @@ impl Fields for ModelComponent {
         }
         Fields::write(&was.lod, lod, &mut to.lod, at.field("lod"), said);
         let at = at.field("materials");
+        // (A list that says nothing is no list: one submesh put back to the
+        // model's own is a change of that one, whatever is left of the list.)
         let of = |list: &[String], i: usize| list.get(i).cloned().unwrap_or_default();
-        if was.materials != *materials && materials.is_empty() || said.contains(&at) {
-            to.materials.clone_from(materials);
-        }
-        for i in 0..materials.len() {
-            if of(&was.materials, i) != materials[i] || said.contains(&at.index(i)) {
-                to.materials
-                    .resize(materials.len().max(to.materials.len()), String::new());
-                to.materials[i].clone_from(&materials[i]);
+        let n = was.materials.len().max(materials.len());
+        for i in 0..n.max(to.materials.len()) {
+            let now = of(materials, i);
+            let given = said.contains(&at) || said.contains(&at.index(i));
+            if !given && of(&was.materials, i) == now || of(&to.materials, i) == now {
+                continue;
+            }
+            let long = n.max(to.materials.len());
+            to.materials.resize(long, String::new());
+            to.materials[i] = now;
+            if to.materials.iter().all(String::is_empty) {
+                to.materials.clear();
             }
         }
     }
@@ -691,11 +786,15 @@ impl Fields for ModelComponent {
             palette,
             materials,
         } = a;
-        let mut any = Fields::differ(path, &b.path, at.field("path"), out)
+        let another = Fields::differ(path, &b.path, at.field("path"), out);
+        let mut any = another
             | Fields::differ(material, &b.material, at.field("material"), out)
-            | Fields::differ(tint, &b.tint, at.field("tint"), out)
-            | Fields::differ(anim, &b.anim, at.field("anim"), out)
-            | Fields::differ(lod, &b.lod, at.field("lod"), out);
+            | Fields::differ(tint, &b.tint, at.field("tint"), out);
+        // (What is of another mesh is no other value of the same thing.)
+        if !another {
+            any |= Fields::differ(anim, &b.anim, at.field("anim"), out)
+                | Fields::differ(lod, &b.lod, at.field("lod"), out);
+        }
         if *palette != b.palette {
             out(at.field("palette"));
             let of = |list: &[SlotColorDef], slot| list.iter().find(|d| d.slot == slot).cloned();
@@ -707,7 +806,8 @@ impl Fields for ModelComponent {
             }
         }
         let mut other = false;
-        for i in 0..materials.len().max(b.materials.len()) {
+        let slots = materials.len().max(b.materials.len());
+        for i in 0..if another { 0 } else { slots } {
             let of = |list: &[String]| list.get(i).cloned().unwrap_or_default();
             if of(materials) != of(&b.materials) {
                 out(at.field("materials").index(i));
@@ -769,10 +869,14 @@ impl Fields for AnimGraphComponent {
             params,
             root_motion,
         } = a;
-        let any = Fields::differ(graph, &b.graph, at.field("graph"), out)
-            | Fields::differ(state, &b.state, at.field("state"), out)
-            | Fields::differ(params, &b.params, at.field("params"), out)
-            | Fields::differ(root_motion, &b.root_motion, at.field("root_motion"), out);
+        let another = Fields::differ(graph, &b.graph, at.field("graph"), out);
+        let mut any =
+            another | Fields::differ(root_motion, &b.root_motion, at.field("root_motion"), out);
+        // (A parameter of another graph is another one, whatever its name.)
+        if !another {
+            any |= Fields::differ(state, &b.state, at.field("state"), out)
+                | Fields::differ(params, &b.params, at.field("params"), out);
+        }
         if any {
             out(at);
         }
@@ -788,7 +892,8 @@ impl Fields for BTreeMap<String, f32> {
         let went = |k: &String| was.contains_key(k) || said.contains(&at.field(k));
         to.retain(|k, _| now.contains_key(k) || !went(k));
         for (k, v) in now {
-            if was.get(k) != Some(v) || said.contains(&at.field(k)) {
+            let had = was.get(k).is_some_and(|w| same(*w, *v));
+            if !had || said.contains(&at.field(k)) {
                 to.insert(k.clone(), *v);
             }
         }
@@ -796,7 +901,8 @@ impl Fields for BTreeMap<String, f32> {
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let mut any = false;
         for k in a.keys().chain(b.keys().filter(|k| !a.contains_key(*k))) {
-            if a.get(k) != b.get(k) {
+            let alike = matches!((a.get(k), b.get(k)), (Some(x), Some(y)) if same(*x, *y));
+            if !alike {
                 out(at.field(k));
                 any = true;
             }
@@ -822,7 +928,11 @@ impl Fields for Transform {
         Fields::write(&was.scale, scale, &mut to.scale, at.field("scale"), said);
         let mut angles = to.rot;
         Fields::write(&was.rot, rot, &mut angles, at.field("rot"), said);
-        to.set_rot(angles);
+        if (to.rot, to.quat) == (was.rot, was.quat) && angles == *rot {
+            (to.rot, to.quat) = (*rot, now.quat);
+        } else {
+            to.set_rot(angles);
+        }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let Transform {
@@ -838,7 +948,9 @@ impl Fields for Transform {
 }
 
 /// A platform's column starts from what the entity has there already (its
-/// own variant, or the one it follows), as the panel's does.
+/// own variant, or the one it follows), as the panel's does. One with nothing
+/// in it left is none: that it went is no change by itself, the field that
+/// emptied it is. (To follow another again is `multi::Edit::each`.)
 impl Fields for PlatformVariants {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         if said.contains(&at) {
@@ -848,22 +960,16 @@ impl Fields for PlatformVariants {
         for t in Target::EVERY {
             let here = at.field(t.key());
             let of = |v: &PlatformVariants| v.get(t).cloned().unwrap_or_default();
-            let (w, n) = (of(was), of(now));
-            let whole = said.contains(&here) || said.contains(&here.has());
-            if was.own(t) != now.own(t) && now.own(t).is_none() || whole {
-                to.get_mut(t).clone_from(&now.own(t).cloned());
-                any = true;
-                continue;
-            }
             // (One that follows another's change is written by that one.)
+            let n = of(now);
+            let w = match was.own(t) == now.own(t) {
+                true => n.clone(),
+                false => of(was),
+            };
             let mut v = of(to);
             let had = v.clone();
-            if was.own(t) != now.own(t) {
-                Variant::write(&w, &n, &mut v, here, said);
-            } else {
-                Variant::write(&n, &n, &mut v, here, said);
-            }
-            if v != had {
+            Variant::write(&w, &n, &mut v, here, said);
+            if !equal(&v, &had) {
                 *to.get_mut(t) = Some(v);
                 any = true;
             }
@@ -899,7 +1005,7 @@ impl Fields for PrefabInstance {
                 to.overrides.clone_from(overrides);
             }
         }
-        if another || to.path != *path {
+        if another || to.path != *path || said.is_empty() && was.overrides == *overrides {
             return;
         }
         // (Those only `to` changes too: the prefab's own can be given.)
@@ -962,6 +1068,9 @@ pub fn edit_override(inst: &mut PrefabInstance, target: &str, edit: impl FnOnce(
 
 impl Fields for Override {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
+        if said.contains(&at) {
+            return to.clone_from(now);
+        }
         let Override {
             target: _,
             material,
@@ -1045,7 +1154,13 @@ impl Fields for Override {
     }
 }
 
-/// Its two forms of a rotation are one override.
+/// The rotation a part is given, its angles worked out where only the exact
+/// one is written.
+pub fn turned(t: &TransformOverride) -> Option<Transform> {
+    (t.rot.is_some() || t.quat.is_some()).then(|| t.over(Transform::default()))
+}
+
+/// Its two forms of a rotation are one override, and three angles.
 impl Fields for TransformOverride {
     fn write(was: &Self, now: &Self, to: &mut Self, at: At, said: &[At]) {
         let TransformOverride {
@@ -1056,29 +1171,33 @@ impl Fields for TransformOverride {
         } = now;
         Fields::write(&was.pos, pos, &mut to.pos, at.field("pos"), said);
         Fields::write(&was.scale, scale, &mut to.scale, at.field("scale"), said);
-        let turned = |t: &TransformOverride| t.rot.is_some() || t.quat.is_some();
-        let said_it = said.contains(&at.field("rot")) || said.contains(&at.field("rot").has());
-        let changed = (was.rot, was.quat) != (*rot, *quat);
-        // (Ticked: those with one of their own keep it.)
-        let ticked = !turned(was) && turned(to);
-        if said_it || changed && !ticked && (turned(to) || !turned(was)) {
+        let at = at.field("rot");
+        let has = turned(to).is_some();
+        let came = turned(was).is_some() != turned(now).is_some() || said.contains(&at.has());
+        let like = (to.rot, to.quat) == (was.rot, was.quat);
+        if said.contains(&at) || like || came && has != turned(now).is_some() {
             (to.rot, to.quat) = (*rot, *quat);
+        } else if let (Some(n), Some(mut t)) = (turned(now), turned(to)) {
+            let mut angles = t.rot;
+            let w = turned(was).unwrap_or(n);
+            Fields::write(&w.rot, &n.rot, &mut angles, at, said);
+            if angles.map(f32::to_bits) != t.rot.map(f32::to_bits) {
+                t.set_rot(angles);
+                to.set_rotation(&t);
+            }
         }
     }
     fn differ(a: &Self, b: &Self, at: At, out: &mut dyn FnMut(At)) -> bool {
         let TransformOverride {
             pos,
-            rot,
-            quat,
+            rot: _,
+            quat: _,
             scale,
         } = a;
-        let mut any = Fields::differ(pos, &b.pos, at.field("pos"), out)
-            | Fields::differ(scale, &b.scale, at.field("scale"), out);
-        if (rot, quat) != (&b.rot, &b.quat) {
-            out(at.field("rot"));
-            any = true;
-        }
-        any
+        let angles = |t: &TransformOverride| turned(t).map(|t| t.rot);
+        Fields::differ(pos, &b.pos, at.field("pos"), out)
+            | Fields::differ(scale, &b.scale, at.field("scale"), out)
+            | Fields::differ(&angles(a), &angles(b), at.field("rot"), out)
     }
 }
 
@@ -1102,9 +1221,6 @@ impl Fields for Vec<BlockOverride> {
             };
             let (w, n, mut t) = (of(was), of(now), of(to));
             let at = at.field(kind).index(nth);
-            if was.is_empty() && said.contains(&at) {
-                t = n.clone();
-            }
             let ticked = w.enabled.is_none() && t.enabled.is_some();
             if w.enabled != n.enabled && !ticked || said.contains(&at.field("enabled")) {
                 t.enabled = n.enabled;

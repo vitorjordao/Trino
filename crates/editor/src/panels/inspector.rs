@@ -36,7 +36,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
-    match app.doc.selected.clone() {
+    match app.doc.sel.active().cloned() {
         Some(path) if app.doc.scene.get(&path).is_some() => entity(app, ui, &path),
         _ => scene_settings(app, ui),
     }
@@ -147,6 +147,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         layers: &layer_names,
         path: collider_path,
     };
+    // (A number moved in another panel is none here.)
+    theme::several::take_moved();
     let App {
         doc,
         project,
@@ -186,7 +188,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 true => (icon::EYE, "Visible"),
                 false => (icon::EYE_SLASH, "Visible"),
             };
-            if theme::icon_button(ui, eye, says).clicked() {
+            if theme::named_icon_button(ui, eye, says).clicked() {
                 e.visible = !e.visible || visible.is_mixed();
                 visible.say();
             }
@@ -294,12 +296,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .small_button(format!("{} Reset", icon::ARROW_COUNTER_CLOCKWISE))
                     .clicked()
                 {
-                    // (An entity with an exact rotation keeps having one.)
-                    *t = trino_scene::Transform {
-                        quat: t.quat.map(|_| [0.0, 0.0, 0.0, 1.0]),
-                        ..Default::default()
-                    };
-                    place.iter().for_each(Row::say);
+                    place.iter().for_each(Row::ask_reset);
                 }
                 if ui
                     .small_button("Uniform scale")
@@ -575,6 +572,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
     // Prefab instance.
     let mut remove_prefab = false;
+    let mut forms = Vec::new();
     if let Some(inst) = &mut e.prefab {
         let expanded = lib
             .expand(&PrefabInstance {
@@ -617,6 +615,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     }
                 });
                 if let Some(root) = &expanded {
+                    if marks.others() > 0 {
+                        forms = multi::Form::of(&inst.path, root);
+                    }
                     ui.add_space(4.0);
                     theme::section_title(
                         ui,
@@ -992,6 +993,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     models: &model_infos,
                     materials: &material_names,
                 },
+                &mut |t| marks.each(move |e| crate::panels::platforms::follow(e, t)),
             );
         },
     );
@@ -1159,12 +1161,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     cmds.extend(prop_choices.asked.into_inner());
     let asked = marks.asked();
     let done = multi::Edit {
-        was,
         said: asked.said,
         reset: asked.reset,
         each: asked.each,
         block: block_edit,
-        dragged: ui.ctx().dragged_id().is_some(),
+        moved: theme::several::take_moved(),
+        forms,
+        ..multi::Edit::of(was)
     }
     .apply(doc, schema.as_ref());
     if done.edited {
@@ -1186,7 +1189,8 @@ fn selection_line(ui: &mut egui::Ui, e: &Entity, marks: &Marks, mixed: &multi::M
     let says = RichText::new(says).size(11.5).color(c::ACCENT_TEXT);
     ui.add(egui::Label::new(says).wrap()).on_hover_text(
         "The name is this one's alone. Typing a number makes it the same in all; dragging \
-         a position, an angle or a scale moves each by as much.",
+         a position, an angle or a scale, or stepping it with the up and down arrows, moves \
+         each by as much.",
     );
     let mut only: Vec<String> = multi::components(e)
         .into_iter()

@@ -644,6 +644,7 @@ pub mod several {
     thread_local! {
         static MIXED: Cell<bool> = const { Cell::new(false) };
         static WROTE: Cell<bool> = const { Cell::new(false) };
+        static MOVED: Cell<bool> = const { Cell::new(false) };
     }
 
     /// What stands for a value the entities don't have in common.
@@ -657,6 +658,23 @@ pub mod several {
     /// Somebody chose a value in the row, the one it had included.
     pub fn wrote() {
         WROTE.set(true);
+    }
+
+    /// The number just drawn went up or down from what it was, by a drag or by
+    /// a step: nobody chose the one it has now. `before` is what
+    /// [`has_written`] said before it was drawn.
+    pub fn moved(before: bool) {
+        WROTE.set(before);
+        MOVED.set(true);
+    }
+
+    pub fn has_written() -> bool {
+        WROTE.get()
+    }
+
+    /// Whether a number was [`moved`] since this was asked.
+    pub fn take_moved() -> bool {
+        MOVED.replace(false)
     }
 
     /// Draw a row, or a part of one; whether somebody chose a value in it.
@@ -816,15 +834,35 @@ fn forget_text(ui: &egui::Ui, id: egui::Id) {
     }
 }
 
+/// Whether the number box `id` is about to be stepped: by the arrow keys, or
+/// by a screen reader's.
+fn steps(ui: &egui::Ui, id: egui::Id) -> bool {
+    use egui::accesskit::Action;
+    let focused = ui.memory(|m| m.has_focus(id));
+    ui.input(|i| {
+        let key = |k| focused && i.key_pressed(k);
+        key(egui::Key::ArrowUp)
+            || key(egui::Key::ArrowDown)
+            || i.has_accesskit_action_request(id, Action::Increment)
+            || i.has_accesskit_action_request(id, Action::Decrement)
+    })
+}
+
 impl egui::Widget for Drag<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
         let id = ui.next_auto_id();
         forget_text(ui, id);
+        let steps = steps(ui, id);
+        let wrote = several::has_written();
         // (While it is dragged, the number says where the drag is.)
-        if several::mixed() && !ui.ctx().is_being_dragged(id) {
-            return ui.add(self.inner.custom_formatter(|_, _| several::DASH.into()));
+        let r = match several::mixed() && !ui.ctx().is_being_dragged(id) {
+            true => ui.add(self.inner.custom_formatter(|_, _| several::DASH.into())),
+            false => ui.add(self.inner.suffix(self.suffix)),
+        };
+        if r.changed() && (steps || r.dragged()) {
+            several::moved(wrote);
         }
-        ui.add(self.inner.suffix(self.suffix))
+        r
     }
 }
 
@@ -837,17 +875,28 @@ impl egui::Widget for Slider<'_> {
         }
         let several = several::mixed() && !ui.ctx().is_being_dragged(ui.next_auto_id());
         let r = ui.add(match several {
-            true => self.0.custom_formatter(|_, _| several::DASH.into()),
+            true => self
+                .0
+                .custom_formatter(|_, _| several::DASH.into())
+                .custom_parser(typed),
             false => self.0,
         });
         if r.has_focus() {
             ui.data_mut(|d| d.insert_temp(number, r.id));
         }
-        if r.changed() {
-            several::wrote();
-        }
         r
     }
+}
+
+/// The number typed in the box of a slider that shows several values: a
+/// choice, though it is the one the slider has (egui sets only another).
+fn typed(text: &str) -> Option<f64> {
+    let text = text.replace('\u{2212}', "-");
+    let v = text.split_whitespace().collect::<String>().parse().ok();
+    if v.is_some() {
+        several::wrote();
+    }
+    v
 }
 
 /// A slider bound straight to scene or material data: showing it never
@@ -856,7 +905,22 @@ pub fn slider<N: egui::emath::Numeric>(
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
 ) -> Slider<'_> {
-    Slider(egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits))
+    let ends = range.start().to_f64()..=range.end().to_f64();
+    // (egui sets a value only when somebody puts one there, the one it has
+    // included.)
+    let set = move |edit: Option<f64>| {
+        if let Some(v) = edit {
+            *value = N::from_f64(v);
+            several::wrote();
+        }
+        value.to_f64()
+    };
+    let slider = egui::Slider::from_get_set(ends, set).clamping(egui::SliderClamping::Edits);
+    Slider(if N::INTEGRAL {
+        slider.integer()
+    } else {
+        slider
+    })
 }
 
 /// A slider over the editor's own state (a frame, a zoom): it keeps the value

@@ -355,7 +355,11 @@ Keys worth knowing (F1 lists all):
   (it wants `Mesh::pose_world`; `pose` has the inverse bind in it, and gives a sphere that misses).
 - With several selected the Inspector edits them all (`multi/`, ADR 0109): ≠ at a label and a dash for what
   they differ in, a bar for what is not the default, and a click on the label for "Reset to default" and "Give
-  all the value shown". An entity's row dragged from the Hierarchy, or a tile from Assets, goes on a reference.
+  all the value shown". An edit is what changed, never the new value whole: a new leaf type goes in
+  `multi/fields.rs`, a button that is no edit of a value asks `marks.each(|e| ..)`, and a widget that takes a number
+  says `several::wrote()` (chosen: everybody's) or `several::moved(..)` (dragged or stepped: by as much).
+  `Doc::sel` (`selection.rs`) is set whole, so a command that selects something leaves nobody beside it.
+  An entity's row dragged from the Hierarchy, or a tile from Assets, goes on a reference.
   In a test the marked label is a button named "Reach: Mixed light.radius" or "speed: Changed Prop speed" (ask
   for the end with `contains`: an exact name that is not there passes any `is_none()`), an element of a
   list is moved by "Element 2 of waits", and the buttons after a component are "Copy the values of light",
@@ -364,6 +368,8 @@ Keys worth knowing (F1 lists all):
   button, put it in a `ui.scope` with `set_max_width`. A menu closes by itself for the mouse only: call
   `ui.close()` for the keyboard. In a test, a drag after `scroll_to_me()` needs the panel at rest, or it
   takes nothing and "nothing moved" passes: wait for the rectangle to stay, and end with a drag that works.
+- A paste asked for by a button waits three frames for the system's text (`App::pasting`): in a test, send
+  `Event::Paste` within two steps of the click, or it says that the clipboard is empty.
 - Assets has a folder tree that follows the logical paths; a folder picked limits the grid and the search.
 - Two traps with egui's drags. While something is dragged, `hovered()` is false and `hover_pos()` is
   `None`: read `ui.input(|i| i.pointer.interact_pos())` and `contains_pointer()`. And
@@ -485,7 +491,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `anim_graph_panel.rs` | Graph mode: the canvas of one machine at a time (`GraphEdit::layer`: 0 the base, `k` layer `k-1`; `states_in`/`transitions_in` pick its vectors), parameters, the layer list with mode, weight and the mask (`mask_view`: the rest skeleton from the front, click a joint; or the per-joint boxes), the 2D blend space (`blend_2d`: drag points, click or drag the value), the transition mode, the fold notes of the previewed look; the preview pushes `GraphEdit::layered_pose` into its renderer (the look's tier folds it) |
 | `panels/particles.rs` | Assets › Particles inspector: fields, caps per platform, the live preview (`ParticlesView`) with Burst |
 | `preview.rs` | a small offscreen preview with its own `PcRenderer` (Animation tab, particle inspector) |
-| `multi/` | an edit of the active entity written to every one selected: `fields.rs` (write and compare, by field), `blocks.rs` (blocks of props by kind and nth), `clip.rs` (values on the clipboard), `mod.rs` (`spread`, `Mixed`, `Watch`, defaults) |
+| `multi/` | an edit of the active entity written to every one selected: `fields.rs` (write and compare, by field), `blocks.rs` (blocks of props by kind and nth), `clip.rs` (values on the clipboard), `mod.rs` (`Edit`, `Mixed`, `Watch`, `Form`, defaults) |
+| `selection.rs` | the active entity and the ones selected with it, one value set whole, with a number that says it changed |
 | `panels/marks.rs`, `panels/pickers.rs` | the label of a row (mixed, not the default, its menu) and what comes after a component; the searchable field of every reference and the handles of a list |
 | `panels/lod.rs` | Inspector › Model › LOD: the chain (mesh / impostor / cull), per-platform starts, cost per level, the preview slider |
 | `panels/impostor.rs` | Model asset › Impostor: settings, Bake (the same `impostor::bake` as the CLI), atlas preview, fresh/stale badge |

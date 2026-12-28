@@ -68,6 +68,7 @@ mod project;
 mod quality;
 mod recent;
 mod scenes;
+mod selection;
 mod shipping;
 mod textures;
 mod theme;

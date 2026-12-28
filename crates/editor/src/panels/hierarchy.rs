@@ -136,8 +136,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // per selection: a group closed by hand afterwards stays closed.
     let reveal = app
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .filter(|s| app.hierarchy_revealed.as_ref() != Some(s));
     if let Some(sel) = &reveal {
         app.open_ancestors(sel);
@@ -145,7 +146,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // One try per selection, whether or not its row is drawn (the search
     // may hide it): a second one would reopen, on every frame, a group the
     // person closes.
-    app.hierarchy_revealed = app.doc.selected.clone();
+    app.hierarchy_revealed = app.doc.sel.active().cloned();
     ui.horizontal(|ui| {
         let w = ui.available_width() - 34.0;
         ui.allocate_ui(Vec2::new(w, 26.0), |ui| {
@@ -213,8 +214,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut toggles: Vec<Vec<usize>> = Vec::new();
     let mut expand_toggle: Option<(Vec<usize>, bool)> = None;
     let mut rename_commit: Option<(Vec<usize>, String)> = None;
-    let selected = app.doc.selected.clone();
-    let extra = app.doc.extra.clone();
+    let selected = app.doc.sel.active().cloned();
+    let extra = app.doc.sel.others().to_vec();
     let row_h = 24.0;
     // A rename whose row is not drawn (filtered out by the search) has no
     // field to end it: it is dropped below, or the field would appear and

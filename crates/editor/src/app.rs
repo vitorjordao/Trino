@@ -619,6 +619,17 @@ pub fn engine_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// What the clipboard was asked for.
+enum PasteTo {
+    /// An entity, for the scene.
+    Scene,
+    /// The values of a component, for the entities of that selection.
+    Values(crate::multi::clip::Part, u64),
+}
+
+/// How many passes the clipboard's text may take to come.
+const PASTE_WAIT: u64 = 3;
+
 pub struct App {
     pub project: Project,
     pub lib: Library,
@@ -738,13 +749,11 @@ pub struct App {
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
-    clipboard_note: Option<String>,
-    /// Where the text of the next paste goes, and for which selection: the
-    /// button of a component asked for the clipboard.
-    paste_on: Option<(crate::multi::clip::Part, Vec<Vec<usize>>)>,
+    /// The window was asked for the clipboard: what for, and in which pass.
+    pasting: Option<(PasteTo, u64)>,
     /// What the Inspector keeps of the whole selection.
     pub watch: crate::multi::Watch,
-    /// The number `resolved` changes with: the document's edits then.
+    /// The number `resolved` changes with ([`Doc::stamp`] then).
     pub resolved_at: u64,
     frames: u64,
     smoke_frames: Option<u64>,
@@ -951,7 +960,7 @@ impl App {
                 });
             }
             doc.select_many(picked);
-            if let Some(p) = &doc.selected {
+            if let Some(p) = doc.sel.active() {
                 cmds.push(Cmd::Focus(p.clone()));
             }
         }
@@ -1010,7 +1019,7 @@ impl App {
             cmds.push(Cmd::SelectAsset(AssetSel::Sprite(l.to_string())));
         }
 
-        let doc_selected = doc.selected.clone();
+        let doc_selected = doc.sel.active().cloned();
         let mut scene_view =
             Viewport::new(render_state.clone(), ViewKind::Scene, SimProfile::Native);
         // Dev hook: TRINO_EDITOR_GAME=pc|n64|3ds|web|n64x|3dsnew picks the
@@ -1251,8 +1260,7 @@ impl App {
             }),
             watched,
             written: Default::default(),
-            clipboard_note: None,
-            paste_on: None,
+            pasting: None,
             watch: Default::default(),
             resolved_at: 0,
             frames: 0,
@@ -1397,8 +1405,8 @@ impl App {
             scene: &self.doc.scene,
             resolved: &self.resolved,
             project: &self.project,
-            selected: self.doc.selected.as_deref(),
-            extra: &self.doc.extra,
+            selected: self.doc.sel.active().map(Vec::as_slice),
+            extra: self.doc.sel.others(),
             rev: self.rev,
             scene_rev: self.scene_rev,
             time: self.time(),
@@ -2120,8 +2128,9 @@ impl App {
             Cmd::ArrayCopies { count, step } => {
                 let sel = self
                     .doc
-                    .selected
-                    .clone()
+                    .sel
+                    .active()
+                    .cloned()
                     .ok_or("select an entity to array")?;
                 let new = crate::ops::array(&mut self.doc.scene, &sel, count, step);
                 self.log.info(format!("array: {} copies", new.len()));
@@ -2131,7 +2140,7 @@ impl App {
             }
             Cmd::DropToSurface => {
                 self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
-                self.resolved_at = self.doc.edits;
+                self.resolved_at = self.doc.stamp();
                 let boxes: Vec<(Vec<usize>, trino_core::Aabb)> = self
                     .resolved
                     .items
@@ -2251,7 +2260,7 @@ impl App {
                 if let Some(p) = &parent {
                     self.collapsed.remove(p);
                 }
-                self.doc.selected = Some(path);
+                self.doc.select_only(Some(path));
                 self.asset_sel = None;
             }
             Cmd::Delete(path) => {
@@ -2259,7 +2268,7 @@ impl App {
                     return Err("the prefab root cannot be deleted".into());
                 }
                 let e = self.doc.scene.remove(&path).ok_or("nothing to delete")?;
-                self.doc.selected = None;
+                self.doc.select_only(None);
                 self.log.info(format!("deleted {}", e.name));
             }
             Cmd::Duplicate(path) => {
@@ -2279,7 +2288,7 @@ impl App {
                 list.insert(at, e);
                 let mut new = path.clone();
                 *new.last_mut().unwrap() = at;
-                self.doc.selected = Some(new);
+                self.doc.select_only(Some(new));
             }
             Cmd::Reparent { from, to } => {
                 if self.doc.is_prefab() && (from == [0] || to.is_none()) {
@@ -2290,7 +2299,7 @@ impl App {
                     .scene
                     .reparent(&from, to.as_deref())
                     .ok_or("cannot move an entity into itself")?;
-                self.doc.selected = Some(new);
+                self.doc.select_only(Some(new));
             }
             Cmd::MakePrefab(path, name) => {
                 if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
@@ -2352,7 +2361,7 @@ impl App {
             Cmd::Focus(path) => {
                 // Resolve now: the document may have just changed (prefab mode).
                 self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
-                self.resolved_at = self.doc.edits;
+                self.resolved_at = self.doc.stamp();
                 let input = self.view_input();
                 if let Some((c, r)) = crate::viewport::selection_sphere(&input, &path) {
                     self.scene_view.cam.focus(c, r);
@@ -2369,7 +2378,7 @@ impl App {
                 );
             }
             Cmd::CopyValues(part) => {
-                let e = self.doc.selected.as_ref();
+                let e = self.doc.sel.active();
                 let e = e.and_then(|p| self.doc.scene.get(p));
                 let e = e.ok_or("nothing selected")?;
                 ctx.copy_text(crate::multi::clip::copy(e, &part)?);
@@ -2379,14 +2388,13 @@ impl App {
                 );
             }
             Cmd::PasteValues(part) => {
-                self.paste_on = Some((part, self.doc.selection()));
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                let to = PasteTo::Values(part, self.doc.sel.rev());
+                self.ask_for_clipboard(ctx, to);
             }
             Cmd::Warn(says) => self.log.toast(Level::Warn, says),
             Cmd::ReimportAll => self.rebake(REIMPORT_ALL),
             Cmd::Paste => {
-                self.clipboard_note = Some(String::new());
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+                self.ask_for_clipboard(ctx, PasteTo::Scene);
             }
             Cmd::Open(d) => {
                 self.dialog_error = None;
@@ -2811,7 +2819,7 @@ impl App {
                 );
             }
             Cmd::CreateEmpty(child) => {
-                let parent = self.doc.selected.clone().filter(|_| child);
+                let parent = self.doc.sel.active().cloned().filter(|_| child);
                 let t = self.scene_view.cam.target;
                 let mut e = Entity::new("empty");
                 if parent.is_none() {
@@ -2834,8 +2842,9 @@ impl App {
                 // the selection keeps its offsets to it.
                 let active = self
                     .doc
-                    .selected
-                    .clone()
+                    .sel
+                    .active()
+                    .cloned()
                     .unwrap_or_else(|| paths[0].clone());
                 let from = crate::ops::world_position(&self.doc.scene, &active)
                     .ok_or("the selection is gone")?;
@@ -2849,8 +2858,9 @@ impl App {
             Cmd::AlignWithView => {
                 let path = self
                     .doc
-                    .selected
-                    .clone()
+                    .sel
+                    .active()
+                    .cloned()
                     .ok_or("Align With View needs a selected entity")?;
                 let cam = self.scene_view.cam;
                 crate::ops::set_world_pose(
@@ -2863,8 +2873,9 @@ impl App {
             Cmd::AlignViewToSelected => {
                 let path = self
                     .doc
-                    .selected
-                    .clone()
+                    .sel
+                    .active()
+                    .cloned()
                     .ok_or("Align View to Selected needs a selected entity")?;
                 let m = crate::ops::world_matrix(&self.doc.scene, &path)
                     .ok_or("the selection is gone")?;
@@ -2908,7 +2919,7 @@ impl App {
                     .toast(Level::Ok, format!("{} everything saved", icon::FLOPPY_DISK));
             }
             Cmd::Rename => {
-                if let Some(sel) = self.doc.selected.clone() {
+                if let Some(sel) = self.doc.sel.active().cloned() {
                     let name = self
                         .doc
                         .scene
@@ -3165,8 +3176,16 @@ impl App {
         }
     }
 
+    /// Ask the window for the clipboard: its text comes as a paste, in a
+    /// frame soon after, and nothing comes when it has none.
+    fn ask_for_clipboard(&mut self, ctx: &egui::Context, to: PasteTo) {
+        self.pasting = Some((to, ctx.cumulative_pass_nr()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+        ctx.request_repaint();
+    }
+
     fn handle_paste(&mut self, ctx: &egui::Context) {
-        // Edit › Paste asks the window for the clipboard (the note). A real
+        // Edit › Paste asks the window for the clipboard. A real
         // Ctrl+V arrives as the Paste event itself, with no key to match:
         // outside a text field, a dialog or a flight it is an entity for
         // the scene.
@@ -3179,7 +3198,7 @@ impl App {
             && self.dialog.is_none()
             && self.palette.is_none()
             && self.game_view.play.is_none();
-        if self.clipboard_note.is_none() && self.paste_on.is_none() && !typed {
+        if self.pasting.is_none() && !typed {
             return;
         }
         let pasted = ctx.input(|i| {
@@ -3188,17 +3207,31 @@ impl App {
                 _ => None,
             })
         });
+        // (A paste that never came is not waited for: the next Ctrl+V is one
+        // of its own.)
+        if pasted.is_none()
+            && let Some((_, asked)) = &self.pasting
+        {
+            ctx.request_repaint();
+            if ctx.cumulative_pass_nr() > asked + PASTE_WAIT {
+                self.pasting = None;
+                let says = "nothing to paste: the clipboard has no text";
+                self.log.toast(Level::Warn, says);
+            }
+        }
         if let Some(text) = pasted {
-            self.clipboard_note = None;
-            // (Asked for with another selection: that paste never came.)
-            let on = self.paste_on.take();
-            if let Some((part, paths)) = on.filter(|(_, p)| *p == self.doc.selection()) {
-                self.paste_values(&part, &paths, &text);
+            if let Some((PasteTo::Values(part, selection), _)) = self.pasting.take() {
+                if selection == self.doc.sel.rev() {
+                    self.paste_values(&part, &text);
+                } else {
+                    let says = "nothing was pasted: the selection is another one now";
+                    self.log.toast(Level::Warn, says);
+                }
                 return;
             }
             match ron::from_str::<Entity>(&text) {
                 Ok(e) => {
-                    let parent = self.doc.selected.as_ref().and_then(|p| {
+                    let parent = self.doc.sel.active().and_then(|p| {
                         let mut p = p.clone();
                         p.pop();
                         (!p.is_empty()).then_some(p)
@@ -3216,10 +3249,11 @@ impl App {
         }
     }
 
-    /// The clipboard's `text` onto `part` of the entities at `paths`.
-    fn paste_values(&mut self, part: &crate::multi::clip::Part, paths: &[Vec<usize>], text: &str) {
+    /// The clipboard's `text` onto `part` of the entities selected.
+    fn paste_values(&mut self, part: &crate::multi::clip::Part, text: &str) {
         let schema = self.lib.props_schema.as_ref();
-        let pasted = crate::multi::clip::paste(&mut self.doc.scene, paths, part, text, schema);
+        let paths = self.doc.selection();
+        let pasted = crate::multi::clip::paste(&mut self.doc.scene, &paths, part, text, schema);
         let (level, says) = match pasted {
             Ok(p) => (
                 if p.refused.is_empty() {
@@ -3371,7 +3405,7 @@ impl App {
                 if item(ui, true, icon::SELECTION_ALL, "Select All", "Ctrl+A") {
                     self.cmds.push(Cmd::SelectAll);
                 }
-                let sel = self.doc.selected.clone();
+                let sel = self.doc.sel.active().cloned();
                 if item(
                     ui,
                     sel.is_some() || self.asset_sel.is_some(),
@@ -3465,7 +3499,7 @@ impl App {
                         self.cmds
                             .push(Cmd::Open(Dialog::fake_object(&self.project)));
                     }
-                    let sel = self.doc.selected.clone();
+                    let sel = self.doc.sel.active().cloned();
                     if ui
                         .add_enabled(
                             sel.is_some() && scene_doc,
@@ -3517,7 +3551,7 @@ impl App {
             });
             ui.menu_button("GameObject", |ui| {
                 ui.set_min_width(230.0);
-                let sel = self.doc.selected.clone();
+                let sel = self.doc.sel.active().cloned();
                 if item(ui, true, icon::MAP_PIN, "Create Empty", "Ctrl+Shift+N") {
                     self.cmds.push(Cmd::CreateEmpty(false));
                 }
@@ -4265,7 +4299,7 @@ impl App {
                 Cmd::Distribute(axis),
             );
         }
-        if let Some(sel) = &self.doc.selected
+        if let Some(sel) = self.doc.sel.active()
             && let Some(e) = self.doc.scene.get(sel)
         {
             if let Some(inst) = &e.prefab {
@@ -5188,7 +5222,7 @@ impl App {
                 self.scene_view.tools.toggle_space();
             }
             if plain(Key::F)
-                && let Some(sel) = self.doc.selected.clone()
+                && let Some(sel) = self.doc.sel.active().cloned()
             {
                 self.cmds.push(Cmd::Focus(sel));
             }
@@ -5280,7 +5314,7 @@ impl App {
         if sc(Modifiers::COMMAND, Key::A) {
             self.cmds.push(Cmd::SelectAll);
         }
-        if let Some(sel) = self.doc.selected.clone() {
+        if let Some(sel) = self.doc.sel.active().cloned() {
             if sc(Modifiers::COMMAND, Key::D) {
                 self.cmds.push(Cmd::DuplicateSelection);
             }
@@ -5746,14 +5780,14 @@ impl eframe::App for App {
         if self
             .lod_preview
             .as_ref()
-            .is_some_and(|(p, _)| self.doc.selected.as_ref() != Some(p))
+            .is_some_and(|(p, _)| self.doc.sel.active() != Some(p))
         {
             self.lod_preview = None;
         }
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
         self.resolved = resolve(&self.doc.scene, &self.lib, time);
-        self.resolved_at = self.doc.edits;
+        self.resolved_at = self.doc.stamp();
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);
@@ -5794,7 +5828,7 @@ impl eframe::App for App {
         if self.ripple_hook
             && self.ripples.is_empty()
             && !self.resolved.items.is_empty()
-            && let Some(path) = self.doc.selected.clone()
+            && let Some(path) = self.doc.sel.active().cloned()
         {
             self.drop_ripple(&path);
         }
@@ -6116,8 +6150,8 @@ impl egui_dock::TabViewer for TabView<'_> {
                         &app.resolved
                     },
                     project: &app.project,
-                    selected: app.doc.selected.as_deref(),
-                    extra: &app.doc.extra,
+                    selected: app.doc.sel.active().map(Vec::as_slice),
+                    extra: app.doc.sel.others(),
                     rev: app.rev,
                     scene_rev: app.scene_rev,
                     time: app.anim_start.elapsed().as_secs_f32(),
@@ -6161,13 +6195,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                             // Shift or Ctrl: the box joins the selection,
                             // which keeps its active entity.
                             if add {
-                                let mut all: Vec<Vec<usize>> = app
-                                    .doc
-                                    .selected
-                                    .iter()
-                                    .chain(app.doc.extra.iter())
-                                    .cloned()
-                                    .collect();
+                                let mut all = app.doc.selection();
                                 for p in ps {
                                     if !all.contains(&p) {
                                         all.push(p);

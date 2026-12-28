@@ -70,10 +70,20 @@ impl Choices<'_> {
         all
     }
 
-    /// How a reference names the entity at `path`, a row of the Hierarchy.
-    pub fn name_of(&self, path: &[usize]) -> Option<String> {
+    /// How a reference names the entity at `path`, a row of the Hierarchy; an
+    /// error says why none can. (A name leads to the first entity that has
+    /// it, so the second is out of reach.)
+    pub fn name_of(&self, path: &[usize]) -> Result<String, String> {
         // (Of an instance's items, the first is the entity itself.)
-        self.nodes().find(|(_, i)| i.owner == path).map(|n| n.0)
+        let own = self.nodes().find(|(_, i)| i.owner == path);
+        let (name, _) = own.ok_or("a reference can't reach it: it is hidden, or left out")?;
+        match self.owner_of(&name).as_deref() == Some(path) {
+            true => Ok(name),
+            false => Err(format!(
+                "another entity is called `{name}` too, and a reference would lead to that \
+                 one: give this one a name of its own"
+            )),
+        }
     }
 
     /// The entity of the scene that `name` is, or is a part of.
@@ -388,6 +398,25 @@ pub fn drop_on<T: std::any::Any + Send + Sync, R>(
     Some(to)
 }
 
+/// What the entity of a row of the Hierarchy, dropped on `resp`, is there. One
+/// that is not taken is refused with the reason `takes` gives.
+fn row_dropped<R>(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    choices: &Choices,
+    takes: impl Fn(String) -> Result<R, String>,
+) -> Option<R> {
+    let takes = |d: &RowDrag| choices.name_of(&d.0).and_then(&takes);
+    let taken = drop_on(ui, resp, |d| takes(d).ok());
+    if taken.is_none()
+        && let Some(d) = theme::dropped::<RowDrag>(resp)
+        && let Err(why) = takes(&d)
+    {
+        choices.ask(Cmd::Warn(why));
+    }
+    taken
+}
+
 /// What an asset dragged from the Assets panel is called.
 pub fn asset_dropped(
     ui: &egui::Ui,
@@ -490,7 +519,7 @@ pub fn entity(ui: &mut egui::Ui, v: &mut String, choices: &Choices, name: &str) 
         ..Combo::new(name, v, beside(ui))
     };
     let (picked, resp) = combo.show(ui, &|| plain(choices.entities()));
-    let dropped = drop_on(ui, &resp, |d: &RowDrag| choices.name_of(&d.0));
+    let dropped = row_dropped(ui, &resp, choices, Ok);
     select_button(ui, v, choices, name);
     if let Some(p) = picked {
         *v = p.map(|(n, ())| n).unwrap_or_default();
@@ -509,13 +538,13 @@ pub fn block(ui: &mut egui::Ui, v: &mut BlockRef, kind: &str, choices: &Choices,
         ..Combo::new(name, &now, beside(ui))
     };
     let (picked, resp) = combo.show(ui, &|| choices.blocks(kind));
-    // An entity dropped is its first block of the kind; without one it is
-    // refused.
-    let dropped = drop_on(ui, &resp, |d: &RowDrag| {
-        let entity = choices.name_of(&d.0)?;
+    // (An entity dropped is its first block of the kind.)
+    let dropped = row_dropped(ui, &resp, choices, |entity| {
         let mut blocks = choices.nodes().filter(|(n, _)| *n == entity);
-        let has = blocks.any(|(_, i)| i.blocks().any(|p| p.kind == kind));
-        has.then_some(BlockRef { entity, nth: 0 })
+        match blocks.any(|(_, i)| i.blocks().any(|p| p.kind == kind)) {
+            true => Ok(BlockRef { entity, nth: 0 }),
+            false => Err(format!("`{entity}` has no props `{kind}`")),
+        }
     });
     select_button(ui, &v.entity, choices, name);
     if let Some(p) = picked {
@@ -658,6 +687,50 @@ pub fn reorder(ui: &egui::Ui, list: egui::Id, rows: &[egui::Rect]) -> Option<(us
 #[cfg(test)]
 mod tests {
     use super::*;
+    use trino_scene::Entity;
+
+    /// What a reference can name in a prefab's own document: its root is `.`,
+    /// a part `./post`. A name two entities have leads to the first of them,
+    /// and nobody is told it leads to the second.
+    #[test]
+    fn a_reference_is_offered_what_it_can_name() {
+        let of = |entities: Vec<Entity>| {
+            let mut scene = trino_scene::Scene::new("s");
+            scene.entities = entities;
+            trino_scene::resolve(&scene, &Default::default(), 0.0)
+        };
+        let choices = |scene, root: Option<&str>| Choices {
+            assets: Vec::new(),
+            scene,
+            stamp: 0,
+            prefab_root: root.map(String::from),
+            asked: Default::default(),
+        };
+        let mut lamp = Entity::new("lamp");
+        lamp.children = vec![Entity::new("post")];
+        let scene = of(vec![lamp.clone()]);
+        let own = choices(&scene, Some("lamp"));
+        assert_eq!(own.entities(), [".", "./post"]);
+        assert_eq!(own.name_of(&[0]).unwrap(), ".");
+        assert_eq!(own.name_of(&[0, 0]).unwrap(), "./post");
+        assert_eq!(own.owner_of("."), Some(vec![0]));
+        // (A name with a slash in it, before the part it hides.)
+        let mut hidden = Entity::new("off");
+        hidden.visible = false;
+        let same = [Entity::new("a"), Entity::new("a"), Entity::new("lamp/post")];
+        let mut all = same.to_vec();
+        all.extend([lamp, hidden]);
+        let scene = of(all);
+        let c = choices(&scene, None);
+        assert_eq!(c.entities(), ["a", "lamp", "lamp/post"]);
+        assert_eq!(c.name_of(&[0]).unwrap(), "a");
+        assert_eq!(c.name_of(&[3]).unwrap(), "lamp");
+        for path in [&[1][..], &[3, 0]] {
+            let why = c.name_of(path).unwrap_err();
+            assert!(why.contains("another entity is called"), "{path:?}: {why}");
+        }
+        assert!(c.name_of(&[4]).unwrap_err().contains("hidden"));
+    }
 
     #[test]
     fn an_element_goes_to_the_gap_it_is_dropped_in() {

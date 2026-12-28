@@ -52,12 +52,12 @@ pub fn each(e: &Entity) -> impl Iterator<Item = (Which, &PropsComponent)> {
 }
 
 /// [`super::write`] for the blocks: the fields, not which blocks there are.
+/// ("Give it to all", [`At::has`] in `said`, is for those that lack it.)
 pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
     for (which, n) in each(now) {
         let at = which.at();
-        let give = said.contains(&at) || said.contains(&at.has());
         let Some(i) = which.place(to) else {
-            if give {
+            if said.contains(&at.has()) {
                 BlockEdit::Add(n.clone()).apply(to, None);
             }
             continue;
@@ -68,8 +68,8 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
             continue;
         }
         let t = to.blocks_mut().nth(i).expect("its place");
-        if give {
-            t.fields.clone_from(&n.fields);
+        if said.contains(&at) {
+            (t.enabled, t.fields) = (n.enabled, n.fields.clone());
         }
         Fields::write(
             &w.enabled,
@@ -139,6 +139,35 @@ fn fields_changed(
         }
     }
     any
+}
+
+/// The fields of the blocks of `e` that have a default, and the blocks that
+/// have one of those: what [`reset`] can put back.
+pub fn resets(e: &Entity, schema: &PropsSchema, out: &mut dyn FnMut(At)) {
+    fn fields(have: &[PropField], want: &[FieldSchema], at: At, out: &mut dyn FnMut(At)) {
+        for f in want {
+            let Some(x) = have.iter().find(|x| x.key == f.key) else {
+                continue;
+            };
+            let at = at.field(&f.key);
+            out(at);
+            match &x.value {
+                PropValue::Struct(group) => fields(group, &f.fields, at, out),
+                PropValue::Structs(l) => {
+                    for (i, group) in l.iter().enumerate() {
+                        fields(group, &f.fields, at.index(i), out);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (which, p) in each(e) {
+        if let Some(kind) = schema.kind(&p.kind) {
+            out(which.at());
+            fields(&p.fields, &kind.fields, fields_at(which.at()), out);
+        }
+    }
 }
 
 /// Put the fields `said` of the blocks of `e` back to the schema's defaults.

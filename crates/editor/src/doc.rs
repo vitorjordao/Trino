@@ -14,6 +14,8 @@ use std::path::PathBuf;
 
 use trino_scene::{Entity, Prefab, Scene};
 
+use crate::selection::Selection;
+
 const MAX_UNDO: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,11 +31,9 @@ pub struct Doc {
     pub kind: DocKind,
     pub path: PathBuf,
     pub scene: Scene,
-    /// The active (primary) selection: the inspector and the gizmo follow it.
-    pub selected: Option<Vec<usize>>,
-    /// Additional selected entities (Ctrl/Shift+click, box select). Group
-    /// operations (delete, duplicate, align, move) act on all of them.
-    pub extra: Vec<Vec<usize>>,
+    pub sel: Selection,
+    /// The edit in progress moves things by as much ([`Doc::begin_move`]).
+    moving: bool,
     committed: Scene,
     saved: Scene,
     /// How many times an edit has ended, an undo or a redo too.
@@ -52,8 +52,8 @@ impl Doc {
             committed: scene.clone(),
             saved: scene.clone(),
             scene,
-            selected: None,
-            extra: Vec::new(),
+            sel: Selection::default(),
+            moving: false,
             edits: 0,
             disk_text,
             undo: Vec::new(),
@@ -67,52 +67,36 @@ impl Doc {
         scene.entities.push(prefab.root.clone());
         let mut doc = Doc::scene(path, scene, disk_text);
         doc.kind = DocKind::Prefab { logical };
-        doc.selected = Some(vec![0]);
+        doc.select_only(Some(vec![0]));
         doc
+    }
+
+    /// Another number after each edit, and for each document.
+    pub fn stamp(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut key = DefaultHasher::new();
+        (&self.path, self.edits).hash(&mut key);
+        key.finish()
     }
 
     /// Every selected path, primary first.
     pub fn selection(&self) -> Vec<Vec<usize>> {
-        self.selected
-            .iter()
-            .chain(self.extra.iter())
-            .cloned()
-            .collect()
+        self.sel.iter().cloned().collect()
     }
 
     /// Plain click: select only `path` (or nothing).
     pub fn select_only(&mut self, path: Option<Vec<usize>>) {
-        self.selected = path;
-        self.extra.clear();
+        self.sel.set(path, Vec::new());
     }
 
     /// Ctrl/Shift+click: add `path` (becoming the active one) or remove it.
     pub fn toggle(&mut self, path: Vec<usize>) {
-        if self.selected.as_ref() == Some(&path) {
-            self.selected = if self.extra.is_empty() {
-                None
-            } else {
-                Some(self.extra.remove(0))
-            };
-        } else if let Some(i) = self.extra.iter().position(|p| *p == path) {
-            self.extra.remove(i);
-        } else {
-            if let Some(old) = self.selected.take() {
-                self.extra.push(old);
-            }
-            self.selected = Some(path);
-        }
+        self.sel.toggle(path);
     }
 
     /// Box select / select all: the first path becomes the active one.
-    pub fn select_many(&mut self, mut paths: Vec<Vec<usize>>) {
-        paths.dedup();
-        self.selected = if paths.is_empty() {
-            None
-        } else {
-            Some(paths.remove(0))
-        };
-        self.extra = paths;
+    pub fn select_many(&mut self, paths: Vec<Vec<usize>>) {
+        self.sel.set(None, paths);
     }
 
     /// The entity at `path` as it was before the edit in progress, or as it
@@ -121,15 +105,35 @@ impl Doc {
         self.committed.get(path)
     }
 
+    /// An edit that moves things by as much, from where they were, has begun:
+    /// what was edited until now is a step of its own, so where they were is
+    /// what [`before_edit`](Self::before_edit) says. The edit has changed the
+    /// entity at `path` already, which was `was` (its children apart).
+    pub fn begin_move(&mut self, path: &[usize], was: &Entity) {
+        if self.moving {
+            return;
+        }
+        let put = |scene: &mut Scene, e: Entity| {
+            let at = scene.get_mut(path)?;
+            let children = std::mem::take(&mut at.children);
+            Some(std::mem::replace(at, Entity { children, ..e }))
+        };
+        if let Some(now) = put(&mut self.scene, was.clone()) {
+            self.commit(true);
+            put(&mut self.scene, now);
+        }
+        self.moving = true;
+    }
+
+    /// The edit in progress is another one.
+    pub fn end_move(&mut self) {
+        self.moving = false;
+    }
+
     /// Drop selections that no longer point at an entity.
     fn prune_selection(&mut self) {
-        if let Some(sel) = &self.selected
-            && self.scene.get(sel).is_none()
-        {
-            self.selected = None;
-        }
         let scene = &self.scene;
-        self.extra.retain(|p| scene.get(p).is_some());
+        self.sel.retain(|p| scene.get(p).is_some());
     }
 
     pub fn is_prefab(&self) -> bool {
@@ -180,17 +184,24 @@ impl Doc {
     /// Replace content from disk (external edit), as an undoable step.
     pub fn reload_from(&mut self, scene: Scene, text: String) {
         self.push_undo();
-        self.scene = scene.clone();
+        let was = std::mem::replace(&mut self.scene, scene.clone());
         self.committed = scene.clone();
         self.saved = scene;
         self.disk_text = text;
+        // (An edit is of every entity selected: one that has the place of
+        // another now is not one of them.)
+        let name = |s: &Scene, p: &[usize]| s.get(p).map(|e| e.name.clone());
+        let now = &self.scene;
+        let same = |p: &&Vec<usize>| name(&was, p) == name(now, p);
+        let others = self.sel.others().iter().filter(same).cloned().collect();
+        self.sel.set(self.sel.active().cloned(), others);
         self.prune_selection();
     }
 
     fn push_undo(&mut self) {
         self.edits += 1;
         self.undo
-            .push((self.committed.clone(), self.selected.clone()));
+            .push((self.committed.clone(), self.sel.active().cloned()));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -200,6 +211,7 @@ impl Doc {
     /// Record an undo step if the scene changed and the user is done
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
+        self.moving &= !settled;
         if !settled || self.scene == self.committed {
             return false;
         }
@@ -223,11 +235,11 @@ impl Doc {
             return false;
         };
         self.edits += 1;
-        self.redo.push((self.scene.clone(), self.selected.clone()));
+        let here = (self.scene.clone(), self.sel.active().cloned());
+        self.redo.push(here);
         self.scene = scene.clone();
         self.committed = scene;
-        self.selected = sel;
-        self.extra.clear();
+        self.select_only(sel);
         self.prune_selection();
         true
     }
@@ -237,11 +249,11 @@ impl Doc {
             return false;
         };
         self.edits += 1;
-        self.undo.push((self.scene.clone(), self.selected.clone()));
+        let here = (self.scene.clone(), self.sel.active().cloned());
+        self.undo.push(here);
         self.scene = scene.clone();
         self.committed = scene;
-        self.selected = sel;
-        self.extra.clear();
+        self.select_only(sel);
         self.prune_selection();
         true
     }
@@ -301,7 +313,7 @@ mod tests {
         d.commit(true);
         d.select_only(Some(vec![0]));
         d.toggle(vec![1]);
-        assert_eq!(d.selected, Some(vec![1]), "last clicked is active");
+        assert_eq!(d.sel.active(), Some(&vec![1]), "last clicked is active");
         assert_eq!(d.selection(), vec![vec![1], vec![0]]);
         d.toggle(vec![1]);
         assert_eq!(d.selection(), vec![vec![0]]);
@@ -311,7 +323,10 @@ mod tests {
         d.scene.entities.truncate(1);
         d.commit(true);
         assert!(d.undo());
-        assert!(d.extra.is_empty(), "undo resets to the primary selection");
+        assert!(
+            d.sel.others().is_empty(),
+            "undo resets to the primary selection"
+        );
     }
 
     #[test]
@@ -339,8 +354,8 @@ mod tests {
         let mut external = d.scene.clone();
         external.entities.clear();
         d.reload_from(external.clone(), external.to_ron());
-        assert_eq!(d.selected, None);
-        assert!(d.extra.is_empty());
+        assert_eq!(d.sel.active(), None);
+        assert!(d.sel.others().is_empty());
         assert!(!d.dirty(), "the reloaded text is the saved state");
         assert!(d.undo());
         assert_eq!(d.scene.entities[0].name, "renamed");

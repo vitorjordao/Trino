@@ -29,19 +29,18 @@ fn doc(entities: &[&str]) -> Doc {
 }
 
 /// A frame of the Inspector: `edit` is what its panels do to the active one.
-fn frame(d: &mut Doc, said: &[&str], dragged: bool, edit: impl FnOnce(&mut Entity)) -> Done {
+fn frame(d: &mut Doc, said: &[&str], moved: bool, edit: impl FnOnce(&mut Entity)) -> Done {
+    let said = said.iter().map(|p| At::of(p)).collect();
+    asked(d, edit, |e| (e.said, e.moved) = (said, moved))
+}
+
+/// [`frame`], and what else was asked for in it.
+fn asked(d: &mut Doc, edit: impl FnOnce(&mut Entity), ask: impl FnOnce(&mut Edit)) -> Done {
     let was = alone(&mut d.scene, &[0]).unwrap();
     edit(&mut d.scene.entities[0]);
-    let said = said.iter().map(|p| At::of(p)).collect();
-    let edit = Edit {
-        was,
-        said,
-        reset: Vec::new(),
-        each: Vec::new(),
-        block: None,
-        dragged,
-    };
-    edit.apply(d, None)
+    let mut all = Edit::of(was);
+    ask(&mut all);
+    all.apply(d, Some(&schema()))
 }
 
 /// Two entities with everything an entity can have, all of it different, in
@@ -167,6 +166,876 @@ fn what_an_edit_gives_is_the_whole_edit() {
         }
     }
     assert!(seen > 400, "{seen} pairs");
+}
+
+/// An entity with a list, a block, a slot and a platform of every kind, for
+/// the edits of [`edits`].
+const RICH: &str = r#"(name: "r", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5.0, 6.0),
+        quat: (0.0, 0.70710677, 0.0, 0.70710677), scale: (7.0, 8.0, 9.0)),
+    tags: ["b", "a", "c"],
+    model: Some((path: "models/a", material: Some("materials/a"), tint: Some((1, 2, 3, 4)),
+        anim: Some((clip: "run", speed: 2.0)), lod: [(distance: 5.0, path: Some("models/c")),
+        (distance: 9.0, path: Some("models/d"))],
+        palette: [(slot: 2, color: Rgb((1, 2, 3))), (slot: 1, color: Rgb((4, 5, 6)))],
+        materials: ["materials/a", "materials/b", ""])),
+    collider: Some((shape: Box(size: (1.0, 2.0, 3.0)))),
+    prefab: Some((path: "prefabs/a", overrides: [
+        (target: "lid", tint: Some((1, 2, 3, 4)), props: [(key: "n", value: I32(1)),
+            (key: "m", value: I32(2))],
+            transform: (pos: (0.0, 10.0, 0.0), rot: (1.0, 2.0, 3.0))),
+        (target: "leg", visible: Some(false), blocks: [
+            (kind: "k", nth: 1, enabled: true, fields: [(key: "n", value: I32(1))])]),
+    ])),
+    vis: Some(Cell(size: (1.0, 2.0, 3.0), groups: ["g", "f"])),
+    light: Some((kind: Spot(inner: 10.0, outer: 20.0), radius: 3.0)),
+    sound: Some((path: "sounds/a", radius: 3.0)),
+    anim_graph: Some((graph: "anim/a", state: "s", params: {"p": 1.0, "q": 0.0})),
+    props: Some((kind: "k", fields: [(key: "n", value: I32(1)), (key: "l", value: I32s([1, 2, 3])),
+        (key: "f", value: Flags(["x", "y"])), (key: "t", value: Texts(["one", "two"])),
+        (key: "s", value: Structs([[(key: "w", value: F32(1.0)), (key: "v", value: F32(2.0))],
+            [(key: "w", value: F32(3.0))]])), (key: "v", value: Vec3((1.0, 2.0, 3.0)))])),
+    platforms: (n64: Some((disabled: true, scale: Some((0.5, 0.6, 0.7)))),
+        web: Some((material: Some("materials/w")))))"#;
+
+/// An edit of the smallest thing there is, and what it is of.
+type Leaf = (&'static str, fn(&mut Entity));
+
+/// One edit of each kind of leaf of [`RICH`]. Two that are of the same thing,
+/// or of a thing and what is in it, have paths one of which starts the other.
+fn edits() -> Vec<Leaf> {
+    fn model(e: &mut Entity) -> &mut ModelComponent {
+        e.model.as_mut().unwrap()
+    }
+    fn part(e: &mut Entity, i: usize) -> &mut trino_scene::Override {
+        &mut e.prefab.as_mut().unwrap().overrides[i]
+    }
+    fn prop<'a>(e: &'a mut Entity, key: &str) -> &'a mut PropValue {
+        let fields = &mut e.props.as_mut().unwrap().fields;
+        &mut fields.iter_mut().find(|f| f.key == key).unwrap().value
+    }
+    fn list(e: &mut Entity) -> &mut Vec<i32> {
+        match prop(e, "l") {
+            PropValue::I32s(l) => l,
+            other => panic!("{other:?}"),
+        }
+    }
+    fn n64(e: &mut Entity) -> &mut trino_scene::Variant {
+        e.platforms.get_mut(Target::N64).as_mut().unwrap()
+    }
+    vec![
+        ("pos.0", |e| e.transform.pos[0] = 90.0),
+        ("pos.2", |e| e.transform.pos[2] = 91.0),
+        ("scale.1", |e| e.transform.scale[1] = 92.0),
+        ("visible", |e| e.visible = !e.visible),
+        ("tags.new", |e| e.tags.push("new".into())),
+        ("tags.a", |e| e.tags.retain(|t| t != "a")),
+        ("model.material", |e| model(e).material = None),
+        ("model.tint", |e| model(e).tint = Some([9; 4])),
+        ("model.anim.speed", |e| {
+            model(e).anim.as_mut().unwrap().speed = 3.0
+        }),
+        ("model.lod.0", |e| model(e).lod[0].distance = 6.0),
+        ("model.lod.1", |e| model(e).lod[1].distance = 8.0),
+        ("model.palette.1", |e| {
+            model(e).palette.retain(|d| d.slot != 1);
+        }),
+        ("model.palette.2", |e| {
+            let color = trino_scene::SlotColor::Rgb([9; 3]);
+            let slots = &mut model(e).palette;
+            slots.iter_mut().find(|d| d.slot == 2).unwrap().color = color;
+        }),
+        ("model.materials.0", |e| {
+            model(e).materials[0] = String::new()
+        }),
+        ("model.materials.1", |e| {
+            model(e).materials[1] = "materials/z".into()
+        }),
+        ("model.materials.2", |e| {
+            model(e).materials[2] = "materials/y".into()
+        }),
+        ("collider.shape", |e| {
+            let ShapeDef::Box { size } = &mut e.collider.as_mut().unwrap().shape else {
+                panic!()
+            };
+            size[1] = 93.0;
+        }),
+        ("collider.trigger", |e| {
+            e.collider.as_mut().unwrap().trigger = true
+        }),
+        ("prefab.lid.pos.0", |e| {
+            part(e, 0).transform.pos.as_mut().unwrap()[0] = 5.0;
+        }),
+        ("prefab.lid.pos.1", |e| {
+            part(e, 0).transform.pos.as_mut().unwrap()[1] = 6.0;
+        }),
+        ("prefab.lid.rot.0", |e| {
+            part(e, 0).transform.rot.as_mut().unwrap()[0] = 7.0;
+        }),
+        ("prefab.lid.rot.2", |e| {
+            part(e, 0).transform.rot.as_mut().unwrap()[2] = 8.0;
+        }),
+        ("prefab.lid.scale", |e| {
+            part(e, 0).transform.scale = Some([2.0; 3])
+        }),
+        ("prefab.lid.tint", |e| part(e, 0).tint = None),
+        ("prefab.lid.n", |e| {
+            part(e, 0).props[0].value = PropValue::I32(9)
+        }),
+        ("prefab.leg.n", |e| {
+            part(e, 1).blocks[0].fields[0].value = PropValue::I32(8);
+        }),
+        ("prefab.leg.enabled", |e| {
+            part(e, 1).blocks[0].enabled = Some(false)
+        }),
+        ("prefab.leg.shadow", |e| {
+            part(e, 1).shadow = Some(Default::default())
+        }),
+        ("vis.size.0", |e| {
+            let Some(VisComponent::Cell { size, .. }) = &mut e.vis else {
+                panic!()
+            };
+            size[0] = 94.0;
+        }),
+        ("vis.groups", |e| {
+            let Some(VisComponent::Cell { groups, .. }) = &mut e.vis else {
+                panic!()
+            };
+            groups.remove(0);
+        }),
+        ("light.radius", |e| e.light.as_mut().unwrap().radius = 95.0),
+        ("light.kind.outer", |e| {
+            let LightKindDef::Spot { outer, .. } = &mut e.light.as_mut().unwrap().kind else {
+                panic!()
+            };
+            *outer = 80.0;
+        }),
+        ("sound", |e| e.sound = None),
+        ("glow", |e| e.glow = Some(Default::default())),
+        ("anim_graph.state", |e| {
+            e.anim_graph.as_mut().unwrap().state = None
+        }),
+        ("anim_graph.params.q", |e| {
+            let params = &mut e.anim_graph.as_mut().unwrap().params;
+            params.insert("q".into(), 1.0);
+        }),
+        ("props.n", |e| *prop(e, "n") = PropValue::I32(7)),
+        ("props.l.0", |e| list(e)[0] = 70),
+        ("props.l.2", |e| list(e)[2] = 71),
+        ("props.f.y", |e| {
+            let PropValue::Flags(f) = prop(e, "f") else {
+                panic!()
+            };
+            f.retain(|f| f != "y");
+        }),
+        ("props.t.1", |e| {
+            let PropValue::Texts(t) = prop(e, "t") else {
+                panic!()
+            };
+            t[1] = "hello".into();
+        }),
+        ("props.s.0.w", |e| {
+            let PropValue::Structs(s) = prop(e, "s") else {
+                panic!()
+            };
+            s[0][0].value = PropValue::F32(72.0);
+        }),
+        ("props.v.1", |e| {
+            let PropValue::Vec3(v) = prop(e, "v") else {
+                panic!()
+            };
+            v[1] = 73.0;
+        }),
+        ("props.enabled", |e| {
+            e.props.as_mut().unwrap().enabled = false
+        }),
+        ("platforms.n64.disabled", |e| n64(e).disabled = false),
+        ("platforms.n64.model", |e| {
+            n64(e).model = Some("models/low".into())
+        }),
+        ("platforms.n64.scale.1", |e| {
+            n64(e).scale.as_mut().unwrap()[1] = 0.9;
+        }),
+        ("platforms.n3ds", |e| {
+            *e.platforms.get_mut(Target::N3ds) = Some(trino_scene::Variant {
+                visible: Some(false),
+                ..Default::default()
+            });
+        }),
+    ]
+}
+
+/// The rule: an edit gives what changed and nothing beside it. To an entity
+/// that is this one but for another field, it does what it did to this one,
+/// and the other field stays: in the lists, the slots, the overrides and the
+/// platforms too, and in the order each thing was in.
+#[test]
+fn an_edit_gives_what_changed_and_nothing_beside_it() {
+    let was = entity(RICH);
+    let all = edits();
+    let mut pairs = 0;
+    for (i, (this, edit)) in all.iter().enumerate() {
+        let mut now = was.clone();
+        edit(&mut now);
+        assert_ne!(now, was, "{this} is an edit");
+        for (other, had) in all
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| *j != i)
+            .map(|(_, o)| o)
+        {
+            assert!(
+                !this.starts_with(&format!("{other}.")),
+                "{this} is of {other}"
+            );
+            let mut to = was.clone();
+            had(&mut to);
+            let mut want = to.clone();
+            edit(&mut want);
+            write(&was, &now, &mut to, &[]);
+            assert_eq!(to, want, "{this}, with another {other}");
+            pairs += 1;
+        }
+    }
+    assert!(pairs > 2000, "{pairs}");
+}
+
+/// The same of any entity: nothing of it changes that did not change in the
+/// one edited, and no component of it comes or goes.
+#[test]
+fn an_edit_changes_nothing_else_of_any_entity() {
+    let marks = |a: &Entity, b: &Entity| {
+        let mut all = BTreeSet::new();
+        differ(a, b, &mut |at| _ = all.insert(at));
+        differ(b, a, &mut |at| _ = all.insert(at));
+        all
+    };
+    let was = entity(RICH);
+    let (mut reached, mut seen) = (0, 0);
+    for (this, edit) in edits() {
+        let mut now = was.clone();
+        edit(&mut now);
+        let changed = marks(&was, &now);
+        for to in all_entities() {
+            let mut after = to.clone();
+            write(&was, &now, &mut after, &[]);
+            let beside: Vec<_> = marks(&to, &after).difference(&changed).copied().collect();
+            assert!(beside.is_empty(), "{this} on {}: {after:?}", to.name);
+            let have = |e: &Entity| components(e).map(|(_, has)| has);
+            if !["sound", "glow"].contains(&this) {
+                assert_eq!(have(&after), have(&to), "{this} on {}", to.name);
+            }
+            reached += usize::from(after != to);
+            seen += 1;
+        }
+    }
+    assert!(reached > 100 && seen > 2000, "{reached} of {seen}");
+}
+
+/// A row that says that they differ can be settled: the value shown given to
+/// all is all's, and it is marked no more.
+#[test]
+fn what_is_marked_can_be_given() {
+    let all = all_entities();
+    // (Where a thing is not for the entity: a graph is of a mesh, an outline
+    // around one. `Edit::apply` says how many stayed as they were.)
+    let mut not_theirs = BTreeSet::from([At::of("outline.has")]);
+    let graph = |g: &str| entity(&format!(r#"(name: "g", anim_graph: Some({g}))"#));
+    for g in [
+        r#"(graph: "anim/b", root_motion: false)"#,
+        r#"(graph: "anim/a", state: "s", params: {"p": 1.0})"#,
+    ] {
+        let a = graph(r#"(graph: "anim/a", params: {"p": 2.0})"#);
+        differ(&a, &graph(g), &mut |at| _ = not_theirs.insert(at));
+    }
+    not_theirs.insert(At::of("anim_graph.has"));
+    let mut seen = 0;
+    for (i, a) in all.iter().enumerate() {
+        for step in [1, 7, 31] {
+            let b = &all[(i + step) % all.len()];
+            let mut marked = Vec::new();
+            differ(a, b, &mut |at| marked.push(at));
+            let same_mesh = a.model.as_ref().map(|m| &m.path) == b.model.as_ref().map(|m| &m.path);
+            for at in marked {
+                let mut to = b.clone();
+                write(a, a, &mut to, &[at]);
+                let mut left = false;
+                differ(a, &to, &mut |still| left |= still == at);
+                let excused = !same_mesh && not_theirs.contains(&at);
+                assert!(
+                    !left || excused,
+                    "{} of {} on {}",
+                    called(at),
+                    a.name,
+                    b.name
+                );
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 500, "{seen}");
+}
+
+/// The rows of the Inspector whose field has a default are the ones that can
+/// be put back when the others have another value: the rest name something.
+#[test]
+fn a_reset_is_offered_where_it_does_something() {
+    let mut kinds: Vec<Entity> = FULL.iter().map(|e| entity(e)).collect();
+    let more = [
+        r#"(name: "k", collider: Some((shape: Sphere(radius: 3.0), trigger: true)),
+            vis: Some(Portal(size: (1.0, 2.0, 3.0), a: "x", b: "y")))"#,
+        r#"(name: "k", collider: Some((shape: Capsule(radius: 3.0, height: 4.0))))"#,
+        r#"(name: "k", collider: Some((shape: Ramp(size: (3.0, 3.0, 3.0), dir: NegZ))))"#,
+        r#"(name: "k", collider: Some((shape: Mesh("models/a"))))"#,
+    ];
+    kinds.extend(more.iter().map(|e| entity(e)));
+    let mut wrong = Vec::new();
+    // (A row of `transform` is one of its three.)
+    let mut rows = rows_of_the_inspector();
+    rows.retain(|p| p != "transform");
+    rows.extend(["vis.a", "vis.b"].map(String::from));
+    for path in rows {
+        let at = At::of(&path);
+        let does = kinds.iter().any(|e| {
+            let mut to = e.clone();
+            reset(&mut to, None, &[at]);
+            to != *e
+        });
+        if has_default(at) != does {
+            wrong.push(path);
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+}
+
+/// Tags, flags and groups keep the order each entity has them in, whatever
+/// else is edited.
+#[test]
+fn an_edit_puts_no_list_of_names_in_order() {
+    let groups = |l: &str| format!("vis: Some(Cell(size: (1.0, 1.0, 1.0), groups: [{l}]))");
+    let flags =
+        |l: &str| format!(r#"props: Some((kind: "k", fields: [(key: "f", value: Flags([{l}]))]))"#);
+    let of = |l: &str| format!(r#"(name: "e", tags: [{l}], {}, {})"#, groups(l), flags(l));
+    let (a, b) = (of(r#""x", "y""#), of(r#""y", "x""#));
+    let mut d = doc(&[&a, &b]);
+    let b = d.scene.entities[1].clone();
+    frame(&mut d, &["transform.pos.0"], false, |e| {
+        e.transform.pos[0] = 4.0
+    });
+    let mut want = b.clone();
+    want.transform.pos[0] = 4.0;
+    assert_eq!(d.scene.entities[1], want);
+    frame(&mut d, &[], false, |e| e.tags.push("z".into()));
+    assert_eq!(d.scene.entities[1].tags, ["y", "x", "z"]);
+}
+
+/// The slot of one submesh put back to "same as Material" is that one in the
+/// others: the last thing the list said for the edited one, or not.
+#[test]
+fn a_material_of_a_submesh_is_edited_alone() {
+    let of = |l: &str| format!(r#"(name: "e", model: Some((path: "models/a", materials: [{l}])))"#);
+    let m = r#""materials/m""#;
+    let n = r#""materials/n""#;
+    let all = [
+        of(&format!(r#"{m}, """#)),
+        of(&format!("{m}, {n}")),
+        of(&format!(r#"{m}, """#)),
+        of(""),
+    ];
+    let all: Vec<&str> = all.iter().map(String::as_str).collect();
+    let slots = |d: &Doc| -> Vec<Vec<String>> {
+        let models = d.scene.entities.iter().map(|e| e.model.as_ref().unwrap());
+        models.map(|m| m.materials.clone()).collect()
+    };
+    let mut d = doc(&all);
+    let set = |e: &mut Entity, i: usize, to: &str| {
+        crate::dress::set_slot(&mut e.model.as_mut().unwrap().materials, i, 2, to);
+    };
+    frame(&mut d, &[], false, |e| set(e, 0, ""));
+    assert_eq!(slots(&d), [vec![], vec!["", "materials/n"], vec![], vec![]]);
+    frame(&mut d, &[], false, |e| set(e, 1, "materials/z"));
+    let z = vec!["", "materials/z"];
+    assert_eq!(slots(&d), [z.clone(), z.clone(), z.clone(), z]);
+}
+
+/// A slot recolored in one goes to the others in its place: the file has them
+/// in order, whoever wrote it.
+#[test]
+fn a_slot_of_a_palette_is_in_its_place() {
+    let of = |l: &str| format!(r#"(name: "e", model: Some((path: "models/a", palette: [{l}])))"#);
+    let slot = |n: u8, c: u8| format!("(slot: {n}, color: Rgb(({c}, 0, 0)))");
+    let all = [
+        of(&[slot(1, 1), slot(3, 3)].join(", ")),
+        of(&[slot(1, 7), slot(4, 7)].join(", ")),
+    ];
+    let mut d = doc(&[&all[0], &all[1]]);
+    let color = trino_scene::SlotColor::Rgb([2, 0, 0]);
+    let two = trino_scene::SlotColorDef { slot: 2, color };
+    frame(&mut d, &[], false, |e| {
+        e.model.as_mut().unwrap().palette.insert(1, two);
+    });
+    let palette = d.scene.entities[1].model.clone().unwrap().palette;
+    let slots: Vec<u8> = palette.iter().map(|d| d.slot).collect();
+    assert_eq!(slots, [1, 2, 4]);
+}
+
+/// "Reset" is of each entity: what names something stays its own, one that
+/// lacks the component gets none, and it reaches the others when the one shown
+/// is at its default already.
+#[test]
+fn a_reset_puts_each_back_to_its_own_defaults() {
+    let mut d = doc(&[
+        r#"(name: "a", model: Some((path: "models/crate", tint: Some((1, 2, 3, 4)))),
+            sound: Some((path: "sounds/beep", radius: 2.0)), light: Some((radius: 2.0)),
+            props: Some((kind: "patrol", fields: [(key: "speed", value: F32(4.0))])))"#,
+        r#"(name: "b", model: Some((path: "models/robot", tint: Some((5, 6, 7, 8)))),
+            sound: Some((path: "sounds/jump", radius: 3.0)),
+            props: Some((kind: "patrol", fields: [(key: "speed", value: F32(5.0))])))"#,
+        r#"(name: "c")"#,
+    ]);
+    let block = blocks::block_at("patrol", 0);
+    let paths = ["model", "sound", "light"].map(At::of);
+    asked(
+        &mut d,
+        |_| {},
+        |e| {
+            e.reset = paths.to_vec();
+            e.reset.push(block);
+        },
+    );
+    let [a, b, c] = [0, 1, 2].map(|i| d.scene.entities[i].clone());
+    for (e, mesh, sound) in [
+        (&a, "models/crate", "sounds/beep"),
+        (&b, "models/robot", "sounds/jump"),
+    ] {
+        assert_eq!(e.model, Some(ModelComponent::new(mesh)));
+        assert_eq!(e.sound, Some(SoundComponent::new(sound)));
+        assert_eq!(
+            e.block("patrol", 0).unwrap().get("speed"),
+            Some(&PropValue::F32(1.5))
+        );
+    }
+    assert_eq!(a.light, Some(LightComponent::default()));
+    assert_eq!((b.light, &c), (None, &Entity::new("c")), "none is made");
+
+    // The one shown has the default, and another has not.
+    let mut d = doc(&[
+        r#"(name: "a", light: Some(()), props: Some((kind: "patrol", fields: [
+            (key: "speed", value: F32(1.5))])))"#,
+        r#"(name: "b", light: Some((radius: 2.0, intensity: 3.0)), props: Some((kind: "patrol",
+            fields: [(key: "speed", value: F32(5.0))])))"#,
+    ]);
+    let speed = blocks::fields_at(block).field("speed");
+    let radius = At::of("light.radius");
+    let done = asked(&mut d, |_| {}, |e| e.reset = vec![radius, speed]);
+    assert!(done.edited);
+    let b = &d.scene.entities[1];
+    let new = LightComponent::default();
+    let light = b.light.clone().unwrap();
+    assert_eq!((light.radius, light.intensity), (new.radius, 3.0));
+    assert_eq!(
+        b.block("patrol", 0).unwrap().get("speed"),
+        Some(&PropValue::F32(1.5))
+    );
+    // Its marks offer it.
+    let mut known = BTreeSet::new();
+    blocks::resets(&d.scene.entities[0], &schema(), &mut |at| {
+        _ = known.insert(at)
+    });
+    assert!(known.contains(&speed) && known.contains(&block));
+}
+
+/// A flag of a platform is that flag in the others: what they have there
+/// besides stays. "Back to the PC look" is another thing, asked by name and
+/// done to each.
+#[test]
+fn a_platform_goes_back_when_it_is_asked() {
+    let start = [
+        r#"(name: "a", platforms: (n64: Some((disabled: true))))"#,
+        r#"(name: "b", platforms: (n64: Some((disabled: true, model: Some("models/robot"),
+            scale: Some((0.5, 0.5, 0.5))))))"#,
+        r#"(name: "c")"#,
+        r#"(name: "d", platforms: (n64: Some((disabled: true, visible: Some(false)))))"#,
+        r#"(name: "e", visible: false, platforms: (n64: Some((disabled: true))))"#,
+    ];
+    let n64 = |d: &Doc, i: usize| d.scene.entities[i].platforms.own(Target::N64).cloned();
+    let mut d = doc(&start);
+    // (As the panel leaves it: an entry with nothing in it goes.)
+    frame(&mut d, &[], false, |e| {
+        e.platforms.get_mut(Target::N64).as_mut().unwrap().disabled = false;
+        e.platforms.prune();
+    });
+    assert_eq!([0, 2, 4].map(|i| n64(&d, i)), [None, None, None]);
+    assert_eq!(n64(&d, 3).unwrap().visible, Some(false));
+    let b = n64(&d, 1).expect("its own look");
+    assert_eq!(b.model.as_deref(), Some("models/robot"));
+    assert_eq!((b.scale, b.disabled), (Some([0.5; 3]), false));
+
+    let mut d = doc(&start);
+    let done = asked(
+        &mut d,
+        |_| {},
+        |e| {
+            e.each = vec![Box::new(|e| {
+                crate::panels::platforms::follow(e, Target::N64)
+            })];
+        },
+    );
+    assert!(done.edited);
+    for e in &d.scene.entities {
+        assert_eq!(e.platforms, Default::default(), "{}", e.name);
+    }
+}
+
+/// An instance made before its part had several blocks has the first one's
+/// fields in `props`. Edited, its field goes to the field of the others,
+/// wherever each has it, and what else each says there stays.
+#[test]
+fn an_override_is_compared_whatever_form_it_is_in() {
+    let root = entity(
+        r#"(name: "x", children: [(name: "bulb", blocks: [
+            (kind: "patrol", fields: [(key: "speed", value: F32(1.0)), (key: "hp", value: I32(1))]),
+            (kind: "door", fields: [])]),
+            (name: "leg", props: Some((kind: "patrol", fields: [(key: "hp", value: I32(1))])))])"#,
+    );
+    let forms = Form::of("prefabs/x", &root);
+    let names: Vec<_> = forms
+        .iter()
+        .map(|f| (f.target.as_str(), f.several))
+        .collect();
+    assert_eq!(names, [("bulb", true), ("leg", false)]);
+    let inst = |overrides: &str| {
+        format!(r#"(name: "i", prefab: Some((path: "prefabs/x", overrides: [{overrides}])))"#)
+    };
+    let old = |speed: &str| {
+        inst(&format!(
+            r#"(target: "bulb", props: [(key: "speed", value: F32({speed}))]),
+               (target: "leg", visible: Some(false))"#
+        ))
+    };
+    let new = inst(
+        r#"(target: "bulb", blocks: [(kind: "patrol", fields: [(key: "speed", value: F32(4.0))])])"#,
+    );
+    let leg = inst(r#"(target: "leg", props: [(key: "hp", value: I32(5))])"#);
+    let mut d = doc(&[&old("1.5"), &old("2.5"), &new, &leg]);
+    let of = |d: &Doc, i: usize, target: &str, key: &str| {
+        let inst = d.scene.entities[i].prefab.clone().unwrap();
+        let o = fields::override_of(&inst, target);
+        let block = o.blocks.iter().find(|b| b.kind == "patrol" && b.nth == 0);
+        let own = block.and_then(|b| b.fields.iter().find(|f| f.key == key));
+        let value = own.or(o.props.iter().find(|f| f.key == key));
+        value.map(|f| f.value.clone())
+    };
+    let was = d.scene.clone();
+    // Ticked in the first: as the panel does it, `props` go to the block's own
+    // list then.
+    let moved = |hp: i32| {
+        entity(&inst(&format!(
+            r#"(target: "bulb", blocks: [(kind: "patrol", fields: [
+                (key: "speed", value: F32(1.5)), (key: "hp", value: I32({hp}))])]),
+               (target: "leg", visible: Some(false))"#
+        )))
+    };
+    asked(&mut d, |e| *e = moved(7), |e| e.forms = forms.clone());
+    let speeds = [1.5, 2.5, 4.0].map(|v| Some(PropValue::F32(v)));
+    assert_eq!(
+        [0, 1, 2].map(|i| of(&d, i, "bulb", "speed")),
+        speeds,
+        "each its own"
+    );
+    for i in 0..4 {
+        assert_eq!(of(&d, i, "bulb", "hp"), Some(PropValue::I32(7)), "{i}");
+    }
+    assert_eq!(of(&d, 3, "leg", "hp"), Some(PropValue::I32(5)));
+    // An edit that is not for a part leaves it in the form it is in.
+    d.scene = was.clone();
+    asked(
+        &mut d,
+        |e| e.prefab.as_mut().unwrap().overrides[1].tint = Some([9; 4]),
+        |e| e.forms = forms.clone(),
+    );
+    for i in 0..4 {
+        let part = |s: &Scene| fields::override_of(s.entities[i].prefab.as_ref().unwrap(), "bulb");
+        assert_eq!(part(&d.scene), part(&was), "{i}");
+        let leg = fields::override_of(d.scene.entities[i].prefab.as_ref().unwrap(), "leg");
+        assert_eq!(leg.tint, Some([9; 4]));
+    }
+}
+
+/// Ticked in one, an override of a part goes to the instances without it, and
+/// who has one of its own keeps it; the kind of its collider is a choice of
+/// one of three, everybody's.
+#[test]
+fn an_override_ticked_leaves_the_ones_there_are() {
+    let inst = |of: &str| {
+        format!(
+            r#"(name: "i", prefab: Some((path: "prefabs/x", overrides: [(target: "lid", {of})])))"#
+        )
+    };
+    let mut d = doc(&[
+        &inst("visible: Some(false)"),
+        &inst(
+            r#"transform: (pos: (1.0, 1.0, 1.0), rot: (0.0, 45.0, 0.0)), collider: Some(Remove),
+               blocks: [(kind: "k", enabled: false)]"#,
+        ),
+        &inst("tint: Some((1, 2, 3, 4))"),
+    ]);
+    let lid = |d: &Doc, i: usize| {
+        fields::override_of(d.scene.entities[i].prefab.as_ref().unwrap(), "lid")
+    };
+    frame(&mut d, &[], false, |e| {
+        let o = &mut e.prefab.as_mut().unwrap().overrides[0];
+        o.transform.rot = Some([0.0, 90.0, 0.0]);
+        o.transform.pos = Some([7.0; 3]);
+        o.blocks.push(BlockOverride {
+            kind: "k".into(),
+            enabled: Some(true),
+            ..Default::default()
+        });
+        o.collider = Some(trino_scene::ColliderOverride::Replace(Default::default()));
+    });
+    let (b, c) = (lid(&d, 1), lid(&d, 2));
+    assert_eq!(b.transform.rot, Some([0.0, 45.0, 0.0]), "its own");
+    assert_eq!(b.transform.pos, Some([1.0; 3]));
+    assert_eq!(b.blocks[0].enabled, Some(false));
+    assert_eq!(c.transform.rot, Some([0.0, 90.0, 0.0]));
+    assert_eq!(c.transform.pos, Some([7.0; 3]));
+    assert_eq!(c.blocks[0].enabled, Some(true));
+    let own = Some(trino_scene::ColliderOverride::Replace(Default::default()));
+    assert_eq!(
+        (b.collider, c.collider),
+        (own.clone(), own),
+        "chosen for all"
+    );
+    // An axis of it, typed.
+    frame(&mut d, &[], false, |e| {
+        let t = &mut e.prefab.as_mut().unwrap().overrides[0].transform;
+        t.rot = Some([5.0, 90.0, 0.0]);
+        t.pos = Some([7.0, 8.0, 7.0]);
+    });
+    let b = lid(&d, 1).transform;
+    assert_eq!(b.rot, Some([5.0, 45.0, 0.0]));
+    assert_eq!(b.pos, Some([1.0, 8.0, 1.0]));
+}
+
+/// A place typed and then dragged, with no click between: two edits, and the
+/// drag starts from what was typed. A drag through the start, or through
+/// nothing, ends where it says; so does one of a part of an instance.
+#[test]
+fn a_drag_starts_where_the_last_edit_ended() {
+    let at = |x: f32, s: f32| {
+        format!(
+            r#"(name: "e", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: ({s:?}, 1.0, 1.0)))"#
+        )
+    };
+    let mut d = doc(&[&at(0.0, 1.0), &at(10.0, 4.0)]);
+    let x = |d: &Doc| [0, 1].map(|i| d.scene.entities[i].transform.pos[0]);
+    let s = |d: &Doc| [0, 1].map(|i| d.scene.entities[i].transform.scale[0]);
+    frame(&mut d, &["transform.pos.0"], false, |e| {
+        e.transform.pos[0] = 5.0
+    });
+    d.commit(false);
+    for i in 1..=17 {
+        frame(&mut d, &[], true, |e| {
+            e.transform.pos[0] = 5.0 + i as f32 / 10.0
+        });
+        d.commit(false);
+    }
+    assert_eq!(x(&d), [6.7, 6.7]);
+    d.commit(true);
+    assert!(d.undo());
+    assert_eq!(x(&d), [5.0, 5.0], "what was typed is a step of its own");
+    assert!(d.undo());
+    assert_eq!(x(&d), [0.0, 10.0]);
+    d.select_many(vec![vec![0], vec![1]]);
+    // Through nothing and back, frame by frame.
+    for now in [0.7, 0.3, 0.0, 0.0, 0.1, 0.35, 2.0] {
+        frame(&mut d, &[], true, |e| e.transform.scale[0] = now);
+        d.commit(false);
+    }
+    assert_eq!(s(&d), [2.0, 8.0], "twice as large, each");
+    frame(&mut d, &[], true, |e| e.transform.scale[0] = 0.0);
+    assert_eq!(s(&d), [0.0, 0.0]);
+    d.commit(true);
+    assert!(d.undo());
+    assert_eq!(s(&d), [1.0, 4.0], "one step");
+
+    let lid = |of: &str| {
+        format!(
+            r#"(name: "i", prefab: Some((path: "prefabs/x", overrides: [(target: "lid",
+                transform: ({of}))])))"#
+        )
+    };
+    let mut d = doc(&[
+        &lid("pos: (0.0, 10.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)"),
+        &lid("pos: (45.0, 20.0, 0.0), rot: (0.0, 45.0, 0.0), scale: (2.0, 2.0, 2.0)"),
+        &lid("scale: (3.0, 3.0, 3.0)"),
+    ]);
+    for i in 1..=5 {
+        frame(&mut d, &[], true, |e| {
+            let t = &mut e.prefab.as_mut().unwrap().overrides[0].transform;
+            t.pos.as_mut().unwrap()[0] = i as f32;
+            t.rot.as_mut().unwrap()[1] = 3.0 * i as f32;
+            t.scale.as_mut().unwrap()[2] = 1.0 + i as f32 / 5.0;
+        });
+        d.commit(false);
+    }
+    let of = |i: usize| d.scene.entities[i].prefab.as_ref().unwrap().overrides[0].transform;
+    let b = of(1);
+    assert_eq!(b.pos, Some([50.0, 20.0, 0.0]));
+    assert_eq!(b.rot, Some([0.0, 60.0, 0.0]));
+    assert_eq!(b.scale, Some([2.0, 2.0, 4.0]));
+    let c = of(2);
+    assert_eq!((c.pos, c.rot, c.scale), (None, None, Some([3.0, 3.0, 6.0])));
+}
+
+/// A number that is none, in a file somebody broke, is no edit: it does not
+/// go to the others, frame after frame.
+#[test]
+fn a_value_that_is_no_number_is_no_edit() {
+    let of = |x: &str| {
+        format!(
+            r#"(name: "e", transform: (pos: ({x}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), props: Some((kind: "k", fields: [
+                (key: "l", value: F32s([{x}, 1.0]))])))"#
+        )
+    };
+    let mut d = doc(&[&of("NaN"), &of("2.0")]);
+    let had = d.scene.entities[1].clone();
+    assert!(!frame(&mut d, &[], false, |_| {}).edited);
+    assert!(frame(&mut d, &[], false, |e| e.visible = false).edited);
+    let mut want = had;
+    want.visible = false;
+    assert_eq!(d.scene.entities[1], want);
+}
+
+/// "Give it to all" is for the ones without; what is not for an entity stays
+/// out of it, and how many is said.
+#[test]
+fn what_is_given_to_all_says_who_was_left_out() {
+    let model =
+        |m: &str, more: &str| format!(r#"(name: "e", model: Some((path: "models/{m}")), {more})"#);
+    let mut d = doc(&[
+        &model(
+            "a",
+            r#"outline: Some((radius: 2.0)), anim_graph: Some((graph: "anim/a")),
+            props: Some((kind: "k", fields: [(key: "n", value: I32(1))]))"#,
+        ),
+        &model(
+            "a",
+            r#"props: Some((kind: "k", fields: [(key: "n", value: I32(2))]))"#,
+        ),
+        &model("b", r#"anim_graph: Some((graph: "anim/b", state: "s"))"#),
+        r#"(name: "e")"#,
+    ]);
+    let e = |d: &Doc, i: usize| d.scene.entities[i].clone();
+    let done = frame(&mut d, &["outline.has"], false, |_| {});
+    let says = "1 of the 4 selected stayed as they were";
+    assert!(done.says.is_some_and(|s| s.starts_with(says)));
+    let has = [0, 1, 2, 3].map(|i| e(&d, i).outline.is_some());
+    assert_eq!(has, [true, true, true, false]);
+    let done = frame(
+        &mut d,
+        &["anim_graph.has", "anim_graph.graph"],
+        false,
+        |_| {},
+    );
+    assert!(done.says.is_some_and(|s| s.starts_with("2 of the 4")));
+    let graph = |i: usize| e(&d, i).anim_graph.map(|g| g.graph);
+    assert_eq!(
+        [1, 2, 3].map(graph),
+        [Some("anim/a".into()), Some("anim/b".into()), None]
+    );
+    // Another graph chosen is for the same mesh too; its root motion is any
+    // graph's.
+    frame(&mut d, &[], false, |e| {
+        let g = e.anim_graph.as_mut().unwrap();
+        (g.graph, g.root_motion) = ("anim/a2".into(), !g.root_motion);
+    });
+    let g = [0, 1, 2].map(|i| e(&d, i).anim_graph.unwrap());
+    assert_eq!(g[1], g[0]);
+    assert_eq!(
+        (g[2].graph.as_str(), g[2].state.as_deref()),
+        ("anim/b", Some("s"))
+    );
+    assert_eq!(g[2].root_motion, g[0].root_motion);
+    // A block: who has one keeps its values.
+    let at = blocks::block_at("k", 0).has();
+    let done = asked(&mut d, |_| {}, |e| e.said = vec![at]);
+    assert_eq!(done.says, None);
+    let n = [1, 2, 3].map(|i| e(&d, i).block("k", 0).and_then(|b| b.get("n").cloned()));
+    assert_eq!(n, [2, 1, 1].map(|n| Some(PropValue::I32(n))));
+}
+
+/// What is done to a block says how many of the others had none.
+#[test]
+fn a_block_edit_says_who_it_was_not_done_to() {
+    let k = r#"(name: "e", props: Some((kind: "k", fields: [])))"#;
+    let mut d = doc(&[k, k, r#"(name: "e")"#]);
+    let which = Which::new("k", 0);
+    let done = asked(&mut d, |_| {}, |e| e.block = Some(BlockEdit::Remove(which)));
+    let says = "1 of the 3 selected stayed as they were: they have no `k`";
+    assert_eq!((done.edited, done.says.as_deref()), (true, Some(says)));
+    assert!(d.scene.entities.iter().all(|e| e.blocks().count() == 0));
+}
+
+/// What was changed in the parts of a prefab goes with it.
+#[test]
+fn another_prefab_leaves_no_override_of_the_old_one() {
+    let of = |p: &str, t: &str| {
+        format!(
+            r#"(name: "i", prefab: Some((path: "prefabs/{p}", overrides: [(target: "{t}", visible: Some(false))])))"#
+        )
+    };
+    let mut d = doc(&[&of("x", "lid"), &of("x", "leg"), &of("z", "arm")]);
+    let new = trino_scene::PrefabInstance::new("prefabs/y");
+    let to = new.clone();
+    frame(&mut d, &[], false, |e| e.prefab = Some(to));
+    for (i, e) in d.scene.entities.iter().enumerate() {
+        assert_eq!(e.prefab.as_ref(), Some(&new), "{i}");
+    }
+}
+
+/// The marks and the names of the rooms are worked out again after an edit,
+/// for another selection, and only then.
+#[test]
+fn what_is_kept_of_a_selection_follows_the_scene() {
+    let room = r#"(name: "room", vis: Some(Cell(size: (1.0, 1.0, 1.0))))"#;
+    let mut d = doc(&[r#"(name: "a")"#, r#"(name: "b", visible: false)"#, room]);
+    let mut watch = Watch::default();
+    let shown = |d: &Doc| d.scene.entities[0].clone();
+    let visible = |m: &Mixed| m.count(At::of("visible"));
+    let first = watch.mixed(&d, &shown(&d));
+    assert_eq!((first.others, visible(&first)), (2, 1));
+    assert!(Rc::ptr_eq(&first, &watch.mixed(&d, &shown(&d))));
+    // An edit in progress is told; one that ended is in the number.
+    let done = frame(&mut d, &["visible"], false, |_| {});
+    assert!(done.edited);
+    watch.edited();
+    assert_eq!(visible(&watch.mixed(&d, &shown(&d))), 0);
+    d.commit(true);
+    d.scene.entities[1].visible = false;
+    d.commit(true);
+    assert_eq!(visible(&watch.mixed(&d, &shown(&d))), 1);
+    d.select_many(vec![vec![0], vec![2]]);
+    assert_eq!(watch.mixed(&d, &shown(&d)).others, 1);
+    assert_eq!(watch.cells(&d).as_slice(), ["room"]);
+    d.scene.entities[2].name = "hall".into();
+    d.commit(true);
+    assert_eq!(watch.cells(&d).as_slice(), ["hall"]);
+}
+
+/// A block takes a field it lacks with the values pasted on it.
+#[test]
+fn a_field_a_block_lacks_is_pasted() {
+    let mut from = Entity::new("a");
+    let speed = |v| PropsComponent::new("patrol").with("speed", PropValue::F32(v));
+    from.set_blocks(vec![speed(2.0).with("mode", PropValue::Enum("run".into()))]);
+    let part = Part::Block(Which::new("patrol", 0));
+    let text = copy(&from, &part).unwrap();
+    let mut scene = Scene::new("t");
+    scene.entities = vec![Entity::new("b")];
+    scene.entities[0].set_blocks(vec![speed(5.0)]);
+    paste(&mut scene, &[vec![0]], &part, &text, Some(&schema())).unwrap();
+    assert_eq!(scene.entities[0].blocks().next(), from.blocks().next());
 }
 
 /// A field, not the component it is in: what the others have in the rest of
@@ -373,15 +1242,15 @@ fn a_tag_comes_and_goes_by_itself() {
     });
     assert_eq!(
         d.scene.entities[1].tags,
-        ["new", "z"],
+        ["z", "new"],
         "`y` went, `new` came"
     );
 }
 
-/// One element of a list that changed is that one in the others; another
-/// length or order is another list.
+/// What is done to an element of a list, or to its place, is done to the same
+/// place of the others' lists; what they have in the rest of it stays.
 #[test]
-fn a_list_is_edited_by_element_or_replaced() {
+fn a_list_is_edited_by_element() {
     let of = |v: &str| {
         format!(r#"(name: "e", props: Some((kind: "k", fields: [(key: "l", value: I32s({v}))])))"#)
     };
@@ -389,19 +1258,40 @@ fn a_list_is_edited_by_element_or_replaced() {
         Some(PropValue::I32s(l)) => l.clone(),
         other => panic!("{other:?}"),
     };
-    let start = [of("[1, 2, 3]"), of("[7, 8]"), of("[9]")];
+    let start = [of("[1, 2, 3]"), of("[7, 8]"), of("[9]"), of("[1, 2, 3]")];
     let start: Vec<&str> = start.iter().map(String::as_str).collect();
     let set = |e: &mut Entity, v: Vec<i32>| {
         e.props.as_mut().unwrap().fields[0].value = PropValue::I32s(v);
     };
-    let mut d = doc(&start);
-    frame(&mut d, &[], false, |e| set(e, vec![1, 5, 3]));
-    assert_eq!((l(&d, 1), l(&d, 2)), (vec![7, 5], vec![9]));
-    frame(&mut d, &[], false, |e| set(e, vec![3, 5, 1]));
-    assert_eq!((l(&d, 1), l(&d, 2)), (vec![3, 5, 1], vec![3, 5, 1]));
-    let mut d = doc(&start);
-    frame(&mut d, &[], false, |e| set(e, vec![1, 2]));
-    assert_eq!((l(&d, 1), l(&d, 2)), (vec![1, 2], vec![1, 2]));
+    for (now, b, c) in [
+        (vec![1, 5, 3], vec![7, 5], vec![9]),
+        // The last one, which no other has.
+        (vec![1, 2, 5], vec![7, 8], vec![9]),
+        // Another at the end, at the start and between two.
+        (vec![1, 2, 3, 4], vec![7, 8, 4], vec![9, 4]),
+        (vec![0, 1, 2, 3], vec![0, 7, 8], vec![0, 9]),
+        (vec![1, 1, 2, 3], vec![7, 1, 8], vec![9, 1]),
+        // The first, the second and the third gone.
+        (vec![2, 3], vec![8], vec![]),
+        (vec![1, 3], vec![7], vec![9]),
+        (vec![1, 2], vec![7, 8], vec![9]),
+        (vec![], vec![], vec![]),
+        // To another place: the first to the end, the last to the start.
+        (vec![2, 3, 1], vec![8, 7], vec![9]),
+        (vec![3, 1, 2], vec![7, 8], vec![9]),
+        (vec![2, 1, 3], vec![8, 7], vec![9]),
+        // Several at once.
+        (vec![4, 5, 6], vec![4, 5], vec![4]),
+    ] {
+        let mut d = doc(&start);
+        frame(&mut d, &[], false, |e| set(e, now.clone()));
+        let has = [0, 1, 2, 3].map(|i| l(&d, i));
+        assert_eq!(has, [now.clone(), b, c, now.clone()], "{now:?}");
+        // Said of the list, all of it is given.
+        let at = blocks::fields_at(blocks::block_at("k", 0)).field("l");
+        asked(&mut d, |_| {}, |e| e.said = vec![at]);
+        assert_eq!([1, 2, 3].map(|i| l(&d, i)), [&now; 3].map(Vec::clone));
+    }
 }
 
 /// What an instance changes in a part goes to the instances of that prefab,
@@ -811,6 +1701,12 @@ fn every_row_of_the_inspector_is_a_field() {
     let bare = Entity::new("n");
     let point = entity(r#"(name: "p", light: Some((radius: 1.0)))"#);
     let mut kinds = vec![entity(FULL[0]), entity(FULL[1]), point];
+    // (Of the mesh and of the graph of the first.)
+    kinds.push(entity(
+        r#"(name: "m", model: Some((path: "models/a", anim: Some((clip: "walk", speed: 1.5)),
+            materials: ["", "materials/b"])),
+            anim_graph: Some((graph: "anim/a", state: "t", params: {"p": 2.0})))"#,
+    ));
     for (shape, vis) in [
         (
             "Sphere(radius: 1.0)",
@@ -854,26 +1750,49 @@ fn every_row_of_the_inspector_is_a_field() {
     for path in ["light.shadow.has", "model.anim.clip", "transform"] {
         known.insert(At::of(path));
     }
-    let mut rows = 0;
-    for source in [
-        include_str!("../panels/inspector.rs"),
-        include_str!("../panels/platforms.rs"),
-    ] {
-        for part in source.split(".row(\"").skip(1) {
-            let path = part.split('"').next().unwrap();
-            if path.is_empty() {
-                continue;
-            }
-            rows += 1;
-            let at = At::of(path);
-            assert!(
-                known.contains(&at) || known.contains(&at.has()),
-                "no field is called `{path}`"
-            );
-        }
+    let rows = rows_of_the_inspector();
+    for path in &rows {
+        let at = At::of(path);
+        assert!(
+            known.contains(&at) || known.contains(&at.has()),
+            "no field is called `{path}`"
+        );
     }
-    assert!(rows > 50, "{rows} rows");
+    assert!(rows.len() > 50, "{} rows", rows.len());
 }
+
+/// What `at` is called, for a failure to say.
+fn called(at: At) -> String {
+    let rows = rows_of_the_inspector().into_iter();
+    let mut names: Vec<_> = rows.map(|n| (At::of(&n), n)).collect();
+    for kind in ["k", "patrol"] {
+        names.push((blocks::block_at(kind, 0), kind.to_string()));
+    }
+    for _ in 0..4 {
+        if let Some((_, name)) = names.iter().find(|(a, _)| *a == at) {
+            return name.clone();
+        }
+        let inside = |(a, n): &(At, String)| {
+            let fields = [
+                "has", "is", "fields", "n", "l", "n64", "scale", "x", "y", "g",
+            ];
+            let mut all = fields.map(|f| (a.field(f), format!("{n}.{f}"))).to_vec();
+            all.extend((0..5).map(|i| (a.index(i), format!("{n}[{i}]"))));
+            all
+        };
+        names = names.iter().flat_map(inside).collect();
+    }
+    format!("{at:?}")
+}
+
+/// The path of every row the panels draw of a component.
+fn rows_of_the_inspector() -> Vec<String> {
+    let source = include_str!("../panels/inspector.rs");
+    let rows = source.split(".row(\"").skip(1);
+    let paths = rows.map(|part| part.split('"').next().unwrap().to_string());
+    paths.filter(|p| !p.is_empty()).collect()
+}
+
 #[test]
 fn another_kind_keeps_the_values_that_fit() {
     let schema = PropsSchema::from_ron(

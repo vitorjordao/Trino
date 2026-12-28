@@ -307,6 +307,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the prefab and leaves the others, and puts instances in the place of entities, saying what is different.
   Unpacking an instance keeps the references between its parts: they led nowhere. The editor does not open
   a variant yet: its file is edited as text.
+  Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone.
   Baked scenes are what they were. `scene check` finds more: a material or a tint given to a part without a
   model, and what a hidden instance removes that is not there.
   For code that uses `trino_scene`: prefabs go in a `Library` with `insert_prefab`; `Library::variants` says

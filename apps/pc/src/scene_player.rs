@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
 
+use trino_asset_pipeline::particles::{EffectPlayback, ParticlesDef, load_all};
 use trino_core::{
     Button, Camera3, Color, InputState, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
@@ -42,6 +43,16 @@ pub struct ScenePlayer {
     access_data: trino_core::access::AccessBlob,
     /// The scene's lights in the frame (issue #176).
     lamps: trino_core::LightPicker,
+    /// The entities' particle effects (issue #339), and the project's.
+    effects: EffectPlayback,
+    defs: std::collections::BTreeMap<String, ParticlesDef>,
+    /// Which of the scene's cameras shows it (Select goes through them); past
+    /// the last one, and at first, the one that orbits.
+    through: Option<usize>,
+    /// Select was down in the last update.
+    select: bool,
+    /// The quality's, over each effect's cap.
+    particle_scale: f32,
 }
 
 /// Sum of modification times of everything a scene depends on.
@@ -54,7 +65,12 @@ fn fingerprint(scene: &Path) -> u128 {
             .map_or(0, |d| d.as_nanos())
     };
     let mut sum = mtime(scene);
-    for dir in ["prefabs", "assets/materials", "assets/anim"] {
+    for dir in [
+        "prefabs",
+        "assets/materials",
+        "assets/anim",
+        "assets/shared/particles",
+    ] {
         let mut stack = vec![PathBuf::from(dir)];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -118,6 +134,11 @@ impl ScenePlayer {
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
+            effects: EffectPlayback::default(),
+            defs: load_all(Path::new("assets")),
+            through: None,
+            select: false,
+            particle_scale: 1.0,
         };
         player.report();
         Ok(player)
@@ -149,6 +170,8 @@ impl ScenePlayer {
                 self.lib = load_library();
                 self.graphs.clear();
                 self.reported.clear();
+                self.effects.clear();
+                self.defs = load_all(Path::new("assets"));
                 // A light's id is its place in the scene, which just changed.
                 self.lamps.clear();
                 println!("scene reloaded ({})", self.path.display());
@@ -173,6 +196,13 @@ impl ScenePlayer {
                 d += v;
             }
         }
+        let select = input.is_down(Button::Select);
+        if select && !std::mem::replace(&mut self.select, select) {
+            self.through = Some(self.through.map_or(0, |i| i + 1));
+            // (Another view: the lamps of the last one do not fade in it.)
+            self.lamps.clear();
+        }
+        self.select = select;
         self.yaw += d.x * 1.6 * dt;
         self.pitch = (self.pitch + d.y * dt).clamp(-0.2, 1.45);
         if input.is_down(Button::L) {
@@ -183,10 +213,15 @@ impl ScenePlayer {
         }
     }
 
-    /// The player's accessibility settings and the project's `access/data`
-    /// blob, read from `platform` each frame (issue #96).
+    /// The player's accessibility settings, the quality's particles and the
+    /// project's `access/data` blob, read from `platform` each frame.
     pub fn set_access(&mut self, platform: &dyn trino_core::Platform) {
         self.access = platform.access();
+        // (A console has no presets: the one simulated plays its own caps.)
+        self.particle_scale = match self.platform.base() {
+            Target::N64 | Target::N3ds => 1.0,
+            _ => platform.quality().particle_scale,
+        };
         self.access_data.get(platform);
     }
 
@@ -206,12 +241,26 @@ impl ScenePlayer {
             fov_y: self.fov,
             ..Camera3::DEFAULT
         };
+        let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
+        // Through one of the scene's own cameras (issue #339).
+        if self
+            .through
+            .is_some_and(|i| i >= resolved.cameras().count())
+        {
+            self.through = None;
+        }
+        let through = self.through.and_then(|i| {
+            let (item, view) = resolved.cameras().nth(i)?;
+            Some((item.clone(), view))
+        });
+        let camera = through
+            .as_ref()
+            .map_or(camera, |(item, view)| view.at(&item.matrix));
         r.set_camera(&camera);
         r.set_light(&env.core_light());
         r.set_ambient_occlusion(env.core_ao().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
-        let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
         // Graph-animated entities: their pose, carried by their root motion.
         let dt = std::mem::take(&mut self.pending);
         for e in self.graphs.step(&mut resolved.items, dt) {
@@ -238,7 +287,11 @@ impl ScenePlayer {
         self.lamps.pick(&view, caps, dt, sources);
         self.lamps.apply(r);
         for item in &resolved.items {
-            if !trino_core::vis::in_view(item.cell, visible) {
+            if !trino_core::vis::in_view(item.cell, visible)
+                || through
+                    .as_ref()
+                    .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))
+            {
                 continue;
             }
             // The quality preset's LOD bias (#55) moves the LOD starts.
@@ -255,6 +308,19 @@ impl ScenePlayer {
                 trino_core::draw_glow(r, g, item.matrix.transform_point(Vec3::ZERO));
             }
         }
+        // The entities' effects (issue #339), after what they stand in.
+        let items = &resolved.items;
+        let seen = (camera.eye, self.particle_scale);
+        for e in self
+            .effects
+            .step(&self.defs, items, self.platform, seen, dt)
+        {
+            if !self.reported.contains(&e) {
+                eprintln!("scene: {e}");
+                self.reported.push(e);
+            }
+        }
+        self.effects.draw(r);
         for item in &resolved.items {
             if let Some(s) = &item.sprite {
                 let t = s.tint;
@@ -273,5 +339,84 @@ impl ScenePlayer {
             }
         }
         r.end_frame();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use trino_core::{Caps, Material, ModelId, ModelParams, Transform3};
+
+    /// What reaches a renderer: the camera, the models and the billboards.
+    #[derive(Default)]
+    struct Seen {
+        eye: Vec3,
+        fov: f32,
+        models: usize,
+        billboards: usize,
+    }
+
+    impl Renderer for Seen {
+        fn caps(&self) -> &Caps {
+            &Caps::PC
+        }
+        fn begin_frame(&mut self, _: Color) {
+            *self = Seen::default();
+        }
+        fn set_camera(&mut self, c: &Camera3) {
+            (self.eye, self.fov) = (c.eye, c.fov_y);
+        }
+        fn draw_sprite(&mut self, _: SpriteId, _: Vec2, _: &SpriteParams) {}
+        fn draw_model(&mut self, _: ModelId, _: &Transform3, _: Material, _: &ModelParams) {
+            self.models += 1;
+        }
+        fn draw_billboard(&mut self, _: SpriteId, _: Vec3, _: &trino_core::BillboardParams) {
+            self.billboards += 1;
+        }
+        fn end_frame(&mut self) {}
+    }
+
+    /// The camp of issue #339: its fire burns, Select goes through its two
+    /// cameras and back, and the lookout leaves out what is past its `far`.
+    #[test]
+    fn the_player_plays_effects_and_shows_the_scenes_cameras() {
+        // (The other test of this program does not look at the folder.)
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        std::env::set_current_dir(repo).unwrap();
+        let mut p = ScenePlayer::load("scenes/camp.scene.ron".into()).unwrap();
+        let mut r = Seen::default();
+        let mut frame = |p: &mut ScenePlayer, held: bool| {
+            let mut input = InputState::default();
+            input.set(Button::Select, held);
+            p.update(&input, 1.0 / 30.0);
+            p.render(&mut r);
+            (r.eye, r.fov.to_degrees().round(), r.models, r.billboards)
+        };
+        let first = frame(&mut p, false);
+        for _ in 0..45 {
+            frame(&mut p, false);
+        }
+        let (orbit, _, all, fire) = frame(&mut p, false);
+        assert!(fire > 20 && fire > first.3 + 10, "{fire} after {first:?}");
+
+        let lookout = frame(&mut p, true);
+        assert_eq!((lookout.0, lookout.1), (Vec3::new(0.0, 4.5, -5.0), 50.0));
+        assert!(lookout.2 < all, "{} of {all}", lookout.2);
+        // Held is one press.
+        assert_eq!(frame(&mut p, true).0, lookout.0);
+        frame(&mut p, false);
+        let seat = frame(&mut p, true);
+        assert_ne!(seat.0, lookout.0);
+        assert_eq!(seat.2, all, "it says no `far`");
+        frame(&mut p, false);
+        assert_eq!(frame(&mut p, true).0, orbit, "and back to the orbit");
+
+        // The preset's share of the particles, on what has presets.
+        p.particle_scale = 0.25;
+        for _ in 0..90 {
+            frame(&mut p, false);
+        }
+        let few = frame(&mut p, false).3;
+        assert!(few > 0 && few < fire / 2, "{few} of {fire}");
     }
 }

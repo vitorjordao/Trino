@@ -425,3 +425,70 @@ fn a_problem_in_a_structure_leads_to_its_entity() {
     let other = clash.unwrap().across.as_ref().unwrap();
     assert!(other.ends_with("scenes/a.scene.ron"), "{other:?}");
 }
+
+/// An effect nobody declared shows nothing: it is said once, with its entity,
+/// on whatever platform plays it. One that is there is not, unless the scene
+/// loads none of its groups.
+#[test]
+fn an_effect_the_manifest_has_not_got_is_a_problem() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[particles.fire]\nfile = \"fire.particles.ron\"\n\n\
+         [particles.snow]\nfile = \"snow.particles.ron\"\ngroups = [\"winter\"]\n\n\
+         [groups.winter]\n",
+    );
+    write(
+        root,
+        "prefabs/torch.prefab.ron",
+        r#"(version: 13, root: (name: "stick", children: [
+            (name: "flame", particles: Some((effect: "particles/fier")))]))"#,
+    );
+    write(
+        root,
+        "scenes/camp.scene.ron",
+        r#"(version: 15, name: "camp", entities: [
+            (name: "good", particles: Some((effect: "particles/fire"))),
+            (name: "yard", children: [
+                (name: "pit", particles: Some((effect: "particles/fire"))),
+                (name: "pit", particles: Some((effect: "particles/smoke"))),
+                (name: "torch", prefab: Some((path: "prefabs/torch"))),
+            ]),
+            (name: "web", particles: Some((effect: "particles/web")),
+                platforms: (pc: Some((disabled: true)))),
+            (name: "typo", particles: Some((effect: "sprites/fire"))),
+            (name: "flakes", particles: Some((effect: "particles/snow"))),
+        ])"#,
+    );
+    let r = check(root);
+    let found = of(&r, "camp.scene.ron");
+    assert_eq!(r.problems.len(), found.len(), "{:#?}", r.problems);
+    let one = |part: &str| {
+        let hits: Vec<_> = found.iter().filter(|(_, m)| m.contains(part)).collect();
+        assert_eq!(hits.len(), 1, "{part}: {found:#?}");
+        hits[0].0.unwrap().to_vec()
+    };
+    assert_eq!(one("`particles/smoke`"), [1, 1], "of two with one name");
+    assert_eq!(one("`particles/fier`"), [1, 2], "a part is its instance's");
+    assert_eq!(one("`particles/web`"), [2], "not on the PC");
+    assert_eq!(one("`sprites/fire` is not a particle effect"), [3]);
+    assert_eq!(found.len(), 4, "{found:#?}");
+
+    // What the asset groups' check says of the same scene.
+    let lib = Library::load(root);
+    let text = std::fs::read_to_string(root.join("scenes/camp.scene.ron")).unwrap();
+    let mut scene = trino_scene::Scene::from_ron(&text).unwrap();
+    let manifest =
+        trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+    let says = |scene: &trino_scene::Scene| {
+        let all = trino_asset_pipeline::groups::scene_problems(scene, &lib, &manifest);
+        all.into_iter()
+            .filter(|p| p.contains("particles/snow"))
+            .count()
+    };
+    assert_eq!(says(&scene), 1, "nothing loads its group");
+    scene.requires.push("winter".into());
+    assert_eq!(says(&scene), 0);
+}

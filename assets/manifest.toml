@@ -770,6 +770,13 @@ file = "particles/selftest-sparks.particles.ron"
 [particles.selftest-tier-sparks]
 file = "particles/selftest-tier-sparks.particles.ron"
 
+# The effects a scene's entities carry (issue #339): `scenes/camp.scene.ron`.
+[particles.campfire]
+file = "particles/campfire.particles.ron"
+
+[particles.campfire-smoke]
+file = "particles/campfire-smoke.particles.ron"
+
 # The post stack (issue #64, ADR 0033). The engine's halo: glows
 # (`trino_core::Glow`) are the consoles' bloom.
 [sprites.glow]

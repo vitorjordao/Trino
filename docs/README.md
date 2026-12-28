@@ -159,6 +159,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0097](adr/0097-several-blocks.md) | Several blocks of props on an entity, in order, a kind more than once, each on or off; an entry per block in the baked section (TSCN v17); an instance changes a block by kind and occurrence |
 | [0098](adr/0098-more-types-of-props.md) | Enumerations, flags, structures and lists of them, references to a block and curves in props: names in the scene, positions in the blob (TSCN v18), a schema a tool can write, what the reader weighs |
 | [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
+| [0107](adr/0107-effects-and-cameras-on-entities.md) | A particle effect and a camera on an entity: tables beside the nodes (TSCN v19), a player of effects with fixed arrays, a `far` that leaves whole models out |
 
 ## Plans and history
 

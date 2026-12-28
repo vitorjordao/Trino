@@ -12,7 +12,9 @@
 //! checks and simulates them — the same functions.
 
 use serde::{Deserialize, Serialize};
-use trino_core::particles::{Effect, TPFX_BYTES};
+use std::collections::{BTreeMap, HashMap};
+
+use trino_core::particles::{Effect, EffectPlayer, EffectSource, TPFX_BYTES};
 use trino_core::{Color, Emitter, ParticleSystem, SpriteId, Vec2, Vec3};
 
 use trino_scene::Target;
@@ -389,6 +391,111 @@ pub fn save(assets_root: &std::path::Path, name: &str, def: &ParticlesDef) -> Re
     Ok(true)
 }
 
+/// Every `[particles.*]` effect of the project whose assets are in `assets`
+/// that parses, by its name in the manifest.
+pub fn load_all(assets: &std::path::Path) -> BTreeMap<String, ParticlesDef> {
+    let Ok(manifest) = crate::Manifest::load(&assets.join("manifest.toml")) else {
+        return Default::default();
+    };
+    let read = |file: &str| {
+        let path = crate::resolve_source(assets, crate::Platform::Pc, file).ok()?;
+        ParticlesDef::from_ron(&std::fs::read_to_string(path).ok()?).ok()
+    };
+    let all = manifest.particles.iter();
+    all.filter_map(|(name, decl)| Some((name.clone(), read(&decl.file)?)))
+        .collect()
+}
+
+/// Plays the particle effects of a scene's entities (`particles`, issue #339)
+/// with no game code: the PC scene player and the editor's Scene view. One
+/// system per entity, by its name path and, of siblings with one name, which.
+#[derive(Default)]
+pub struct EffectPlayback {
+    playing: HashMap<(String, u32), Box<EffectPlayer<1, { MAX_PARTICLES as usize }>>>,
+}
+
+impl EffectPlayback {
+    /// The most entities that play at once: past them the farthest from the
+    /// eye wait.
+    pub const MAX: usize = 64;
+
+    /// Advance by `dt` the effects `items` carry, as `target` plays them
+    /// (`scale`: the quality's, 1 on a console), seen from `eye`. What it
+    /// says is what keeps an effect from playing.
+    pub fn step<'a>(
+        &mut self,
+        defs: &BTreeMap<String, ParticlesDef>,
+        items: impl IntoIterator<Item = &'a trino_scene::DrawItem>,
+        target: impl Into<Target>,
+        (eye, scale): (Vec3, f32),
+        dt: f32,
+    ) -> Vec<String> {
+        let target = target.into();
+        let mut said = Vec::new();
+        let mut named: HashMap<&str, u32> = HashMap::new();
+        let mut near: Vec<(f32, (String, u32), &trino_scene::DrawItem, Effect)> = Vec::new();
+        for item in items {
+            let Some(p) = &item.particles else { continue };
+            let nth = named.entry(&item.name).or_default();
+            let key = (item.name.clone(), *nth);
+            *nth += 1;
+            let name = p.effect.strip_prefix("particles/").unwrap_or(&p.effect);
+            let Some(def) = defs.get(name) else {
+                said.push(format!("{}: no effect `{}`", item.name, p.effect));
+                continue;
+            };
+            let d = item.matrix.transform_point(Vec3::ZERO) - eye;
+            near.push((d.dot(d), key, item, def.effect(target)));
+        }
+        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.truncate(Self::MAX);
+        let mut offered = HashMap::new();
+        for (_, key, item, effect) in &near {
+            let playing = item.particles.as_ref().is_some_and(|p| p.playing);
+            // (Its own stream, the same whatever else plays.)
+            let id = trino_core::asset_id(&item.name).wrapping_add(key.1);
+            let source = EffectSource {
+                id,
+                effect,
+                matrix: item.matrix,
+                playing,
+            };
+            if playing && !self.playing.contains_key(key) {
+                self.playing.insert(key.clone(), Box::default());
+            }
+            offered.insert(key, source);
+        }
+        self.playing.retain(|key, player| {
+            player.update(dt, scale, offered.get(key).copied());
+            !player.is_empty() || offered.get(key).is_some_and(|s| s.playing)
+        });
+        said
+    }
+
+    /// Draw every particle (after `set_camera`), in the same order each time.
+    pub fn draw(&self, r: &mut dyn trino_core::Renderer) {
+        let mut names: Vec<_> = self.playing.keys().collect();
+        names.sort();
+        for n in names {
+            self.playing[n].draw(r);
+        }
+    }
+
+    /// Particles alive.
+    pub fn len(&self) -> usize {
+        self.playing.values().map(|p| p.len()).sum()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Every particle gone: another scene, the preview switched off.
+    pub fn clear(&mut self) {
+        self.playing.clear();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,5 +538,99 @@ mod tests {
         assert_eq!(d.cap(Platform::N64), 12);
         assert_eq!(d.cap(Platform::N3ds), 0);
         assert!((d.emitter().spread - 17f32.to_radians()).abs() < 1e-6);
+    }
+
+    const DT: f32 = 1.0 / 60.0;
+
+    /// Sixty a second for half a second: thirty alive.
+    fn jet() -> BTreeMap<String, ParticlesDef> {
+        let mut d = ParticlesDef::new("sprites/smoke");
+        (d.rate, d.life, d.max) = (60.0, (0.5, 0.5), 40);
+        d.platforms.n64 = Some(PlatformCap {
+            max: Some(8),
+            disabled: false,
+        });
+        BTreeMap::from([("jet".into(), d)])
+    }
+
+    /// Entities at `(name, x)`, each with the jet.
+    fn items(of: &[(&str, f32)]) -> Vec<trino_scene::DrawItem> {
+        let mut scene = trino_scene::Scene::new("s");
+        for (name, x) in of {
+            let mut e = trino_scene::Entity::new(*name);
+            e.transform.pos[0] = *x;
+            e.particles = Some(trino_scene::ParticlesComponent::new("particles/jet"));
+            scene.entities.push(e);
+        }
+        trino_scene::resolve(&scene, &trino_scene::Library::default(), 0.0).items
+    }
+
+    fn play(p: &mut EffectPlayback, items: &[trino_scene::DrawItem], on: Platform, steps: u32) {
+        for _ in 0..steps {
+            let said = p.step(&jet(), items, on, (Vec3::ZERO, 1.0), DT);
+            assert_eq!(said, [""; 0]);
+        }
+    }
+
+    #[test]
+    fn a_scene_plays_the_effects_of_its_entities() {
+        let mut p = EffectPlayback::default();
+        // (Two of one name are two.)
+        let mut two = items(&[("torch", 0.0), ("torch", 3.0)]);
+        play(&mut p, &two, Platform::Pc, 60);
+        let full = p.len();
+        assert!((56..=62).contains(&full), "{full}");
+        // One stops: what it threw lives on, and nothing new comes.
+        two[1].particles.as_mut().unwrap().playing = false;
+        play(&mut p, &two, Platform::Pc, 10);
+        assert!((full / 2 + 1..full - 5).contains(&p.len()), "{}", p.len());
+        play(&mut p, &two, Platform::Pc, 30);
+        assert_eq!(p.playing.len(), 1);
+        // Out of the scene, the same.
+        play(&mut p, &two[1..], Platform::Pc, 10);
+        assert!(!p.is_empty());
+        play(&mut p, &two[1..], Platform::Pc, 30);
+        assert!(p.playing.is_empty());
+        // A console's own cap, and a quality's.
+        play(&mut p, &two, Platform::N64, 30);
+        assert_eq!(p.len(), 8);
+        p.clear();
+        assert!(p.is_empty());
+        for _ in 0..30 {
+            p.step(&jet(), &two, Platform::Pc, (Vec3::ZERO, 0.25), DT);
+        }
+        assert_eq!(p.len(), 10);
+    }
+
+    #[test]
+    fn an_effect_the_project_has_not_is_said() {
+        let mut one = items(&[("a", 0.0), ("b", 0.0)]);
+        one[1].particles.as_mut().unwrap().effect = "particles/gone".into();
+        let mut p = EffectPlayback::default();
+        let said = p.step(&jet(), &one, Platform::Pc, (Vec3::ZERO, 1.0), DT);
+        assert_eq!(said, ["b: no effect `particles/gone`"]);
+        assert_eq!(p.playing.len(), 1, "the other plays");
+    }
+
+    #[test]
+    fn past_the_most_the_nearest_play() {
+        let far = EffectPlayback::MAX + 6;
+        let names: Vec<_> = (0..far).map(|i| format!("e{i}")).collect();
+        // The farthest first in the scene.
+        let places = names.iter().enumerate();
+        let of: Vec<_> = places
+            .map(|(i, n)| (n.as_str(), (far - i) as f32))
+            .collect();
+        let mut p = EffectPlayback::default();
+        play(&mut p, &items(&of), Platform::Pc, 1);
+        assert_eq!(p.playing.len(), EffectPlayback::MAX);
+        let has = |p: &EffectPlayback, n: usize| p.playing.contains_key(&(names[n].clone(), 0));
+        assert!(!has(&p, 5) && has(&p, 6) && has(&p, far - 1));
+        // The eye goes to the other end, and so do the places.
+        let eye = Vec3::new(100.0, 0.0, 0.0);
+        for _ in 0..40 {
+            p.step(&jet(), &items(&of), Platform::Pc, (eye, 1.0), DT);
+        }
+        assert!(has(&p, 0) && !has(&p, far - 1));
     }
 }

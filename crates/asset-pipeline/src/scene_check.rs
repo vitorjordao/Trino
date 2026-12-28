@@ -359,6 +359,9 @@ impl<'a> Checker<'a> {
             for w in crate::groups::props_asset_problems(scene, lib, manifest) {
                 found.error(None, w);
             }
+            for (at, w) in crate::groups::effect_problems(scene, lib, manifest) {
+                found.error(Some(&at), w);
+            }
         }
         self.notes(&mut found);
         self.written(&mut found, &drawn);

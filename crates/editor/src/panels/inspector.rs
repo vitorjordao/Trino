@@ -148,6 +148,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         layers: &layer_names,
         path: collider_path,
     };
+    let draw_name = app.doc.scene.draw_name(path).unwrap_or_default();
     let App {
         doc,
         project,
@@ -157,6 +158,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         lod_preview,
         ..
     } = app;
+    // What the view has of the entity: itself and its prefab's parts.
+    let shown = crate::tools::knobs::items_of(&prop_choices.scene.items, path);
+    let place = shown.iter().find(|i| i.name == draw_name);
+    // (It has nothing of a hidden one.)
+    let place = place.map(|i| i.matrix);
+    let place = place.or_else(|| crate::ops::world_matrix(&doc.scene, path));
     let Some(e) = doc.scene.get_mut(path) else {
         return;
     };
@@ -640,6 +647,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             path: None,
                             ..collider_choices
                         },
+                        items: shown,
+                        root: format!("{draw_name}/{}", root.name),
+                        at: place,
+                        lib,
+                        inst: inst.clone(),
+                        tree: Default::default(),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()
@@ -851,7 +864,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
     // Props (issue #175): a project without a schema sees them, and edits
     // their values in the file.
-    props::blocks(ui, e, schema.as_ref(), &prop_choices);
+    props::blocks(ui, e, schema.as_ref(), &prop_choices, place);
 
     // Sound source.
     let mut remove_sound = false;

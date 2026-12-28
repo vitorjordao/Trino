@@ -87,6 +87,7 @@ mod ui_tests_inspector;
 #[cfg(test)]
 mod ui_tests_materials;
 #[cfg(test)]
+mod ui_tests_paths;
 mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_problems;

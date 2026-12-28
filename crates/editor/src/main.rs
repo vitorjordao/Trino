@@ -43,12 +43,22 @@ mod app;
 mod audio;
 mod autosave;
 mod budget;
+mod carried;
+mod changes;
 mod dialogs;
 mod doc;
 mod dress;
+#[cfg(test)]
+#[path = "../../scene/tests/edits/mod.rs"]
+mod edits;
 mod game_process;
 mod gizmo;
 mod groups;
+mod index;
+mod kept;
+#[cfg(test)]
+mod large_scene;
+mod later;
 mod launcher;
 #[cfg(test)]
 mod layout_audit;
@@ -57,6 +67,7 @@ mod localization;
 mod log;
 mod net;
 mod ops;
+mod overlay;
 mod pacing;
 mod palette;
 mod panels;
@@ -77,9 +88,13 @@ mod ui_tests;
 #[cfg(test)]
 mod ui_tests_anim;
 #[cfg(test)]
+mod ui_tests_carried;
+#[cfg(test)]
 mod ui_tests_crawl;
 #[cfg(test)]
 mod ui_tests_inspector;
+#[cfg(test)]
+mod ui_tests_large;
 #[cfg(test)]
 mod ui_tests_materials;
 #[cfg(test)]

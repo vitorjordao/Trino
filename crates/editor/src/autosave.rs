@@ -9,7 +9,9 @@
 //! dead editor left ([`left_behind`]). An editor that closes takes its
 //! folder with it.
 //!
-//! The text is made and written on a thread: the UI only copies the scene.
+//! The text is made and written on a thread, which has a copy of every open
+//! document: the UI only copies what changed in them since it last looked
+//! (issue #329).
 
 use std::collections::BTreeMap;
 use std::fs::{File, TryLockError};
@@ -21,8 +23,10 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, RichText};
 use serde::{Deserialize, Serialize};
+use trino_scene::Scene;
 
 use crate::app::{App, Cmd};
+use crate::changes::{Patch, Places, copied};
 use crate::doc::{Doc, DocKind, text_of};
 use crate::log::Level;
 use crate::theme::{self, c, icon};
@@ -70,8 +74,8 @@ pub struct Left {
 }
 
 enum Job {
-    /// The documents with unsaved edits, all of them: what is not here any
-    /// more was saved or dropped. One that waits is skipped for a later one.
+    /// The open documents, all of them: what is not here any more was
+    /// closed. One that waits is not written when a later one is there.
     Keep(Vec<Snapshot>),
     /// These documents of a dead editor's folder are dealt with. `copied`:
     /// not before a `Keep` has them in this editor's folder.
@@ -89,8 +93,19 @@ enum Job {
 struct Snapshot {
     path: PathBuf,
     kind: DocKind,
-    scene: trino_scene::Scene,
-    disk_text: String,
+    change: Change,
+    disk_text: Arc<str>,
+    /// Has it edits its file has not?
+    unsaved: bool,
+    /// What the thread's copy must be now.
+    #[cfg(test)]
+    check: Option<Scene>,
+}
+
+/// What makes the thread's copy of a document the document.
+enum Change {
+    Whole(Box<Scene>),
+    Since(Patch),
 }
 
 pub struct Autosave {
@@ -99,6 +114,9 @@ pub struct Autosave {
     last: Instant,
     /// The document in front and its edits, as they were at the last frame.
     seen: (PathBuf, u64),
+    /// The documents the thread has a copy of: the revision last heard of,
+    /// and where the copy may differ from it. `None`: anywhere.
+    sent: BTreeMap<PathBuf, (u64, Option<Places>)>,
     jobs: Sender<Job>,
     errors: Receiver<String>,
     #[cfg(test)]
@@ -166,6 +184,7 @@ impl Autosave {
             index: Vec::new(),
             files: 0,
             owed: Vec::new(),
+            scenes: BTreeMap::new(),
         };
         let (jobs, work) = channel();
         let (say, errors) = channel();
@@ -177,6 +196,7 @@ impl Autosave {
             every,
             last: Instant::now(),
             seen: Default::default(),
+            sent: BTreeMap::new(),
             jobs,
             errors,
             #[cfg(test)]
@@ -189,6 +209,8 @@ impl Autosave {
     /// timer: a window that is hidden draws no frames, and nothing here runs
     /// until it shows again.)
     pub fn tick<'a>(&mut self, front: &'a Doc, others: impl Iterator<Item = &'a Doc>) -> Duration {
+        // (A drag has more revisions than a document remembers.)
+        self.follow(front);
         let ended = self.seen.1 != front.edits || self.seen.0 != front.path;
         if ended || self.last.elapsed() >= self.every {
             self.seen = (front.path.clone(), front.edits);
@@ -198,16 +220,50 @@ impl Autosave {
         self.every.saturating_sub(self.last.elapsed())
     }
 
-    /// Keep what `docs` have unsaved, now.
+    /// Note where `doc` has changed since the last call.
+    fn follow(&mut self, doc: &Doc) {
+        let Some((rev, places)) = self.sent.get_mut(&doc.path) else {
+            return;
+        };
+        if let Some(p) = places {
+            match doc.since(*rev) {
+                Some(new) if new.few(doc.entities()) => p.merge(&new),
+                _ => *places = None,
+            }
+        }
+        *rev = doc.rev();
+    }
+
+    /// Keep what `docs`, the open ones, have unsaved, now.
     pub fn look<'a>(&mut self, docs: impl Iterator<Item = &'a Doc>) {
         self.last = Instant::now();
-        let unsaved = docs.filter(|d| d.dirty()).map(|d| Snapshot {
-            path: d.path.clone(),
-            kind: d.kind.clone(),
-            scene: d.scene.clone(),
-            disk_text: d.disk_text.clone(),
-        });
-        let _ = self.jobs.send(Job::Keep(unsaved.collect()));
+        let mut sent = BTreeMap::new();
+        let mut open = Vec::new();
+        for d in docs {
+            self.follow(d);
+            // (What was edited and not synced yet is in no revision.)
+            let synced = d.scene.touched().is_empty();
+            let places = self.sent.remove(&d.path).and_then(|(_, p)| p);
+            let part = places
+                .filter(|_| synced)
+                .and_then(|p| copied(&d.scene, &p, d.entities()));
+            open.push(Snapshot {
+                path: d.path.clone(),
+                kind: d.kind.clone(),
+                change: match part {
+                    Some(patch) => Change::Since(patch),
+                    None => Change::Whole(Box::new(d.scene.clone())),
+                },
+                disk_text: d.disk_text.clone(),
+                unsaved: d.dirty(),
+                #[cfg(test)]
+                check: (d.entities() <= crate::kept::CHECKED).then(|| d.scene.clone()),
+            });
+            let places = synced.then(Places::default);
+            sent.insert(d.path.clone(), (d.rev(), places));
+        }
+        self.sent = sent;
+        let _ = self.jobs.send(Job::Keep(open));
     }
 
     /// These documents of a dead editor's folder are dealt with; the folder
@@ -252,6 +308,13 @@ impl Autosave {
     }
 }
 
+/// A document to write, its scene among [`Keeper::scenes`].
+struct Unsaved {
+    path: PathBuf,
+    kind: DocKind,
+    disk_text: Arc<str>,
+}
+
 /// The thread's side: one job after the other.
 struct Keeper {
     dir: PathBuf,
@@ -265,6 +328,8 @@ struct Keeper {
     files: usize,
     /// Dead editors' documents that are this one's now, waiting for its copy.
     owed: Vec<(PathBuf, Vec<PathBuf>)>,
+    /// Every open document's scene, as of the last `Keep`.
+    scenes: BTreeMap<PathBuf, Scene>,
 }
 
 impl Keeper {
@@ -276,11 +341,12 @@ impl Keeper {
         let mut next = None;
         while let Some(job) = next.take().or_else(|| work.recv().ok()) {
             match job {
-                Job::Keep(mut unsaved) => {
+                Job::Keep(open) => {
+                    let mut unsaved = self.take_in(open);
                     // Edits come faster than a big scene is written.
                     while next.is_none() {
                         match work.try_recv() {
-                            Ok(Job::Keep(newer)) => unsaved = newer,
+                            Ok(Job::Keep(newer)) => unsaved = self.take_in(newer),
                             Ok(other) => next = Some(other),
                             Err(_) => break,
                         }
@@ -334,6 +400,37 @@ impl Keeper {
         }
     }
 
+    /// The copies are what the documents were at this look; gives those with
+    /// unsaved edits.
+    fn take_in(&mut self, open: Vec<Snapshot>) -> Vec<Unsaved> {
+        let mut had = std::mem::take(&mut self.scenes);
+        let mut unsaved = Vec::new();
+        for d in open {
+            let scene = match (d.change, had.remove(&d.path)) {
+                (Change::Whole(scene), _) => *scene,
+                (Change::Since(patch), Some(mut scene)) => {
+                    let _ = patch.apply(&mut scene);
+                    scene
+                }
+                // (Never: only of what was sent before.)
+                (Change::Since(_), None) => continue,
+            };
+            #[cfg(test)]
+            if let Some(check) = &d.check {
+                assert!(scene == *check, "the copy of {} is old", d.path.display());
+            }
+            self.scenes.insert(d.path.clone(), scene);
+            if d.unsaved {
+                unsaved.push(Unsaved {
+                    path: d.path,
+                    kind: d.kind,
+                    disk_text: d.disk_text,
+                });
+            }
+        }
+        unsaved
+    }
+
     fn pay(&mut self) {
         for (session, docs) in self.owed.drain(..) {
             forget(&session, &docs);
@@ -346,7 +443,7 @@ impl Keeper {
 
     /// The folder has what is in `unsaved`. A text that can not be written
     /// leaves the document's copy before it, and the reason.
-    fn keep(&mut self, unsaved: Vec<Snapshot>) -> Result<(), String> {
+    fn keep(&mut self, unsaved: Vec<Unsaved>) -> Result<(), String> {
         if unsaved.is_empty() && self.index.is_empty() {
             return Ok(());
         }
@@ -369,7 +466,8 @@ impl Keeper {
         let mut now = BTreeMap::new();
         let mut new = Vec::new();
         for doc in unsaved {
-            let text: Arc<str> = text_of(&doc.kind, &doc.scene, &doc.disk_text).into();
+            let scene = &self.scenes[&doc.path];
+            let text: Arc<str> = text_of(&doc.kind, scene, &doc.disk_text).into();
             let base = number(&doc.disk_text);
             let old = self.has.get(&doc.path);
             if let Some(old) = old.filter(|(e, t)| e.base == base && *t == text) {
@@ -729,7 +827,7 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use trino_scene::{Entity, Scene};
+    use trino_scene::Entity;
 
     fn doc(root: &Path, file: &str, x: f32) -> Doc {
         let mut scene = Scene::new("yard");
@@ -976,6 +1074,86 @@ mod tests {
         assert_eq!(files(&a).len(), 2);
         a.leave();
         assert_eq!(moved(&left_by_the_dead(root, 1)[0]), 49.0);
+    }
+
+    /// Whatever is edited, undone, saved or read again between two looks, and
+    /// however many frames are between them, the thread's copy is the
+    /// document. (Its side is run here, a look at a time, and writes nothing.)
+    #[test]
+    fn a_copy_follows_every_edit() {
+        use crate::edits::{Dice, world};
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let (mut whole, mut looks) = (0, 0);
+        for seed in 1..=6 {
+            let mut dice = Dice::new(seed);
+            let w = world();
+            let path = root.join(format!("{seed}.scene.ron"));
+            let mut front = Doc::scene(path.clone(), w.scene.clone(), w.scene.to_ron());
+            let mut other = doc(root, "scenes/b.scene.ron", 3.0);
+            let (jobs, work) = channel();
+            let mut a = Autosave {
+                every: EVERY,
+                last: Instant::now(),
+                seen: Default::default(),
+                sent: BTreeMap::new(),
+                jobs,
+                errors: channel().1,
+                dir: root.into(),
+            };
+            let mut keeper = Keeper {
+                dir: root.into(),
+                lock: None,
+                has: BTreeMap::new(),
+                index: Vec::new(),
+                files: 0,
+                owed: Vec::new(),
+                scenes: BTreeMap::new(),
+            };
+            for step in 0..200 {
+                let at = dice.path(&front.scene);
+                match dice.roll(16) {
+                    0..=8 => w.change(front.scene.get_mut(&at).unwrap(), &mut dice),
+                    9 => w.arrange(&mut front.scene, &mut dice),
+                    10 => w.set(&mut front.scene, &mut dice),
+                    11 => _ = front.undo(),
+                    12 => _ = front.redo(),
+                    13 => _ = front.save().unwrap(),
+                    14 => {
+                        let mut disk = front.scene.clone();
+                        w.arrange(&mut disk, &mut dice);
+                        let text = disk.to_ron();
+                        front.reload_from(disk, text);
+                    }
+                    _ => other.scene.entities[0].transform.pos[1] = step as f32,
+                }
+                // (A look with an edit no frame has seen the end of too.)
+                if dice.roll(8) > 0 {
+                    front.commit(dice.roll(3) > 0);
+                }
+                let before = a.last;
+                match dice.roll(3) {
+                    0 => a.look([&front, &other].into_iter()),
+                    _ => _ = a.tick(&front, [&other].into_iter()),
+                }
+                // (Now and then more than one waits.)
+                if a.last == before || dice.roll(4) == 0 {
+                    continue;
+                }
+                let mut unsaved = Vec::new();
+                while let Ok(Job::Keep(open)) = work.try_recv() {
+                    let changed = &open[0].change;
+                    whole += usize::from(matches!(changed, Change::Whole(_)));
+                    looks += 1;
+                    unsaved = keeper.take_in(open);
+                }
+                let kept = unsaved.iter().find(|d| d.path == path);
+                let kept = kept.map(|d| text_of(&d.kind, &keeper.scenes[&path], &d.disk_text));
+                let want = front.dirty().then(|| front.to_text());
+                assert_eq!(kept, want, "seed {seed}, step {step}");
+            }
+        }
+        assert!(looks > 300 && whole < looks / 2, "{whole} of {looks} whole");
     }
 
     #[test]

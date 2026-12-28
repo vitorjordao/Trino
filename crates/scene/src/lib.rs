@@ -71,7 +71,10 @@ pub use prefab::{
     BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride,
 };
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
-pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
+pub use resolve::{
+    DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
+    resolve_part,
+};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
@@ -2149,24 +2152,27 @@ impl Scene {
 
     /// The groups of the scene's cells, by name path, in cell order.
     pub fn cell_groups(&self) -> Vec<(String, Vec<String>)> {
-        fn walk(e: &Entity, path: &str, out: &mut Vec<(String, Vec<String>)>) {
-            let name = if path.is_empty() {
-                e.name.clone()
-            } else {
-                format!("{path}/{}", e.name)
-            };
+        fn walk<'a>(e: &'a Entity, path: &mut Vec<&'a str>, out: &mut Vec<(String, Vec<String>)>) {
+            path.push(&e.name);
             if let Some(VisComponent::Cell { groups, .. }) = &e.vis
                 && !groups.is_empty()
             {
-                out.push((name.clone(), groups.clone()));
+                let name = path
+                    .iter()
+                    .fold(String::new(), |above, name| match above.is_empty() {
+                        true => name.to_string(),
+                        false => format!("{above}/{name}"),
+                    });
+                out.push((name, groups.clone()));
             }
             for c in &e.children {
-                walk(c, &name, out);
+                walk(c, path, out);
             }
+            path.pop();
         }
-        let mut out = Vec::new();
+        let (mut path, mut out) = (Vec::new(), Vec::new());
         for e in &self.entities {
-            walk(e, "", &mut out);
+            walk(e, &mut path, &mut out);
         }
         out
     }

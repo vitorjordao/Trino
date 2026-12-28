@@ -35,6 +35,10 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
         (icon::CUBE, c::MODEL)
     } else if e.sprite.is_some() {
         (icon::IMAGE, c::SPRITE)
+    } else if e.camera.is_some() {
+        (icon::VIDEO_CAMERA, c::CAMERA)
+    } else if e.particles.is_some() {
+        (icon::SPARKLE, c::TRIGGER)
     } else if !e.children.is_empty() {
         (icon::FOLDER, c::TEXT_WEAK)
     } else {
@@ -42,8 +46,44 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
     }
 }
 
-fn collect(app: &App, filter: &str) -> Vec<Row> {
-    let mut rows = Vec::new();
+/// A scene with more entities than this has only the rows in sight, and a
+/// panel's height around them, laid out: ten thousand cost the panel tens of
+/// milliseconds a frame.
+const ALL_ROWS: usize = 300;
+
+/// The rows a frame lays out, each with its place in the list.
+struct Rows {
+    laid: Vec<(usize, Row)>,
+    /// How many the list has.
+    all: usize,
+    in_sight: std::ops::Range<usize>,
+    /// Entities whose row is laid out wherever it is: the one to scroll to,
+    /// the one being renamed or dragged.
+    always: Vec<Vec<usize>>,
+}
+
+impl Rows {
+    /// The next row of the list, made if it is one to lay out.
+    fn push(&mut self, path: &[usize], ghost: bool, row: impl FnOnce() -> Row) {
+        if self.in_sight.contains(&self.all) || !ghost && self.always.iter().any(|p| p == path) {
+            self.laid.push((self.all, row()));
+        }
+        self.all += 1;
+    }
+}
+
+fn collect(
+    app: &App,
+    filter: &str,
+    in_sight: std::ops::Range<usize>,
+    always: Vec<Vec<usize>>,
+) -> Rows {
+    let mut rows = Rows {
+        laid: Vec::new(),
+        all: 0,
+        in_sight,
+        always,
+    };
     let needle = filter.to_lowercase();
     fn matches(e: &Entity, needle: &str) -> bool {
         e.name.to_lowercase().contains(needle) || e.children.iter().any(|c| matches(c, needle))
@@ -54,30 +94,32 @@ fn collect(app: &App, filter: &str) -> Vec<Row> {
         path: &mut Vec<usize>,
         depth: usize,
         needle: &str,
-        rows: &mut Vec<Row>,
+        rows: &mut Rows,
     ) {
         for (i, e) in list.iter().enumerate() {
             if !needle.is_empty() && !matches(e, needle) {
                 continue;
             }
             path.push(i);
-            let (glyph, color) = entity_glyph(e);
             // Prefab instances start collapsed (their parts are read-only).
             let expanded = if e.prefab.is_some() {
                 app.expanded.contains(path)
             } else {
                 !app.collapsed.contains(path) || !needle.is_empty()
             };
-            rows.push(Row {
-                path: path.clone(),
-                depth,
-                name: e.name.clone(),
-                glyph,
-                color,
-                has_children: !e.children.is_empty() || e.prefab.is_some(),
-                visible: e.visible,
-                prefab: e.prefab.as_ref().map(|p| p.path.clone()),
-                ghost: false,
+            rows.push(path, false, || {
+                let (glyph, color) = entity_glyph(e);
+                Row {
+                    path: path.clone(),
+                    depth,
+                    name: e.name.clone(),
+                    glyph,
+                    color,
+                    has_children: !e.children.is_empty() || e.prefab.is_some(),
+                    visible: e.visible,
+                    prefab: e.prefab.as_ref().map(|p| p.path.clone()),
+                    ghost: false,
+                }
             });
             if expanded {
                 // Prefab contents (read-only preview).
@@ -93,13 +135,12 @@ fn collect(app: &App, filter: &str) -> Vec<Row> {
             path.pop();
         }
     }
-    fn ghost_rows(e: &Entity, owner: &[usize], depth: usize, rows: &mut Vec<Row>) {
-        let (glyph, _) = entity_glyph(e);
-        rows.push(Row {
+    fn ghost_rows(e: &Entity, owner: &[usize], depth: usize, rows: &mut Rows) {
+        rows.push(owner, true, || Row {
             path: owner.to_vec(),
             depth,
             name: e.name.clone(),
-            glyph,
+            glyph: entity_glyph(e).0,
             color: c::PREFAB.gamma_multiply(0.7),
             has_children: false,
             visible: e.visible,
@@ -160,8 +201,27 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     ui.add_space(6.0);
 
     let filter = app.hierarchy_filter.clone();
-    let rows = collect(app, &filter);
-    if rows.is_empty() {
+    let row_h = 24.0;
+    let gap = ui.spacing().item_spacing.y;
+    let in_sight = if app.doc.entities() <= ALL_ROWS {
+        0..usize::MAX
+    } else {
+        let (top, clip) = (ui.cursor().min.y, ui.clip_rect());
+        let row = |y: f32| ((y - top) / (row_h + gap)).max(0.0) as usize;
+        row(clip.min.y - clip.height())..row(clip.max.y + clip.height()) + 1
+    };
+    let always = [
+        reveal.clone(),
+        app.renaming.as_ref().map(|(p, _)| p.clone()),
+        egui::DragAndDrop::payload::<RowDrag>(ui.ctx()).map(|d| d.0.clone()),
+    ];
+    let always = always.into_iter().flatten().collect();
+    let rows = collect(app, &filter, in_sight, always);
+    #[cfg(test)]
+    {
+        app.tally.rows = rows.laid.len();
+    }
+    if rows.all == 0 {
         if app.doc.scene.entities.is_empty() {
             theme::empty_state(
                 ui,
@@ -214,20 +274,40 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut expand_toggle: Option<(Vec<usize>, bool)> = None;
     let mut rename_commit: Option<(Vec<usize>, String)> = None;
     let selected = app.doc.selected.clone();
-    let extra = app.doc.extra.clone();
-    let row_h = 24.0;
+    // The rows laid out that are selected. (The selection can be as long as
+    // the list.)
+    let laid: std::collections::HashSet<&[usize]> =
+        rows.laid.iter().map(|(_, r)| r.path.as_slice()).collect();
+    let extra: std::collections::HashSet<&[usize]> = app
+        .doc
+        .extra
+        .iter()
+        .filter_map(|p| laid.get(p.as_slice()).copied())
+        .collect();
     // A rename whose row is not drawn (filtered out by the search) has no
     // field to end it: it is dropped below, or the field would appear and
     // take the keyboard whenever the row came back.
     let was_renaming = app.renaming.is_some();
     let mut rename_shown = false;
-    for row in &rows {
+    // The room of `n` rows that are not laid out. (Each takes a widget id all
+    // the same: a row keeps its own as the list scrolls.)
+    let skip = |ui: &mut egui::Ui, n: usize| {
+        if n > 0 {
+            let h = n as f32 * (row_h + gap) - gap;
+            ui.allocate_space(Vec2::new(ui.available_width(), h));
+            ui.skip_ahead_auto_ids(n - 1);
+        }
+    };
+    let mut next = 0;
+    for (at, row) in &rows.laid {
+        skip(ui, at - next);
+        next = at + 1;
         let (rect, resp) = ui.allocate_exact_size(
             Vec2::new(ui.available_width(), row_h),
             Sense::click_and_drag(),
         );
-        let is_sel =
-            !row.ghost && (selected.as_ref() == Some(&row.path) || extra.contains(&row.path));
+        let is_sel = !row.ghost
+            && (selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice()));
         if !row.ghost && reveal.as_ref() == Some(&row.path) {
             ui.scroll_to_rect(rect, None);
         }
@@ -461,6 +541,8 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         });
     }
 
+    skip(ui, rows.all - next);
+
     // Empty area: drop to unparent, click to deselect.
     let rest = ui.available_rect_before_wrap();
     let rest = Rect::from_min_size(rest.min, Vec2::new(rest.width(), rest.height().max(40.0)));
@@ -619,6 +701,22 @@ pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
     e
 }
 
+/// An entity that plays the effect `particles/<name>` (issue #339).
+pub fn new_effect(name: &str, at: [f32; 3]) -> Entity {
+    let mut e = Entity::new(name).at(at);
+    e.particles = Some(trino_scene::ParticlesComponent::new(format!(
+        "particles/{name}"
+    )));
+    e
+}
+
+/// A camera at a person's eye height over `floor` (issue #339).
+pub fn new_camera(floor: [f32; 3]) -> Entity {
+    let mut e = Entity::new("camera").at([floor[0], floor[1] + 1.6, floor[2]]);
+    e.camera = Some(trino_scene::CameraComponent::default());
+    e
+}
+
 /// The Create menu (main menu, hierarchy "+", context menus).
 pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>) {
     ui.set_min_width(210.0);
@@ -648,6 +746,37 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
                 });
             }
         }
+    });
+    if ui
+        .button(format!("{}  Camera", icon::VIDEO_CAMERA))
+        .on_hover_text("Another view of the scene, for the game to look through")
+        .clicked()
+    {
+        app.cmds.push(Cmd::Create {
+            parent: parent.clone(),
+            entity: Box::new(new_camera(at(app))),
+        });
+    }
+    ui.menu_button(format!("{}  Particle effect", icon::SPARKLE), |ui| {
+        if app.particles.is_empty() {
+            ui.label(
+                RichText::new("None yet: Assets › Particles › +")
+                    .size(11.5)
+                    .color(c::TEXT_FAINT),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for name in app.particles.keys() {
+                    if ui.button(name).clicked() {
+                        app.cmds.push(Cmd::Create {
+                            parent: parent.clone(),
+                            entity: Box::new(new_effect(name, at(app))),
+                        });
+                    }
+                }
+            });
     });
     ui.separator();
     ui.menu_button(format!("{}  Fake object", icon::GHOST), |ui| {

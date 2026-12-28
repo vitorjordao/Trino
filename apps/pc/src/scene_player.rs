@@ -649,5 +649,19 @@ mod tests {
         assert_eq!(name(&p), "three", "saved while it looked");
         // Nothing was saved since: nothing is read.
         p.look(&|_: &Path| panic!("read again"));
+        // Nor is a save that does not load, after the look that says it.
+        let reads = std::cell::Cell::new(0);
+        let count = |path: &Path| {
+            reads.set(reads.get() + 1);
+            read(path)
+        };
+        save("four\" name: \"");
+        for _ in 0..3 {
+            p.look(&count);
+        }
+        assert_eq!((name(&p).as_str(), reads.get()), ("three", 1));
+        save("five");
+        p.look(&count);
+        assert_eq!((name(&p).as_str(), reads.get()), ("five", 2));
     }
 }

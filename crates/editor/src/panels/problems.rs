@@ -614,6 +614,15 @@ mod tests {
         assert_eq!(all.rows, both, "mended once, in the bay");
         all.take(check(lake, &[row("a tag", &[lake], true)]), there);
         assert_eq!(all.rows, [row("a tag", &[bay, lake], true)]);
+        // Beside what was said of a scene that is no part.
+        let alone = Row {
+            file: Some("scenes/alone.scene.ron".into()),
+            ..row("a tag", &[], false)
+        };
+        let mut more = check(bay, &[alone.clone(), row("a tag", &[bay], true)]);
+        more.scenes.push("scenes/alone.scene.ron".into());
+        more.take(check(lake, &[row("a tag", &[lake], true)]), there);
+        assert_eq!(more.rows, [alone, row("a tag", &[bay, lake], true)]);
         // Mended for one of them, and then for the other.
         all.take(check(lake, &[]), there);
         assert_eq!(all.rows, [row("a tag", &[bay], true)]);

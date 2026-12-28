@@ -503,6 +503,7 @@ pub fn search_box(ui: &mut egui::Ui, text: &mut String, hint: &str) -> egui::Res
         .inner_margin(Margin::symmetric(8, 2))
         .stroke(Stroke::new(1.0, c::BORDER))
         .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.horizontal(|ui| {
                 ui.label(RichText::new(icon::MAGNIFYING_GLASS).color(c::TEXT_FAINT));
                 // (Room for the button that clears it: past the box's width

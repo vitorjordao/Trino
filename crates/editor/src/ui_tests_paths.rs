@@ -37,7 +37,8 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
 ])"#;
 
 /// A right angle of 3 m and 4 m: closed, 12 m around. The cart's is twice as
-/// long along X. The twins have two of a kind, the second closed. The gate's post is twice as long along Z in its prefab, which
+/// long along X. The twins have two of a kind, the second closed, and so has
+/// the pair's prefab, where the instance closes it. The gate's post is twice as long along Z in its prefab, which
 /// also closes its path, and the gate stretches it along X.
 const SCENE: &str = r#"(version: 11, name: "paths", entities: [
     (name: "guard", transform: (pos: (-1.0, 0.5, -1.0), rot: (0.0, 30.0, 0.0), scale: (2.0, 1.0, 1.0)),
@@ -61,6 +62,13 @@ const SCENE: &str = r#"(version: 11, name: "paths", entities: [
             (key: "loop", value: Bool(true)),
         ]),
     ]),
+    (name: "pair", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+     prefab: Some((path: "prefabs/pair", overrides: [
+        (target: "", blocks: [(kind: "patrol", nth: 1, fields: [
+            (key: "stops", value: Vec3s([(0.0, 0.0, 0.0), (3.0, 0.0, 0.0), (3.0, 0.0, -4.0)])),
+            (key: "loop", value: Bool(true)),
+        ])]),
+    ]))),
     (name: "gate", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (2.0, 1.0, 1.0)),
      prefab: Some((path: "prefabs/gate", overrides: [
         (target: "post", props: [
@@ -81,6 +89,18 @@ fn editor() -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::Path
                     (key: "track", value: Vec3s([])),
                     (key: "loop", value: Bool(true)),
                 ])))]))"#,
+        )
+        .unwrap();
+        std::fs::write(
+            to.join("prefabs/pair.prefab.ron"),
+            r#"(version: 11, root: (name: "pair", blocks: [
+                (kind: "patrol", fields: [
+                    (key: "stops", value: Vec3s([])), (key: "loop", value: Bool(false)),
+                ]),
+                (kind: "patrol", fields: [
+                    (key: "stops", value: Vec3s([])), (key: "loop", value: Bool(false)),
+                ]),
+            ]))"#,
         )
         .unwrap();
     })?;
@@ -412,6 +432,8 @@ fn a_blocks_and_a_parts_points_are_changed_where_they_are() {
     let loaded = scene(&h);
     shape(&mut h, "twins");
     assert_eq!(prop_gizmo_lines(&h).len(), 1 + 3);
+    h.get_by_label("2.00 m");
+    h.get_by_label("0\u{2013}1: 2.00 m, 1\u{2013}2: 2.00 m, 2\u{2013}0: 2.83 m");
     let was = points(&h, "twins", 1);
     // Its last segment, which only the closed one of the two has.
     let p = px(&h, on_path(&h, "twins", 1, 2, 0.5));
@@ -441,11 +463,30 @@ fn a_blocks_and_a_parts_points_are_changed_where_they_are() {
     let [x, y, z] = now[2];
     assert!((x - 2.0).abs() < 0.02 && y == 0.0 && (z - 3.0).abs() < 1e-3);
     one_step(&mut h, "gate", &loaded);
+
+    // The instance's own points and its own `loop`, both of the second block.
+    shape(&mut h, "pair");
+    assert_eq!(prop_gizmo_lines(&h).len(), 3);
+    h.get_by_label_contains("More (").click_accesskit();
+    h.run_steps(8);
+    h.get_by_label("0\u{2013}1: 3.00 m, 1\u{2013}2: 4.00 m, 2\u{2013}0: 5.00 m");
+    let p = px(&h, on_path(&h, "pair/pair", 1, 1, 0.0));
+    click_with(&mut h, p, ctrl());
+    let mut want = entity_of(&loaded, "pair");
+    let o = &mut want.prefab.as_mut().unwrap().overrides[0];
+    let left = vec![[0.0; 3], [3.0, 0.0, -4.0]];
+    o.blocks[0].fields[0].value = PropValue::Vec3s(left);
+    assert_eq!(*entity(&h, "pair"), want);
+    one_step(&mut h, "pair", &loaded);
     no_errors(&h);
     leave_temp_project(&repo);
 }
 
+fn entity_of(scene: &Scene, name: &str) -> Entity {
+    scene.get(&find(scene, name)).unwrap().clone()
+}
+
 fn points_of(scene: &Scene, name: &str, block: usize) -> Vec<[f32; 3]> {
-    let e = scene.get(&find(scene, name)).unwrap();
+    let e = entity_of(scene, name);
     list(&e.blocks().nth(block).unwrap().fields, "stops")
 }

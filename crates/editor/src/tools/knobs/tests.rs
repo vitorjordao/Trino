@@ -1955,3 +1955,37 @@ fn a_point_has_its_fields_limits_and_lands() {
     let is = paths(&w)[0].0.at(2);
     assert!(near(is, corner, 1e-4), "{is:?} {corner:?}");
 }
+
+/// In a view along an axis a point goes square to it: its number along the
+/// axis keeps its bits, moved or put in on a segment that is square to it.
+#[test]
+fn a_point_keeps_its_depth_in_an_axis_view() {
+    let odd = 0.123_456_7;
+    for (axis, proj) in axis_views(Vec3::new(1.0, 0.0, 1.0), 12.0) {
+        let mut e = Entity::new("e");
+        let mut p = patrol(0.0, false);
+        // (A row across the view, all of it as deep.)
+        let mut row = [[0.0; 3], [1.0; 3], [2.0; 3]];
+        for at in &mut row {
+            at[axis] = odd;
+        }
+        p.fields[0].value = PropValue::Vec3s(row.to_vec());
+        e.set_blocks(vec![p]);
+        let fresh = world(vec![e]);
+        let path = &paths(&fresh)[0].0;
+        for (at, keys, i, n) in [
+            (path.at(1), Keys::None, 1, 3),
+            (path.path().point(0, 0.5).unwrap(), Keys::Shift, 1, 4),
+        ] {
+            let mut w = world(fresh.scene.entities.clone());
+            let p = proj.project(at).unwrap();
+            let to = p + Vec2::new(37.0, 21.0);
+            drop(hold(&mut w, &proj, &Held::default(), [p, to], keys));
+            let now = stops(w.scene.entities[0].blocks().next().unwrap());
+            assert_eq!(now.len(), n);
+            assert_eq!(now[i][axis].to_bits(), odd.to_bits(), "{axis}: {now:?}");
+            let is = proj.project(paths(&w)[0].0.at(i)).unwrap();
+            assert!((is - to).length() < 0.5, "{axis}: {is:?} {to:?}");
+        }
+    }
+}

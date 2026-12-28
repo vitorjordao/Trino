@@ -3616,7 +3616,6 @@ impl App {
                 }
                 return;
             }
-            self.clipboard_note = None;
             match Clip::from_ron(&text) {
                 Ok(clip) => self.cmds.push(Cmd::PasteEntities(Box::new(clip))),
                 Err(e) => self.log.toast(

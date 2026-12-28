@@ -271,10 +271,13 @@ fn the_overrides_of_an_instance_follow_too() {
         fields: three(),
         ..Default::default()
     };
+    let mut more = Entity::new("bulb");
+    more.set_blocks(vec![block("x", three())]);
     inst.overrides.push(Override {
         target: "arm".into(),
         props: three(),
         blocks: vec![blocks],
+        added: vec![with("more", vec![more])],
         ..Default::default()
     });
     let mut lamp = Entity::new("lamp");
@@ -285,14 +288,16 @@ fn the_overrides_of_an_instance_follow_too() {
     let of = |e: &Entity| {
         let o = &e.prefab.as_ref().unwrap().overrides[0];
         let fields = o.props.iter().chain(&o.blocks[0].fields);
-        let refs = fields.flat_map(|f| f.value.refs());
+        let more = o.added[0].children[0].blocks().flat_map(|p| &p.fields);
+        let refs = fields.chain(more).flat_map(|f| f.value.refs());
         refs.cloned().collect::<Vec<_>>()
     };
     s.duplicate(&both, Refs::Scene, &lib(), |_| ());
     assert_eq!(names(&s), ["gate", "gate-2", "lamp", "lamp-2"]);
-    let want = ["gate-2", "./gate", ".", "gate-2", "./gate", "."];
+    let want = ["gate-2", "./gate", "."].repeat(3);
     assert_eq!(of(&s.entities[3]), want);
-    assert_eq!(of(&s.entities[2]), want.map(|r| r.replace("-2", "")));
+    let was = ["gate", "./gate", "."].repeat(3);
+    assert_eq!(of(&s.entities[2]), was);
 
     // In a prefab's document `./gate` is the document's, but not in an
     // override: neither is a reference turned into one there, for it would be a
@@ -302,10 +307,9 @@ fn the_overrides_of_an_instance_follow_too() {
     let clip = Clip::of(&s, &[vec![0], vec![2]], Refs::Scene, &lib());
     clip.paste(&mut into, Some(&[0]), 9, Refs::Prefab, &lib());
     assert_eq!(names(&into)[2..], ["root/gate-2", "root/lamp"]);
-    let same = ["gate", "./gate", "."].repeat(2);
-    assert_eq!(of(into.get(&[0, 2]).unwrap()), same);
+    assert_eq!(of(into.get(&[0, 2]).unwrap()), was);
     let wrong = Prefab::new(into.entities[0].clone()).absolute_refs();
-    assert_eq!(wrong.len(), 2, "{wrong:?}");
+    assert_eq!(wrong.len(), 3, "{wrong:?}");
     assert!(wrong[0].contains("refers to `gate`"), "{wrong:?}");
 
     let mut root = Scene::new("p");
@@ -315,12 +319,12 @@ fn the_overrides_of_an_instance_follow_too() {
     )];
     let kids = [vec![0, 0], vec![0, 1]];
     root.duplicate(&kids, Refs::Prefab, &lib(), |_| ());
-    assert_eq!(of(root.get(&[0, 3]).unwrap()), same);
+    assert_eq!(of(root.get(&[0, 3]).unwrap()), was);
     // Nor is `.` the root that is copied with it.
     let whole = Clip::of(&root, &[vec![0]], Refs::Prefab, &lib());
     assert_eq!(whole.from, ["."]);
     whole.paste(&mut s, None, 9, Refs::Scene, &lib()).unwrap();
-    assert_eq!(of(s.get(&[4, 2]).unwrap()), same);
+    assert_eq!(of(s.get(&[4, 2]).unwrap()), was);
 }
 
 fn cell(name: &str) -> Entity {
@@ -526,6 +530,15 @@ fn joins(s: &Scene, lib: &Library) -> Vec<(Vec<usize>, Joins)> {
 
 const PREFABS: [&str; 7] = ["inn", "house", "loop", "street", "there", "back", "crates"];
 
+/// The portal `e` is, or adds to its prefab.
+fn portal_of(e: &mut Entity) -> Option<&mut Entity> {
+    if matches!(e.vis, Some(VisComponent::Portal { .. })) {
+        return Some(e);
+    }
+    let changes = e.prefab.iter_mut().flat_map(|i| &mut i.overrides);
+    changes.flat_map(|o| &mut o.added).find_map(portal_of)
+}
+
 /// Some entities of few names, each with a mark; the portals name cells there
 /// are by the ends of their paths.
 fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
@@ -540,7 +553,20 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
         let mut e = match dice.below(8) {
             0..=2 => cell(name),
             3 | 4 => portal(name, "", ""),
-            5 | 6 => instance(name, dice.one(&PREFABS)),
+            5 | 6 => {
+                let mut e = instance(name, dice.one(&PREFABS));
+                // What it has beside its prefab's own.
+                let more = match dice.below(4) {
+                    0 => cell(dice.one(&all)),
+                    1 => portal(dice.one(&all), "", ""),
+                    _ => Entity::new("more"),
+                };
+                e.prefab.as_mut().unwrap().overrides.push(Override {
+                    added: vec![more],
+                    ..Default::default()
+                });
+                e
+            }
             _ => Entity::new(name),
         };
         e.tags = vec![format!("{mark}{n}")];
@@ -561,7 +587,7 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
     let cells: Vec<String> = cells.map(|i| i.name.clone()).collect();
     let mut portals = Vec::new();
     s.walk(|p, e| {
-        if matches!(e.vis, Some(VisComponent::Portal { .. })) {
+        if portal_of(&mut e.clone()).is_some() {
             portals.push(p.to_vec());
         }
     });
@@ -575,7 +601,8 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
             whole[dice.one(&from)..].to_string()
         };
         let (size, a, b) = ([1.0; 3], end(), end());
-        s.get_mut(&p).unwrap().vis = Some(VisComponent::Portal { size, a, b });
+        let vis = Some(VisComponent::Portal { size, a, b });
+        portal_of(s.get_mut(&p).unwrap()).unwrap().vis = vis;
     }
     s
 }

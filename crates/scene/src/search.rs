@@ -27,7 +27,7 @@ use crate::{Entity, Library, ModelComponent, PrefabInstance, PropField, PropValu
 
 /// What `has:` can ask for. (Nothing here, nor in the rest of the grammar, asks
 /// where an entity is: what was found stands while entities only move.)
-pub const HAS: [&str; 19] = [
+pub const HAS: [&str; 21] = [
     "model",
     "material",
     "lod",
@@ -43,6 +43,8 @@ pub const HAS: [&str; 19] = [
     "character",
     "outline",
     "animation",
+    "effect",
+    "camera",
     "props",
     "tags",
     "platforms",
@@ -296,6 +298,8 @@ fn has(e: &Entity, what: &str) -> bool {
         character,
         outline,
         anim_graph,
+        particles,
+        camera,
         props,
         blocks,
         platforms,
@@ -318,6 +322,8 @@ fn has(e: &Entity, what: &str) -> bool {
         "character" => character.is_some(),
         "outline" => outline.is_some(),
         "animation" => anim_graph.is_some() || of_model(|m| m.anim.is_some()),
+        "effect" => particles.is_some(),
+        "camera" => camera.is_some(),
         "props" => props.is_some() || !blocks.is_empty(),
         "tags" => !tags.is_empty(),
         "platforms" => !platforms.is_empty(),
@@ -602,13 +608,14 @@ mod tests {
         full.model = Some(ModelComponent::new("models/lamp"));
         full.model.as_mut().unwrap().material = Some("materials/brass".into());
         full.tags.push("x".into());
+        full.particles = Some(crate::ParticlesComponent::new("particles/smoke"));
         full.vis = Some(VisComponent::Portal {
             size: [1.0; 3],
             a: String::new(),
             b: String::new(),
         });
         let some = HAS.into_iter().filter(|w| has(&full, w));
-        let want = ["model", "material", "portal", "tags", "children"];
+        let want = ["model", "material", "portal", "effect", "tags", "children"];
         assert_eq!(some.collect::<Vec<_>>(), want);
     }
 

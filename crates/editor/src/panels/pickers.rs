@@ -448,7 +448,7 @@ fn row_dropped<R>(
     choices: &Choices,
     takes: impl Fn(String) -> Result<R, String>,
 ) -> Option<R> {
-    let takes = |d: &RowDrag| choices.name_of(&d.0).and_then(&takes);
+    let takes = |d: &RowDrag| choices.name_of(&d.row).and_then(&takes);
     let taken = drop_on(ui, resp, |d| takes(d).ok());
     if taken.is_none()
         && let Some(d) = theme::dropped::<RowDrag>(resp)

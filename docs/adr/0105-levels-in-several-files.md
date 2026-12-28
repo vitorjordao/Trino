@@ -31,7 +31,8 @@ people working on two ends of a level, and about opening one end of it.
   one part twice under two names, and a part reached through a link is still a part.
 - **A level is its file and its parts'.** The names in the list are looked for in the folder the level was
   opened from. So a link beside a level is that level, and a link to it in another folder is a level of its own
-  when that folder has other parts: `scene check` goes through those too.
+  when that folder has other parts (`level::real_files`): `scene check` goes through those too, and so do the
+  commands that go by the manifest when it names the link.
 - The level's file is written v17 only when it lists parts. The parts keep the version they need.
 
 ### 2. Joined in one place, as if they were one file
@@ -70,9 +71,13 @@ part that no level lists is a scene like any other.
 - **A part that is not a scene file's text** (it does not parse, or is no text at all) is a mistake in that
   file, said there once however many levels list it. A part that is missing, or may not be one, is a mistake in
   the list.
-- **A level that does not parse has its parts still.** What it lists is read from its text, as far as that goes
-  (`level::listed_parts`), so the parts are not taken for scenes of their own, with references that lead nowhere.
-  Until the level is mended they are not checked in it, and its error says so.
+- **A level that does not parse has its parts still.** What it lists is read from its text, so the parts are
+  not taken for scenes of their own, with references that lead nowhere. Until the level is mended they are not
+  checked in it, and its error says so. When the mistake is in the list itself, or hides it (a quote too few),
+  the text no longer says what the list was: then every scene whose name is in that stretch of text counts as a
+  part (`level::parts_of`). One that is none waits for the mend with them, which costs a second run of the
+  check; a mistake that is not there costs a search for it. A listed file that is a level is checked by itself
+  here too.
 
 Two roots with one name in two parts are fine until something refers to them, and then the reference is
 refused, as in one file: a level has a hundred rocks called `rock`.
@@ -92,7 +97,7 @@ a console's RAM by it:
 - **A level with a declared part, and not declared itself, is loaded in pieces.** Its whole is never in RAM, so it
   is held to no budget as one; each declared piece is, wherever its file is. The check of the groups (does
   something draw what no group loads) still goes through the level whole, and what is wrong in a declared piece
-  is said of the piece.
+  is said of the piece. A mistake of the level's own is said of the level, also when a piece has the same one.
 - **One declared part is enough for that.** Nothing says when the parts that are not declared are in RAM, so
   they are held to no budget, and that may be a line forgotten in the manifest: `assets check` names each of them
   in a note (`no_budget` in its JSON). A note and not an error: a project may load them with code of its own.

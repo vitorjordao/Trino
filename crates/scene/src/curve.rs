@@ -119,7 +119,8 @@ impl CurveDef {
 
     /// The core's keys with every tangent resolved. Errors name the key: no
     /// keys, a time or a value that is not finite, times that do not strictly
-    /// increase, a `Slope` that is not finite.
+    /// increase, a `Slope` that is not finite, two keys so far apart that the
+    /// slope between them is not.
     pub fn keys(&self) -> Result<Vec<CurveKey>, String> {
         let k = &self.keys;
         if k.is_empty() {
@@ -144,34 +145,30 @@ impl CurveDef {
                 ));
             }
         }
-        let slope = |a: usize, b: usize| (k[b].value - k[a].value) / (k[b].time - k[a].time);
-        let n = k.len();
-        let resolve = |t: TangentDef, i: usize, toward: Option<usize>| match t {
-            TangentDef::Flat => 0.0,
-            TangentDef::Slope(s) => s,
-            TangentDef::Step => f32::INFINITY,
-            TangentDef::Linear => toward.map_or(0.0, |j| slope(i.min(j), i.max(j))),
-            TangentDef::Auto => {
-                if i == 0 || i + 1 == n {
-                    0.0
-                } else {
-                    slope(i - 1, i + 1)
-                }
-            }
+        // (An infinite one would read as a `Step`, a NaN as nothing.)
+        let slope = |a: usize, b: usize| {
+            let s = (k[b].value - k[a].value) / (k[b].time - k[a].time);
+            let far = || format!("key {b}: the slope from key {a} is not a finite number");
+            finite(s).then_some(s).ok_or_else(far)
         };
-        Ok(k.iter()
-            .enumerate()
-            .map(|(i, key)| {
-                let prev = i.checked_sub(1);
-                let next = (i + 1 < n).then_some(i + 1);
-                CurveKey::new(
-                    key.time,
-                    key.value,
-                    resolve(key.in_tangent, i, prev),
-                    resolve(key.out, i, next),
-                )
-            })
-            .collect())
+        let n = k.len();
+        let resolve = |t: TangentDef, i: usize, toward: Option<usize>| match (t, toward) {
+            (TangentDef::Slope(s), _) => Ok(s),
+            (TangentDef::Step, _) => Ok(f32::INFINITY),
+            (TangentDef::Linear, Some(j)) => slope(i.min(j), i.max(j)),
+            (TangentDef::Auto, _) if i > 0 && i + 1 < n => slope(i - 1, i + 1),
+            (TangentDef::Flat | TangentDef::Linear | TangentDef::Auto, _) => Ok(0.0),
+        };
+        let key = |(i, key): (usize, &KeyDef)| {
+            let prev = i.checked_sub(1);
+            let next = (i + 1 < n).then_some(i + 1);
+            let (from, to) = (
+                resolve(key.in_tangent, i, prev)?,
+                resolve(key.out, i, next)?,
+            );
+            Ok(CurveKey::new(key.time, key.value, from, to))
+        };
+        k.iter().enumerate().map(key).collect()
     }
 
     /// The curve as `no_std` Rust: `<NAME>_KEYS` (a `[CurveKey; N]`) and
@@ -248,6 +245,47 @@ pub fn const_name(file: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two keys as far apart as numbers go have no slope between them: one
+    /// that is not finite would read as a `Step`, or as nothing.
+    #[test]
+    fn a_slope_that_is_not_a_number_is_an_error() {
+        use TangentDef::*;
+        let keys = |tangent, points: &[(f32, f32)]| {
+            let key = |&(time, value): &(f32, f32)| KeyDef {
+                time,
+                value,
+                in_tangent: tangent,
+                out: tangent,
+            };
+            CurveDef {
+                version: CURVE_VERSION,
+                pre: WrapDef::Clamp,
+                post: WrapDef::Clamp,
+                keys: points.iter().map(key).collect(),
+            }
+            .keys()
+        };
+        let far = [(-3e38, -3e38), (0.0, 0.0), (3e38, 3e38)];
+        let said = |a, b| {
+            Err(format!(
+                "key {b}: the slope from key {a} is not a finite number"
+            ))
+        };
+        assert_eq!(keys(Auto, &far), said(0, 2));
+        assert_eq!(
+            keys(Linear, &[(-3e38, 0.0), (3e38, 1.0)]).unwrap()[0].out_tangent,
+            0.0
+        );
+        assert_eq!(keys(Linear, &[(0.0, 0.0), (1e-30, 1e30)]), said(0, 1));
+        for own in [Flat, Step, Slope(1.0)] {
+            assert_eq!(
+                keys(own, &far).unwrap().len(),
+                3,
+                "{own:?} asks for no slope"
+            );
+        }
+    }
 
     const EXAMPLE: &str = r#"(
         version: 1,

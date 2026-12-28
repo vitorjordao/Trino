@@ -492,7 +492,7 @@ pub(crate) fn absolute_ref(scope: Option<&str>, r: &str) -> Result<String, Strin
 /// props against each other and fill [`Resolved::props`] (issue #174).
 fn link_props(ctx: &mut Ctx) {
     use crate::props::Name;
-    use crate::schema::{FieldSchema, PROPS_SCHEMA_FILE};
+    use crate::schema::FieldSchema;
     use trino_core::props::NO_NODE;
     if ctx.out.items.iter().all(|i| i.props.is_none()) {
         return;
@@ -567,10 +567,10 @@ fn link_props(ctx: &mut Ctx) {
                         Name::Entity(r) => find(r).map(|(_, node)| node),
                         // (What the schema refuses it has said already.)
                         Name::Option(_) | Name::Block(_) if project.is_none() => {
-                            problems.push(format!(
-                                "{at}: props `{key}` needs {PROPS_SCHEMA_FILE}, which says what \
-                                 it can be"
-                            ));
+                            let needs = format!("{at}: {}", crate::props::needs_schema(key));
+                            if problems.last() != Some(&needs) {
+                                problems.push(needs);
+                            }
                             return NO_NODE;
                         }
                         Name::Option(o) => {
@@ -1024,8 +1024,8 @@ fn visit(
         for f in &mut abs.fields {
             // A relative reference outside a prefab is an error and reads as
             // unset (`""`), element by element (the rule of `link_props`).
-            let key = &f.key;
-            f.value.each_ref_mut(&mut |r: &mut String| {
+            let crate::PropField { key, value } = f;
+            value.each_ref_mut(key, &mut |key, r| {
                 *r = absolute_ref(scope.as_deref(), r).unwrap_or_else(|e| {
                     bad.push(format!("{at}: props `{key}` refers to {e}"));
                     String::new()

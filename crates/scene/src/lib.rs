@@ -61,7 +61,10 @@ pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, Wate
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
-pub use resolve::{DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_for};
+pub use resolve::{
+    DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
+    resolve_part,
+};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;

@@ -20,6 +20,7 @@ use trino_scene::{
 use crate::changes::Noted;
 use crate::dialogs::Dialog;
 use crate::doc::{Doc, DocKind};
+use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
 use crate::project::{Project, Thumbnailer};
@@ -680,6 +681,10 @@ pub struct App {
     rev: u64,
     /// The content the views were last told of: (document, library).
     seen: (u64, u64),
+    kept: Kept,
+    kept_game: Kept,
+    /// `resolved_game` is a copy of `resolved`.
+    game_is_pc: bool,
     pub(crate) play: Option<crate::game_process::GameProcess>,
     /// What the Play button runs: the open scene in the scene player
     /// (`Some(true)`), the project's game (`Some(false)`), or, until the
@@ -791,7 +796,7 @@ pub struct App {
     /// The scene's frame from its camera on every target (variants, LOD and
     /// impostors applied; `budget::BUDGET_TARGETS`), with the content key
     /// it is for.
-    pub budgets: Option<((u64, u64, u64), crate::budget::Budgets)>,
+    pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -1181,6 +1186,9 @@ impl App {
             anim_start: Instant::now(),
             rev: 0,
             seen: (0, 0),
+            kept: Kept::default(),
+            kept_game: Kept::default(),
+            game_is_pc: false,
             play: None,
             play_scene: None,
             has_game: has_game(Path::new("")),
@@ -1409,8 +1417,27 @@ impl App {
 
     /// What is made from the scene depends on: the document, the library and
     /// the baked assets.
-    pub fn content(&self) -> (u64, u64, u64) {
+    pub fn content(&self) -> crate::kept::Content {
         (self.doc.rev(), self.lib.rev(), self.project.generation)
+    }
+
+    /// Bring `resolved` up to the scene as it is, edits of this frame
+    /// included.
+    fn resolve_now(&mut self) {
+        let work = self.resolve_kept();
+        if self.game_is_pc {
+            let to = &mut self.resolved_game;
+            self.kept.copy(&self.resolved, to, &work);
+        }
+    }
+
+    fn resolve_kept(&mut self) -> Work {
+        self.doc.sync();
+        let (content, time) = (self.content(), self.time());
+        let from = (&self.doc, &*self.lib);
+        let pc = trino_scene::Target::Pc;
+        let out = &mut self.resolved;
+        self.kept.refresh(out, content, from, time, pc)
     }
 
     /// The scene's frame on the N64, the 3DS, the PC native profile, the
@@ -2013,7 +2040,7 @@ impl App {
                 self.doc.select_many(all);
             }
             Cmd::DropToSurface => {
-                self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolve_now();
                 let boxes: Vec<(Vec<usize>, trino_core::Aabb)> = self
                     .resolved
                     .items
@@ -2230,7 +2257,7 @@ impl App {
             }
             Cmd::Focus(path) => {
                 // Resolve now: the document may have just changed (prefab mode).
-                self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolve_now();
                 let input = self.view_input();
                 if let Some((c, r)) = crate::viewport::selection_sphere(&input, &path) {
                     self.scene_view.cam.focus(c, r);
@@ -5508,9 +5535,8 @@ impl eframe::App for App {
         }
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
-        self.doc.sync();
+        let mut work = self.resolve_kept();
         let content = self.content();
-        self.resolved = resolve(&self.doc.scene, &self.lib, time);
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);
@@ -5521,14 +5547,22 @@ impl eframe::App for App {
             self.graph_play.clear();
         }
         let _ = self.graph_play.step(&mut self.resolved.items, dt);
-        self.resolved_game = match self.game_view.target() {
-            trino_scene::Target::Pc => self.resolved.clone(),
-            t => {
-                let mut r = trino_scene::resolve_for(&self.doc.scene, &self.lib, time, t);
-                self.graph_play.apply(&mut r.items);
-                r
+        match self.game_view.target() {
+            trino_scene::Target::Pc => {
+                if !std::mem::replace(&mut self.game_is_pc, true) {
+                    work = Work::All;
+                    self.kept_game.forget();
+                }
+                self.kept
+                    .copy(&self.resolved, &mut self.resolved_game, &work);
             }
-        };
+            t => {
+                self.game_is_pc = false;
+                let (from, out) = ((&self.doc, &*self.lib), &mut self.resolved_game);
+                self.kept_game.refresh(out, content, from, time, t);
+                self.graph_play.apply(&mut out.items);
+            }
+        }
         if self.seen != (content.0, content.1) {
             self.rev += 1;
             self.seen = (content.0, content.1);

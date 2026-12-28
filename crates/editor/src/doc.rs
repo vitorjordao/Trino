@@ -13,6 +13,7 @@
 //! The comparisons look only where something was handed out for writing, and
 //! a step holds only what differs ([`crate::changes`], issue #329).
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
 
 use trino_scene::{Entity, Prefab, Scene};
@@ -20,6 +21,8 @@ use trino_scene::{Entity, Prefab, Scene};
 use crate::changes::{Patch, Places, Tracked, diff, new_rev};
 
 const MAX_UNDO: usize = 200;
+/// More than a frame ever makes.
+const MAX_LOG: usize = 16;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum DocKind {
@@ -72,6 +75,8 @@ pub struct Doc {
     /// The scene at the last sync: what `rev` numbers.
     seen: Scene,
     rev: u64,
+    /// The last revisions, and where the one after each differs from it.
+    log: VecDeque<(u64, Places)>,
     /// How many entities `seen` has.
     entities: usize,
     committed: Mark,
@@ -94,6 +99,7 @@ impl Doc {
             path,
             seen: scene.clone(),
             rev: new_rev(),
+            log: VecDeque::new(),
             entities: count(&scene.entities),
             committed: Mark::new(&scene),
             saved: Mark::new(&scene),
@@ -111,6 +117,20 @@ impl Doc {
     /// scene keeps it to know when to be made again.
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// Where the scene may differ from what it was at `rev`; `None` for a
+    /// revision too old, or of another document.
+    pub fn since(&self, rev: u64) -> Option<Places> {
+        let mut places = Places::default();
+        if rev == self.rev {
+            return Some(places);
+        }
+        let from = self.log.iter().position(|(r, _)| *r == rev)?;
+        for (_, p) in self.log.iter().skip(from) {
+            places.merge(p);
+        }
+        Some(places)
     }
 
     /// How many entities the scene has, as of the last sync.
@@ -131,6 +151,10 @@ impl Doc {
         }
         let places = patch.places();
         let _ = patch.apply(&mut self.seen);
+        if self.log.len() == MAX_LOG {
+            self.log.pop_front();
+        }
+        self.log.push_back((self.rev, places.clone()));
         self.rev = new_rev();
         self.entities = count(&self.seen.entities);
         for mark in [&mut self.committed, &mut self.saved] {
@@ -145,7 +169,7 @@ impl Doc {
     /// a comparison of everything says.
     #[cfg(test)]
     fn check(&self) {
-        if self.entities <= 1_000 {
+        if self.entities <= crate::kept::CHECKED {
             assert!(self.seen == self.scene, "an edit was not seen");
             for mark in [&self.committed, &self.saved] {
                 assert_eq!(mark.differs, mark.scene != self.scene);

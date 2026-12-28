@@ -45,9 +45,13 @@ mod budget;
 mod changes;
 mod dialogs;
 mod doc;
+#[cfg(test)]
+#[path = "../../scene/tests/edits/mod.rs"]
+mod edits;
 mod game_process;
 mod gizmo;
 mod groups;
+mod kept;
 #[cfg(test)]
 mod large_scene;
 mod launcher;

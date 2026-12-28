@@ -90,6 +90,17 @@ impl Places {
         }
     }
 
+    /// Is something of the scene's own in it, which no entity has?
+    pub fn head(&self) -> bool {
+        self.head
+    }
+
+    /// The entities with a change, when it is not any of them.
+    pub fn entities(&self) -> Option<Vec<&[usize]>> {
+        let whole = self.paths.first().is_some_and(|p| p.is_empty());
+        (!whole).then(|| self.tops())
+    }
+
     /// The paths with no other of them above.
     fn tops(&self) -> Vec<&[usize]> {
         let mut tops: Vec<&[usize]> = Vec::new();

@@ -1901,7 +1901,8 @@ fn ctrl_and_delete_take_a_point_out() {
 fn a_points_drag_ends_with_its_path() {
     let proj = views()[0];
     let held = Held::default();
-    let changes: [(fn(&mut Vec<PropField>), bool); 4] = [
+    type Change = fn(&mut Vec<PropField>);
+    let changes: [(Change, bool); 4] = [
         (|_| {}, true),
         (
             |f| f[0].value = PropValue::Vec3s(RIGHT_ANGLE.to_vec()),

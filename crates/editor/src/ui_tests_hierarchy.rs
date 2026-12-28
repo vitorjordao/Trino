@@ -9,7 +9,8 @@ use eframe::egui::{self, Key, Modifiers, Pos2, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use trino_scene::clip::Refs;
-use trino_scene::{Entity, Prefab, PropField, PropValue, PropsComponent, Scene, tally};
+use trino_scene::{Entity, Override, Prefab, PrefabInstance};
+use trino_scene::{PropField, PropValue, PropsComponent, Scene, tally};
 
 use crate::app::{App, Cmd};
 use crate::large_scene::settle;
@@ -963,7 +964,7 @@ fn a_closed_group_stays_closed_where_it_goes() {
     // The file, written by somebody else.
     h.state_mut().collapsed.insert(vec![0]);
     h.run_steps(2);
-    h.state_mut().save_doc().unwrap();
+    h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap();
     let mut s = h.state().doc.scene.clone();
     s.entities.rotate_left(1);
     std::fs::write(tmp.path().join(FILE), s.to_ron()).unwrap();
@@ -1122,6 +1123,373 @@ fn a_text_refused_once_is_not_saved_over_in_silence() {
     add(&mut h, "five");
     save(&mut h);
     assert!(on_disk().contains("theirs") && on_disk().contains("five"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Another program's text for the document in front, refused over an edit that
+/// is undone since; there is another edit now, `later`. Returns that text.
+fn refused(h: &mut Harness<'static, App>, tmp: &tempfile::TempDir) -> String {
+    fn add(doc: &mut crate::doc::Doc, name: &str) {
+        let list = match doc.is_prefab() {
+            true => &mut doc.scene.entities[0].children,
+            false => &mut doc.scene.entities,
+        };
+        list.push(Entity::new(name));
+    }
+    let doc = &mut h.state_mut().doc;
+    let file = tmp.path().join(&doc.path);
+    add(doc, "theirs");
+    let theirs = doc.to_text();
+    h.run_steps(3);
+    undo(h);
+    add(&mut h.state_mut().doc, "mine");
+    h.run_steps(3);
+    written(h, &file, &theirs);
+    undo(h);
+    assert!(!h.state().doc.dirty());
+    add(&mut h.state_mut().doc, "later");
+    h.run_steps(3);
+    theirs
+}
+
+fn command(h: &mut Harness<'static, App>, cmd: Cmd) {
+    h.state_mut().cmds.push(cmd);
+    h.run_steps(3);
+}
+
+fn errors(h: &Harness<'static, App>) -> usize {
+    h.state().log.counts().1
+}
+
+fn last_error(h: &Harness<'static, App>) -> String {
+    let all = h.state().log.entries.iter();
+    let mut errors = all.filter(|e| e.level == crate::log::Level::Error);
+    errors.next_back().map_or(String::new(), |e| e.text.clone())
+}
+
+fn tab(h: &Harness<'static, App>, path: &str) -> Option<usize> {
+    let mut tabs = h.state().open_docs.iter();
+    tabs.position(|d| d.path == std::path::Path::new(path))
+}
+
+/// Closing a tab with Save asks as a save does: another program's text that was
+/// refused is not replaced without a word.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_tab_closed_with_save_does_not_replace_a_refused_text() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let file = tmp.path().join(FILE);
+    let on_disk = || std::fs::read_to_string(&file).unwrap();
+    let theirs = refused(&mut h, &tmp);
+    // Its tab, behind another, closed with Save.
+    let first = h.state().open_docs[0].path.clone();
+    command(&mut h, Cmd::OpenScene(first));
+    let said = errors(&h);
+    let at = tab(&h, FILE).unwrap();
+    command(&mut h, Cmd::CloseScene(at));
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert_eq!(on_disk(), theirs, "the other program's text is replaced");
+    assert_eq!(errors(&h), said + 1, "and it is said");
+    let at = tab(&h, FILE).expect("the tab stays");
+    // Asked for again, it is what the person wants.
+    command(&mut h, Cmd::CloseScene(at));
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert!(on_disk().contains("later"));
+    assert_eq!(tab(&h, FILE), None);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// So does the window, closed with Save.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_window_closed_with_save_does_not_replace_a_refused_text() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let file = tmp.path().join(FILE);
+    let on_disk = || std::fs::read_to_string(&file).unwrap();
+    let theirs = refused(&mut h, &tmp);
+    let first = h.state().open_docs[0].path.clone();
+    command(&mut h, Cmd::OpenScene(first));
+    let said = errors(&h);
+    command(&mut h, Cmd::CloseProject);
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert_eq!((on_disk(), errors(&h)), (theirs, said + 1));
+    assert!(!h.state().close_project, "the editor stays");
+    command(&mut h, Cmd::CloseProject);
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert!(on_disk().contains("later") && h.state().close_project);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Save All looks at the scene under an open prefab too, and one text that is
+/// refused neither holds back the others nor hides what a save of them lost.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_saves_what_it_may_and_says_the_rest() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    let read = |path: &std::path::Path| std::fs::read_to_string(tmp.path().join(path)).unwrap();
+    let lost = |h: &Harness<'static, App>| {
+        let all = h.state().log.entries.iter();
+        all.filter(|e| e.text.contains("comment not kept") && e.text.contains("about d"))
+            .count()
+    };
+    let rows = std::path::Path::new(FILE);
+    let first = h.state().open_docs[0].path.clone();
+    let prefab_file = std::path::Path::new("prefabs/rows.prefab.ron");
+    // The scene in a tab is refused; the one under the prefab, which comes
+    // before it, loses a comment.
+    command(&mut h, Cmd::OpenScene(first.clone()));
+    let theirs = refused(&mut h, &tmp);
+    command(&mut h, Cmd::OpenScene(FILE.into()));
+    let noted = h.state().doc.to_text();
+    let noted = noted.replacen("name: \"d\"", "// about d\n        name: \"d\"", 1);
+    written(&mut h, &tmp.path().join(FILE), &noted);
+    assert_eq!(*h.state().doc.disk_text, *noted);
+    let d = h.state().doc.scene.entities.len() - 1;
+    command(&mut h, Cmd::Delete(vec![d]));
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    let root = &mut h.state_mut().doc.scene.entities[0];
+    root.children.push(Entity::new("arm"));
+    h.run_steps(3);
+    let said = errors(&h);
+    command(&mut h, Cmd::SaveAll);
+    assert_eq!((read(&first), errors(&h)), (theirs, said + 1));
+    assert!(last_error(&h).contains(&*first.to_string_lossy()));
+    assert!(read(prefab_file).contains("arm"));
+    assert!(!read(rows).contains("about d"));
+    assert_eq!(lost(&h), 1);
+    let unsaved = [first.display().to_string()];
+    assert_eq!(h.state().unsaved(), unsaved);
+    command(&mut h, Cmd::SaveAll);
+    assert!(read(&first).contains("later") && !h.state().any_dirty());
+
+    // Now it is the one under the prefab, and another one in a tab: each said.
+    command(&mut h, Cmd::ExitPrefab);
+    let under = refused(&mut h, &tmp);
+    command(&mut h, Cmd::OpenScene(first.clone()));
+    let behind = refused(&mut h, &tmp);
+    command(&mut h, Cmd::OpenScene(FILE.into()));
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    let said = errors(&h);
+    command(&mut h, Cmd::SaveAll);
+    assert_eq!(read(rows), under, "the scene under the prefab");
+    assert_eq!((read(&first), errors(&h)), (behind, said + 2));
+    command(&mut h, Cmd::SaveAll);
+    assert!(read(rows).contains("later") && read(&first).contains("later"));
+    assert!(!h.state().any_dirty());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// "Save again to replace them" is true of a document with no edits too.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_document_without_edits_is_saved_when_asked_again() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let on_disk = || std::fs::read_to_string(tmp.path().join(FILE)).unwrap();
+    let theirs = refused(&mut h, &tmp);
+    undo(&mut h);
+    assert!(!h.state().doc.dirty());
+    let mine = h.state().doc.to_text();
+    let before = h.state().log.counts();
+    for (n, file) in [&theirs, &mine].into_iter().enumerate() {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::S);
+        h.run_steps(5);
+        assert_eq!((n, &on_disk()), (n, file));
+        assert_eq!(h.state().log.counts(), (before.0, before.1 + 1));
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What saves on its way to something else never replaces another program's
+/// text, however often it is asked for: Play, and going back from a prefab.
+/// Neither happens then, and it is said; a save makes way.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_and_leaving_a_prefab_never_replace_a_refused_text() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let cargo = std::env::var_os("CARGO");
+    // SAFETY: --ignored --test-threads=1 only. (No game is built here: one
+    // that would be started is seen by the command in the Console.)
+    unsafe { std::env::set_var("CARGO", tmp.path().join("no-cargo")) };
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    let read = |path: &std::path::Path| std::fs::read_to_string(tmp.path().join(path)).unwrap();
+    let started = |h: &Harness<'static, App>| {
+        let mut all = h.state().log.entries.iter();
+        all.any(|e| e.text.starts_with("$ cargo"))
+    };
+    for in_prefab in [false, true] {
+        if in_prefab {
+            command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+        }
+        let on_its_way = || match in_prefab {
+            true => Cmd::ExitPrefab,
+            false => Cmd::TogglePlay,
+        };
+        let path = h.state().doc.path.clone();
+        for told in [false, true] {
+            let theirs = refused(&mut h, &tmp);
+            if told {
+                // (Refused over the edits that are there.)
+                let theirs = format!("{theirs}\n");
+                written(&mut h, &tmp.path().join(&path), &theirs);
+            }
+            let theirs = read(&path);
+            for _ in 0..3 {
+                let said = errors(&h);
+                h.state_mut().log.dismiss_toasts();
+                command(&mut h, on_its_way());
+                assert_eq!((read(&path), errors(&h)), (theirs.clone(), said + 1));
+                assert!(h.state().log.shows_error("File › Save replaces them"));
+                assert!(!started(&h) && h.state().doc.is_prefab() == in_prefab);
+            }
+            // It said that a save replaces it, and one does.
+            command(&mut h, Cmd::Save);
+            assert!(read(&path).contains("later") && !h.state().doc.dirty());
+        }
+        let last = h.state().doc.scene.entities[0].clone();
+        h.state_mut().doc.scene.entities[0].tags = vec!["seen".into()];
+        h.run_steps(3);
+        assert!(h.state().doc.scene.entities[0] != last);
+        command(&mut h, on_its_way());
+        assert!(read(&path).contains("seen"), "nothing is held back");
+        assert!(in_prefab || started(&h));
+        h.state_mut().log.entries.clear();
+    }
+    assert!(!h.state().doc.is_prefab());
+    // SAFETY: as above.
+    unsafe {
+        match cargo {
+            Some(c) => std::env::set_var("CARGO", c),
+            None => std::env::remove_var("CARGO"),
+        }
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Saved under another name, the scene leaves the refused text where it is,
+/// and has nothing to do with it any more. No name is that of a file there is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_scene_saved_as_another_leaves_the_refused_text() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let read = |name: &str| {
+        let file = tmp.path().join(format!("scenes/{name}.scene.ron"));
+        std::fs::read_to_string(file).unwrap()
+    };
+    let theirs = refused(&mut h, &tmp);
+    let said = errors(&h);
+    command(&mut h, Cmd::SaveSceneAs("rows".into()));
+    assert_eq!((read("rows"), errors(&h)), (theirs.clone(), said + 1));
+    command(&mut h, Cmd::SaveSceneAs("more".into()));
+    assert_eq!((read("rows"), errors(&h)), (theirs, said + 1));
+    assert!(read("more").contains("later"));
+    h.state_mut().doc.scene.entities.push(Entity::new("after"));
+    h.run_steps(3);
+    command(&mut h, Cmd::Save);
+    assert!(read("more").contains("after"));
+    assert_eq!(errors(&h), said + 1);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A text that can not be read (one with the marks of a merge, say) is refused
+/// as well: the next save says so before it replaces it, and what makes a prefab
+/// or changes one from the scene does not write over one.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    let read = |path: &std::path::Path| std::fs::read_to_string(tmp.path().join(path)).unwrap();
+    for in_prefab in [false, true] {
+        if in_prefab {
+            command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+        }
+        let path = h.state().doc.path.clone();
+        let theirs = format!("<<<<<<< ours\n{}", h.state().doc.to_text());
+        let said = errors(&h);
+        for _ in 0..2 {
+            written(&mut h, &tmp.path().join(&path), &theirs);
+            assert_eq!(errors(&h), said + 1, "once: {}", last_error(&h));
+        }
+        h.state_mut().doc.scene.entities[0].tags = vec!["seen".into()];
+        h.run_steps(3);
+        command(&mut h, Cmd::Save);
+        assert_eq!((read(&path), errors(&h)), (theirs, said + 2));
+        command(&mut h, Cmd::Save);
+        assert!(read(&path).contains("seen") && !h.state().doc.dirty());
+        assert_eq!(errors(&h), said + 2);
+        // Put back as it was, it is nobody else's any more.
+        let mine = read(&path);
+        for text in ["<<<<<<< ours", &mine] {
+            written(&mut h, &tmp.path().join(&path), text);
+        }
+        h.state_mut().doc.scene.entities[0].tags = vec!["again".into()];
+        h.run_steps(3);
+        command(&mut h, Cmd::Save);
+        assert!(read(&path).contains("again"));
+        assert_eq!(errors(&h), said + 3);
+    }
+    command(&mut h, Cmd::ExitPrefab);
+    let broken = std::path::Path::new("prefabs/broken.prefab.ron");
+    written(&mut h, &tmp.path().join(broken), "<<<<<<< ours");
+    let said = errors(&h);
+    command(&mut h, Cmd::MakePrefab(vec![1], "broken".into()));
+    assert_eq!((&*read(broken), errors(&h)), ("<<<<<<< ours", said + 1));
+    assert!(h.state().doc.scene.entities[1].prefab.is_none());
+
+    let rows = std::path::Path::new("prefabs/rows.prefab.ron");
+    let mut inst = PrefabInstance::new("prefabs/rows");
+    inst.overrides = vec![Override {
+        target: "leg".into(),
+        visible: Some(false),
+        ..Default::default()
+    }];
+    h.state_mut().doc.scene.entities[1].prefab = Some(inst.clone());
+    h.run_steps(3);
+    let good = read(rows);
+    written(&mut h, &tmp.path().join(rows), "<<<<<<< ours");
+    let said = errors(&h);
+    for (n, cmd) in [
+        Cmd::SavePrefab("prefabs/rows".into()),
+        Cmd::ApplyOverrides(vec![1]),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        command(&mut h, cmd);
+        assert_eq!((&*read(rows), errors(&h)), ("<<<<<<< ours", said + n + 1));
+    }
+    let kept = &h.state().doc.scene.entities[1].prefab;
+    assert_eq!(kept.as_ref(), Some(&inst), "it has its overrides still");
+    written(&mut h, &tmp.path().join(rows), &good);
+    command(&mut h, Cmd::ApplyOverrides(vec![1]));
+    assert!(read(rows).contains("visible: false"));
+    assert_eq!(errors(&h), said + 2);
     drop(h);
     leave_temp_project(&repo);
 }

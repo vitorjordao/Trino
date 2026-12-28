@@ -1119,7 +1119,7 @@ mod tests {
                     10 => w.set(&mut front.scene, &mut dice),
                     11 => _ = front.undo(),
                     12 => _ = front.redo(),
-                    13 => _ = front.save().unwrap(),
+                    13 => _ = front.save(crate::doc::Saving::Asked).unwrap(),
                     14 => {
                         let mut disk = front.scene.clone();
                         w.arrange(&mut disk, &mut dice);

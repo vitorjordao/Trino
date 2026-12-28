@@ -289,7 +289,7 @@ mod tests {
                         17..=19 => assert_eq!(doc.undo(), old.undo(), "{at}"),
                         20 => assert_eq!(doc.redo(), old.redo(), "{at}"),
                         21 => {
-                            doc.save().unwrap();
+                            doc.save(crate::doc::Saving::Asked).unwrap();
                             old.saved = old.scene.clone();
                         }
                         22 => {

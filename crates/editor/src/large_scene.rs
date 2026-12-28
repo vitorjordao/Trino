@@ -423,7 +423,10 @@ fn large_scene_table() {
         println!("| {n} | 200 undo steps hold | | | {held:.3} MB |");
 
         shift(h.state_mut(), 200);
-        row("save", cost(|| h.state_mut().save_doc().unwrap()));
+        row(
+            "save",
+            cost(|| h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap()),
+        );
 
         h.state_mut().cmds.push(Cmd::SelectAll);
         settle(&mut h);

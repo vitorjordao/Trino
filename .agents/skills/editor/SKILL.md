@@ -350,8 +350,12 @@ Keys worth knowing (F1 lists all):
 - **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
-- **A file changed from outside over unsaved edits** is refused (`App::refused`) and said. Undone, those edits
-  no longer explain a save: `may_write` refuses the first one after.
+- **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
+  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
+  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
+  something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
+  on the way to does not happen.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.

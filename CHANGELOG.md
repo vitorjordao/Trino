@@ -77,10 +77,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   what is selected is drawn over the others.
 - **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
   #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
-  changes it does not show; and the first save of other edits over it is refused, with what to do.
+  changes it does not show; and the first save after that is refused, with what to do, whether it is Save,
+  Save All or the one offered when a tab or the window closes. The next one replaces it. A text that cannot
+  be read, one with the marks of a merge for example, is held to the same, and nothing that changes a
+  prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes over one.
+- **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
+  Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
+  happens: Play used to say it in the Console alone and start the game with the file as it was.
+- **Save All goes on when one document cannot be saved** (editor): the others are, and the comments they
+  lost are listed.
 - **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.
-- **An undo in the editor selects what was selected before the edit** (GitHub #333). It kept the place the
-  edit left selected, where another entity may be.
+- **An undo in the editor selects the entity that was active before the edit** (GitHub #333). It kept the
+  place the edit left selected, where another entity may be. The rest of the selection is dropped, as before.
 - **Taking an entity out keeps the comments over it that are about none** (an empty line after them) also
   when the next one is on its line: the save wrote the whole file again, without its comments.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value

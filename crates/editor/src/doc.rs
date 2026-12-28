@@ -35,6 +35,31 @@ pub enum DocKind {
     },
 }
 
+/// What a document is saved for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Saving {
+    /// The person asked for it: Save, Save All, the question when it closes.
+    Asked,
+    /// It is on the way to what they asked for: Play, back from a prefab.
+    OnTheWay,
+}
+
+/// Another program's text for the file of a document, which did not take it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Theirs {
+    No,
+    /// It was refused over edits that are still there, and the person told so.
+    Told,
+    /// Those edits are gone. What is saved next has nothing to do with them, and
+    /// the person must be told again.
+    Untold,
+    /// The same, from the start: it was refused as it can not be read.
+    Unread,
+    /// A save of a document without edits was refused, and said that the next one
+    /// is not. (Refused with edits, the person is [told](Theirs::Told) of those.)
+    Warned,
+}
+
 /// A scene the edited one is compared with, and where they may differ.
 struct Mark {
     scene: Scene,
@@ -103,6 +128,7 @@ pub struct Doc {
     pub edits: u64,
     /// File text we last wrote/read (echo guard for the file watcher).
     pub disk_text: Arc<str>,
+    theirs: Theirs,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -135,6 +161,7 @@ impl Doc {
             before: None,
             edits: 0,
             disk_text: disk_text.into(),
+            theirs: Theirs::No,
             undo: Vec::new(),
             redo: Vec::new(),
         }
@@ -333,8 +360,68 @@ impl Doc {
         self.prune_selection();
     }
 
-    /// Write to disk; returns the comments of the file the new text lacks.
-    pub fn save(&mut self) -> Result<Vec<String>, String> {
+    /// The file has another program's text now, and the document does not take
+    /// it: it has unsaved edits, or the text can not be read.
+    pub fn refuse(&mut self) {
+        self.theirs = match self.dirty() {
+            true => Theirs::Told,
+            false => Theirs::Unread,
+        };
+    }
+
+    /// The file has the document's own text after all.
+    pub fn refuse_nothing(&mut self) {
+        self.theirs = Theirs::No;
+    }
+
+    /// Would the text that was refused be taken now, if it came again?
+    pub fn takes_now(&self) -> bool {
+        !matches!(self.theirs, Theirs::No | Theirs::Unread) && !self.dirty()
+    }
+
+    /// Once a frame: have the edits a text was refused over just gone? What is
+    /// shown is not what the file has, then, and nothing says so.
+    pub fn left_untold(&mut self) -> bool {
+        let gone = self.theirs == Theirs::Told && !self.dirty();
+        if gone {
+            self.theirs = Theirs::Untold;
+        }
+        gone
+    }
+
+    /// May a save write over what the file has? Not over another program's text
+    /// that the person was not told a save replaces, and only when it is a save
+    /// they asked for. The error tells them.
+    fn may_write(&mut self, by: Saving) -> Result<(), String> {
+        let how = match (self.theirs, by) {
+            (Theirs::No, _) | (Theirs::Told | Theirs::Warned, Saving::Asked) => return Ok(()),
+            (_, Saving::Asked) => "Save again to replace them",
+            (_, Saving::OnTheWay) => "File › Save replaces them",
+        };
+        self.theirs = match self.dirty() {
+            true => Theirs::Told,
+            false => Theirs::Warned,
+        };
+        Err(format!(
+            "{} not saved: it has another program's changes, which these edits were not made on. \
+             {how}, File › Revert loads them",
+            self.path.display()
+        ))
+    }
+
+    /// Be the document of another file from now on, as nobody's text is there.
+    /// Returns what takes it back.
+    pub fn move_file(&mut self, path: PathBuf) -> impl FnOnce(&mut Doc) + use<> {
+        let path = std::mem::replace(&mut self.path, path);
+        let theirs = std::mem::replace(&mut self.theirs, Theirs::No);
+        move |doc| (doc.path, doc.theirs) = (path, theirs)
+    }
+
+    /// Write to disk; returns the comments of the file the new text lacks. The
+    /// only way there is, so that no save forgets what [`refuse`](Self::refuse)
+    /// was told.
+    pub fn save(&mut self, by: Saving) -> Result<Vec<String>, String> {
+        self.may_write(by)?;
         let text = self.to_text();
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -343,6 +430,7 @@ impl Doc {
             .map_err(|e| format!("cannot write {}: {e}", self.path.display()))?;
         let lost = trino_scene::lost_comments(&self.disk_text, &text);
         self.disk_text = text.into();
+        self.theirs = Theirs::No;
         self.sync();
         let _ = self.saved.catch_up(self.scene.take_touched().1);
         Ok(lost)
@@ -355,6 +443,7 @@ impl Doc {
         self.push_undo();
         let _ = self.saved.catch_up(self.scene.take_touched().1);
         self.disk_text = text.into();
+        self.theirs = Theirs::No;
         self.prune_selection();
     }
 
@@ -649,7 +738,7 @@ mod tests {
         assert!(d.can_undo(), "an uncommitted edit is undoable");
         d.commit(true);
         assert!(d.dirty());
-        d.save().unwrap();
+        d.save(Saving::Asked).unwrap();
         assert!(!d.dirty(), "saving makes the document clean");
         let on_disk = std::fs::read_to_string(&d.path).unwrap();
         assert_eq!(*on_disk, *d.disk_text);
@@ -682,7 +771,92 @@ mod tests {
         let blocker = dir.path().join("file");
         std::fs::write(&blocker, "x").unwrap();
         d.path = blocker.join("x.scene.ron");
-        assert!(d.save().is_err());
+        assert!(d.save(Saving::Asked).is_err());
+    }
+
+    /// What each save does to another program's text that was refused, by what
+    /// the person knows of it.
+    #[test]
+    fn a_save_asks_before_it_replaces_what_was_refused() {
+        use Saving::{Asked, OnTheWay};
+        let dir = tempfile::tempdir().unwrap();
+        let mut d = doc();
+        d.path = dir.path().join("x.scene.ron");
+        d.save(OnTheWay).unwrap();
+        let edit = |d: &mut Doc| {
+            d.scene.entities[0].transform.pos[1] += 1.0;
+            d.commit(true);
+        };
+        let write = |d: &Doc| std::fs::write(&d.path, "theirs").unwrap();
+        let there = |d: &Doc| std::fs::read_to_string(&d.path).unwrap() == "theirs";
+
+        // Told of it over the edits it was refused for.
+        edit(&mut d);
+        write(&d);
+        d.refuse();
+        assert!(!d.takes_now() && !d.left_untold());
+        for _ in 0..2 {
+            assert!(d.save(OnTheWay).unwrap_err().contains("File › Save"));
+        }
+        assert!(there(&d));
+        d.save(Asked).unwrap();
+        assert!(!there(&d));
+        d.save(OnTheWay).unwrap();
+
+        // Those gone, said once, with other edits and with none.
+        for edits in [true, false] {
+            edit(&mut d);
+            write(&d);
+            d.refuse();
+            assert!(d.undo());
+            assert!(d.left_untold() && !d.left_untold() && d.takes_now());
+            if edits {
+                edit(&mut d);
+            }
+            assert!(d.save(Asked).unwrap_err().contains("Save again"));
+            assert!(there(&d) && !d.left_untold());
+            assert_eq!(d.takes_now(), !edits, "until it is replaced");
+            if edits {
+                // It was said of these edits. Gone too, it is said again.
+                assert!(d.undo() && d.left_untold());
+                edit(&mut d);
+                assert!(d.save(Asked).is_err());
+            }
+            assert!(d.save(OnTheWay).is_err() && there(&d));
+            d.save(Asked).unwrap();
+            assert!(!there(&d) && !d.takes_now());
+        }
+
+        // One that can not be read is not taken however often it comes.
+        write(&d);
+        d.refuse();
+        assert!(!d.takes_now() && !d.left_untold());
+        assert!(d.save(Asked).is_err() && there(&d));
+
+        // Under another name it is not in the way; back, it is, as it was.
+        d.refuse();
+        let here = d.path.clone();
+        std::fs::write(dir.path().join("file"), "x").unwrap();
+        let back = d.move_file(dir.path().join("file/y.scene.ron"));
+        let failed = d.save(Asked).unwrap_err();
+        assert!(!failed.contains("another program"), "{failed}");
+        back(&mut d);
+        assert_eq!(d.path, here);
+        assert!(d.save(Asked).is_err() && there(&d));
+        let _ = d.move_file(dir.path().join("z.scene.ron"));
+        d.save(OnTheWay).unwrap();
+        assert!(std::fs::read_to_string(here).unwrap() == "theirs");
+
+        // Its own text again, or theirs taken: nothing is in the way.
+        for take in [true, false] {
+            write(&d);
+            d.refuse();
+            match take {
+                true => d.reload_from(Scene::new("theirs"), "theirs".into()),
+                false => d.refuse_nothing(),
+            }
+            d.save(OnTheWay).unwrap();
+        }
     }
 
     #[test]

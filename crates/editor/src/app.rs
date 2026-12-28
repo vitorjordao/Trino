@@ -21,7 +21,7 @@ use trino_scene::{
 use crate::census::Census;
 use crate::changes::Noted;
 use crate::dialogs::{Dialog, Named};
-use crate::doc::{Doc, DocKind};
+use crate::doc::{Doc, DocKind, Saving};
 use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
@@ -498,19 +498,17 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
     path
 }
 
-/// May a document be written at `path`? Not once over another program's text it
-/// did not take, when the edits the person was told would replace it are gone:
-/// said again, the next save does.
-fn may_write(refused: &mut HashMap<PathBuf, bool>, path: &Path) -> Result<(), String> {
-    if let Some(told @ false) = refused.get_mut(path) {
-        *told = true;
-        return Err(format!(
-            "{} not saved: it has another program's changes, which these edits were not made on. \
-             Save again to replace them, or File › Revert to load them",
-            path.display()
-        ));
+/// The text of a prefab's file, to write the prefab over it. Not when it can not
+/// be read (the marks of a merge, say): the library still has the one before it.
+fn prefab_text(file: &Path) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).unwrap_or_default();
+    match Prefab::from_ron(&text) {
+        Err(e) if !text.is_empty() => Err(format!(
+            "{} not saved: what is in it can not be read, correct it first: {e}",
+            file.display()
+        )),
+        _ => Ok(text),
     }
-    Ok(())
 }
 
 /// A document's file text as its scene (a prefab is a one-root scene).
@@ -818,10 +816,6 @@ pub struct App {
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
-    /// The files whose last known text no open document took, as it had
-    /// unsaved edits; whether those edits are still the ones the person was
-    /// told of. (Once undone, what is saved next has nothing to do with them.)
-    refused: HashMap<PathBuf, bool>,
     clipboard_note: Option<String>,
     frames: u64,
     smoke_frames: Option<u64>,
@@ -1338,7 +1332,6 @@ impl App {
             }),
             watched,
             written: Default::default(),
-            refused: Default::default(),
             clipboard_note: None,
             frames: 0,
             smoke_frames: std::env::var("TRINO_EDITOR_SMOKE_FRAMES")
@@ -1818,7 +1811,7 @@ impl App {
     /// Write a prefab over its file, keeping what the file says around what
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
-        let disk = std::fs::read_to_string(&file).unwrap_or_default();
+        let disk = prefab_text(&file)?;
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
         self.warn_lost(&file, &trino_scene::lost_comments(&disk, &text));
@@ -2109,10 +2102,8 @@ impl App {
                     Ok(Some(logical)) => {
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
-                        if self.doc.path == p
-                            && *self.doc.disk_text != *text.as_deref().unwrap_or_default()
-                        {
-                            self.external_doc_change(&p, text.clone());
+                        if self.doc.path == p {
+                            self.external_doc_change(&p, text);
                         }
                         self.log.toast(
                             Level::Ok,
@@ -2120,6 +2111,7 @@ impl App {
                         );
                     }
                     Ok(None) => {}
+                    Err(_) if self.doc.path == p => self.external_doc_change(&p, text),
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {
@@ -2156,35 +2148,27 @@ impl App {
         }
     }
 
+    /// Every open document: the one in front, the scene under a prefab and those
+    /// in tabs.
+    fn docs(&self) -> impl Iterator<Item = &Doc> {
+        let others = self.parked.iter().chain(&self.open_docs);
+        std::iter::once(&self.doc).chain(others)
+    }
+
     /// Was the text of the file at `path` refused over unsaved edits that are
     /// gone now? (The same text may come again: an undo, and a second save.)
     fn takes_now(&self, path: &Path) -> bool {
-        let mut open = std::iter::once(&self.doc)
-            .chain(&self.parked)
-            .chain(&self.open_docs);
-        self.refused.contains_key(path) && open.any(|d| d.path == path && !d.dirty())
+        self.docs().any(|d| d.path == path && d.takes_now())
     }
 
     /// Once a frame, over the texts of other programs that were refused. The
     /// edits one was refused for are gone: say that what is shown is not what the
     /// file has. (Not loaded by itself: the edits are a redo away, and loading
-    /// would end that.) A document that has its file's text again, reverted,
-    /// saved or opened anew, has none.
+    /// would end that.)
     fn look_at_refused(&mut self) {
-        if self.refused.is_empty() {
-            return;
-        }
-        let open = std::iter::once(&self.doc)
-            .chain(&self.parked)
-            .chain(&self.open_docs);
-        for d in open {
-            let Some(told) = self.refused.get_mut(&d.path) else {
-                continue;
-            };
-            if self.written.get(&d.path).map(String::as_str) == Some(&*d.disk_text) {
-                self.refused.remove(&d.path);
-            } else if *told && !d.dirty() {
-                *told = false;
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        for d in std::iter::once(&mut self.doc).chain(others) {
+            if d.left_untold() {
                 self.log.toast(
                     Level::Warn,
                     format!(
@@ -2213,12 +2197,12 @@ impl App {
         } else {
             return;
         };
-        self.refused.remove(path);
         if *text == *doc.disk_text {
+            doc.refuse_nothing();
             return;
         }
         if doc.dirty() {
-            self.refused.insert(path.to_path_buf(), true);
+            doc.refuse();
             self.log.toast(
                 Level::Warn,
                 format!(
@@ -2237,9 +2221,11 @@ impl App {
                     format!("{} reloaded (external change)", path.display()),
                 );
             }
-            Err(e) => self
-                .log
-                .toast(Level::Error, format!("external change is invalid: {e}")),
+            Err(e) => {
+                doc.refuse();
+                self.log
+                    .toast(Level::Error, format!("external change is invalid: {e}"));
+            }
         }
     }
 
@@ -2388,6 +2374,11 @@ impl App {
                 }
             }
             Cmd::ApplyOverrides(path) => {
+                // (Asked first: once applied, the instance has none left.)
+                let inst = self.doc.scene.get(&path).and_then(|e| e.prefab.as_ref());
+                if let Some(inst) = inst {
+                    prefab_text(&Library::prefab_file(Path::new(""), &inst.path))?;
+                }
                 let (logical, prefab, stale) = self
                     .lib
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
@@ -2495,11 +2486,12 @@ impl App {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
-                if self.lib.prefabs.contains_key(&logical) {
+                // (A file that can not be read is not in the library.)
+                let file = Library::prefab_file(Path::new(""), &logical);
+                if self.lib.prefabs.contains_key(&logical) || file.exists() {
                     return Err(format!("{logical} already exists"));
                 }
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
-                let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file, prefab.to_ron())?;
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
@@ -2537,7 +2529,7 @@ impl App {
                     return Ok(());
                 }
                 if self.doc.dirty() {
-                    self.save_doc()?;
+                    self.save_doc(Saving::OnTheWay)?;
                 }
                 if let Some(scene) = self.parked.take() {
                     self.doc = scene;
@@ -2952,7 +2944,7 @@ impl App {
                 scene.entities.push(ground);
                 // The scene in front stays open in its tab, edits and all.
                 self.show_scene(Doc::scene(path, scene, String::new()));
-                self.save_doc()?;
+                self.save_doc(Saving::Asked)?;
             }
             Cmd::PickScene => {
                 self.scene_picker = Some(ScenePicker::new(&self.project.root));
@@ -2968,10 +2960,11 @@ impl App {
                 if path.exists() || self.scene_is_open(&path) {
                     return Err(format!("{} already exists", path.display()));
                 }
-                let old = std::mem::replace(&mut self.doc.path, path.clone());
+                let old = self.doc.path.clone();
+                let back = self.doc.move_file(path.clone());
                 self.doc.scene.name = name;
-                if let Err(e) = self.save_doc() {
-                    self.doc.path = old;
+                if let Err(e) = self.save_doc(Saving::Asked) {
+                    back(&mut self.doc);
                     return Err(e);
                 }
                 if let Some(cam) = self.scene_cams.remove(&old) {
@@ -3126,7 +3119,7 @@ impl App {
                     format!("{} exported {}", icon::CODE, out.display()),
                 );
             }
-            Cmd::Save => self.save_doc()?,
+            Cmd::Save => self.save_doc(Saving::Asked)?,
             Cmd::Undo => {
                 if self.doc.undo() {
                     self.log.info("undo");
@@ -3289,55 +3282,67 @@ impl App {
 
     /// Whether any open document has edits its file lacks.
     pub fn any_dirty(&self) -> bool {
-        self.doc.dirty()
-            || self.parked.as_ref().is_some_and(Doc::dirty)
-            || self.open_docs.iter().any(Doc::dirty)
+        self.docs().any(Doc::dirty)
     }
 
-    /// Write every open document that has unsaved edits.
+    /// Write every open document that has unsaved edits. One that can not be
+    /// does not hold back the others; the error is the last one's.
     pub fn save_all(&mut self) -> Result<(), String> {
+        let unsaved = self.docs().filter(|d| d.dirty());
+        let unsaved: Vec<PathBuf> = unsaved.map(|d| d.path.clone()).collect();
         let mut saved = Vec::new();
-        if self.doc.dirty() {
-            self.save_doc()?;
-            saved.push(self.doc.path.clone());
-        }
-        let mut lost = Vec::new();
-        let others = self.parked.iter_mut().chain(&mut self.open_docs);
-        for d in others.filter(|d| d.dirty()) {
-            may_write(&mut self.refused, &d.path)?;
-            lost.push((d.path.clone(), d.save()?));
-            self.written.insert(d.path.clone(), d.disk_text.to_string());
-        }
-        for (path, lost) in lost {
-            self.warn_lost(&path, &lost);
-            saved.push(path);
+        let mut failed = None;
+        for path in unsaved {
+            let did = match self.doc.path == path {
+                true => self.save_doc(Saving::Asked),
+                false => self.save_open(&path, Saving::Asked),
+            };
+            match did {
+                Ok(()) => saved.push(path),
+                Err(e) => {
+                    if let Some(e) = failed.replace(e) {
+                        self.log.toast(Level::Error, e);
+                    }
+                }
+            }
         }
         if !saved.is_empty() {
             self.check_files(saved);
         }
         self.keep_unsaved();
         self.flush_pending();
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
-    pub fn save_doc(&mut self) -> Result<(), String> {
-        let path = self.doc.path.clone();
-        may_write(&mut self.refused, &path)?;
-        let lost = self.doc.save()?;
+    /// Save the open document at `path`, in front or not, with all that goes
+    /// with it wherever it is.
+    fn save_open(&mut self, path: &Path, by: Saving) -> Result<(), String> {
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        let mut open = std::iter::once(&mut self.doc).chain(others);
+        let doc = open.find(|d| d.path == path);
+        let doc = doc.ok_or_else(|| format!("{} is not open", path.display()))?;
+        let lost = doc.save(by)?;
         self.written
-            .insert(path.clone(), self.doc.disk_text.to_string());
-        if let DocKind::Prefab { logical } = &self.doc.kind
-            && let Some(root) = self.doc.scene.entities.first()
+            .insert(path.to_path_buf(), doc.disk_text.to_string());
+        if let DocKind::Prefab { logical } = &doc.kind
+            && let Some(root) = doc.scene.entities.first()
         {
             self.lib
                 .prefabs
                 .insert(logical.clone(), Prefab::new(root.clone()));
         }
+        self.warn_lost(path, &lost);
+        Ok(())
+    }
+
+    /// Save the document in front.
+    pub fn save_doc(&mut self, by: Saving) -> Result<(), String> {
+        let path = self.doc.path.clone();
+        self.save_open(&path, by)?;
         self.log.toast(
             Level::Ok,
             format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
         );
-        self.warn_lost(&path, &lost);
         self.check_saved();
         self.keep_unsaved();
         Ok(())
@@ -4997,15 +5002,16 @@ impl App {
             return;
         }
         // The scene player reads the scene's file, so what is open is saved
-        // first. Running the game never creates a scene file: a project
-        // whose game builds its world in code has none, and opening it in
-        // the editor must not leave one behind.
+        // first, or it would play something else. Running the game never
+        // creates a scene file: a project whose game builds its world in code
+        // has none, and opening it in the editor must not leave one behind.
         let on_disk = self.project.root.join(&self.doc.path).is_file();
         if self.doc.dirty()
             && (scene || on_disk)
-            && let Err(e) = self.save_doc()
+            && let Err(e) = self.save_doc(Saving::OnTheWay)
         {
-            self.log.error(e);
+            self.log.toast(Level::Error, format!("not played: {e}"));
+            return;
         }
         let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
         let trace = self.profiler.is_shown();
@@ -5120,9 +5126,7 @@ impl App {
     /// The documents with edits their files lack, as the question lists
     /// them.
     pub fn unsaved(&self) -> Vec<String> {
-        std::iter::once(&self.doc)
-            .chain(self.parked.as_ref())
-            .chain(self.open_docs.iter())
+        self.docs()
             .filter(|d| d.dirty())
             .map(|d| d.path.display().to_string())
             .collect()
@@ -5188,12 +5192,8 @@ impl App {
         }
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
-                let d = &mut app.open_docs[i];
-                let lost = d.save()?;
-                let path = d.path.clone();
-                app.written.insert(path.clone(), d.disk_text.to_string());
-                app.warn_lost(&path, &lost);
-                Ok(())
+                let path = app.open_docs[i].path.clone();
+                app.save_open(&path, Saving::Asked)
             }
             (Leave::Tab, None) => Ok(()),
             _ => app.save_all(),

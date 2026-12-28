@@ -98,6 +98,22 @@ fn only_a_file_that_uses_them_has_the_new_version() {
     s.entities
         .retain(|e| e.name == "rock" || e.name == "brazier");
     assert_eq!(s.file_version(), trino_scene::SCENE_BASE_VERSION);
+    // Each of the two alone asks for it, below the root too.
+    let mut effect = Entity::new("e");
+    effect.particles = Some(ParticlesComponent::new("particles/fire"));
+    let mut camera = Entity::new("c");
+    camera.camera = Some(CameraComponent::default());
+    for one in [effect, camera] {
+        let mut alone = Scene::new("s");
+        alone.entities.push(one.clone());
+        assert_eq!(alone.file_version(), 15, "{}", one.name);
+        assert!(alone.to_ron().contains("version: 15"), "{}", one.name);
+        let mut parent = Entity::new("parent");
+        parent.children.push(one);
+        alone.entities = vec![parent.clone()];
+        assert_eq!(alone.file_version(), 15);
+        assert_eq!(Prefab::new(parent).file_version(), 13);
+    }
     let p = &lib.prefabs["prefabs/brazier"];
     assert_eq!(p.file_version(), 13);
     assert_eq!(&Prefab::from_ron(&p.to_ron()).unwrap(), p);
@@ -121,11 +137,11 @@ fn a_check_says_what_is_wrong() {
     a.camera = Some(CameraComponent {
         fov: 0.0,
         near: 5.0,
-        far: Some(2.0),
+        far: Some(0.5),
     });
     s.entities.push(a);
     let said = resolve(&s, &Library::default(), 0.0).warnings;
-    for want in ["`sprites/dot`", "field of view 0", "near 5", "far 2"] {
+    for want in ["`sprites/dot`", "field of view 0", "near 5", "far 0.5"] {
         assert!(
             said.iter().any(|w| w.starts_with("a:") && w.contains(want)),
             "{want}: {said:?}"
@@ -139,6 +155,53 @@ fn a_check_says_what_is_wrong() {
         .validate_tables()
         .unwrap();
     assert_eq!(s.asset_refs(), ["sprites/dot"]);
+}
+
+/// What a check says of a `far` is what the camera does with it.
+#[test]
+fn what_is_said_of_a_far_is_what_it_does() {
+    let with = |near: f32, far: Option<f32>| {
+        let c = CameraComponent {
+            near,
+            far,
+            ..CameraComponent::default()
+        };
+        let said = c.problems();
+        assert!(said.len() <= 1, "{said:?}");
+        (c.core(0), said.into_iter().next().unwrap_or_default())
+    };
+    let ahead = |z: f32| Vec3::new(0.0, 0.0, z);
+    let shows = |c: &trino_core::SceneCamera, z: f32, radius: f32| {
+        c.reaches(&trino_core::Mat34::IDENTITY, ahead(z), radius)
+    };
+    // No distance ahead: it leaves nothing out, and says so.
+    for far in [0.0, -3.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        let (c, said) = with(0.1, Some(far));
+        assert!(shows(&c, 1e6, 0.5), "{far}");
+        assert!(said.contains("leaves nothing out"), "{far}: {said}");
+    }
+    // Within its near: only what is before the one and past the other.
+    for far in [0.05, 0.1] {
+        let (c, said) = with(0.1, Some(far));
+        assert!(!shows(&c, 1.0, 0.5) && shows(&c, 1.0, 0.99), "{far}");
+        let want = format!("far {far}: no further than its near (0.1)");
+        assert!(said.contains(&want), "{said}");
+    }
+    // (By the near it has when it runs: 5 is held to 1.)
+    let far_of = |c: CameraComponent| {
+        let said = c.problems();
+        said.into_iter().filter(|p| p.contains("far")).count()
+    };
+    let near_5 = |far| CameraComponent {
+        near: 5.0,
+        far: Some(far),
+        ..CameraComponent::default()
+    };
+    assert_eq!((far_of(near_5(2.0)), far_of(near_5(0.5))), (0, 1));
+    // Nothing to say.
+    assert_eq!(with(0.1, None).1, "");
+    let (c, said) = with(0.1, Some(20.0));
+    assert!(said.is_empty() && !shows(&c, 21.0, 0.5) && shows(&c, 20.0, 0.5));
 }
 
 /// The blob has what the scene has, on the nodes that carry it.
@@ -230,6 +293,16 @@ fn a_damaged_section_is_refused_and_reads_as_nothing_wrong() {
             v[e + 12] = first;
         }),
         broken(&|v| v[e + 8] = 7),
+        // The first node past the scene's; a record with something in the bytes
+        // that say nothing; a section of no records.
+        broken(&|v| v[e + 24] = b.node_count() as u8),
+        broken(&|v| v[e + 9] = 1),
+        broken(&|v| v[e + 11] = 1),
+        broken(&|v| {
+            v[e - 4] = 0;
+            v[pointer + 4..pointer + 8].copy_from_slice(&4u32.to_le_bytes());
+        }),
+        broken(&|v| v[c] = b.node_count() as u8),
         // A field of view that is no number, a near of nothing.
         broken(&|v| v[c + 4..c + 8].copy_from_slice(&f32::NAN.to_le_bytes())),
         broken(&|v| v[c + 8..c + 12].copy_from_slice(&0.0f32.to_le_bytes())),
@@ -250,8 +323,11 @@ fn a_damaged_section_is_refused_and_reads_as_nothing_wrong() {
             .filter_map(|n| b.effects().of(n))
             .count();
     }
-    assert!(bad[0].effects().is_empty() && bad[6].effects().is_empty());
-    assert!(bad[7].cameras().is_empty());
+    assert!(bad[0].effects().is_empty() && bad[11].effects().is_empty());
+    assert!(bad[12].cameras().is_empty());
+    // (The last node is one of the scene's.)
+    let last = broken(&|v| v[e + 24] = b.node_count() as u8 - 1);
+    last.validate_tables().unwrap();
 }
 
 #[test]
@@ -286,6 +362,66 @@ fn the_exported_code_names_them_and_only_where_there_are_any() {
         r.items.iter().filter(|i| i.particles.is_some()).count()
     };
     assert_eq!((items(Target::Pc), items(Target::N64)), (1, 0));
+}
+
+/// A game names `EFFECTS` and `CAMERAS` whatever it is built for: a scene that
+/// has one anywhere, in a prefab or on a console's bigger tier alone, writes
+/// the table for every platform.
+#[test]
+fn a_table_that_is_empty_here_is_written_all_the_same() {
+    let (_, mut lib) = scene();
+    let mut root = Entity::new("Mast");
+    root.camera = Some(CameraComponent::default());
+    lib.prefabs
+        .insert("prefabs/mast".into(), Prefab::new(root.clone()));
+    let tables = |text: &str, target| {
+        let s = Scene::from_ron(text).unwrap();
+        let (code, _) = codegen::to_rust_for(&s, &lib, target);
+        let records = |name: &str, record: &str| {
+            let table = code.split(&format!("pub static {name}")).nth(1)?;
+            let table = table.split("]);").next().unwrap();
+            Some(table.matches(record).count())
+        };
+        (
+            records("EFFECTS", "SceneEffect {"),
+            records("CAMERAS", "SceneCamera {"),
+        )
+    };
+    // Only the prefab has it, and this platform has not the instance.
+    let part = r#"(version: 15, name: "p", entities: [
+        (name: "a"),
+        (name: "b", prefab: Some((path: "prefabs/PREFAB")),
+            platforms: (n64: Some((disabled: true)))),
+    ])"#;
+    let brazier = part.replace("PREFAB", "brazier");
+    assert_eq!(tables(&brazier, Target::Pc), (Some(1), None));
+    assert_eq!(tables(&brazier, Target::N64), (Some(0), None));
+    let mast = part.replace("PREFAB", "mast");
+    assert_eq!(tables(&mast, Target::Pc), (None, Some(1)));
+    assert_eq!(tables(&mast, Target::N64), (None, Some(0)));
+    // Only a tier has it.
+    for (tier, key) in [
+        (Target::N64Expanded, "n64_expanded"),
+        (Target::N3dsNew, "n3ds_new"),
+    ] {
+        let text = format!(
+            r#"(version: 15, name: "t", entities: [
+                (name: "a"),
+                (name: "b", visible: false, particles: Some((effect: "particles/fire")),
+                    camera: Some(()), platforms: ({key}: Some((visible: Some(true))))),
+            ])"#
+        );
+        for t in Target::EVERY {
+            let n = Some((t == tier) as usize);
+            assert_eq!(tables(&text, t), (n, n), "{key} on {t:?}");
+        }
+    }
+    // Nowhere: not a word.
+    let hidden = r#"(version: 15, name: "h", entities: [
+        (name: "a"),
+        (name: "b", visible: false, particles: Some((effect: "particles/fire"))),
+    ])"#;
+    assert_eq!(tables(hidden, Target::Pc), (None, None));
 }
 
 /// A scene with each, baked and exported for each platform, to the byte: a
@@ -365,7 +501,7 @@ fn a_camera_shows_what_it_reaches() {
     lib.model_bounds.insert("models/box".into(), cube(1.0));
     lib.model_bounds.insert("models/slab".into(), cube(16.0));
     let r = resolve(&Scene::from_ron(text).unwrap(), &lib, 0.0);
-    assert!(r.camera("roof").is_none() && r.cameras().count() == 1);
+    assert!(r.camera("roof").is_err() && r.cameras().count() == 1);
     let (from, view) = r.camera("eye").unwrap();
     let shown = |view| {
         let items = r.items.iter();
@@ -376,4 +512,45 @@ fn a_camera_shows_what_it_reaches() {
     assert_eq!(shown(&view), ["eye", "near", "border", "behind"]);
     let endless = trino_core::SceneCamera { far: 0.0, ..view };
     assert_eq!(shown(&endless).len(), 7);
+}
+
+/// A camera by its name path or the end of it; one that could be two is
+/// neither, and the words say which there are.
+#[test]
+fn a_camera_is_found_by_its_name_or_not_at_all() {
+    let resolved = |entities: &str| {
+        let text = format!(r#"(version: 15, name: "s", entities: [{entities}])"#);
+        resolve(&Scene::from_ron(&text).unwrap(), &Library::default(), 0.0)
+    };
+    let under = |parent: &str, x: f32| {
+        format!(
+            r#"(name: "{parent}", transform: (pos: ({x}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                scale: (1.0, 1.0, 1.0)), children: [(name: "eye", camera: Some(()))]),"#
+        )
+    };
+    let two = under("north", 1.0) + &under("south", 2.0);
+    let r = resolved(&two);
+    let x = |r: &trino_scene::Resolved, name: &str| -> Result<f32, String> {
+        let (item, _) = r.camera(name)?;
+        Ok(item.matrix.m[0][3])
+    };
+    assert_eq!(x(&r, "south/eye"), Ok(2.0));
+    let said = x(&r, "eye").unwrap_err();
+    assert!(said.contains("the end of north/eye, south/eye"), "{said}");
+    let said = x(&r, "ye").unwrap_err();
+    assert!(said.contains("cameras are north/eye, south/eye"), "{said}");
+    // A whole name is that one, though others end in it, before it or after.
+    let own = r#"(name: "eye", camera: Some(())),"#;
+    for all in [two.clone() + own, own.to_string() + &two] {
+        assert_eq!(x(&resolved(&all), "eye"), Ok(0.0));
+    }
+    // Nothing tells two siblings of one name apart.
+    let twins = resolved(&(own.repeat(2) + &under("north", 1.0)));
+    let said = x(&twins, "eye").unwrap_err();
+    assert_eq!(said, "2 cameras are named eye: give each a name of its own");
+    let twins = resolved(&under("north", 1.0).repeat(2));
+    let said = x(&twins, "eye").unwrap_err();
+    assert!(said.contains("2 cameras are named north/eye"), "{said}");
+    let said = x(&resolved(r#"(name: "a")"#), "a").unwrap_err();
+    assert_eq!(said, "the scene has no camera on an entity");
 }

@@ -58,7 +58,7 @@ pub mod tuning;
 pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
-pub use carried::{CameraComponent, ParticlesComponent};
+pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};

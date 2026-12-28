@@ -544,8 +544,8 @@ pub fn to_rust_graded(
 
 /// The nodes' particle effects and cameras (issue #339, ADR 0107): a table
 /// each, only in the module of a scene that has any. One that has them on
-/// another platform alone gets the table empty, so that a game names it
-/// whatever the platform.
+/// another platform alone, or on a console's bigger tier, gets the table empty,
+/// so that a game names it whatever the platform.
 fn carried_tables(out: &mut String, scene: &Scene, lib: &Library, resolved: &crate::Resolved) {
     let exported = |r: &crate::Resolved| -> [bool; 2] {
         let mut has = [false; 2];
@@ -559,7 +559,7 @@ fn carried_tables(out: &mut String, scene: &Scene, lib: &Library, resolved: &cra
         || lib.prefabs.values().any(|p| crate::carried::uses(&p.root));
     let mut has = exported(resolved);
     if written && has != [true; 2] {
-        for t in Target::ALL {
+        for t in Target::EVERY {
             let there = exported(&resolve_for(scene, lib, 0.0, t));
             has = [has[0] | there[0], has[1] | there[1]];
         }

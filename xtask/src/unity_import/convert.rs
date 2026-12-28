@@ -136,6 +136,14 @@ struct Build<'s, 'a> {
     unpacked: usize,
 }
 
+/// The blocks of `e` that have the field `key`: (position, which of its
+/// kind, block).
+fn with_key<'a>(e: &'a Entity, key: &str) -> Vec<(usize, &'a PropsComponent)> {
+    trino_scene::props::numbered(e.blocks())
+        .filter(|(_, p)| p.get(key).is_some())
+        .collect()
+}
+
 struct PropsTodo {
     path: String,
     object: usize,
@@ -493,6 +501,7 @@ impl<'s, 'a> Build<'s, 'a> {
                 rot[1] as f32 + 0.0,
                 rot[2] as f32 + 0.0,
             ],
+            quat: None,
             scale: [s[0] as f32, s[1] as f32, s[2] as f32],
         };
         let mut eng = math::mul(parent_eng, &to_mat(&e.transform.matrix()));
@@ -645,16 +654,33 @@ impl<'s, 'a> Build<'s, 'a> {
             if !prop.contains('.')
                 && !prop.starts_with("m_")
                 && let Some(target) = trino_scene::prefab::find_by_name_path_ref(&info.root, &below)
-                && let Some(props) = &target.props
+                && let [(nth, props)] = with_key(target, prop)[..]
                 && let Some(old) = props.get(prop)
                 && let Some(value) = parse_scalar(old, m.str("value").unwrap_or(""))
             {
                 let k = add(&mut overrides, &below);
-                overrides[k].props.push(PropField::new(prop, value));
+                let field = PropField::new(prop, value);
+                let blocks = &mut overrides[k].blocks;
+                // (`props` names no block: only for a part with one.)
+                if target.blocks().count() == 1 {
+                    overrides[k].props.push(field);
+                } else if let Some(b) = blocks
+                    .iter_mut()
+                    .find(|b| b.kind == props.kind && b.nth == nth)
+                {
+                    b.fields.push(field);
+                } else {
+                    blocks.push(trino_scene::BlockOverride {
+                        kind: props.kind.clone(),
+                        nth,
+                        enabled: None,
+                        fields: vec![field],
+                    });
+                }
                 continue;
             }
             return Plan::Unpack(format!(
-                "it overrides `{prop}` of `{}`, which a prefab instance cannot carry",
+                "it overrides `{prop}` of `{}`, which the importer does not turn into an override",
                 if tp.is_empty() { "the root" } else { tp }
             ));
         }
@@ -1109,21 +1135,13 @@ impl<'s, 'a> Build<'s, 'a> {
                 }
             }
             Some(ScriptRule::Props { kind, fields }) => {
-                if e.props.is_some() || self.props_todo.iter().any(|t| t.path == path) {
-                    self.sh.report.warn(
-                        "two_props",
-                        &self.scope,
-                        format!("`{path}` has two classes that become props: only the first is kept (give each its own child entity)"),
-                    );
-                } else {
-                    self.props_todo.push(PropsTodo {
-                        path: path.to_string(),
-                        object: oi,
-                        comp: ci,
-                        kind,
-                        keep: fields,
-                    });
-                }
+                self.props_todo.push(PropsTodo {
+                    path: path.to_string(),
+                    object: oi,
+                    comp: ci,
+                    kind,
+                    keep: fields,
+                });
             }
         }
     }
@@ -1137,7 +1155,9 @@ impl<'s, 'a> Build<'s, 'a> {
             let comp = &self.obj(t.object).arr("components")[t.comp];
             let props = self.props_of(&t, comp);
             if let Some(target) = trino_scene::prefab::find_by_name_path(&mut wrapper, &t.path) {
-                target.props = Some(props);
+                let mut blocks: Vec<_> = target.blocks().cloned().collect();
+                blocks.push(props);
+                target.set_blocks(blocks);
             }
         }
         // LOD levels.
@@ -1216,6 +1236,7 @@ impl<'s, 'a> Build<'s, 'a> {
     fn props_of(&mut self, t: &PropsTodo, comp: &Value) -> PropsComponent {
         let mut out = PropsComponent {
             kind: t.kind.clone(),
+            enabled: comp.at("enabled").as_bool().unwrap_or(true),
             fields: Vec::new(),
         };
         let scope = self.scope.clone();

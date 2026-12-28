@@ -48,6 +48,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   now. A scene exported as Rust with `shadows` is written again with `cargo xtask scene export`. The picture
   doesn't change.
 
+- **`trino_scene::Transform` and `TransformOverride` have one more field, `quat`** (ADR 0096). Only a
+  tool of the project that builds scenes in Rust sees it: end a literal in `..Default::default()`, and
+  turn an entity with `Transform::set_rot`.
+- **`trino_scene::PropsComponent` and `NodeProps` have one more field, `enabled`; `Entity` and `Override`
+  one, `blocks`; `DrawItem` one, `more_props`** (ADR 0097). Only a tool of the project that builds scenes in
+  Rust sees it: use `PropsComponent::new(kind)`, `Entity::new(name)` and `..Override::default()`, and read
+  `Entity::blocks()` and `DrawItem::blocks()` where one read `props`.
 - **`DynamicMesh` has one more field, `keep`** (ADR 0095). A literal that names every field ends in
   `..DynamicMesh::new(vertices, indices)` now. The picture doesn't change.
 
@@ -69,6 +76,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
   `scene check` and the bake do.
+- **`cargo xtask scene check` with no file named reads the scenes in subfolders of `scenes/` too**: a
+  mistake there passed unseen (GitHub #335).
 - **A stereo `[music.*]` master now bakes in two channels on the PC and the Web** (ADR 0074, GitHub
   #197). Before, it was averaged to mono without a word. The track sounds as its file does, and its
   baked bytes are about double, as are the samples it holds in memory (an `.ogg` that ships as it is
@@ -146,8 +155,25 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `MemoryPolicy::shadow_casters` (64 MB; 16 MB on the Web): a policy that names every field ends in
   `..MemoryPolicy::KEEP` now. `PcFrameTimes` has `caster_bytes` and `caster_draws`.
 
+- **Saving a scene that has `post` and no tonemap keeps its comments** (editor, GitHub #345). It was
+  written whole, like any scene with a `r#None` in it. So does a file that starts with `#![enable(..)]`.
+
 ### New
 
+- **A tag list, a Problems tab and unsaved edits that survive a crash** (GitHub #335,
+  [ADR 0104](docs/adr/0104-tags-problems-autosave.md)): with `assets/tags.ron` a misspelt tag fails
+  `scene check` and the Inspector offers the names; what the check finds is a list in the editor, run
+  at each save, and a click selects the entity and frames it; an editor that died offers its unsaved
+  scenes on the next start. For tools in Rust: `trino_scene::Library` has a new public field, `tags`,
+  and `Resolved` a private one, so it comes from `resolve` and no longer from a literal.
+- **An exact rotation in scenes and prefabs** (GitHub #327, [ADR 0096](docs/adr/0096-exact-rotation.md)):
+  `quat: (x, y, z, w)` beside a transform's `rot`. When it is there it is the rotation, and comes back
+  from a save bit for bit; the angles stay for people, and turning the entity in the editor rewrites
+  both. `trino_scene::authored` gives a project's own bake every entity as written, hidden ones
+  included. A file without `quat` is written as before, with the version it had (v11, prefabs v9);
+  one with it is v12 (v10).
+- **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
+  square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:
@@ -182,6 +208,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   unchanged. `Audio::set_music_width(0..=1)` narrows a stereo track, its layers and a crossfade
   toward their average (0). `AudioFeatures::{music_voice, music_width}` say where; on the consoles the
   first returns `None` and the second does nothing.
+- **Several blocks of props on an entity** (GitHub #325, [ADR 0097](docs/adr/0097-several-blocks.md)):
+  `blocks: [..]` in order, a kind more than once, each `enabled` or not; `BakedScene::blocks(node)`,
+  `block(node, kind, nth)` and `Props::enabled()` read them, the Inspector adds, moves, switches off and
+  removes them (its long lists of kinds, entities and assets have a search box), and an instance changes
+  one by kind and occurrence. A scene with one block per entity keeps its text and its bytes. In a project
+  without a props schema the Inspector now shows the blocks too, with their values read-only. `scene check`
+  also reads what hidden instances change, and warns about an override's `props` on a part with several
+  blocks. The Unity importer keeps every class of an object that becomes props, and
+  a component that is off is a block with `enabled: false`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,

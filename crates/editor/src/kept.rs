@@ -152,10 +152,8 @@ impl Kept {
                 // (Its room is used again.)
                 let mut items = std::mem::take(&mut to.items);
                 items.clone_from(&from.items);
-                *to = Resolved {
-                    items,
-                    ..from.but_items()
-                };
+                *to = from.but_items();
+                to.items = items;
             }
             Work::Parts(parts) => {
                 to.take_settings(from);

@@ -11,13 +11,20 @@
 //!
 //! ```text
 //! header   u32 entries, u32 fields, u32 words, u32 pool bytes
-//! entries  entries x 20: u32 node, kind (u32 pool offset, u32 length),
-//!          u32 first field, u32 field count     (ascending by node)
+//! entries  entries x 20: u32 node, kind (u32 pool offset, u32 length; the
+//!          length's top bit: disabled), u32 first field, u32 field count
+//!          (ascending by node; a node's blocks one after another, in order)
 //! fields   fields x 20:  u32 key offset, u16 key length, u8 tag, u8 0,
 //!          u32 a, u32 b, u32 c
 //! words    u32 x words:  the elements of the lists
 //! pool     UTF-8 bytes:  kinds, keys and text values
 //! ```
+//!
+//! A node may have **several blocks** (issue #325, ADR 0097): an entry each,
+//! in the order of the file. [`PropsSection::props`] is the first,
+//! [`PropsSection::blocks`] all of them and [`PropsSection::block`] one by its
+//! kind and which of that kind it is. A disabled block is there like the
+//! others and says so ([`Props::enabled`]): what that means is the game's.
 //!
 //! Tag `0..=8` is a scalar ([`PropKind`]); `0x80 | kind` is a list of that
 //! kind. A scalar keeps its value in `a` (`b`, `c`): `i32`, `f32` bits,
@@ -44,7 +51,7 @@
 //! writer appends whole strings), so a string is two bounds and two char
 //! boundaries however many fields share it; lists follow one another in
 //! field order and fill the list area exactly (the writer appends each list
-//! when it writes its field), so no two lists overlap; a node has at most
+//! when it writes its field), so no two lists overlap; a block has at most
 //! [`PROPS_MAX_FIELDS`] fields with distinct keys of at most
 //! [`PROPS_MAX_NAME`] bytes. It also refuses a non-finite float, an empty
 //! kind or key, and payload words a scalar does not use that are not zero.
@@ -70,9 +77,11 @@ pub const PROP_LIST: u8 = 0x80;
 /// Longest kind or key, in bytes. The reader skips a longer one (a key
 /// lookup costs at most this many bytes per field).
 pub const PROPS_MAX_NAME: usize = 255;
-/// Most fields one node may have (the validator's duplicate-key search
-/// keeps one node's keys on the stack).
+/// Most fields one block may have (the validator's duplicate-key search
+/// keeps one block's keys on the stack).
 pub const PROPS_MAX_FIELDS: usize = 256;
+/// Set in the length of an entry's kind when the block is disabled.
+pub const PROPS_DISABLED: u32 = 1 << 31;
 
 /// The type of a field (and of a list's elements).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -322,21 +331,21 @@ impl<'a> PropsSection<'a> {
         let mut next_field = 0usize;
         let mut next_word = 0usize;
         let mut prev: Option<u32> = None;
-        // One node's keys, sorted, for the duplicate search.
+        // One block's keys, sorted, for the duplicate search.
         let mut keys: [&[u8]; PROPS_MAX_FIELDS] = [&[]; PROPS_MAX_FIELDS];
         for i in 0..counts.entries {
             *steps += 1;
             let at = entries + i * PROPS_ENTRY_BYTES;
             let r = |k: usize| rd(bytes, at + k * 4).ok_or(PropsError::Truncated);
             let (node, koff, klen, first, count) = (r(0)?, r(1)?, r(2)?, r(3)?, r(4)?);
-            if prev.is_some_and(|p| node <= p) || node == NO_NODE {
+            if prev.is_some_and(|p| node < p) || node == NO_NODE {
                 return Err(PropsError::BadEntry);
             }
             if node_count != usize::MAX && (node as usize) >= node_count {
                 return Err(PropsError::BadRef);
             }
             prev = Some(node);
-            name(koff, klen, PropsError::BadEntry)?;
+            name(koff, klen & !PROPS_DISABLED, PropsError::BadEntry)?;
             let count = count as usize;
             if first as usize != next_field || count > PROPS_MAX_FIELDS {
                 return Err(PropsError::BadEntry);
@@ -355,7 +364,7 @@ impl<'a> PropsSection<'a> {
                     return Err(PropsError::BadField);
                 }
                 let key = name(koff, klen, PropsError::BadField)?.as_bytes();
-                // Insert the key among this node's sorted keys: a binary
+                // Insert the key among this block's sorted keys: a binary
                 // search (at most 9 compares of at most 256 bytes) and a
                 // shift (at most 255 moves) per field.
                 let (mut lo, mut hi) = (0usize, n);
@@ -413,7 +422,7 @@ impl<'a> PropsSection<'a> {
         Ok(PropsSection::new(bytes).for_nodes(node_count))
     }
 
-    /// How many nodes have props.
+    /// How many blocks there are, of every node.
     pub fn len(&self) -> usize {
         self.counts().map_or(0, |c| c.entries)
     }
@@ -459,6 +468,8 @@ impl<'a> PropsSection<'a> {
         // A node the scene does not have (a damaged section): skipped, so
         // `Props::node` can always index the scene's nodes.
         node_ref(node, self.nodes)?;
+        let enabled = klen & PROPS_DISABLED == 0;
+        let klen = klen & !PROPS_DISABLED;
         if klen as usize > PROPS_MAX_NAME {
             return None;
         }
@@ -468,33 +479,60 @@ impl<'a> PropsSection<'a> {
             kind: self.pool_str(koff, klen)?,
             first,
             count,
+            enabled,
         })
     }
 
-    /// Every node with props, by node index (a damaged entry is skipped).
+    /// Every block, by node index and then in the order of its node (a
+    /// damaged entry is skipped).
     pub fn iter(&self) -> impl Iterator<Item = Props<'a>> + '_ {
         (0..self.len()).filter_map(|i| self.entry(i))
     }
 
-    /// The props of node `node` (its index in the scene), `None` when it
-    /// has none. A binary search: no allocation.
+    /// The node entry `i` names, whatever else is wrong with it.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-    pub fn props(&self, node: usize) -> Option<Props<'a>> {
+    fn node_at(&self, i: usize) -> Option<usize> {
+        let at = PROPS_HEADER.checked_add(i.checked_mul(PROPS_ENTRY_BYTES)?)?;
+        Some(rd(self.bytes, at)? as usize)
+    }
+
+    /// The first entry of node `node`, or where it would be. A binary search.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn first_of(&self, node: usize) -> usize {
         let (mut lo, mut hi) = (0usize, self.len());
         while lo < hi {
             let mid = lo + (hi - lo) / 2;
-            let at = PROPS_HEADER.checked_add(mid.checked_mul(PROPS_ENTRY_BYTES)?)?;
-            let n = rd(self.bytes, at)? as usize;
-            if n == node {
-                return self.entry(mid);
-            }
-            if n < node {
+            if self.node_at(mid).is_some_and(|n| n < node) {
                 lo = mid + 1;
             } else {
                 hi = mid;
             }
         }
-        None
+        lo
+    }
+
+    /// The props of node `node` (its index in the scene), `None` when it
+    /// has none: its first block when it has several. A binary search: no
+    /// allocation.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn props(&self, node: usize) -> Option<Props<'a>> {
+        let i = self.first_of(node);
+        (self.node_at(i)? == node).then(|| self.entry(i))?
+    }
+
+    /// Every block of node `node`, in the order of the file, the disabled
+    /// ones too. No allocation.
+    pub fn blocks(&self, node: usize) -> impl Iterator<Item = Props<'a>> + use<'a> {
+        let sec = *self;
+        (sec.first_of(node)..sec.len())
+            .take_while(move |i| sec.node_at(*i) == Some(node))
+            .filter_map(move |i| sec.entry(i))
+    }
+
+    /// The `nth` block (from 0) of `kind` of node `node`: the address an
+    /// instance's override and a reference use.
+    pub fn block(&self, node: usize, kind: &str, nth: usize) -> Option<Props<'a>> {
+        self.blocks(node).filter(|p| p.kind() == kind).nth(nth)
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -504,7 +542,7 @@ impl<'a> PropsSection<'a> {
     }
 }
 
-/// One node's props: its `kind` and typed fields, read by key.
+/// One block of a node: its `kind` and typed fields, read by key.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Props<'a> {
     sec: PropsSection<'a>,
@@ -512,6 +550,7 @@ pub struct Props<'a> {
     kind: &'a str,
     first: u32,
     count: u32,
+    enabled: bool,
 }
 
 /// One field's raw record.
@@ -536,6 +575,12 @@ impl<'a> Props<'a> {
     /// The authored `kind` (`"patrol"`, `"door"`): what the game switches on.
     pub fn kind(&self) -> &'a str {
         self.kind
+    }
+
+    /// `false` for a block the author switched off (`enabled: false`). The
+    /// engine does nothing with it: the fields read the same.
+    pub fn enabled(&self) -> bool {
+        self.enabled
     }
 
     /// How many fields (never more than the section holds).

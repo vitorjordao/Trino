@@ -118,8 +118,22 @@ fn what_reaches_further_is_left_to_the_whole() {
         let key = "to".into();
         e.props = Some(PropsComponent {
             kind: "warp".into(),
+            enabled: true,
             fields: vec![PropField { key, value }],
         });
+    }));
+    // A block after the first is the scene's too.
+    let block = |kind: &str| PropsComponent {
+        kind: kind.into(),
+        enabled: true,
+        fields: Vec::new(),
+    };
+    let mut two = scene();
+    let blocks = vec![block("warp"), block("door")];
+    two.get_mut(&[0, 1]).unwrap().set_blocks(blocks);
+    assert!(try_part(two.clone(), &[0, 1], |e| e.transform.pos[0] = 4.0));
+    assert!(!try_part(two, &[0, 1], |e| {
+        e.blocks_mut().last().unwrap().enabled = false;
     }));
     // A warning comes, and a warning goes.
     let unknown = |e: &mut Entity| {
@@ -230,10 +244,13 @@ fn an_entitys_items_are_a_range() {
     let mut dice = Dice::new(41);
     let mut s = w.scene.clone();
     let (mut some, mut none) = (0, 0);
-    for _ in 0..60 {
+    for step in 0..60 {
         w.arrange(&mut s, &mut dice);
         let path = dice.path(&s);
-        w.change(s.get_mut(&path).unwrap(), &mut dice);
+        let e = s.get_mut(&path).unwrap();
+        w.change(e, &mut dice);
+        // (Few of the changes hide one.)
+        e.visible &= step % 8 > 0;
         let out = resolve_for(&s, &w.lib, 0.0, Target::Pc);
         s.walk(|path, _| {
             let is = |i: &usize| out.items[*i].owner.starts_with(path);

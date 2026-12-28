@@ -32,6 +32,7 @@
 
 pub mod access;
 pub mod anim;
+pub mod authored;
 pub mod bake;
 pub mod budget;
 pub mod codegen;
@@ -51,15 +52,19 @@ pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
+pub mod tags;
 pub mod tuning;
 pub mod ui;
 
+pub use authored::{Authored, AuthoredEntity, authored};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
-pub use prefab::{ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride};
+pub use prefab::{
+    BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride,
+};
 pub use props::{NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
@@ -69,7 +74,9 @@ pub use resolve::{
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v11: what a prefab instance can change in a part grows (its place, its
+/// v13: several blocks of props on an entity, each on or off (`blocks`, issue
+/// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
+/// ADR 0096). v11: what a prefab instance can change in a part grows (its place, its
 /// shadow, its collider: issue #175, ADR 0092). v10: a `light` on an entity (issue #176, ADR 0088). v9: typed game data on entities (`props`, issue #174, ADR 0053): a
 /// `kind` and typed fields with references to other entities. v7: shadows (issue #57, ADR 0025): `environment.shadows` and an entity's
 /// `shadow` (what its model casts, whether its top receives). v6: asset
@@ -82,7 +89,7 @@ use trino_core::SpriteId;
 /// `web` LOD start, which follow the PC's when unset. v3 added per-platform
 /// variants (`platforms`, see [`platform`]); v2 added 3D transforms
 /// (degrees), nested children, models, prefab instances and the
-/// environment. v1 (2D-only, flat) to v10 are migrated on load.
+/// environment. v1 (2D-only, flat) to v11 are migrated on load.
 ///
 /// v3 to v6 only add fields, but they change what a scene *means* per
 /// target: an engine that ignored `platforms` would ship the PC model to a
@@ -90,7 +97,15 @@ use trino_core::SpriteId;
 /// own choices when it saves (as one that ignored the tiers would drop
 /// theirs, or one that ignored `requires` a level's groups). The bump makes
 /// such an engine refuse the file instead.
-pub const SCENE_VERSION: u32 = 11;
+///
+/// A file is written with the **lowest version that holds it**, from
+/// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
+/// nothing newer is written as it was, and an engine from before still opens
+/// it.
+pub const SCENE_VERSION: u32 = 13;
+
+/// The version of a scene that uses nothing a later one added.
+pub const SCENE_BASE_VERSION: u32 = 11;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Scene {
@@ -1231,6 +1246,11 @@ pub struct Entity {
     /// entities resolved to node indices at bake time. Data only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub props: Option<PropsComponent>,
+    /// The blocks of an entity that has several (issue #325, ADR 0097), in
+    /// order, after `props` in a file with both. Read them all with
+    /// [`Entity::blocks`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocks: Vec<PropsComponent>,
     /// What changes on PC, N64 and 3DS (model, material, scale,
     /// visibility, or not there at all) — see [`platform`].
     #[serde(default, skip_serializing_if = "PlatformVariants::is_empty")]
@@ -1267,9 +1287,36 @@ impl Entity {
             outline: None,
             anim_graph: None,
             props: None,
+            blocks: Vec::new(),
             platforms: PlatformVariants::default(),
             children: Vec::new(),
         }
+    }
+
+    /// Its blocks of props in order, one or several.
+    pub fn blocks(&self) -> impl Iterator<Item = &PropsComponent> + Clone {
+        self.props.iter().chain(&self.blocks)
+    }
+
+    /// [`blocks`](Self::blocks), to change them.
+    pub fn blocks_mut(&mut self) -> impl Iterator<Item = &mut PropsComponent> {
+        self.props.iter_mut().chain(&mut self.blocks)
+    }
+
+    /// These blocks and no others, as the file writes them: one is `props`,
+    /// several are `blocks`.
+    pub fn set_blocks(&mut self, mut blocks: Vec<PropsComponent>) {
+        self.props = if blocks.len() == 1 {
+            blocks.pop()
+        } else {
+            None
+        };
+        self.blocks = blocks;
+    }
+
+    /// The `nth` block (from 0) of `kind`.
+    pub fn block(&self, kind: &str, nth: usize) -> Option<&PropsComponent> {
+        self.blocks().filter(|p| p.kind == kind).nth(nth)
     }
 
     /// Builder: a model entity.
@@ -1291,6 +1338,17 @@ pub struct Transform {
     pub pos: [f32; 3],
     /// Euler XYZ, **degrees** (human- and AI-friendly).
     pub rot: [f32; 3],
+    /// The exact rotation, `(x, y, z, w)` (issue #327, ADR 0096). When it is
+    /// there it **is** the rotation, kept bit for bit, and `rot` is what
+    /// people read; [`set_rot`](Self::set_rot) changes both. (A 2D sprite
+    /// turns by `rot.z`.)
+    #[serde(
+        default,
+        deserialize_with = "anim::bare",
+        serialize_with = "anim::bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub quat: Option<[f32; 4]>,
     pub scale: [f32; 3],
 }
 
@@ -1299,13 +1357,97 @@ impl Default for Transform {
         Transform {
             pos: [0.0; 3],
             rot: [0.0; 3],
+            quat: None,
             scale: [1.0; 3],
         }
     }
 }
 
+/// More than this between `rot` and `quat` is two rotations, not the
+/// rounding of one, degrees.
+pub const ROTATION_TOLERANCE_DEG: f32 = 0.1;
+
 impl Transform {
+    /// Turn it to the Euler angles `rot` (degrees). A transform with an exact
+    /// rotation gets the one of the new angles
+    /// ([`trino_core::Quat::from_euler_degrees`]); one without stays without.
+    /// The angles it already has change nothing, so putting an edit back
+    /// where it started keeps the bits.
+    pub fn set_rot(&mut self, rot: [f32; 3]) {
+        if rot.map(f32::to_bits) == self.rot.map(f32::to_bits) {
+            return;
+        }
+        self.rot = rot;
+        if self.quat.is_some() {
+            let q = trino_core::Quat::from_euler_degrees(rot);
+            self.quat = Some([q.x, q.y, q.z, q.w]);
+        }
+    }
+
+    /// `quat` scaled to length 1; `None` without one, or when it is no
+    /// rotation (zero, or not finite).
+    pub fn exact_rotation(&self) -> Option<trino_core::Quat> {
+        let q = self.quat?;
+        // In 64 bits: no `f32` overflows or vanishes when squared.
+        let len = q.iter().map(|v| f64::from(*v).powi(2)).sum::<f64>().sqrt();
+        if !len.is_finite() || len == 0.0 {
+            return None;
+        }
+        let [x, y, z, w] = q.map(|v| (f64::from(v) / len) as f32);
+        Some(trino_core::Quat::new(x, y, z, w))
+    }
+
+    /// Its rotation as a unit quaternion: the exact one, else the angles'.
+    /// Scaling to length 1 may change the last bit of an exact one: the bits
+    /// the file has are in `quat`.
+    pub fn rotation(&self) -> trino_core::Quat {
+        self.exact_rotation()
+            .unwrap_or_else(|| trino_core::Quat::from_euler_degrees(self.rot))
+    }
+
+    /// How far `rot` is from the exact rotation, degrees; `None` without one.
+    pub fn rotation_gap(&self) -> Option<f32> {
+        let q = self.exact_rotation()?;
+        let angles = trino_core::Quat::from_euler_degrees(self.rot);
+        Some(q.angle(angles).to_degrees())
+    }
+
+    /// `quat` is written and is no rotation: `rot` is used.
+    pub fn quat_problem(&self) -> Option<&'static str> {
+        (self.quat.is_some() && self.exact_rotation().is_none())
+            .then_some("its `quat` is not a rotation (zero, or not finite): `rot` is used")
+    }
+
+    /// The angles to go on turning from, degrees: `rot`, or the exact
+    /// rotation's own when `rot` is another one's, so that a turn starts
+    /// where the entity is drawn.
+    pub fn angles(&self) -> [f32; 3] {
+        match (self.rotation_mismatch(), self.exact_rotation()) {
+            (Some(_), Some(q)) => {
+                let e = q.to_euler(trino_core::EulerOrder::Xyz);
+                [e.x, e.y, e.z].map(f32::to_degrees)
+            }
+            _ => self.rot,
+        }
+    }
+
+    /// `rot` and `quat` are two rotations, in words.
+    pub fn rotation_mismatch(&self) -> Option<String> {
+        let gap = self
+            .rotation_gap()
+            .filter(|g| g.is_nan() || *g > ROTATION_TOLERANCE_DEG)?;
+        Some(format!(
+            "`rot` and `quat` are {gap:.2} degrees apart: `quat` is the rotation (turn it in \
+             the editor, or delete `quat`, to go by the angles)"
+        ))
+    }
+
+    /// Local to parent. With an exact rotation there is no trigonometry in
+    /// it.
     pub fn matrix(&self) -> trino_core::Mat34 {
+        if let Some(q) = self.exact_rotation() {
+            return trino_core::Mat34::from_trs(v3(self.pos), q, v3(self.scale));
+        }
         trino_core::Mat34::from_rotation_scale_translation(
             trino_core::Vec3::new(
                 self.rot[0].to_radians(),
@@ -1841,16 +1983,17 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v10 is v11 without the newer instance overrides (issue #175), v9
+            // v12 is v13 without `blocks` (issue #325), v11 is v12 without exact
+            // rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
             // is v10 without lights (issue #176), v8 is v9 without `props` (issue #174), v7 is v8 without
             // semantic slot colors and outlines (issue
             // #96), v6 is v7 without shadows, v5 is v6 without groups (`requires`
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=10 => {
+            2..=12 => {
                 let mut scene: Scene = ron::from_str(text)
-                    .map_err(|e| format!("scene parse error (v{version} file): {e}"))?;
+                    .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
                 Ok(scene)
             }
@@ -1870,8 +2013,20 @@ impl Scene {
         }
     }
 
+    /// The version its file is written with: the lowest that holds it.
+    pub fn file_version(&self) -> u32 {
+        let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
+        if uses(uses_blocks) {
+            13
+        } else if uses(uses_quat) {
+            12
+        } else {
+            SCENE_BASE_VERSION
+        }
+    }
+
     pub fn to_ron(&self) -> String {
-        to_ron_pretty(self)
+        with_version(to_ron_pretty(self), self.file_version())
     }
 
     /// The scene as text, changing in `disk` (its file's text) only what
@@ -1903,7 +2058,7 @@ impl Scene {
             if let Some(s) = &e.sound {
                 out.push(s.path.clone());
             }
-            if let Some(p) = &e.props {
+            for p in e.blocks() {
                 for f in &p.fields {
                     out.extend(f.value.assets().into_iter().map(String::from));
                 }
@@ -2093,6 +2248,98 @@ pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
     ron::ser::to_string_pretty(value, config).expect("serialization cannot fail")
 }
 
+/// `text`, a file whose first field is its version, with `version` there.
+pub(crate) fn with_version(text: String, version: u32) -> String {
+    const FIELD: &str = "version: ";
+    let Some(at) = text.find(FIELD).map(|i| i + FIELD.len()) else {
+        return text;
+    };
+    let digits = text[at..].bytes().take_while(u8::is_ascii_digit).count();
+    format!("{}{version}{}", &text[..at], &text[at + digits..])
+}
+
+/// The entities at `e` and below it, hidden or not, whose two rotations
+/// disagree ([`Transform::rotation_mismatch`]), each message with the
+/// entity's name path (`parent` is what comes before it). What an instance
+/// gives a part of its prefab (from `prefabs`) is looked at too, the prefab
+/// itself on its own.
+pub fn rotation_mismatches(
+    e: &Entity,
+    parent: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let name = match parent {
+        "" => e.name.clone(),
+        _ => format!("{parent}/{}", e.name),
+    };
+    let own = e.transform.rotation_mismatch();
+    out.extend(own.map(|p| format!("{name}: {p}")));
+    for (inst, prefab) in e
+        .prefab
+        .iter()
+        .filter_map(|i| Some((i, prefabs.get(&i.path)?)))
+    {
+        for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
+            let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
+            let wrong = part.and_then(|p| o.transform.over(p.transform).rotation_mismatch());
+            out.extend(wrong.map(|p| format!("{name}: the override of `{}`: {p}", o.target)));
+        }
+    }
+    for c in &e.children {
+        rotation_mismatches(c, &name, prefabs, out);
+    }
+}
+
+/// The `quat`s `e` has that are no rotation ([`Transform::quat_problem`]):
+/// its own and the ones an instance gives a part of its prefab, each message
+/// with the name path [`resolve()`] has for it (`name` is `e`'s). Not of what
+/// is below it.
+pub fn rotation_errors(
+    e: &Entity,
+    name: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    let own = e.transform.quat_problem();
+    out.extend(own.map(|p| format!("{name}: {p}")));
+    let Some((inst, prefab)) = e
+        .prefab
+        .as_ref()
+        .and_then(|i| Some((i, prefabs.get(&i.path)?)))
+    else {
+        return;
+    };
+    for o in inst.overrides.iter().filter(|o| o.transform.quat.is_some()) {
+        let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
+        let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
+        let Some(p) = wrong else { continue };
+        let mut at = format!("{name}/{}", prefab.root.name);
+        for below in o.target.split('/').filter(|s| !s.is_empty()) {
+            at = format!("{at}/{below}");
+        }
+        out.push(format!("{at}: {p}"));
+    }
+}
+
+/// Does `e`, or anything below it, have an exact rotation?
+pub(crate) fn uses_quat(e: &Entity) -> bool {
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    e.transform.quat.is_some()
+        || overrides.into_iter().any(|o| o.transform.quat.is_some())
+        || e.children.iter().any(uses_quat)
+}
+
+/// Does it, or something under it, use what v13 added: `blocks`, a block that
+/// is off, an instance's override of a block?
+pub(crate) fn uses_blocks(e: &Entity) -> bool {
+    let overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    !e.blocks.is_empty()
+        || e.props.as_ref().is_some_and(|p| !p.enabled)
+        || overrides.into_iter().any(|o| !o.blocks.is_empty())
+        || e.children.iter().any(uses_blocks)
+}
+
 /// `new` as text over the text it came from: see [`Scene::to_ron_over`].
 pub(crate) fn rewrite<T: PartialEq>(
     disk: &str,
@@ -2107,10 +2354,8 @@ pub(crate) fn rewrite<T: PartialEq>(
         if !versions.contains(&version) {
             return None;
         }
-        // (The first field: what the file says, for it to be a difference.)
-        let current = format!("version: {}", versions.end());
-        let before = write(&read(disk).ok()?);
-        let before = before.replacen(&current, &format!("version: {version}"), 1);
+        // (What the file says, for it to be a difference.)
+        let before = with_version(write(&read(disk).ok()?), version);
         splice::over(disk, &before, &after).filter(|t| read(t).as_ref() == Ok(new))
     };
     over().unwrap_or(after)
@@ -2129,12 +2374,18 @@ struct VersionOnly {
     version: u32,
 }
 
-/// The `version` of a scene's or a prefab's text.
+/// The version a file says it has. It is the first field, and is read alone
+/// (what comes before it, comments and `#![enable(..)]`, is passed over):
+/// `ron` takes a time that grows with the square of the file to pass over the
+/// numbers of fields nobody asked for (two minutes for 10,000 entities).
 fn version_of(text: &str) -> Result<u32, ron::error::SpannedError> {
-    match splice::version(text) {
-        Some(v) => Ok(v),
-        None => ron::from_str::<VersionOnly>(text).map(|v| v.version),
+    if let Some((key, value)) = splice::first_field(text)
+        && key == "version"
+        && let Ok(v) = value.parse()
+    {
+        return Ok(v);
     }
+    ron::from_str::<VersionOnly>(text).map(|v| v.version)
 }
 
 /// The v1 schema (2D, flat), kept only to migrate old files.
@@ -2186,6 +2437,7 @@ mod v1 {
                     out.transform = super::Transform {
                         pos: [e.transform.pos[0], e.transform.pos[1], 0.0],
                         rot: [0.0, 0.0, e.transform.rotation.to_degrees()],
+                        quat: None,
                         scale: [e.transform.scale[0], e.transform.scale[1], 1.0],
                     };
                     out.sprite = e.sprite;
@@ -2200,6 +2452,44 @@ mod v1 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The version read alone is the one `ron` reads.
+    #[test]
+    fn the_version_is_read_from_the_first_field_or_wherever_it_is() {
+        // Read alone, an extension line before it or not.
+        for text in [
+            "(version: 12, name: \"a\")",
+            "// c\n#![enable(implicit_some)]\n#![enable(unwrap_newtypes)] /* d */ (version: 12)",
+        ] {
+            let first = splice::first_field(text);
+            assert_eq!(first, Some(("version".into(), "12".into())), "{text}");
+        }
+        for (text, want) in [
+            ("(version: 11, name: \"a\")", 11),
+            (
+                "// (version: 3)\n/* ( */ ( // x\n version /* : 4 */ : 12\n , name: \"a\")",
+                12,
+            ),
+            ("(version: 7)", 7),
+            ("(version: 0x0b, name: \"a\")", 11),
+            ("(name: \"version: 5\", version: 6)", 6),
+            ("#![enable(implicit_some)]\n(version: 8, name: \"a\")", 8),
+        ] {
+            assert_eq!(version_of(text), Ok(want), "{text}");
+            let ron = ron::from_str::<VersionOnly>(text).unwrap();
+            assert_eq!(ron.version, want, "{text}");
+        }
+        for text in [
+            "",
+            "(",
+            "(version: x)",
+            "(version: 1.5)",
+            "(name: \"a\")",
+            "[1]",
+        ] {
+            assert!(version_of(text).is_err(), "{text}");
+        }
+    }
 
     #[test]
     fn ambient_occlusion_is_optional_defaulted_and_round_trips() {
@@ -2455,7 +2745,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!(SCENE_VERSION, 11);
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 13));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

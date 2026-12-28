@@ -130,7 +130,7 @@ fn v2_scenes_and_v1_prefabs_migrate() {
     )])"#;
     let scene = Scene::from_ron(v2).unwrap();
     assert_eq!(scene.version, SCENE_VERSION);
-    assert_eq!(scene.version, 11);
+    assert_eq!(scene.version, 13);
     assert!(scene.entities[0].platforms.is_empty());
     assert_eq!(scene.entities[0].children[0].name, "door");
     // Saved, it is a v11 file that reads back identically.

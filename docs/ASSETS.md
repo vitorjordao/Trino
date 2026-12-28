@@ -593,6 +593,13 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   [scene-authoring](../.agents/skills/scene-authoring/SKILL.md) skill.
   `cargo xtask scene check` validates them, `scene export` writes one as Rust data,
   `scene budget` reports each console's frame cost.
+- **An exact rotation** (scene v12, prefab v10, [ADR 0096](adr/0096-exact-rotation.md)): a
+  transform may have `quat: (x, y, z, w)` after `rot`. It is then the rotation, kept bit for bit;
+  `rot` stays as what people read. Turning the entity in the editor rewrites both. Without `quat`
+  a file is what it was, its version too.
+- **A project's own bake** reads a scene with `trino_scene::authored(&scene, &library)`: every
+  entity, the hidden ones too, with its parent, its exact `transform` and its components, prefab
+  instances already replaced by their parts. `f32`s in the files are exact both ways.
 - **Game data** (`props`, scene v9, prefab v7, TSCN v11, [ADR 0053](adr/0053-scene-props.md)):
   an entity's `props: Some((kind: "warp", fields: [(key: "to", value: Entity("gameplay/exit")),
   (key: "lift", value: F32(0.25))]))`. The bake writes a props section after the physics
@@ -603,6 +610,16 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   20-byte fields (key, tag, three words), the lists' words and a UTF-8 pool; `scene check`
   reports broken references, wrong types, an `Asset` the manifest does not declare and a key
   typed differently in two scenes.
+- **Several blocks of props** (`blocks`, scene v13, prefab v11, TSCN v17,
+  [ADR 0097](adr/0097-several-blocks.md)): `blocks: [(kind: "mover", fields: [..]), (kind: "trigger",
+  enabled: false), (kind: "trigger", fields: [..])]` on an entity that has more than one; one block stays
+  `props`. The order is kept, a kind may repeat and `enabled` is only a value the game reads. An instance
+  changes one with `blocks: [(kind: "trigger", nth: 1, enabled: false, fields: [..])]` in its override
+  (`nth` from 0). A scene with at most one block per node, all enabled, bakes as before.
+- **Which tags there are** (`assets/tags.ron`, optional, [ADR 0104](adr/0104-tags-problems-autosave.md)):
+  `(version: 1, tags: [(name: "player", help: "Who the camera follows"), (name: "hazard")])`. With the
+  file, `scene check` refuses a tag that is not in it, in scenes and prefabs, and the Inspector offers
+  its names in this order; without it a tag is any text. A project's own tool may write the file.
 - **What props hold** (`assets/props.schema.ron`, optional,
   [ADR 0092](adr/0092-props-schema-and-instance-overrides.md)): `(version: 1, kinds: [(kind: "patrol",
   fields: [(key: "sight", default: F32(4.0), min: 0.5, max: 8.0, unit: "m", gizmo: Sphere)])])`. A

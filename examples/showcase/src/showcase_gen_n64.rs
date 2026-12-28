@@ -5373,9 +5373,10 @@ pub static NODES: &[SceneNode] = &[
     },
 ];
 
-// Typed game data of the nodes (`props`): one entry per node that has any,
-// its index in `NODES`. Read it with `PROPS.props(node)`; entity fields are
-// node indices into `NODES`.
+// Typed game data of the nodes (`props`): one entry per block, in order, with
+// its node's index in `NODES`. Read a node's first with `PROPS.props(node)` and
+// all of them with `PROPS.blocks(node)`; entity fields are node indices into
+// `NODES`.
 // node 127 "gameplay/warp-pad" kind "warp": to: -> node 128, lift: 0.25, keep_speed: false
 #[allow(unused_imports)]
 use trino_core::PropsSection;

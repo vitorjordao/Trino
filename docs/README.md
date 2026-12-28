@@ -155,7 +155,10 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0091](adr/0091-web-memory.md) | The memory a page holds: a refused allocation is seen and answered with a smaller picture or a message, a lost context comes back, a mesh goes to the GPU with its first draw, no copy nor target without a user |
 | [0093](adr/0093-package-sizes.md) | A package holds one form of each texture: KTX2 on the Web, BC blocks on the PC; what a browser or an adapter without them gets; what each kind of asset weighs in the zip |
 | [0095](adr/0095-kept-dynamic-meshes.md) | A dynamic mesh the game names with an id and a version stays on the GPU: it is not compared nor sent again until the version changes; the PC and the Web |
+| [0096](adr/0096-exact-rotation.md) | A transform's exact rotation, a quaternion kept bit for bit beside the angles; a file says the lowest version that holds it; `authored`, the scene as written for a project's own bake |
+| [0097](adr/0097-several-blocks.md) | Several blocks of props on an entity, in order, a kind more than once, each on or off; an entry per block in the baked section (TSCN v17); an instance changes a block by kind and occurrence |
 | [0099](adr/0099-large-scenes-in-the-editor.md) | The editor on scenes of ten thousand entities: a scene that notes where it is written, undo steps that hold the edit, one entity resolved again in place, marks kept as a picture, and a budget test that counts the work of a frame |
+| [0104](adr/0104-tags-problems-autosave.md) | An optional list of the project's tags; `scene check` as a library whose problems lead to their entity; the Problems tab; unsaved edits kept on the side and offered after a crash |
 
 ## Plans and history
 

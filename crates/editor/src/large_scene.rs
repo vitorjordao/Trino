@@ -137,6 +137,7 @@ pub fn level(n: usize) -> Scene {
             };
             e.props = Some(PropsComponent {
                 kind: "patrol".into(),
+                enabled: true,
                 fields: vec![
                     field("speed", PropValue::F32(1.5)),
                     field("sight", PropValue::F32(4.0)),

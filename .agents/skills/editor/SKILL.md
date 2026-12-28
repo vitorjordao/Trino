@@ -75,6 +75,17 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   Cancel). Closing a background tab with edits asks the same way (`Leave::Tab`),
   never a silent save. While the question shows, the scene's shortcuts wait. Scripted
   runs (`!scenes::interactive()`) are never held.
+- **Problems** (`panels/problems.rs`, Window › Problems, ADR 0104): what is wrong with the open
+  document as it is edited, plus `scene check` over the file at each save (on a thread) and over
+  every scene under `scenes/` with **Check all scenes**. A click selects and frames the entity, opening its scene or
+  prefab first. The rules are `trino_asset_pipeline::scene_check`, the ones of `cargo xtask scene
+  check`: add a rule there, never in the panel.
+- **Edits kept on the side** (`autosave.rs`, ADR 0104): the documents with unsaved edits are written
+  as each edit ends to `target/editor/autosave/<session>/`, never over the scene. After a crash the next
+  start asks to recover them (unsaved, one undo step) or discard them.
+  `TRINO_EDITOR_AUTOSAVE=<seconds>|off` sets how long an edit still in the hand may wait (20);
+  a scripted run keeps nothing unless it is set. A window that ends without the "unsaved changes"
+  question answered (`App::on_exit` with `close_confirmed` false) keeps the copy.
 - **One project per process:** File › Open Project goes back to the launcher, and the
   project picked there opens in a new editor process (`main.rs::respawn`). The first
   project's worker threads (bakes, memory plans) read paths relative to the working

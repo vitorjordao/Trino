@@ -13,6 +13,7 @@ pub mod mixer;
 pub mod net;
 pub mod particles;
 pub mod platforms;
+pub mod problems;
 pub mod profiler;
 pub mod profiler_reports;
 pub mod props;

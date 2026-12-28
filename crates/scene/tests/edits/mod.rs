@@ -9,9 +9,9 @@
 use std::path::Path;
 
 use trino_scene::{
-    AnimComponent, ColliderComponent, Entity, LampShadowDef, Library, LightComponent, MaterialDef,
-    ModelComponent, Override, Prefab, PrefabInstance, PropField, PropValue, PropsComponent, Scene,
-    SpriteComponent, Target, Variant, VisComponent,
+    AnimComponent, BlockOverride, ColliderComponent, Entity, LampShadowDef, Library,
+    LightComponent, MaterialDef, ModelComponent, Override, Prefab, PrefabInstance, PropField,
+    PropValue, PropsComponent, Scene, SpriteComponent, Target, Variant, VisComponent,
 };
 
 /// xorshift64.
@@ -75,6 +75,7 @@ pub fn world() -> World {
     bulb.light = Some(LightComponent::default());
     bulb.props = Some(PropsComponent {
         kind: "bulb".into(),
+        enabled: true,
         fields: vec![field("of", PropValue::Entity(".".into()))],
     });
     lamp.children.push(bulb);
@@ -120,6 +121,7 @@ pub fn world() -> World {
             if house == 1 {
                 h.props = Some(PropsComponent {
                     kind: "home".into(),
+                    enabled: true,
                     fields: vec![field(
                         "next",
                         PropValue::Entity("street-0/house-0-0".into()),
@@ -136,7 +138,7 @@ pub fn world() -> World {
 impl World {
     /// Change `e`, and nothing outside of it.
     pub fn change(&self, e: &mut Entity, dice: &mut Dice) {
-        match dice.roll(30) {
+        match dice.roll(34) {
             0..=4 => e.transform.pos[dice.roll(3)] = dice.number(),
             5..=6 => e.transform.rot[dice.roll(3)] = dice.number() * 9.0,
             7..=8 => e.transform.scale[dice.roll(3)] = 0.25 + dice.roll(12) as f32 * 0.25,
@@ -193,14 +195,22 @@ impl World {
                 e.vis = [None, Some(cell), Some(portal)][dice.roll(3)].clone();
             }
             20..=21 => {
-                let to = dice.mostly(&["street-0", "street-1", ""], "named-1");
-                let mut fields = vec![field("next", PropValue::Entity(to.into()))];
-                if dice.roll(12) == 0 {
-                    // (Another type than some other of its kind has it as.)
-                    fields.push(field("next", PropValue::F32(dice.number())));
-                }
-                let kind = "home".into();
-                e.props = (dice.roll(4) > 0).then_some(PropsComponent { kind, fields });
+                // None, one or several blocks, of a kind or not, on or off.
+                let blocks = (0..dice.roll(4)).map(|_| {
+                    let to = dice.mostly(&["street-0", "street-1", ""], "named-1");
+                    let mut fields = vec![field("next", PropValue::Entity(to.into()))];
+                    if dice.roll(12) == 0 {
+                        // (Another type than some other of its kind has it as.)
+                        fields.push(field("next", PropValue::F32(dice.number())));
+                    }
+                    PropsComponent {
+                        kind: ["home", "guard"][dice.roll(2)].into(),
+                        enabled: dice.roll(3) > 0,
+                        fields,
+                    }
+                });
+                let blocks = blocks.collect();
+                e.set_blocks(blocks);
             }
             22 => {
                 let v = Variant {
@@ -217,6 +227,11 @@ impl World {
                 p.overrides.push(Override {
                     target: dice.mostly(&["bulb"], "gone").into(),
                     visible: Some(dice.roll(2) == 0),
+                    blocks: vec![BlockOverride {
+                        kind: dice.mostly(&["bulb"], "gone").into(),
+                        enabled: Some(dice.roll(2) == 0),
+                        ..Default::default()
+                    }],
                     ..Default::default()
                 });
                 e.prefab = (dice.roll(3) > 0).then_some(p);
@@ -225,6 +240,17 @@ impl World {
             25 => {
                 // The same number of items, and others.
                 e.children.reverse();
+            }
+            26..=27 => {
+                // An exact rotation, one that is none, or the angles alone.
+                let turn = [0.0, dice.number(), 0.0, 1.0];
+                e.transform.quat = [None, Some(turn), Some(turn), Some([0.0; 4])][dice.roll(4)];
+            }
+            28..=29 => {
+                // The last block alone, on or off.
+                if let Some(p) = e.blocks_mut().last() {
+                    p.enabled = !p.enabled;
+                }
             }
             _ => {
                 let own = (std::mem::take(&mut e.children), e.name.clone());

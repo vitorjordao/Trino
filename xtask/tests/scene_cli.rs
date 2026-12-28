@@ -104,6 +104,27 @@ fn project(dir: &Path) {
     .unwrap();
 }
 
+/// With no file named the check reads the scenes in subfolders of `scenes/`:
+/// a mistake in one of them fails it.
+#[test]
+fn scene_check_reads_the_subfolders_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    project(tmp.path());
+    let p = tmp.path().to_str().unwrap();
+    let deep = tmp.path().join("scenes/world/one");
+    std::fs::create_dir_all(&deep).unwrap();
+    let fine = "(version: 2, name: \"cave\", entities: [(name: \"marker\")])";
+    std::fs::write(deep.join("cave.scene.ron"), fine).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    assert!(text(&o.stdout).contains(", 2 scene(s)"));
+    let broken = fine.replace("name: \"marker\"", "prefab: Some((path: \"gone\"))");
+    std::fs::write(deep.join("cave.scene.ron"), broken).unwrap();
+    let o = xtask(&["scene", "check", "--project", p]);
+    assert!(!o.status.success());
+    assert!(text(&o.stderr).contains("cave.scene.ron"));
+}
+
 /// `scene check|export` follow the selected project (`--project`, as every
 /// other command does): they used to read the engine's own `scenes/` and
 /// `assets/` whatever project was selected, so a relative scene path of an
@@ -575,6 +596,39 @@ fn scene_check_holds_every_props_to_the_schema() {
     );
 }
 
+/// `assets/tags.ron` (issue #335): a misspelt tag fails the check, with the
+/// name it is closest to, only when the project lists its tags.
+#[test]
+fn scene_check_holds_the_tags_to_the_projects_list() {
+    let tmp = tempfile::tempdir().unwrap();
+    props_project(
+        tmp.path(),
+        &[(
+            "a.scene.ron",
+            r#"(version: 11, name: "a", entities: [
+                (name: "gate", tags: ["door"], children: [(name: "spikes", tags: ["hazrad"])]),
+            ])"#,
+        )],
+    );
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(ok, "no list, no rule: {err}");
+    let list = tmp.path().join("assets/tags.ron");
+    let write = |t: &str| std::fs::write(&list, t).unwrap();
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazard", help: "Hurts")])"#);
+    let (ok, err) = check();
+    let want = "gate/spikes: tag `hazrad` is not in assets/tags.ron (did you mean `hazard`?)";
+    assert!(!ok && err.contains(want), "{err}");
+    assert!(!err.contains("`door`"), "{err}");
+    write(r#"(version: 1, tags: [(name: "door"), (name: "hazrad")])"#);
+    let (ok, err) = check();
+    assert!(ok, "{err}");
+}
+
 /// What an instance gives a part is held to the schema, hidden or not, once;
 /// a target that names two parts is a warning and nothing more (issue #175).
 #[test]
@@ -625,4 +679,180 @@ fn scene_check_reads_what_instances_change() {
     assert!(ok, "{err}");
     let said = "twins: the override of `leg` changes the first of 2 parts named `leg`";
     assert!(err.contains("warning: ") && err.contains(said), "{err}");
+}
+
+/// Every check of `props` holds for each block of an entity with several, and
+/// says which (issue #325): the manifest, the kinds of two scenes, the
+/// schema, an instance's change, hidden entities too.
+#[test]
+fn scene_check_names_the_block() {
+    let tmp = tempfile::tempdir().unwrap();
+    let blocks = |v: &str| {
+        format!(
+            r#"blocks: [(kind: "sfx", fields: [(key: "play", value: Asset("sounds/pop"))]),
+                (kind: "warp", fields: [(key: "lift", value: F32(0.5))]),
+                (kind: "warp", enabled: false, fields: [{v}])]"#
+        )
+    };
+    let bad = r#"(key: "lift", value: I32(1)), (key: "cue", value: Asset("sounds/popp"))"#;
+    let a = format!(
+        r#"(version: 13, name: "a", entities: [(name: "pad", {})])"#,
+        blocks("")
+    );
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "pad2", {}),
+            (name: "s-1", prefab: Some((path: "prefabs/spawner", overrides: [
+                (target: "nozzle", blocks: [(kind: "coin", nth: 1, enabled: false)])])))])"#,
+        blocks(bad)
+    );
+    props_project(tmp.path(), &[("a.scene.ron", &a), ("b.scene.ron", &b)]);
+    let p = tmp.path().to_str().unwrap();
+    let check = || {
+        let o = xtask(&["scene", "check", "--project", p]);
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for want in [
+        "b.scene.ron: pad2 [warp #2]: props `lift` is i32, but `pad [warp]` in ",
+        "pad2 [warp #2]: props `cue` names the asset `sounds/popp`",
+        "s-1: override of `nozzle` changes its block `coin #2`, which the prefab does not have",
+    ] {
+        assert!(err.contains(want), "{want}: {err}");
+    }
+    // With a schema, in what is hidden too.
+    std::fs::write(
+        tmp.path().join("assets/props.schema.ron"),
+        r#"(version: 1, kinds: [(kind: "sfx", fields: [(key: "play", default: Asset(""))]),
+            (kind: "warp", fields: [(key: "lift", default: F32(0.5), max: 1.0)]),
+            (kind: "spawner", fields: [(key: "what", default: Asset(""))])])"#,
+    )
+    .unwrap();
+    let far = r#"(key: "lift", value: F32(2.0))"#;
+    let b = format!(
+        r#"(version: 13, name: "b", entities: [(name: "off", visible: false, {})])"#,
+        blocks(far)
+    );
+    std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    let (ok, err) = check();
+    let want = "off [warp #2]: props `lift` is 2, out of the schema's range";
+    assert!(!ok && err.matches(want).count() == 1, "{err}");
+    // An instance's change of a block that is gone, hidden or not: said once.
+    // And one that names no block, where there are several, is a warning.
+    let post = r#"(version: 11, root: (name: "post", blocks: [
+        (kind: "warp", fields: [(key: "lift", value: F32(0.5))]), (kind: "warp")]))"#;
+    std::fs::write(tmp.path().join("prefabs/post.prefab.ron"), post).unwrap();
+    let instance = |name: &str, visible: bool, change: &str| {
+        format!(
+            r#"(name: "{name}", visible: {visible}, prefab: Some((path: "prefabs/post", overrides: [
+                (target: "", {change})])))"#
+        )
+    };
+    let gone = r#"blocks: [(kind: "warp", nth: 2, enabled: false)]"#;
+    let first = r#"props: [(key: "lift", value: F32(0.7))]"#;
+    let write = |entities: &[String]| {
+        let b = format!(
+            r#"(version: 13, name: "b", entities: [{}])"#,
+            entities.join(", ")
+        );
+        std::fs::write(tmp.path().join("scenes/b.scene.ron"), b).unwrap();
+    };
+    write(&[
+        instance("seen", true, gone),
+        instance("unseen", false, gone),
+        instance("far", false, first),
+    ]);
+    let (ok, err) = check();
+    assert!(!ok, "{err}");
+    for name in ["seen", "unseen"] {
+        let want = format!("b.scene.ron: {name}: override of `` changes its block `warp #3`");
+        assert_eq!(err.matches(&want).count(), 1, "{want}: {err}");
+    }
+    let want = "far: the `props` of the override of `` change the first of its 2 blocks";
+    let said = |err: &str| {
+        let line = err.lines().find(|l| l.contains(want));
+        line.is_some_and(|l| l.starts_with("warning: "))
+    };
+    assert!(said(&err), "{err}");
+    write(&[instance("far", false, first)]);
+    let (ok, err) = check();
+    assert!(ok && said(&err), "a warning refuses nothing: {err}");
+}
+
+/// Two rotations in one transform are a warning, a `quat` that is none is an
+/// error, hidden entities included (issue #327).
+#[test]
+fn scene_check_reads_the_exact_rotations() {
+    let dir = tempfile::tempdir().unwrap();
+    project(dir.path());
+    let check = |quat: &str| {
+        let body = format!(
+            r#"(version: 12, name: "r", entities: [(name: "off", visible: false, children: [
+                (name: "door", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 90.0, 0.0),
+                    quat: {quat}, scale: (1.0, 1.0, 1.0)))])])"#
+        );
+        let file = write(dir.path(), "r.scene.ron", &body);
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["scene", "check", &file])
+            .current_dir(root())
+            .env("TRINO_PROJECT", dir.path())
+            .output()
+            .expect("spawn xtask");
+        (o.status.success(), text(&o.stderr))
+    };
+    let (ok, said) = check("(0.0, 0.70710677, 0.0, 0.7071068)");
+    assert!(ok && !said.contains("quat"), "{said}");
+    let (ok, said) = check("(0.0, 0.0, 0.0, 1.0)");
+    assert!(ok, "{said}");
+    let want = "off/door: `rot` and `quat` are 90.00 degrees apart";
+    assert!(said.contains("warning: ") && said.contains(want), "{said}");
+    let (ok, said) = check("(0.0, 0.0, 0.0, 0.0)");
+    let want = "off/door: its `quat` is not a rotation";
+    assert!(
+        !ok && said.contains("error: ") && said.contains(want),
+        "{said}"
+    );
+
+    // What an instance gives a part, shown or hidden (once each), a hidden
+    // part, and the root of a prefab nobody placed.
+    const NONE: &str = "pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), \
+                        quat: (0.0, 0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+    std::fs::create_dir_all(dir.path().join("prefabs")).unwrap();
+    let prefab = |name: &str, body: &str| {
+        let file = dir.path().join(format!("prefabs/{name}.prefab.ron"));
+        std::fs::write(file, format!("(version: 10, root: ({body}))")).unwrap();
+    };
+    prefab("lamp", r#"name: "lamp", children: [(name: "bulb")]"#);
+    let body = |shown: bool| {
+        format!(
+            r#"(version: 12, name: "r", entities: [(name: "l", visible: {shown}, prefab: Some((
+                path: "prefabs/lamp", overrides: [(target: "bulb",
+                    transform: (quat: (0.0, 0.0, 0.0, 0.0)))])))])"#
+        )
+    };
+    let check = || {
+        let o = Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["scene", "check"])
+            .current_dir(root())
+            .env("TRINO_PROJECT", dir.path())
+            .output()
+            .expect("spawn xtask");
+        (o.status.success(), text(&o.stderr))
+    };
+    for shown in [true, false] {
+        write(&dir.path().join("scenes"), "r.scene.ron", &body(shown));
+        let (ok, said) = check();
+        let hits = said.matches("l/lamp/bulb: its `quat` is not a rotation");
+        assert_eq!((ok, hits.count()), (false, 1), "shown {shown}: {said}");
+    }
+    std::fs::remove_file(dir.path().join("scenes/r.scene.ron")).unwrap();
+    prefab(
+        "post",
+        &format!(r#"name: "post", children: [(name: "cap", visible: false, transform: ({NONE}))]"#),
+    );
+    prefab("root", &format!(r#"name: "alone", transform: ({NONE})"#));
+    let (ok, said) = check();
+    for want in ["post/cap: its `quat`", "alone: its `quat`"] {
+        assert!(!ok && said.contains(want), "{want}: {said}");
+    }
 }

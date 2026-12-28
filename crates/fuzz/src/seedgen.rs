@@ -197,9 +197,19 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         let node = |node: u32, kind: &str, fields: Vec<PropField<u32>>| NodeProps {
             node,
             kind: kind.to_string(),
+            enabled: kind != "off",
             fields,
         };
-        let sets: [(&str, Vec<NodeProps>); 3] = [
+        let sets: [(&str, Vec<NodeProps>); 4] = [
+            (
+                "blocks",
+                vec![
+                    node(0, "door", vec![f("n", PropValue::I32(1))]),
+                    node(0, "off", vec![f("n", PropValue::I32(2))]),
+                    node(0, "door", vec![f("to", PropValue::Entity(1))]),
+                    node(1, "door", Vec::new()),
+                ],
+            ),
             ("empty", Vec::new()),
             (
                 "every-type",

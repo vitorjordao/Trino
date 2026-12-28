@@ -285,7 +285,7 @@ mod tests {
         let w = world();
         let mut scene = w.scene.clone();
         let (mut hits, mut boxed) = (0, 0);
-        for _ in 0..60 {
+        for _ in 0..90 {
             let path = dice.path(&scene);
             w.change(scene.get_mut(&path).unwrap(), &mut dice);
             w.arrange(&mut scene, &mut dice);

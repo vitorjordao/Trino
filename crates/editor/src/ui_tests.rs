@@ -735,7 +735,7 @@ fn platform_variants_reach_the_game_view_and_the_file() {
     let disk = std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
     let saved = trino_scene::Scene::from_ron(&disk).unwrap();
     let r = saved.get(&rock).unwrap();
-    assert!(disk.contains(&format!("version: {}", trino_scene::SCENE_VERSION)));
+    assert!(disk.contains(&format!("version: {}", trino_scene::SCENE_BASE_VERSION)));
     assert!(r.platforms.n64.as_ref().unwrap().disabled);
     assert_eq!(
         r.platforms.n64.as_ref().unwrap().model.as_deref(),
@@ -5894,6 +5894,445 @@ fn props_are_edited_from_the_schema_one_line_at_a_time() {
     leave_temp_project(&repo);
 }
 
+/// Issue #325: several blocks on an entity, added, moved, switched off and
+/// removed, each undone on its own; and an instance that changes the second
+/// block of a kind of its part.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn blocks_are_added_moved_and_switched_off() {
+    use crate::app::Cmd;
+    use trino_scene::{BlockOverride, PropField, PropValue};
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, to| {
+        std::fs::write(
+            to.join("assets/props.schema.ron"),
+            r#"(version: 1, kinds: [
+                (kind: "mover", fields: [(key: "speed", default: F32(1.0))]),
+                (kind: "door", fields: [(key: "width", default: F32(2.0))]),
+            ])"#,
+        )
+        .unwrap();
+        std::fs::write(
+            to.join("scenes/showcase.scene.ron"),
+            r#"(version: 11, name: "s", entities: [
+                (name: "a", props: Some((kind: "door", fields: [(key: "width", value: F32(3.0))]))),
+                (name: "post", prefab: Some((path: "prefabs/post"))),
+            ])"#,
+        )
+        .unwrap();
+        std::fs::write(
+            to.join("prefabs/post.prefab.ron"),
+            r#"(version: 11, root: (name: "post", blocks: [
+                (kind: "door", fields: [(key: "width", value: F32(1.0))]),
+                (kind: "door", fields: [(key: "width", value: F32(5.0))]),
+            ]))"#,
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    let entity = |h: &Harness<'static, App>, name: &str| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, name)).unwrap().clone()
+    };
+    let shown = |h: &Harness<'static, App>| -> Vec<String> {
+        let e = entity(h, "a");
+        let one = |b: &trino_scene::PropsComponent| match b.enabled {
+            true => b.kind.clone(),
+            false => format!("{} off", b.kind),
+        };
+        e.blocks().map(one).collect()
+    };
+    let press = |h: &mut Harness<'static, App>, label: &str| {
+        h.get_by_label(label).click_accesskit();
+        h.run_steps(4);
+    };
+    let add = |h: &mut Harness<'static, App>, kind: &str| {
+        click(h, "Add component");
+        let nodes: Vec<_> = h.get_all_by_label_contains("  Props").collect();
+        nodes.last().unwrap().click_accesskit();
+        drop(nodes);
+        h.run_steps(4);
+        press(h, kind);
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let mut steps = vec![shown(&h)];
+    add(&mut h, "mover");
+    steps.push(shown(&h));
+    add(&mut h, "door");
+    steps.push(shown(&h));
+    press(&mut h, "Move door #2 up");
+    steps.push(shown(&h));
+    press(&mut h, "Enable mover");
+    steps.push(shown(&h));
+    press(&mut h, "Remove door");
+    steps.push(shown(&h));
+    assert_eq!(
+        steps,
+        [
+            vec!["door"],
+            vec!["door", "mover"],
+            vec!["door", "mover", "door"],
+            vec!["door", "door", "mover"],
+            vec!["door", "door", "mover off"],
+            vec!["door", "mover off"],
+        ]
+    );
+    // The one that stayed is the one that was added.
+    let width = |h: &Harness<'static, App>| {
+        let e = entity(h, "a");
+        e.block("door", 0).unwrap().get("width").cloned()
+    };
+    assert_eq!(width(&h), Some(PropValue::F32(2.0)));
+    set_value(&mut h, "Prop width", 4.0);
+    assert_eq!(width(&h), Some(PropValue::F32(4.0)));
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    let saved = trino_scene::Scene::load(std::path::Path::new("scenes/showcase.scene.ron"));
+    assert_eq!(saved.unwrap().entities, h.state().doc.scene.entities);
+    h.get_by_label("Enable mover").scroll_to_me();
+    h.run_steps(4);
+    crate::layout_audit::assert_clean(&mut h, size, true, "two blocks");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    while let Some(want) = steps.pop() {
+        assert_eq!(shown(&h), want, "undone one by one");
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+
+    // The second `door` of the prefab's root, in this instance.
+    let at = find(&h.state().doc.scene, "post");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let more = h.get_by_label("More");
+    more.scroll_to_me();
+    more.click_accesskit();
+    h.run_steps(8);
+    press(&mut h, "Own door #2 width");
+    set_value(&mut h, "Prop width", 7.0);
+    press(&mut h, "Own door #2 enabled");
+    press(&mut h, "Enable door #2 here");
+    let blocks = |h: &Harness<'static, App>| {
+        let inst = entity(h, "post").prefab.unwrap();
+        inst.overrides
+            .into_iter()
+            .flat_map(|o| o.blocks)
+            .collect::<Vec<_>>()
+    };
+    let want = BlockOverride {
+        kind: "door".into(),
+        nth: 1,
+        enabled: Some(false),
+        fields: vec![PropField::new("width", PropValue::F32(7.0))],
+    };
+    assert_eq!(blocks(&h), [want]);
+    let drawn: Vec<_> = h
+        .state()
+        .resolved
+        .items
+        .iter()
+        .flat_map(|i| i.blocks())
+        .cloned()
+        .collect();
+    let own: Vec<_> = drawn
+        .iter()
+        .map(|b| (b.enabled, b.get("width").cloned()))
+        .collect();
+    assert_eq!(
+        own[1..],
+        [
+            (true, Some(PropValue::F32(1.0))),
+            (false, Some(PropValue::F32(7.0)))
+        ]
+    );
+    crate::layout_audit::assert_clean(&mut h, size, true, "an instance's blocks");
+    press(&mut h, "Own door #2 width");
+    press(&mut h, "Own door #2 enabled");
+    assert_eq!(blocks(&h), [], "nothing of its own left");
+    leave_temp_project(&repo);
+}
+
+/// A project with one instance whose override has `props`, of a part that has
+/// two blocks by now, and an entity with three of a kind with a long name.
+/// `schema` writes the project's schema.
+fn long_blocks_project(
+    size: egui::Vec2,
+    schema: bool,
+) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
+    temp_project_app_with(size, |_, to| {
+        let file = to.join("assets/props.schema.ron");
+        let _ = std::fs::remove_file(&file);
+        if schema {
+            let text = r#"(version: 1, kinds: [
+                (kind: "moving_platform_carrier", fields: [(key: "speed", default: F32(1.0))]),
+                (kind: "bell", fields: [(key: "speed", default: F32(1.0))]),
+            ])"#;
+            std::fs::write(file, text).unwrap();
+        }
+        let block = |on: &str, v: f32| {
+            format!(
+                r#"(kind: "moving_platform_carrier", {on}fields: [(key: "speed", value: F32({v:?}))]),"#
+            )
+        };
+        let (one, two, off) = (
+            block("", 1.0),
+            block("", 2.0),
+            block("enabled: false, ", 3.0),
+        );
+        let scene = format!(
+            r#"(version: 13, name: "s", entities: [(name: "a", blocks: [{one}{two}{off}]),
+                (name: "post", prefab: Some((path: "prefabs/post", overrides: [
+                    (target: "", props: [(key: "speed", value: F32(5.0))])])))])"#
+        );
+        std::fs::write(to.join("scenes/showcase.scene.ron"), scene).unwrap();
+        let prefab = format!(r#"(version: 11, root: (name: "post", blocks: [{one}{two}]))"#);
+        std::fs::write(to.join("prefabs/post.prefab.ron"), prefab).unwrap();
+    })
+}
+
+/// The title of a section is cut where the window ends, and whole under the
+/// pointer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_long_kind_does_not_run_off_the_window() {
+    use crate::app::Cmd;
+    let size = egui::vec2(960.0, 600.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, true) else {
+        return;
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let title = "Props (moving_platform_carrier #3, off)";
+    h.get_by_label_contains(title).scroll_to_me();
+    h.run_steps(6);
+    crate::layout_audit::assert_clean(&mut h, size, true, "a long kind");
+    let r = h.get_by_label_contains(title).rect();
+    assert!(r.max.x <= size.x, "{r:?}");
+    h.hover_at(r.center());
+    h.run_steps(60);
+    let found = h.query_all_by_label_contains(title).count();
+    assert_eq!(found, 2, "the title and what is under the pointer");
+    leave_temp_project(&repo);
+}
+
+/// Without a schema the blocks are there all the same: moved, switched off and
+/// removed, each undone; their values as the file has them, and nothing to
+/// edit them with (issue #325).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn blocks_are_shown_without_a_schema() {
+    use crate::app::Cmd;
+    use trino_scene::PropValue;
+    let size = egui::vec2(960.0, 600.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, false) else {
+        return;
+    };
+    assert!(h.state().lib.props_schema.is_none());
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let blocks = |h: &Harness<'static, App>| -> Vec<(f32, bool)> {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "a")).unwrap();
+        let one = |b: &trino_scene::PropsComponent| match b.get("speed") {
+            Some(PropValue::F32(v)) => (*v, b.enabled),
+            other => panic!("{other:?}"),
+        };
+        e.blocks().map(one).collect()
+    };
+    let first = blocks(&h);
+    assert_eq!(first, [(1.0, true), (2.0, true), (3.0, false)]);
+    // (Seeing them changed nothing.)
+    assert!(!h.state().doc.dirty());
+    for value in ["F32(1.0)", "F32(2.0)", "F32(3.0)"] {
+        assert!(h.query_by_label(value).is_some(), "{value}");
+    }
+    assert!(h.query_by_label("Prop speed").is_none());
+    assert!(h.query_by_label("Props kind").is_none());
+    let kind = "moving_platform_carrier";
+    let mut steps = vec![first];
+    for (button, want) in [
+        (
+            format!("Move {kind} #2 up"),
+            vec![(2.0, true), (1.0, true), (3.0, false)],
+        ),
+        (
+            format!("Enable {kind} #3"),
+            vec![(2.0, true), (1.0, true), (3.0, true)],
+        ),
+        (format!("Remove {kind}"), vec![(1.0, true), (3.0, true)]),
+    ] {
+        h.get_by_label(&button).scroll_to_me();
+        h.run_steps(4);
+        crate::layout_audit::assert_clean(&mut h, size, true, &button);
+        h.get_by_label(&button).click_accesskit();
+        h.run_steps(4);
+        assert_eq!(blocks(&h), want, "{button}");
+        steps.push(want);
+    }
+    while let Some(want) = steps.pop() {
+        assert_eq!(blocks(&h), want, "undone one by one");
+        h.state_mut().cmds.push(Cmd::Undo);
+        h.run_steps(3);
+    }
+    leave_temp_project(&repo);
+}
+
+/// `props` of an override is the part's first block, whichever it is: once the
+/// part has several, a change made here names the block, and looking at it
+/// changes nothing (issue #325).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_override_of_the_first_block_is_named_when_it_changes() {
+    use crate::app::Cmd;
+    use trino_scene::{BlockOverride, Override, PropField, PropValue};
+    let size = egui::vec2(1600.0, 1000.0);
+    let Some((mut h, _tmp, repo)) = long_blocks_project(size, true) else {
+        return;
+    };
+    let overrides = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        let e = s.get(&find(s, "post")).unwrap();
+        e.prefab.as_ref().unwrap().overrides.clone()
+    };
+    let kind = "moving_platform_carrier";
+    let speed = |v| vec![PropField::new("speed", PropValue::F32(v))];
+    let old = [Override {
+        props: speed(5.0),
+        ..Override::default()
+    }];
+    let at = find(&h.state().doc.scene, "post");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    let more = h.get_by_label_contains("More");
+    more.scroll_to_me();
+    more.click_accesskit();
+    h.run_steps(8);
+    assert_eq!(overrides(&h), old);
+    assert!(!h.state().doc.dirty());
+    // Another block's change leaves it alone.
+    let press = |h: &mut Harness<'static, App>, label: &str| {
+        h.get_by_label(label).click_accesskit();
+        h.run_steps(4);
+    };
+    press(&mut h, &format!("Own {kind} #2 enabled"));
+    assert_eq!(overrides(&h)[0].props, speed(5.0));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    set_value(&mut h, "Prop speed", 6.0);
+    let named = [Override {
+        blocks: vec![BlockOverride {
+            kind: kind.into(),
+            nth: 0,
+            enabled: None,
+            fields: speed(6.0),
+        }],
+        ..Override::default()
+    }];
+    assert_eq!(overrides(&h), named);
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(overrides(&h), old);
+    // Taken out, nothing is left of it.
+    press(&mut h, &format!("Own {kind} speed"));
+    assert!(overrides(&h).iter().all(Override::is_empty));
+    leave_temp_project(&repo);
+}
+
+/// A project with over a hundred kinds and a scene of many entities (issue
+/// #325): the menu, a block's kind and a reference are found by typing, and
+/// only the rows in view are there.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_long_list_of_kinds_or_entities_is_searched() {
+    use crate::app::Cmd;
+    use trino_scene::PropValue;
+    let size = egui::vec2(1280.0, 800.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, |_, to| {
+        let kinds: String = (0..135)
+            .map(|i| {
+                format!(
+                    r#"(kind: "Kind {i}", help: "The {i}", fields: [(key: "to", default: Entity(""))]),"#
+                )
+            })
+            .collect();
+        let schema = format!("(version: 1, kinds: [{kinds}])");
+        std::fs::write(to.join("assets/props.schema.ron"), schema).unwrap();
+        let more: String = (0..300)
+            .map(|i| format!(r#"(name: "stone {i}", collider: Some((shape: Auto))),"#))
+            .collect();
+        let scene = format!(r#"(version: 11, name: "s", entities: [(name: "a"), {more}])"#);
+        std::fs::write(to.join("scenes/showcase.scene.ron"), scene).unwrap();
+    }) else {
+        return;
+    };
+    let a = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, "a")).unwrap().clone()
+    };
+    let search = |h: &mut Harness<'static, App>, text: &str| {
+        h.get_by_label("Search options").click();
+        h.run_steps(3);
+        h.get_by_label("Search options").type_text(text);
+        h.run_steps(3);
+    };
+    let at = find(&h.state().doc.scene, "a");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    click(&mut h, "Add component");
+    h.get_by_label_contains("  Props").click_accesskit();
+    h.run_steps(4);
+    assert!(h.query_by_label("Kind 0").is_some());
+    assert!(
+        h.query_by_label("Kind 134").is_none(),
+        "laid out by the row"
+    );
+    // A click in the search box closes nothing; a word anywhere, any case.
+    search(&mut h, "134 kind");
+    crate::layout_audit::assert_clean(&mut h, size, true, "the menu of many kinds");
+    assert!(h.query_by_label("Kind 0").is_none());
+    h.get_by_label("Kind 134").click_accesskit();
+    h.run_steps(4);
+    let kinds = |h: &Harness<'static, App>| -> Vec<String> {
+        a(h).blocks().map(|b| b.kind.clone()).collect()
+    };
+    assert_eq!(kinds(&h), ["Kind 134"]);
+    assert!(h.query_by_label("Search options").is_none(), "closed");
+
+    h.get_by_label("Props kind").click_accesskit();
+    h.run_steps(4);
+    search(&mut h, "77");
+    h.get_by_label("Kind 77").click_accesskit();
+    h.run_steps(4);
+    assert_eq!(kinds(&h), ["Kind 77"]);
+    let open = |h: &Harness<'static, App>| h.query_by_label("Search options").is_some();
+    assert!(!open(&h), "a pick closes the list");
+
+    h.get_by_label("Prop to").click_accesskit();
+    h.run_steps(4);
+    search(&mut h, "nothing like it");
+    assert!(h.query_by_label("Nothing with that name").is_some());
+    h.get_by_label("(none)").click_accesskit();
+    h.run_steps(4);
+    h.get_by_label("Prop to").click_accesskit();
+    h.run_steps(4);
+    // (The list opens without the words of before.)
+    search(&mut h, "stone 299");
+    // (The Hierarchy, on the left, has a row with the name.)
+    let right = h.query_all_by_label("stone 299");
+    let right = right.max_by(|a, b| a.rect().min.x.total_cmp(&b.rect().min.x));
+    right.unwrap().click_accesskit();
+    h.run_steps(4);
+    let to = a(&h).block("Kind 77", 0).unwrap().get("to").cloned();
+    assert_eq!(to, Some(PropValue::Entity("stone 299".into())));
+    assert!(!open(&h));
+    leave_temp_project(&repo);
+}
+
 /// Issue #175: one instance's own value of a key and its own place of a
 /// child, undone one by one; an override that points at nothing is said and
 /// can be taken out.
@@ -5961,6 +6400,25 @@ fn an_instance_overrides_a_key_and_a_childs_place() {
     tap(&mut h, "Own shadow");
     want.shadow = Some(Default::default());
     assert_eq!(overrides(&h), [want]);
+    // An exact rotation of its own: turned away and back, it is the one that
+    // was there, to the bit (issue #327).
+    let two = std::f32::consts::SQRT_2;
+    let given = [-0.0, two, 1e-40, two.next_up()];
+    let mut turned = overrides(&h);
+    turned[0].transform.rot = Some([0.0, 90.0, 0.0]);
+    turned[0].transform.quat = Some(given);
+    let e = h.state_mut().doc.scene.get_mut(&at).unwrap();
+    e.prefab.as_mut().unwrap().overrides = turned;
+    h.run_steps(4);
+    let bits = |h: &Harness<'static, App>| {
+        let t = overrides(h)[0].transform;
+        (t.rot, t.quat.map(|q| q.map(f32::to_bits)))
+    };
+    let was = bits(&h);
+    set_value(&mut h, "rotation Y", 9.0);
+    assert_ne!(bits(&h).1, was.1);
+    set_value(&mut h, "rotation Y", 90.0);
+    assert_eq!(bits(&h), was);
     for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 1000.0)] {
         h.set_size(size);
         h.run_steps(6);
@@ -6069,6 +6527,90 @@ fn a_save_keeps_the_comments_or_says_which_it_lost() {
     leave_temp_project(&repo);
 }
 
+/// Issue #327: an entity's exact rotation is the file's until somebody turns
+/// it, then both forms change, together and undone together; what else is
+/// saved leaves its bits alone.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_exact_rotation_follows_the_angles_and_keeps_its_bits() {
+    use crate::app::Cmd;
+    const TURNED: &str = r#"(version: 12, name: "yard", entities: [
+    (name: "door", transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 90.0, 0.0),
+        quat: (-0.0, 1.4142135, 1e-40, 1.4142137), scale: (1.0, 1.0, 1.0))), // as given
+    (name: "wall"),
+])
+"#;
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, to| {
+        std::fs::write(to.join("scenes/showcase.scene.ron"), TURNED).unwrap();
+    }) else {
+        return;
+    };
+    let file = || std::fs::read_to_string("scenes/showcase.scene.ron").unwrap();
+    let door = |h: &Harness<'static, App>| {
+        let s = &h.state().doc.scene;
+        s.get(&find(s, "door")).unwrap().transform
+    };
+    let bits = |t: trino_scene::Transform| t.quat.unwrap().map(f32::to_bits);
+    let given = door(&h);
+    let line = |t: &str| t.lines().nth(2).unwrap().to_string();
+    // Looked at, tabbed through, and another entity saved.
+    let at = find(&h.state().doc.scene, "door");
+    h.state_mut().cmds.push(Cmd::Select(Some(at)));
+    h.run_steps(4);
+    h.get_by_label_contains("Exact rotation");
+    for _ in 0..20 {
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    let wall = find(&h.state().doc.scene, "wall");
+    h.state_mut().doc.scene.get_mut(&wall).unwrap().visible = false;
+    h.run_steps(3);
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(3);
+    assert!(file().contains("visible: false"));
+    assert_eq!(line(&file()), line(TURNED));
+    assert_eq!(bits(door(&h)), bits(given));
+
+    // Turned in the Inspector: both forms, as one step.
+    set_value(&mut h, "Rotation Y", 30.0);
+    let turned = door(&h);
+    assert_eq!(turned.rot, [0.0, 30.0, 0.0]);
+    let q = trino_core::Quat::from_euler_degrees(turned.rot);
+    assert_eq!(turned.quat, Some([q.x, q.y, q.z, q.w]));
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(door(&h).rot, given.rot);
+    assert_eq!(bits(door(&h)), bits(given));
+    h.state_mut().cmds.push(Cmd::Redo);
+    h.run_steps(3);
+    assert_eq!(door(&h), turned);
+
+    // "90" typed over as "9", then "90": the angles are back where the edits
+    // began, and so are the bits; going on from there works them out again.
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    let before = h.state().doc.scene.clone();
+    set_value(&mut h, "Rotation Y", 9.0);
+    assert_ne!(bits(door(&h)), bits(given));
+    set_value(&mut h, "Rotation Y", 90.0);
+    assert_eq!((door(&h).rot, bits(door(&h))), (given.rot, bits(given)));
+    assert_eq!(h.state().doc.scene, before, "nothing changed in the end");
+    set_value(&mut h, "Rotation Y", 30.0);
+    assert_eq!(door(&h), turned);
+
+    // The door goes, and the wall, turned as it was, takes its place in the
+    // list: the bits the door began with are not the wall's.
+    let s = &mut h.state_mut().doc.scene;
+    s.entities.remove(0);
+    s.entities[0].transform = turned;
+    h.run_steps(1);
+    set_value(&mut h, "Rotation Y", 90.0);
+    let wall = h.state().doc.scene.entities[0].transform;
+    let q = trino_core::Quat::from_euler_degrees([0.0, 90.0, 0.0]);
+    assert_eq!(wall.quat, Some([q.x, q.y, q.z, q.w]));
+    leave_temp_project(&repo);
+}
+
 /// Every widget of the Props section, right and wrong values, at the smallest
 /// window and at the default one: nothing overlaps or runs off (issue #175).
 #[test]
@@ -6104,6 +6646,7 @@ fn prop_gizmos_turn_with_the_entity_and_ignore_its_scale() {
     let t = trino_scene::Transform {
         pos: [1.0, 2.0, 3.0],
         rot: [0.0, 90.0, 0.0],
+        quat: None,
         scale: [3.0, 0.5, 2.0],
     };
     let (m, at) = (t.matrix(), Vec3::new(1.0, 2.0, 3.0));

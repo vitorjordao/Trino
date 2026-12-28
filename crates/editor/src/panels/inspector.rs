@@ -42,7 +42,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
 
 // ---------------------------------------------------------------- entity --
 
+/// Where it is kept which entity the Inspector shows: document, path, name.
+const SHOWN: &str = "inspector-shows";
+
 fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
+    let name = app.doc.scene.get(path).map(|e| &e.name);
+    let shown = egui::Id::new((&app.doc.path, path, name));
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(SHOWN), shown));
     let model_names: Vec<(String, bool)> = app
         .project
         .models
@@ -181,14 +187,22 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
             let mut remove = None;
             for (i, t) in e.tags.iter().enumerate() {
-                let r = theme::pill(
-                    ui,
-                    &format!("{t}  {}", icon::X),
-                    c::ACCENT_TEXT,
-                    c::ACCENT_SOFT,
-                );
+                // One the project's list has not is a mistake.
+                let wrong = lib
+                    .tags
+                    .as_ref()
+                    .and_then(|l| l.check(&e.tags[i..=i]).pop());
+                let (fg, bg) = match wrong {
+                    Some(_) => (c::BG0, c::WARN),
+                    None => (c::ACCENT_TEXT, c::ACCENT_SOFT),
+                };
+                let r = theme::pill(ui, &format!("{t}  {}", icon::X), fg, bg);
+                let hover = match &wrong {
+                    Some(w) => format!("{w}\nClick to remove it"),
+                    None => "Remove tag".into(),
+                };
                 if r.interact(egui::Sense::click())
-                    .on_hover_text("Remove tag")
+                    .on_hover_text(hover)
                     .clicked()
                 {
                     remove = Some(i);
@@ -196,6 +210,31 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             }
             if let Some(i) = remove {
                 e.tags.remove(i);
+            }
+            // With a list, one of its names; without, any text.
+            if let Some(list) = &lib.tags {
+                let more = list.tags.iter().filter(|t| !e.tags.contains(&t.name));
+                let more: Vec<_> = more.cloned().collect();
+                ui.add_enabled_ui(!more.is_empty(), |ui| {
+                    ui.menu_button("+ tag", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for t in more {
+                                    let r = ui.button(&t.name);
+                                    let r = match t.help.is_empty() {
+                                        true => r,
+                                        false => r.on_hover_text(&t.help),
+                                    };
+                                    if r.clicked() {
+                                        e.tags.push(t.name);
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    });
+                });
+                return;
             }
             let id = ui.id().with("new-tag");
             let mut buf = ui.data_mut(|d| d.get_temp::<String>(id).unwrap_or_default());
@@ -226,7 +265,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         |ui| {
             let t = &mut e.transform;
             theme::vec3_row(ui, "Position", &mut t.pos, 0.05, "");
-            theme::vec3_row(ui, "Rotation", &mut t.rot, 0.5, "°");
+            rotation_row(ui, "Rotation", t, "");
             theme::vec3_row(ui, "Scale", &mut t.scale, 0.01, "");
             ui.horizontal(|ui| {
                 ui.add_space(64.0);
@@ -234,7 +273,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .small_button(format!("{} Reset", icon::ARROW_COUNTER_CLOCKWISE))
                     .clicked()
                 {
-                    *t = trino_scene::Transform::default();
+                    // (An entity with an exact rotation keeps having one.)
+                    *t = trino_scene::Transform {
+                        quat: t.quat.map(|_| [0.0, 0.0, 0.0, 1.0]),
+                        ..Default::default()
+                    };
                 }
                 if ui
                     .small_button("Uniform scale")
@@ -824,17 +867,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.light = None;
     }
 
-    // Props (issue #175): only a project with a schema has the section.
-    let mut remove_props = false;
-    if let (Some(p), Some(schema)) = (&mut e.props, &schema) {
-        let title = format!("Props ({})", p.kind);
-        theme::component(ui, "c-props", icon::LIST_BULLETS, c::PROPS, &title, |ui| {
-            remove_props = props::component(ui, p, schema, &prop_choices)
-        });
-    }
-    if remove_props {
-        e.props = None;
-    }
+    // Props (issue #175): a project without a schema sees them, and edits
+    // their values in the file.
+    props::blocks(ui, e, schema.as_ref(), &prop_choices);
 
     // Sound source.
     let mut remove_sound = false;
@@ -1082,16 +1117,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
-                if let (None, Some(schema)) = (&e.props, &schema)
+                if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
+                    && let Some(new) = props::kinds_menu(ui, schema)
                 {
-                    ui.menu_button(format!("{}  Props", icon::LIST_BULLETS), |ui| {
-                        for k in &schema.kinds {
-                            if ui.button(&k.kind).on_hover_text(&k.help).clicked() {
-                                e.props = Some(k.new_props());
-                            }
-                        }
-                    });
+                    let mut blocks: Vec<_> = e.blocks().cloned().collect();
+                    blocks.push(new);
+                    e.set_blocks(blocks);
                 }
                 if e.model.is_some()
                     && e.outline.is_none()
@@ -1178,6 +1210,67 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     app.keep_entity_choices(prop_choices.entities);
 }
 
+/// The angles of `t`, and under them the exact rotation when it has one
+/// (issue #327): the angles are edited, and the exact one follows. Angles that
+/// come back to where these edits began (90 typed over as 9, then 90 again)
+/// have the exact rotation they had there. `part` is which one of the entity
+/// shown it is of. The edits end when the row is not shown.
+pub(super) fn rotation_row(
+    ui: &mut egui::Ui,
+    label: &str,
+    t: &mut trino_scene::Transform,
+    part: impl egui::AsIdSalt,
+) {
+    type Turn = ([u32; 3], Option<[u32; 4]>);
+    /// Where the edits began, what the last of them left, and when.
+    type Kept = (Turn, Turn, u64);
+    let turn = |t: &trino_scene::Transform| -> Turn {
+        (t.rot.map(f32::to_bits), t.quat.map(|q| q.map(f32::to_bits)))
+    };
+    let shown = ui.data(|d| d.get_temp::<egui::Id>(egui::Id::new(SHOWN)));
+    let id = ui.id().with(("rotation-from", shown, part));
+    let now = ui.ctx().cumulative_pass_nr();
+    let from = match ui.data(|d| d.get_temp::<Kept>(id)) {
+        Some((from, last, at)) if last == turn(t) && now <= at + 2 => from,
+        _ => turn(t),
+    };
+    let had = t.rot;
+    let mut rot = t.rot;
+    theme::vec3_row(ui, label, &mut rot, 0.5, "°");
+    t.set_rot(rot);
+    if rot != had && from.0 == turn(t).0 {
+        let back = trino_scene::Transform {
+            quat: from.1.map(|q| q.map(f32::from_bits)),
+            ..*t
+        };
+        // (Not one that never was the angles' own.)
+        if back.quat_problem().is_none() && back.rotation_mismatch().is_none() {
+            *t = back;
+        }
+    }
+    if t.quat.is_some() {
+        ui.data_mut(|d| d.insert_temp::<Kept>(id, (from, turn(t), now)));
+    }
+    exact_rotation(ui, t);
+}
+
+/// What the file has beside the angles, and what is wrong with it.
+fn exact_rotation(ui: &mut egui::Ui, t: &trino_scene::Transform) {
+    let Some([x, y, z, w]) = t.quat else { return };
+    theme::prop(ui, "", |ui| {
+        let text = RichText::new("Exact rotation").size(11.5);
+        ui.label(text.color(c::TEXT_FAINT)).on_hover_text(format!(
+            "quat: ({x:?}, {y:?}, {z:?}, {w:?})\nThe entity's rotation, these bits as they \
+             are in the file (it is drawn with them scaled to length 1). Turning the \
+             entity works it out again from the angles."
+        ));
+    });
+    let wrong = t.quat_problem().map(String::from);
+    if let Some(p) = wrong.or_else(|| t.rotation_mismatch()) {
+        props::warn(ui, &p);
+    }
+}
+
 /// The prefab's own parts (in-place editing): transform and material per
 /// part, recursively. Returns true when something changed.
 fn part_source_editor(
@@ -1197,7 +1290,7 @@ fn part_source_editor(
         .show(ui, |ui| {
             let before = e.transform;
             theme::vec3_row(ui, "Position", &mut e.transform.pos, 0.05, "");
-            theme::vec3_row(ui, "Rotation", &mut e.transform.rot, 0.5, "°");
+            rotation_row(ui, "Rotation", &mut e.transform, target);
             theme::vec3_row(ui, "Scale", &mut e.transform.scale, 0.01, "");
             changed |= e.transform != before;
             if let Some(m) = &mut e.model {

@@ -396,8 +396,10 @@ Keys worth knowing (F1 lists all):
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
-  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
-  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
+  `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the
+  file as it was changes nothing of this; one that leaves it half written makes it the editor's to write again.
+  A save that ends in the middle leaves what it wrote in `Doc::half`. `Doc::save` is the only way from a document to its
   file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
   something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
   on the way to does not happen; Play asks `Doc::may_write` with nothing to save too. The text of a prefab's

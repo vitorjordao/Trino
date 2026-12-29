@@ -67,7 +67,9 @@ several entities are copied.
    on the way to something else, which is Play or going back from a prefab, never does, and what it was on the
    way to does not happen. Play is refused with nothing to save too: the game reads the file, so it would run
    what is not on the screen. Going back from a prefab with nothing of its own to write saves nothing, and
-   goes: the other program's text stays. A text that cannot be read is never replaced, by any save: somebody is mending it.
+   goes: the other program's text stays. A text that cannot be read is not replaced by a save: somebody is mending it.
+   Two things do replace one: Recover, whose question says so, and a save over a file that the editor's own save left
+   half written. A write that fails and leaves the file as it was changes nothing of this.
    A prefab whose file cannot be read is not opened, since the library still has the one before it, and nothing
    writes over it from the scene. ADR 0105 section 5 holds the same for each file of a level.
 
@@ -100,4 +102,4 @@ several entities are copied.
 - The order of rows is changed with the pointer only: no key and no item of a menu moves one up or down. A
   screen reader hears the same name for a row the search found and for one shown for what is under it.
 - Groups closed in the Hierarchy stay closed when their place changes: they are followed by name through
-  an edit, an undo or a change of the file from outside.
+  an edit, an undo or a change of the file from outside. So is the row of a level's file, by the file's name.

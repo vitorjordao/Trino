@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::prefab::{Prefab, PrefabInstance, apply_overrides};
+use crate::prefab::{Around, Prefab, PrefabInstance, apply_overrides};
 use crate::{Entity, MaterialDef, Scene};
 
 pub const MATERIALS_DIR: &str = "assets/materials";
@@ -260,6 +260,24 @@ impl Library {
             both.map(move |p| of_prefab(name, p))
         })
         .collect()
+    }
+
+    /// Tell `f` what `instance` expands to, with its prefab `around` too
+    /// meanwhile. Not in a circle, where a scene draws nothing.
+    pub(crate) fn inside(
+        &self,
+        instance: &PrefabInstance,
+        around: &mut Around,
+        f: impl FnOnce(&Entity, &mut Around),
+    ) {
+        if around.is_circle(&instance.path) {
+            return;
+        }
+        if let Ok((root, _)) = self.expand(instance) {
+            let added = around.enter(instance, &self.prefabs[&instance.path].root, &root);
+            f(&root, around);
+            around.leave(added);
+        }
     }
 
     /// "Make instance real": replace the prefab link on the entity at

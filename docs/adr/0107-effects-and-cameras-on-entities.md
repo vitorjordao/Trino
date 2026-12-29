@@ -149,12 +149,18 @@ from the project's files, the 64 nearest to the eye of those that play something
   - Unpack Prefab, which makes the instance's cameras other entities' own;
   - one that may be any of several alike: put exactly where another like it is, or of two equal in every
     field, place too, in one list, when either is deleted or put elsewhere. One of several alike under
-    another parent is found again only when nothing else changed.
+    another parent is found again only when nothing else changed;
+  - one of several entities alike, when more than one entity was moved at once. Each kept its place in what
+    holds it, so one with a place of its own is known by it. One without is by what holds it, when that is
+    known and no other like it came there or left. So the camera of a copied car is known by its car, and
+    is not when the two cars are alike too.
 
-  So after one edit the view is through its camera or through none. Two things cannot be told, and there it
+  So after one edit the view is through its camera or through none. Three things cannot be told, and there it
   can be another without a word:
   - two entities equal in every field, in one place of the world. Put one before the other in a list and the
     scene is the same as it was. The picture is the same through both, until one of them is edited;
+  - several entities moved at once, when moving one of them alone makes the same scene (one or two in a
+    million random moves of a few entities that are nearly all alike);
   - several edits that come as one: a file another program wrote, or the undo of two commands of one frame.
     (The commands of a frame are taken in one by one.) If the camera is gone and one like it has come, it is
     taken for the same, moved.

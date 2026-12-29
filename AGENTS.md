@@ -736,6 +736,12 @@ since #122.
     that names something and is not in `multi::NO_DEFAULT`.
   - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
   - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
+- **Copies, moves and searches of entities (2026-12-28, ADR 0110, issue #333):** no format changes.
+  `trino_scene::clip` copies entities as text, pastes, duplicates and moves them (`Scene::{move_to, take,
+  duplicate}`): a reference among the copies is to the copy, any other stays. They take the `Library`: a
+  portal may name a cell inside an instance. `trino_scene::search` is the
+  Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
+  an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -1189,7 +1195,7 @@ since #122.
   - A warning of `resolve` stops a bake: a new one is only for what no older file could say. What always did
     nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
   - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
-    file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
+    file's prefabs around it (`prefab::Around`), or a prefab under a part of itself is a false circle.
   - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
   - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept,prefab_told}.rs` (helpers in
     `prefabs/mod.rs`), and `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a

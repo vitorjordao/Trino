@@ -175,7 +175,7 @@ fn the_projects_tags_are_offered_and_a_typo_is_a_problem() {
     let app = h.state_mut();
     let e = app.doc.scene.get_mut(&crate_).unwrap();
     e.tags.push("tresure".into());
-    app.save_doc().unwrap();
+    app.save_doc(crate::doc::Saving::Asked).unwrap();
     wait_for(&mut h, "the check of the save", |a| {
         !a.problems.running() && a.problems.checked.is_some()
     });

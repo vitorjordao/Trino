@@ -95,6 +95,24 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
+- **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
+  #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
+  changes it does not show; and the first save after that is refused, with what to do, whether it is Save,
+  Save All or the one offered when a tab or the window closes. The next one replaces it. A text that cannot
+  be read, one with the marks of a merge for example, is held to the same. A prefab with such a file is not
+  opened, and nothing that changes a prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes
+  over one.
+- **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
+  Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
+  happens: Play used to say it in the Console alone and start the game with the file as it was. Nor does
+  Play start with nothing to save while the file has changes that were refused: they are not on the screen.
+- **Save All goes on when one document cannot be saved** (editor): the others are, and the comments they
+  lost are listed.
+- **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.
+- **An undo in the editor selects the entity that was active before the edit** (GitHub #333). It kept the
+  place the edit left selected, where another entity may be. The rest of the selection is dropped, as before.
+- **Taking an entity out keeps the comments over it that are about none** (an empty line after them) also
+  when the next one is on its line: the save wrote the whole file again, without its comments.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
   again, inside its range and rounded to the decimals shown.
 - **`cargo xtask scene export` fails when a prefab, a material or the props schema doesn't load**, as
@@ -213,6 +231,21 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
   Allow is pressed there. Play waits for it, and does not start when it fails.
 - **Pause and Step in Play here**, with the same keys.
+- **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,
+  [ADR 0110](docs/adr/0110-hierarchy-clipboard-and-search.md)):
+  - rows dropped between two others go there, at the level the line shows, and a row of the selection takes
+    all of it along, in its order;
+  - Shift + click selects a range (it did what Ctrl + click does), Shift + C the children;
+  - the search takes `tag:hazard`, `kind:patrol`, `has:light` and `field:speed>3` beside words of the name, and
+    Enter or Select All Matching selects what it finds;
+  - several entities are copied, cut and pasted at once with what is under them. References among the copies
+    are to the copies, also with Duplicate and Array, and a portal joins the cells copied with it, in
+    instances too; those to other entities stay as they were;
+  - a text with what no entity has (a whole scene, a component of a newer version) is refused, not pasted
+    without it;
+  - Duplicate in Place (Ctrl + Shift + D) leaves the copy where the original is.
+
+  For tools in Rust: `trino_scene::{clip, search}` and `Scene::{take, move_to, duplicate}`.
 - **Transform tools in the editor's Scene view** (GitHub #332, [ADR 0101](docs/adr/0101-transform-tools.md)):
   - world or local axes (X), and the active entity's origin or the selection's center as the pivot (Z);
     Rotate and Scale take the whole selection, under rotated, scaled and mirrored parents;

@@ -21,7 +21,6 @@ use trino_core::{Aabb, Mat34, Vec3};
 use trino_scene::{Scene, Transform};
 
 use super::turn::{self, M3, V3, apply, column, len, mul, transposed, v3, vec3};
-use crate::ops;
 
 /// A scale never goes under this: from zero no drag brings it back.
 const MIN_SCALE: f64 = 0.001;
@@ -142,7 +141,7 @@ impl Group {
     /// so is one whose parent has a scale of zero: nowhere in the world is
     /// a place it can go to.
     pub fn new(scene: &Scene, paths: &[Vec<usize>]) -> Group {
-        let members = ops::top_level(paths)
+        let members = trino_scene::clip::top_level(paths)
             .into_iter()
             .filter_map(|path| {
                 let start = scene.get(&path)?.transform;
@@ -285,7 +284,7 @@ mod tests {
     }
 
     fn at(s: &Scene, path: &[usize]) -> Vec3 {
-        ops::world_position(s, path).unwrap()
+        crate::ops::world_position(s, path).unwrap()
     }
 
     /// The entity's axes in the world with their lengths, exactly.

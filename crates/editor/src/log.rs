@@ -225,6 +225,13 @@ impl Log {
         self.toasts.clear();
     }
 
+    /// Is an error with this in it on the screen?
+    #[cfg(test)]
+    pub fn shows_error(&self, text: &str) -> bool {
+        let mut errors = self.toasts.iter().filter(|t| t.level == Level::Error);
+        errors.any(|t| t.text.contains(text))
+    }
+
     /// Paint live toasts; returns true while any is animating.
     pub fn show_toasts(&mut self, ctx: &egui::Context) -> bool {
         self.toasts

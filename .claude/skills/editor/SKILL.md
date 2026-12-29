@@ -385,8 +385,23 @@ Keys worth knowing (F1 lists all):
 - Ctrl+K: the command palette, with every menu action searchable.
 - Ctrl+Shift+P / Esc: start / stop Play here. F9: pause or go on; F10: one step (Play here, or a
   game that takes them).
-- Ctrl/Shift+click: multi-select. Esc or Shift+D: deselect (the Inspector shows the
-  scene's settings).
+- Ctrl/Shift+click in the Scene view: multi-select; in the Hierarchy Shift+click is a range. Shift+C: the
+  children. Esc or Shift+D: deselect (the Inspector shows the scene's settings).
+- **Hierarchy** (`panels/hierarchy.rs`, ADR 0110): a row's upper and lower quarter are the edge between two
+  rows, its middle the row. `Outline::edge` says which place an edge and a level are (its test puts a row at
+  every one and looks where it comes out). A drag carries a `RowDrag { row, paths }`: a field that takes one
+  entity reads `row` (`theme::dropped::<RowDrag>`). A `Line` with a `part` is a row that is no entity of the
+  document. The search is `trino_scene::search`: a new component does not compile until `has:` has a name for it.
+- **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
+  rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
+  cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
+- **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
+  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
+  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
+  something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
+  on the way to does not happen; Play asks `Doc::may_write` with nothing to save too. The text of a prefab's
+  file is read with `prefab_text`, to open it as to write over it: the library keeps the last good one.
 - **GameObject › Arrange**: align, distribute, array, drop to surface.
 - Dropping a `.glb`, `.gltf` or `.png` on the window imports it and writes the
   manifest entry.

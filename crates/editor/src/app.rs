@@ -12,6 +12,7 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke, Vec2};
 use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
+use trino_scene::clip::{Clip, top_level};
 use trino_scene::{
     Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Resolved, Scene,
     SpriteComponent, resolve,
@@ -20,7 +21,7 @@ use trino_scene::{
 use crate::census::Census;
 use crate::changes::Noted;
 use crate::dialogs::{Dialog, Named};
-use crate::doc::{Doc, DocKind};
+use crate::doc::{Doc, DocKind, Saving};
 use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
@@ -155,6 +156,13 @@ pub enum Cmd {
         from: Vec<usize>,
         to: Option<Vec<usize>>,
     },
+    /// Take entities, in the order of the tree, to a place among the children
+    /// of `to` (`None`: the root): before its number `at`, or after the last.
+    Move {
+        paths: Vec<Vec<usize>>,
+        to: Option<Vec<usize>>,
+        at: usize,
+    },
     MakePrefab(Vec<usize>, String),
     Unpack(Vec<usize>),
     EditPrefab(String),
@@ -268,6 +276,16 @@ pub enum Cmd {
     /// Delete / duplicate everything selected.
     DeleteSelection,
     DuplicateSelection,
+    /// The same, with the copies where their originals are.
+    DuplicateInPlace,
+    /// Everything selected on the clipboard, as RON.
+    CopySelection,
+    /// What was on the clipboard, in the open document.
+    PasteEntities(Box<Clip>),
+    /// The children of what is selected, in its place.
+    SelectChildren,
+    /// Everything the Hierarchy's search finds.
+    SelectMatching,
     Align(usize, crate::ops::AlignTo),
     Distribute(usize),
     /// Array: `count` copies of the active entity, `step` apart.
@@ -385,19 +403,39 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
+        "Hierarchy",
+        &[
+            (
+                "Drag onto a row",
+                "Put the entity, or the selection it is in, under it",
+            ),
+            (
+                "Drag between rows",
+                "Put it there; further left is a level up",
+            ),
+            ("Shift + click", "Select from the active entity to the row"),
+            ("Ctrl + click", "Add to / remove from the selection"),
+            (
+                "Enter in the search",
+                "Select all it finds (tag: kind: has: field: ask for more than names)",
+            ),
+        ],
+    ),
+    (
         "File and edit",
         &[
             ("Ctrl+N / Ctrl+O", "New scene / open scene"),
             ("Ctrl+S / Ctrl+Shift+S", "Save / save as"),
             ("Ctrl+Z / Ctrl+Y", "Undo / redo"),
-            ("Ctrl+D", "Duplicate"),
+            ("Ctrl+D / Ctrl+Shift+D", "Duplicate / duplicate in place"),
             (
                 "Ctrl+C / Ctrl+X / Ctrl+V",
-                "Copy / cut / paste an entity as RON text (works with AI chats)",
+                "Copy / cut / paste the selection as RON text (works with AI chats)",
             ),
             ("Del", "Delete"),
             ("F2", "Rename"),
             ("Ctrl+A / Shift+D", "Select all / deselect all"),
+            ("Shift+C", "Select the children of the selection"),
             ("Esc", "Deselect (the Inspector shows the scene's settings)"),
             ("Ctrl+K", "Command palette (every action, searchable)"),
         ],
@@ -483,6 +521,27 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
         n += 1;
     }
     path
+}
+
+/// The text of a prefab's file, to open it or to write over it. Not when it can not
+/// be read (the marks of a merge, say): the library still has the one before it.
+pub(crate) fn prefab_text(file: &Path) -> Result<String, String> {
+    let not = |e: &dyn std::fmt::Display| {
+        let file = file.display();
+        Err(format!(
+            "{file} can not be read, and stays as it is. Correct it first: {e}"
+        ))
+    };
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        // (Written in UTF-16 by another program, say.)
+        Err(e) => return not(&e),
+    };
+    match Prefab::from_ron(&text) {
+        Err(e) if !text.is_empty() => not(&e),
+        _ => Ok(text),
+    }
 }
 
 /// A document's file text as its scene (a prefab is a one-root scene).
@@ -1826,7 +1885,7 @@ impl App {
     /// Write a prefab over its file, keeping what the file says around what
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
-        let disk = std::fs::read_to_string(&file).unwrap_or_default();
+        let disk = prefab_text(&file)?;
         if prefab.base.is_none()
             && let Ok(there) = Prefab::from_ron(&disk)
         {
@@ -1956,6 +2015,7 @@ impl App {
             let text = std::fs::read_to_string(&p).ok();
             if let Some(t) = &text
                 && self.written.get(&p) == Some(t)
+                && !self.takes_now(&p)
             {
                 continue; // our own write, or content we already loaded
             }
@@ -2127,10 +2187,8 @@ impl App {
                     Ok(Some(logical)) => {
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
-                        if self.doc.path == p
-                            && *self.doc.disk_text != *text.as_deref().unwrap_or_default()
-                        {
-                            self.external_doc_change(&p, text.clone());
+                        if self.doc.path == p {
+                            self.external_doc_change(&p, text);
                         }
                         self.log.toast(
                             Level::Ok,
@@ -2138,6 +2196,7 @@ impl App {
                         );
                     }
                     Ok(None) => {}
+                    Err(_) if self.doc.path == p => self.external_doc_change(&p, text),
                     Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".scene.ron") {
@@ -2174,6 +2233,39 @@ impl App {
         }
     }
 
+    /// Every open document: the one in front, the scene under a prefab and those
+    /// in tabs.
+    fn docs(&self) -> impl Iterator<Item = &Doc> {
+        let others = self.parked.iter().chain(&self.open_docs);
+        std::iter::once(&self.doc).chain(others)
+    }
+
+    /// Was the text of the file at `path` refused over unsaved edits that are
+    /// gone now? (The same text may come again: an undo, and a second save.)
+    fn takes_now(&self, path: &Path) -> bool {
+        self.docs().any(|d| d.path == path && d.takes_now())
+    }
+
+    /// Once a frame, over the texts of other programs that were refused. The
+    /// edits one was refused for are gone: say that what is shown is not what the
+    /// file has. (Not loaded by itself: the edits are a redo away, and loading
+    /// would end that.)
+    fn look_at_refused(&mut self) {
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        for d in std::iter::once(&mut self.doc).chain(others) {
+            if d.left_untold() {
+                self.log.toast(
+                    Level::Warn,
+                    format!(
+                        "{} has another program's changes, not shown here: {}",
+                        d.path.display(),
+                        d.how_to_load()
+                    ),
+                );
+            }
+        }
+    }
+
     fn external_doc_change(&mut self, path: &Path, text: Option<String>) {
         let Some(text) = text else {
             return;
@@ -2191,15 +2283,17 @@ impl App {
             return;
         };
         if *text == *doc.disk_text {
+            doc.refuse_nothing();
             return;
         }
         if doc.dirty() {
+            doc.refuse();
             self.log.toast(
                 Level::Warn,
                 format!(
-                    "{} changed on disk, but you have unsaved edits: Save keeps yours, \
-                     File › Revert loads the file's",
-                    path.display()
+                    "{} changed on disk, but you have unsaved edits: Save keeps yours; {}",
+                    path.display(),
+                    doc.how_to_load()
                 ),
             );
             return;
@@ -2212,9 +2306,11 @@ impl App {
                     format!("{} reloaded (external change)", path.display()),
                 );
             }
-            Err(e) => self
-                .log
-                .toast(Level::Error, format!("external change is invalid: {e}")),
+            Err(e) => {
+                doc.refuse();
+                self.log
+                    .toast(Level::Error, format!("external change is invalid: {e}"));
+            }
         }
     }
 
@@ -2268,23 +2364,40 @@ impl App {
                 if self.doc.is_prefab() {
                     sel.retain(|p| p != &[0]);
                 }
-                let gone = crate::ops::remove_many(&mut self.doc.scene, &sel);
+                if sel.is_empty() {
+                    return Err("the prefab root cannot be deleted".into());
+                }
+                let gone = self.doc.scene.take(&sel);
                 self.doc.select_only(None);
-                self.log.info(format!("deleted {}", gone.join(", ")));
+                self.log.info(format!("deleted {}", named(&gone)));
             }
-            Cmd::DuplicateSelection => {
-                let mut sel = self.doc.selection();
-                if self.doc.is_prefab() {
-                    sel.retain(|p| p != &[0]);
+            Cmd::DuplicateSelection => self.duplicate(self.doc.selection(), 1.0)?,
+            Cmd::DuplicateInPlace => self.duplicate(self.doc.selection(), 0.0)?,
+            Cmd::SelectChildren => {
+                let scene = &self.doc.scene;
+                let mut all = Vec::new();
+                for p in self.doc.selection() {
+                    let n = scene.get(&p).map_or(0, |e| e.children.len());
+                    all.extend((0..n).map(|i| [&p[..], &[i]].concat()));
                 }
-                // Back to front so earlier paths stay valid.
-                sel.sort();
-                let mut new = Vec::new();
-                for path in sel.iter().rev() {
-                    let copies = crate::ops::array(&mut self.doc.scene, path, 1, [1.0, 0.0, 0.0]);
-                    new.extend(copies);
+                if all.is_empty() {
+                    return Err("nothing is under what is selected".into());
                 }
-                self.doc.select_many(new);
+                all.sort();
+                self.doc.select_many(all);
+            }
+            Cmd::SelectMatching => {
+                let mut outline = std::mem::take(&mut self.outline);
+                outline.follow(self);
+                let found = outline.found().map(<[_]>::to_vec).map_err(str::to_string);
+                self.outline = outline;
+                let found = found?;
+                if found.is_empty() {
+                    return Err("the Hierarchy's search finds nothing".into());
+                }
+                self.log.info(format!("selected {} entities", found.len()));
+                self.doc.select_many(found);
+                self.asset_sel = None;
             }
             Cmd::Align(axis, to) => {
                 let sel = self.doc.selection();
@@ -2307,7 +2420,12 @@ impl App {
                     .active()
                     .cloned()
                     .ok_or("select an entity to array")?;
-                let new = crate::ops::array(&mut self.doc.scene, &sel, count, step);
+                if self.doc.is_prefab() && sel == [0] {
+                    return Err("array the prefab's children, not its root".into());
+                }
+                let refs = self.doc.refs();
+                let scene = &mut self.doc.scene;
+                let new = crate::ops::array(scene, &sel, count, step, refs, &self.lib);
                 self.log.info(format!("array: {} copies", new.len()));
                 let mut all = vec![sel];
                 all.extend(new);
@@ -2346,6 +2464,10 @@ impl App {
             Cmd::ApplyOverrides(path) => {
                 let entity = self.doc.scene.get(&path).cloned();
                 let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
+                // (Asked first: once applied, the instance has none left.)
+                if let Some(inst) = instance {
+                    prefab_text(&Library::prefab_file(Path::new(""), &inst.path))?;
+                }
                 let known = instance.and_then(|i| self.lib.prefabs.get(&i.path));
                 let known = known.cloned();
                 let given = self
@@ -2469,46 +2591,20 @@ impl App {
                 self.doc.select_only(None);
                 self.log.info(format!("deleted {}", e.name));
             }
-            Cmd::Duplicate(path) => {
-                if self.doc.is_prefab() && path == [0] {
-                    return Err("duplicate the prefab's children, not its root".into());
-                }
-                let mut e = self
-                    .doc
-                    .scene
-                    .get(&path)
-                    .cloned()
-                    .ok_or("nothing to duplicate")?;
-                e.name = self.doc.scene.unique_name(&e.name);
-                e.transform.pos[0] += 1.0;
-                let list = self.doc.scene.siblings_mut(&path).ok_or("bad path")?;
-                let at = path.last().unwrap() + 1;
-                list.insert(at, e);
-                let mut new = path.clone();
-                *new.last_mut().unwrap() = at;
-                self.doc.select_only(Some(new));
-            }
-            Cmd::Reparent { from, to } => {
-                if self.doc.is_prefab() && (from == [0] || to.is_none()) {
-                    return Err("a prefab has a single root".into());
-                }
-                let new = self
-                    .doc
-                    .scene
-                    .reparent(&from, to.as_deref())
-                    .ok_or("cannot move an entity into itself")?;
-                self.doc.select_only(Some(new));
-            }
+            Cmd::Duplicate(path) => self.duplicate(vec![path], 1.0)?,
+            Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
+            Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MakePrefab(path, name) => {
                 if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
                     return Err(format!("`{name}` is not a valid prefab name"));
                 }
                 let logical = format!("prefabs/{name}");
-                if self.lib.prefabs.contains_key(&logical) {
+                // (A file that can not be read is not in the library.)
+                let file = Library::prefab_file(Path::new(""), &logical);
+                if self.lib.prefabs.contains_key(&logical) || file.exists() {
                     return Err(format!("{logical} already exists"));
                 }
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
-                let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file.clone(), prefab.to_ron())?;
                 self.after_save.saved(&file);
                 self.log
@@ -2528,12 +2624,20 @@ impl App {
             Cmd::EditPrefab(logical) => {
                 let known = self.lib.prefabs.get(&logical);
                 crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
+                let path = Library::prefab_file(Path::new(""), &logical);
+                // (Asked before anything moves.)
+                if let Ok(there) = Prefab::from_ron(&prefab_text(&path)?) {
+                    // (It may be one that the library has not read yet.)
+                    crate::doc::not_a_variant(&logical, &there)?;
+                }
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
-                let prefab = self.lib.prefabs[&logical].clone();
-                let path = Library::prefab_file(Path::new(""), &logical);
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                let known = self.lib.prefabs.get(&logical).ok_or("unknown prefab")?;
+                // The file may be newer than the library, and it is its text that
+                // a save takes for the one that was opened.
+                let text = prefab_text(&path)?;
+                let prefab = Prefab::from_ron(&text).unwrap_or_else(|_| known.clone());
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
                 self.parked = Some(std::mem::replace(&mut self.doc, doc));
                 self.scene_view.look_through(None);
@@ -2550,7 +2654,7 @@ impl App {
                     return Ok(());
                 }
                 if self.doc.dirty() {
-                    self.save_doc()?;
+                    self.save_doc(Saving::OnTheWay)?;
                 }
                 if let Some(scene) = self.parked.take() {
                     self.scene_view.look_through(None);
@@ -2568,15 +2672,21 @@ impl App {
                     self.scene_view.cam.focus(c, r);
                 }
             }
-            Cmd::Copy(path) => {
-                let e = self.doc.scene.get(&path).ok_or("nothing selected")?;
-                let text = ron::ser::to_string_pretty(e, trino_scene::pretty_config())
-                    .map_err(|e| e.to_string())?;
-                ctx.copy_text(text);
-                self.log.toast(
-                    Level::Ok,
-                    format!("{} copied {} as RON", icon::COPY, e.name),
-                );
+            Cmd::Copy(path) => self.copy(ctx, &[path])?,
+            Cmd::CopySelection => self.copy(ctx, &self.doc.selection())?,
+            Cmd::PasteEntities(clip) => {
+                // Beside what is selected, after its last sibling.
+                let mut parent = self.doc.sel.active().cloned();
+                parent.as_mut().map(Vec::pop);
+                let mut parent = parent.filter(|p| !p.is_empty());
+                if self.doc.is_prefab() && parent.is_none() {
+                    parent = Some(vec![0]);
+                }
+                let refs = self.doc.refs();
+                let scene = &mut self.doc.scene;
+                let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs, &self.lib);
+                self.doc.select_many(new.ok_or("cannot create there")?);
+                self.asset_sel = None;
             }
             Cmd::CopyValues(part) => {
                 let e = self.doc.sel.active();
@@ -2978,7 +3088,7 @@ impl App {
                 scene.entities.push(ground);
                 // The scene in front stays open in its tab, edits and all.
                 self.show_scene(Doc::scene(path, scene, String::new()));
-                self.save_doc()?;
+                self.save_doc(Saving::Asked)?;
             }
             Cmd::PickScene => {
                 self.scene_picker = Some(ScenePicker::new(&self.project.root));
@@ -2994,10 +3104,11 @@ impl App {
                 if path.exists() || self.scene_is_open(&path) {
                     return Err(format!("{} already exists", path.display()));
                 }
-                let old = std::mem::replace(&mut self.doc.path, path.clone());
+                let old = self.doc.path.clone();
+                let back = self.doc.move_file(path.clone());
                 self.doc.scene.name = name;
-                if let Err(e) = self.save_doc() {
-                    self.doc.path = old;
+                if let Err(e) = self.save_doc(Saving::Asked) {
+                    back(&mut self.doc);
                     return Err(e);
                 }
                 if let Some(cam) = self.scene_cams.remove(&old) {
@@ -3053,7 +3164,7 @@ impl App {
                 let from = crate::ops::world_position(&self.doc.scene, &active)
                     .ok_or("the selection is gone")?;
                 let delta = self.scene_view.cam.target - from;
-                for p in crate::ops::top_level(&paths) {
+                for p in top_level(&paths) {
                     if let Some(w) = crate::ops::world_position(&self.doc.scene, &p) {
                         crate::ops::set_world_position(&mut self.doc.scene, &p, w + delta);
                     }
@@ -3183,7 +3294,7 @@ impl App {
                     format!("{} exported {}", icon::CODE, out.display()),
                 );
             }
-            Cmd::Save => self.save_doc()?,
+            Cmd::Save => self.save_doc(Saving::Asked)?,
             Cmd::Undo => {
                 if self.doc.undo() {
                     self.log.info("undo");
@@ -3348,55 +3459,68 @@ impl App {
 
     /// Whether any open document has edits its file lacks.
     pub fn any_dirty(&self) -> bool {
-        self.doc.dirty()
-            || self.parked.as_ref().is_some_and(Doc::dirty)
-            || self.open_docs.iter().any(Doc::dirty)
+        self.docs().any(Doc::dirty)
     }
 
-    /// Write every open document that has unsaved edits.
+    /// Write every open document that has unsaved edits. One that can not be
+    /// does not hold back the others; the error is the last one's.
     pub fn save_all(&mut self) -> Result<(), String> {
+        let unsaved = self.docs().filter(|d| d.dirty());
+        let unsaved: Vec<PathBuf> = unsaved.map(|d| d.path.clone()).collect();
         let mut saved = Vec::new();
-        if self.doc.dirty() {
-            self.save_doc()?;
-            saved.push(self.doc.path.clone());
-        }
-        let mut lost = Vec::new();
-        let others = self.parked.iter_mut().chain(&mut self.open_docs);
-        for d in others.filter(|d| d.dirty()) {
-            lost.push((d.path.clone(), d.save()?));
-            self.written.insert(d.path.clone(), d.disk_text.to_string());
-            self.after_save.saved(&d.path);
-        }
-        for (path, lost) in lost {
-            self.warn_lost(&path, &lost);
-            saved.push(path);
+        let mut failed = None;
+        for path in unsaved {
+            let did = match self.doc.path == path {
+                true => self.save_doc(Saving::Asked),
+                false => self.save_open(&path, Saving::Asked),
+            };
+            match did {
+                Ok(()) => saved.push(path),
+                Err(e) => {
+                    if let Some(e) = failed.replace(e) {
+                        self.log.toast(Level::Error, e);
+                    }
+                }
+            }
         }
         if !saved.is_empty() {
             self.check_files(saved);
         }
         self.keep_unsaved();
         self.flush_pending();
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 
-    pub fn save_doc(&mut self) -> Result<(), String> {
-        let path = self.doc.path.clone();
-        let lost = self.doc.save()?;
+    /// Save the open document at `path`, in front or not, with all that goes
+    /// with it wherever it is.
+    fn save_open(&mut self, path: &Path, by: Saving) -> Result<(), String> {
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        let mut open = std::iter::once(&mut self.doc).chain(others);
+        let doc = open.find(|d| d.path == path);
+        let doc = doc.ok_or_else(|| format!("{} is not open", path.display()))?;
+        let lost = doc.save(by)?;
         self.written
-            .insert(path.clone(), self.doc.disk_text.to_string());
-        self.after_save.saved(&path);
-        if let DocKind::Prefab { logical } = &self.doc.kind
-            && let Some(root) = self.doc.scene.entities.first()
+            .insert(path.to_path_buf(), doc.disk_text.to_string());
+        self.after_save.saved(path);
+        if let DocKind::Prefab { logical } = &doc.kind
+            && let Some(root) = doc.scene.entities.first()
         {
             // (With the variants that come from it.)
             self.lib
                 .insert_prefab(logical.clone(), Prefab::new(root.clone()));
         }
+        self.warn_lost(path, &lost);
+        Ok(())
+    }
+
+    /// Save the document in front.
+    pub fn save_doc(&mut self, by: Saving) -> Result<(), String> {
+        let path = self.doc.path.clone();
+        self.save_open(&path, by)?;
         self.log.toast(
             Level::Ok,
             format!("{} saved {}", icon::FLOPPY_DISK, path.display()),
         );
-        self.warn_lost(&path, &lost);
         self.check_saved();
         self.keep_unsaved();
         Ok(())
@@ -3417,6 +3541,58 @@ impl App {
         self.pasting = Some((to, ctx.cumulative_pass_nr()));
         ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
         ctx.request_repaint();
+    }
+
+    fn copy(&mut self, ctx: &egui::Context, paths: &[Vec<usize>]) -> Result<(), String> {
+        let clip = Clip::of(&self.doc.scene, paths, self.doc.refs(), &self.lib);
+        if clip.entities.is_empty() {
+            return Err("nothing selected".into());
+        }
+        ctx.copy_text(clip.to_ron());
+        let what = named(&clip.entities);
+        self.log
+            .toast(Level::Ok, format!("{} copied {what} as RON", icon::COPY));
+        Ok(())
+    }
+
+    /// Copies of entities, each beside its own and `dx` along X from it.
+    fn duplicate(&mut self, mut paths: Vec<Vec<usize>>, dx: f32) -> Result<(), String> {
+        if self.doc.is_prefab() {
+            paths.retain(|p| p != &[0]);
+            if paths.is_empty() {
+                return Err("duplicate the prefab's children, not its root".into());
+            }
+        }
+        let refs = self.doc.refs();
+        let aside = |e: &mut Entity| e.transform.pos[0] += dx;
+        let new = (self.doc.scene).duplicate(&paths, refs, &self.lib, aside);
+        if new.is_empty() {
+            return Err("nothing to duplicate".into());
+        }
+        self.doc.select_many(new);
+        Ok(())
+    }
+
+    /// Take entities to a place among the children of `to`.
+    fn move_to(
+        &mut self,
+        paths: Vec<Vec<usize>>,
+        to: Option<Vec<usize>>,
+        at: usize,
+    ) -> Result<(), String> {
+        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| p == &[0])) {
+            return Err("a prefab has a single root".into());
+        }
+        // The active entity stays the active one.
+        let active = self.doc.sel.active().map(Vec::as_slice).unwrap_or_default();
+        let active = top_level(&paths).iter().position(|p| p == active);
+        let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
+        let mut new = new.ok_or("cannot move an entity into itself")?;
+        if let Some(active) = active {
+            new[..=active].rotate_right(1);
+        }
+        self.doc.select_many(new);
+        Ok(())
     }
 
     fn handle_paste(&mut self, ctx: &egui::Context) {
@@ -3464,18 +3640,8 @@ impl App {
                 }
                 return;
             }
-            match ron::from_str::<Entity>(&text) {
-                Ok(e) => {
-                    let parent = self.doc.sel.active().and_then(|p| {
-                        let mut p = p.clone();
-                        p.pop();
-                        (!p.is_empty()).then_some(p)
-                    });
-                    self.cmds.push(Cmd::Create {
-                        parent,
-                        entity: Box::new(e),
-                    });
-                }
+            match Clip::from_ron(&text) {
+                Ok(clip) => self.cmds.push(Cmd::PasteEntities(Box::new(clip))),
                 Err(e) => self.log.toast(
                     Level::Warn,
                     format!("clipboard is not an entity (RON): {e}"),
@@ -3651,19 +3817,38 @@ impl App {
                 ) {
                     self.cmds.push(Cmd::Select(None));
                 }
+                let (glyph, keys) = (icon::TREE_STRUCTURE, "Shift+C");
+                if item(ui, sel.is_some(), glyph, "Select Children", keys) {
+                    self.cmds.push(Cmd::SelectChildren);
+                }
+                let searching = !self.hierarchy_filter.trim().is_empty();
+                let glyph = icon::MAGNIFYING_GLASS;
+                if item(ui, searching, glyph, "Select All Matching", "") {
+                    self.cmds.push(Cmd::SelectMatching);
+                }
                 ui.separator();
                 if item(ui, sel.is_some(), icon::CODE, "Copy as RON", "Ctrl+C") {
-                    self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
+                    self.cmds.push(Cmd::CopySelection);
                 }
                 if item(ui, sel.is_some(), icon::SCISSORS, "Cut", "Ctrl+X") {
-                    self.cmds.push(Cmd::Copy(sel.clone().unwrap()));
-                    self.cmds.push(Cmd::Delete(sel.clone().unwrap()));
+                    self.cmds.push(Cmd::CopySelection);
+                    self.cmds.push(Cmd::DeleteSelection);
                 }
                 if item(ui, true, icon::DOWNLOAD_SIMPLE, "Paste", "Ctrl+V") {
                     self.cmds.push(Cmd::Paste);
                 }
                 if item(ui, sel.is_some(), icon::COPY, "Duplicate", "Ctrl+D") {
                     self.cmds.push(Cmd::DuplicateSelection);
+                }
+                let keys = "Ctrl+Shift+D";
+                if item(
+                    ui,
+                    sel.is_some(),
+                    icon::COPY_SIMPLE,
+                    "Duplicate in Place",
+                    keys,
+                ) {
+                    self.cmds.push(Cmd::DuplicateInPlace);
                 }
                 if item(ui, sel.is_some(), icon::PENCIL_SIMPLE, "Rename", "F2") {
                     self.cmds.push(Cmd::Rename);
@@ -4552,10 +4737,21 @@ impl App {
         );
         add("Select all".into(), "Ctrl+A", Cmd::SelectAll);
         add("Deselect".into(), "Esc", Cmd::Select(None));
+        add("Select children".into(), "Shift+C", Cmd::SelectChildren);
+        add(
+            "Select all matching the Hierarchy's search".into(),
+            "Edit",
+            Cmd::SelectMatching,
+        );
         add(
             "Duplicate selection".into(),
             "Ctrl+D",
             Cmd::DuplicateSelection,
+        );
+        add(
+            "Duplicate selection in place".into(),
+            "Ctrl+Shift+D",
+            Cmd::DuplicateInPlace,
         );
         add("Delete selection".into(), "Del", Cmd::DeleteSelection);
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
@@ -5082,28 +5278,36 @@ impl App {
             return self.start_play_here();
         }
         // The scene player reads the scene's file, so what is open is saved
-        // first. Running the game never creates a scene file: a project
-        // whose game builds its world in code has none, and opening it in
-        // the editor must not leave one behind.
+        // first, or it would play something else. Running the game never
+        // creates a scene file: a project whose game builds its world in code
+        // has none, and opening it in the editor must not leave one behind.
+        // (With nothing to save it is asked too: another program's text that was
+        // refused would play, and it is not what is on the screen.)
         let on_disk = self.project.root.join(&self.doc.path).is_file();
-        if self.doc.dirty()
-            && (mode == PlayMode::Scene || on_disk)
-            && let Err(e) = self.save_doc()
-        {
-            self.log.error(e);
+        if mode == PlayMode::Scene || on_disk {
+            let ready = self.doc.may_write(Saving::OnTheWay);
+            let ready = ready.and_then(|()| match self.doc.dirty() {
+                true => self.save_doc(Saving::OnTheWay),
+                false => Ok(()),
+            });
+            if let Err(e) = ready {
+                self.log.toast(Level::Error, format!("not played: {e}"));
+                return;
+            }
         }
         // The game opens the scene a prefab is being edited over.
         if mode == PlayMode::GameHere
-            && let Some(d) = self.parked.as_mut().filter(|d| d.dirty())
+            && let Some(d) = &mut self.parked
         {
-            match d.save() {
-                Ok(lost) => {
-                    let path = d.path.clone();
-                    self.written.insert(path.clone(), d.disk_text.to_string());
-                    self.after_save.saved(&path);
-                    self.warn_lost(&path, &lost);
-                }
-                Err(e) => self.log.error(e),
+            let (path, dirty) = (d.path.clone(), d.dirty());
+            let ready = d.may_write(Saving::OnTheWay);
+            let ready = ready.and_then(|()| match dirty {
+                true => self.save_open(&path, Saving::OnTheWay),
+                false => Ok(()),
+            });
+            if let Err(e) = ready {
+                self.log.toast(Level::Error, format!("not played: {e}"));
+                return;
             }
         }
         // A game that reads what the project's command makes of the scene
@@ -5273,9 +5477,7 @@ impl App {
     /// The documents with edits their files lack, as the question lists
     /// them.
     pub fn unsaved(&self) -> Vec<String> {
-        std::iter::once(&self.doc)
-            .chain(self.parked.as_ref())
-            .chain(self.open_docs.iter())
+        self.docs()
             .filter(|d| d.dirty())
             .map(|d| d.path.display().to_string())
             .collect()
@@ -5344,13 +5546,8 @@ impl App {
         }
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
-                let d = &mut app.open_docs[i];
-                let lost = d.save()?;
-                let path = d.path.clone();
-                app.written.insert(path.clone(), d.disk_text.to_string());
-                app.after_save.saved(&path);
-                app.warn_lost(&path, &lost);
-                Ok(())
+                let path = app.open_docs[i].path.clone();
+                app.save_open(&path, Saving::Asked)
             }
             (Leave::Tab, None) => Ok(()),
             _ => app.save_all(),
@@ -5650,8 +5847,14 @@ impl App {
         } else if sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
             self.cmds.push(Cmd::AlignWithView);
         }
-        if sc(Modifiers::SHIFT, Key::D) {
+        let some = self.doc.sel.active().is_some();
+        if some && sc(Modifiers::COMMAND | Modifiers::SHIFT, Key::D) {
+            self.cmds.push(Cmd::DuplicateInPlace);
+        } else if sc(Modifiers::SHIFT, Key::D) {
             self.cmds.push(Cmd::Select(None));
+        }
+        if some && sc(Modifiers::SHIFT, Key::C) {
+            self.cmds.push(Cmd::SelectChildren);
         }
         // Over the Animation tab's Graph mode, Ctrl+Z and Delete act on the
         // graph (a state or a transition), not on the scene.
@@ -5712,7 +5915,7 @@ impl App {
         if sc(Modifiers::COMMAND, Key::A) {
             self.cmds.push(Cmd::SelectAll);
         }
-        if let Some(sel) = self.doc.sel.active().cloned() {
+        if some {
             if sc(Modifiers::COMMAND, Key::D) {
                 self.cmds.push(Cmd::DuplicateSelection);
             }
@@ -5720,11 +5923,10 @@ impl App {
                 self.cmds.push(Cmd::DropToSurface);
             }
             if copy || cut {
-                self.cmds.push(Cmd::Copy(sel.clone()));
+                self.cmds.push(Cmd::CopySelection);
             }
-            // (The entity that was copied, not a whole multi-selection.)
             if cut {
-                self.cmds.push(Cmd::Delete(sel.clone()));
+                self.cmds.push(Cmd::DeleteSelection);
             }
             if sc(Modifiers::NONE, Key::Delete) {
                 self.cmds.push(Cmd::DeleteSelection);
@@ -6050,6 +6252,14 @@ fn clipboard_keys(ctx: &egui::Context) -> (bool, bool) {
     })
 }
 
+/// What a message calls some entities.
+fn named(entities: &[Entity]) -> String {
+    match entities {
+        [e] => e.name.clone(),
+        all => format!("{} entities", all.len()),
+    }
+}
+
 /// To the half unit. (`+ 0.0`: a small negative value rounds to `-0.0`,
 /// which the Inspector then shows and the scene file keeps as `-0.0`.)
 fn snap_half(v: f32) -> f32 {
@@ -6335,6 +6545,7 @@ impl eframe::App for App {
         // Undo + pending file writes: once the user is done interacting.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
         self.doc.commit(settled);
+        self.look_at_refused();
         if settled {
             self.flush_pending();
         }

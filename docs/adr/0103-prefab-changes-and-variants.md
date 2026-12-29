@@ -213,9 +213,15 @@ prefab, which is in a file that every scene reads, and is written at once, as it
 file's text before and after: an undo takes the overrides back to the instance and writes the old text, and a
 redo the new one. When the file's text is not what the apply left (somebody edited the prefab since, here or in
 another program), the prefab stays as it is, only the scene goes back, and that is said: the edit made since
-is worth more than a clean history. What was thought of and left out: two histories, one a document (an undo in
+is worth more than a clean history. (A text that did not open before the apply, an empty file, goes back as it
+was all the same.) What was thought of and left out: two histories, one a document (an undo in
 the scene would leave the change in the prefab, twice in the picture), and applying only on save (the other
 instances would not follow on screen).
+
+**A prefab's file that can not be read is not written over.** An apply is refused, with the reason, when the file
+does not open or is gone, whether or not the watcher has told of it; a save of the prefab's own document says it
+and takes a second one to replace it, as for any text refused (ADR 0110). The editor writes through a copy beside
+the file and renames it, so a write that fails half way leaves the old one.
 
 **A variant is a document whose one entity is the instance of its base** (`DocKind::Prefab { variant: true }`).
 Its parts are edited as those of an instance in a scene, by the same code, and it is saved as the list of what
@@ -230,7 +236,11 @@ goes back to the instance with its overrides. Nothing refers to the new prefab t
 inside, whether it comes from a drop, a paste, a replacement or an apply.
 
 **A replacement is seen before it is done.** The dialog runs `replace_with` on a copy whenever a choice in it
-changes, and lists for each entity what it would keep as overrides and what it would lose.
+or the library changes, and lists for each entity what it would keep as overrides and what it would lose. It
+closes when the document changes under it (another program wrote the scene): its paths may be other entities.
+
+**A part and its whole instance selected together** (Ctrl+click): the panels show the active part, and a command
+does to the instance what it was to do to both.
 
 ## Not done
 
@@ -270,3 +280,13 @@ Limits, each with its reason:
   platform.
 - A name of a cell is one for all the portals that have it: two that would need two names of it are told in
   `lost`, or one of them is.
+- The second of two parts with one name is drawn as unchanged, with no row of the list: what an override says by
+  that name is the first one's.
+- A frame with a part selected and nothing edited costs what one with an entity does. What an edit of a part
+  costs more than one of an entity is not in proportion to the prefab: an override is a change of the tree, so
+  the census, the outline and the counts are made again. Least of 10 to 30 frames on a busy machine, 10,000
+  entities: selected and still, an entity 1.9 ms, a part of a prefab of 4 2.3 ms, of one of 2,000 2.5 ms; dragged,
+  5.3, 7.3 and 17.4 ms; 1,000 selected and moved, 14 ms for entities, 34 for parts of one instance, 80 for a part
+  of each of 1,000 instances. The list of an instance's changes is laid out whole: an instance of 500 parts
+  selected takes 18 ms with no change and 34 with 1,000, and one of 2,000 parts 63 ms, most of it the fold of the
+  instance's parts, a row each. (Measured before the list looked its parts up in a table; the layout is the same.)

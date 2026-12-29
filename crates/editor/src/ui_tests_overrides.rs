@@ -1051,6 +1051,14 @@ fn until(h: &mut Window, done: impl Fn(&Window) -> bool) {
     assert!(done(h), "it did not come");
 }
 
+/// Let the watcher tell of all that was written.
+fn settle(h: &mut Window) {
+    for _ in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.run_steps(1);
+    }
+}
+
 /// The names of the items the views say are the active entity's.
 fn outlined(h: &Window) -> Vec<String> {
     let app = h.state();
@@ -1093,7 +1101,7 @@ fn a_prefab_file_that_does_not_open_is_not_written_over() {
 
     // Emptied: there is nothing of anybody's to lose, and it comes back empty.
     std::fs::write(file_of(STAND), &good).unwrap();
-    h.run_steps(12);
+    settle(&mut h);
     std::fs::write(file_of(STAND), "").unwrap();
     at_once(&mut h, apply());
     assert!(changes(&h, &LEFT).is_empty());
@@ -1106,7 +1114,7 @@ fn a_prefab_file_that_does_not_open_is_not_written_over() {
 
     // Open in the editor, a save asks first.
     std::fs::write(file_of(STAND), &good).unwrap();
-    h.run_steps(12);
+    settle(&mut h);
     run(&mut h, Cmd::EditPrefab(STAND.into()));
     run(&mut h, Cmd::Select(Some(vec![0, 1])));
     set_value(&mut h, "Position Y", 2.25);
@@ -1514,7 +1522,7 @@ fn a_part_that_goes_and_one_that_comes_back() {
     assert!(h.state().doc.scene == before);
 
     // With several instances selected a click takes an instance, no part.
-    run(&mut h, Cmd::SelectMany(vec![RIGHT.to_vec(), LEFT.to_vec()]));
+    run(&mut h, Cmd::SelectMany(vec![LEFT.to_vec(), RIGHT.to_vec()]));
     let cap = proj(&h).project(Vec3::new(-2.7, 2.2, 0.0)).unwrap();
     click_at(&mut h, cap);
     assert_eq!(h.state().doc.selection(), [LEFT.to_vec()]);

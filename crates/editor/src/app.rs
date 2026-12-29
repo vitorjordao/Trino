@@ -7557,4 +7557,35 @@ mod tests {
             PathBuf::from("prefabs/gone.prefab.ron")
         );
     }
+
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.prefab.ron");
+        let kept = dir.path().join("kept");
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        replace_file(&file, "first").unwrap();
+        std::fs::hard_link(&file, &kept).unwrap();
+        replace_file(&file, "second").unwrap();
+        assert_eq!((&*read(&file), &*read(&kept)), ("second", "first"));
+
+        let lock = |on: bool| {
+            let mut may = std::fs::metadata(&file).unwrap().permissions();
+            may.set_readonly(on);
+            std::fs::set_permissions(&file, may).unwrap();
+        };
+        lock(true);
+        assert!(replace_file(&file, "third").is_err());
+        assert_eq!(read(&file), "second");
+        lock(false);
+
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link.prefab.ron");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            replace_file(&link, "fourth").unwrap();
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(read(&file), "fourth");
+        }
+    }
 }

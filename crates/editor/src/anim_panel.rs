@@ -439,12 +439,13 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         Some(_) => (None, String::new()),
         None => (
             app.doc
-                .selected
+                .sel
+                .active()
                 .as_ref()
                 .and_then(|p| app.doc.scene.get(p))
                 .and_then(|e| e.model.as_ref())
                 .map(|m| m.path.clone()),
-            format!("{:?}", app.doc.selected),
+            format!("{:?}", app.doc.sel.active()),
         ),
     };
     // A selected model with nothing to play (no skeleton or no clips): the
@@ -1042,7 +1043,7 @@ fn controls(
 ) {
     // Write the previewed clip into the selected entity (the scene file).
     let a = &app.anim;
-    let target = app.doc.selected.clone().filter(|p| {
+    let target = app.doc.sel.active().cloned().filter(|p| {
         app.doc
             .scene
             .get(p)

@@ -93,7 +93,7 @@ fn a_click_on_a_problem_leads_to_its_entity() {
     // (The row, with its icon: the Console has the message too.)
     click(&mut h, "  loose-crate: unknown material `materials/gone`");
     h.run_steps(3);
-    assert_eq!(h.state().doc.selected, Some(crate_.clone()));
+    assert_eq!(h.state().doc.sel.active(), Some(&crate_));
     let at = crate::ops::world_position(&h.state().doc.scene, &crate_).unwrap();
     let to = h.state().scene_view.cam.target;
     let d = at - to;
@@ -118,7 +118,7 @@ fn a_click_on_a_problem_leads_to_its_entity() {
     h.run_steps(6);
     let app = h.state();
     assert_eq!(app.doc.path, std::path::Path::new("scenes/yard.scene.ron"));
-    assert_eq!(app.doc.selected, Some(vec![0, 1]));
+    assert_eq!(app.doc.sel.active(), Some(&vec![0, 1]));
     // (The document says it now, and the check's copy of it is not a second
     // row.)
     let rows = all(&h);
@@ -136,7 +136,7 @@ fn a_click_on_a_problem_leads_to_its_entity() {
     app.doc.select_only(None);
     app.go_to_problem(&row);
     h.run_steps(3);
-    assert_eq!(h.state().doc.selected, Some(vec![0, 0]));
+    assert_eq!(h.state().doc.sel.active(), Some(&vec![0, 0]));
     drop(h);
     leave_temp_project(&repo);
 }

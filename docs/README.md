@@ -167,6 +167,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0106](adr/0106-materials-and-folders.md) | A material dropped on a surface in the Scene view, a slot for each submesh, folders in the asset browser; why the Scene view does not run a project's own shading |
 | [0107](adr/0107-effects-and-cameras-on-entities.md) | A particle effect and a camera on an entity: tables beside the nodes (TSCN v19), a player of effects with fixed arrays, a `far` that leaves whole models out |
 | [0108](adr/0108-paths.md) | Paths through points, straight or a centripetal Catmull-Rom curve: one sampler in `trino-core` that the editor and a game share, by segment and by distance; its points moved, added and deleted in the Scene view |
+| [0109](adr/0109-several-entities-at-once.md) | The Inspector on several entities: the difference of one edit written to all, field by field; mixed values; what a default is; one searchable picker for every reference; lists put in order by dragging; values on the clipboard |
 
 ## Plans and history
 

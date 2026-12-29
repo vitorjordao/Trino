@@ -66,6 +66,7 @@ mod layout_audit;
 mod level_editor;
 mod localization;
 mod log;
+mod multi;
 mod net;
 mod ops;
 mod overlay;
@@ -80,6 +81,7 @@ mod project;
 mod quality;
 mod recent;
 mod scenes;
+mod selection;
 mod shipping;
 mod textures;
 mod theme;
@@ -101,6 +103,8 @@ mod ui_tests_kept;
 mod ui_tests_large;
 #[cfg(test)]
 mod ui_tests_materials;
+#[cfg(test)]
+mod ui_tests_multi;
 #[cfg(test)]
 mod ui_tests_paths;
 #[cfg(test)]

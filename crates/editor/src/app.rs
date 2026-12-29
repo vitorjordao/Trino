@@ -27,6 +27,7 @@ use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::level_files::{Outside, Written};
 use crate::log::{Level, Log};
+use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
@@ -826,6 +827,8 @@ pub struct Tally {
     /// cards.
     pub listed: usize,
     pub filtered: usize,
+    /// Pictures of assets made.
+    pub pictures: usize,
 }
 
 pub struct App {
@@ -890,6 +893,8 @@ pub struct App {
     pub scene_view: Viewport,
     pub game_view: Viewport,
     pub thumbs: Thumbnailer,
+    /// The pictures the panels showed this frame, to be made at its end.
+    pub wanted: Wanted,
     pub material_thumbs: std::collections::HashMap<String, (MaterialDef, egui::TextureHandle)>,
     /// Prefab previews keyed by logical path, with the library revision and
     /// asset generation they were rendered at.
@@ -1456,6 +1461,7 @@ impl App {
             scene_view,
             game_view,
             thumbs,
+            wanted: Default::default(),
             material_thumbs: Default::default(),
             prefab_thumbs: Default::default(),
             pending_materials: HashSet::new(),
@@ -6582,82 +6588,101 @@ impl App {
         self.show_shortcuts = open;
     }
 
-    fn update_thumbnails(&mut self, ctx: &egui::Context) {
-        // A few per frame keeps startup smooth.
-        let mut budget = 3;
-        let missing: Vec<String> = self
-            .project
-            .models
-            .values()
-            .filter(|m| m.thumb.is_none())
-            .map(|m| m.logical.clone())
-            .take(budget)
-            .collect();
-        for l in missing {
-            let img = self.thumbs.model(&self.project.models[&l]);
-            let tex = ctx.load_texture(format!("thumb:{l}"), img, egui::TextureOptions::LINEAR);
-            self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
-            budget -= 1;
-        }
-        for s in self
-            .project
-            .sprites
-            .values_mut()
-            .filter(|s| s.thumb.is_none())
-        {
-            // A thumbnail, not the sprite: the texture inspector uploads
-            // the texels themselves.
-            let img = crate::textures::fit(
-                SPRITE_THUMB.min(crate::textures::max_side(ctx)),
-                s.width as usize,
-                s.height as usize,
-                &s.rgba,
-            );
-            s.thumb = Some(ctx.load_texture(
-                format!("sprite:{}", s.logical),
-                img,
-                egui::TextureOptions::NEAREST,
-            ));
-        }
-        let stale: Vec<(String, MaterialDef)> = self
-            .lib
-            .materials
-            .iter()
-            .filter(|(l, d)| {
-                self.material_thumbs
-                    .get(*l)
-                    .is_none_or(|(old, _)| old != *d)
-            })
-            .map(|(l, d)| (l.clone(), d.clone()))
-            .take(budget.max(1))
-            .collect();
-        for (l, d) in stale {
-            let img = self.thumbs.material(&d.params(None));
-            let tex = ctx.load_texture(format!("mat:{l}"), img, egui::TextureOptions::LINEAR);
-            self.material_thumbs.insert(l, (d, tex));
-        }
+    /// Make some of the pictures this frame showed and did not have, or had
+    /// of what the asset was before.
+    fn make_pictures(&mut self, ctx: &egui::Context) {
+        let mut left = PER_FRAME;
+        let (mut made, mut more) = (0, false);
         let stamp = (self.thumb_rev, self.project.generation);
-        let stale: Vec<String> = self
-            .lib
-            .prefabs
-            .keys()
-            .filter(|l| self.prefab_thumbs.get(*l).is_none_or(|(s, _)| *s != stamp))
-            .take(2)
-            .cloned()
-            .collect();
-        for l in stale {
-            let mut scene = Scene::new("thumb");
-            let mut e = Entity::new("p");
-            e.prefab = Some(PrefabInstance::new(l.clone()));
-            scene.entities.push(e);
-            let items = resolve(&scene, &self.lib, 0.0).items;
-            let img = self.thumbs.items(&items, &self.project);
-            let tex = ctx.load_texture(format!("prefab:{l}"), img, egui::TextureOptions::LINEAR);
-            self.prefab_thumbs.insert(l, (stamp, tex));
+        // (One may be shown twice: the second finds it made.)
+        for picture in self.wanted.take() {
+            match picture {
+                Picture::Model(l) => {
+                    let Some(m) = self.project.models.get(&l).filter(|m| m.thumb.is_none()) else {
+                        continue;
+                    };
+                    if left.models == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.models -= 1;
+                    let img = self.thumbs.model(m);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
+                    self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
+                }
+                Picture::Sprite(l) => {
+                    let Some(s) = self
+                        .project
+                        .sprites
+                        .get_mut(&l)
+                        .filter(|s| s.thumb.is_none())
+                    else {
+                        continue;
+                    };
+                    if left.sprites == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.sprites -= 1;
+                    // A thumbnail, not the sprite: the texture inspector
+                    // uploads the texels themselves.
+                    let img = crate::textures::fit(
+                        SPRITE_THUMB.min(crate::textures::max_side(ctx)),
+                        s.width as usize,
+                        s.height as usize,
+                        &s.rgba,
+                    );
+                    let filter = egui::TextureOptions::NEAREST;
+                    s.thumb = Some(ctx.load_texture(format!("sprite:{l}"), img, filter));
+                }
+                Picture::Material(l) => {
+                    let Some(d) = self.lib.materials.get(&l) else {
+                        continue;
+                    };
+                    if (self.material_thumbs.get(&l)).is_some_and(|(old, _)| old == d) {
+                        continue;
+                    }
+                    if left.materials == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.materials -= 1;
+                    let d = d.clone();
+                    let img = self.thumbs.material(&d.params(None));
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("mat:{l}"), img, filter);
+                    self.material_thumbs.insert(l, (d, tex));
+                }
+                Picture::Prefab(l) => {
+                    if !self.lib.prefabs.contains_key(&l)
+                        || (self.prefab_thumbs.get(&l)).is_some_and(|(s, _)| *s == stamp)
+                    {
+                        continue;
+                    }
+                    if left.prefabs == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.prefabs -= 1;
+                    let mut scene = Scene::new("thumb");
+                    let mut e = Entity::new("p");
+                    e.prefab = Some(PrefabInstance::new(l.clone()));
+                    scene.entities.push(e);
+                    let items = resolve(&scene, &self.lib, 0.0).items;
+                    let img = self.thumbs.items(&items, &self.project);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("prefab:{l}"), img, filter);
+                    self.prefab_thumbs.insert(l, (stamp, tex));
+                }
+            }
+            made += 1;
         }
-        if self.project.models.values().any(|m| m.thumb.is_none())
-            || self.prefab_thumbs.len() < self.lib.prefabs.len()
+        #[cfg(test)]
         {
+            self.tally.pictures += made;
+        }
+        if made > 0 || more {
             ctx.request_repaint();
         }
     }
@@ -6960,7 +6985,6 @@ impl eframe::App for App {
             }
             self.export = None;
         }
-        self.update_thumbnails(&ctx);
 
         // A LOD preview belongs to the entity it was started on.
         if self
@@ -7135,6 +7159,7 @@ impl eframe::App for App {
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
         self.doc.sync();
+        self.make_pictures(&ctx);
         self.say_news();
         self.poll_problems(&ctx);
         self.update_title(&ctx);

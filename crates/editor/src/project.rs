@@ -732,7 +732,10 @@ fn n64_tmem(manifest: Option<&Manifest>, logical: &str, width: u32, height: u32)
 /// Renders small model/material previews with the real renderer (offscreen,
 /// read back once per asset change) for the Assets panel.
 pub struct Thumbnailer {
-    renderer: Box<PcRenderer>,
+    gpu: (wgpu::Device, wgpu::Queue),
+    /// Made with the first picture: a renderer makes its pipelines, which
+    /// opening a project would wait for.
+    renderer: Option<Box<PcRenderer>>,
     sphere: ModelId,
 }
 
@@ -740,17 +743,27 @@ pub const THUMB: u32 = 88;
 
 impl Thumbnailer {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let mut renderer = Box::new(PcRenderer::with_device(device, queue, SimProfile::Native));
-        renderer.set_internal_size(THUMB, THUMB);
-        let sphere = ModelId(trino_core::asset_id("__editor/sphere"));
-        let prim = Primitive {
-            shape: pipeline::Shape::Sphere { radius: 1.0 },
-            segments: 28,
-            color: [255, 255, 255, 255],
-            ..Primitive::default()
-        };
-        renderer.upload_mesh(sphere, prim.build().encode().expect("sphere bakes"));
-        Thumbnailer { renderer, sphere }
+        Thumbnailer {
+            gpu: (device, queue),
+            renderer: None,
+            sphere: ModelId(trino_core::asset_id("__editor/sphere")),
+        }
+    }
+
+    fn renderer(&mut self) -> &mut PcRenderer {
+        self.renderer.get_or_insert_with(|| {
+            let (device, queue) = self.gpu.clone();
+            let mut r = Box::new(PcRenderer::with_device(device, queue, SimProfile::Native));
+            r.set_internal_size(THUMB, THUMB);
+            let prim = Primitive {
+                shape: pipeline::Shape::Sphere { radius: 1.0 },
+                segments: 28,
+                color: [255, 255, 255, 255],
+                ..Primitive::default()
+            };
+            r.upload_mesh(self.sphere, prim.build().encode().expect("sphere bakes"));
+            r
+        })
     }
 
     fn render(
@@ -760,7 +773,7 @@ impl Thumbnailer {
         radius: f32,
         params: &ModelParams,
     ) -> egui::ColorImage {
-        let r = &mut *self.renderer;
+        let r = self.renderer();
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;
@@ -779,9 +792,13 @@ impl Thumbnailer {
     }
 
     pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
-        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
+        let id = ModelId(m.id);
+        self.renderer().upload_mesh(id, m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
-        self.render(ModelId(m.id), c, m.radius.max(0.01), &ModelParams::DEFAULT)
+        let picture = self.render(id, c, m.radius.max(0.01), &ModelParams::DEFAULT);
+        // (Kept, the meshes of every model looked at would add up.)
+        self.renderer().remove_mesh(id);
+        picture
     }
 
     /// Live preview of a placeholder being configured (Fake object dialog).
@@ -797,7 +814,7 @@ impl Thumbnailer {
             .ok()
             .and_then(|m| m.bounds())
             .unwrap_or((Vec3::ZERO, 1.0));
-        self.renderer.upload_mesh(id, blob);
+        self.renderer().upload_mesh(id, blob);
         self.render(id, c, r.max(0.01), &ModelParams::DEFAULT)
     }
 
@@ -829,7 +846,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
-            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
+            self.renderer().upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
             return egui::ColorImage::new(
@@ -844,7 +861,7 @@ impl Thumbnailer {
         );
         let d = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
         let radius = (d.dot(d).sqrt() * 0.5).max(0.05);
-        let r = &mut *self.renderer;
+        let r = self.renderer();
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;
@@ -864,6 +881,11 @@ impl Thumbnailer {
         }
         r.end_frame();
         let px = r.read_offscreen();
+        for item in items {
+            if let Some((id, _)) = &item.model {
+                r.remove_mesh(*id);
+            }
+        }
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
     }
 

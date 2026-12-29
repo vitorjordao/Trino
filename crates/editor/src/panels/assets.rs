@@ -18,6 +18,7 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Str
 use crate::app::{App, AssetSel, Cmd};
 use crate::dialogs::Dialog;
 use crate::groups::GroupDrag;
+use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -727,6 +728,18 @@ struct Did {
     carried: Option<String>,
 }
 
+/// Say the asset is shown with its picture, to have it made.
+fn ask(app: &App, sel: Option<&AssetSel>) {
+    let picture = match sel {
+        Some(AssetSel::Model(l)) => Picture::Model(l.clone()),
+        Some(AssetSel::Sprite(l)) => Picture::Sprite(l.clone()),
+        Some(AssetSel::Prefab(l)) => Picture::Prefab(l.clone()),
+        Some(AssetSel::Material(l)) => Picture::Material(l.clone()),
+        Some(AssetSel::Particles(_) | AssetSel::Audio(_)) | None => return,
+    };
+    app.wanted.want(picture);
+}
+
 /// The picture of an asset, when it has been made.
 fn picture(app: &App, sel: &AssetSel) -> Option<egui::TextureId> {
     let made = match sel {
@@ -757,6 +770,10 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, name: &str) -> Did {
     let sel = ui
         .ctx()
         .animate_bool_with_time(id.with("s"), selected, 0.15);
+    // (A card laid out out of view asks for nothing.)
+    if ui.is_rect_visible(rect) {
+        ask(app, t.sel.as_ref());
+    }
     let painter = ui.painter().clone();
     let lift = hov * 2.0;
     let r = rect.translate(Vec2::new(0.0, -lift));

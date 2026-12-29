@@ -80,6 +80,7 @@ mod pacing;
 mod palette;
 mod panels;
 mod parts;
+mod pictures;
 mod play;
 mod play_game;
 mod preview;

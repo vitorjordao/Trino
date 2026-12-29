@@ -18,7 +18,7 @@ const SIZES: Sizes = Sizes {
     models: 600,
     sprites: 300,
     materials: 200,
-    prefabs: 40,
+    prefabs: 100,
 };
 
 /// A card far down the Models tab: what it says, and its asset.
@@ -363,6 +363,142 @@ fn the_keyboard_reaches_a_card_out_of_view() {
     h.run_steps(3);
     let chosen = AssetSel::Model(large_project::model(30));
     assert_eq!(h.state().asset_sel, Some(chosen));
+    drop(h);
+    leave();
+}
+
+/// Frames until none makes a picture, each no more than a frame's share.
+fn settle(h: &mut Harness<'static, App>) -> usize {
+    let (mut still, mut made) = (0, 0);
+    while still < 5 {
+        h.step();
+        let pictures = h.state().tally.pictures;
+        assert!(pictures <= 4, "{pictures} pictures in one frame");
+        made += pictures;
+        still = if pictures == 0 { still + 1 } else { 0 };
+    }
+    made
+}
+
+fn model_picture(h: &Harness<'static, App>, logical: &str) -> Option<egui::TextureId> {
+    let thumb = h.state().project.models[logical].thumb.as_ref();
+    thumb.map(egui::TextureHandle::id)
+}
+
+fn models_with_pictures(h: &Harness<'static, App>) -> usize {
+    let models = h.state().project.models.values();
+    models.filter(|m| m.thumb.is_some()).count()
+}
+
+/// Pictures are made for the cards in view and no others, a few per frame,
+/// and kept: on every tab that has them.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn pictures_are_made_for_the_cards_in_view_and_kept() {
+    let Some((mut h, _dir)) = project(SIZES) else {
+        return;
+    };
+    settle(&mut h);
+    let shown = models_with_pictures(&h);
+    // (Two rows of fifteen in view, and the edge of a third.)
+    assert!((15..=45).contains(&shown), "{shown} of 600 models");
+    assert_eq!(model_picture(&h, FAR_MODEL), None);
+    let first = model_picture(&h, &large_project::model(0));
+    assert!(first.is_some());
+
+    scroll_to(&mut h, FAR);
+    settle(&mut h);
+    assert!(model_picture(&h, FAR_MODEL).is_some());
+    assert_eq!(model_picture(&h, &large_project::model(0)), first, "kept");
+    // (The wheel went through: what was passed by was never all asked for.)
+    assert!(models_with_pictures(&h) < 600);
+    // Back up, nothing is made again.
+    wheel(&mut h, -100_000.0);
+    assert_eq!(settle(&mut h), 0);
+
+    for (tab, all) in [
+        (AssetTab::Sprites, 300),
+        (AssetTab::Materials, 200),
+        (AssetTab::Prefabs, 100),
+    ] {
+        h.state_mut().assets_tab = tab;
+        let made = settle(&mut h);
+        assert!(made >= 15 && made < all.min(60), "{tab:?}: {made} of {all}");
+    }
+    drop(h);
+    leave();
+}
+
+/// The Inspector's picture of an asset is made for one whose card was never
+/// in view.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_inspector_has_the_picture_of_a_card_never_in_view() {
+    let Some((mut h, _dir)) = project(SIZES) else {
+        return;
+    };
+    settle(&mut h);
+    assert_eq!(model_picture(&h, FAR_MODEL), None);
+    let select = Cmd::SelectAsset(AssetSel::Model(FAR_MODEL.into()));
+    h.state_mut().cmds.push(select);
+    h.run_steps(2);
+    settle(&mut h);
+    assert!(model_picture(&h, FAR_MODEL).is_some());
+    // The card was not asked for.
+    assert!(seen(&h, FAR).is_none());
+
+    let sprite = large_project::sprite(299);
+    assert!(h.state().project.sprites[&sprite].thumb.is_none());
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectAsset(AssetSel::Sprite(sprite.clone())));
+    h.run_steps(2);
+    settle(&mut h);
+    assert!(h.state().project.sprites[&sprite].thumb.is_some());
+    drop(h);
+    leave();
+}
+
+/// A picture is made again when the asset's file changes, once it is shown.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_picture_is_made_again_when_the_file_changes() {
+    let Some((mut h, dir)) = project(SIZES) else {
+        return;
+    };
+    scroll_to(&mut h, FAR);
+    settle(&mut h);
+    let before = model_picture(&h, FAR_MODEL).expect("its picture");
+    wheel(&mut h, -100_000.0);
+    settle(&mut h);
+
+    // (Model 577 has the shape 1, as one in four.)
+    let shape = dir.path().join("assets/shared/models/shape-1.prim.ron");
+    let text = std::fs::read_to_string(&shape).unwrap();
+    std::fs::write(&shape, text.replace("radius: 0.6", "radius: 0.9")).unwrap();
+    let from = std::time::Instant::now();
+    while model_picture(&h, FAR_MODEL).is_some() {
+        assert!(from.elapsed().as_secs() < 180, "no rebake");
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        h.step();
+    }
+    settle(&mut h);
+    assert_eq!(model_picture(&h, FAR_MODEL), None, "not in view");
+    scroll_to(&mut h, FAR);
+    settle(&mut h);
+    let after = model_picture(&h, FAR_MODEL).expect("made again");
+    assert_ne!(after, before);
+
+    // A material's, which the editor holds: the next frame that shows it.
+    h.state_mut().assets_tab = AssetTab::Materials;
+    wheel(&mut h, -100_000.0);
+    settle(&mut h);
+    let name = "materials/set-00/paint-0000";
+    let id = |h: &Harness<'static, App>| h.state().material_thumbs[name].1.id();
+    let before = id(&h);
+    h.state_mut().lib.materials.get_mut(name).unwrap().tint = [1, 2, 3, 255];
+    settle(&mut h);
+    assert_ne!(id(&h), before);
     drop(h);
     leave();
 }

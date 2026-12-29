@@ -502,3 +502,34 @@ fn a_picture_is_made_again_when_the_file_changes() {
     drop(h);
     leave();
 }
+
+/// The graphics card holds the meshes the views draw, not the project's.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn meshes_go_to_the_graphics_card_when_a_view_draws_them() {
+    let mut held = Vec::new();
+    for models in [300, 1200] {
+        let Some((mut h, _dir)) = project(Sizes {
+            models,
+            sprites: 8,
+            materials: 4,
+            prefabs: 2,
+        }) else {
+            return;
+        };
+        let before = h.state().scene_view.mesh_memory();
+        assert!(before > 0, "the scene's four models are drawn");
+        held.push(before);
+        // Another model in the scene is another mesh on the card.
+        let add = Cmd::AddAsset(
+            crate::viewport::AssetPayload::Model(large_project::model(100)),
+            None,
+        );
+        h.state_mut().cmds.push(add);
+        h.run_steps(4);
+        assert!(h.state().scene_view.mesh_memory() > before);
+        drop(h);
+        leave();
+    }
+    assert_eq!(held[0], held[1], "whatever the project has");
+}

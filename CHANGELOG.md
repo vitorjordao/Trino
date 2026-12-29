@@ -320,6 +320,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   The elements of a list are dragged into order and copied. What is not at its default is marked, and goes back
   by field, by block or by component. The values of a block or of a component are copied and pasted between
   entities.
+- **A page on building a level in the editor**: [docs/EDITING_LEVELS.md](docs/EDITING_LEVELS.md), from an empty
+  scene to playing it. A test makes, edits, saves, checks and plays a level of ten thousand
+  entities like the one there, by clicking.
 - **Play here says what it leaves out**: it plays the first 130 entities of a scene, and said nothing about
   the rest. It now tells how many they are; Play this scene, in its own window, has them all.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the

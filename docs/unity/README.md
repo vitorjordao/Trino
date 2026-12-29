@@ -6,7 +6,8 @@ and screen is a text file, games are Rust, and one project runs on the PC, the W
 Nintendo 64 and the Nintendo 3DS.
 
 This page is the migration path, in the order you will need it. The same tables are in
-the editor: **Help › Coming from Unity**.
+the editor: **Help › Coming from Unity**. To build a whole level, step by step, read
+[EDITING_LEVELS.md](../EDITING_LEVELS.md).
 
 Bringing over a game that already exists in Unity (its scenes, models, shaders, code and
 tests) is a project of its own: [MIGRATING.md](MIGRATING.md) is the step by step, and

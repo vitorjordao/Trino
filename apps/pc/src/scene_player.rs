@@ -692,8 +692,9 @@ mod tests {
     }
 
     /// Issue #340: a level of ten thousand entities is played whole, whatever
-    /// depth they are at. (The model is not loaded, so that each entity is one
-    /// draw counted as such.)
+    /// depth they are at: rows, cells in them and parts in the cells, with one
+    /// to four blocks of data, as the editor's own test makes them. (The model
+    /// is not loaded, so that each entity is one draw counted as such.)
     #[test]
     fn a_level_of_ten_thousand_is_played_whole() {
         let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
@@ -704,23 +705,41 @@ mod tests {
                 return;
             }
         };
-        let cell = |k: usize| {
-            let place = format!("(pos: ({k}, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1))");
-            format!("(name: \"c{k}\", model: Some((path: \"models/none\")), transform: {place})")
+        let entity = |name: String, x: usize, blocks: usize, children: &[String]| {
+            let block =
+                |k: usize| format!("(kind: \"k{k}\", fields: [(key: \"n\", value: I32({k}))])");
+            let blocks: Vec<_> = (0..blocks).map(block).collect();
+            format!(
+                "(name: \"{name}\", model: Some((path: \"models/none\")), blocks: [{}], \
+                 transform: (pos: ({x}, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1)), \
+                 children: [{}])",
+                blocks.join(", "),
+                children.join(", ")
+            )
         };
-        let cells: Vec<String> = (0..100).map(cell).collect();
-        let row = |k: usize| format!("(name: \"r{k}\", children: [{}])", cells.join(", "));
-        let rows: Vec<String> = (0..100).map(row).collect();
+        let parts: Vec<_> = (0..4)
+            .map(|k| entity(format!("p{k}"), k, k + 1, &[]))
+            .collect();
+        let cells: Vec<_> = (0..100)
+            .map(|k| entity(format!("c{k}"), 3 * k, 1, &parts))
+            .collect();
+        let rows: Vec<_> = (0..20)
+            .map(|k| entity(format!("r{k}"), 0, 1, &cells))
+            .collect();
         let text = format!(
-            "(version: 3, name: \"level\", entities: [{}])",
+            "(version: 16, name: \"level\", entities: [{}])",
             rows.join(", ")
         );
         let file = std::env::temp_dir().join(format!("trino-level-{}.ron", std::process::id()));
         std::fs::write(&file, text).unwrap();
         let player = ScenePlayer::load(file.clone());
         std::fs::remove_file(&file).unwrap();
-        player.unwrap().render(&mut r);
-        assert_eq!(r.stats().not_loaded, 100 * 100);
+        let mut player = player.unwrap();
+        let mut blocks = [0; 5];
+        player.scene.walk(|_, e| blocks[e.blocks().count()] += 1);
+        assert_eq!(blocks, [0, 20 + 2 * 2_000, 2_000, 2_000, 2_000]);
+        player.render(&mut r);
+        assert_eq!(r.stats().not_loaded, 20 * (1 + 100 * (1 + 4)));
     }
 
     /// Issue #337: a level in several files plays whole, and a save of any of

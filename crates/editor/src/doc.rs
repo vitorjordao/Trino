@@ -21,7 +21,7 @@ use trino_scene::clip::Refs;
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Difference, Patch, Places, Tracked, carry, diff, new_rev, same_head};
-use crate::level_files::{Files, Parts, same_parts, same_roots};
+use crate::level_files::{Files, Parts, Written, in_the_order_of, same_parts, same_roots};
 use crate::selection::Selection;
 
 const MAX_UNDO: usize = 200;
@@ -61,6 +61,9 @@ struct Mark {
     /// By what the files say: in a level, the order between the roots of two
     /// files is in none of them.
     by_file: bool,
+    /// A file has another number of roots here, as last counted: it is not
+    /// only their order until the list of roots changes.
+    uneven: bool,
 }
 
 impl Mark {
@@ -71,26 +74,36 @@ impl Mark {
             places: Places::default(),
             differs: None,
             by_file,
+            uneven: false,
         }
     }
 
     /// Ask again, `now` being the scene, which may differ in `places` too.
-    fn look(&mut self, now: &mut Scene, places: &Places) {
+    /// `refiled`: a root may be another one, or in another file, than before.
+    fn look(&mut self, now: &mut Scene, places: &Places, refiled: bool) {
         self.places.merge(places);
-        // (Not in a level: whether it is only the order of the roots is asked
-        // of what was just looked at.)
-        let level = self.by_file && !now.parts.is_empty();
-        let still = self.differs.as_ref().filter(|_| !level);
+        self.uneven &= !refiled;
+        let still = self.differs.as_ref();
         if !still.is_some_and(|d| d.holds(now, &mut self.scene)) {
             self.differs = self.places.difference(now, &mut self.scene);
         }
-        if self.differs.is_some()
-            && self.by_file
-            && self.places.may_be_order()
-            && same_roots(now, &self.scene)
+        // Is it only the order between the roots of two files? With each root
+        // where it was, in the file it was, it is not: nothing is gone over
+        // to say so.
+        if self.by_file
+            && !now.parts.is_empty()
+            && self.differs.is_some()
+            && !self.uneven
+            && self.places.refiles(&self.scene, now)
         {
-            // (The places stay: an entity is not at the same index.)
-            self.differs = None;
+            // This order between files is as good as the one held: from here
+            // on, what differs is where it is.
+            if in_the_order_of(&mut self.scene, now) {
+                self.places.of_roots(&self.scene, now);
+                self.differs = self.places.difference(now, &mut self.scene);
+            } else {
+                self.uneven = true;
+            }
         }
     }
 
@@ -106,6 +119,7 @@ impl Mark {
         let patch = diff(&mut self.scene, now, &self.places);
         self.places = Places::default();
         self.differs = None;
+        self.uneven = false;
         patch.apply(&mut self.scene)
     }
 }
@@ -174,6 +188,8 @@ pub struct Doc {
     disk_rev: u64,
     /// What a person has to be told of the files, not said yet.
     pub news: Vec<String>,
+    /// What a save that ended in the middle did write, for whoever asked.
+    pub half: Vec<Written>,
     /// The names of the parts put away: neither drawn nor listed.
     pub away: BTreeSet<String>,
     /// The part new roots go in, by name; empty for the document's own file.
@@ -223,6 +239,7 @@ impl Doc {
             files,
             disk_rev: new_rev(),
             news: Vec::new(),
+            half: Vec::new(),
             away: BTreeSet::new(),
             active: String::new(),
             undo: Vec::new(),
@@ -281,6 +298,7 @@ impl Doc {
             return;
         }
         let (places, moves) = (patch.places(), patch.only_moves());
+        let refiled = places.refiles(&self.seen, now);
         if let Some(path) = &self.followed {
             self.followed = carry(&patch, &mut self.seen, now, path);
         }
@@ -295,7 +313,7 @@ impl Doc {
             self.entities = count(&self.seen.entities);
         }
         for mark in [&mut self.committed, &mut self.saved] {
-            mark.look(now, &places);
+            mark.look(now, &places, refiled);
         }
         #[cfg(test)]
         self.check();
@@ -346,7 +364,7 @@ impl Doc {
         self.sync();
         self.saved = Mark::new(scene, parts, true);
         let (_, now) = self.scene.take_touched();
-        self.saved.look(now, &Places::everywhere());
+        self.saved.look(now, &Places::everywhere(), true);
         self.files_moved();
     }
 
@@ -1102,6 +1120,94 @@ mod tests {
         assert!(why.contains("cannot write"), "{why}");
         std::fs::remove_dir(&d.path).unwrap();
         d.save(OnTheWay).unwrap();
+    }
+
+    /// The prefab `lamp` open from a file of its own, `x` the height there.
+    fn lamp(dir: &std::path::Path) -> (Doc, impl Fn(f32) -> String) {
+        let text = |x| Prefab::new(Entity::new("lamp").at([0.0, x, 0.0])).to_ron();
+        let path = dir.join("lamp.prefab.ron");
+        std::fs::write(&path, text(0.0)).unwrap();
+        let prefab = Prefab::from_ron(&text(0.0)).unwrap();
+        let doc = Doc::prefab("prefabs/lamp".into(), path, &prefab, text(0.0));
+        (doc, text)
+    }
+
+    fn raise(d: &mut Doc) {
+        d.scene.entities[0].transform.pos[1] += 1.0;
+        d.commit(true);
+    }
+
+    /// A prefab whose file is a variant by now is a good file: what is said of
+    /// it is that, and how to leave it.
+    #[test]
+    fn a_prefab_that_became_a_variant_is_not_called_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, _) = lamp(dir.path());
+        let base = trino_scene::PrefabInstance::new("prefabs/other");
+        let variant = Prefab::variant(base).to_ron();
+        raise(&mut d);
+        std::fs::write(&d.path, &variant).unwrap();
+        let why = d.save(Saving::Asked).unwrap_err();
+        assert!(why.contains("is a variant of `prefabs/other`"), "{why}");
+        assert!(why.contains("Undo the edits here"), "{why}");
+        assert!(!why.contains("broken") && !why.contains("delete"), "{why}");
+        assert!(d.undo());
+        assert!(d.save(Saving::Asked).unwrap().is_empty());
+        let never = d.never_saved().join("; ");
+        assert!(never.contains("is left as it is"), "{never}");
+        assert!(
+            !never.contains("broken") && !never.contains("delete"),
+            "{never}"
+        );
+        assert_eq!(std::fs::read_to_string(&d.path).unwrap(), variant);
+    }
+
+    /// Recover replaces what the file has, as its question says: the save
+    /// after it does not ask again.
+    #[test]
+    fn a_recovered_prefab_goes_over_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, text) = lamp(dir.path());
+        std::fs::write(&d.path, text(5.0)).unwrap();
+        let mut kept = d.scene.clone();
+        kept.entities[0].transform.pos[1] = 2.0;
+        d.recover(kept);
+        d.save(Saving::Asked).unwrap();
+        assert_eq!(std::fs::read_to_string(&d.path).unwrap(), text(2.0));
+    }
+
+    /// What another program wrote over a prefab's edits is let go of with them,
+    /// as of a scene: said, and taken when it is written again.
+    #[test]
+    fn a_prefab_lets_go_of_a_refused_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, text) = lamp(dir.path());
+        raise(&mut d);
+        std::fs::write(&d.path, text(5.0)).unwrap();
+        let path = d.path.clone();
+        assert!(matches!(d.outside(&path), Outside::Left(_)));
+        assert!(!d.takes_now(&path));
+        assert!(d.undo());
+        assert_eq!(d.news.len(), 1, "{:?}", d.news);
+        assert!(d.takes_now(&path));
+    }
+
+    /// A document that moved is unsaved: nothing is where it is, and when it
+    /// goes back, the file it had may be gone.
+    #[test]
+    fn a_document_that_moved_to_no_file_is_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, _) = lamp(dir.path());
+        assert!(!d.dirty());
+        let old = d.path.clone();
+        d.is_at(dir.path().join("new.prefab.ron"));
+        assert!(d.dirty());
+        d.is_at(old.clone());
+        assert!(!d.dirty());
+        d.is_at(dir.path().join("new.prefab.ron"));
+        std::fs::remove_file(&old).unwrap();
+        d.is_at(old);
+        assert!(d.dirty());
     }
 
     #[test]

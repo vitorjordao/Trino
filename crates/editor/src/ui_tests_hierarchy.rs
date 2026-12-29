@@ -1586,6 +1586,30 @@ fn play_and_leaving_a_prefab_never_replace_a_refused_text() {
     leave_temp_project(&repo);
 }
 
+/// A prefab that is unsaved for another program's text alone has nothing to
+/// write on the way back: the scene is there again, and the text stays.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn leaving_a_prefab_with_nothing_of_its_own_leaves_the_other_text() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    let theirs = refused(&mut h, &tmp);
+    // The edit made since goes too: nothing here is the person's.
+    undo(&mut h);
+    assert!(h.state().doc.dirty() && !h.state().doc.has_own_work());
+    let file = tmp.path().join(&h.state().doc.path);
+    let errors_before = errors(&h);
+    command(&mut h, Cmd::ExitPrefab);
+    assert!(!h.state().doc.is_prefab());
+    assert_eq!(errors(&h), errors_before);
+    assert_eq!(std::fs::read_to_string(file).unwrap(), theirs);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// Saved under another name, the scene leaves the refused text where it is,
 /// and has nothing to do with it any more. No name is that of a file there is.
 #[test]

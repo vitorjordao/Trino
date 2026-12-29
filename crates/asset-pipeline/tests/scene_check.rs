@@ -1281,6 +1281,11 @@ fn what_a_console_adds_is_told_by_its_entity() {
     assert_eq!(told, [[1, 0], [0, 0]], "{all:#?}");
 }
 
+/// A text with its paths written in one way: Windows has `\` in some of them.
+fn slashed(text: impl ToString) -> String {
+    text.to_string().replace('\\', "/")
+}
+
 /// The type of a kind's key across the files of a level: against another scene
 /// it is said in the file that has it, and inside the level it is one problem.
 #[test]
@@ -1316,8 +1321,8 @@ fn a_clash_of_types_is_in_the_file_of_the_part() {
     let clash = &r.problems[0];
     assert_eq!(clash.file.as_ref(), Some(&last));
     assert_eq!(clash.across.as_ref(), Some(&south));
-    let names = format!("`rock` in {}", south.display());
-    assert!(clash.message.contains(&names), "{clash}");
+    let names = slashed(format!("`rock` in {}", south.display()));
+    assert!(slashed(&clash.message).contains(&names), "{clash}");
 
     // The level's own entity and a part's: `resolve` says it, of the part.
     std::fs::remove_file(&last).unwrap();
@@ -1380,13 +1385,17 @@ fn a_part_of_two_levels_says_which_of_them_has_the_problem() {
     let both = r.problems.iter().find(|p| p.message.contains("hazrad"));
     let both = both.unwrap();
     assert_eq!(both.levels, [bay.clone(), lake.clone()]);
-    let text = format!("(in the levels {}, {})", bay.display(), lake.display());
-    assert!(both.to_string().ends_with(&text), "{both}");
+    let text = slashed(format!(
+        "(in the levels {}, {})",
+        bay.display(),
+        lake.display()
+    ));
+    assert!(slashed(both).ends_with(&text), "{both}");
     let broken = r.problems.iter().find(|p| p.message.contains("`lever`"));
     let broken = broken.unwrap();
     assert_eq!(broken.levels, from_ref(&lake), "the bay has a lever");
-    let text = format!("(in the level {})", lake.display());
-    assert!(broken.to_string().ends_with(&text), "{broken}");
+    let text = slashed(format!("(in the level {})", lake.display()));
+    assert!(slashed(broken).ends_with(&text), "{broken}");
 
     // One of them alone: the part is known to be in another.
     let lib = Library::load(root);

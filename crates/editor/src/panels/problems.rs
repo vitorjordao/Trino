@@ -542,6 +542,8 @@ mod tests {
         let rows = rows();
         assert_eq!(of(&rows), [(vec![lake], true)], "the bay has a lever");
         let place = rows[0].place(true);
+        // (Windows has the other bar.)
+        let place = place.replace('\\', "/");
         assert_eq!(place, "(in the level scenes/lake.scene.ron)");
     }
 

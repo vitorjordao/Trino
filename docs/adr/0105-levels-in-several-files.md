@@ -126,32 +126,40 @@ a console's RAM by it:
     level. It looks at each file it is about to write. One with another text stops it, with the reason, and a
     save that was asked for goes over that text the next time. A warning that came with edits ("Save keeps
     yours") counts as that reason only while there are edits to keep: once they are undone the editor says that
-    the file has changes it does not show, and the first save after is refused again.
+    the file has changes it does not show, and the first save after is refused again. A text that says what is
+    shown, in another layout, is refused as that.
   - **Play, and going back from a prefab, never go over such a text.** They save on their way, and neither
     happens then: what they say is that File › Save replaces it. Play asks for every file of the level first,
     so that it runs nothing that is not on the screen (ADR 0110 decision 7).
   - **A broken file is never written over**: somebody is mending it. Mend it or delete it. One with no edit
     here stays out of the save, which writes the others; the document says so and stays unsaved. The exceptions
     are Recover, whose question says that it replaces the file, and a file that a save of this document left
-    half written.
+    half written. A write that fails and leaves the file as it was is no such save: what was known of the file
+    stays. A prefab's file that is a variant now, or a whole prefab where a variant is open, is not called
+    broken: undoing the edits leaves it as it is.
   - **It writes all the files or none** for what can be seen before writing: a text that may not be written
     over, a folder in the place of a file, two names that turn out to be one file. An entity may have gone from
     one file to another. What only the write finds (a disk that fills up, a read-only file, a folder that is a
     file, a link to nowhere) leaves the files before it written: the error names the file, what was saved and
-    what was not, and the document knows it too.
+    what was not, and the document knows it too. What was written is told of as after any save: the comments it lost,
+    and the project's `after_save` command.
   - **A file with edits in two documents** (a part open by itself beside its level) is written by the first of
-    them in Save All, and in the question on closing. The other is refused, and both are named: a warning that
-    the same save gave is no answer.
+    them that can be saved, in Save All and in the question on closing. The other is then refused, and both are
+    named: a warning that the same save gave is no answer. A document that wrote nothing holds back no other.
   - What stays out of a save is said after it.
   All of this holds for a scene in one file and for a prefab.
 - **A file changed outside is read alone**: the edits of the others stay, unsaved. A part with edits of its own is
   left as it is, like a scene; so is the level's own file when it no longer lists a part that has edits. A part that is
-  a link is followed at the file it leads to. A copy kept for after a crash is of one file as well.
+  a link is followed at the file it leads to. A copy kept for after a crash is of one file as well, and only of
+  a file with an edit in it, one that is gone, or one that a save left half written: what is on the screen is
+  then the only whole copy of the last two, edits or none.
 - **The order between roots of two files is in no file**, so changing only that is an undo step and nothing to save.
 - **The file picked in its row takes what is created**; a child is in its parent's. Entities change file by
-  the row's menu or by a drop on the file's row, and one undo brings them back.
+  the row's menu, or by a drop: on a file's row, between the roots of another file, or on an entity of it. A part
+  of an instance goes out of its instance by any of these, and one undo brings all of it back.
 - **There is no unload: there is "put away", which hides.** The issue asked for parts that load and unload in the
-  editor. The eye of a file's row takes a part out of the views, the picking and the selection, to work on the rest,
+  editor. The eye of a file's row takes a part out of the views, the picking, the selection and the search (which
+  says how many it matches there), to work on the rest,
   and **the part stays in memory**: it frees none, its edits are saved with the others, its problems stay in the
   Problems tab, and Play and the export have it. Unloading it for real would save nothing that ADR 0099 did not, and
   would leave edits with no place to be.

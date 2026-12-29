@@ -9,13 +9,14 @@ use eframe::egui::{self, Vec2, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use trino_platform_pc::SimProfile;
-use trino_scene::Scene;
+use trino_scene::{Entity, Override, Prefab, PrefabInstance, Scene};
 
 use crate::app::{App, Cmd, Tab};
+use crate::parts::PARTS;
 use crate::ui_tests::{
     click, evidence, find, leave_temp_project, press, temp_project_app_with, wait_for,
 };
-use crate::ui_tests_tools::no_errors;
+use crate::ui_tests_tools::{crate_at, drag, no_errors};
 
 type Ui = Harness<'static, App>;
 
@@ -1030,6 +1031,191 @@ fn save_all_does_not_write_one_tab_over_another() {
     leave_temp_project(&repo);
 }
 
+/// A document that is refused holds back no other: the tab that has one of
+/// its files writes it, and Save All says what stopped the level.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_writes_the_tab_when_the_level_is_refused() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    nudge(&mut h, "bell");
+    nudge(&mut h, "gate");
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    nudge(&mut h, "bell");
+    nudge(&mut h, "bell");
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    std::fs::write(ISLE, "<<<<<<< ours").unwrap();
+    h.run_steps(3);
+    let why = h.state_mut().save_all().unwrap_err();
+    assert!(why.contains("until it is corrected"), "{why}");
+    assert!(!why.contains("has edits in it"), "{why}");
+    let text = std::fs::read_to_string(NORTH).unwrap();
+    let north = Scene::from_ron(&text).unwrap();
+    assert_eq!(north.entities[0].children[0].transform.pos[1], 2.0);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A file deleted outside, open in a level and by itself with no edit: Save
+/// All makes it again, once, and there is no error.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_makes_a_deleted_file_again_with_no_error() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    std::fs::remove_file(NORTH).unwrap();
+    wait_for(&mut h, "the news", |a| {
+        let mut lines = a.log.entries.iter();
+        lines.any(|l| l.text.contains("is not on disk any more"))
+    });
+    h.run_steps(3);
+    h.state_mut().save_all().unwrap();
+    assert_eq!(std::fs::read_to_string(NORTH).unwrap(), FILES[1].1);
+    assert!(!h.state().any_dirty());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A save that ends in the middle says what it did write lost, and tells the
+/// project's command of it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_that_stops_half_way_says_what_it_wrote() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let tower = at(&h, "tower");
+    run(&mut h, Cmd::Select(Some(tower)));
+    run(&mut h, Cmd::DeleteSelection);
+    nudge(&mut h, "boat");
+    let read_only = |on: bool| {
+        let mut may = std::fs::metadata(SOUTH).unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions(SOUTH, may).unwrap();
+    };
+    read_only(true);
+    if std::fs::OpenOptions::new().write(true).open(SOUTH).is_err() {
+        h.state_mut().log.entries.clear();
+        let why = h.state_mut().save_doc(crate::doc::Saving::Asked);
+        let why = why.unwrap_err();
+        assert!(why.contains("saved: north"), "{why}");
+        assert!(said(&h, "comment not kept: // The tower."));
+        assert_eq!(h.state().after_save.waiting(), [NORTH]);
+    }
+    read_only(false);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The search does not find what is put away, and says how much that is, so
+/// that nothing out of sight is selected and deleted.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_search_does_not_find_what_is_put_away() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    press(&mut h, Role::Button, "Put away north");
+    // `o`: rope, boat and the tower, which is put away.
+    h.state_mut().hierarchy_filter = "o".into();
+    h.run_steps(3);
+    assert!(row(&h, "2 found, 1 in files put away"));
+    run(&mut h, Cmd::SelectMatching);
+    let selected = h.state().doc.selection();
+    let mut selected: Vec<_> = selected
+        .iter()
+        .map(|p| h.state().doc.scene.get(p).unwrap().name.clone())
+        .collect();
+    selected.sort();
+    assert_eq!(selected, ["boat", "rope"]);
+    h.state_mut().hierarchy_filter = "tower".into();
+    run(&mut h, Cmd::Select(None));
+    assert!(row(&h, "0 found, 1 in files put away"));
+    assert!(row(&h, "Only in files put away"));
+    assert!(!row(&h, "Select All Matching"));
+    run(&mut h, Cmd::SelectMatching);
+    assert!(h.state().doc.selection().is_empty());
+    assert!(said(&h, "1 in files put away"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A file taken off the list leaves the others' rows closed or open as they
+/// were.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_closed_file_stays_closed_when_one_before_it_leaves() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let south = crate::panels::hierarchy::file_row(2);
+    h.state_mut().collapsed.insert(south);
+    h.run_steps(3);
+    assert!(row(&h, "tower") && !row(&h, "pier"));
+    run(&mut h, Cmd::RemovePart(0));
+    assert!(!row(&h, "File north"));
+    assert!(
+        row(&h, "File isle/south") && !row(&h, "pier"),
+        "still closed"
+    );
+    assert!(row(&h, "gate"));
+    undo(&mut h);
+    assert!(row(&h, "tower") && !row(&h, "pier"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The view through a camera whose file is put away lets go of it, and says
+/// that this is why.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_camera_put_away_is_said_to_be_put_away() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let tower = at(&h, "tower");
+    let e = h.state_mut().doc.scene.get_mut(&tower).unwrap();
+    e.camera = Some(trino_scene::CameraComponent::default());
+    h.run_steps(3);
+    run(&mut h, Cmd::LookThrough(Some((tower, 0))));
+    assert!(h.state().scene_view.through().is_some());
+    press(&mut h, Role::Button, "Put away north");
+    h.run_steps(3);
+    assert!(h.state().scene_view.through().is_none());
+    assert!(said(&h, "through tower: its file is put away"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Play here goes without a part that did not open, and says which file that
+/// is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_says_what_it_goes_without() {
+    // (Opening it says an error, so not by `isle_with`.)
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(WIDE, |_, project| {
+        write_isle(project);
+        std::fs::write(project.join(NORTH), "<<<<<<< ours").unwrap();
+        std::fs::write(
+            project.join(SOUTH),
+            r#"(version: 11, name: "south", entities: [])"#,
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    run(&mut h, Cmd::PlayHere);
+    assert!(h.state().game_view.play.is_some());
+    assert!(said(&h, "Play here is without what scenes/north.scene.ron"));
+    run(&mut h, Cmd::StopPlayHere);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What is made of a part's root is of that part (the copies of Array), and
 /// what is pasted at the root goes in the file picked.
 #[test]
@@ -1126,6 +1312,299 @@ fn a_root_dropped_between_rows_goes_in_their_file() {
     undo(&mut h);
     assert!(h.state().doc.scene == before);
     assert_eq!(files(&h), [0, 1, 2]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The isle with a `stand(post cap)` instance in north, which has `extra` added
+/// under its root; its parts show.
+fn isle_with_an_instance() -> Option<(Ui, tempfile::TempDir, std::path::PathBuf)> {
+    let (mut h, tmp, repo) = isle_with(WIDE, |project| {
+        let one = |name: &str| crate_at(name, [0.0, 0.0, 0.0]);
+        let mut root = Entity::new("stand");
+        root.children = vec![one("post"), one("cap")];
+        let prefab = Prefab::new(root).to_ron();
+        std::fs::write(project.join("prefabs/stand.prefab.ron"), prefab).unwrap();
+        let mut instance = Entity::new("stand-1");
+        let mut says = PrefabInstance::new("prefabs/stand");
+        says.overrides = vec![Override {
+            added: vec![one("extra")],
+            ..Default::default()
+        }];
+        instance.prefab = Some(says);
+        let mut north = Scene::new("north");
+        let mut tower = one("tower");
+        tower.children = vec![one("bell")];
+        north.entities = vec![tower, instance];
+        std::fs::write(project.join(NORTH), north.to_ron()).unwrap();
+    })?;
+    let instance = at(&h, "stand-1");
+    h.state_mut().expanded.insert(instance);
+    h.run_steps(2);
+    Some((h, tmp, repo))
+}
+
+/// The rows of the two sorts of part, and the change each leaves in the
+/// instance it goes out of.
+const PARTS_OUT: [(&str, &str, &str); 2] = [
+    ("cap, a part", "cap", "cap: removed"),
+    ("extra, added here", "extra", ""),
+];
+
+/// `name` is a root of file `whose`, selected, and out of the instance, which
+/// says `says` (`""`: nothing any more).
+fn is_out(h: &Ui, name: &str, whose_file: usize, says: &str) {
+    assert_eq!(at(h, name).len(), 1, "{name} is a root");
+    assert_eq!(whose(h, name), whose_file, "{name}");
+    assert!(h.state().doc.selection().contains(&at(h, name)), "{name}");
+    let e = h.state().doc.scene.get(&at(h, "stand-1")).unwrap();
+    let changes = e.prefab.as_ref().unwrap().changes();
+    let changes: Vec<String> = changes.iter().map(|c| c.to_string()).collect();
+    match says {
+        "" => assert!(changes.is_empty(), "{changes:?}"),
+        says => assert!(changes.iter().any(|c| c == says), "{changes:?}"),
+    }
+}
+
+/// One undo is all of it.
+fn undone(h: &mut Ui, before: &Scene) {
+    undo(h);
+    assert!(h.state().doc.scene == *before);
+    assert!(!h.state().doc.can_undo(), "one step");
+}
+
+fn drag_row(h: &mut Ui, from: egui::Pos2, to: egui::Pos2) {
+    drag(h, &[from, from.lerp(to, 0.5), to]);
+}
+
+/// A part of an instance dropped between the roots of any file goes out of the
+/// instance and is a root there, as in a scene of one file.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_dropped_between_rows_is_a_root_of_that_file() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    // The upper edge of a row, at the level of a root.
+    let edge = |h: &Ui, name: &str| h.get_by_label(name).rect().min + egui::vec2(44.0, 2.0);
+    for (label, name, says) in PARTS_OUT {
+        // "gate" is the first root, before the instance: 0 is still 0 with the
+        // instance open.
+        for (over, file) in [("gate", 0), ("boat", 2)] {
+            let from = h.get_by_label(label).rect().center();
+            let to = edge(&h, over);
+            drag_row(&mut h, from, to);
+            no_errors(&h);
+            is_out(&h, name, file, says);
+            assert_eq!(at(&h, name)[0] + 1, at(&h, over)[0], "before {over}");
+            let unsaved = h.state().unsaved();
+            assert!(unsaved.iter().any(|f| f == Path::new(NORTH)), "{unsaved:?}");
+            undone(&mut h, &before);
+        }
+
+        // With the rest of the selection it is in, and another one active.
+        let nth = if name == "cap" { 1 } else { 2 };
+        let part = [&at(&h, "stand-1")[..], &[PARTS, nth]].concat();
+        let gate = at(&h, "gate");
+        run(&mut h, Cmd::Select(Some(part.clone())));
+        run(&mut h, Cmd::ToggleSelect(gate.clone()));
+        assert_eq!(h.state().doc.sel.active(), Some(&gate));
+        let from = h.get_by_label(label).rect().center();
+        let to = edge(&h, "boat");
+        drag_row(&mut h, from, to);
+        no_errors(&h);
+        is_out(&h, name, 2, says);
+        assert_eq!(whose(&h, "gate"), 2);
+        assert_eq!(h.state().doc.selection().len(), 2);
+        assert_eq!(h.state().doc.sel.active(), Some(&at(&h, "gate")));
+        undone(&mut h, &before);
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A part goes to another file by its row's menu, and by a drop on the file's
+/// row; nothing to move is said.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_goes_to_a_file_by_its_menu_and_by_a_drop() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    for (label, name, says) in PARTS_OUT {
+        h.get_by_label(label).click_secondary();
+        h.run_steps(3);
+        press(&mut h, Role::Button, "Move to file");
+        press(&mut h, Role::Button, "isle/south");
+        egui::Popup::close_all(&h.ctx);
+        h.run_steps(3);
+        no_errors(&h);
+        is_out(&h, name, 2, says);
+        undone(&mut h, &before);
+
+        let from = h.get_by_label(label).rect().center();
+        let to = h.get_by_label("File isle").rect().center();
+        drag_row(&mut h, from, to);
+        no_errors(&h);
+        is_out(&h, name, 0, says);
+        undone(&mut h, &before);
+    }
+
+    let gate = at(&h, "gate");
+    run(&mut h, Cmd::Select(Some(gate.clone())));
+    let in_file = Cmd::MoveInFile {
+        paths: Vec::new(),
+        at: 0,
+        whose: 1,
+    };
+    for cmd in [
+        Cmd::MoveToFile(Vec::new(), 1),
+        Cmd::MoveToFile(vec![vec![99]], 1),
+        in_file,
+    ] {
+        let from = h.state().log.entries.len();
+        run(&mut h, cmd);
+        let lines = h.state().log.entries.iter().skip(from);
+        let lines: Vec<_> = lines.map(|l| l.text.as_str()).collect();
+        assert!(
+            lines.iter().any(|l| l.contains("nothing to move")),
+            "{lines:?}"
+        );
+        assert!(h.state().doc.scene == before);
+        assert_eq!(h.state().doc.selection(), std::slice::from_ref(&gate));
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The rows of parts are a level under their instance, the removed ones too,
+/// under the rows of the files.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_parts_of_an_instance_are_a_level_under_it() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    // Where the name of a row of the Hierarchy is written.
+    let x = |h: &Ui, name: &str| {
+        let mut shapes = h.output().shapes.iter();
+        let written = shapes.find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.job.text == name && t.pos.x < 420.0 => Some(t.pos.x),
+            _ => None,
+        });
+        written.unwrap_or_else(|| panic!("no row `{name}`"))
+    };
+    let level = x(&h, "stand-1") - x(&h, "gate");
+    assert_eq!(level, 0.0, "both are roots");
+    let step = x(&h, "bell") - x(&h, "tower");
+    assert!(step > 0.0);
+    // The prefab's root is under the instance, and the rest under that.
+    assert_eq!(x(&h, "stand") - x(&h, "stand-1"), step);
+    for part in ["post", "cap", "extra"] {
+        assert_eq!(x(&h, part) - x(&h, "stand"), step, "{part}");
+    }
+    let cap = [&at(&h, "stand-1")[..], &[PARTS, 1]].concat();
+    run(&mut h, Cmd::Select(Some(cap)));
+    run(&mut h, Cmd::DeleteSelection);
+    assert!(h.query_by_label("cap, removed here").is_some());
+    assert_eq!(x(&h, "cap") - x(&h, "stand"), step, "removed");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A part selected in a file that is put away is selected no more: Delete does
+/// not reach what is out of sight.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_of_a_file_put_away_is_not_selected() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let instance = at(&h, "stand-1");
+    let gate = at(&h, "gate");
+    for nth in [1, 2] {
+        let part = [&instance[..], &[PARTS, nth]].concat();
+        run(&mut h, Cmd::SelectMany(vec![gate.clone(), part]));
+        assert_eq!(h.state().doc.selection().len(), 2);
+        run(&mut h, Cmd::PutAway(0, true));
+        assert_eq!(h.state().doc.selection(), std::slice::from_ref(&gate));
+        run(&mut h, Cmd::PutAway(0, false));
+    }
+    run(
+        &mut h,
+        Cmd::Select(Some([&instance[..], &[PARTS, 1]].concat())),
+    );
+    run(&mut h, Cmd::PutAway(0, true));
+    h.key_press(egui::Key::Delete);
+    h.run_steps(4);
+    assert!(h.state().doc.scene == before);
+    assert!(!h.state().doc.dirty());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The row of the level's own file stays closed when a part leaves the level,
+/// and when it comes back.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_levels_own_file_stays_closed_when_a_part_leaves() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let own = crate::panels::hierarchy::file_row(0);
+    h.state_mut().collapsed.insert(own);
+    h.run_steps(3);
+    assert!(!row(&h, "gate") && row(&h, "tower"));
+    run(&mut h, Cmd::RemovePart(0));
+    assert!(!row(&h, "File north"));
+    assert!(row(&h, "File isle") && !row(&h, "gate"), "still closed");
+    undo(&mut h);
+    assert!(row(&h, "tower") && !row(&h, "gate"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What a save that ends in the middle did write is written by it: in the same
+/// Save All the other tab of such a file does not go over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+#[cfg(unix)]
+fn save_all_does_not_write_over_a_save_that_stopped_half_way() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let height = || {
+        let text = std::fs::read_to_string(NORTH).unwrap();
+        let north = Scene::from_ron(&text).unwrap();
+        north.entities[0].children[0].transform.pos[1]
+    };
+    nudge(&mut h, "bell");
+    nudge(&mut h, "boat");
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    nudge(&mut h, "bell");
+    nudge(&mut h, "bell");
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    let read_only = |on: bool| {
+        let mut may = std::fs::metadata(SOUTH).unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions(SOUTH, may).unwrap();
+    };
+    read_only(true);
+    // (Nothing is read-only for root.)
+    if std::fs::OpenOptions::new().write(true).open(SOUTH).is_err() {
+        h.state_mut().log.entries.clear();
+        let why = h.state_mut().save_all().unwrap_err();
+        h.run_steps(2);
+        assert_eq!(height(), 1.0, "the level's: {why}");
+        assert!(
+            said(&h, "has edits in it") || why.contains("has edits in it"),
+            "{why}"
+        );
+    }
+    read_only(false);
     drop(h);
     leave_temp_project(&repo);
 }

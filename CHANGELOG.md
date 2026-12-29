@@ -82,12 +82,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **A program that prints without end no longer fills the editor's memory** (Play, Run in Browser): the
   Console counts the lines it does not show. Output that is not UTF-8 is read on: it closed the pipe, and
   the game died of its next line.
-- **The editor saves over nothing it has not shown you**, in every scene and prefab (GitHub #337,
+- **The editor saves over nothing it has not shown you**, in every scene and prefab (GitHub #333 and #337,
   [ADR 0105](docs/adr/0105-levels-in-several-files.md)). When a file changed on disk and the editor had not said so,
-  Save stops and says why; Save again writes yours over it. Play, and going back from a prefab, never write over
-  such a text. Over a file that is broken on disk (conflict marks, for example) nothing saves: mend it or delete it
-  first; with no edit of yours in it, it holds back no other file. A file deleted or changed outside and not loaded
-  makes the document unsaved, and closing asks where there is something a save could write.
+  Save, Save All or the one offered when a tab or the window closes stops and says why; asked again, it writes yours
+  over it. The same holds for a text refused over unsaved edits once they are undone: the document counts as
+  unsaved, the editor says that the file has changes it does not show, and written again it is loaded (it passed for
+  one already loaded). Play, and going back from a prefab, never write over such a text. A file that cannot be read
+  (conflict marks, for example) is not written over by a save: mend it or delete it; with no edit of yours in it, it
+  holds back no other file. The exceptions are Recover, whose question says that it replaces the file, and a file
+  that the editor's own save left half written. A prefab with such a file is not opened, and nothing that changes a
+  prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes over one. A file deleted or changed outside
+  and not loaded makes the document unsaved, and closing asks where there is something a save could write.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -101,13 +106,6 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
-- **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
-  #333 and #337): the document counts as unsaved, the editor says that the file has changes it does not show,
-  written again it is loaded (it passed for one already loaded), and the first save after that is refused, with
-  what to do, whether it is Save, Save All or the one offered when a tab or the window closes. The next one
-  replaces it. A text that cannot be read, one with the marks of a merge for example, is never replaced: mend
-  the file or delete it. A prefab with such a file is not opened, and nothing that changes a prefab from the
-  scene (Make Prefab, Apply overrides, Edit parts) writes over one.
 - **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
   Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
   happens: Play used to say it in the Console alone and start the game with the file as it was. Nor does
@@ -241,8 +239,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)):
   - a part selected in the Hierarchy, or by a second click in the Scene view, is edited with the ordinary
     controls and tools, and what changes is that instance. It was only in a fold of the instance's Inspector;
-  - Delete takes a part out of the instance, and what is created, dropped or pasted under one is the
-    instance's own. The Hierarchy shows both, and puts a part back;
+  - Delete takes a part out of the instance, and so does dragging it out of it; what is created, dropped or
+    pasted under one is the instance's own. The Hierarchy shows both, and puts a part back;
   - Inspector › Overrides lists what the instance changes, part by part, to apply to the prefab or revert one
     at a time or all together. An undo of an apply takes the prefab's file back too, unless it was edited since;
   - Create variant…, on an instance or a prefab. A variant opens like any prefab, and what is changed there
@@ -250,9 +248,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - Replace With Prefab… (GameObject menu, Hierarchy, Ctrl+K) puts instances in the place of the selected
     entities, and says before it does what each would keep as an override and what it would lose;
   - a prefab dropped or pasted into one it is made of is refused with the name of the prefab in between;
-  - a prefab's file that does not open is not written over by an apply or a save. The editor now
-    writes prefabs, materials and the other files of its panels through a copy it renames, so a write that fails
-    leaves the old file.
+  - a prefab's file that does not open is not written over by an apply or a save. The prefab an apply, Create
+    Prefab or Create variant writes, materials and the text files of the panels (mixer, accessibility, packaging,
+    quality, UI, translations) now go through a copy that is renamed, so a write that fails leaves the old file.
+    In a folder that takes no new file they are written where they are. A save of a scene or of a prefab opened
+    as a document, particle effects, animation graphs, placeholder models and the asset manifest are still
+    written in place.
 - **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,
   [ADR 0110](docs/adr/0110-hierarchy-clipboard-and-search.md)):
   - rows dropped between two others go there, at the level the line shows, and a row of the selection takes
@@ -426,7 +427,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
   (`part`, `parts`). The editor opens the files as one level, with a row for each in the Hierarchy, and a save
   writes only the ones that changed (File › Add File to Level). The eye of a file's row **puts it away**: hidden, to
-  work on the rest, and still in memory, saved, played and exported with the others. It is not an unload.
+  work on the rest (the search does not find what is there, and says how much that is), and still in memory, saved,
+  played and exported with the others. It is not an unload. Play here says which files that did not open it goes
+  without.
   - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has
     its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
   - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside

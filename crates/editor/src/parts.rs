@@ -193,9 +193,13 @@ pub struct Parts {
     /// The commands there were, and the selection, before opening.
     cmds: usize,
     before: Selection,
-    /// A selection closed, and what it was open: an idle frame has the same
-    /// two, and what is kept by their revisions stays.
-    selections: Option<(Selection, Selection)>,
+    /// A selection by its revision, the instances open for it and what it is
+    /// then: the next frame has the same, however many are selected.
+    selections: Option<(u64, Vec<Path>, Selection)>,
+    /// The revision of the selection as it was opened.
+    opened_as: u64,
+    /// The content and the selection [`App::settle_parts`] has seen to.
+    settled: Option<(Key, u64)>,
     /// The trees of the instances looked at, and the names down to the parts
     /// that are selected, as of a content.
     trees: (Key, HashMap<Path, Option<Entity>>),
@@ -329,6 +333,13 @@ impl Parts {
         }
     }
 
+    /// The names of the parts selected in document `doc` are of another time:
+    /// an undo or a redo brought its own selection with the scene.
+    pub fn forget_names(&mut self, doc: u64) {
+        self.known.remove(&doc);
+        self.settled = None;
+    }
+
     fn forget(&mut self) {
         self.slots.clear();
         self.labels = Default::default();
@@ -344,30 +355,49 @@ fn outermost(paths: &[Path]) -> impl Iterator<Item = (usize, &Path)> {
 
 impl Cmd {
     /// The entities and the parts it reads or edits in the scene, of those it
-    /// names and those selected. `None` for a command of another kind.
+    /// names and those selected: an instance with a part among them is opened
+    /// for it. `None` for a command of another kind.
     fn works_on(&mut self, doc: &crate::doc::Doc) -> Option<Vec<Path>> {
+        let active = || doc.sel.active().cloned().into_iter().collect::<Vec<_>>();
         Some(match self {
+            // What is done to an entity is done to what is under it: with a
+            // part and its instance selected these are of the instance.
             Cmd::DeleteSelection
             | Cmd::DuplicateSelection
             | Cmd::DuplicateInPlace
             | Cmd::CopySelection
-            | Cmd::CopyValues(_)
             | Cmd::SelectChildren
             | Cmd::Align(..)
             | Cmd::Distribute(_)
+            | Cmd::DropToSurface => top_level(&doc.selection()),
+            // These are of the active one, whatever else is selected. (Create
+            // Empty is not here: it asks for a `Create`, which opens its own.)
+            Cmd::CopyValues(_)
             | Cmd::ArrayCopies { .. }
-            | Cmd::DropToSurface
             | Cmd::PasteEntities(_)
-            | Cmd::CreateEmpty(_)
-            | Cmd::MoveToView
             | Cmd::AlignWithView
-            | Cmd::AlignViewToSelected => doc.selection(),
+            | Cmd::AlignViewToSelected => active(),
+            // (Where the active one is says where the others go.)
+            Cmd::MoveToView => [top_level(&doc.selection()), active()].concat(),
+            // (The destination holds nothing that moves: a part under it goes
+            // out of its instance, into it.)
+            Cmd::Move { paths, to, .. } => {
+                let mut all = top_level(paths);
+                all.extend(to.clone());
+                all
+            }
+            // (These go to the root: nothing is over what moves.)
+            Cmd::MoveInFile { paths, .. } | Cmd::MoveToFile(paths, _) => top_level(paths),
+            Cmd::Reparent { from, to } => [Some(from.clone()), to.clone()]
+                .into_iter()
+                .flatten()
+                .collect(),
+            // (Many, and one may be under another: what an instance has
+            // added is replaced with it.)
+            Cmd::ReplaceWith { paths, .. } => top_level(paths),
             Cmd::Create { .. }
             | Cmd::Delete(_)
             | Cmd::Duplicate(_)
-            | Cmd::ReplaceWith { .. }
-            | Cmd::Reparent { .. }
-            | Cmd::Move { .. }
             | Cmd::Focus(_)
             | Cmd::Copy(_)
             | Cmd::MakePrefab(..)
@@ -428,7 +458,10 @@ impl Cmd {
             Cmd::PutMaterial(target, _) => f(&mut target.path),
             Cmd::SelectMany(all)
             | Cmd::RevertOverrides(all)
-            | Cmd::ReplaceWith { paths: all, .. } => all.iter_mut().for_each(f),
+            | Cmd::ReplaceWith { paths: all, .. }
+            // (The `at` among the roots is the same with instances open.)
+            | Cmd::MoveInFile { paths: all, .. }
+            | Cmd::MoveToFile(all, _) => all.iter_mut().for_each(f),
             Cmd::Reparent { from, to } => {
                 f(from);
                 to.iter_mut().for_each(f);
@@ -525,15 +558,20 @@ impl App {
     /// selected. Once a frame, before anything is shown.
     pub fn settle_parts(&mut self) {
         let key = self.parts_key();
-        let selection = self.doc.selection();
-        if !selection.iter().any(|p| split(p).is_some()) {
+        // (Nothing changed since: thousands may be selected.)
+        if self.parts.settled == Some((key, self.doc.sel.rev())) {
+            return;
+        }
+        if !self.doc.sel.iter().any(|p| split(p).is_some()) {
             self.parts.known.remove(&key.0);
             return;
         }
+        let selection = self.doc.selection();
         let (of, known) = self.parts.known.remove(&key.0).unwrap_or_default();
         let mut now = HashMap::new();
-        let mut kept: Vec<Path> = Vec::new();
+        let mut kept: Vec<Path> = Vec::with_capacity(selection.len());
         for path in &selection {
+            trino_scene::tally::visit();
             let mut path = path.clone();
             if let Some((instance, at)) = split(&path) {
                 let was = known.get(&path).filter(|_| of != key);
@@ -554,26 +592,28 @@ impl App {
                     None => instance.to_vec(),
                 };
             }
-            if !kept.contains(&path)
-                && self
-                    .doc
-                    .scene
-                    .get(split(&path).map_or(&path[..], |s| s.0))
-                    .is_some()
-            {
+            let entity = split(&path).map_or(&path[..], |s| s.0);
+            if self.doc.scene.get(entity).is_some() {
                 kept.push(path);
             }
         }
+        // (A selection has each once: two parts gone leave their instance.)
         if kept != selection {
             self.doc.select_many(kept);
         }
         self.parts.known.insert(key.0, (key, now));
+        self.parts.settled = Some((key, self.doc.sel.rev()));
     }
 
     /// What is kept as the path of an entity and is read while instances are
     /// open.
     fn each_path(&mut self, f: &mut dyn FnMut(&mut Path)) {
         self.map_selection(f);
+        self.each_other_path(f);
+    }
+
+    /// [`each_path`](Self::each_path), but for the selection.
+    fn each_other_path(&mut self, f: &mut dyn FnMut(&mut Path)) {
         self.lod_preview.iter_mut().for_each(|(p, _)| f(p));
         self.renaming.iter_mut().for_each(|(p, _)| f(p));
         for cmd in &mut self.cmds[self.parts.cmds..] {
@@ -604,12 +644,6 @@ impl App {
         if self.doc.scene.is_open() {
             return false;
         }
-        // A command does to an instance what it was to do to a part of it too.
-        // A panel shows the part, whatever else is selected.
-        let of = match marked {
-            true => top_level(of),
-            false => of.to_vec(),
-        };
         let mut at: Vec<Path> = of
             .iter()
             .filter_map(|p| Some(split(p)?.0.to_vec()))
@@ -678,16 +712,19 @@ impl App {
         parts.in_game = self.game_is_pc && !self.game_behind;
         let game = parts.in_game.then_some(&mut self.resolved_game);
         parts.swap(&mut self.resolved, game);
-        parts.before = self.doc.sel.clone();
         parts.cmds = self.cmds.len();
-        self.each_path(&mut |p| *p = to_open(p, &at));
-        match &self.parts.selections {
-            Some((closed, open)) if closed.rev() == self.parts.before.rev() => {
-                let open = open.clone();
-                self.same_selection(&open);
+        match parts.selections.take() {
+            // (Thousands may be selected: they are not gone through again.)
+            Some((closed, of, open)) if closed == self.doc.sel.rev() && of == at => {
+                parts.before = std::mem::replace(&mut self.doc.sel, open);
+                self.each_other_path(&mut |p| *p = to_open(p, &at));
             }
-            _ => self.parts.selections = Some((self.parts.before.clone(), self.doc.sel.clone())),
+            _ => {
+                parts.before = self.doc.sel.clone();
+                self.each_path(&mut |p| *p = to_open(p, &at));
+            }
         }
+        self.parts.opened_as = self.doc.sel.rev();
         true
     }
 
@@ -696,6 +733,12 @@ impl App {
     pub fn open_instances(&self) -> Vec<Path> {
         let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
         slots.map(|s| s.at.clone()).collect()
+    }
+
+    /// The path the entity at `path` of the closed scene has as the scene is
+    /// now: another one behind the parts of an instance that is open.
+    pub fn as_open(&self, path: &[usize]) -> Path {
+        to_open(path, &self.open_instances())
     }
 
     /// `paths` of the scene as it is now, with each part for its instance,
@@ -751,8 +794,18 @@ impl App {
                 slot.put_away(scene);
             }
             self.doc.scene.unnoted(false);
-            self.each_path(&mut |p| *p = to_closed(p, &open));
-            self.same_selection(&self.parts.before.clone());
+            if self.doc.sel.rev() == self.parts.opened_as {
+                // The same one still: it is put back as it was, and what it
+                // is open is kept for the next frame.
+                let at = self.parts.slots.iter().map(|s| s.at.clone()).collect();
+                let before = std::mem::take(&mut self.parts.before);
+                let as_open = std::mem::replace(&mut self.doc.sel, before);
+                self.parts.selections = Some((self.doc.sel.rev(), at, as_open));
+                self.each_other_path(&mut |p| *p = to_closed(p, &open));
+            } else {
+                self.each_path(&mut |p| *p = to_closed(p, &open));
+                self.same_selection(&self.parts.before.clone());
+            }
             return Ok(());
         }
         // The parts somebody keeps the path of, by name: they may be somewhere
@@ -960,7 +1013,7 @@ impl App {
                 return self.run_one(Cmd::LookThrough(Some(camera)), ctx);
             }
             Cmd::ReplaceWith { paths, .. } => {
-                for path in paths {
+                for path in &top_level(paths) {
                     self.only_in_prefab(path, "replace it")?;
                 }
             }

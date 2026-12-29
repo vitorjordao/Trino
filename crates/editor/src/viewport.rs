@@ -903,17 +903,22 @@ impl Viewport {
     }
 
     /// The camera looked through is of the entity at `path` now, or gone
-    /// (`None`): then the view stays where it is, and this says why.
+    /// (`None`), or in a file put `away`: then the view stays where it is, and
+    /// this says why.
     pub fn keep_looking(
         &mut self,
         path: Option<&[usize]>,
         scene: &trino_scene::Scene,
         resolved: &Resolved,
+        away: bool,
     ) -> Result<(), String> {
         let Some(t) = &mut self.through else {
             return Ok(());
         };
-        let kept = t.keep(path, scene, resolved);
+        let kept = match away {
+            true => Err("its file is put away".into()),
+            false => t.keep(path, scene, resolved),
+        };
         let kept = kept.map_err(|why| format!("no longer looking through {}: {why}", t.name()));
         if kept.is_err() {
             self.through = None;

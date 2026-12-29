@@ -188,14 +188,16 @@ nothing there.
 **A part has a path.** It is the instance's, a mark (`parts::PARTS`), and the place in the tree the instance
 shows. No entity of a scene is there, so what knows nothing of parts finds nothing and leaves them alone. The
 Hierarchy's rows, the selection and the commands' paths are such paths. After an edit a part that is selected
-is found again by its names, since its place among the others may be another one.
+is found again by its names, since its place among the others may be another one. An undo or a redo brings the
+selection of its step, by its paths, and the names are forgotten.
 
 **What edits entities runs with the instance open** (§3): the Inspector, the Scene view with its tools, and
 each command, once. They have no case for a part. Closed at the end of each, so what saves, draws or compares
 the scene never sees it open, and the edit is an undo step like any other. Three things follow:
 
 - The unpacked parts are kept from one frame to the next, and nothing is worked out while nothing changes: a
-  selected part costs two moves a frame, whatever the size of the prefab.
+  selected part costs two moves a frame, whatever the size of the prefab. What a selection is with the
+  instances open is kept too, so thousands selected beside a part are not gone through again.
 - An edit an instance can not have is taken back whole, the scene is what it was before that frame or that
   command, and the reason is said once, however long the drag goes on. The Inspector shows it too, until
   something changes.
@@ -207,6 +209,10 @@ selected, a click on another part of the same instance takes that. Ctrl and Shif
 and a box takes entities, never parts. In a variant's own document a click takes a part at once: there is
 nothing else in it. (Always the part, and a lamp post is taken apart by whoever drags it; a key to hold is
 one more thing to know, and the Hierarchy is there for what is hidden behind another part.)
+
+**A part moved out of its instance** (dragged onto the instance's row, onto what holds it or to the root) is
+out of it as one deleted is (`removed`), and an entity where it was put; what the instance added just moves.
+The destination of a move holds nothing that moves, so it is not what decides which parts are opened for it.
 
 **An undo of an apply undoes both files.** An apply changes the instance, which is in the open document, and the
 prefab, which is in a file that every scene reads, and is written at once, as it always was. The step holds the
@@ -221,14 +227,26 @@ instances would not follow on screen).
 **A prefab's file that can not be read is not written over.** An apply is refused, with the reason, when the file
 does not open, whether or not the watcher has told of it (a file that is gone is written again, it is said, and
 the undo takes it away); a save of the prefab's own document never replaces it either, as with every document
-(ADR 0110). An apply writes through a copy beside the file and renames it, so a write that fails half way leaves
-the old one.
+(ADR 0110).
+
+**What is written whole.** What goes through `App::write_echo` (the prefab of an apply, of its undo, of Create
+Prefab and Create variant; materials; the snap steps and the text files of the Mixer, Accessibility, Packaging,
+Quality, UI and Localization tabs) is written to a copy beside the file, which is renamed over it, so a write
+that fails half way leaves the old one. A save of a document, scene or prefab, is not: it writes in place, as
+particle effects, animation graphs, placeholder models and the manifest do. Where no file can be put beside the
+one there is (a folder that only reads, with a file that takes writes), or there is none to rename over (a link
+to a file that is not there), `write_echo` writes in place too, and a write that fails half way leaves half a
+file. (Refusing was the other choice: it takes away a write that worked before.)
 
 **A variant is a document whose one entity is the instance of its base** (`DocKind::Prefab { variant: true }`).
 Its parts are edited as those of an instance in a scene, by the same code, and it is saved as the list of what
 it changes. The entity itself has nothing to edit: its place, its name and its own children have no place in the
 file, so what is asked of it is asked of the root of its parts, and a command that would leave anything else on
 it is refused. A file that became a variant, or stopped being one, while it was open is not written over.
+
+**The command after a save** (ADR 0100) is told of every prefab file written here: by an apply, by its undo
+and redo, by Create Prefab and by Create variant. An undo that removes the file the apply had made again does
+not tell it of that file: there is none to open.
 
 **Creating a variant writes a file, and an undo leaves it**, as an undo of Create Prefab always did: the scene
 goes back to the instance with its overrides. Nothing refers to the new prefab then, and it can be deleted.
@@ -239,9 +257,13 @@ inside, whether it comes from a drop, a paste, a replacement or an apply.
 **A replacement is seen before it is done.** The dialog runs `replace_with` on a copy whenever a choice in it
 or the library changes, and lists for each entity what it would keep as overrides and what it would lose. It
 closes when the document changes under it (another program wrote the scene): its paths may be other entities.
+The dialogs of Create Prefab, of Create variant and of a new material for an entity do the same.
 
-**A part and its whole instance selected together** (Ctrl+click): the panels show the active part, and a command
-does to the instance what it was to do to both.
+**A part and its whole instance selected together** (Ctrl+click): the panels show the active part. What is done
+to the selection (delete, duplicate, copy, align, distribute, drop to surface, Select Children, Replace With
+Prefab) is done to the instance, with what is under it. What is of the active one (paste beside it, Create Empty
+under it, Array, Copy Values, Align With View, Align View to Selected) is done to the part. Move To View moves
+the instance, so that the part lands on the pivot.
 
 ## Not done
 
@@ -262,6 +284,8 @@ Limits, each with its reason:
   was: the prefab's children come first. What goes by the first of a name (a portal's cell, another entity of
   the same name) may find another one then: give them all, or give the names apart first.
 - The second of two parts with one name can not be changed in an instance (no name finds it).
+- A step of undo keeps what was selected by place: when the prefab has gained or lost parts since, an undo or
+  a redo may select another part.
 - While an instance is open, its parts' root replaced by another entity of that name and place is taken for
   the parts: the result looks right, and says more changes than it had to.
 - An open instance is told from the entities beside it by names. It can not be closed when it has another name
@@ -283,8 +307,11 @@ Limits, each with its reason:
   `lost`, or one of them is.
 - The second of two parts with one name is drawn as unchanged, with no row of the list: what an override says by
   that name is the first one's.
-- A frame with a part selected and nothing edited costs what one with an entity does. What an edit of a part
-  costs more than one of an entity is not in proportion to the prefab: an override is a change of the tree, so
+- A frame with a part selected and nothing edited costs what one with an entity does, with thousands selected
+  beside it too: 10,000 entities and a part selected, 3.7 to 7.1 ms a still frame against 3.1 to 5.6 ms without
+  the part, where it was 190 ms when the selection was gone through on every frame (medians of 15 frames, test
+  build, busy machine). A frame that edits still maps every selected path to the opened scene and back. What an
+  edit of a part costs more than one of an entity is not in proportion to the prefab: an override is a change of the tree, so
   the census, the outline and the counts are made again. Least of 10 to 30 frames on a busy machine, 10,000
   entities: selected and still, an entity 1.9 ms, a part of a prefab of 4 2.3 ms, of one of 2,000 2.5 ms; dragged,
   5.3, 7.3 and 17.4 ms; 1,000 selected and moved, 14 ms for entities, 34 for parts of one instance, 80 for a part

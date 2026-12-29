@@ -11,7 +11,7 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{Deref, DerefMut};
 
-use trino_scene::{Entity, Environment, Scene, Transform};
+use trino_scene::{Entity, Environment, Scene, Transform, tally};
 
 /// A number no other content of anything has.
 pub fn new_rev() -> u64 {
@@ -132,14 +132,28 @@ impl Places {
         Some(tops)
     }
 
-    /// Can the roots be the same ones in another order, of two scenes that
-    /// differ in each of these places?
-    pub fn may_be_order(&self) -> bool {
-        let Some(paths) = self.entities().filter(|_| !self.head) else {
-            return !self.head;
+    /// May a root of `now` be in another file than the one at its place in
+    /// `was`, or the list of them be another? Outside of the places the two
+    /// are equal.
+    pub fn refiles(&self, was: &Scene, now: &Scene) -> bool {
+        let Some(paths) = self.entities() else {
+            return true;
         };
-        // (One moves another. And an edit, of one, asks for no more.)
-        paths.len() > 1 && paths.iter().all(|p| p.len() == 1)
+        let file = |s: &Scene, i: usize| s.entities.get(i).map(|e| e.part);
+        let mut roots = paths.iter().filter(|p| p.len() == 1);
+        roots.any(|p| file(was, p[0]) != file(now, p[0]))
+    }
+
+    /// The entities, in the place of those noted: each root that is not the
+    /// same in `a` and `b`, which have as many.
+    pub fn of_roots(&mut self, a: &Scene, b: &Scene) {
+        self.paths.clear();
+        for (i, (x, y)) in a.entities.iter().zip(&b.entities).enumerate() {
+            tally::visit();
+            if x != y {
+                self.paths.insert(vec![i], true);
+            }
+        }
     }
 
     /// Is it worth going to each of its entities, in a scene of `entities`?
@@ -1591,6 +1605,30 @@ mod tests {
         assert_eq!(from, first);
         let _ = again.apply(&mut from);
         assert_eq!(from, wanted);
+    }
+
+    /// The list of a level's files is the scene's own: a change of it alone is
+    /// a difference, a step and part of the copy kept after an edit of what is
+    /// no entity.
+    #[test]
+    fn the_list_of_parts_is_compared_and_copied() {
+        let mut was = scene();
+        let mut now = was.clone();
+        now.parts.push("north".into());
+        let mut places = Places {
+            head: true,
+            ..Default::default()
+        };
+        let found = places.clone().difference(&mut was, &mut now);
+        assert_eq!(found, Some(Difference::Head));
+        let step = diff(&mut was, &mut now, &places);
+        let copy = copied(&now, &places, now.entities.len()).unwrap();
+        for patch in [step, copy] {
+            let mut to = was.clone();
+            let _ = patch.apply(&mut to);
+            assert_eq!(to.parts, ["north"]);
+        }
+        assert_eq!(places.difference(&mut was.clone(), &mut was), None);
     }
 
     #[test]

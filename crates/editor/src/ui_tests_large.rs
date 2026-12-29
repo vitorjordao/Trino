@@ -215,6 +215,112 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
     }
 }
 
+/// With a root of a level edited and not saved, or gone to another file, a
+/// drag of another root goes over no scene: whether the two are only another
+/// order of the files' roots is told from what changed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_drag_beside_an_unsaved_root_goes_over_no_scene() {
+    let Some((mut h, _tmp, repo)) = editor(10_000, 4) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    settle(&mut h);
+    // (The last of the roots is edited, the first dragged: the order in which
+    // the files are gone through meets the edit last.)
+    let last = h.state().doc.scene.entities.len() - 1;
+    let held = 1 + h.state().doc.scene.entities[0].children.len();
+    let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
+    let drag = |h: &mut Harness<'static, App>, what: &str| {
+        assert!(h.state().doc.dirty());
+        h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
+        // (Still, too: a view that moves has its marks made anew.)
+        settle(h);
+        h.drag_at(empty);
+        h.step();
+        for i in 1..6 {
+            let did = frame(h, |a| {
+                let mut root = a.doc.scene.own(&[0]).unwrap();
+                root.transform.pos[1] += 0.1 * i as f32;
+            });
+            let said = format!("{what}: {did:?}");
+            assert_eq!(did.tally.resolved, held, "{said}");
+            assert_eq!(did.visited, 0, "{said}");
+            assert!(did.compared <= 16, "{said}");
+            assert!(did.bytes < 6_000_000, "{said}");
+        }
+        let_go(h);
+        made(h);
+    };
+    h.state_mut().doc.scene.own(&[last]).unwrap().transform.pos[1] = 1.0;
+    h.run_steps(3);
+    drag(&mut h, "one root edited");
+    let whose = h.state().doc.scene.entities[0].part;
+    let other = vec![vec![last]];
+    h.state_mut()
+        .cmds
+        .push(Cmd::MoveToFile(other, whose.into()));
+    h.run_steps(3);
+    assert_eq!(h.state().doc.unsaved().len(), 2);
+    drag(&mut h, "one root in another file");
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// With thousands selected and a part among them (issue #334), a still frame
+/// goes through none of them, and asks for little more than without the part.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_among_thousands_selected_leaves_a_frame_still() {
+    let n = 10_000;
+    let Some((mut h, _tmp, repo)) = editor(n, 1) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    let root = trino_scene::Entity::new("lamp");
+    let mut lamp = trino_scene::Entity::new("lamp");
+    lamp.prefab = Some(trino_scene::PrefabInstance::new("prefabs/lamp"));
+    let app = h.state_mut();
+    app.lib
+        .insert_prefab("prefabs/lamp", trino_scene::Prefab::new(root));
+    app.doc.scene.entities.push(lamp);
+    settle(&mut h);
+    let last = h.state().doc.scene.entities.len() - 1;
+    let mut all = Vec::new();
+    let mut under = vec![vec![]];
+    while let Some(at) = under.pop() {
+        let list = match at.is_empty() {
+            true => &h.state().doc.scene.entities,
+            false => &h.state().doc.scene.get(&at).unwrap().children,
+        };
+        for i in 0..list.len() {
+            under.push([&at[..], &[i]].concat());
+            all.push([&at[..], &[i]].concat());
+        }
+    }
+    assert!(all.len() > n);
+    let part = vec![last, crate::parts::PARTS];
+    let still = |h: &mut Harness<'static, App>, paths: Vec<Vec<usize>>| {
+        h.state_mut().doc.select_many(paths);
+        settle(h);
+        made(h);
+        // (The least of a few: the thumbnails and the like come when they do.)
+        let all = (0..5).map(|_| frame(h, |_| ()));
+        all.min_by_key(|did| (did.visited, did.bytes)).unwrap()
+    };
+    let without = still(&mut h, all.clone());
+    let with = still(&mut h, [vec![part.clone()], all].concat());
+    assert_eq!(h.state().doc.sel.active(), Some(&part));
+    assert_eq!(with.visited, 0, "{with:?}");
+    let more = with.bytes.saturating_sub(without.bytes);
+    assert!(more < 300_000, "{more}: {without:?} {with:?}");
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// A level is often one entity that holds the rest. Selected, it costs a still
 /// frame nothing; dragged, everything is resolved, for all of it moves, and
 /// it alone is compared.

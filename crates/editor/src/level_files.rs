@@ -11,7 +11,7 @@
 //! replaces it. One that is no scene is never written over.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,7 +62,34 @@ pub fn same_roots(a: &Scene, b: &Scene) -> bool {
     };
     let (a_order, b_order) = (by_file(a), by_file(b));
     let mut both = a_order.into_iter().zip(b_order);
-    both.all(|(i, j)| a.entities[i] == b.entities[j])
+    both.all(|(i, j)| {
+        trino_scene::tally::visit();
+        a.entities[i] == b.entities[j]
+    })
+}
+
+/// Put the roots of `held` in the order `now` has them in between its files,
+/// each file's keeping theirs. `false`, and nothing moved, when a file has
+/// another number of them.
+pub fn in_the_order_of(held: &mut Scene, now: &Scene) -> bool {
+    let counts = |s: &Scene| {
+        let mut of: BTreeMap<u16, usize> = BTreeMap::new();
+        for e in &s.entities {
+            trino_scene::tally::visit();
+            *of.entry(e.part).or_default() += 1;
+        }
+        of
+    };
+    if counts(held) != counts(now) {
+        return false;
+    }
+    let mut of: BTreeMap<u16, VecDeque<Entity>> = BTreeMap::new();
+    for e in std::mem::take(&mut held.entities) {
+        of.entry(e.part).or_default().push_back(e);
+    }
+    let next = |e: &Entity| of.get_mut(&e.part)?.pop_front();
+    held.entities = now.entities.iter().filter_map(next).collect();
+    true
 }
 
 /// Where a part is, and the text it had when it was last read here, or
@@ -252,6 +279,34 @@ impl Files {
 
     pub fn show(&mut self, parts: Parts) {
         self.shown = parts;
+    }
+
+    /// Did a save leave the file of `part` (none: the document's own) half
+    /// written?
+    pub(crate) fn left_half(&self, part: Option<&str>) -> bool {
+        let now = self.now.get(part.unwrap_or(OWN));
+        now.is_some_and(|n| n.told == Told::Ours)
+    }
+
+    /// Is there no file of `part` any more (none: the document's own)?
+    pub(crate) fn is_gone(&self, part: Option<&str>) -> bool {
+        let now = self.now.get(part.unwrap_or(OWN));
+        now.is_some_and(|n| matches!(n.what, What::Gone(_)))
+    }
+
+    /// Is what a save would write of `file` what was last read of it? (Its
+    /// text, or with another program's beside it, what that says: a save of an
+    /// older version writes the number of this one.)
+    pub(crate) fn as_read(&self, kind: &DocKind, file: &Changed) -> bool {
+        if file.text == file.was {
+            return true;
+        }
+        let read = |text: &str| match file.part {
+            Some(_) => Scene::from_ron(text).ok(),
+            None => crate::app::parse_doc(kind, text).ok(),
+        };
+        let other = self.now.contains_key(file.part.unwrap_or(OWN));
+        other && read(file.was).is_some_and(|was| read(&file.text) == Some(was))
     }
 
     /// The file `name` of the level at `path` has `text`, and it is read here,
@@ -582,13 +637,28 @@ impl Doc {
                 && now.told != Told::Ours
                 && !self.edited(name)
         });
-        out.extend(broken.map(|(name, _)| {
-            format!(
-                "{} is broken on disk and is not written: mend it or delete it",
-                self.file(name).display()
-            )
+        out.extend(broken.map(|(name, now)| {
+            let file = self.file(name).display();
+            match self.other_sort(name, &now.what) {
+                Some(e) => format!("{e}: {file} is left as it is"),
+                None => {
+                    format!("{file} is broken on disk and is not written: mend it or delete it")
+                }
+            }
         }));
         out
+    }
+
+    /// Why a prefab's own file, which does not read as this document, is no
+    /// broken one: it is a prefab of the other sort now.
+    fn other_sort(&self, name: &str, what: &What) -> Option<String> {
+        let (DocKind::Prefab { logical, variant }, What::Broken(Some(text), _)) =
+            (&self.kind, what)
+        else {
+            return None;
+        };
+        let there = Prefab::from_ron(text).ok().filter(|_| name == OWN)?;
+        same_sort(logical, *variant, &there).err()
     }
 
     /// Is its own file gone, or a text that is no scene?
@@ -1141,10 +1211,24 @@ impl Doc {
                     Saving::Asked => "Save again to replace them",
                     Saving::OnTheWay => "File › Save replaces them",
                 };
-                let why = format!(
-                    "{file} has another program's changes, which are not in what is shown \
-                     here. {how}; File › Revert loads what the file has"
-                );
+                let why = match self.says(name, now) {
+                    // (Its content is here: only its text is another.)
+                    true => {
+                        let how = match by {
+                            Saving::Asked => "Save again to write over it",
+                            Saving::OnTheWay => "File › Save writes over it",
+                        };
+                        format!(
+                            "{file} was written again by another program in another layout; \
+                             what it says is what is shown here. {how}; File › Revert takes the \
+                             file as it is"
+                        )
+                    }
+                    false => format!(
+                        "{file} has another program's changes, which are not in what is shown \
+                         here. {how}; File › Revert loads what the file has"
+                    ),
+                };
                 (why, if edits { Told::Edits } else { Told::Over })
             }
             Got::Not(_) if path.is_dir() => {
@@ -1159,10 +1243,16 @@ impl Doc {
                     What::Broken(_, why) => why,
                     _ => "",
                 };
-                let why = format!(
-                    "{file} is broken on disk, and no save goes over it: what it has can not \
-                     be read until it is corrected: mend it or delete it, then save ({why})"
-                );
+                let why = match self.other_sort(name, what) {
+                    Some(e) => format!(
+                        "{e}: no save goes over it. Undo the edits here to leave {file} as it is"
+                    ),
+                    None => format!(
+                        "{file} is broken on disk, and no save goes over it: what it has can \
+                         not be read until it is corrected: mend it or delete it, then save \
+                         ({why})"
+                    ),
+                };
                 (why, Told::No)
             }
         };
@@ -1217,19 +1307,11 @@ impl Doc {
         if !refused.is_empty() {
             return Err(format!("nothing was saved: {}", refused.join("; ")));
         }
-        if let DocKind::Prefab { logical, variant } = &self.kind {
-            // (It may be the other since it was opened.)
-            let there = std::fs::read_to_string(&self.path).unwrap_or_default();
-            if let Ok(there) = Prefab::from_ron(&there) {
-                same_sort(logical, *variant, &there).map_err(|e| {
-                    format!("nothing was saved: {e}. Undo the edits here to leave it")
-                })?;
-            }
-        }
         let all: Vec<String> = texts.iter().map(|(n, ..)| self.label(n)).collect();
         let mut written = Vec::with_capacity(texts.len());
         let mut done: Vec<String> = Vec::new();
         for (name, file, text, lost) in texts {
+            let before = std::fs::read(&file).ok();
             let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
             let folder =
                 folder.map_err(|e| format!("cannot make the folder of {}: {e}", file.display()));
@@ -1237,14 +1319,18 @@ impl Doc {
                 write(&file, &text).map_err(|e| format!("cannot write {}: {e}", file.display()))
             });
             if let Err(e) = wrote {
-                // (It may have half of the text: that is nobody's.)
-                self.goes_over(&name, Told::Ours);
+                // (It may have half of the text: that is nobody's. One that is
+                // as it was stays what it was known to be.)
+                if std::fs::read(&file).ok() != before {
+                    self.goes_over(&name, Told::Ours);
+                }
                 for name in &done {
                     if let Some(got) = self.known(name) {
                         self.saved_has(name, &got);
                     }
                 }
                 let n = written.len();
+                self.half = written;
                 return Err(match all.len() {
                     1 => e,
                     _ => {
@@ -1423,8 +1509,12 @@ impl Doc {
         tops.sort();
         let (roots, children): (Vec<_>, Vec<_>) = tops.into_iter().partition(|p| p.len() == 1);
         let mut moved = roots;
+        moved.retain(|p| self.scene.get(p).is_some());
         for path in children.iter().rev() {
             moved.extend(self.scene.reparent(path, None));
+        }
+        if moved.is_empty() {
+            return Err("nothing to move: it is not there any more".into());
         }
         for path in &moved {
             if self.whose(path) != whose
@@ -2274,6 +2364,7 @@ mod tests {
     /// The first files of a save that ends in the middle are saved, and the
     /// document knows which.
     #[test]
+    #[cfg(unix)]
     fn a_save_that_ends_in_the_middle_says_what_is_left() {
         let mut isle = Isle::new();
         let read_only = |isle: &Isle, on: bool| {
@@ -2300,6 +2391,118 @@ mod tests {
         read_only(&isle, false);
         assert_eq!(isle.save(), ["north"]);
         assert_eq!(isle.x_on_disk("north", 0), 0.0);
+    }
+
+    /// A write that changes nothing on disk leaves what was known of the file:
+    /// another program's text there is still another program's.
+    #[test]
+    #[cfg(unix)]
+    fn a_save_that_writes_nothing_keeps_what_was_known() {
+        let mut isle = Isle::new();
+        isle.nudge("bell");
+        let theirs = NORTH.replace("bell", "gong");
+        assert!(isle.outside("north", &theirs).is_err());
+        let read_only = |isle: &Isle, on: bool| {
+            let mut may = std::fs::metadata(isle.file("north")).unwrap().permissions();
+            may.set_readonly(on);
+            std::fs::set_permissions(isle.file("north"), may).unwrap();
+        };
+        read_only(&isle, true);
+        if std::fs::OpenOptions::new()
+            .write(true)
+            .open(isle.file("north"))
+            .is_ok()
+        {
+            return; // (Nothing is read-only for root.)
+        }
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
+        assert!(why.contains("cannot write"), "{why}");
+        read_only(&isle, false);
+        assert!(isle.doc.undo());
+        let why = isle.doc.save(Saving::OnTheWay).unwrap_err();
+        assert!(why.contains("another program's changes"), "{why}");
+        assert_eq!(isle.text("north"), theirs);
+    }
+
+    /// A file that its own save left half written is the editor's to write
+    /// whole again: with the edit undone too, and by a save on the way.
+    #[test]
+    fn a_file_cut_by_its_own_save_is_written_again() {
+        let mut isle = Isle::new();
+        isle.nudge("tower");
+        CUT.set(Some(20));
+        assert!(isle.doc.save(Saving::Asked).is_err());
+        assert_eq!(isle.text("north"), NORTH[..20]);
+        assert!(isle.doc.undo());
+        assert!(isle.doc.dirty() && isle.doc.never_saved().is_empty());
+        assert_eq!(isle.unsaved(), ["north"]);
+        let written = isle.doc.save(Saving::OnTheWay).unwrap();
+        assert_eq!(written.len(), 1);
+        assert_eq!(isle.text("north"), NORTH);
+        assert!(!isle.doc.dirty());
+    }
+
+    /// A file that broke with no word of it is found by the save: it stays
+    /// out, and the document does not call itself saved.
+    #[test]
+    fn a_save_finds_a_file_that_broke_without_news() {
+        let mut isle = Isle::new();
+        std::fs::write(isle.file("north"), "<<<<<<< ours").unwrap();
+        isle.nudge("boat");
+        let written = isle.doc.save(Saving::Asked).unwrap();
+        assert_eq!(names(written.into_iter().map(|w| w.file)), ["south"]);
+        assert_eq!(isle.text("north"), "<<<<<<< ours");
+        assert!(isle.doc.dirty());
+        let never = isle.doc.never_saved().join("; ");
+        assert!(never.contains("north"), "{never}");
+    }
+
+    /// The same content in another layout is refused as that: nothing is
+    /// there that is not shown.
+    #[test]
+    fn another_layout_is_not_called_other_changes() {
+        let mut isle = Isle::new();
+        isle.nudge("tower");
+        let mut same = Scene::from_ron(NORTH).unwrap();
+        same.entities[0].transform.pos[0] = 1.0;
+        std::fs::write(isle.file("north"), same.to_ron()).unwrap();
+        let why = isle.doc.save(Saving::OnTheWay).unwrap_err();
+        assert!(why.contains("another layout"), "{why}");
+        assert!(!why.contains("not in what is shown"), "{why}");
+        isle.doc.save(Saving::Asked).unwrap();
+        assert!(!isle.doc.dirty());
+    }
+
+    /// What is unsaved while roots change their file or their order between
+    /// files is what the files say. (The document checks it against a
+    /// comparison of everything at each edit.)
+    #[test]
+    fn unsaved_follows_a_root_from_file_to_file() {
+        let mut isle = Isle::new();
+        // Another order between the files, then an edit taken back by hand.
+        let tower = isle.at("tower");
+        isle.doc.scene.reparent(&tower, None);
+        isle.doc.commit(true);
+        assert!(!isle.doc.dirty());
+        let at = isle.at("boat");
+        for (x, unsaved) in [(1.0, true), (0.0, false), (2.0, true), (0.0, false)] {
+            isle.doc.scene.get_mut(&at).unwrap().transform.pos[0] = x;
+            isle.doc.commit(true);
+            assert_eq!(isle.doc.dirty(), unsaved, "{x}");
+        }
+        // A root in another file: the files have other numbers of roots.
+        let at = isle.at("boat");
+        for (part, x, unsaved) in [
+            (1, 0.0, true),
+            (1, 3.0, true),
+            (2, 3.0, true),
+            (2, 0.0, false),
+        ] {
+            let e = isle.doc.scene.get_mut(&at).unwrap();
+            (e.part, e.transform.pos[0]) = (part, x);
+            isle.doc.commit(true);
+            assert_eq!(isle.doc.dirty(), unsaved, "{part} {x}");
+        }
     }
 
     /// The order between the roots of two files is in neither: another one is

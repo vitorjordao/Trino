@@ -356,7 +356,8 @@ impl Game {
                 assert!(dirty || had_unheard, "{why}: there was nothing to save");
                 for (name, text) in NAMES.iter().zip(before) {
                     // (The person was told of this very text.)
-                    let told = why.contains(&self.file(name).display().to_string());
+                    let told =
+                        slashed(&why).contains(&slashed(&self.file(name).display().to_string()));
                     if let Some(text) = text.filter(|_| told && self.says(name).is_some()) {
                         self.known.entry(name).or_default().insert(text);
                     }
@@ -431,8 +432,9 @@ impl Game {
             if self.says(name).as_ref() != Some(scene) {
                 assert!(self.doc.dirty(), "{name} is another on disk, and clean");
                 // (Or that it is broken there, with no edit of ours.)
-                let file = self.file(name).display().to_string();
-                let said = self.doc.never_saved().iter().any(|w| w.starts_with(&file));
+                let file = slashed(&self.file(name).display().to_string());
+                let never = self.doc.never_saved();
+                let said = never.iter().any(|w| slashed(w).starts_with(&file));
                 assert!(
                     unsaved.contains(&self.file(name)) || said,
                     "{name}: {unsaved:?}"
@@ -456,6 +458,11 @@ impl Game {
             assert!(out || !unsaved.is_empty(), "dirty, and nothing says why");
         }
     }
+}
+
+/// Text with a path in it, to compare on every system.
+fn slashed(text: &str) -> String {
+    text.replace('\\', "/")
 }
 
 fn file(dir: &tempfile::TempDir, name: &str) -> PathBuf {

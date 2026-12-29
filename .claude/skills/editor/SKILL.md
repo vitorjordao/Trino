@@ -396,8 +396,10 @@ Keys worth knowing (F1 lists all):
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
-  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
-  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
+  `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the
+  file as it was changes nothing of this; one that leaves it half written makes it the editor's to write again.
+  A save that ends in the middle leaves what it wrote in `Doc::half`. `Doc::save` is the only way from a document to its
   file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
   something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
   on the way to does not happen; Play asks `Doc::may_write` with nothing to save too. The text of a prefab's
@@ -608,6 +610,11 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
   opened scene's, and close them after. A new `Cmd` with a path in it goes in `Cmd::each_path` and, when it
   works on what is there, in `Cmd::works_on` (`parts.rs`), or it finds nothing at a part. One that no override
   can hold is refused first, by `only_in_prefab`.
+- **`works_on` says which parts are opened**, so give it what the command really works on: the whole
+  selection without what is under another of it (`top_level`), the active entity alone, or the paths it moves
+  and, apart, where to. A destination counted with what moves took the part under it for one of its own, and
+  nothing was opened (a crash in a drag). One that only asks for another command (Create Empty asks for a
+  `Create`) is not in it: opened around the first, the second gets paths of the closed scene.
 - **Outside of that the scene is closed**: never save, resolve or compare inside, never keep a path of the
   opened scene. A refused close drops the edit; the reason is in `App::part_refused` and in a toast, once.
 - **While an instance is open a path is another entity's**: its parts are under its first child, and its own
@@ -615,8 +622,15 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
   `App::whole`, and what keeps something by path is keyed with `App::open_instances` too (`Index::select`).
 - **Put no prefab in a document without asking `no_circle`** (drop, paste of entities or of values, the
   Inspector's Source and Add component, replace, apply).
-- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save; every write of the
-  panels goes through `write_echo`, which replaces the file whole (`replace_file`).
+- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save. What writes a
+  prefab's file outside of a document's save goes through `write_echo`, which replaces the file whole
+  (`replace_file`; in place where no new file can be put), as materials and most panels' text files do. Not
+  `Doc::save`, particle effects, animation graphs, placeholder models or the manifest. Whatever writes a scene
+  or a prefab calls `AfterSave::saved`.
+- **A dialog that acts on entities chosen when it was opened** goes in `Dialog::names_entities`: it closes when
+  the document changes under it.
+- **An undo or a redo forgets the names of the selected parts** (`Parts::forget_names`): the step brings its
+  selection. `settle_parts` does nothing while the content and the selection are the ones it saw.
 - **An idle frame with a part selected opens nothing** (`Parts::unpacked` counts; `a_selected_part_changes_nothing_by_itself`).
 - **What an instance can not change** is greyed by `theme::lock` with a reason: a new Inspector section of
   something an `Override` has no field for goes in `inspector::NOT_OF_A_PART`.
@@ -659,7 +673,8 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 - A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
   each is (0 the level's own, `i` its part `i - 1`). What each part's file says besides its entities, and why a part is
   out of the level, is a `Parts` that goes with every undo step; what the disk has (`Files`) does not.
-- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part`.
+- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part` (`Cmd::MoveToFile`) or `Cmd::MoveInFile`, which puts
+  it at a place among the roots. Both open instances for the parts they are given (`Cmd::works_on`).
   A child's own `part` says nothing: ask `Doc::whose(path)`.
 - `Doc::save` writes the files whose text changed (`level_files::changed`, which the kept copies use too) and
   returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.

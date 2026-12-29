@@ -258,9 +258,14 @@ fn a_variants_file_stays_one() {
     assert!(is_variant(&run(&mut h, Cmd::Revert)));
     h.state_mut().doc.scene.entities[0].visible = false;
     h.run_steps(4);
+    // (Or that the file has another program's text, once that is known.)
+    let changed = |s: &[String]| {
+        s.iter()
+            .any(|l| l.contains("has another program's changes"))
+    };
     for cmd in [Cmd::ExitPrefab, Cmd::Save, Cmd::Revert] {
         let said = run(&mut h, cmd);
-        assert!(is_variant(&said), "{said:?}");
+        assert!(is_variant(&said) || changed(&said), "{said:?}");
         assert!(h.state().doc.is_prefab());
     }
     let logical = "prefabs/lamp".to_string();

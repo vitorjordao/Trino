@@ -273,6 +273,10 @@ impl Dialog {
                     ..
                 }
                 | Dialog::ReplaceWith { .. }
+                | Dialog::NewMaterial {
+                    assign: Some(_),
+                    ..
+                }
         )
     }
 

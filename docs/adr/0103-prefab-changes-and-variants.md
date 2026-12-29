@@ -245,7 +245,8 @@ file, so what is asked of it is asked of the root of its parts, and a command th
 it is refused. A file that became a variant, or stopped being one, while it was open is not written over.
 
 **The command after a save** (ADR 0100) is told of every prefab file written here: by an apply, by its undo
-and redo, by Create Prefab and by Create variant.
+and redo, by Create Prefab and by Create variant. An undo that removes the file the apply had made again does
+not tell it of that file: there is none to open.
 
 **Creating a variant writes a file, and an undo leaves it**, as an undo of Create Prefab always did: the scene
 goes back to the instance with its overrides. Nothing refers to the new prefab then, and it can be deleted.
@@ -256,13 +257,13 @@ inside, whether it comes from a drop, a paste, a replacement or an apply.
 **A replacement is seen before it is done.** The dialog runs `replace_with` on a copy whenever a choice in it
 or the library changes, and lists for each entity what it would keep as overrides and what it would lose. It
 closes when the document changes under it (another program wrote the scene): its paths may be other entities.
-The dialogs of Create Prefab and Create variant do the same.
+The dialogs of Create Prefab, of Create variant and of a new material for an entity do the same.
 
 **A part and its whole instance selected together** (Ctrl+click): the panels show the active part. What is done
-to the selection (delete, duplicate, copy, align, distribute, drop to surface, Select Children) is done to the
-instance, with what is under it. What is of the active one (paste beside it, Create Empty under it, Array, Copy
-Values, Align With View, Align View to Selected) is done to the part. Move To View moves the instance, so that
-the part lands on the pivot.
+to the selection (delete, duplicate, copy, align, distribute, drop to surface, Select Children, Replace With
+Prefab) is done to the instance, with what is under it. What is of the active one (paste beside it, Create Empty
+under it, Array, Copy Values, Align With View, Align View to Selected) is done to the part. Move To View moves
+the instance, so that the part lands on the pivot.
 
 ## Not done
 
@@ -283,6 +284,8 @@ Limits, each with its reason:
   was: the prefab's children come first. What goes by the first of a name (a portal's cell, another entity of
   the same name) may find another one then: give them all, or give the names apart first.
 - The second of two parts with one name can not be changed in an instance (no name finds it).
+- A step of undo keeps what was selected by place: when the prefab has gained or lost parts since, an undo or
+  a redo may select another part.
 - While an instance is open, its parts' root replaced by another entity of that name and place is taken for
   the parts: the result looks right, and says more changes than it had to.
 - An open instance is told from the entities beside it by names. It can not be closed when it has another name

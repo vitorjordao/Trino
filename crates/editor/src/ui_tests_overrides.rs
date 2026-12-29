@@ -151,6 +151,12 @@ fn overrides(h: &Window, instance: &[usize]) -> Vec<Override> {
     e.prefab.as_ref().unwrap().overrides.clone()
 }
 
+/// The prefab an instance is one of.
+fn source(h: &Window, instance: &[usize]) -> String {
+    let e = h.state().doc.scene.get(instance).unwrap();
+    e.prefab.as_ref().unwrap().path.clone()
+}
+
 /// What an instance changes, as the list says it.
 fn changes(h: &Window, instance: &[usize]) -> Vec<String> {
     let e = h.state().doc.scene.get(instance).unwrap();
@@ -1747,11 +1753,24 @@ fn what_writes_a_prefab_tells_the_command_after_a_save() {
     assert_eq!(told(&mut h), [file_of(STAND)]);
     redo(&mut h);
     assert_eq!(told(&mut h), [file_of(STAND)]);
+
+    // A file the apply made again goes with its undo: there is none to tell
+    // of.
+    undo(&mut h);
+    told(&mut h);
+    std::fs::remove_file(file_of(STAND)).unwrap();
+    run(&mut h, Cmd::ApplyOverrides(LEFT.to_vec()));
+    assert_eq!(told(&mut h), [file_of(STAND)]);
+    undo(&mut h);
+    assert!(!std::path::Path::new(&file_of(STAND)).exists());
+    assert_eq!(told(&mut h), [""; 0]);
+    redo(&mut h);
+    assert_eq!(told(&mut h), [file_of(STAND)]);
     leave_temp_project(&repo);
 }
 
-/// The dialogs of Create prefab and Create variant go, as that of Replace does,
-/// when the document changes under them.
+/// The dialogs of Create prefab, Create variant and New material for an entity
+/// go, as that of Replace does, when the document changes under them.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_prefab_asked_for_is_not_made_of_another_entity() {
@@ -1772,6 +1791,7 @@ fn a_prefab_asked_for_is_not_made_of_another_entity() {
     let dialogs = [
         crate::dialogs::Dialog::make_variant(of, STAND),
         crate::dialogs::Dialog::make_prefab(vec![2], "free"),
+        crate::dialogs::Dialog::new_material_for(vec![2]),
     ];
     for (entities, dialog) in (4..).zip(dialogs) {
         run(&mut h, Cmd::Open(dialog));
@@ -2051,5 +2071,117 @@ fn a_replacement_report_follows_the_prefab() {
     there.root.model = crate_at("free", [0.0; 3]).model;
     std::fs::write(file_of(STAND), there.to_ron()).unwrap();
     until(&mut h, |h| report(h) != was);
+    leave_temp_project(&repo);
+}
+
+/// Replace With Prefab of an instance selected together with something in it
+/// replaces the instance, and what it added stays in it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_replacement_takes_an_instance_with_what_is_selected_in_it() {
+    let mut entities = scene();
+    let says = entities[0].prefab.as_mut().unwrap();
+    says.overrides = vec![Override {
+        target: "cap".into(),
+        added: vec![crate_at("x", [0.0, 1.0, 0.0])],
+        ..Default::default()
+    }];
+    let Some((mut h, _tmp, repo)) = editor(entities, &red()) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let (cap, x) = (part(&LEFT, &[1]), part(&LEFT, &[1, 0]));
+    let kept = ["cap: model", "cap: added x"];
+    for both in [
+        vec![LEFT.to_vec(), x.clone()],
+        vec![x, LEFT.to_vec()],
+        vec![cap, LEFT.to_vec()],
+    ] {
+        h.state_mut().doc.select_many(both);
+        h.run_steps(2);
+        let paths = h.state().doc.selection();
+        let dialog = crate::dialogs::Dialog::replace_with(paths);
+        run(&mut h, Cmd::Open(dialog));
+        crate::ui_tests::pick(&mut h, "Prefab to put", RED);
+        let report = match &h.state().dialog {
+            Some(crate::dialogs::Dialog::ReplaceWith {
+                report: Some((_, Ok(all))),
+                ..
+            }) => {
+                let all = all.iter().flat_map(|r| &r.changes);
+                all.map(|c| c.to_string()).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(report, kept);
+        click(&mut h, "Replace");
+        h.run_steps(3);
+        assert_eq!(errors_saying(&h, "the instance is gone"), 0);
+        assert_eq!(source(&h, &LEFT), RED);
+        assert_eq!(changes(&h, &LEFT), kept);
+        undo(&mut h);
+        assert!(h.state().doc.scene == before);
+    }
+    leave_temp_project(&repo);
+}
+
+/// A dialog whose command failed stays, with why, also when the command left
+/// the document changed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_dialog_whose_command_failed_stays_for_another_try() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    // (A file where a folder is to be: nothing can be written under it.)
+    std::fs::write("prefabs/locked", "").unwrap();
+    let mut dialog = crate::dialogs::Dialog::make_prefab(vec![2], "free");
+    if let crate::dialogs::Dialog::MakePrefab { name, .. } = &mut dialog {
+        *name = "locked/x".into();
+    }
+    run(&mut h, Cmd::Open(dialog));
+    for _ in 0..2 {
+        click(&mut h, "Create");
+        h.run_steps(3);
+        assert!(h.state().dialog.is_some() && h.state().dialog_error.is_some());
+    }
+    leave_temp_project(&repo);
+}
+
+/// Move To View with a part of an instance selected beside the active entity:
+/// the part goes with it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_selected_with_the_active_entity_moves_to_the_view() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let both = vec![vec![2], part(&RIGHT, &[1])];
+    h.state_mut().doc.select_many(both);
+    h.run_steps(2);
+    run(&mut h, Cmd::MoveToView);
+    let target = h.state().scene_view.cam.target;
+    let free = h.state().doc.scene.entities[2].transform.pos;
+    assert_eq!(free, [target.x, target.y, target.z]);
+    assert_eq!(changes(&h, &RIGHT), ["cap: position"]);
+    // As far from the entity as it was.
+    let cap = drawn(&h, "stand/cap")[1];
+    let off = [cap[0] - free[0], cap[1] - free[1], cap[2] - free[2]];
+    let was = [3.0, 1.5, 2.0];
+    assert!((0..3).all(|i| (off[i] - was[i]).abs() < 0.01), "{off:?}");
+    leave_temp_project(&repo);
+}
+
+/// What a command selects while an instance is open stays selected when it is
+/// closed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_selection_made_with_the_instance_open_stays() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "post, a part");
+    run(&mut h, Cmd::SelectChildren);
+    assert_eq!(h.state().doc.selection(), [part(&LEFT, &[0, 0])]);
     leave_temp_project(&repo);
 }

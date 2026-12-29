@@ -18,8 +18,9 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::prefab::Around;
 use crate::resolve::name_matches;
-use crate::{Entity, Library, Scene, VisComponent, splice};
+use crate::{Entity, Library, PrefabInstance, Scene, VisComponent, splice};
 
 /// What the first line of a copy starts with.
 const HEAD: &str = "// trino copy from ";
@@ -364,20 +365,21 @@ impl Room {
             hidden: Vec<Room>,
         }
         impl Walk<'_> {
-            /// `at`: where `e`, or the instance it is in, is. `above`: the path
-            /// of names over it, to the last `/`.
+            /// `at`: where `e`, or the instance it is in (`part`), is. `above`:
+            /// the path of names over it, to the last `/`.
             fn visit(
                 &mut self,
                 e: &Entity,
                 at: &[usize],
                 above: &str,
                 mut shown: bool,
-                prefabs: &mut Vec<String>,
+                part: bool,
+                around: &mut Around,
             ) {
                 crate::tally::visit();
                 let is_cell = matches!(e.vis, Some(VisComponent::Cell { .. }));
                 let inst = e.prefab.as_ref();
-                let inst = inst.filter(|i| adds_cells(i) || self.has_cells(&i.path));
+                let inst = inst.filter(|i| self.adds_cells(i) || self.has_cells(&i.path));
                 if !is_cell && inst.is_none() && e.children.is_empty() {
                     return;
                 }
@@ -393,16 +395,30 @@ impl Room {
                     rooms.push(Room { at, name });
                 }
                 if let Some(inst) = inst {
-                    self.lib.inside(inst, prefabs, |root, prefabs| {
-                        self.visit(root, at, &below, shown, prefabs);
+                    self.lib.inside(inst, around, |root, around| {
+                        self.visit(root, at, &below, shown, true, around);
                     });
                 }
                 for (i, c) in e.children.iter().enumerate() {
-                    match prefabs.is_empty() {
-                        true => self.visit(c, &[at, &[i]].concat(), &below, shown, prefabs),
-                        false => self.visit(c, at, &below, shown, prefabs),
-                    }
+                    let own = (!part).then(|| [at, &[i]].concat());
+                    let at = own.as_deref().unwrap_or(at);
+                    let out = around.go(around.file_of(c));
+                    self.visit(c, at, &below, shown, part, around);
+                    around.back(out);
                 }
+            }
+
+            /// Is there a cell in what `inst` adds to its prefab, or in a
+            /// prefab that is in that?
+            fn adds_cells(&mut self, inst: &PrefabInstance) -> bool {
+                let mut any = false;
+                for o in &inst.overrides {
+                    each_held(&o.added, &mut |e| {
+                        any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
+                        any = any || e.prefab.as_ref().is_some_and(|i| self.has_cells(&i.path));
+                    });
+                }
+                any
             }
 
             /// Most prefabs have none, and a scene has thousands of instances
@@ -423,7 +439,7 @@ impl Room {
             hidden: Vec::new(),
         };
         for (i, e) in entities.iter().enumerate() {
-            walk.visit(e, &[i], "", true, &mut Vec::new());
+            walk.visit(e, &[i], "", true, false, &mut Around::default());
         }
         walk.shown.append(&mut walk.hidden);
         walk.shown
@@ -451,17 +467,6 @@ fn has_cells(path: &str, lib: &Library) -> bool {
     any
 }
 
-/// Is there a cell in what `inst` adds to its prefab, itself?
-fn adds_cells(inst: &crate::PrefabInstance) -> bool {
-    let mut any = false;
-    for o in &inst.overrides {
-        each_held(&o.added, &mut |e| {
-            any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
-        });
-    }
-    any
-}
-
 fn has_portals(entities: &[Entity]) -> bool {
     let mut any = false;
     each_held(entities, &mut |e| {
@@ -478,13 +483,6 @@ fn each_portal(entities: &mut [Entity], f: &mut dyn FnMut(&mut String)) {
             f(b);
         }
     });
-}
-
-pub(crate) fn walk(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
-    for e in list {
-        f(e);
-        walk(&e.children, f);
-    }
 }
 
 /// The entities a file has in `list`: those under each and those an instance

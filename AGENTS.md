@@ -1195,7 +1195,7 @@ since #122.
   - A warning of `resolve` stops a bake: a new one is only for what no older file could say. What always did
     nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
   - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
-    file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
+    file's prefabs around it (`prefab::Around`), or a prefab under a part of itself is a false circle.
   - Editor (ADR 0103 §6, the `editor` skill): `parts.rs` opens the instance around whatever edits a part
     (`with_parts`, `run`), so panels and commands have no case for one; a new `Cmd` with a path goes in
     `Cmd::{each_path, works_on}`. `panels/overrides.rs` is the list; an apply is one undo step with the prefab's

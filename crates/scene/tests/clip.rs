@@ -443,6 +443,49 @@ fn a_portal_joins_the_cells_copied_with_it() {
     assert_eq!(ends(&s, &[1, 1]), ["house-2/room", "hall"]);
 }
 
+/// An instance adds another one to its prefab, and the cell is in that: of a
+/// prefab that has none itself, and of the same prefab, which is not inside
+/// itself there.
+#[test]
+fn a_portal_joins_the_cells_of_what_an_instance_adds() {
+    let mut lib = inns();
+    let hut = with("hut", vec![Entity::new("wall")]);
+    lib.prefabs.insert("hut".into(), Prefab::new(hut));
+    let adds = |of: &str, name: &str, more: Entity| {
+        let mut e = instance(name, of);
+        let more = Override {
+            added: vec![more],
+            ..Default::default()
+        };
+        e.prefab.as_mut().unwrap().overrides.push(more);
+        e
+    };
+    for (house, room) in [
+        (adds("hut", "house", instance("inn", "inn")), "inn/inn/bar"),
+        (
+            adds("hut", "house", adds("hut", "shed", cell("loft"))),
+            "shed/hut/loft",
+        ),
+    ] {
+        let mut s = Scene::new("t");
+        s.entities = vec![house, portal("door", room, room)];
+        assert_eq!(joins(&marked(&s), &lib).len(), 1, "it joins the first");
+        s.duplicate(&[vec![0], vec![1]], Refs::Scene, &lib, |_| ());
+        let copy = format!("house-2/hut/{room}");
+        assert_eq!(ends(&s, &[3]), [&copy[..], &copy[..]]);
+        assert_eq!(ends(&s, &[2]), [room, room]);
+    }
+}
+
+/// `s`, with a mark on each entity of the root.
+fn marked(s: &Scene) -> Scene {
+    let mut s = s.clone();
+    for e in &mut s.entities {
+        e.tags = vec![e.name.clone()];
+    }
+    s
+}
+
 /// In a prefab's document a portal may name the root, which no reference does.
 #[test]
 fn a_portal_of_a_prefab_joins_the_cells_copied_with_it() {
@@ -607,9 +650,11 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
             5 | 6 => {
                 let mut e = instance(name, dice.one(&PREFABS));
                 // What it has beside its prefab's own.
-                let more = match dice.below(4) {
+                let more = match dice.below(6) {
                     0 => cell(dice.one(&all)),
                     1 => portal(dice.one(&all), "", ""),
+                    // (Of the same prefab too, which is no circle there.)
+                    2 | 3 => instance(dice.one(&all), dice.one(&PREFABS)),
                     _ => Entity::new("more"),
                 };
                 e.prefab.as_mut().unwrap().overrides.push(Override {

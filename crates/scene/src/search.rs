@@ -23,6 +23,7 @@
 
 use std::collections::HashMap;
 
+use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, PrefabInstance, PropField, PropValue, VisComponent};
 
 /// What `has:` can ask for. (Nothing here, nor in the rest of the grammar, asks
@@ -479,22 +480,27 @@ impl<'a> Search<'a> {
             named: false,
             terms: vec![false; self.query.terms.len()],
         };
-        self.look(inst, &mut Vec::new(), &mut parts);
+        let around = &mut Around::default();
+        let look = |root: &Entity, around: &mut Around| self.look(root, around, &mut parts);
+        self.lib.inside(inst, around, look);
         parts
     }
 
-    fn look(&self, inst: &PrefabInstance, stack: &mut Vec<String>, parts: &mut Parts) {
-        self.lib.inside(inst, stack, |root, stack| {
-            crate::clip::walk(std::slice::from_ref(root), &mut |e| {
-                parts.named |= self.query.names(&e.name);
-                for (has, term) in parts.terms.iter_mut().zip(&self.query.terms) {
-                    *has = *has || term.is_in(e);
-                }
-                if let Some(inst) = &e.prefab {
-                    self.look(inst, stack, parts);
-                }
-            });
-        });
+    /// What the part `e` of an instance has, and what is under it or in it.
+    fn look(&self, e: &Entity, around: &mut Around, parts: &mut Parts) {
+        parts.named |= self.query.names(&e.name);
+        for (has, term) in parts.terms.iter_mut().zip(&self.query.terms) {
+            *has = *has || term.is_in(e);
+        }
+        if let Some(inst) = &e.prefab {
+            let look = |root: &Entity, around: &mut Around| self.look(root, around, parts);
+            self.lib.inside(inst, around, look);
+        }
+        for c in &e.children {
+            let out = around.go(around.file_of(c));
+            self.look(c, around, parts);
+            around.back(out);
+        }
     }
 }
 
@@ -729,6 +735,38 @@ mod tests {
         assert_eq!(found("tag:teeth mou"), "slow, fast, group", "the part's");
         assert_eq!(found("mouth"), "mouth");
         assert_eq!(found("kind:bite tag:none"), "");
+    }
+
+    /// What an instance adds to its prefab is looked into as a scene draws it:
+    /// an instance of the same prefab there is not inside itself.
+    #[test]
+    fn what_an_instance_adds_is_looked_into() {
+        let mut lib = Library::default();
+        let mut rack = Entity::new("rack");
+        rack.children.push(Entity::new("shelf"));
+        lib.prefabs.insert("prefabs/rack".into(), Prefab::new(rack));
+        let rack = |name: &str, more: Entity| {
+            let mut e = Entity::new(name);
+            let mut inst = PrefabInstance::new("prefabs/rack");
+            inst.overrides.push(Override {
+                target: "shelf".into(),
+                added: vec![more],
+                ..Default::default()
+            });
+            e.prefab = Some(inst);
+            e
+        };
+        let mut jar = Entity::new("jar");
+        jar.tags = vec!["glass".into()];
+        let mut s = Scene::new("t");
+        s.entities = vec![
+            rack("one", jar.clone()),
+            rack("two", rack("on it", rack("on that", jar))),
+            rack("none", Entity::new("book")),
+        ];
+        let drawn = crate::resolve(&s, &lib, 0.0);
+        assert!(drawn.warnings.is_empty(), "{:?}", drawn.warnings);
+        assert_eq!(found_in(&s, &lib, "tag:glass").join(", "), "one, two");
     }
 
     /// All that is asked, some of it in the instance and some in its parts:

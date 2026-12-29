@@ -1443,6 +1443,76 @@ fn play_never_runs_what_is_not_shown() {
     leave_temp_project(&repo);
 }
 
+/// The game opens the scene that a prefab is edited over: that one is saved
+/// first, or asked for, as what is in front is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_asks_the_scene_behind_a_prefab() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let _cargo = NoCargo::new(&tmp);
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    h.state_mut().has_game = true;
+    h.state_mut().play_choice.mode = Some(crate::play_game::PlayMode::GameHere);
+    let read = || std::fs::read_to_string(tmp.path().join(FILE)).unwrap();
+    let theirs = refused(&mut h, &tmp);
+    for edited in [true, false] {
+        if !edited {
+            undo(&mut h);
+        }
+        assert_eq!(h.state().doc.dirty(), edited);
+        command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+        assert!(h.state().doc.is_prefab());
+        h.state_mut().log.dismiss_toasts();
+        command(&mut h, Cmd::TogglePlay);
+        assert!(!started(&h) && h.state().log.shows_error("not played"));
+        assert_eq!(read(), theirs);
+        command(&mut h, Cmd::ExitPrefab);
+    }
+    command(&mut h, Cmd::Save);
+    h.state_mut().doc.scene.entities.push(Entity::new("more"));
+    h.run_steps(3);
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    assert!(!read().contains("more"));
+    h.state_mut().log.dismiss_toasts();
+    command(&mut h, Cmd::TogglePlay);
+    assert!(read().contains("more") && !h.state().log.shows_error("not played"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A prefab whose file is a variant since a moment ago, which the library has
+/// not heard of: it is not opened, and no whole prefab is written over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_file_that_has_become_a_variant_is_not_edited_over() {
+    let Some((mut h, tmp, repo)) = editor(tree()) else {
+        return;
+    };
+    let other = Prefab::new(with("other", new(&["leg"])));
+    std::fs::write(tmp.path().join("prefabs/other.prefab.ron"), other.to_ron()).unwrap();
+    prefab(&mut h, &tmp, with("rows", new(&["leg"])));
+    let file = tmp.path().join("prefabs/rows.prefab.ron");
+    let variant = Prefab::variant(PrefabInstance::new("prefabs/other")).to_ron();
+    let logical = || "prefabs/rows".to_string();
+    for edit in [Cmd::EditPrefab(logical()), Cmd::SavePrefab(logical())] {
+        std::fs::write(&file, &variant).unwrap();
+        h.state_mut().cmds.push(edit);
+        let library = &h.state().lib.prefabs[&logical()];
+        assert!(library.base.is_none(), "not heard of yet");
+        h.run_steps(1);
+        assert!(!h.state().doc.is_prefab());
+        let said = last_error(&h);
+        assert!(said.contains("is a variant of `prefabs/other`"), "{said}");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), variant);
+        let whole = Prefab::new(with("rows", new(&["leg"]))).to_ron();
+        written(&mut h, &file, &whole);
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What saves on its way to something else never replaces another program's
 /// text, however often it is asked for: Play, and going back from a prefab.
 /// Neither happens then, and it is said; a save makes way.

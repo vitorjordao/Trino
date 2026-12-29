@@ -12,9 +12,9 @@ use eframe::egui::{Pos2, Rect};
 use trino_core::{ModelId, Vec3};
 use trino_scene::{DrawItem, ModelBounds, Resolved, Scene};
 
-use crate::parts::split;
 use crate::gizmo::{self, Proj};
 use crate::kept::Work;
+use crate::parts::split;
 use crate::tools::Look;
 
 /// The box of a model of the project (`Project::bounds_of`).

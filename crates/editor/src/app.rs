@@ -901,7 +901,7 @@ pub struct App {
     pub(crate) game_behind: bool,
     /// What the views look up in `resolved`, and in `resolved_game` when it
     /// is not a copy.
-    index: Index,
+    pub(crate) index: Index,
     index_game: Index,
     /// What the frame did that can grow with the scene.
     #[cfg(test)]
@@ -1932,8 +1932,7 @@ impl App {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        replace_file(&path, &text)
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        replace_file(&path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         self.written.insert(path, text);
         Ok(())
     }
@@ -3961,7 +3960,9 @@ impl App {
         let schema = self.lib.props_schema.as_ref();
         let pasted = crate::multi::clip::paste(&mut self.doc.scene, &paths, part, text, schema);
         // (A prefab pasted may be one the document is in.)
-        let now = was.iter().filter_map(|(p, _)| self.doc.scene.get(p).cloned());
+        let now = was
+            .iter()
+            .filter_map(|(p, _)| self.doc.scene.get(p).cloned());
         if let Err(why) = self.no_circle(&now.collect::<Vec<_>>()) {
             for (path, was) in was {
                 if let Some(e) = self.doc.scene.get_mut(&path) {

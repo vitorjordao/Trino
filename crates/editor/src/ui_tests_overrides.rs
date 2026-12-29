@@ -1283,7 +1283,11 @@ fn the_outline_follows_the_selection_into_the_parts() {
     run(&mut h, Cmd::Select(Some(vec![0, 0])));
     assert_eq!(outlined(&h), ["left/pet"]);
     run(&mut h, Cmd::Select(Some(part(&LEFT, &[]))));
-    assert!(outlined(&h).iter().any(|n| n == "left/stand/cap"), "{:?}", outlined(&h));
+    assert!(
+        outlined(&h).iter().any(|n| n == "left/stand/cap"),
+        "{:?}",
+        outlined(&h)
+    );
     run(&mut h, Cmd::Select(Some(vec![0, 0])));
     assert_eq!(outlined(&h), ["left/pet"]);
     leave_temp_project(&repo);
@@ -1317,7 +1321,9 @@ fn a_replacement_asked_for_is_not_done_to_another_entity() {
     crate::ui_tests::pick(&mut h, "Prefab to put", STAND);
     assert!(h.state().dialog.is_some());
     let mut theirs = h.state().doc.scene.clone();
-    theirs.entities.insert(2, crate_at("before", [0.0, 0.0, 2.0]));
+    theirs
+        .entities
+        .insert(2, crate_at("before", [0.0, 0.0, 2.0]));
     std::fs::write("scenes/showcase.scene.ron", theirs.to_ron()).unwrap();
     until(&mut h, |h| h.state().doc.scene.entities.len() == 4);
     assert!(h.state().dialog.is_none());
@@ -1330,10 +1336,7 @@ fn a_replacement_asked_for_is_not_done_to_another_entity() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_second_part_of_a_name_is_not_marked_as_the_first() {
-    let arms = vec![
-        crate_at("arm", [0.0; 3]),
-        crate_at("arm", [1.5, 0.0, 0.0]),
-    ];
+    let arms = vec![crate_at("arm", [0.0; 3]), crate_at("arm", [1.5, 0.0, 0.0])];
     let twins = Prefab::new(with(Entity::new("twins"), arms));
     let mut one = instance("one", "prefabs/twins", 0.0);
     one.prefab.as_mut().unwrap().overrides = vec![Override {
@@ -1433,7 +1436,10 @@ fn an_undo_that_can_not_write_says_so() {
     };
     kept(true);
     let said_so = run(&mut h, Cmd::Undo);
-    said(&said_so, "stays as it is, only the scene changed: cannot write");
+    said(
+        &said_so,
+        "stays as it is, only the scene changed: cannot write",
+    );
     assert_eq!(changes(&h, &LEFT), ["cap: position"]);
     assert_eq!(text(STAND), new);
     let cap = &h.state().lib.prefabs[STAND].root.children[1];

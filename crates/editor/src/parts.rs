@@ -344,9 +344,12 @@ fn outermost(paths: &[Path]) -> impl Iterator<Item = (usize, &Path)> {
 
 impl Cmd {
     /// The entities and the parts it reads or edits in the scene, of those it
-    /// names and those selected. `None` for a command of another kind.
+    /// names and those selected: an instance with a part among them is opened
+    /// for it. `None` for a command of another kind.
     fn works_on(&mut self, doc: &crate::doc::Doc) -> Option<Vec<Path>> {
         Some(match self {
+            // What is done to an entity is done to what is under it: with a
+            // part and its instance selected the command is of the instance.
             Cmd::DeleteSelection
             | Cmd::DuplicateSelection
             | Cmd::DuplicateInPlace
@@ -361,13 +364,22 @@ impl Cmd {
             | Cmd::CreateEmpty(_)
             | Cmd::MoveToView
             | Cmd::AlignWithView
-            | Cmd::AlignViewToSelected => doc.selection(),
+            | Cmd::AlignViewToSelected => top_level(&doc.selection()),
+            // (The destination holds nothing that moves: a part under it goes
+            // out of its instance, into it.)
+            Cmd::Move { paths, to, .. } => {
+                let mut all = top_level(paths);
+                all.extend(to.clone());
+                all
+            }
+            Cmd::Reparent { from, to } => [Some(from.clone()), to.clone()]
+                .into_iter()
+                .flatten()
+                .collect(),
             Cmd::Create { .. }
             | Cmd::Delete(_)
             | Cmd::Duplicate(_)
             | Cmd::ReplaceWith { .. }
-            | Cmd::Reparent { .. }
-            | Cmd::Move { .. }
             | Cmd::Focus(_)
             | Cmd::Copy(_)
             | Cmd::MakePrefab(..)
@@ -604,12 +616,6 @@ impl App {
         if self.doc.scene.is_open() {
             return false;
         }
-        // A command does to an instance what it was to do to a part of it too.
-        // A panel shows the part, whatever else is selected.
-        let of = match marked {
-            true => top_level(of),
-            false => of.to_vec(),
-        };
         let mut at: Vec<Path> = of
             .iter()
             .filter_map(|p| Some(split(p)?.0.to_vec()))

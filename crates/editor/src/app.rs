@@ -3891,7 +3891,10 @@ impl App {
         let active = top_level(&paths).iter().position(|p| p == active);
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
-        if let Some(active) = active {
+        if new.is_empty() {
+            return Err("nothing to move: it is not there any more".into());
+        }
+        if let Some(active) = active.filter(|a| *a < new.len()) {
             new[..=active].rotate_right(1);
         }
         self.doc.select_many(new);

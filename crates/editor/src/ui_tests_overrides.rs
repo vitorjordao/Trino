@@ -1554,3 +1554,123 @@ fn a_part_that_goes_and_one_that_comes_back() {
     assert_eq!(h.state().doc.selection(), [LEFT.to_vec()]);
     leave_temp_project(&repo);
 }
+
+/// Parts dragged or moved to where their instance, or what holds it, is the
+/// destination go out of the instance into it: the destination holds nothing
+/// that moves.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_is_moved_into_its_instance_or_what_holds_it() {
+    let left = with(
+        instance("left", STAND, -3.0),
+        vec![crate_at("pet", [-1.5, 0.0, 0.0])],
+    );
+    let group = with(Entity::new("group"), vec![instance("right", STAND, 3.0)]);
+    let Some((mut h, _tmp, repo)) = editor(vec![left, group], &[]) else {
+        return;
+    };
+    h.state_mut().expanded.insert(vec![1, 0]);
+    let entity = Box::new(crate_at("x", [0.0, 1.0, 0.0]));
+    let parent = Some(part(&LEFT, &[1]));
+    run(&mut h, Cmd::Create { parent, entity });
+    let before = h.state().doc.scene.clone();
+    let names = |h: &Window, at: &[usize]| {
+        let e = h.state().doc.scene.get(at).unwrap();
+        e.children
+            .iter()
+            .map(|c| c.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let drop_on = |h: &mut Window, row: Rect, on: &str| {
+        let on = rows(h, on)[0].center();
+        let from = row.center();
+        drag(h, &[from, from.lerp(on, 0.5), on]);
+        h.run_steps(3);
+    };
+
+    // What the instance added, onto the instance's own row.
+    click_row(&mut h, "x, added here");
+    let row = rows(&h, "x, added here")[0];
+    drop_on(&mut h, row, "left");
+    assert_eq!(names(&h, &LEFT), ["pet", "x"]);
+    assert!(changes(&h, &LEFT).is_empty());
+    assert_eq!(h.state().doc.selection(), [vec![0, 1]]);
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+
+    // A part of the prefab, onto the group that holds its instance: it is out
+    // of the instance, as one deleted is, and an entity where it was put.
+    let row = *rows(&h, "cap, a part").last().unwrap();
+    click_at(&mut h, row.center());
+    assert_eq!(
+        h.state().doc.sel.active().cloned(),
+        Some(part(&[1, 0], &[1]))
+    );
+    drop_on(&mut h, row, "group");
+    assert_eq!(names(&h, &[1]), ["right", "cap"]);
+    assert_eq!(changes(&h, &[1, 0]), ["cap: removed"]);
+    assert_eq!(h.state().doc.selection(), [vec![1, 1]]);
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+
+    // At a place among the instance's own children: the number is that of the
+    // closed scene.
+    for (at, then) in [(0, ["cap", "pet"]), (1, ["pet", "cap"])] {
+        run(&mut h, Cmd::Select(Some(part(&LEFT, &[1]))));
+        let paths = vec![part(&LEFT, &[1])];
+        let to = Some(LEFT.to_vec());
+        run(&mut h, Cmd::Move { paths, to, at });
+        assert_eq!(names(&h, &LEFT), then, "at {at}");
+        undo(&mut h);
+        assert!(h.state().doc.scene == before);
+    }
+
+    // To the root, before the instance, which is the first of it.
+    run(&mut h, Cmd::Select(Some(part(&LEFT, &[1]))));
+    let paths = vec![part(&LEFT, &[1])];
+    run(
+        &mut h,
+        Cmd::Move {
+            paths,
+            to: None,
+            at: 0,
+        },
+    );
+    let first = |h: &Window| h.state().doc.scene.entities[0].name.clone();
+    assert_eq!(first(&h), "cap");
+    assert_eq!(changes(&h, &[1]), ["cap: removed"]);
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+
+    // By the row's Move to root, and under the root of the instance's parts.
+    let (from, to) = (part(&LEFT, &[1]), Some(LEFT.to_vec()));
+    run(&mut h, Cmd::Reparent { from, to });
+    assert_eq!(names(&h, &LEFT), ["pet", "cap"]);
+    undo(&mut h);
+    let paths = vec![part(&LEFT, &[0, 0])];
+    let (to, at) = (Some(part(&LEFT, &[])), usize::MAX);
+    run(&mut h, Cmd::Move { paths, to, at });
+    let done = changes(&h, &LEFT);
+    assert!(done.contains(&"post/flag: removed".to_string()), "{done:?}");
+    let done = overrides(&h, &LEFT);
+    let under_root = done.iter().find(|o| o.target.is_empty()).unwrap();
+    assert_eq!(under_root.added[0].name, "flag");
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+
+    // What is not there is not moved, and that is said.
+    let gone = vec![9];
+    h.state_mut().doc.select_only(Some(gone.clone()));
+    let paths = vec![gone];
+    let refused = run(
+        &mut h,
+        Cmd::Move {
+            paths,
+            to: None,
+            at: 0,
+        },
+    );
+    said(&refused, "nothing to move");
+    assert!(h.state().doc.scene == before);
+    leave_temp_project(&repo);
+}

@@ -1191,8 +1191,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     egui::CollapsingHeader::new(RichText::new(format!("{}  RON", icon::CODE)).color(c::TEXT_WEAK))
         .id_salt("entity-ron")
         .show(ui, |ui| {
-            let text = ron::ser::to_string_pretty(&*e, ron::ser::PrettyConfig::default())
-                .unwrap_or_default();
+            let text =
+                ron::ser::to_string_pretty(&*e, trino_scene::pretty_config()).unwrap_or_default();
             ui.add(
                 egui::TextEdit::multiline(&mut text.as_str())
                     .code_editor()

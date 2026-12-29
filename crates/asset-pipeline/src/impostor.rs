@@ -122,7 +122,7 @@ impl ImpostorDef {
     }
 
     pub fn to_ron(&self) -> String {
-        let config = ron::ser::PrettyConfig::default().struct_names(false);
+        let config = trino_scene::pretty_config().struct_names(false);
         ron::ser::to_string_pretty(self, config).expect("serialization cannot fail")
     }
 

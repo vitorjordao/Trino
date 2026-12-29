@@ -525,13 +525,21 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
 
 /// The text of a prefab's file, to open it or to write over it. Not when it can not
 /// be read (the marks of a merge, say): the library still has the one before it.
-fn prefab_text(file: &Path) -> Result<String, String> {
-    let text = std::fs::read_to_string(file).unwrap_or_default();
+pub(crate) fn prefab_text(file: &Path) -> Result<String, String> {
+    let not = |e: &dyn std::fmt::Display| {
+        let file = file.display();
+        Err(format!(
+            "{file} can not be read, and stays as it is. Correct it first: {e}"
+        ))
+    };
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        // (Written in UTF-16 by another program, say.)
+        Err(e) => return not(&e),
+    };
     match Prefab::from_ron(&text) {
-        Err(e) if !text.is_empty() => Err(format!(
-            "{} can not be read, and stays as it is. Correct it first: {e}",
-            file.display()
-        )),
+        Err(e) if !text.is_empty() => not(&e),
         _ => Ok(text),
     }
 }
@@ -2311,6 +2319,8 @@ impl App {
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
         for cmd in cmds {
+            // (One edit at a time: of two, what is followed could be another.)
+            self.doc.sync();
             if let Err(e) = self.run(cmd, ctx) {
                 self.log.toast(Level::Error, e);
             }
@@ -3167,9 +3177,15 @@ impl App {
                     .active()
                     .cloned()
                     .ok_or("Align With View needs a selected entity")?;
-                let cam = self.scene_view.cam;
+                let mut cam = self.scene_view.cam;
+                // (Behind another tab it is not drawn: it is where it goes,
+                // and may have left the camera it looked through.)
+                if !self.scene_view.shown(ctx) {
+                    cam.settle();
+                }
+                let through = self.scene_view.through().filter(|t| !t.left(&cam));
                 // (The view's own has no roll; the camera's may.)
-                let (eye, rotation) = match self.scene_view.through() {
+                let (eye, rotation) = match through {
                     Some(t) if t.path == path => {
                         let name = t.name();
                         self.log.info(format!("the view is through {name} already"));

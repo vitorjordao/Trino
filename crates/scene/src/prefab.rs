@@ -932,6 +932,72 @@ pub fn apply_overrides(root: &mut Entity, overrides: &[Override]) -> Vec<String>
     stale
 }
 
+/// The prefabs around what is being opened, the outermost first. The one rule
+/// of what is a prefab inside itself, for all that opens instances: the
+/// resolver, [`crate::authored`], copies and the search.
+///
+/// An instance is of the file it is written in, so what an instance adds to its
+/// prefab is not inside that prefab: with [`Around::go`] only the prefabs
+/// around that file are around it.
+#[derive(Default)]
+pub(crate) struct Around {
+    prefabs: Vec<String>,
+    /// What the instances being opened add, with how many of those prefabs
+    /// are around the file it is written in. (By address, see [`added_in`].)
+    added: HashMap<*const Entity, usize>,
+}
+
+impl Around {
+    /// Would an instance of `prefab` here be inside itself, or deeper than
+    /// prefabs are opened? A scene draws nothing there.
+    pub fn is_circle(&self, prefab: &str) -> bool {
+        self.prefabs.len() >= crate::resolve::MAX_PREFAB_DEPTH
+            || self.prefabs.iter().any(|p| p == prefab)
+    }
+
+    /// The prefabs, for a message.
+    pub fn trail(&self) -> String {
+        self.prefabs.join(" → ")
+    }
+
+    /// Go into `inst`, `root` being what it expands to and `prefab` the tree of
+    /// its prefab. `root` keeps its place until [`Around::leave`], which gets
+    /// what this returns.
+    pub fn enter(
+        &mut self,
+        inst: &PrefabInstance,
+        prefab: &Entity,
+        root: &Entity,
+    ) -> HashSet<*const Entity> {
+        let added = added_in(prefab, &inst.overrides, root);
+        let file = self.prefabs.len();
+        self.added.extend(added.iter().map(|e| (*e, file)));
+        self.prefabs.push(inst.path.clone());
+        added
+    }
+
+    pub fn leave(&mut self, added: HashSet<*const Entity>) {
+        self.prefabs.pop();
+        self.added.retain(|e, _| !added.contains(e));
+    }
+
+    /// For `e`, one that an instance adds: how many of the prefabs are around
+    /// the file it is written in.
+    pub fn file_of(&self, e: &Entity) -> Option<usize> {
+        self.added.get(&std::ptr::from_ref(e)).copied()
+    }
+
+    /// Go to an entity of that file, from the one that holds it. The prefabs
+    /// that are not around it are returned, for [`Around::back`].
+    pub fn go(&mut self, file: Option<usize>) -> Vec<String> {
+        file.map_or_else(Vec::new, |at| self.prefabs.split_off(at))
+    }
+
+    pub fn back(&mut self, out: Vec<String>) {
+        self.prefabs.extend(out);
+    }
+}
+
 /// The entities of `tree` that an instance with `overrides` added to its
 /// prefab, `prefab` being the prefab's own tree and `tree` that with the
 /// overrides over it ([`apply_overrides`]).
@@ -939,11 +1005,7 @@ pub fn apply_overrides(root: &mut Entity, overrides: &[Override]) -> Vec<String>
 /// They are of the file that has the instance, not of the prefab's: an
 /// instance of the same prefab among them is no circle. By address: good
 /// while the children of `tree` stay where they are.
-pub(crate) fn added_in(
-    prefab: &Entity,
-    overrides: &[Override],
-    tree: &Entity,
-) -> HashSet<*const Entity> {
+fn added_in(prefab: &Entity, overrides: &[Override], tree: &Entity) -> HashSet<*const Entity> {
     fn instances(e: &Entity) -> bool {
         e.prefab.is_some() || e.children.iter().any(instances)
     }

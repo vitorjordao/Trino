@@ -1195,7 +1195,7 @@ since #122.
   - A warning of `resolve` stops a bake: a new one is only for what no older file could say. What always did
     nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
   - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
-    file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
+    file's prefabs around it (`prefab::Around`), or a prefab under a part of itself is a false circle.
   - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
   - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept,prefab_told}.rs` (helpers in
     `prefabs/mod.rs`), and `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a

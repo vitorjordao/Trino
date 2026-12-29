@@ -2,7 +2,7 @@
 //! materials, expanded prefab instances. The editor viewport renders this
 //! list every frame; [`crate::codegen`] bakes it into game code.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
@@ -10,7 +10,7 @@ use trino_core::{
     SpriteId, Vec3, VisVolume,
 };
 
-use crate::prefab::added_in;
+use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
 /// Prefab nesting deeper than this is treated as a cycle.
@@ -426,10 +426,7 @@ struct Ctx<'a> {
     time: f32,
     out: Resolved,
     /// The prefabs being expanded.
-    stack: Vec<String>,
-    /// What the instances being expanded add, with how many of those prefabs
-    /// are around the file it is written in.
-    added: HashMap<*const Entity, usize>,
+    around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
     /// Name paths of the cells so far, in index order.
@@ -464,8 +461,7 @@ impl<'a> Ctx<'a> {
             target,
             time,
             out: Resolved::default(),
-            stack: Vec::new(),
-            added: HashMap::new(),
+            around: Around::default(),
             cell: NO_CELL,
             cells: Vec::new(),
             portals: Vec::new(),
@@ -1346,11 +1342,11 @@ fn visit(
     });
 
     if let Some(inst) = &e.prefab {
-        if ctx.stack.contains(&inst.path) || ctx.stack.len() >= MAX_PREFAB_DEPTH {
+        if ctx.around.is_circle(&inst.path) {
             ctx.out.warnings.push(format!(
                 "{name}: prefab cycle through `{}` ({}) — instance skipped",
                 inst.path,
-                ctx.stack.join(" → ")
+                ctx.around.trail()
             ));
         } else {
             match ctx.lib.expand(inst) {
@@ -1382,10 +1378,7 @@ fn visit(
                         }
                     }
                     let prefab = &ctx.lib.prefabs[&inst.path].root;
-                    let added = added_in(prefab, &inst.overrides, &root);
-                    let file = ctx.stack.len();
-                    ctx.added.extend(added.iter().map(|e| (*e, file)));
-                    ctx.stack.push(inst.path.clone());
+                    let added = ctx.around.enter(inst, prefab, &root);
                     // The prefab's parts name their own parts as `./x`.
                     let outer_scope = ctx.scope.replace(format!("{name}/{}", root.name));
                     // The instanced prefab is the object itself: it takes the
@@ -1393,8 +1386,7 @@ fn visit(
                     ctx.out.warn_of(owner);
                     visit(ctx, &root, owner, &matrix, own, &name, true);
                     ctx.scope = outer_scope;
-                    ctx.stack.pop();
-                    ctx.added.retain(|e, _| !added.contains(e));
+                    ctx.around.leave(added);
                 }
                 Err(err) => ctx.out.warnings.push(format!("{name}: {err}")),
             }
@@ -1412,10 +1404,7 @@ fn visit(
             p.push(i);
             p
         };
-        // What an instance adds is of the file that has the instance: the
-        // prefab around it is none it is inside of.
-        let file = ctx.added.get(&std::ptr::from_ref(child)).copied();
-        let around = file.map(|at| ctx.stack.split_off(at));
+        let out = ctx.around.go(ctx.around.file_of(child));
         visit(
             ctx,
             child,
@@ -1425,7 +1414,7 @@ fn visit(
             &name,
             from_prefab,
         );
-        ctx.stack.extend(around.into_iter().flatten());
+        ctx.around.back(out);
     }
     ctx.cell = outer_cell;
 }

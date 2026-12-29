@@ -439,7 +439,7 @@ impl OrbitCam {
     }
 
     /// Finish any easing at once (fly mode takes over from the goals).
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         self.target = self.goal_target;
         self.yaw = self.goal_yaw;
         self.pitch = self.goal_pitch;

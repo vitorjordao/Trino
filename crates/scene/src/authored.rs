@@ -36,8 +36,7 @@
 use std::borrow::Cow;
 use std::collections::HashMap;
 
-use crate::prefab::added_in;
-use crate::resolve::MAX_PREFAB_DEPTH;
+use crate::prefab::Around;
 use crate::{Entity, Library, Scene};
 
 /// One entity of a scene or part of a prefab instance.
@@ -142,8 +141,7 @@ pub fn authored<'a>(scene: &'a Scene, lib: &Library) -> Authored<'a> {
     let mut w = Walk {
         lib,
         out: Authored::default(),
-        stack: Vec::new(),
-        added: HashMap::new(),
+        around: Around::default(),
     };
     for (i, e) in scene.entities.iter().enumerate() {
         w.scene_entity(e, None, &mut vec![i]);
@@ -159,10 +157,7 @@ struct Walk<'a, 'l> {
     lib: &'l Library,
     out: Authored<'a>,
     /// The prefabs being expanded.
-    stack: Vec<String>,
-    /// What the instances being expanded add, with how many of those prefabs
-    /// are around the file it is written in.
-    added: HashMap<*const Entity, usize>,
+    around: Around,
 }
 
 impl<'a> Walk<'a, '_> {
@@ -206,11 +201,11 @@ impl<'a> Walk<'a, '_> {
             return;
         };
         let name = &self.out.entities[here].name;
-        if self.stack.contains(&inst.path) || self.stack.len() >= MAX_PREFAB_DEPTH {
+        if self.around.is_circle(&inst.path) {
             let message = format!(
                 "{name}: prefab cycle through `{}` ({}) — instance skipped",
                 inst.path,
-                self.stack.join(" → ")
+                self.around.trail()
             );
             return self.out.problem(owner, message);
         }
@@ -233,13 +228,9 @@ impl<'a> Walk<'a, '_> {
                     }
                 }
                 let prefab = &self.lib.prefabs[&inst.path].root;
-                let added = added_in(prefab, &inst.overrides, &root);
-                let file = self.stack.len();
-                self.added.extend(added.iter().map(|e| (*e, file)));
-                self.stack.push(inst.path);
+                let added = self.around.enter(&inst, prefab, &root);
                 self.part(root, here, None, owner);
-                self.stack.pop();
-                self.added.retain(|e, _| !added.contains(e));
+                self.around.leave(added);
             }
             Err(e) => {
                 let message = format!("{name}: {e}");
@@ -253,14 +244,13 @@ impl<'a> Walk<'a, '_> {
         let root = root.unwrap_or(self.out.entities.len());
         let here = self.push(Cow::Owned(e), Some(parent), Some(root), owner);
         self.instance(here, owner);
-        // (By where they are before they move: what an instance adds is of the
-        // file that has the instance.)
-        let file = |c| self.added.get(&std::ptr::from_ref(c)).copied();
-        let files: Vec<Option<usize>> = children.iter().map(file).collect();
+        // (By where they are before they move.)
+        let files = children.iter().map(|c| self.around.file_of(c));
+        let files: Vec<Option<usize>> = files.collect();
         for (c, file) in children.into_iter().zip(files) {
-            let around = file.map(|at| self.stack.split_off(at));
+            let out = self.around.go(file);
             self.part(c, here, Some(root), owner);
-            self.stack.extend(around.into_iter().flatten());
+            self.around.back(out);
         }
     }
 }

@@ -77,7 +77,8 @@ to the prefab, and the others stay.
   and after, on the six platforms when this scene or any prefab of the library says something of one (on the PC
   alone when none does). What is new is in the answer, in the bake's words, with the platforms when it is not so
   on all, and with the path of the prefab it is in (``in `prefabs/red`: ``) when that is not the changed one. What
-  an instance has as any of its prefab, or a variant as its base, is said once, of that prefab. It names the parts
+  an instance has as any of its prefab, or a variant as its base, is said once, of that prefab: the words are
+  compared, so a variant that says for itself what its base says too is told once the base is mended. It names the parts
   whose reference breaks, the variants and the instances here that take out a light which is not there any more,
   and a portal whose cell is this scene's: that one goes with the names it has, because a prefab may name a cell
   of its scene on purpose. The scenes that are not open are not read, and what is hidden is not told: a bake says

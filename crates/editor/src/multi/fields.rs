@@ -1138,8 +1138,10 @@ impl Fields for Override {
         Fields::write(&was.light, light, &mut to.light, at.field("light"), said);
         let gone = at.field("removed");
         Fields::write(&was.removed, removed, &mut to.removed, gone, said);
-        // (Entities, and not values: they are given whole.)
-        if was.added != *added || said.contains(&at.field("added")) {
+        // (Entities, and not values: they are given whole, and never in the
+        // place of others that this one adds for itself, unless it is asked.)
+        let same = to.added == was.added;
+        if said.contains(&at.field("added")) || same && !alike(&was.added, added) {
             to.added.clone_from(added);
         }
     }
@@ -1170,7 +1172,7 @@ impl Fields for Override {
             | Fields::differ(model, &b.model, at.field("model"), out)
             | Fields::differ(light, &b.light, at.field("light"), out)
             | Fields::differ(removed, &b.removed, at.field("removed"), out);
-        let more = *added != b.added;
+        let more = !alike(added, &b.added);
         if more {
             out(at.field("added"));
         }

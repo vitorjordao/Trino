@@ -186,7 +186,9 @@ const RICH: &str = r#"(name: "r", transform: (pos: (1.0, 2.0, 3.0), rot: (4.0, 5
     prefab: Some((path: "prefabs/a", overrides: [
         (target: "lid", tint: Some((1, 2, 3, 4)), props: [(key: "n", value: I32(1)),
             (key: "m", value: I32(2))],
-            transform: (pos: (0.0, 10.0, 0.0), rot: (1.0, 2.0, 3.0))),
+            transform: (pos: (0.0, 10.0, 0.0), rot: (1.0, 2.0, 3.0)),
+            model: Some(Replace((path: "models/z"))), light: Some(Remove), removed: true,
+            added: [(name: "own")]),
         (target: "leg", visible: Some(false), blocks: [
             (kind: "k", nth: 1, enabled: true, fields: [(key: "n", value: I32(1))])]),
     ])),
@@ -284,6 +286,14 @@ fn edits() -> Vec<Leaf> {
             part(e, 0).transform.scale = Some([2.0; 3])
         }),
         ("prefab.lid.tint", |e| part(e, 0).tint = None),
+        ("prefab.lid.model", |e| {
+            part(e, 0).model = Some(trino_scene::Swap::Remove)
+        }),
+        ("prefab.lid.light", |e| part(e, 0).light = None),
+        ("prefab.lid.removed", |e| part(e, 0).removed = false),
+        ("prefab.lid.added", |e| {
+            part(e, 0).added.push(Entity::new("more"))
+        }),
         ("prefab.lid.n", |e| {
             part(e, 0).props[0].value = PropValue::I32(9)
         }),
@@ -929,7 +939,9 @@ fn a_value_that_is_no_number_is_no_edit() {
             r#"(name: "e", transform: (pos: ({x}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), props: Some((kind: "k", fields: [
                 (key: "l", value: F32s([{x}, 1.0]))])),
                 model: Some((path: "models/a", lod: [(distance: 5.0,
-                    platforms: (n64: Some(At({x}))))])))"#
+                    platforms: (n64: Some(At({x}))))])),
+                prefab: Some((path: "prefabs/a", overrides: [(target: "lid", added: [(name: "own",
+                    transform: (pos: ({x}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)))])])))"#
         )
     };
     let mut d = doc(&[&of("NaN"), &of("2.0")]);
@@ -1360,6 +1372,32 @@ fn an_override_goes_to_instances_of_the_same_prefab() {
     });
     assert_eq!(inst(&d, 1), trino_scene::PrefabInstance::new("prefabs/y"));
     assert_eq!(inst(&d, 2), c, "it was of that one already");
+}
+
+/// An edit of a part that also changes what the instance adds there: another
+/// instance's own entities stay, and those they had alike follow.
+#[test]
+fn what_an_instance_adds_is_not_lost_to_anothers() {
+    let of = |n: &str, light: &str, own: &str| {
+        format!(
+            r#"(name: "{n}", prefab: Some((path: "prefabs/x", overrides: [
+                (target: "door", light: {light}, added: [(name: "{own}")])])))"#
+        )
+    };
+    let added = |d: &Doc, i: usize| {
+        let o = fields::override_of(d.scene.entities[i].prefab.as_ref().unwrap(), "door");
+        let names: Vec<_> = o.added.iter().map(|e| e.name.clone()).collect();
+        (names, o.light.is_some())
+    };
+    let all = ["a", "b", "c"].map(|n| of(n, "Some(Remove)", if n == "b" { "b" } else { "a" }));
+    let mut d = doc(&all.each_ref().map(|s| &s[..]));
+    // (Remove the override of the part.)
+    frame(&mut d, &[], false, |e| {
+        e.prefab.as_mut().unwrap().overrides.clear();
+    });
+    assert_eq!(added(&d, 0), (vec![], false));
+    assert_eq!(added(&d, 1), (vec!["b".into()], false));
+    assert_eq!(added(&d, 2), (vec![], false));
 }
 
 /// What a model has for its own parts goes to the entities with the same one.

@@ -411,6 +411,9 @@ impl Doc {
 
     /// How what another program wrote gets here, for the end of a sentence.
     pub fn how_to_load(&self) -> &'static str {
+        if !self.path.exists() {
+            return "the file is gone since, and File › Save makes it again";
+        }
         let text = std::fs::read_to_string(&self.path).unwrap_or_default();
         match crate::app::parse_doc(&self.kind, &text) {
             Ok(_) => "File › Revert loads what the file has",
@@ -973,6 +976,25 @@ mod tests {
             assert_eq!(said.contains("until it is corrected"), !revert, "{said}");
             assert!(!said.contains("edits"), "there are none: {said}");
         }
+        // Of a prefab, what a prefab's file can have.
+        let mut p = Doc::scene(
+            dir.path().join("p.prefab.ron"),
+            Scene::new("p"),
+            String::new(),
+        );
+        p.kind = DocKind::Prefab {
+            logical: "prefabs/p".into(),
+        };
+        let text = Prefab::new(Entity::new("p")).to_ron();
+        for (text, revert) in [(text, true), (Scene::new("theirs").to_ron(), false)] {
+            std::fs::write(&p.path, text).unwrap();
+            assert_eq!(p.how_to_load().contains("File › Revert"), revert);
+        }
+        // Gone since: nothing to correct.
+        std::fs::remove_file(&d.path).unwrap();
+        d.refuse();
+        let said = d.save(Asked).unwrap_err();
+        assert!(said.contains("File › Save makes it again"), "{said}");
 
         // Its own text again, or theirs taken: nothing is in the way.
         for take in [true, false] {

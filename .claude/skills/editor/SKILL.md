@@ -610,6 +610,13 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
   can hold is refused first, by `only_in_prefab`.
 - **Outside of that the scene is closed**: never save, resolve or compare inside, never keep a path of the
   opened scene. A refused close drops the edit; the reason is in `App::part_refused` and in a toast, once.
+- **While an instance is open a path is another entity's**: its parts are under its first child, and its own
+  children come after. Items' owners are the opened paths, so what takes entities only (a box) goes through
+  `App::whole`, and what keeps something by path is keyed with `App::open_instances` too (`Index::select`).
+- **Put no prefab in a document without asking `no_circle`** (drop, paste of entities or of values, the
+  Inspector's Source and Add component, replace, apply).
+- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save; every write of the
+  panels goes through `write_echo`, which replaces the file whole (`replace_file`).
 - **An idle frame with a part selected opens nothing** (`Parts::unpacked` counts; `a_selected_part_changes_nothing_by_itself`).
 - **What an instance can not change** is greyed by `theme::lock` with a reason: a new Inspector section of
   something an `Override` has no field for goes in `inspector::NOT_OF_A_PART`.

@@ -1769,15 +1769,13 @@ fn a_prefab_asked_for_is_not_made_of_another_entity() {
         crate::dialogs::Dialog::make_variant(of, STAND),
         crate::dialogs::Dialog::make_prefab(vec![2], "free"),
     ];
-    let mut entities = 3;
-    for dialog in dialogs {
+    for (entities, dialog) in (4..).zip(dialogs) {
         run(&mut h, Cmd::Open(dialog));
         assert!(h.state().dialog.is_some());
         let mut theirs = h.state().doc.scene.clone();
         let new = crate_at("before", [0.0, 0.0, 2.0]);
         theirs.entities.insert(1, new);
         std::fs::write("scenes/showcase.scene.ron", theirs.to_ron()).unwrap();
-        entities += 1;
         until(&mut h, |h| h.state().doc.scene.entities.len() == entities);
         assert!(h.state().dialog.is_none());
         assert!(!h.state().doc.dirty());
@@ -1879,6 +1877,86 @@ fn a_part_is_aligned_with_a_view_through_its_instances_camera() {
     leave_temp_project(&repo);
 }
 
+/// Leaving a prefab whose file another program broke does not write over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn leaving_a_prefab_whose_file_broke_asks_first() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    run(&mut h, Cmd::EditPrefab(STAND.into()));
+    run(&mut h, Cmd::Select(Some(vec![0, 1])));
+    set_value(&mut h, "Position Y", 2.25);
+    let broken = format!("<<<<<<< ours\n{}", text(STAND));
+    std::fs::write(file_of(STAND), &broken).unwrap();
+    said(
+        &at_once(&mut h, Cmd::ExitPrefab),
+        "Save again to replace it",
+    );
+    assert_eq!(text(STAND), broken);
+    settle(&mut h);
+    run(&mut h, Cmd::ExitPrefab);
+    assert_eq!(text(STAND), broken);
+    assert!(h.state().doc.is_prefab() && h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
+/// The values of a component copied from an entity are pasted on a part.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn values_are_pasted_on_a_part() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let transform = || crate::multi::clip::Part::Component("transform".into());
+    run(&mut h, Cmd::Select(Some(vec![2])));
+    h.state_mut().cmds.push(Cmd::CopyValues(transform()));
+    let text = (0..6).find_map(|_| {
+        h.step();
+        let said = h.output().platform_output.commands.iter();
+        said.filter_map(|c| match c {
+            egui::OutputCommand::CopyText(t) => Some(t.clone()),
+            _ => None,
+        })
+        .next()
+    });
+    let text = text.expect("nothing on the clipboard");
+    run(&mut h, Cmd::Select(Some(part(&LEFT, &[1]))));
+    run(&mut h, Cmd::PasteValues(transform()));
+    h.event(egui::Event::Paste(text));
+    h.run_steps(4);
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    assert_eq!(drawn(&h, "stand/cap")[0], [-3.0, 0.0, -2.0]);
+    leave_temp_project(&repo);
+}
+
+/// Of the two cameras of an instance's parts, the one looked through is that of
+/// the part asked.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_view_looks_through_the_second_camera_of_an_instance() {
+    let camera = |name: &str, z: f32| {
+        let mut e = Entity::new(name).at([0.0, 1.0, z]);
+        e.camera = Some(trino_scene::CameraComponent::default());
+        e
+    };
+    let cameras = vec![camera("eye", -4.0), camera("peep", -6.0)];
+    let mast = Prefab::new(with(Entity::new("mast"), cameras));
+    let prefabs = [("prefabs/mast", mast.to_ron())];
+    let Some((mut h, _tmp, repo)) = editor(vec![instance("one", "prefabs/mast", 0.0)], &prefabs)
+    else {
+        return;
+    };
+    click_row(&mut h, "peep, a part");
+    h.get_by_label("Look through this camera").click_accesskit();
+    h.run_steps(4);
+    let through = h.state().scene_view.through().unwrap();
+    assert_eq!(through.name(), "peep");
+    let eye = h.state().scene_view.cam.eye();
+    assert!((eye.z + 6.0).abs() < 0.01, "{eye:?}");
+    leave_temp_project(&repo);
+}
+
 /// A variant just opened, with nothing selected, takes what is pasted and what
 /// is created.
 #[test]
@@ -1898,5 +1976,78 @@ fn a_variant_just_opened_takes_a_paste() {
     run(&mut h, Cmd::CreateEmpty(false));
     let done = changes(&h, &[0]);
     assert!(done.contains(&"added empty".to_string()), "{done:?}");
+    leave_temp_project(&repo);
+}
+
+/// An apply whose file can not be written leaves the library with the prefab
+/// there was.
+#[cfg(unix)]
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_apply_that_fails_leaves_the_library() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let cap = |h: &Window| h.state().lib.prefabs[STAND].root.children[1].transform.pos[1];
+    let kept = |on: bool| {
+        let mut may = std::fs::metadata(file_of(STAND)).unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions(file_of(STAND), may).unwrap();
+    };
+    click_row(&mut h, "cap, a part");
+    set_value(&mut h, "Position Y", 2.0);
+    kept(true);
+    said(
+        &run(&mut h, Cmd::ApplyOverrides(LEFT.to_vec())),
+        "cannot write",
+    );
+    kept(false);
+    assert_eq!(cap(&h), 1.5);
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    leave_temp_project(&repo);
+}
+
+/// A variant saved is a variant in the library still.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_saved_variant_stays_one_in_the_library() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &red()) else {
+        return;
+    };
+    run(&mut h, Cmd::EditPrefab(RED.into()));
+    run(&mut h, Cmd::Select(Some(part(&[0], &[1]))));
+    set_value(&mut h, "Position Y", 3.0);
+    run(&mut h, Cmd::Save);
+    assert!(!h.state().doc.dirty());
+    let base = h.state().lib.prefabs[RED].base.as_ref();
+    assert_eq!(base.map(|b| b.path.as_str()), Some(STAND));
+    leave_temp_project(&repo);
+}
+
+/// What the dialog of Replace says would come of it is worked out again when a
+/// prefab changes.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_replacement_report_follows_the_prefab() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let dialog = crate::dialogs::Dialog::replace_with(vec![vec![2]]);
+    run(&mut h, Cmd::Open(dialog));
+    crate::ui_tests::pick(&mut h, "Prefab to put", STAND);
+    let report = |h: &Window| match &h.state().dialog {
+        Some(crate::dialogs::Dialog::ReplaceWith {
+            report: Some((_, all)),
+            ..
+        }) => format!("{all:?}"),
+        _ => String::new(),
+    };
+    let was = report(&h);
+    assert!(!was.is_empty());
+    // (The root takes the model the entity has: one difference less.)
+    let mut there = Prefab::from_ron(&text(STAND)).unwrap();
+    there.root.model = crate_at("free", [0.0; 3]).model;
+    std::fs::write(file_of(STAND), there.to_ron()).unwrap();
+    until(&mut h, |h| report(h) != was);
     leave_temp_project(&repo);
 }

@@ -2198,6 +2198,8 @@ impl App {
         logical: &str,
         keep: bool,
     ) -> Result<Vec<Replaced>, String> {
+        // (What is under another one goes with it: as the command does.)
+        let paths = &top_level(paths);
         for path in paths {
             self.only_in_prefab(path, "replace it")?;
         }

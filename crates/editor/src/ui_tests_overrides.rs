@@ -151,6 +151,12 @@ fn overrides(h: &Window, instance: &[usize]) -> Vec<Override> {
     e.prefab.as_ref().unwrap().overrides.clone()
 }
 
+/// The prefab an instance is one of.
+fn source(h: &Window, instance: &[usize]) -> String {
+    let e = h.state().doc.scene.get(instance).unwrap();
+    e.prefab.as_ref().unwrap().path.clone()
+}
+
 /// What an instance changes, as the list says it.
 fn changes(h: &Window, instance: &[usize]) -> Vec<String> {
     let e = h.state().doc.scene.get(instance).unwrap();
@@ -2049,5 +2055,56 @@ fn a_replacement_report_follows_the_prefab() {
     there.root.model = crate_at("free", [0.0; 3]).model;
     std::fs::write(file_of(STAND), there.to_ron()).unwrap();
     until(&mut h, |h| report(h) != was);
+    leave_temp_project(&repo);
+}
+
+/// Replace With Prefab of an instance selected together with something in it
+/// replaces the instance, and what it added stays in it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_replacement_takes_an_instance_with_what_is_selected_in_it() {
+    let mut entities = scene();
+    let says = entities[0].prefab.as_mut().unwrap();
+    says.overrides = vec![Override {
+        target: "cap".into(),
+        added: vec![crate_at("x", [0.0, 1.0, 0.0])],
+        ..Default::default()
+    }];
+    let Some((mut h, _tmp, repo)) = editor(entities, &red()) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let (cap, x) = (part(&LEFT, &[1]), part(&LEFT, &[1, 0]));
+    let kept = ["cap: model", "cap: added x"];
+    for both in [
+        vec![LEFT.to_vec(), x.clone()],
+        vec![x, LEFT.to_vec()],
+        vec![cap, LEFT.to_vec()],
+    ] {
+        h.state_mut().doc.select_many(both);
+        h.run_steps(2);
+        let paths = h.state().doc.selection();
+        let dialog = crate::dialogs::Dialog::replace_with(paths);
+        run(&mut h, Cmd::Open(dialog));
+        crate::ui_tests::pick(&mut h, "Prefab to put", RED);
+        let report = match &h.state().dialog {
+            Some(crate::dialogs::Dialog::ReplaceWith {
+                report: Some((_, Ok(all))),
+                ..
+            }) => {
+                let all = all.iter().flat_map(|r| &r.changes);
+                all.map(|c| c.to_string()).collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        };
+        assert_eq!(report, kept);
+        click(&mut h, "Replace");
+        h.run_steps(3);
+        assert_eq!(errors_saying(&h, "the instance is gone"), 0);
+        assert_eq!(source(&h, &LEFT), RED);
+        assert_eq!(changes(&h, &LEFT), kept);
+        undo(&mut h);
+        assert!(h.state().doc.scene == before);
+    }
     leave_temp_project(&repo);
 }

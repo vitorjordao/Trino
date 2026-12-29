@@ -258,10 +258,10 @@ closes when the document changes under it (another program wrote the scene): its
 The dialogs of Create Prefab and Create variant do the same.
 
 **A part and its whole instance selected together** (Ctrl+click): the panels show the active part. What is done
-to the selection (delete, duplicate, copy, align, distribute, drop to surface, Select Children) is done to the
-instance, with what is under it. What is of the active one (paste beside it, Create Empty under it, Array, Copy
-Values, Align With View, Align View to Selected) is done to the part. Move To View moves the instance, so that
-the part lands on the pivot.
+to the selection (delete, duplicate, copy, align, distribute, drop to surface, Select Children, Replace With
+Prefab) is done to the instance, with what is under it. What is of the active one (paste beside it, Create Empty
+under it, Array, Copy Values, Align With View, Align View to Selected) is done to the part. Move To View moves
+the instance, so that the part lands on the pivot.
 
 ## Not done
 

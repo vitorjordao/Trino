@@ -390,10 +390,12 @@ impl Cmd {
                 .into_iter()
                 .flatten()
                 .collect(),
+            // (Many, and one may be under another: what an instance has
+            // added is replaced with it.)
+            Cmd::ReplaceWith { paths, .. } => top_level(paths),
             Cmd::Create { .. }
             | Cmd::Delete(_)
             | Cmd::Duplicate(_)
-            | Cmd::ReplaceWith { .. }
             | Cmd::Focus(_)
             | Cmd::Copy(_)
             | Cmd::MakePrefab(..)
@@ -1006,7 +1008,7 @@ impl App {
                 return self.run_one(Cmd::LookThrough(Some(camera)), ctx);
             }
             Cmd::ReplaceWith { paths, .. } => {
-                for path in paths {
+                for path in &top_level(paths) {
                     self.only_in_prefab(path, "replace it")?;
                 }
             }

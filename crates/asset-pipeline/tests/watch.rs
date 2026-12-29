@@ -402,27 +402,38 @@ fn a_part_saved_in_a_folder_of_the_games_own_bakes_its_level() {
         eprintln!("skipping: file watching unavailable here");
         return;
     };
-    // The handles that were baked by the time it was told of `file`.
-    let told = |file: &str| -> Vec<u32> {
+    // The handles baked and the files named until it was told of `file`, and
+    // with `bakes` until something was baked: the system can tell of one save
+    // in two batches, and the first may read half a file.
+    let told = |file: &str, bakes: bool| -> (Vec<u32>, Vec<String>) {
         let deadline = Instant::now() + Duration::from_secs(20);
-        let mut ids = Vec::new();
+        let (mut ids, mut files) = (Vec::new(), Vec::new());
         while let Ok(c) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             ids.extend(c.ids);
-            if c.files.iter().any(|f| f == file) {
-                return ids;
+            files.extend(c.files);
+            if files.iter().any(|f| f == file) && !(bakes && ids.is_empty()) {
+                return (ids, files);
             }
         }
-        panic!("never told of {file}");
+        panic!("waited for {file}, was told of {files:?} and baked {ids:?}");
     };
     let bay = asset_id("scenes/bay");
     scene("levels/bay/north.scene.ron", "two");
-    assert_eq!(told("levels/bay/north.scene.ron"), [bay]);
-    let _ = std::fs::remove_file(&stamp);
-    scene("levels/bay/south.scene.ron", "two");
-    assert_eq!(told("levels/bay/south.scene.ron"), [0u32; 0]);
-    assert!(!stamp.exists(), "it is in no level");
+    assert_eq!(told("levels/bay/north.scene.ron", true).0, [bay]);
+    // A second batch for the save before bakes the level once more, rightly:
+    // only when this file alone was named does the stamp say what it did.
+    let alone = (0..20).any(|n| {
+        let _ = std::fs::remove_file(&stamp);
+        scene("levels/bay/south.scene.ron", &format!("two-{n}"));
+        let (ids, files) = told("levels/bay/south.scene.ron", false);
+        assert_eq!(ids, [0u32; 0]);
+        let alone = files.iter().all(|f| f == "levels/bay/south.scene.ron");
+        assert!(!alone || !stamp.exists(), "it is in no level");
+        alone
+    });
+    assert!(alone, "another file was named every time");
     level("\"bay/north\", \"bay/south\"");
-    assert_eq!(told("levels/bay.scene.ron"), [bay]);
+    assert_eq!(told("levels/bay.scene.ron", true).0, [bay]);
     scene("levels/bay/south.scene.ron", "three");
-    assert_eq!(told("levels/bay/south.scene.ron"), [bay]);
+    assert_eq!(told("levels/bay/south.scene.ron", true).0, [bay]);
 }

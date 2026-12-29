@@ -152,9 +152,25 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if !one_row {
         ui.horizontal(|ui| search_row(app, ui));
     }
-    group_bar(app, ui);
+    groups_strip(app, ui);
     ui.add_space(4.0);
     grid(app, ui);
+}
+
+/// Two rows of group chips.
+const CHIP_ROWS: f32 = 50.0;
+
+/// The group bar, no taller than what leaves a row of cards to the grid: a
+/// project of many groups has rows of chips, which scroll.
+fn groups_strip(app: &mut App, ui: &mut egui::Ui) {
+    let below = CARD.y + 4.0 + 2.0 * ui.spacing().item_spacing.y;
+    let height = (ui.available_height() - below).max(CHIP_ROWS);
+    egui::ScrollArea::vertical()
+        .id_salt("asset-groups")
+        .max_height(height)
+        .min_scrolled_height(CHIP_ROWS)
+        .auto_shrink([false, true])
+        .show(ui, |ui| group_bar(app, ui));
 }
 
 /// The group chips: click to filter the grid, drop a tile to move the

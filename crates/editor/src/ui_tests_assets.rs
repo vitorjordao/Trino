@@ -554,3 +554,26 @@ fn meshes_go_to_the_graphics_card_when_a_view_draws_them() {
     }
     assert_eq!(held[0], held[1], "whatever the project has");
 }
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_project_of_many_groups_still_shows_cards() {
+    let dir = large_project::temp_dir();
+    large_project::generate(dir.path(), SIZES);
+    let manifest = dir.path().join("assets/manifest.toml");
+    let mut text = std::fs::read_to_string(&manifest).unwrap();
+    for i in 0..60 {
+        text.push_str(&format!("\n[groups.a-group-with-a-long-name-{i:02}]\n"));
+    }
+    std::fs::write(&manifest, text).unwrap();
+    let Some(mut h) = large_project::open(dir.path(), Some("scenes/main.scene.ron")) else {
+        return;
+    };
+    h.run_steps(4);
+    assert!(h.state().groups.names.len() > 60);
+    let grid = grid(&h);
+    assert!(grid.height() > 80.0, "the grid has no room: {grid:?}");
+    settle(&mut h);
+    assert!(models_with_pictures(&h) > 0, "no card was in view");
+    leave();
+}

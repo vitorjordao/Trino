@@ -2070,6 +2070,7 @@ impl App {
         };
         let logical = beside.logical;
         let file = beside.file.clone();
+        let removes = beside.was.is_none();
         let there = std::fs::read_to_string(&beside.file).ok();
         let done = if there != beside.now {
             Err("it changed since".to_string())
@@ -2087,7 +2088,10 @@ impl App {
         };
         match done {
             Ok(was) => {
-                self.after_save.saved(&file);
+                // (The command is given no file that is not there.)
+                if !removes {
+                    self.after_save.saved(&file);
+                }
                 if let Some(was) = was {
                     self.lib.insert_prefab(logical, was);
                 }
@@ -6895,7 +6899,7 @@ impl eframe::App for App {
                 crate::dialogs::Outcome::Run(cmd) => match self.run(*cmd, &ctx) {
                     Ok(()) => self.dialog_error = None,
                     Err(e) => {
-                        // (What it changed and put back is none of another's.)
+                        // (What it left changed is none of another's doing.)
                         self.dialog_of = None;
                         self.dialog_error = Some(e);
                         self.dialog = Some(d);

@@ -61,7 +61,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `Swap<ColliderComponent>`** (ADR 0103). Only a tool of the project that builds scenes in Rust sees it: build
   a prefab with `Prefab::new`, and put it in a library with `Library::insert_prefab`, which works out its
   variants. `Library::apply_overrides_to_prefab` returns a `Given`, whose `unfit` and `stale` name what is in no
-  file, and refuses a change that names something outside the instance.
+  file, `kept` what stays on the instance and `breaks` what leads nowhere from now on, and refuses a change that
+  names something outside the instance.
 - **`trino_scene::Entity` and `DrawItem` have two more fields, `particles` and `camera`** (ADR 0107). Only
   a tool that names every field of one of them has to change: end the literal in `..`.
 - **`SceneError` has one more variant, `BadTables`** (ADR 0107): what `BakedScene::validate_tables` says of a
@@ -71,6 +72,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **Play in the editor asks the project's game to open the open scene**
+  ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
+  the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from
+  its own beginning, as before, and the button repeats the last choice in that project.
+- **A running game reloads what the editor has already baked.** Both bake into `target/assets/pc`; the one
+  that came second found nothing to write and did not reload. Two programs that bake into one folder now
+  also take turns, and a baked file is replaced whole.
+- **A program that prints without end no longer fills the editor's memory** (Play, Run in Browser): the
+  Console counts the lines it does not show. Output that is not UTF-8 is read on: it closed the pipe, and
+  the game died of its next line.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -84,8 +95,22 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
-- **A scene's file refused over unsaved edits is loaded when it is written again after they are undone**
-  (editor, GitHub #333): the same text a second time passed for one already loaded.
+- **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
+  #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
+  changes it does not show; and the first save after that is refused, with what to do, whether it is Save,
+  Save All or the one offered when a tab or the window closes. The next one replaces it. A text that cannot
+  be read, one with the marks of a merge for example, is held to the same. A prefab with such a file is not
+  opened, and nothing that changes a prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes
+  over one.
+- **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
+  Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
+  happens: Play used to say it in the Console alone and start the game with the file as it was. Nor does
+  Play start with nothing to save while the file has changes that were refused: they are not on the screen.
+- **Save All goes on when one document cannot be saved** (editor): the others are, and the comments they
+  lost are listed.
+- **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.
+- **An undo in the editor selects the entity that was active before the edit** (GitHub #333). It kept the
+  place the edit left selected, where another entity may be. The rest of the selection is dropped, as before.
 - **Taking an entity out keeps the comments over it that are about none** (an empty line after them) also
   when the next one is on its line: the save wrote the whole file again, without its comments.
 - **A number box that is clicked and left changes nothing** in the editor: it used to store the value
@@ -180,6 +205,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
+  while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
+  change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is
+  `resolve_for` in the memory of the last one. `Resolved::under` and `under_from` are the items of an
+  entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
+  compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
+  that are compared, in a build with debug assertions.
 - **Shape tool in the editor's Scene view** (T; GitHub #331, [ADR 0102](docs/adr/0102-shape-tool.md)): dots that
   change the size, the radius and the offset of a collider, the reach and the cones of a light, the props with a
   gizmo, and the way the scene's sun shines (with nothing selected). They take the magnet's steps and land on
@@ -189,13 +221,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   engine from before them refuses one that has them. For tools in Rust: `trino_scene::schema::PropGizmo` was an
   enum of the four shapes and is a struct with the options; the shapes are `GizmoShape`, in its field `shape`
   (`GizmoShape::Box.into()` is a gizmo without options).
-- **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
-  while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
-  change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is
-  `resolve_for` in the memory of the last one. `Resolved::under` and `under_from` are the items of an
-  entity, `but_items` and `take_settings` the rest of it. `Resolved`, `DrawItem` and `SpriteDraw` can be
-  compared (`PartialEq`), and `tally` counts the entities that walks over scenes go through and those
-  that are compared, in a build with debug assertions.
+- **A game can be played from the editor on the open scene** ([PLAY_FROM_EDITOR.md](docs/PLAY_FROM_EDITOR.md),
+  [ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). `Platform::play_link` gives it
+  the scene and the point to start at (the scene's own, the Scene view's focus, the selected entity), each
+  file saved while it runs, and a clock for the editor's Pause (F9) and Step (F10). It is plain data, so a
+  game with levels of its own uses it too; `RunConfig::watch` names their folders. The `showcase` template
+  takes part. `None` on the consoles, the Web and in a package.
+- **`[editor] after_save` in `trino.toml`**: a command of the project's that the editor runs after a scene or
+  prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
+  Allow is pressed there. Play waits for it, and does not start when it fails.
+- **Pause and Step in Play here**, with the same keys.
 - **The parts of a prefab instance, its overrides and prefab variants in the editor** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)):
   - a part selected in the Hierarchy, or by a second click in the Scene view, is edited with the ordinary
@@ -217,7 +252,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - the search takes `tag:hazard`, `kind:patrol`, `has:light` and `field:speed>3` beside words of the name, and
     Enter or Select All Matching selects what it finds;
   - several entities are copied, cut and pasted at once with what is under them. References among the copies
-    are to the copies, also with Duplicate and Array; those to other entities stay as they were;
+    are to the copies, also with Duplicate and Array, and a portal joins the cells copied with it, in
+    instances too; those to other entities stay as they were;
+  - a text with what no entity has (a whole scene, a component of a newer version) is refused, not pasted
+    without it;
   - Duplicate in Place (Ctrl + Shift + D) leaves the copy where the original is.
 
   For tools in Rust: `trino_scene::{clip, search}` and `Scene::{take, move_to, duplicate}`.
@@ -263,8 +301,29 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   show, a platform's variant or the prefab having its own there, nothing is written and the editor says
   what decides. The Inspector has a slot for each submesh and takes drops too. Assets shows the folders of
   the logical paths, and a new material may be named with one (`props/bark`).
+- **The Inspector edits every entity selected** (editor, GitHub #330,
+  [ADR 0109](docs/adr/0109-several-entities-at-once.md)): what they differ in shows a dash, and what an edit
+  changes (an axis, an element of a list, a tag) is written to all, with nothing beside it, as one step to undo.
+  A position, an angle or a scale dragged, or stepped with the arrow keys, moves each entity's own; typed, it is
+  the same in all. A reset puts each back to its own defaults. References to entities, blocks and assets are searched by
+  typing, take what is dragged from the Hierarchy or from Assets, and have a button that goes to what they name.
+  The elements of a list are dragged into order and copied. What is not at its default is marked, and goes back
+  by field, by block or by component. The values of a block or of a component are copied and pasted between
+  entities.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
+- **A path through points, straight or smooth** (every target, GitHub #338,
+  [ADR 0108](docs/adr/0108-paths.md)): `trino_core::path::Path` over a `const` or over the points of an
+  entity's data in a baked scene. It says where it is by segment and by the distance along it, where it
+  is heading, and how long it is, with the same bits on every target.
+- **Closed and smooth paths in the editor** (GitHub #338, ADR 0108): `gizmo: Path(closed: "loop", smooth: true)`
+  in `assets/props.schema.ron`, each `true`, `false` or the key of a `Bool` field. The Scene view draws the
+  curve a game walks, and the Inspector shows its length and each segment's. A schema without them reads, and
+  is written, as before; an engine from before them refuses one that has them.
+- **A path's points in the Scene view** (editor, GitHub #338, ADR 0108): with the Shape tool (T) drag a point;
+  Shift + click or drag the path's line to add one there; Ctrl + click a point, or press Delete with the
+  mouse on it, to delete it. Each is one undo step, and the magnet's steps, the grid and the vertex and
+  surface snap apply.
 - **A dynamic mesh that did not change is sent once** (PC and Web,
   [ADR 0095](docs/adr/0095-kept-dynamic-meshes.md)): `mesh.kept(id, version)` on the `DynamicMesh` of a
   `draw_mesh` call. Make the call every frame, with the data, and change the version with the content:
@@ -314,9 +373,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   names a wrong one down to `stops[1].wait`, hidden or not, the Inspector edits each, and `get_enum`, `get_flags`,
   `get_struct`, `get_block` and `get_curve` read them with no allocation. `assets/props.schema.ron` can be
   written by a project's own tool: its format is stable. A scene that uses none keeps its bytes. A
-  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. What the engine writes of
-  a scene, a prefab, a material, a schema or a UI screen ends its lines with `\n` on Windows too (it was
-  `\r\n` there); saving over a file whose lines end with `\r\n` in place still keeps them.
+  `.curve.ron` whose `Auto` or `Linear` tangent is not a finite number is refused. Every RON text
+  the engine writes ends its lines with `\n` on Windows too (it was `\r\n` there); saving over a scene or a
+  prefab whose lines end with `\r\n` in place still keeps them, and an animation graph is written whole, its
+  opening comments too. A tool that writes RON of its own starts from
+  `trino_scene::pretty_config()`.
 - **A schema for `props`, and more that a prefab instance can change** (GitHub #175,
   [ADR 0092](docs/adr/0092-props-schema-and-instance-overrides.md)). `assets/props.schema.ron` gives each
   field of a kind a type, a default, a range, a unit and a gizmo: the editor's Inspector shows them,
@@ -350,7 +411,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   changes, and follows it. For tools, `trino_scene` lists an instance's changes one at a time, gives one to
   the prefab and leaves the others, and puts instances in the place of entities, saying what is different.
   Unpacking an instance keeps the references between its parts: they led nowhere.
-  Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone.
+  Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone. It
+  also says what it breaks elsewhere: another part that names one hidden or taken out.
   Baked scenes are what they were, and what baked still bakes. `scene check` finds more: it warns of a material
   or a tint given to a part without a model, and refuses what a hidden instance removes that is not there.
   For code that uses `trino_scene`: prefabs go in a `Library` with `insert_prefab`; `Library::variants` says
@@ -363,8 +425,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `EffectPlayer` plays the effects from a game's loop, on every target: offered nearest first, the first ones
   have its places. The scene player plays them and goes through the cameras with Select; `cargo xtask scene
   shot --camera <entity>` draws one's view.
-  A scene without them has the bytes it had. In the editor the effects play in the views, the Scene view
-  looks through a camera, and the selected one has a small picture of what it sees.
+  A scene without them has the bytes it had. In the editor the effects play in the views and in Play here,
+  the Scene view looks through a camera and goes with it through renames, moves and undo, and the selected
+  one has a small picture of what it sees.
 - **Lights in scenes** (GitHub #176, [ADR 0088](docs/adr/0088-scene-lights.md)). An entity's
   `light` is a point or a spot light that follows it, with the shadow of ADR 0084 if it asks for one:
   GameObject › Light in the editor, `light: Some((kind: Spot(inner: 20.0, outer: 30.0), radius: 8.0))`

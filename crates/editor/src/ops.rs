@@ -8,8 +8,8 @@
 //! scaled parents land where the operation says.
 
 use trino_core::{Aabb, Mat34, Vec3};
-use trino_scene::Scene;
 use trino_scene::clip::{Clip, Refs};
+use trino_scene::{Library, Scene};
 
 use crate::gizmo::inverse;
 
@@ -156,12 +156,13 @@ pub fn array(
     count: usize,
     step: [f32; 3],
     refs: Refs,
+    lib: &Library,
 ) -> Vec<Vec<usize>> {
     let Some((&at, parent)) = path.split_last() else {
         return Vec::new();
     };
     let parent = (!parent.is_empty()).then_some(parent);
-    let clip = Clip::of(scene, &[path.to_vec()], refs);
+    let clip = Clip::of(scene, &[path.to_vec()], refs, lib);
     let mut out = Vec::new();
     for i in 1..=count {
         let mut copy = clip.clone();
@@ -171,7 +172,7 @@ pub fn array(
             }
         }
         out.extend(
-            copy.paste(scene, parent, at + i, refs)
+            copy.paste(scene, parent, at + i, refs, lib)
                 .into_iter()
                 .flatten(),
         );
@@ -341,7 +342,14 @@ mod tests {
     #[test]
     fn array_makes_offset_named_copies() {
         let mut s = scene();
-        let new = array(&mut s, &[1], 3, [0.0, 0.0, 2.0], Refs::Scene);
+        let new = array(
+            &mut s,
+            &[1],
+            3,
+            [0.0, 0.0, 2.0],
+            Refs::Scene,
+            &Library::default(),
+        );
         assert_eq!(new, vec![vec![2], vec![3], vec![4]]);
         assert_eq!(s.get(&[4]).unwrap().transform.pos, [4.0, 1.0, 8.0]);
         let names: Vec<&str> = s.entities.iter().map(|e| e.name.as_str()).collect();
@@ -356,6 +364,45 @@ mod tests {
             7,
             "unique names: {names:?}"
         );
+    }
+
+    /// Each copy refers to itself where the first refers to itself, in a scene
+    /// and in a prefab; what it refers to outside stays.
+    #[test]
+    fn array_copies_refer_to_themselves() {
+        use trino_scene::{PropField, PropValue, PropsComponent};
+        for (refs, own, other) in [
+            (Refs::Scene, "root/yard/gate", "root/guard"),
+            (Refs::Prefab, "./yard/gate", "./guard"),
+        ] {
+            let mut lever = Entity::new("lever");
+            let mut p = PropsComponent::new("x");
+            let to = |key: &str, r: &str| PropField::new(key, PropValue::Entity(r.into()));
+            p.fields = vec![to("opens", own), to("calls", other)];
+            lever.set_blocks(vec![p]);
+            let mut yard = Entity::new("yard");
+            yard.children = vec![Entity::new("gate"), lever];
+            let mut root = Entity::new("root");
+            root.children = vec![yard, Entity::new("guard")];
+            let mut s = Scene::new("t");
+            s.entities = vec![root];
+            let new = array(
+                &mut s,
+                &[0, 0],
+                2,
+                [1.0, 0.0, 0.0],
+                refs,
+                &Library::default(),
+            );
+            assert_eq!(new, [vec![0, 1], vec![0, 2]]);
+            for (n, yard) in [&[0, 0], &[0, 1], &[0, 2]].into_iter().enumerate() {
+                let lever = s.get(&[&yard[..], &[1]].concat()).unwrap();
+                let fields = lever.blocks().flat_map(|p| &p.fields);
+                let has: Vec<&String> = fields.flat_map(|f| f.value.refs()).collect();
+                let name = ["yard", "yard-2", "yard-3"][n];
+                assert_eq!(has, [&own.replace("yard", name), other]);
+            }
+        }
     }
 
     #[test]

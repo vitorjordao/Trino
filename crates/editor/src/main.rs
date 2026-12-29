@@ -37,6 +37,7 @@
 //! view's eye there, looking at the game camera's target.
 
 mod access;
+mod after_save;
 mod anim_graph_panel;
 mod anim_panel;
 mod app;
@@ -66,6 +67,7 @@ mod layout_audit;
 mod level_editor;
 mod localization;
 mod log;
+mod multi;
 mod net;
 mod ops;
 mod overlay;
@@ -74,12 +76,14 @@ mod palette;
 mod panels;
 mod parts;
 mod play;
+mod play_game;
 mod preview;
 mod profiler;
 mod project;
 mod quality;
 mod recent;
 mod scenes;
+mod selection;
 mod shipping;
 mod textures;
 mod theme;
@@ -106,7 +110,13 @@ mod ui_tests_large;
 #[cfg(test)]
 mod ui_tests_materials;
 #[cfg(test)]
+mod ui_tests_multi;
+#[cfg(test)]
 mod ui_tests_overrides;
+#[cfg(test)]
+mod ui_tests_paths;
+#[cfg(test)]
+mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_problems;
 #[cfg(test)]

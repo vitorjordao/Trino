@@ -251,6 +251,7 @@ pub fn bake_recorded(
     threads: u32,
     mode: BakeMode,
 ) -> Result<BakeReport, BakeError> {
+    let _turn = crate::record::turn(out_dir);
     let session = Session::open(assets_root, platform, out_dir, mode);
     let result = bake_in(
         &session,
@@ -1419,12 +1420,37 @@ fn decode_wav(path: &Path) -> Result<(u32, u16, Vec<f32>), String> {
 }
 
 /// Returns Ok(true) if the file was (re)written, Ok(false) if identical.
+///
+/// The file is replaced whole: a running game loads baked files at any time,
+/// and takes no turn at the folder ([`crate::record::turn`]) that would hold
+/// a frame for as long as a bake takes.
 pub(crate) fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool, String> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
     if let Ok(existing) = std::fs::read(path)
         && existing == bytes
     {
         return Ok(false);
     }
-    std::fs::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    // (A name of its own: two entries may share a file, on two threads.)
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    let mut part = path.as_os_str().to_owned();
+    part.push(format!(".{}-{n}.part", std::process::id()));
+    let part = std::path::PathBuf::from(part);
+    let failed = |e: std::io::Error| format!("{}: {e}", path.display());
+    // (A full disk is an error, and the old file stays: written in place it
+    // would be cut.)
+    if let Err(e) = std::fs::write(&part, bytes) {
+        let _ = std::fs::remove_file(&part);
+        return Err(failed(e));
+    }
+    if let Ok(old) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&part, old.permissions());
+    }
+    if std::fs::rename(&part, path).is_err() {
+        // Where the system does not replace a file someone reads.
+        let _ = std::fs::remove_file(&part);
+        std::fs::write(path, bytes).map_err(failed)?;
+    }
     Ok(true)
 }

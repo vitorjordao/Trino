@@ -149,7 +149,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn write_index(dir: &Path, docs: Vec<Entry>) -> std::io::Result<()> {
     let version = VERSION;
-    let text = ron::ser::to_string_pretty(&Index { version, docs }, Default::default());
+    let text = ron::ser::to_string_pretty(&Index { version, docs }, trino_scene::pretty_config());
     write_whole(&dir.join(INDEX), &text.map_err(std::io::Error::other)?)
 }
 
@@ -1128,7 +1128,7 @@ mod tests {
                     10 => w.set(&mut front.scene, &mut dice),
                     11 => _ = front.undo(),
                     12 => _ = front.redo(),
-                    13 => _ = front.save().unwrap(),
+                    13 => _ = front.save(crate::doc::Saving::Asked).unwrap(),
                     14 => {
                         let mut disk = front.scene.clone();
                         w.arrange(&mut disk, &mut dice);

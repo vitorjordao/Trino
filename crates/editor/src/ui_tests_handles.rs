@@ -77,8 +77,12 @@ fn shown(h: &Harness<'static, App>, caption: &str) -> Vec<f64> {
 }
 
 /// The same of every row called so, from the top: a block's under another's.
+/// One that is not its default has a button for a caption, which says so.
 fn all_shown(h: &Harness<'static, App>, caption: &str) -> Vec<Vec<f64>> {
-    let mut rows: Vec<_> = h.query_all_by_label(caption).map(|n| n.rect()).collect();
+    let changed = format!("{caption}: Changed ");
+    let plain = h.query_all_by_label(caption);
+    let marked = h.query_all_by_label_contains(&changed);
+    let mut rows: Vec<_> = plain.chain(marked).map(|n| n.rect()).collect();
     rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
     let mut out = Vec::new();
     for row in rows {
@@ -586,7 +590,7 @@ fn the_suns_dot_changes_the_scenes_light() {
         } else {
             assert!((sun(&h) - to).length() < 1.5, "under the mouse");
         }
-        assert_eq!(h.state().doc.selected, None, "nothing was selected");
+        assert!(h.state().doc.selection().is_empty(), "nothing was selected");
         one_undo_step(&mut h, &before);
         assert!(h.state_mut().doc.undo());
         h.run_steps(2);

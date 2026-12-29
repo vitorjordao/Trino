@@ -183,21 +183,21 @@ fn a_part_is_edited_in_its_instance() {
     let before = h.state().doc.scene.clone();
     let file = std::fs::read_to_string(file_of(STAND)).unwrap();
     click_row(&mut h, "cap, a part");
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[1])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[1])));
     assert!(h.query_by_label_contains("A part of left").is_some());
 
     set_value(&mut h, "Position Y", 2.25);
     assert_eq!(changes(&h, &LEFT), ["cap: position"]);
     assert!(overrides(&h, &RIGHT).is_empty());
     assert_eq!(drawn(&h, "stand/cap"), [[-3.0, 2.25, 0.0], [3.0, 1.5, 0.0]]);
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[1])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[1])));
     assert_eq!(rows(&h, "cap, a part changed here").len(), 1);
     evidence(&mut h, "overrides-part.png");
     let after = h.state().doc.scene.clone();
     undo(&mut h);
     assert!(h.state().doc.scene == before);
     assert!(!h.state().doc.can_undo(), "one step");
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[1])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[1])));
     redo(&mut h);
     assert!(h.state().doc.scene == after);
 
@@ -236,16 +236,16 @@ fn a_part_is_clicked_and_moved_in_the_view() {
     let on = |h: &Window, x: f32, y: f32| proj(h).project(Vec3::new(x + 0.3, y, 0.0)).unwrap();
     let cap = on(&h, -3.0, 2.2);
     click_at(&mut h, cap);
-    assert_eq!(h.state().doc.selected, Some(LEFT.to_vec()));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(LEFT.to_vec()));
     click_at(&mut h, cap);
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[1])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[1])));
     // Another part of it, and of the other instance: first the instance.
     let post = on(&h, -3.0, 0.3);
     click_at(&mut h, post);
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[0])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[0])));
     let other = on(&h, 3.0, 2.2);
     click_at(&mut h, other);
-    assert_eq!(h.state().doc.selected, Some(RIGHT.to_vec()));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(RIGHT.to_vec()));
     // With Ctrl it is the instance that joins or leaves.
     press_at(
         &mut h,
@@ -253,7 +253,7 @@ fn a_part_is_clicked_and_moved_in_the_view() {
         egui::PointerButton::Primary,
         Modifiers::COMMAND,
     );
-    assert_eq!(h.state().doc.selected, None);
+    assert_eq!(h.state().doc.sel.active().cloned(), None);
 
     click_at(&mut h, cap);
     click_at(&mut h, cap);
@@ -282,7 +282,7 @@ fn a_part_is_clicked_and_moved_in_the_view() {
     assert!(!h.state().doc.can_undo(), "one step");
 
     click(&mut h, "A part of left");
-    assert_eq!(h.state().doc.selected, Some(LEFT.to_vec()));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(LEFT.to_vec()));
     leave_temp_project(&repo);
 }
 
@@ -364,8 +364,11 @@ fn one_change_is_applied_or_reverted_and_the_others_stay() {
     undo(&mut h);
     assert!(h.state().doc.scene == three);
     assert_eq!(file(), theirs);
-    let last = &h.state().log.entries.back().unwrap().text;
-    assert!(last.contains("stays as it is"), "{last}");
+    // (Among the last: the watcher and the bake say lines of their own.)
+    let last = h.state().log.entries.iter().rev().take(8);
+    let last: Vec<&str> = last.map(|l| l.text.as_str()).collect();
+    let said = last.iter().any(|l| l.contains("stays as it is"));
+    assert!(said, "{last:?}");
     leave_temp_project(&repo);
 }
 
@@ -513,7 +516,7 @@ fn a_variant_is_opened_edited_and_saved() {
     let base = text(STAND);
     run(&mut h, Cmd::EditPrefab(RED.into()));
     assert!(h.state().doc.is_variant() && !h.state().doc.dirty());
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[])));
     assert!(h.query_by_label("a variant of prefabs/stand").is_some());
     click_row(&mut h, "cap, a part changed here");
     set_value(&mut h, "Position Y", 2.5);
@@ -523,7 +526,7 @@ fn a_variant_is_opened_edited_and_saved() {
     redo(&mut h);
     // Its own row: what it changes, and nothing else to edit.
     click_row(&mut h, "red-stand");
-    assert_eq!(h.state().doc.selected, Some(vec![0]));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(vec![0]));
     assert!(h.query_by_label("Position Y").is_none());
     assert!(h.query_by_label("Revert position of cap").is_some());
     evidence(&mut h, "overrides-variant.png");
@@ -589,7 +592,7 @@ fn a_variant_is_worked_on_in_the_view() {
     run(&mut h, Cmd::Select(None));
     let cap = proj(&h).project(Vec3::new(0.3, 2.2, 0.0)).unwrap();
     click_at(&mut h, cap);
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[1])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[1])));
 
     run(&mut h, Cmd::Select(Some(vec![0])));
     h.key_press(Key::W);
@@ -601,7 +604,7 @@ fn a_variant_is_worked_on_in_the_view() {
     assert_eq!(changes(&h, &[0]), ["cap: tint", "position"]);
     let e = &h.state().doc.scene.entities[0];
     assert_eq!(e.transform, trino_scene::Transform::default());
-    assert_eq!(h.state().doc.selected, Some(vec![0]));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(vec![0]));
     undo(&mut h);
     assert!(
         !h.state().doc.dirty() && !h.state().doc.can_undo(),
@@ -640,7 +643,7 @@ fn a_variant_follows_a_change_to_its_base() {
     h.run_steps(2);
     let right = rows(&h, "cap, a part")[1].center();
     press_at(&mut h, right, egui::PointerButton::Primary, Modifiers::NONE);
-    let right = h.state().doc.selected.clone().unwrap();
+    let right = h.state().doc.sel.active().cloned().unwrap();
     assert_eq!(right, part(&RIGHT, &[1]));
     set_value(&mut h, "Position Y", 4.0);
     assert_eq!(drawn(&h, "stand/cap"), [[-3.0, 3.0, 0.0], [3.0, 4.0, 0.0]]);
@@ -725,8 +728,12 @@ fn a_circle_is_refused() {
     };
     let add = |l: &str| Cmd::AddAsset(AssetPayload::Prefab(l.into()), None);
     let left = [vec![0]];
-    let clip =
-        trino_scene::clip::Clip::of(&h.state().doc.scene, &left, trino_scene::clip::Refs::Scene);
+    let clip = trino_scene::clip::Clip::of(
+        &h.state().doc.scene,
+        &left,
+        trino_scene::clip::Refs::Scene,
+        &h.state().lib,
+    );
     run(&mut h, Cmd::EditPrefab(STAND.into()));
     let circle = "`prefabs/red-stand` has `prefabs/stand` in it, or comes from it";
     said(&run(&mut h, add(RED)), circle);
@@ -897,17 +904,22 @@ fn the_view_looks_through_a_parts_camera() {
     else {
         return;
     };
-    let through = |h: &Window| h.state().scene_view.through().map(<[_]>::to_vec);
+    // (A part's camera is one of its instance's.)
+    let through = |h: &Window| {
+        let through = h.state().scene_view.through();
+        through.map(|t| (t.path.clone(), t.name().to_string()))
+    };
+    let of = |name: &str| Some((LEFT.to_vec(), name.to_string()));
     let look = |h: &mut Window, label: &str| {
         h.get_by_label(label).click_accesskit();
         h.run_steps(4);
     };
     click_row(&mut h, "eye, a part");
     look(&mut h, "Look through this camera");
-    assert_eq!(through(&h), Some(part(&LEFT, &[1])));
+    assert_eq!(through(&h), of("eye"));
     h.get_by_label_contains("Looking through eye");
     run(&mut h, Cmd::Select(None));
-    assert_eq!(through(&h), Some(part(&LEFT, &[1])));
+    assert_eq!(through(&h), of("eye"));
     let camera = h.state().scene_view.cam;
     assert!((camera.eye().z + 4.0).abs() < 0.01, "{:?}", camera.eye());
 
@@ -919,9 +931,9 @@ fn the_view_looks_through_a_parts_camera() {
     run(&mut h, Cmd::Create { parent, entity });
     assert_eq!(changes(&h, &LEFT), ["foot: added own"]);
     look(&mut h, &format!("{} Look through", crate::theme::icon::EYE));
-    assert_eq!(through(&h), Some(part(&LEFT, &[0, 0])));
+    assert_eq!(through(&h), of("own"));
     run(&mut h, Cmd::Select(None));
-    assert_eq!(through(&h), Some(part(&LEFT, &[0, 0])));
+    assert_eq!(through(&h), of("own"));
     leave_temp_project(&repo);
 }
 
@@ -1006,7 +1018,7 @@ fn a_selected_part_follows_its_prefab() {
     }
     h.run_steps(2);
     assert_eq!(drawn(&h, "stand/cap"), moved);
-    assert_eq!(h.state().doc.selected, Some(part(&LEFT, &[2])));
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(part(&LEFT, &[2])));
     set_value(&mut h, "Position X", 0.5);
     assert_eq!(changes(&h, &LEFT), ["cap: position"]);
     assert_eq!(

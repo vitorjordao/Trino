@@ -11,7 +11,7 @@ use trino_scene::prefab::find_by_name_path_ref;
 use trino_scene::{
     BlockOverride, Changed, ColliderComponent, Entity, Library, LightComponent, ModelComponent,
     Override, Prefab, PrefabInstance, PropField, PropValue, PropsComponent, Scene, ShadowComponent,
-    ShapeDef, Swap, Target, Transform, Variant, VisComponent, authored, bake, resolve,
+    ShapeDef, Swap, Target, Transform, Variant, VisComponent, authored, bake, resolve, resolve_for,
 };
 
 const SEEDS: u64 = 1000;
@@ -116,6 +116,7 @@ impl Random {
         if self.often(10) {
             e.platforms.n64 = Some(Variant {
                 scale: Some([2.0; 3]),
+                visible: self.often(40).then_some(false),
                 ..Variant::default()
             });
         }
@@ -375,6 +376,16 @@ impl World {
         out
     }
 
+    /// What stops a bake for some platform in `in/{name}`, its names from its
+    /// parts' root.
+    fn stops(&self, name: &str) -> BTreeSet<String> {
+        let of = format!("in/{name}/");
+        let all = Target::EVERY.iter();
+        let all = all.flat_map(|t| resolve_for(&self.scene, &self.lib, 0.0, *t).warnings);
+        let all = all.filter(|w| w.starts_with(&of));
+        all.map(|w| w.replace(&of, "")).collect()
+    }
+
     /// What is wrong in the prefab's own file, when it is a variant.
     fn wrong(&self) -> Vec<String> {
         let variant = self.lib.variants.get(&self.prefab).into_iter();
@@ -552,7 +563,7 @@ fn an_edited_instance_is_closed_as_it_was_left() {
 /// itself with that change, and the file says so. Refused, nothing moved.
 #[test]
 fn a_change_goes_to_the_prefab_alone() {
-    let (mut given, mut refused) = (0, 0);
+    let (mut given, mut refused, mut told) = (0, 0, 0);
     for (seed, mut r, mut w) in worlds(2) {
         let instance = w.instance().clone();
         let changes = instance.changes();
@@ -562,7 +573,10 @@ fn a_change_goes_to_the_prefab_alone() {
         let change = &changes[r.below(changes.len())];
         let (prefabs, scene) = (w.lib.prefabs.clone(), w.scene.clone());
         let (tree, drawn) = (w.tree(), w.drawn());
-        let known = &w.broken("a") | &w.broken("b");
+        let (known, stopped) = (
+            &w.broken("a") | &w.broken("b"),
+            [w.stops("a"), w.stops("b")],
+        );
         let mut alone = PrefabInstance::new(&w.prefab);
         alone.overrides = vec![instance.clone().take(change).unwrap()];
         let mut want = w.lib.expand(&alone).unwrap().0;
@@ -589,12 +603,35 @@ fn a_change_goes_to_the_prefab_alone() {
         let now = &w.lib.prefabs[&w.prefab];
         assert_eq!(sorted(&now.root), sorted(&want), "{seed}: {change}");
         assert_eq!(w.wrong(), [""; 0], "{seed}: {change}");
-        // (A part that goes may leave a name of another without it, and what is
-        // said of one that is not in the instance was never seen.)
-        let seen = find_by_name_path_ref(&tree, &change.target).is_some();
-        if change.what != Changed::Removed && seen && !w.twins {
-            let new = &w.broken("b") - &known;
-            assert!(new.is_empty(), "{seed}: {change}: {new:?}");
+        // Nothing stops the bake of `a`, and what stops the other's is in the
+        // answer: nothing that the change itself names.
+        // (Of an instance that `a` adds, it is the other's.)
+        let follows = has(&tree, &w.prefab);
+        for why in &w.stops("a") - &stopped[0] {
+            let said = done.breaks.iter().any(|b| is_said(b, &why));
+            assert!(
+                follows && said,
+                "{seed}: {change}: {why}: {:?}",
+                done.breaks
+            );
+        }
+        let new = &w.stops("b") - &stopped[1];
+        told += usize::from(!new.is_empty());
+        for why in &new {
+            let said = done.breaks.iter().any(|b| b.starts_with(why));
+            assert!(said, "{seed}: {change}: {why}: {:?}", done.breaks);
+        }
+        let refers = match &change.what {
+            Changed::Prop(key) | Changed::Field { key, .. } => key != "x",
+            Changed::Added { .. } => false, // (It may be the second of a name.)
+            _ => false,
+        };
+        assert!(!refers || new.is_empty(), "{seed}: {change}: {new:?}");
+        if !matches!(change.what, Changed::Removed | Changed::Visible) && !w.twins {
+            // (An instance it adds has the mistakes of its own prefab.)
+            let mut new = &w.broken("b") - &known;
+            new.retain(|why| !known.iter().any(|k| is_said(k, why)));
+            assert_eq!(new, none(), "{seed}: {change}");
         }
         let mut read = w.lib.clone();
         let file = Prefab::from_ron(&done.content.to_ron()).unwrap();
@@ -605,7 +642,22 @@ fn a_change_goes_to_the_prefab_alone() {
             assert_eq!(left.len(), changes.len() - 1, "{seed}: {change}");
         }
     }
-    assert!(given > 350 && refused > 30, "{given}, {refused}");
+    let all = (given, refused, told);
+    assert!(given > 350 && refused > 30 && told > 20, "{all:?}");
+}
+
+/// Does `told`, which names what is in any instance, say `why`, of one that is
+/// among the parts of another?
+fn is_said(told: &str, why: &str) -> bool {
+    // (Without the path of the prefab it is in.)
+    let bare = told.strip_prefix("in `").and_then(|t| t.split_once("`: "));
+    let told = bare.map_or(told, |(_, told)| told);
+    let mut ups = why.match_indices("/post").map(|(at, _)| &why[..at]);
+    told.contains(why) || ups.any(|up| told.starts_with(&why.replace(&format!("{up}/"), "")))
+}
+
+fn none() -> BTreeSet<String> {
+    BTreeSet::new()
 }
 
 /// The changes are all there is: one by one, in any order, they leave an
@@ -613,7 +665,7 @@ fn a_change_goes_to_the_prefab_alone() {
 /// the prefab all at once they leave it the same.
 #[test]
 fn the_changes_of_an_instance_are_all_it_says() {
-    let mut given = 0;
+    let (mut given, mut kept) = (0, 0);
     for (seed, mut r, mut w) in worlds(3) {
         let whole = w.instance().clone();
         let mut left = whole.clone();
@@ -628,15 +680,35 @@ fn the_changes_of_an_instance_are_all_it_says() {
         let tree = |i: &PrefabInstance| sorted(&w.lib.expand(i).unwrap().0);
         assert_eq!(tree(&taken), tree(&whole), "{seed}");
         let (tree, scene, prefabs) = (w.tree(), w.scene.clone(), w.lib.prefabs.clone());
-        let known = w.broken("a");
+        let (known, stopped) = (w.broken("a"), [w.stops("a"), w.stops("b")]);
         match w.lib.apply_overrides_to_prefab(&mut w.scene, &A) {
-            // (A part no override of a variant can name is named.)
-            Ok(done) if !done.stale.is_empty() => assert!(w.twins, "{seed}: {:?}", done.stale),
             Ok(done) => {
                 given += 1;
-                assert_eq!((w.instance().overrides.len(), done.unfit.len()), (0, 0));
+                assert_eq!((done.stale.len(), done.unfit.len()), (0, 0), "{seed}");
+                // (What no override of a variant can name stays, and is told.)
+                let left = w.instance().overrides.len();
+                assert_eq!(left, done.kept.len(), "{seed}");
+                assert!(left == 0 || w.twins, "{seed}: {:?}", done.kept);
+                kept += usize::from(left > 0);
                 assert_eq!(sorted(&w.tree()), sorted(&tree), "{seed}");
-                assert_eq!((w.wrong(), w.broken("b")), (vec![], known), "{seed}");
+                assert_eq!(
+                    (w.wrong(), w.broken("a")),
+                    (vec![], known.clone()),
+                    "{seed}"
+                );
+                assert!(left > 0 || w.broken("b") == known, "{seed}");
+                for why in &w.stops("a") - &stopped[0] {
+                    let said = done.breaks.iter().any(|b| is_said(b, &why));
+                    assert!(
+                        has(&tree, &w.prefab) && said,
+                        "{seed}: {why}: {:?}",
+                        done.breaks
+                    );
+                }
+                for why in &w.stops("b") - &stopped[1] {
+                    let said = done.breaks.iter().any(|b| b.starts_with(&why));
+                    assert!(said, "{seed}: {why}: {:?}", done.breaks);
+                }
             }
             Err(why) => {
                 assert_eq!(w.scene, scene, "{seed}: {why}");
@@ -644,7 +716,7 @@ fn the_changes_of_an_instance_are_all_it_says() {
             }
         }
     }
-    assert!(given > 350, "{given}");
+    assert!(given > 300 && kept > 0, "{given}, {kept}");
 }
 
 /// Two copies made by hand of what an instance is, with names from one into
@@ -758,10 +830,7 @@ fn what_means_nothing_is_left_out_of_the_file() {
         let Ok(done) = w.lib.apply_overrides_to_prefab(&mut w.scene, &A) else {
             continue;
         };
-        if !done.stale.is_empty() {
-            assert!(w.twins, "{seed}: {:?}", done.stale);
-            continue;
-        }
+        assert!(done.kept.is_empty() || w.twins, "{seed}: {:?}", done.kept);
         given += usize::from(!done.unfit.is_empty());
         assert_eq!(sorted(&w.tree()), sorted(&tree), "{seed}");
         assert_eq!(w.wrong(), [""; 0], "{seed}");
@@ -777,6 +846,7 @@ fn doors_join_the_rooms_they_did() {
     /// Rooms of a few names, no two of one size, and doors among them.
     fn house(r: &mut Random, name: &str, depth: usize, size: &mut f32) -> Entity {
         let mut e = Entity::new(name);
+        some_out(r, &mut e);
         *size += 1.0;
         if r.often(45) {
             e.vis = Some(VisComponent::Cell {
@@ -811,9 +881,21 @@ fn doors_join_the_rooms_they_did() {
         ];
         let [a, b] = [0; 2].map(|_| r.pick(&rooms).to_string());
         let mut e = Entity::new(name);
+        some_out(r, &mut e);
         let size = [1.0; 3];
         e.vis = Some(VisComponent::Portal { size, a, b });
         e
+    }
+    /// Now and then it is not there on a platform.
+    fn some_out(r: &mut Random, e: &mut Entity) {
+        let out = |r: &mut Random| {
+            r.often(6).then(|| Variant {
+                visible: Some(false),
+                ..Variant::default()
+            })
+        };
+        (e.platforms.pc, e.platforms.n64) = (out(r), out(r));
+        e.platforms.n3ds_new = out(r);
     }
     fn room(name: &str, size: f32) -> Entity {
         let mut e = Entity::new(name);
@@ -825,8 +907,8 @@ fn doors_join_the_rooms_they_did() {
         e
     }
     /// Each door, by its own name, with the sizes of its rooms.
-    fn joined(s: &Scene, lib: &Library) -> Vec<(String, Option<[f32; 2]>)> {
-        let items = resolve(s, lib, 0.0).items;
+    fn joined(s: &Scene, lib: &Library, on: Target) -> Vec<(String, Option<[f32; 2]>)> {
+        let items = resolve_for(s, lib, 0.0, on).items;
         let rooms = items.iter().filter_map(|i| match i.vis {
             Some(VisVolume::Cell { half }) => Some(half.x),
             _ => None,
@@ -847,7 +929,7 @@ fn doors_join_the_rooms_they_did() {
         all.sort_by(|a, b| a.0.cmp(&b.0));
         all
     }
-    let (mut doors, mut kept) = (0, 0);
+    let (mut doors, mut kept, mut stopped) = (0, 0, 0);
     for seed in 1..SEEDS {
         let mut r = Random::new(seed, 6);
         let mut lib = Library::default();
@@ -897,21 +979,38 @@ fn doors_join_the_rooms_they_did() {
         all.rotate_left(first);
         let at = all.iter().position(|e| e.name == "a").unwrap();
         s.entities = all;
-        let before = joined(&s, &lib);
+        let before = Target::EVERY.map(|on| joined(&s, &lib, on));
         let done = lib.replace_with(&mut s, &[vec![at]], POST, true).unwrap();
-        let after = joined(&s, &lib);
-        assert_eq!(before.len(), after.len(), "{seed}");
-        for ((name, was), (_, now)) in before.iter().zip(&after) {
-            doors += usize::from(was.is_some());
-            let said = done[0].lost.iter().any(|l| l.contains(&format!("{name}`")));
-            assert!(
-                was == now || was.is_none() || said,
-                "{seed}: {name} {was:?} {now:?} {:?}",
-                done[0].lost
-            );
-            kept += usize::from(was.is_some() && was == now);
+        for (on, before) in Target::EVERY.into_iter().zip(before) {
+            let after = joined(&s, &lib, on);
+            // (A part another platform draws differently goes whole.)
+            assert_eq!(before.len(), after.len(), "{seed}");
+            for ((name, was), (_, now)) in before.iter().zip(&after) {
+                doors += usize::from(was.is_some());
+                let here = |l: &str| match l.rsplit_once(" now (") {
+                    Some((_, on_these)) => {
+                        let these = on_these.trim_end_matches(')').split(", ");
+                        these.into_iter().any(|t| t == on.label())
+                    }
+                    None => true,
+                };
+                let all = done[0].lost.iter();
+                let said = all
+                    .clone()
+                    .any(|l| l.contains(&format!("{name}`")) && here(l));
+                assert!(
+                    was == now || was.is_none() || said,
+                    "{seed}: {on:?} {name} {was:?} {now:?} {:?}",
+                    done[0].lost
+                );
+                kept += usize::from(was.is_some() && was == now);
+                // (The gate's names are in a file.)
+                let ours = name != "doorgate" && was.is_some();
+                stopped += usize::from(ours && now.is_none());
+            }
         }
     }
+    assert_eq!(stopped, 0, "no door finds none");
     assert!(doors > 1000 && kept * 100 > doors * 97, "{kept} of {doors}");
 }
 
@@ -920,4 +1019,94 @@ fn has_place(e: &Entity, path: &[usize]) -> bool {
         None => true,
         Some((i, rest)) => e.children.get(*i).is_some_and(|c| has_place(c, rest)),
     }
+}
+
+/// An instance is opened, and it and the entities beside it come, go, move and
+/// are called something else before it is closed: whatever the answer, nobody
+/// who was there is touched, and what is closed is the open one. (Or, when that
+/// one is gone, one made since at its place with parts like its; a refusal
+/// touches not even that.)
+#[test]
+fn nobody_else_is_closed_in_its_place() {
+    let mut lib = Library::default();
+    let mut post = Entity::new("post");
+    post.children = vec![Entity::new("arm")];
+    lib.insert_prefab(POST, Prefab::new(post.clone()));
+    let (mut closed, mut refused, mut lost, mut taken) = (0, 0, 0, 0);
+    for seed in 1..SEEDS {
+        let mut r = Random::new(seed, 7);
+        // Each is known by a child of its own.
+        let one = |r: &mut Random, id: usize| {
+            let mut e = Entity::new(r.pick(&["a", "a", "b", "c"]));
+            e.children = vec![Entity::new(format!("id{id}"))];
+            match r.below(4) {
+                0 | 1 => e.prefab = Some(PrefabInstance::new(POST)),
+                2 => e.children.push(post.clone()),
+                _ => {}
+            }
+            e
+        };
+        let id = |e: &Entity| e.children.first().map(|c| c.name.clone());
+        let mut s = Scene::new("s");
+        s.entities = (0..1 + r.below(4)).map(|i| one(&mut r, i)).collect();
+        let at = r.below(s.entities.len());
+        s.entities[at].prefab = Some(PrefabInstance::new(POST));
+        s.entities[at].children.truncate(1);
+        let mut opened = lib.open_instance(&mut s, &[at]).unwrap();
+        let open = id(&s.entities[at]);
+        for n in 0..r.below(4) {
+            let i = r.below(s.entities.len().max(1));
+            let is_open = s.entities.get(i).is_some_and(|e| id(e) == open);
+            match r.below(6) {
+                0 if !s.entities.is_empty() => drop(s.entities.remove(i)),
+                1 => {
+                    let mut new = one(&mut r, 10 + n);
+                    if r.often(30) {
+                        new.name = "e".into();
+                    }
+                    s.entities.insert(i, new);
+                }
+                2 if !s.entities.is_empty() => s.entities.swap(0, i),
+                // (Another one that takes its name is not told from it.)
+                3 if is_open => s.entities[i].name = r.pick(&["b", "c", "d"]).into(),
+                3 if i < s.entities.len() => s.entities[i].name = r.pick(&["f", "g"]).into(),
+                4 if is_open => s.entities[i].children[1].children[0].visible = false,
+                5 if is_open => s.entities[i].children[1].tags.push("no".into()),
+                _ => {}
+            }
+        }
+        let now = s.entities.iter().position(|e| id(e) == open);
+        if let Some(now) = now.filter(|_| r.often(60)) {
+            opened.path = vec![now];
+        }
+        let before = s.clone();
+        let done = lib.close_instance(&mut s, &opened);
+        let is_new = |e: &Entity| id(e).is_some_and(|id| id.len() > "id9".len());
+        for (i, (was, new)) in before.entities.iter().zip(&s.entities).enumerate() {
+            let in_place = done.is_ok() && now.is_none() && [i] == opened.path[..] && is_new(was);
+            assert!(
+                id(was) == open || was == new || in_place,
+                "{seed}: {done:?}\n{was:?}\n{new:?}"
+            );
+        }
+        match (done, now) {
+            (Ok(_), Some(now)) => {
+                assert!(s.entities[now].prefab.is_some(), "{seed}");
+                closed += 1;
+            }
+            (Ok(_), None) => {
+                // (It is what it was, as an instance.)
+                let _ = lib.open_instance(&mut s, &opened.path).unwrap();
+                assert_eq!(s, before, "{seed}");
+                taken += 1;
+            }
+            (Err(_), None) => lost += 1,
+            (Err(_), Some(_)) => refused += 1,
+        }
+    }
+    let all = (closed, refused, lost, taken);
+    assert!(
+        closed > 300 && refused > 100 && lost > 50 && taken > 0,
+        "{all:?}"
+    );
 }

@@ -9,9 +9,12 @@ use crate::changes::{
     Change, below, child_path, each_ref, first_places, fitting, is_relative, nameable,
     own_differences, pairs, relative,
 };
+use crate::platform::{on, once};
 use crate::prefab::{Override, PrefabInstance};
 use crate::resolve::name_matches;
-use crate::{Entity, Library, Scene, Transform, VisComponent, resolve};
+use crate::{
+    Entity, Library, Scene, Target, Transform, Variant, VisComponent, authored, resolve_for,
+};
 
 /// What putting an instance in an entity's place does
 /// ([`Library::replace_with`]).
@@ -54,12 +57,17 @@ struct Names<'a> {
 /// has it: what it was written -> what to write.
 type Doors = HashMap<String, String>;
 
-/// The cells a scene draws, in the order a portal looks for them, and the
-/// portals, each with the two it joins.
+/// The cells a scene draws on one platform, in the order a portal looks for
+/// them, and the portals, each with its place and the two it joins.
 struct Rooms {
+    on: Target,
     cells: Vec<(String, Mat34, VisVolume)>,
-    portals: HashMap<String, Vec<Option<[usize; 2]>>>,
+    portals: HashMap<String, Vec<Door>>,
+    /// The names in the portals drawn there.
+    asked: BTreeSet<String>,
 }
+
+type Door = (Mat34, Option<[usize; 2]>);
 
 impl Library {
     /// Put an instance of the prefab `logical` in the place of each entity at
@@ -88,23 +96,22 @@ impl Library {
         // and only then what is there.
         let names = self.names(scene, paths, root)?;
         let mut has_portals = false;
-        let prefabs = self.prefabs.values().map(|p| &p.root);
-        for e in scene.entities.iter().chain(prefabs) {
-            visit(e, &mut |e| has_portals |= cells_of(e).is_some());
-        }
+        self.each_drawn(scene, &mut |e| has_portals |= cells_of(e).is_some());
         if !has_portals {
             return self.put(scene, paths, &names, logical, keep, &Doors::new());
         }
         // Which cell a portal finds depends on the order of all of them, and
         // that on what goes where: try, look, and give a longer name to those
-        // that would lead to another one.
-        let before = Rooms::of(scene, self);
+        // that would lead to another one. A platform may leave some out, and
+        // the name is one for all of them.
+        let targets = self.apart(scene);
+        let before = Rooms::of(scene, self, targets);
         let written = names.written(scene);
         let mut doors = Doors::new();
         loop {
             let mut after = scene.clone();
             let mut done = self.put(&mut after, paths, &names, logical, keep, &doors)?;
-            let now = Rooms::of(&after, self);
+            let now = Rooms::of(&after, self, targets);
             let more = names.astray(&written, &doors, &before, &now);
             if more.is_empty() {
                 names.say(&before, &now, &mut done);
@@ -113,6 +120,21 @@ impl Library {
             }
             doors.extend(more);
         }
+    }
+
+    /// `f` with every entity of `scene` and of the prefabs.
+    fn each_drawn(&self, scene: &Scene, f: &mut dyn FnMut(&Entity)) {
+        let prefabs = self.prefabs.values().map(|p| &p.root);
+        let all = scene.entities.iter().chain(prefabs);
+        all.for_each(|e| visit(e, f));
+    }
+
+    /// The platforms to look at `scene` on: the PC stands for all of them when
+    /// nothing says that it is another thing on one.
+    pub(crate) fn apart(&self, scene: &Scene) -> &'static [Target] {
+        let mut apart = false;
+        self.each_drawn(scene, &mut |e| apart |= !e.platforms.is_empty());
+        if apart { &Target::EVERY } else { &[Target::Pc] }
     }
 
     /// Everything where it goes, with the portals called as `doors` says.
@@ -165,6 +187,7 @@ impl Library {
                 *entity = Entity {
                     transform: entity.transform,
                     visible: entity.visible,
+                    platforms: entity.platforms.only_shown(),
                     children: own.filter(|c| m.stay.contains(&c.name)).collect(),
                     ..Entity::new(std::mem::take(&mut entity.name))
                 };
@@ -215,6 +238,9 @@ impl Library {
                     // parts are where they were with a root that adds nothing.
                     moved.tree.transform = Transform::default();
                     moved.tree.visible = true;
+                    if entity.platforms != root.platforms {
+                        moved.tree.platforms = entity.platforms.but_shown();
+                    }
                     // (An entity of the scene: easier to edit, and nothing
                     // that names it has to change.)
                     let ours = first_places(&root.children);
@@ -329,43 +355,113 @@ impl Names<'_> {
         named && (alone || size == vis && near(place, there))
     }
 
-    /// The names in `written` that lead to another cell after, with the ones
-    /// that lead to theirs. One in `doors` already had its turn.
+    /// The names in `written` that lead to another cell after on some platform,
+    /// with the ones that lead to theirs on all of them, where there is one.
+    /// Where there is none, one that leads to a cell, if they do not: another
+    /// one is told, and none would stop the bake. One in `doors` already had
+    /// its turn.
     fn astray(
         &self,
         written: &BTreeSet<String>,
         doors: &Doors,
-        before: &Rooms,
-        after: &Rooms,
+        before: &[Rooms],
+        after: &[Rooms],
     ) -> Doors {
         let mut more = Doors::new();
         for name in written.iter().filter(|n| !doors.contains_key(*n)) {
-            let Some(was) = before.cell(name) else {
-                continue;
+            // (Where no portal with it is drawn it may lead anywhere. One that
+            // is drawn nowhere may be shown yet.)
+            let hidden = !before.iter().any(|b| b.asked.contains(name));
+            let both = before.iter().zip(after);
+            let both = both.filter(|(b, _)| hidden || b.asked.contains(name));
+            let was: Vec<_> = both
+                .filter_map(|(b, a)| Some((b, b.cell(name)?, a)))
+                .collect();
+            let leads = |to: &str| {
+                was.iter().all(|(before, was, after)| {
+                    let now = after.cell(to);
+                    now.is_some_and(|now| self.is_cell(before, *was, after, now))
+                })
             };
-            let is_it =
-                |now: Option<usize>| now.is_some_and(|now| self.is_cell(before, was, after, now));
-            if !is_it(after.cell(name)) {
-                let mut to = self.leads(&before.cells[was].0).into_iter();
-                let to = to.find(|to| is_it(after.cell(to)));
-                more.extend(to.map(|to| (name.clone(), to)));
+            if !leads(name) {
+                let to: BTreeSet<String> = was
+                    .iter()
+                    .flat_map(|(before, was, _)| {
+                        let cell = &before.cells[*was].0;
+                        let to = self.leads(cell);
+                        // (One that did not move has the name it had.)
+                        let stays = to.is_empty().then(|| cell.clone());
+                        to.into_iter().chain(stays)
+                    })
+                    .collect();
+                let found = |to: &str| was.iter().all(|(.., after)| after.cell(to).is_some());
+                let to = match to.iter().find(|to| leads(to)) {
+                    None if !found(name) => to.iter().find(|to| found(to)),
+                    to => to,
+                };
+                more.extend(to.map(|to| (name.clone(), to.clone())));
             }
         }
         more
     }
 
-    /// Tell of each portal that joins another cell after.
-    fn say(&self, before: &Rooms, after: &Rooms, done: &mut [Replaced]) {
+    /// Tell of each portal that joins another cell after, and where.
+    fn say(&self, before: &[Rooms], after: &[Rooms], done: &mut [Replaced]) {
+        let all = before.iter().zip(after);
+        let all = all.flat_map(|(before, after)| {
+            let lost = self.lost(before, after, done).into_iter();
+            lost.map(|l| (before.on, l))
+        });
+        let targets: Vec<Target> = before.iter().map(|b| b.on).collect();
+        for ((at, said), these) in once(all.collect::<Vec<_>>()) {
+            if let Some(d) = done.get_mut(at) {
+                let on = on(&these, &targets);
+                d.lost.push(format!("{}: {said}{on}", d.entity));
+            }
+        }
+    }
+
+    /// The portals that join another cell on one platform: in words, and which
+    /// of `done` each is about.
+    fn lost(&self, before: &Rooms, after: &Rooms, done: &[Replaced]) -> Vec<(usize, String)> {
+        let mut out = Vec::new();
         let mut portals: Vec<_> = before.portals.iter().collect();
         portals.sort_by_key(|(name, _)| *name);
         for (name, all) in portals {
             let to = self.follow(name);
-            let there = after.portals.get(&to).map_or(&[][..], |all| all);
-            for (was, now) in all.iter().zip(there) {
-                let Some(was) = was else { continue };
+            let joins = |was: usize, now: Option<usize>| {
+                now.is_some_and(|now| self.is_cell(before, was, after, now))
+            };
+            // Of several with one name, which is which: the one in its place
+            // that joins what it did, then the one in its place, then the next.
+            let mut there = after.portals.get(&to).cloned().unwrap_or_default();
+            there.sort_by_key(|(_, now)| now.is_none());
+            let mut left: Vec<(Mat34, [usize; 2])> = Vec::new();
+            for (place, was) in all.iter().filter_map(|(p, was)| Some((*p, (*was)?))) {
+                let same = there.iter().position(|(p, now)| {
+                    let both = (0..2).all(|side| joins(was[side], now.map(|now| now[side])));
+                    near(&place, p) && both
+                });
+                match same {
+                    Some(i) => drop(there.remove(i)),
+                    None => left.push((place, was)),
+                }
+            }
+            for (place, was) in left {
+                if there.is_empty() {
+                    break; // (It is not there: that is said of the part.)
+                }
+                let same = there.iter().position(|(p, _)| near(&place, p));
+                let (_, now) = there.remove(same.unwrap_or(0));
+                // (Told of the entity it is in, or one of its cells was. One that
+                // joins none is so by the cell that moved.)
+                let of = |n: &str| done.iter().position(|d| below(n, &d.entity).is_some());
+                let moved = was.map(|was| of(&before.cells[was].0));
+                let at = of(name).or(moved[0]).or(moved[1]).unwrap_or(0);
                 for side in 0..2 {
                     let now = now.map(|now| now[side]);
-                    if now.is_some_and(|now| self.is_cell(before, was[side], after, now)) {
+                    let other = moved[side].is_none() && moved[1 - side].is_some();
+                    if joins(was[side], now) || now.is_none() && other {
                         continue;
                     }
                     let cell = &before.cells[was[side]].0;
@@ -373,41 +469,52 @@ impl Names<'_> {
                         Some(now) => format!("`{}`", after.cells[now].0),
                         None => "no cell".into(),
                     };
-                    // (Of the entity it is in, or its cell was.)
-                    let of = |n: &str| done.iter().position(|d| below(n, &d.entity).is_some());
-                    let at = of(name).or_else(|| of(cell)).unwrap_or(0);
-                    if let Some(d) = done.get_mut(at) {
-                        let said = format!(
-                            "{}: the portal `{to}` joined the cell `{cell}`, and joins {now} now",
-                            d.entity
-                        );
-                        d.lost.push(said);
-                    }
+                    let said =
+                        format!("the portal `{to}` joined the cell `{cell}`, and joins {now} now");
+                    out.push((at, said));
                 }
             }
         }
+        out
     }
 }
 
 impl Rooms {
-    fn of(scene: &Scene, lib: &Library) -> Rooms {
-        let mut rooms = Rooms {
-            cells: Vec::new(),
-            portals: HashMap::new(),
-        };
-        for i in resolve(scene, lib, 0.0).items {
-            // (One that found no cell is ignored: it is no portal there.)
-            let joins = match i.vis {
-                Some(VisVolume::Portal { a, b, .. }) => Some([a, b].map(usize::from)),
-                Some(cell) => {
-                    rooms.cells.push((i.name, i.matrix, cell));
-                    continue;
-                }
-                None => None,
+    /// What `scene` has on each of `targets`.
+    fn of(scene: &Scene, lib: &Library, targets: &[Target]) -> Vec<Rooms> {
+        let all = authored(scene, lib).entities;
+        let on = |on: &Target| {
+            let mut rooms = Rooms {
+                on: *on,
+                cells: Vec::new(),
+                portals: HashMap::new(),
+                asked: BTreeSet::new(),
             };
-            rooms.portals.entry(i.name).or_default().push(joins);
-        }
-        rooms
+            let mut shown: Vec<bool> = Vec::new();
+            for e in &all {
+                let up = e.parent.is_none_or(|p| shown[p]);
+                let own = e.entity.platforms.get(*on);
+                shown.push(up && Variant::shows(own, e.entity.visible));
+                if let (Some(true), Some(names)) = (shown.last(), cells_of(&e.entity)) {
+                    rooms.asked.extend(names.map(String::clone));
+                }
+            }
+            for i in resolve_for(scene, lib, 0.0, *on).items {
+                // (One that found no cell is ignored: it is no portal there.)
+                let joins = match i.vis {
+                    Some(VisVolume::Portal { a, b, .. }) => Some([a, b].map(usize::from)),
+                    Some(cell) => {
+                        rooms.cells.push((i.name, i.matrix, cell));
+                        continue;
+                    }
+                    None => None,
+                };
+                let all = rooms.portals.entry(i.name).or_default();
+                all.push((i.matrix, joins));
+            }
+            rooms
+        };
+        targets.iter().map(on).collect()
     }
 
     /// The cell a portal finds by `name`.

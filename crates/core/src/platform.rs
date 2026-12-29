@@ -828,6 +828,16 @@ pub trait Platform {
     /// waiting and later ones). A no-op where there are no reports.
     fn set_crash_consent(&mut self, _consent: crate::CrashConsent) {}
 
+    /// The tool that started this run, when there is one ([`crate::play_link`],
+    /// ADR 0100): the scene open in the editor and where to start in it, the
+    /// files that change on disk meanwhile, the editor's Pause and Step. The PC
+    /// has it in a development run; `None` in a package, while a recording is
+    /// made or played, in online play, on the consoles and the Web (the
+    /// default). A game that never asks runs as it always did.
+    fn play_link(&mut self) -> Option<&mut dyn crate::PlayLink> {
+        None
+    }
+
     /// The memory this hardware has and what holds it ([`crate::MemoryReport`]):
     /// heap used/peak/total and the resident assets by category. Zeros where
     /// the backend doesn't count.

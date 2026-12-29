@@ -10,10 +10,13 @@
 //! still run in their own process (Play ▸ Play the game) so a crash in game
 //! code never takes the editor down.
 
+use std::collections::BTreeMap;
 use std::time::Instant;
 
 use eframe::egui;
-use trino_core::{BakedScene, Button, InputState, Vec2};
+use trino_asset_pipeline::particles::{EffectPlayback, ParticlesDef, Playing};
+use trino_core::particles::Effect;
+use trino_core::{BakedScene, Button, EntityId, InputState, Vec2};
 
 /// The editor plays silently for now (no audio device from the editor).
 pub struct NullAudio;
@@ -220,6 +223,59 @@ pub struct ReplayView {
 /// Frames between the scrubber's snapshots.
 pub const KEY_EVERY: u32 = 60;
 
+/// The scene's particle effects while it plays here (issue #339), played by
+/// the engine as in the preview: the scene runtime has none, for a game reads
+/// their blobs and the editor bakes no files. They are of the picture alone:
+/// no snapshot, hash or recording has them.
+#[derive(Default)]
+struct Effects {
+    /// Those that play from the start. (One that waits, waits for a game's
+    /// code.)
+    of: Vec<(EntityId, Effect)>,
+    playback: EffectPlayback,
+}
+
+impl Effects {
+    /// Those of `baked`, which `game` was just made from, on `target`.
+    fn new(
+        baked: &BakedScene,
+        game: &showcase::ShowcaseGame,
+        defs: &BTreeMap<String, ParticlesDef>,
+        target: trino_scene::Target,
+    ) -> Effects {
+        let blob = |name: &String| trino_core::BlobId::from_path(&format!("particles/{name}"));
+        let effect = |id| defs.iter().find(|(name, _)| blob(name) == id);
+        // (An entity for each node, in their order, as many as it holds.)
+        let ids: Vec<EntityId> = game.world.iter().map(|(id, _)| id).collect();
+        let playing = baked.effects().iter().filter(|e| e.playing);
+        let of = playing.filter_map(|e| {
+            let (_, def) = effect(e.effect)?;
+            Some((*ids.get(e.node as usize)?, def.effect(target)))
+        });
+        Effects {
+            of: of.collect(),
+            playback: EffectPlayback::default(),
+        }
+    }
+
+    /// `dt` seconds later, where the entities are now: one that is gone or
+    /// hidden gives birth to no more.
+    fn step(&mut self, game: &showcase::ShowcaseGame, scale: f32, dt: f32) {
+        let playing = self.of.iter().enumerate().filter_map(|(i, (id, effect))| {
+            let entity = game.world.get(*id).filter(|e| e.visible)?;
+            Some(Playing {
+                key: (entity.name.to_string(), i as u32),
+                effect: *effect,
+                matrix: entity.matrix,
+            })
+        });
+        // (Paused, its clock and what goes by it stand still.)
+        let dt = if game.look.paused { 0.0 } else { dt };
+        let eye = game.camera().eye;
+        self.playback.play(playing.collect(), (eye, scale), dt);
+    }
+}
+
 /// One running in-editor play session.
 pub struct PlaySession {
     pub game: Box<showcase::ShowcaseGame>,
@@ -229,8 +285,15 @@ pub struct PlaySession {
     pub players: PlayersSim,
     pub recording: Option<Recording>,
     pub replay: Option<ReplayView>,
+    /// Pause and Step (a replay has its own, the scrubber's:
+    /// [`PlaySession::paused`]).
+    held: bool,
+    due: u32,
     /// The scene's name (recordings carry it: `scene/<name>`).
     pub scene_name: String,
+    effects: Effects,
+    /// The quality's share of the effects' particles.
+    pub particle_scale: f32,
 }
 
 impl PlaySession {
@@ -245,18 +308,26 @@ impl PlaySession {
         target: trino_scene::Target,
         screen: (u32, u32),
     ) -> Result<Self, String> {
-        Self::start_with(scene, lib, target, screen, &Default::default(), false)
+        let none = Default::default();
+        Self::start_with(
+            scene,
+            lib,
+            target,
+            screen,
+            (&none, &Default::default()),
+            false,
+        )
     }
 
     /// [`Self::start`] with the project's collision meshes (`TCOL` blobs
-    /// by id, for `Mesh` colliders) and, with `simulate`, the hero on the
+    /// by id, for `Mesh` colliders), its particle effects and, with `simulate`, the hero on the
     /// engine's character controller even without a `character` body.
     pub fn start_with(
         scene: &trino_scene::Scene,
         lib: &trino_scene::Library,
         target: trino_scene::Target,
         screen: (u32, u32),
-        collision: &std::collections::BTreeMap<u32, Vec<u8>>,
+        (collision, particles): (&BTreeMap<u32, Vec<u8>>, &BTreeMap<String, ParticlesDef>),
         simulate: bool,
     ) -> Result<Self, String> {
         let (blob, warnings) = trino_scene::bake::to_tscn_for(scene, lib, target);
@@ -285,6 +356,8 @@ impl PlaySession {
             game.use_controller(trino_core::physics::Character::DEFAULT);
         }
         Ok(PlaySession {
+            effects: Effects::new(&baked, &game, particles, target),
+            particle_scale: 1.0,
             game,
             last: Instant::now(),
             frames: 0,
@@ -292,6 +365,8 @@ impl PlaySession {
             players: PlayersSim::from_env(),
             recording: None,
             replay: None,
+            held: false,
+            due: 0,
             scene_name: scene.name.clone(),
         })
     }
@@ -303,6 +378,30 @@ impl PlaySession {
         self.last = now;
         self.frames += 1;
         dt
+    }
+
+    pub fn paused(&self) -> bool {
+        self.replay.as_ref().map_or(self.held, |r| !r.playing)
+    }
+
+    /// Hold the game as it is, or let it go on.
+    pub fn set_paused(&mut self, on: bool) {
+        match &mut self.replay {
+            Some(r) => r.playing = !on,
+            None => (self.held, self.due) = (on, 0),
+        }
+    }
+
+    /// One frame more (a sixtieth of a second, or the replay's next), held
+    /// before and after it.
+    pub fn step_once(&mut self) {
+        if !self.paused() {
+            self.set_paused(true);
+        }
+        match self.replay.as_ref().map(|r| r.pos + 1) {
+            Some(next) => self.seek(next),
+            None => self.due += 1,
+        }
     }
 
     /// The name a recording of this scene carries (`scene/<name>`).
@@ -319,6 +418,7 @@ impl PlaySession {
             if r.playing && (r.pos as usize) < r.frames.len() {
                 let f = r.frames[r.pos as usize];
                 Self::advance(&mut self.game, &mut self.platform, &f.players, f.dt);
+                self.effects.step(&self.game, self.particle_scale, f.dt);
                 r.pos += 1;
                 r.check(&f, self.game.as_ref());
                 if r.pos.is_multiple_of(KEY_EVERY) && !r.keys.iter().any(|k| k.0 == r.pos) {
@@ -327,8 +427,17 @@ impl PlaySession {
             }
             return;
         }
+        let dt = match (self.held, self.due) {
+            (false, _) => dt,
+            (true, 0) => return,
+            (true, _) => {
+                self.due -= 1;
+                trino_core::play_link::STEP_SECONDS
+            }
+        };
         let players = self.players.poll(down, self.frames);
         Self::advance(&mut self.game, &mut self.platform, &players, dt);
+        self.effects.step(&self.game, self.particle_scale, dt);
         if let Some(rec) = &mut self.recording {
             let out = &mut rec.bytes;
             rec.session
@@ -337,6 +446,27 @@ impl PlaySession {
                 });
         }
         let _ = self.game.state_hash();
+    }
+
+    /// Draw the frame.
+    pub fn render(&mut self, r: &mut dyn trino_core::Renderer) {
+        let effects = &self.effects.playback;
+        self.game.render_with(r, &mut |r| effects.draw(r));
+    }
+
+    /// Particles alive, for tests.
+    #[cfg(test)]
+    pub fn particles(&self) -> usize {
+        self.effects.playback.len()
+    }
+
+    /// Every entity hidden, as a game may do, for tests.
+    #[cfg(test)]
+    pub fn hide_all(&mut self) {
+        self.game
+            .world
+            .iter_mut()
+            .for_each(|(_, e)| e.visible = false);
     }
 
     fn advance(
@@ -427,6 +557,8 @@ impl PlaySession {
             return;
         };
         self.game.load_state(&bytes);
+        // (They start over where it goes on from.)
+        self.effects.playback.clear();
         r.pos = at;
         while r.pos < target {
             let f = r.frames[r.pos as usize];
@@ -609,8 +741,231 @@ mod tests {
         assert_eq!(r.replay.as_ref().unwrap().diverged, None);
     }
 
+    /// Pause holds the game and what it records; Step is one sixtieth of a
+    /// second, held again after it. A replay's Step is its next frame.
+    #[test]
+    fn pause_holds_and_step_goes_one_frame_on() {
+        let mut s = showcase_session();
+        let hash = |s: &PlaySession| trino_core::Game::state_hash(s.game.as_ref());
+        let forward = |k| k == egui::Key::W;
+        s.begin_recording();
+        s.step(forward, 1.0 / 60.0);
+        s.set_paused(true);
+        let held = hash(&s);
+        for _ in 0..5 {
+            s.step(forward, 1.0 / 60.0);
+        }
+        assert_eq!((hash(&s), s.recorded()), (held, Some(1)));
+        s.step_once();
+        for _ in 0..5 {
+            s.step(forward, 0.1);
+        }
+        assert!(s.paused() && hash(&s) != held);
+        assert_eq!(s.recorded(), Some(2), "one frame, not five");
+        // From a running game, Step holds it.
+        s.set_paused(false);
+        s.step(forward, 1.0 / 60.0);
+        s.step_once();
+        s.step(forward, 1.0 / 60.0);
+        s.step(forward, 1.0 / 60.0);
+        assert!(s.paused());
+        assert_eq!(s.recorded(), Some(4));
+        let end = hash(&s);
+        let bytes = s.end_recording().unwrap();
+        let dts: Vec<f32> = {
+            let mut r = showcase_session();
+            r.load_replay(&bytes, "test").unwrap();
+            r.replay
+                .as_ref()
+                .unwrap()
+                .frames
+                .iter()
+                .map(|f| f.dt)
+                .collect()
+        };
+        assert!(
+            dts.iter().all(|dt| (dt - 1.0 / 60.0).abs() < 1e-6),
+            "{dts:?}"
+        );
+
+        let mut r = showcase_session();
+        r.load_replay(&bytes, "test").unwrap();
+        r.step_once();
+        assert!(r.paused());
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1);
+        r.step(|_| false, 0.0);
+        assert_eq!(r.replay.as_ref().unwrap().pos, 1, "held");
+        r.set_paused(false);
+        for _ in 0..3 {
+            r.step(|_| false, 0.0);
+        }
+        assert_eq!(hash(&r), end);
+    }
+
     /// A two-player recording of the showcase scene for screenshots and
     /// the docs (`target/recordings/showcase-demo.trec`).
+    /// Where a frame draws billboards, and whether a text is before them.
+    struct Billboards {
+        caps: trino_core::Caps,
+        drawn: Vec<trino_core::Vec3>,
+        text_before: bool,
+        text: bool,
+    }
+
+    impl trino_core::Renderer for Billboards {
+        fn caps(&self) -> &trino_core::Caps {
+            &self.caps
+        }
+        fn begin_frame(&mut self, _: trino_core::Color) {}
+        fn set_camera(&mut self, _: &trino_core::Camera3) {}
+        fn draw_sprite(&mut self, _: trino_core::SpriteId, _: Vec2, _: &trino_core::SpriteParams) {}
+        fn draw_text(
+            &mut self,
+            _: trino_core::FontId,
+            _: Vec2,
+            _: &str,
+            _: &trino_core::TextParams,
+        ) {
+            self.text = true;
+        }
+        fn draw_model(
+            &mut self,
+            _: trino_core::ModelId,
+            _: &trino_core::Transform3,
+            _: trino_core::Material,
+            _: &trino_core::ModelParams,
+        ) {
+        }
+        fn draw_billboard(
+            &mut self,
+            _: trino_core::SpriteId,
+            at: trino_core::Vec3,
+            _: &trino_core::BillboardParams,
+        ) {
+            self.drawn.push(at);
+            self.text_before |= self.text;
+        }
+        fn end_frame(&mut self) {}
+    }
+
+    /// The billboards of the frame `s` draws now, all of them under its text.
+    fn drawn(s: &mut PlaySession) -> Vec<trino_core::Vec3> {
+        let mut r = Billboards {
+            caps: trino_core::Caps::PC,
+            drawn: Vec::new(),
+            text_before: false,
+            text: false,
+        };
+        s.render(&mut r);
+        assert!(r.text && !r.text_before);
+        r.drawn
+    }
+
+    /// The effects of a scene as its game would have them: those that play
+    /// from the start, with the game's clock and the target's cap, drawn; none
+    /// from an entity that is gone; and no part of a recording.
+    #[test]
+    fn a_scenes_effects_play_here() {
+        const DT: f32 = 1.0 / 60.0;
+        let mut scene = trino_scene::Scene::new("fires");
+        for (i, playing) in [true, true, false].into_iter().enumerate() {
+            let mut e = trino_scene::Entity::new(format!("fire-{i}")).at([i as f32, 0.0, 0.0]);
+            e.particles = Some(trino_scene::ParticlesComponent {
+                playing,
+                ..trino_scene::ParticlesComponent::new("particles/fx/jet")
+            });
+            scene.entities.push(e);
+        }
+        let mut jet = ParticlesDef::new("sprites/smoke");
+        (jet.rate, jet.life, jet.max) = (60.0, (0.5, 0.5), 40);
+        jet.platforms.n64 = Some(trino_asset_pipeline::particles::PlatformCap {
+            max: Some(8),
+            disabled: false,
+        });
+        let drip = ParticlesDef {
+            rate: 2.0,
+            ..jet.clone()
+        };
+        let defs = BTreeMap::from([("fx/drip".into(), drip), ("fx/jet".into(), jet)]);
+        let session = |scene: &trino_scene::Scene, target| {
+            let assets = (&Default::default(), &defs);
+            let lib = Default::default();
+            PlaySession::start_with(scene, &lib, target, (320, 240), assets, false).unwrap()
+        };
+        let run = |s: &mut PlaySession, frames| {
+            for _ in 0..frames {
+                s.step(|_| false, DT);
+            }
+            s.particles()
+        };
+        let pc = trino_scene::Target::Pc;
+        let mut s = session(&scene, pc);
+        assert_eq!(s.particles(), 0);
+        // (Paused, the clock stands still, and so do they.)
+        let few = run(&mut s, 10);
+        s.game.look.paused = true;
+        assert_eq!((run(&mut s, 60), few > 10), (few, true));
+        s.game.look.paused = false;
+        let all = run(&mut s, 60);
+        assert!((58..=62).contains(&all), "two of thirty each: {all}");
+        assert_eq!(drawn(&mut s).len(), all);
+        assert_eq!(run(&mut session(&scene, trino_scene::Target::N64), 60), 16);
+        s.particle_scale = 0.25;
+        assert_eq!(run(&mut s, 60), 20);
+        s.particle_scale = 1.0;
+        run(&mut s, 60);
+
+        // One gone and one hidden: what they had in the air ends.
+        let ids: Vec<EntityId> = s.game.world.iter().map(|(id, _)| id).collect();
+        s.game.world.despawn(ids[0]);
+        let left = run(&mut s, 40);
+        assert!((29..=31).contains(&left), "{left}");
+        s.game.world.get_mut(ids[1]).unwrap().visible = false;
+        assert_eq!(run(&mut s, 40), 0);
+
+        // The second effect of the project, on the second entity, and where
+        // that one is once the game has moved it.
+        let mut lifts = trino_scene::Scene::new("lifts");
+        let mut lift = trino_scene::Entity::new("lift").at([4.0, 0.0, 0.0]);
+        lift.particles = Some(trino_scene::ParticlesComponent::new("particles/fx/jet"));
+        lifts.entities = vec![trino_scene::Entity::new("crate"), lift];
+        let mut s = session(&lifts, pc);
+        for x in [4.0, 9.0] {
+            let id = s.game.world.iter().nth(1).unwrap().0;
+            s.game.world.get_mut(id).unwrap().matrix.m[0][3] = x;
+            run(&mut s, 40);
+            // (The game has a few of its own, about its player.)
+            let there = |p: &&trino_core::Vec3| (p.x - x).abs() < 0.5;
+            let there = drawn(&mut s).iter().filter(there).count();
+            assert!((29..=31).contains(&there), "at {x}: {there}");
+        }
+
+        // The same game with them and without: no recording knows of them.
+        let mut bare = scene.clone();
+        bare.entities.iter_mut().for_each(|e| e.particles = None);
+        let hashes = [&scene, &bare].map(|scene| {
+            let mut s = session(scene, pc);
+            run(&mut s, 30);
+            (
+                trino_core::Game::state_hash(s.game.as_ref()),
+                s.game.world.len(),
+            )
+        });
+        assert_eq!(hashes[0], hashes[1]);
+        // A replay has them; it starts them over where it is taken to.
+        let mut s = session(&scene, pc);
+        s.begin_recording();
+        run(&mut s, 120);
+        let bytes = s.end_recording().unwrap();
+        let mut r = session(&scene, pc);
+        r.load_replay(&bytes, "test").unwrap();
+        assert!(run(&mut r, 60) > 50);
+        r.seek(90);
+        assert_eq!(r.particles(), 0);
+        assert!(run(&mut r, 20) > 30);
+        assert_eq!(r.replay.as_ref().unwrap().diverged, None);
+    }
+
     #[test]
     #[ignore = "writes target/recordings/showcase-demo.trec"]
     fn write_demo_recording() {

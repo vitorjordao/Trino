@@ -25,6 +25,13 @@ const SCHEMA: &str = r#"(version: 1, kinds: [
         (key: "size", default: Vec3((1.0, 1.0, 1.0)), gizmo: Box(offset: "center")),
         (key: "center", default: Vec3((0.0, 0.0, 0.0))),
     ]),
+    (kind: "patrol", fields: [
+        (key: "stops", default: Vec3s([]), max: 8.0,
+         gizmo: Path(offset: "from", closed: "loop", smooth: "round")),
+        (key: "from", default: Vec3((0.0, 0.0, 0.0))),
+        (key: "loop", default: Bool(false)),
+        (key: "round", default: Bool(false)),
+    ]),
 ])"#;
 
 fn guard(fields: &[(&str, PropValue)]) -> Option<PropsComponent> {
@@ -105,6 +112,7 @@ fn holding(from: Pos2, at: Pos2, starts: bool) -> Mouse {
         at: Some(at),
         starts,
         down: true,
+        ..Mouse::default()
     }
 }
 
@@ -214,7 +222,11 @@ fn one_of_each_under(transform: Transform) -> World {
         ("eyes", PropValue::Vec3([0.0, 1.5, 0.0])),
         ("post", PropValue::Vec3([1.0, 0.0, 1.0])),
         ("area", PropValue::Vec3([2.0, 1.0, 3.0])),
-        ("walk", PropValue::Vec3s(vec![[0.0; 3], [1.0; 3]])),
+        // (Clear of the other dots, from every side.)
+        (
+            "walk",
+            PropValue::Vec3s(vec![[2.0, 0.5, 0.4], [1.4, 1.2, -0.7]]),
+        ),
         ("speed", PropValue::F32(3.0)),
     ]);
     all.push(e);
@@ -272,7 +284,7 @@ fn every_dot_goes_with_the_mouse() {
                     let farther =
                         |out: Vec3| far([0.4, 0.8, 1.6, 3.2].map(|by| at + out * by).to_vec());
                     let to = match (dot, &t.kind) {
-                        (Dot::Of(Part::Center), _) => {
+                        (Dot::Of(Part::Center) | Dot::At(_), _) => {
                             let (u, v) = across(proj.forward());
                             at + u * 0.4 - v * 0.3
                         }
@@ -357,8 +369,8 @@ fn every_dot_goes_with_the_mouse() {
             }
         }
     }
-    // (66 dots, from fifteen sides.)
-    assert_eq!((seen, still, shared), (932, 55, 3));
+    // (68 dots, from fifteen sides.)
+    assert_eq!((seen, still, shared), (962, 55, 3));
 }
 
 /// A dot for each number the file has, and for nothing else.
@@ -378,8 +390,8 @@ fn what_has_dots() {
     assert_eq!(count(5), [6], "a point light");
     assert_eq!(count(6), [9], "a spot: its reach and two cones");
     // The guard: a ball and its offset; the offset of none; a point; a box
-    // with none. No path (its points are another tool's), no speed.
-    assert_eq!(count(7), [7, 1, 6]);
+    // with none; the two points of a path. No speed.
+    assert_eq!(count(7), [7, 1, 6, 2]);
     assert_eq!(count(8), [7], "a box and its offset");
     // A parent has none of its children's.
     assert!(things_of(&w, Some(&[0]), &proj).is_empty());
@@ -1500,8 +1512,732 @@ fn a_held_dot_says_its_number() {
     assert_eq!(says(6, 0, 5), "Inner 15.0°");
     assert_eq!(says(7, 0, 0), "Sees: Radius 2.00");
     assert_eq!(says(7, 1, 0), "post: 1.00 0.00 1.00");
+    assert_eq!(says(7, 3, 1), "walk 1: 1.40 1.20 -0.70");
     let mut w = world(vec![]);
     w.scene.environment.light.dir = sun_dir(30.0, 45.0);
     let t = &things_of(&w, None, &proj)[0];
     assert_eq!(t.text(Dot::Sun), "Azimuth 30.0°  Elevation 45.0°");
+}
+
+const RIGHT_ANGLE: [[f32; 3]; 3] = [[0.0; 3], [2.0, 0.0, 0.0], [2.0, 0.0, 2.0]];
+
+/// Stops along a right angle, `from` metres along X.
+fn patrol(from: f32, closed: bool) -> PropsComponent {
+    block(
+        "patrol",
+        &[
+            ("stops", PropValue::Vec3s(RIGHT_ANGLE.to_vec())),
+            ("from", PropValue::Vec3([from, 0.0, 0.0])),
+            ("loop", PropValue::Bool(closed)),
+        ],
+    )
+}
+
+/// The points of each path with dots, and whether it is closed.
+fn paths(w: &World) -> Vec<(Points, bool)> {
+    let all = things_of(w, SEL, &views()[0]).into_iter();
+    let path = |t: Thing| match t.kind {
+        Kind::Path { points, .. } => Some((points.clone(), points.closed)),
+        _ => None,
+    };
+    all.filter_map(path).collect()
+}
+
+fn stops(p: &PropsComponent) -> Vec<[f32; 3]> {
+    match p.get("stops") {
+        Some(PropValue::Vec3s(l)) => l.clone(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The keys held with the mouse.
+#[derive(Clone, Copy, PartialEq)]
+enum Keys {
+    None,
+    Shift,
+    Ctrl,
+}
+
+fn with_keys(mouse: Mouse, keys: Keys) -> Mouse {
+    Mouse {
+        adds: keys == Keys::Shift,
+        removes: keys == Keys::Ctrl,
+        ..mouse
+    }
+}
+
+/// A click at `at`: down in one frame, up in the next. What the tool showed
+/// with the button down, and the edit.
+fn click(w: &mut World, proj: &Proj, held: &Held, at: Pos2, keys: Keys) -> (Shown, Option<Edit>) {
+    let mut tools = Tools::default();
+    let down = with_keys(holding(at, at, false), keys);
+    let (shown, edit) = tools.shape(proj, &input(w, SEL), ABOUT, &down, held);
+    assert!(edit.is_none() && !tools.dragging(), "only the button down");
+    let up = Mouse {
+        over: Some(at),
+        at: Some(at),
+        clicked: true,
+        ..Mouse::default()
+    };
+    let edit = frame(w, &mut tools, SEL, proj, with_keys(up, keys), held);
+    assert!(!tools.dragging());
+    (shown, edit)
+}
+
+/// A drag from `p` through `q` with keys held; the button is still down.
+fn hold(w: &mut World, proj: &Proj, held: &Held, [p, q]: [Pos2; 2], keys: Keys) -> Tools {
+    let mut tools = Tools::default();
+    for (i, at) in [p + (q - p) * 0.5, q].into_iter().enumerate() {
+        let mouse = with_keys(holding(p, at, i == 0), keys);
+        let edit = frame(w, &mut tools, SEL, proj, mouse, held);
+        assert_eq!(edit.is_some(), tools.dragging());
+    }
+    tools
+}
+
+/// Every block with a path has its own: around its own offset, closed as it
+/// says, two of a kind too. A point moved, put in or taken out is written in
+/// the block it is of, and nowhere else.
+#[test]
+fn each_blocks_path_is_its_own() {
+    let proj = views()[0];
+    let held = steps(0.5);
+    let mut e = Entity::new("e");
+    let plain = block("nobody", &[("stops", PropValue::Vec3s(vec![[9.0; 3]]))]);
+    e.set_blocks(vec![patrol(-3.0, false), plain, patrol(1.0, true)]);
+    let px = |w: &World, path: usize, segment: usize, t: f32| {
+        let at = paths(w)[path].0.path().point(segment, t).unwrap();
+        proj.project(at).unwrap()
+    };
+    for (path, block) in [(0, 0), (1, 2)] {
+        let fresh = world(vec![e.clone()]);
+        let all = paths(&fresh);
+        let seen: Vec<_> = all.iter().map(|(p, closed)| (p.at(0).x, *closed)).collect();
+        assert_eq!(seen, [(-3.0, false), (1.0, true)]);
+        let becomes = |w: &World, want: Vec<[f32; 3]>| {
+            let mut all = e.clone();
+            let fields = &mut all.blocks_mut().nth(block).unwrap().fields;
+            fields[0].value = PropValue::Vec3s(want);
+            assert_eq!(w.scene.entities[0], all, "block {block}");
+        };
+        let [a, b, c] = RIGHT_ANGLE;
+        // Moved, half a metre along X.
+        let mut w = world(vec![e.clone()]);
+        let to = all[path].0.at(1) + Vec3::new(0.5, 0.0, 0.0);
+        let way = [px(&w, path, 1, 0.0), proj.project(to).unwrap()];
+        drop(hold(&mut w, &proj, &held, way, Keys::None));
+        becomes(&w, vec![a, [2.5, 0.0, 0.0], c]);
+        // Put in on its second segment, and taken out again.
+        let mut w = world(vec![e.clone()]);
+        let at = px(&w, path, 1, 0.5);
+        click(&mut w, &proj, &held, at, Keys::Shift).1.unwrap();
+        let now = stops(w.scene.entities[0].blocks().nth(block).unwrap());
+        assert_eq!((now.len(), &now[..2], now[3]), (4, &[a, b][..], c));
+        assert!((now[2][2] - 1.0).abs() < 0.01, "{now:?}");
+        becomes(&w, now);
+        let at = px(&w, path, 2, 0.0);
+        click(&mut w, &proj, &held, at, Keys::Ctrl).1.unwrap();
+        assert!(w.scene.entities[0] == e, "as it was, to the bit");
+    }
+    // The way back to the first point is a segment of the closed one alone.
+    for (path, block, segments) in [(0, 0, 2), (1, 2, 3)] {
+        let mut w = world(vec![e.clone()]);
+        assert_eq!(paths(&w)[path].0.path().segments(), segments);
+        let p = &paths(&w)[path].0;
+        let middle = (p.at(0) + p.at(2)) * 0.5;
+        let at = proj.project(middle).unwrap();
+        let edit = click(&mut w, &proj, &held, at, Keys::Shift).1;
+        assert_eq!(edit.is_some(), segments == 3);
+        let now = stops(w.scene.entities[0].blocks().nth(block).unwrap());
+        assert_eq!(now.len(), 3 + usize::from(segments == 3));
+        assert_eq!(now[..3], RIGHT_ANGLE);
+    }
+}
+
+/// An instance's own points, in its `props` and in its `blocks`, are changed
+/// there, and of a key written twice the one that counts: the last of an
+/// instance, the first of a block. Its prefab's points have no dots.
+#[test]
+fn an_instances_path_is_written_in_its_override() {
+    let proj = views()[0];
+    let held = Held::default();
+    let mut root = Entity::new("tower");
+    root.set_blocks(vec![patrol(-3.0, true), patrol(1.0, true)]);
+    let of = |x: f32| {
+        let far = |[a, b, c]: [f32; 3]| [a + x, b, c];
+        PropField::new("stops", PropValue::Vec3s(RIGHT_ANGLE.map(far).to_vec()))
+    };
+    let mut e = Entity::new("here");
+    let mut instance = PrefabInstance::new("prefabs/tower");
+    instance.overrides = vec![Override {
+        props: vec![of(5.0), of(0.25)],
+        blocks: vec![BlockOverride {
+            kind: "patrol".into(),
+            nth: 1,
+            fields: vec![
+                of(6.0),
+                of(0.5),
+                PropField::new("loop", PropValue::Bool(false)),
+            ],
+            ..Default::default()
+        }],
+        ..Default::default()
+    }];
+    e.prefab = Some(instance);
+    let begun = |e: &Entity| {
+        let mut w = world(vec![e.clone()]);
+        let prefab = Prefab::new(root.clone());
+        w.lib.prefabs.insert("prefabs/tower".into(), prefab);
+        w.resolve();
+        w
+    };
+    let w = begun(&e);
+    let mut seen: Vec<_> = paths(&w).iter().map(|(p, c)| (p.at(0).x, *c)).collect();
+    seen.sort_by(|a, b| a.0.total_cmp(&b.0));
+    // (Around the prefab's offsets; the second is open here.)
+    assert_eq!(seen, [(-2.75, true), (1.5, false)]);
+    for (x, block) in [(-2.75, None), (1.5, Some(0))] {
+        let mut w = begun(&e);
+        let all = paths(&w);
+        let p = &all.iter().find(|(p, _)| p.at(0).x == x).unwrap().0;
+        let at = proj.project(p.at(1)).unwrap();
+        click(&mut w, &proj, &held, at, Keys::Ctrl).1.unwrap();
+        let mut want = e.clone();
+        let o = &mut want.prefab.as_mut().unwrap().overrides[0];
+        let fields = match block {
+            None => &mut o.props,
+            Some(k) => &mut o.blocks[k].fields,
+        };
+        let PropValue::Vec3s(points) = &mut fields[1].value else {
+            panic!()
+        };
+        points.remove(1);
+        assert_eq!(w.scene.entities[0], want, "{block:?}");
+    }
+    let mut plain = e.clone();
+    plain.prefab.as_mut().unwrap().overrides.clear();
+    assert!(paths(&begun(&plain)).is_empty());
+    let mut twice = patrol(0.0, false);
+    twice.fields.push(of(4.0));
+    let mut e = Entity::new("e");
+    e.set_blocks(vec![twice]);
+    let mut w = world(vec![e.clone()]);
+    let at = proj.project(paths(&w)[0].0.at(0)).unwrap();
+    click(&mut w, &proj, &held, at, Keys::Ctrl).1.unwrap();
+    let want = PropValue::Vec3s(RIGHT_ANGLE[1..].to_vec());
+    e.blocks_mut().next().unwrap().fields[0].value = want;
+    assert_eq!(w.scene.entities[0], e);
+}
+
+/// One path and a collider whose offset is away from it.
+fn one_path() -> World {
+    let mut e = Entity::new("e");
+    e.collider = collides(ShapeDef::Sphere { radius: 0.5 }, [-3.0, 0.0, 0.0]);
+    e.set_blocks(vec![patrol(0.0, false)]);
+    world(vec![e])
+}
+
+/// With Shift a press on the line puts a point in, which goes with the mouse;
+/// where it began, it is on the line. Esc takes it out again.
+#[test]
+fn shift_puts_a_point_in() {
+    let proj = views()[0];
+    let held = Held::default();
+    let first = one_path();
+    let path = &paths(&first)[0].0;
+    let line = |t: f32| proj.project(path.path().point(0, t).unwrap()).unwrap();
+    let now = |w: &World| stops(w.scene.entities[0].blocks().next().unwrap());
+
+    // A click: on the line, and said so while the button is down.
+    let mut w = one_path();
+    let (shown, edit) = click(&mut w, &proj, &held, line(0.5), Keys::Shift);
+    assert!(shown.on() && edit.is_some());
+    let (thing, dot, _) = shown.new.unwrap();
+    assert_eq!(shown.things[thing].point(dot), "stops 1", "what it will be");
+    let at = now(&w)[1];
+    assert_eq!((now(&w).len(), at[1], at[2]), (4, 0.0, 0.0));
+    assert!((at[0] - 1.0).abs() < 0.01, "{at:?}");
+
+    // A drag: the new one is where the mouse is; back where it began, on the
+    // line; canceled, the file's points.
+    let mut w = one_path();
+    let (p, q) = (line(0.5), line(0.5) + Vec2::new(12.0, 40.0));
+    let mut tools = hold(&mut w, &proj, &held, [p, q], Keys::Shift);
+    assert!(tools.dragging());
+    assert_eq!((now(&w).len(), now(&w)[0]), (4, RIGHT_ANGLE[0]));
+    assert_eq!(now(&w)[2..], RIGHT_ANGLE[1..]);
+    let is = proj.project(paths(&w)[0].0.at(1)).unwrap();
+    assert!((is - q).length() < 0.5, "{is:?} {q:?}");
+    // (Shift let go meanwhile: it is a drag like any other.)
+    let back = holding(p, p, false);
+    frame(&mut w, &mut tools, SEL, &proj, back, &held).unwrap();
+    assert_eq!(now(&w)[1], at);
+    let was = tools.cancel_shape(&proj, &input(&w, SEL), ABOUT);
+    was.unwrap().apply(&mut w.scene);
+    assert!(w.scene == first.scene && !tools.dragging());
+
+    // In steps from the line, or on the grid at once.
+    let mut w = one_path();
+    drop(hold(&mut w, &proj, &steps(0.5), [p, q], Keys::Shift));
+    let by = (f64::from(now(&w)[1][0]) - f64::from(at[0])) / 0.5;
+    assert!((by - by.round()).abs() < 1e-3 && now(&w)[1] != at, "{by}");
+    let mut grid = steps(0.75);
+    grid.snap.steps.grid = true;
+    let mut w = one_path();
+    click(&mut w, &proj, &grid, line(0.5), Keys::Shift);
+    assert_eq!(now(&w)[1], [0.75, 0.0, 0.0]);
+
+    // A point is there already: it is that one that goes, and a click on it
+    // does nothing. Off the line, or without Shift, nothing is taken.
+    let dot = proj.project(path.at(1)).unwrap();
+    let mut w = one_path();
+    let (shown, edit) = click(&mut w, &proj, &held, dot, Keys::Shift);
+    assert!(shown.on() && shown.new.is_none() && edit.is_none());
+    drop(hold(
+        &mut w,
+        &proj,
+        &held,
+        [dot, dot + Vec2::new(0.0, 30.0)],
+        Keys::Shift,
+    ));
+    assert_eq!(now(&w).len(), 3);
+    assert!(now(&w)[1] != RIGHT_ANGLE[1]);
+    for (at, keys) in [
+        (line(0.5) + Vec2::new(0.0, -20.0), Keys::Shift),
+        (line(0.5), Keys::None),
+        (line(0.5), Keys::Ctrl),
+    ] {
+        let mut w = one_path();
+        let (shown, edit) = click(&mut w, &proj, &held, at, keys);
+        assert!(!shown.on() && shown.new.is_none() && edit.is_none());
+        assert!(!hold(&mut w, &proj, &held, [at, q], keys).dragging());
+        assert!(w.scene == first.scene);
+    }
+}
+
+/// Ctrl + click takes a point out, and Delete the one under the mouse, held
+/// or not; down to none. A drag with Ctrl moves, and other dots stay.
+#[test]
+fn ctrl_and_delete_take_a_point_out() {
+    let proj = views()[0];
+    let held = Held::default();
+    let now = |w: &World| stops(w.scene.entities[0].blocks().next().unwrap());
+    let dot = |w: &World, i: usize| proj.project(paths(w)[0].0.at(i)).unwrap();
+    let delete = |at: Pos2| Mouse {
+        over: Some(at),
+        at: Some(at),
+        delete: true,
+        ..Mouse::default()
+    };
+    let without = |i: usize| {
+        let mut all = RIGHT_ANGLE.to_vec();
+        all.remove(i);
+        all
+    };
+    for i in 0..3 {
+        let mut w = one_path();
+        let at = dot(&w, i);
+        let (shown, edit) = click(&mut w, &proj, &held, at, Keys::Ctrl);
+        assert!(shown.goes && shown.on() && edit.is_some());
+        let (thing, dot) = shown.hot.unwrap();
+        assert_eq!(shown.things[thing].point(dot), format!("stops {i}"));
+        assert_eq!(now(&w), without(i));
+
+        let mut w = one_path();
+        let mut tools = Tools::default();
+        let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &delete(at), &held);
+        assert!(shown.deleted());
+        edit.unwrap().apply(&mut w.scene);
+        assert_eq!(now(&w), without(i));
+    }
+    // The last ones too.
+    let mut w = one_path();
+    for left in [2, 1, 0] {
+        let at = dot(&w, 0);
+        click(&mut w, &proj, &held, at, Keys::Ctrl).1.unwrap();
+        assert_eq!(now(&w), RIGHT_ANGLE[3 - left..]);
+    }
+    assert_eq!(things_of(&w, SEL, &proj)[1].dots().len(), 0);
+
+    // With Ctrl a drag is a drag, and a click without it is nothing.
+    let mut w = one_path();
+    let at = dot(&w, 1);
+    drop(hold(
+        &mut w,
+        &proj,
+        &held,
+        [at, at + Vec2::new(0.0, 30.0)],
+        Keys::Ctrl,
+    ));
+    assert_eq!(now(&w).len(), 3);
+    assert!(now(&w)[1] != RIGHT_ANGLE[1]);
+    // (Nor does it say that it deletes.)
+    let (w, mut tools) = (one_path(), Tools::default());
+    let mouse = holding(at, at + Vec2::new(0.0, 30.0), true);
+    let mouse = with_keys(mouse, Keys::Ctrl);
+    let (shown, _) = tools.shape(&proj, &input(&w, SEL), ABOUT, &mouse, &held);
+    assert!(tools.dragging() && shown.hot.is_some() && !shown.goes);
+    let mut w = one_path();
+    assert!(click(&mut w, &proj, &held, at, Keys::None).1.is_none());
+
+    // Delete with a point held: the drag is over, and the point is out.
+    let mut w = one_path();
+    let q = at + Vec2::new(0.0, 30.0);
+    let mut tools = hold(&mut w, &proj, &held, [at, q], Keys::None);
+    let mouse = Mouse {
+        delete: true,
+        ..holding(at, q, false)
+    };
+    frame(&mut w, &mut tools, SEL, &proj, mouse, &held).unwrap();
+    assert!(!tools.dragging());
+    assert_eq!(now(&w), without(1));
+
+    // On a collider's dot, and on the line, neither is for a point.
+    let mut w = one_path();
+    let ball = things_of(&w, SEL, &proj)[0].dots()[0].1;
+    let line = paths(&w)[0].0.path().point(0, 0.5).unwrap();
+    for at in [ball, line].map(|at| proj.project(at).unwrap()) {
+        let (shown, edit) = click(&mut w, &proj, &held, at, Keys::Ctrl);
+        assert!(!shown.goes && edit.is_none());
+        let mut tools = Tools::default();
+        let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &delete(at), &held);
+        assert!(!shown.deleted() && edit.is_none());
+    }
+}
+
+/// The drag of a point is over when its path is not the one it left: another
+/// point changed, or whether it is closed.
+#[test]
+fn a_points_drag_ends_with_its_path() {
+    let proj = views()[0];
+    let held = Held::default();
+    type Change = fn(&mut Vec<PropField>);
+    let changes: [(Change, bool); 4] = [
+        (|_| {}, true),
+        (
+            |f| f[0].value = PropValue::Vec3s(RIGHT_ANGLE.to_vec()),
+            false,
+        ),
+        (|f| f[2].value = PropValue::Bool(true), false),
+        (|f| f[1].value = PropValue::Vec3([0.0, 1.0, 0.0]), false),
+    ];
+    for (change, goes_on) in changes {
+        let mut w = one_path();
+        let p = proj.project(paths(&w)[0].0.at(1)).unwrap();
+        let q = p + Vec2::new(30.0, 10.0);
+        let mut tools = hold(&mut w, &proj, &held, [p, q], Keys::None);
+        assert!(tools.dragging());
+        change(&mut w.scene.entities[0].blocks_mut().next().unwrap().fields);
+        w.resolve();
+        let mouse = holding(p, q + Vec2::new(9.0, 0.0), false);
+        let edit = frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+        assert_eq!((edit.is_some(), tools.dragging()), (goes_on, goes_on));
+    }
+}
+
+/// A point is held to its field's limits, and lands on a vertex as any dot
+/// does.
+#[test]
+fn a_point_has_its_fields_limits_and_lands() {
+    let proj = views()[0];
+    let mut w = one_path();
+    w.scene.entities[0].blocks_mut().next().unwrap().fields[1].value =
+        PropValue::Vec3([-8.0, 0.0, 0.0]);
+    w.resolve();
+    let from = paths(&w)[0].0.at(1);
+    let [p, q] = [from, from + Vec3::new(9.0, 0.0, 0.0)].map(|v| proj.project(v).unwrap());
+    drop(hold(&mut w, &proj, &Held::default(), [p, q], Keys::None));
+    let now = stops(w.scene.entities[0].blocks().next().unwrap());
+    assert_eq!(now[1][0], 8.0, "{now:?}");
+
+    let mut e = one_path().scene.entities.remove(0);
+    e.collider = None;
+    let mut w = world(vec![e, drawn("model", "box", [3.0, 0.0, 1.0])]);
+    let corner = w.resolved.items[1]
+        .matrix
+        .transform_point(Vec3::new(0.5, 0.5, -0.5));
+    let at = paths(&w)[0].0.at(2);
+    let [p, q] = [at, corner].map(|v| proj.project(v).unwrap());
+    let vertex = Held {
+        vertex: true,
+        ..Held::default()
+    };
+    drop(hold(&mut w, &proj, &vertex, [p, q], Keys::None));
+    let is = paths(&w)[0].0.at(2);
+    assert!(near(is, corner, 1e-4), "{is:?} {corner:?}");
+}
+
+/// In a view along an axis a point goes square to it: its number along the
+/// axis keeps its bits, moved or put in on a segment that is square to it.
+#[test]
+fn a_point_keeps_its_depth_in_an_axis_view() {
+    let odd = 0.123_456_7;
+    for (axis, proj) in axis_views(Vec3::new(1.0, 0.0, 1.0), 12.0) {
+        let mut e = Entity::new("e");
+        let mut p = patrol(0.0, false);
+        // (A row across the view, all of it as deep.)
+        let mut row = [[0.0; 3], [1.0; 3], [2.0; 3]];
+        for at in &mut row {
+            at[axis] = odd;
+        }
+        p.fields[0].value = PropValue::Vec3s(row.to_vec());
+        e.set_blocks(vec![p]);
+        let fresh = world(vec![e]);
+        let path = &paths(&fresh)[0].0;
+        for (at, keys, i, n) in [
+            (path.at(1), Keys::None, 1, 3),
+            (path.path().point(0, 0.5).unwrap(), Keys::Shift, 1, 4),
+        ] {
+            let mut w = world(fresh.scene.entities.clone());
+            let p = proj.project(at).unwrap();
+            let to = p + Vec2::new(37.0, 21.0);
+            drop(hold(&mut w, &proj, &Held::default(), [p, to], keys));
+            let now = stops(w.scene.entities[0].blocks().next().unwrap());
+            assert_eq!(now.len(), n);
+            assert_eq!(now[i][axis].to_bits(), odd.to_bits(), "{axis}: {now:?}");
+            let is = proj.project(paths(&w)[0].0.at(i)).unwrap();
+            assert!((is - to).length() < 0.5, "{axis}: {is:?} {to:?}");
+        }
+    }
+}
+
+/// An entity as they mostly are: its collider has no offset, and its path
+/// begins where it is, as a `Point` of its does. `aside` is how far along X
+/// the collider is after all.
+fn ordinary(aside: f32) -> World {
+    let mut e = Entity::new("e");
+    e.collider = collides(ShapeDef::Sphere { radius: 0.5 }, [aside, 0.0, 0.0]);
+    let post = block("guard", &[("post", PropValue::Vec3([0.0; 3]))]);
+    e.set_blocks(vec![post, patrol(0.0, false)]);
+    world(vec![e])
+}
+
+/// Where a path's point and centers are at one place the point is meant, by a
+/// drag, by Ctrl + click and by Delete, which is never the entity's there. The
+/// center has its dot again when the point is elsewhere.
+#[test]
+fn a_paths_point_comes_before_the_centers_there() {
+    let held = Held::default();
+    let now = |w: &World| stops(w.scene.entities[0].blocks().nth(1).unwrap());
+    let moved = |w: &World, mut want: Entity| {
+        want.blocks_mut().nth(1).unwrap().fields[0].value = PropValue::Vec3s(now(w));
+        assert_eq!(w.scene.entities[0], want, "its points and nothing else");
+    };
+    let delete = |at: Pos2| Mouse {
+        over: Some(at),
+        at: Some(at),
+        delete: true,
+        ..Mouse::default()
+    };
+    let first = ordinary(0.0).scene.entities.remove(0);
+    for proj in views() {
+        let p = proj.project(Vec3::ZERO).unwrap();
+        // (Two ways, along no axis: a radius would go along its own.)
+        for way in [Vec2::new(31.0, 23.0), Vec2::new(-17.0, 35.0)] {
+            let mut w = ordinary(0.0);
+            drop(hold(&mut w, &proj, &held, [p, p + way], Keys::None));
+            assert_eq!(now(&w)[1..], RIGHT_ANGLE[1..]);
+            let is = proj.project(paths(&w)[0].0.at(0)).unwrap();
+            assert!((is - p - way).length() < 0.5, "{is:?}");
+            moved(&w, first.clone());
+            // The button held a while before the mouse goes.
+            let mut w = ordinary(0.0);
+            let mut tools = Tools::default();
+            for (at, starts) in [(p, true), (p + way, false)] {
+                let mouse = holding(p, at, starts);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+            }
+            assert!(now(&w)[0] != RIGHT_ANGLE[0]);
+            moved(&w, first.clone());
+            // The collider's center has its dot again.
+            w.scene.entities[0]
+                .blocks_mut()
+                .next()
+                .unwrap()
+                .fields
+                .clear();
+            w.resolve();
+            let was = now(&w);
+            drop(hold(&mut w, &proj, &held, [p, p + way], Keys::None));
+            assert_eq!(now(&w), was);
+            let offset = w.scene.entities[0].collider.as_ref().unwrap().offset;
+            assert!(offset != [0.0; 3]);
+        }
+        let mut w = ordinary(0.0);
+        let (shown, edit) = click(&mut w, &proj, &held, p, Keys::Ctrl);
+        assert!(shown.goes && edit.is_some());
+        assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+        moved(&w, first.clone());
+        let mut w = ordinary(0.0);
+        let (shown, edit) =
+            Tools::default().shape(&proj, &input(&w, SEL), ABOUT, &delete(p), &held);
+        assert!(shown.deleted());
+        edit.unwrap().apply(&mut w.scene);
+        assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+        moved(&w, first.clone());
+    }
+
+    // Some pixels beside it a press takes the nearest, and Ctrl + click and
+    // Delete the point that the mouse is on all the same.
+    let proj = views()[0];
+    let p = proj.project(Vec3::ZERO).unwrap();
+    let aside = proj.world_per_px(Vec3::ZERO, 5.0);
+    let ball = proj.project(Vec3::new(aside, 0.0, 0.0)).unwrap();
+    assert!((3.0..7.0).contains(&(ball - p).length()), "{ball:?} {p:?}");
+    let q = ball + Vec2::new(31.0, 23.0);
+    let mut w = ordinary(aside);
+    let first = w.scene.entities[0].clone();
+    let mut tools = hold(&mut w, &proj, &held, [ball, q], Keys::None);
+    assert_eq!(now(&w), RIGHT_ANGLE);
+    assert!(w.scene.entities[0].collider != first.collider);
+    // (Also with the collider held, taken back over it.)
+    let mouse = Mouse {
+        delete: true,
+        ..holding(ball, p, false)
+    };
+    let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &mouse, &held);
+    assert!(shown.deleted() && !tools.dragging());
+    edit.unwrap().apply(&mut w.scene);
+    assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+    let mut w = ordinary(aside);
+    click(&mut w, &proj, &held, ball, Keys::Ctrl).1.unwrap();
+    assert_eq!(now(&w), RIGHT_ANGLE[1..]);
+    moved(&w, first.clone());
+    let mut w = ordinary(aside);
+    let edit = frame(
+        &mut w,
+        &mut Tools::default(),
+        SEL,
+        &proj,
+        delete(ball),
+        &held,
+    );
+    assert!(edit.is_some() && now(&w) == RIGHT_ANGLE[1..]);
+    moved(&w, first);
+
+    // Two paths that begin at one place: the first block's.
+    let mut e = Entity::new("e");
+    e.set_blocks(vec![patrol(0.0, false), patrol(0.0, true)]);
+    let mut w = world(vec![e]);
+    click(&mut w, &proj, &held, p, Keys::Ctrl).1.unwrap();
+    let left: Vec<_> = w.scene.entities[0]
+        .blocks()
+        .map(|b| stops(b).len())
+        .collect();
+    assert_eq!(left, [2, 3]);
+}
+
+/// Of two lines that are both under the mouse the nearest takes the new point.
+#[test]
+fn the_nearest_line_takes_the_new_point() {
+    let proj = views()[0];
+    let middle = Vec3::new(2.0, 0.0, 1.0);
+    let beside = proj.world_per_px(middle, 6.0);
+    let mut e = Entity::new("e");
+    e.set_blocks(vec![patrol(0.0, false), patrol(beside, false)]);
+    let [a, b] = [0.0, beside].map(|x| proj.project(middle + Vec3::new(x, 0.0, 0.0)).unwrap());
+    for (at, want) in [(a + (b - a) * 0.2, [4, 3]), (a + (b - a) * 0.8, [3, 4])] {
+        let mut w = world(vec![e.clone()]);
+        let near = paths(&w)
+            .iter()
+            .filter(|p| p.0.under(&proj, at).is_some())
+            .count();
+        assert_eq!(near, 2, "both are");
+        click(&mut w, &proj, &Held::default(), at, Keys::Shift)
+            .1
+            .unwrap();
+        let now: Vec<_> = w.scene.entities[0]
+            .blocks()
+            .map(|b| stops(b).len())
+            .collect();
+        assert_eq!(now, want);
+    }
+}
+
+/// Ctrl + click is for the path's point the mouse is on. A drag with Ctrl is a
+/// drag, of the dot it begins on: the magnet is the other way round, no more.
+#[test]
+fn a_drag_with_ctrl_takes_the_dot_it_begins_on() {
+    let proj = views()[0];
+    let held = Held::default();
+    let by = proj.world_per_px(Vec3::ZERO, 5.0);
+    let up = proj.project(Vec3::new(0.0, 1.0, 0.0)).unwrap();
+    // The collider's center some pixels from a point of the path, and a radius
+    // of zero at the same place as one, dragged its own way.
+    for (radius, x, to) in [(2.0, -by, Pos2::new(90.0, 70.0)), (0.0, 0.0, up)] {
+        let new = || {
+            let mut e = Entity::new("e");
+            e.collider = collides(ShapeDef::Sphere { radius }, [x, 0.0, 0.0]);
+            e.set_blocks(vec![patrol(0.0, false)]);
+            world(vec![e])
+        };
+        let from = proj.project(Vec3::new(x, 0.0, 0.0)).unwrap();
+        let mut ends = Vec::new();
+        for keys in [Keys::None, Keys::Ctrl] {
+            let mut w = new();
+            drop(hold(&mut w, &proj, &held, [from, to], keys));
+            ends.push(w);
+            // And with the button held a while before the mouse goes.
+            let (mut w, mut tools) = (new(), Tools::default());
+            for (at, starts) in [(from + Vec2::new(0.5, 0.0), true), (to, false)] {
+                let mouse = with_keys(holding(from, at, starts), keys);
+                frame(&mut w, &mut tools, SEL, &proj, mouse, &held);
+            }
+            ends.push(w);
+        }
+        for (i, w) in ends.iter().enumerate() {
+            let e = &w.scene.entities[0];
+            assert_eq!(stops(e.blocks().next().unwrap()), RIGHT_ANGLE, "{i}");
+            assert!(e.collider != new().scene.entities[0].collider, "{i}");
+            // (The same way in, with Ctrl and without.)
+            assert!(e.collider == ends[i % 2].scene.entities[0].collider, "{i}");
+        }
+    }
+}
+
+/// Delete is for the path's point the mouse is on, wherever the button went
+/// down and whatever it holds; with a point held, for that one.
+#[test]
+fn delete_is_for_the_point_that_the_mouse_is_on() {
+    let proj = views()[0];
+    let held = Held::default();
+    let mut w = one_path();
+    let ball = proj.project(Vec3::new(-3.0, 0.0, 0.0)).unwrap();
+    let [a, c] = [0, 2].map(|i| proj.project(paths(&w)[0].0.at(i)).unwrap());
+    assert!((ball - a).length() > 30.0);
+    let delete = |from: Pos2, at: Pos2| Mouse {
+        delete: true,
+        ..holding(from, at, false)
+    };
+    // The collider's center, dragged onto a point from afar.
+    let mut tools = hold(&mut w, &proj, &held, [ball, a], Keys::None);
+    assert!(tools.dragging());
+    let (shown, edit) = tools.shape(&proj, &input(&w, SEL), ABOUT, &delete(ball, a), &held);
+    assert!(shown.deleted() && !tools.dragging());
+    edit.unwrap().apply(&mut w.scene);
+    let left = |w: &World| stops(w.scene.entities[0].blocks().next().unwrap());
+    assert_eq!(left(&w), RIGHT_ANGLE[1..]);
+
+    // The last point, dragged onto the first.
+    let mut w = one_path();
+    let mut tools = hold(&mut w, &proj, &held, [c, a], Keys::None);
+    frame(&mut w, &mut tools, SEL, &proj, delete(c, a), &held).unwrap();
+    assert_eq!(left(&w), RIGHT_ANGLE[..2]);
+}
+
+/// Of two points some pixels apart, Ctrl + click takes the nearest one out, not
+/// the first.
+#[test]
+fn the_nearest_point_is_the_one_taken_out() {
+    let proj = views()[0];
+    let near = proj.world_per_px(Vec3::ZERO, 5.0);
+    let mut w = one_path();
+    let b = w.scene.entities[0].blocks_mut().next().unwrap();
+    b.fields[0].value = PropValue::Vec3s(vec![[0.0; 3], [near, 0.0, 0.0], [3.0, 0.0, 0.0]]);
+    w.resolve();
+    let at = proj.project(Vec3::new(near, 0.0, 0.0)).unwrap();
+    let (shown, edit) = click(&mut w, &proj, &Held::default(), at, Keys::Ctrl);
+    assert!(edit.is_some() && !shown.deleted(), "only at the click");
+    let now = stops(w.scene.entities[0].blocks().next().unwrap());
+    assert_eq!(now, [[0.0; 3], [3.0, 0.0, 0.0]]);
 }

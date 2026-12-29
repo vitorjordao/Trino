@@ -9,7 +9,7 @@ use crate::changes::{
     Changed, NO_NAME, absolute, child_path, each_ref, first_kind, first_places, instance_at, like,
     nameable, own_differences, pairs, relative, same, same_but_name, swap, target_path,
 };
-use crate::prefab::{Override, PrefabInstance, Swap, find_by_name_path_ref};
+use crate::prefab::{BlockOverride, Override, PrefabInstance, Swap, find_by_name_path_ref};
 use crate::{Entity, Library, ModelComponent, Scene};
 
 /// What an edit of an instance did ([`Library::edit_instance`]).
@@ -40,6 +40,19 @@ pub struct Opened {
     /// The prefab's own then: what the edit is an edit of, whatever becomes of
     /// the prefab in the meantime.
     prefab: Entity,
+    /// The entities beside it then, to tell it from them.
+    beside: Vec<Beside>,
+}
+
+/// An entity beside an instance when it was opened.
+#[derive(Clone, Debug)]
+struct Beside {
+    name: String,
+    /// It has a part with the name of the parts' root, or would, unpacked:
+    /// it might be taken for the open one.
+    alike: bool,
+    /// It, when it is one that has.
+    plain: Option<Entity>,
 }
 
 impl Library {
@@ -60,22 +73,81 @@ impl Library {
         edit(inst, &self.prefabs[&inst.path].root, &was, edited)
     }
 
-    /// What `inst` says that the prefab it is of now has nothing for, `was`
-    /// having said some of it already.
-    fn amiss(&self, inst: &PrefabInstance, was: &[Override]) -> Vec<String> {
+    /// `inst`, after an edit of it as an instance of `opened`, as one of the
+    /// prefab there is now. `was` is what it said before the edit: that is not
+    /// touched, nor told of. The answer is what of the edit has no place in the
+    /// new prefab.
+    fn follow(&self, inst: &mut PrefabInstance, was: &[Override], opened: &Entity) -> Vec<String> {
         let Some(prefab) = self.prefabs.get(&inst.path) else {
             return vec![format!("`{}` is not a prefab here", inst.path)];
         };
         if let Some(why) = self.broken(&inst.path) {
             return vec![format!("prefab `{}`: {why}", inst.path)];
         }
-        let of = |o: &Override| match find_by_name_path_ref(&prefab.root, &o.target) {
-            None => vec![format!("`{}` is not in `{}`", o.target, inst.path)],
-            Some(_) => o.problems(&prefab.root),
-        };
-        let before: Vec<String> = was.iter().flat_map(of).collect();
-        let now = inst.overrides.iter().flat_map(of);
-        now.filter(|a| !before.contains(a)).collect()
+        let mut before: HashMap<String, Vec<&Override>> = HashMap::new();
+        for o in was {
+            before.entry(target_path(&o.target)).or_default().push(o);
+        }
+        let mut notes = Vec::new();
+        inst.overrides.retain_mut(|o| {
+            let target = target_path(&o.target);
+            let new = new_in(o, before.get(&target).into_iter().flatten().copied());
+            if new.is_empty() {
+                return true;
+            }
+            let Some(part) = find_by_name_path_ref(&prefab.root, &target) else {
+                // (Taken out here and there: there is nothing left to say.)
+                o.removed &= !new.removed;
+                if !o.is_empty() {
+                    notes.push(format!("`{target}` is not in `{}`", inst.path));
+                }
+                return !o.is_empty();
+            };
+            // A value of the first block is of the one that was the first.
+            let first = find_by_name_path_ref(opened, &target).and_then(first_kind);
+            let mut new = new;
+            if let Some(kind) = first.filter(|_| first != first_kind(part)) {
+                for what in new.changes() {
+                    if !matches!(what, Changed::Prop(_)) {
+                        continue;
+                    }
+                    let as_block = |o: &mut Override| {
+                        let fields = o.take(&what).props;
+                        let block = BlockOverride {
+                            kind: kind.to_string(),
+                            fields,
+                            ..BlockOverride::default()
+                        };
+                        let one = Override {
+                            blocks: vec![block],
+                            ..Override::default()
+                        };
+                        o.merge(one, None);
+                    };
+                    as_block(o);
+                    as_block(&mut new);
+                }
+            }
+            let was = find_by_name_path_ref(opened, &target);
+            let differs = was.is_some_and(|was| was != part);
+            if differs && called(&prefab.root, &target) != called(opened, &target) {
+                notes.push(format!(
+                    "there are not as many parts called `{target}` in `{}` as there were, and the \
+                     change is of the first",
+                    inst.path
+                ));
+            }
+            if was.is_some_and(|was| blocks_like(was, &new) != blocks_like(part, &new)) {
+                notes.push(format!(
+                    "`{target}` has not as many blocks of a kind in `{}` as it had, and the \
+                     change is of the one in that place",
+                    inst.path
+                ));
+            }
+            notes.extend(new.problems(&prefab.root));
+            true
+        });
+        notes
     }
 
     /// Open the instance at `path` in its scene: its parts are entities like
@@ -94,6 +166,18 @@ impl Library {
                 *r = absolute(r, &root);
             }
         });
+        let entity = scene.get(path).ok_or("no entity at that path")?;
+        let others = beside(scene, path).filter(|e| !std::ptr::eq(*e, entity));
+        let others = others.map(|e| {
+            let has = has_part(e, &tree.name);
+            let prefab = e.prefab.as_ref().and_then(|i| self.prefabs.get(&i.path));
+            Beside {
+                name: e.name.clone(),
+                alike: has || prefab.is_some_and(|p| p.root.name == tree.name),
+                plain: has.then(|| e.clone()),
+            }
+        });
+        let beside = others.collect();
         let entity = scene.get_mut(path).ok_or("no entity at that path")?;
         let closed = entity.clone();
         entity.prefab = None;
@@ -106,6 +190,7 @@ impl Library {
             tree,
             was,
             prefab,
+            beside,
         })
     }
 
@@ -117,23 +202,28 @@ impl Library {
     ///   is what it was when it was opened, its own children too: **everything
     ///   done while it was open is gone**. A tool keeps a copy of the entity
     ///   before it closes, to give the person their work back beside the reason.
+    ///   (Where it may be another one of its name, it is left as it is.)
     /// - A prefab that changed in the library in the meantime changes nothing of
     ///   the edit: what is said is what somebody changed in the parts as they
     ///   were opened, and the rest follows the new one. A change that the new
     ///   one has no place for is in [`Edited::notes`].
     /// - An entity at [`Opened::path`] that is not the opened one (something
-    ///   before it came or went, it is closed already) is an error, and
-    ///   nothing in the scene is touched: with the right path it can be closed
-    ///   still.
+    ///   before it came or went, it is gone, it is closed already), or that may
+    ///   be another one, is an error, and nothing in the scene is touched: with
+    ///   the right path, or its old name, it can be closed still. It is told
+    ///   from the others by the names: its own, and those that were beside it.
     /// - The parts have the order the prefab gives them, and what the instance
     ///   adds comes after them: parts put in another order alone are no
     ///   change, and go back to it.
     pub fn close_instance(&self, scene: &mut Scene, opened: &Opened) -> Result<Edited, String> {
-        let name = opened.name_now(scene)?;
+        let (name, sure) = opened.name_now(scene)?;
         let entity = scene.get_mut(&opened.path);
         let entity = entity.ok_or("no entity at that path")?;
-        let edited = self.closed(entity, opened, &name);
-        if edited.is_err() {
+        let mut now = entity.clone();
+        let edited = self.closed(&mut now, opened, &name);
+        if edited.is_ok() {
+            *entity = now;
+        } else if sure {
             *entity = opened.closed.clone();
         }
         edited
@@ -171,9 +261,10 @@ impl Library {
             edited = edit(&mut instance, &opened.prefab, &was, &parts)?;
             let now = self.prefabs.get(&instance.path);
             if now.is_none_or(|now| now.root != opened.prefab) {
-                let amiss = self.amiss(&instance, &before).into_iter();
+                let amiss = self.follow(&mut instance, &before, &opened.prefab);
                 let of_new = |a| format!("the prefab changed while it was open: {a}");
-                edited.notes.extend(amiss.map(of_new));
+                edited.notes.extend(amiss.into_iter().map(of_new));
+                edited.changed = differs(&instance.overrides, &before);
             }
         }
         entity.prefab = Some(instance);
@@ -192,48 +283,214 @@ fn edit(
     let mut edit = Edit::new(root, &inst.overrides);
     edit.part(edited, was, root, "")?;
     let (overrides, notes) = edit.done();
-    let mut both = overrides.iter().zip(&inst.overrides);
-    let changed = overrides.len() != inst.overrides.len() || !both.all(|(now, was)| same(now, was));
+    let changed = differs(&overrides, &inst.overrides);
     inst.overrides = overrides;
     Ok(Edited { changed, notes })
 }
 
+fn differs(now: &[Override], was: &[Override]) -> bool {
+    now.len() != was.len() || !now.iter().zip(was).all(|(now, was)| same(now, was))
+}
+
+/// What `o` says of its part that none of `was`, of the same one, did.
+fn new_in<'a>(o: &Override, was: impl Iterator<Item = &'a Override>) -> Override {
+    let mut new = o.clone();
+    let mut added = std::mem::take(&mut new.added);
+    for old in was {
+        added.retain(|e| !old.added.iter().any(|a| same(a, e)));
+        let mut old = Override {
+            target: o.target.clone(),
+            added: Vec::new(),
+            ..old.clone()
+        };
+        for what in old.changes() {
+            let said = old.take(&what);
+            let mut left = new.clone();
+            if same(&left.take(&what), &said) {
+                new = left;
+            }
+        }
+    }
+    new.added = added;
+    new
+}
+
+/// How many parts have the name, at each step of the way to `target`.
+fn called(root: &Entity, target: &str) -> Vec<usize> {
+    let mut part = Some(root);
+    let names = target.split('/').filter(|n| !n.is_empty());
+    let steps = names.map_while(|name| {
+        let all = &part?.children;
+        part = all.iter().find(|c| c.name == name);
+        Some(all.iter().filter(|c| c.name == name).count())
+    });
+    steps.collect()
+}
+
+/// How many blocks of its kind a change of `part` in `new` is one of.
+fn blocks_like(part: &Entity, new: &Override) -> Vec<usize> {
+    let kinds = new.blocks.iter().map(|b| b.kind.as_str());
+    let kinds = kinds.chain(first_kind(part).filter(|_| !new.props.is_empty()));
+    let count = |kind: &str| part.blocks().filter(|b| b.kind == kind).count();
+    kinds.map(count).collect()
+}
+
+/// The entity at `path` and its brothers.
+fn beside<'a>(scene: &'a Scene, path: &[usize]) -> impl Iterator<Item = &'a Entity> {
+    let parent = path.split_last().and_then(|(_, up)| scene.get(up));
+    let all = parent.map_or(&scene.entities, |p| &p.children);
+    all.iter()
+}
+
+/// `e` alone: without its name, its prefab and what is under it.
+fn bare(e: &Entity) -> Entity {
+    Entity {
+        name: String::new(),
+        prefab: None,
+        children: Vec::new(),
+        ..e.clone()
+    }
+}
+
+/// Is `e` no instance, with a child of that name?
+fn has_part(e: &Entity, name: &str) -> bool {
+    e.prefab.is_none() && e.children.iter().any(|c| c.name == name)
+}
+
 impl Opened {
-    /// The name path of the opened entity, if it is where it was.
-    fn name_now(&self, scene: &Scene) -> Result<String, String> {
+    /// The name path of the opened entity, if it is where it was, and whether
+    /// it can be no other: one with its name that was beside it, and had parts
+    /// like it, may have gone, or be this one.
+    fn name_now(&self, scene: &Scene) -> Result<(String, bool), String> {
         let gone = || {
             format!(
                 "`{}` is not at the path it was opened at, or can not be told from another: it \
-                 was closed, something before it came or went, or it has another name now and \
-                 there is still an entity with the old one beside it",
+                 was closed or taken out, something before it came or went, or it has another name \
+                 now, and there is one more with the old one beside it, or one like it more or less",
                 self.name
             )
         };
         let entity = scene.get(&self.path).ok_or_else(gone)?;
         let name = scene.draw_name(&self.path).ok_or_else(gone)?;
-        let parent = &self.path[..self.path.len() - 1];
-        let siblings = match scene.get(parent) {
-            Some(parent) => &parent.children,
-            None => &scene.entities,
+        let root = &self.tree.name;
+        let others = beside(scene, &self.path).filter(|e| !std::ptr::eq(*e, entity));
+        let mut others: Vec<&Entity> = others.collect();
+        // How many of a name there are beside it, and were.
+        let mut now: HashMap<&str, usize> = HashMap::new();
+        for e in &others {
+            *now.entry(&e.name).or_default() += 1;
+        }
+        let now = |name: &str| now.get(name).copied().unwrap_or(0);
+        let mut was: HashMap<&str, usize> = HashMap::new();
+        for e in &self.beside {
+            *was.entry(&e.name).or_default() += 1;
+        }
+        let was = |name: &str| was.get(name).copied().unwrap_or(0);
+        let plain = || self.beside.iter().filter_map(|b| b.plain.as_ref());
+        // Is one beside it, whatever its name, more like the open one than it?
+        let rival = |e: &Entity| {
+            let known = || plain().any(|p| p == e);
+            self.has_the_parts(e) && self.has_its_own(e) && !known()
         };
-        // (An instance beside it is not the open one, whatever its name.)
-        let called = |e: &&Entity| e.name == self.closed.name && e.prefab.is_none();
-        let called = siblings.iter().filter(called);
-        let is_open = entity.prefab.is_none();
-        let has_parts = entity.children.iter().any(|c| c.name == self.tree.name);
-        let is_it = match (entity.name == self.closed.name, has_parts) {
-            (true, true) => true,
-            // Called something else since.
-            (false, true) => called.count() == 0,
+        let mut sure = true;
+        let is_it = match (entity.name == self.closed.name, has_part(entity, root)) {
+            (true, true) => {
+                // The ones like it that are not there, or not as they were.
+                let gone: Vec<_> = plain()
+                    .filter(|twin| twin.name == entity.name)
+                    .filter(|twin| {
+                        let at = others.iter().position(|e| e == twin);
+                        at.map(|at| others.swap_remove(at)).is_none()
+                    })
+                    .collect();
+                sure = gone.is_empty();
+                (!gone.contains(&entity) || self.unpacked() == *entity)
+                    && (self.has_its_own(entity) || !others.iter().any(|e| rival(e)))
+                    // (Of one that went elsewhere with its parent, that is another's.)
+                    && (name == self.name || !self.is_at_home(scene))
+            }
+            // Called something else since: a name nobody had, with the parts, and
+            // all who might be taken for it are there still.
+            (false, true) => {
+                let mut like = self.beside.iter().filter(|b| b.alike);
+                // (With something else of its own, it may be one made since.)
+                sure = self.has_its_own(entity);
+                let new = |e: &Entity| now(&e.name) > was(&e.name) && self.has_the_parts(e);
+                // One that was beside it, called something else.
+                let other = |e: &Entity| same_but_name(e, entity) && !others.contains(&e);
+                let is_other = plain().any(other) && !same_but_name(&self.unpacked(), entity);
+                !is_other
+                    && self.has_the_parts(entity)
+                    && (sure || !others.iter().any(|e| new(e) || rival(e)))
+                    && now(&self.closed.name) <= was(&self.closed.name)
+                    && now(&entity.name) >= was(&entity.name)
+                    && like.all(|b| now(&b.name) >= was(&b.name))
+            }
             // The parts' root is gone, if it is no other entity of that name.
-            (true, false) => called.count() == 1 && name == self.name,
+            (true, false) => {
+                let mut called = others.iter().filter(|e| e.name == entity.name);
+                // (With something else under it, it may be one made since.)
+                let own = &self.closed.children;
+                let known = |c: &Entity| own.contains(c) || self.has_a_part(c);
+                sure = entity.children.iter().all(known);
+                name == self.name
+                    && now(&entity.name) >= was(&entity.name)
+                    && !called.any(|e| has_part(e, root))
+            }
             (false, false) => false,
         };
-        if is_open && is_it {
-            Ok(name)
+        if entity.prefab.is_none() && is_it {
+            Ok((name, sure))
         } else {
             Err(gone())
         }
+    }
+
+    /// The entity as it was once opened.
+    fn unpacked(&self) -> Entity {
+        let mut opened = self.closed.clone();
+        opened.prefab = None;
+        opened.children.push(self.tree.clone());
+        opened
+    }
+
+    /// Has `entity` the children that were the instance's own, or, when there
+    /// were none, its place and the rest of it?
+    fn has_its_own(&self, entity: &Entity) -> bool {
+        let own = &self.closed.children;
+        match own.is_empty() {
+            true => bare(entity) == bare(&self.closed),
+            false => own.iter().all(|c| entity.children.contains(c)),
+        }
+    }
+
+    /// Has it, under a root with the name of the parts', one of them (or
+    /// nothing: they were taken out)?
+    fn has_the_parts(&self, entity: &Entity) -> bool {
+        let own = &self.closed.children;
+        let mut roots = entity.children.iter();
+        roots.any(|e| {
+            e.name == self.tree.name
+                && !own.contains(e)
+                && (e.children.is_empty() || self.has_a_part(e))
+        })
+    }
+
+    /// Has `e` a child with the name of one of the parts under the root?
+    fn has_a_part(&self, e: &Entity) -> bool {
+        let part = |c: &Entity| self.tree.children.iter().any(|t| t.name == c.name);
+        e.children.iter().any(part)
+    }
+
+    /// Is an entity with its parts at the name path it was opened at?
+    fn is_at_home(&self, scene: &Scene) -> bool {
+        let mut found = false;
+        scene.walk(|path, e| {
+            found |= e.name == self.closed.name
+                && has_part(e, &self.tree.name)
+                && scene.draw_name(path).as_ref() == Some(&self.name);
+        });
+        found
     }
 
     /// Which child of `entity` the parts are: the instance's own children may
@@ -241,10 +498,6 @@ impl Opened {
     fn parts_in(&self, entity: &Entity) -> Option<usize> {
         let tree = &self.tree;
         let own = |e: &Entity| self.closed.children.contains(e);
-        let has_a_part = |e: &Entity| {
-            let part = |c: &Entity| tree.children.iter().any(|t| t.name == c.name);
-            e.children.iter().any(part)
-        };
         let named = entity.children.iter().enumerate();
         let named: Vec<_> = named.filter(|(_, e)| e.name == tree.name).collect();
         if let [(at, e)] = named[..] {
@@ -252,7 +505,7 @@ impl Opened {
         }
         let mine = named.into_iter().filter(|(_, e)| *e == tree || !own(e));
         let best =
-            mine.max_by_key(|(i, e)| (*e == tree, has_a_part(e), *i == self.at, Reverse(*i)));
+            mine.max_by_key(|(i, e)| (*e == tree, self.has_a_part(e), *i == self.at, Reverse(*i)));
         best.map(|(at, _)| at)
     }
 }

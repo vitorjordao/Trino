@@ -47,7 +47,31 @@ pub struct Widget {
     pub front: bool,
 }
 
-/// Every audited widget on screen (with a non-empty rect). With `ctx`,
+/// A widget's rect as egui keeps it, the part its clip region shows,
+/// [`Widget::floating`] and [`Widget::front`].
+type Clipped = (egui::Rect, egui::Rect, bool, bool);
+
+/// A text that wraps in the middle of a row is one node over a rect of its
+/// own per row, one after the other: the ones that fill `rect` together.
+fn rows_of(rect: egui::Rect, clipped: &[Clipped]) -> Option<Vec<Clipped>> {
+    let inside = rect.expand(0.5);
+    let fills =
+        |r: egui::Rect| (r.min - rect.min).length() < 0.5 && (r.max - rect.max).length() < 0.5;
+    // (A rect as large as the text is its row's, or itself. From the end:
+    // what stands before the text in its first row is not part of it.)
+    let row = |c: &&Clipped| inside.contains_rect(c.0) && !fills(c.0);
+    (0..clipped.len()).rev().find_map(|i| {
+        let mut whole = egui::Rect::NOTHING;
+        let end = clipped[i..].iter().take_while(row).position(|c| {
+            whole = whole.union(c.0);
+            fills(whole)
+        })?;
+        Some(clipped[i..=i + end].to_vec())
+    })
+}
+
+/// Every audited widget on screen (with a non-empty rect; a text that wraps
+/// in the middle of a row is one for each of its rows). With `ctx`,
 /// widgets a scroll area or a panel clips away entirely are left out, and
 /// `visible` is the part that shows (accessibility rects are unclipped).
 pub fn widgets<'t, Q, N>(q: &'t Q, ctx: Option<&egui::Context>) -> Vec<Widget>
@@ -57,7 +81,7 @@ where
 {
     // egui's own widget rects carry the clipped `interact_rect` and the
     // layer; match them to accessibility nodes by their (unclipped) rect.
-    let mut clipped: Vec<(egui::Rect, egui::Rect, bool, bool)> = Vec::new();
+    let mut clipped: Vec<Clipped> = Vec::new();
     if let Some(ctx) = ctx {
         ctx.viewport(|v| {
             for pass in [&v.prev_pass, &v.this_pass] {
@@ -82,21 +106,31 @@ where
             let same = |a: egui::Rect| {
                 (a.min - rect.min).length() < 0.5 && (a.max - rect.max).length() < 0.5
             };
-            let found = clipped.iter().find(|(r, ..)| same(*r));
-            let visible = found.map_or(rect, |(_, c, ..)| rect.intersect(*c));
-            (rect.width() > 0.5
-                && rect.height() > 0.5
-                && visible.width() > 0.5
-                && visible.height() > 0.5)
-                .then(|| Widget {
-                    role: ak.role(),
-                    // A label's text is its accessible value.
-                    label: ak.label().or_else(|| ak.value()).unwrap_or_default(),
-                    rect,
-                    visible,
-                    floating: found.is_some_and(|f| f.2),
-                    front: found.is_some_and(|f| f.3),
-                })
+            let text = ak.role() == Role::Label;
+            let rows = text.then(|| rows_of(rect, &clipped)).flatten();
+            let rows = rows.unwrap_or_else(|| {
+                let found = clipped.iter().find(|(r, ..)| same(*r)).copied();
+                vec![found.unwrap_or((rect, rect, false, false))]
+            });
+            // A label's text is its accessible value.
+            let label = ak.label().or_else(|| ak.value()).unwrap_or_default();
+            let role = ak.role();
+            Some(
+                rows.into_iter()
+                    .map(move |(rect, shows, floating, front)| Widget {
+                        role,
+                        label: label.clone(),
+                        rect,
+                        visible: rect.intersect(shows),
+                        floating,
+                        front,
+                    }),
+            )
+        })
+        .flatten()
+        .filter(|w| {
+            let shows = |r: egui::Rect| r.width() > 0.5 && r.height() > 0.5;
+            shows(w.rect) && shows(w.visible)
         })
         .collect()
 }
@@ -217,6 +251,47 @@ mod tests {
         let p = problems(&[w("a", 0.0, 60.0), w("b", 50.0, 120.0)], size, false);
         assert_eq!(p.len(), 2, "{p:?}");
         assert!(p[0].contains("`b` runs off") && p[1].contains("overlaps"));
+    }
+
+    /// A long line of the Console that wraps, scrolled out from under the
+    /// tools above it: what the scroll area hides overlaps nothing, and the
+    /// rows it shows still count.
+    #[test]
+    fn a_wrapped_text_is_judged_by_the_rows_that_show() {
+        let size = egui::vec2(200.0, 160.0);
+        let long = "a line long enough to take three rows of a narrow panel, no fewer";
+        let shown = |offset: f32| {
+            let mut h = egui_kittest::Harness::builder()
+                .with_size(size)
+                .build_ui(move |ui| {
+                    // As in the editor's theme.
+                    ui.style_mut().interaction.selectable_labels = false;
+                    let _ = ui.button("tool");
+                    ui.add_space(40.0);
+                    egui::ScrollArea::vertical()
+                        .max_height(60.0)
+                        .vertical_scroll_offset(offset)
+                        .show(ui, |ui| {
+                            ui.horizontal_wrapped(|ui| {
+                                ui.label("1");
+                                ui.label(long);
+                            });
+                            ui.add_space(300.0);
+                        });
+                });
+            h.run_steps(2);
+            let all = widgets(&h, Some(&h.ctx));
+            assert_eq!(problems(&all, size, true), Vec::<String>::new());
+            let rows = all.iter().filter(|w| w.label == long);
+            rows.map(|w| (w.rect.height(), w.visible.height()))
+                .collect::<Vec<_>>()
+        };
+        let cut = |rows: &[(f32, f32)]| rows.iter().any(|(all, seen)| seen < &(all - 1.0));
+        let whole = shown(0.0);
+        assert!(whole.len() >= 3 && !cut(&whole), "{whole:?}");
+        let part = shown(22.0);
+        assert!(part.len() == whole.len() - 1 && cut(&part), "{part:?}");
+        assert_eq!(shown(120.0), [], "scrolled away");
     }
 
     /// A window, a menu or a dialog covers the panels under it by design:

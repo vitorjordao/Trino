@@ -381,7 +381,7 @@ fn unity_menus_and_view_commands() {
     let roots = h.state().doc.scene.entities.len();
     run(&mut h, Cmd::CreateEmpty(false));
     assert_eq!(h.state().doc.scene.entities.len(), roots + 1);
-    let empty = h.state().doc.selected.clone().expect("the new entity");
+    let empty = h.state().doc.sel.active().cloned().expect("the new entity");
     assert_eq!(empty.len(), 1);
     assert_eq!(h.state().doc.scene.get(&empty).unwrap().name, "empty");
     click(&mut h, "GameObject");
@@ -393,7 +393,7 @@ fn unity_menus_and_view_commands() {
     click(&mut h, "Create Empty Child");
     egui::Popup::close_all(&h.ctx);
     h.run_steps(2);
-    let child = h.state().doc.selected.clone().unwrap();
+    let child = h.state().doc.sel.active().cloned().unwrap();
     assert_eq!(child.len(), empty.len() + 1, "created under the selection");
     assert_eq!(&child[..empty.len()], &empty[..]);
     assert_eq!(h.state().doc.scene.entities.len(), roots + 1);
@@ -450,7 +450,7 @@ fn unity_menus_and_view_commands() {
             &mut h,
             Cmd::SelectAsset(AssetSel::Material(material.clone())),
         );
-        assert!(h.state().asset_sel.is_some() && h.state().doc.selected.is_none());
+        assert!(h.state().asset_sel.is_some() && h.state().doc.sel.active().is_none());
         match way {
             0 => run(&mut h, Cmd::SceneSettings),
             1 => {
@@ -997,7 +997,13 @@ fn unity_guide_media() {
 
     clip.caption(&mut h, "W: Move tool (hold Ctrl to snap)");
     h.key_press(Key::W);
-    let sel = h.state().doc.selected.clone().expect("the click selected");
+    let sel = h
+        .state()
+        .doc
+        .sel
+        .active()
+        .cloned()
+        .expect("the click selected");
     let origin = crate::ops::world_position(&h.state().doc.scene, &sel).unwrap();
     let g = crate::tools::gizmo::Gizmo::new(&proj, origin, crate::tools::group::Frame::WORLD);
     let handle = proj
@@ -1182,7 +1188,7 @@ fn play_runs_the_projects_game_and_says_how_it_went() {
     std::fs::remove_file(tmp.path().join("fail")).unwrap();
 
     // The scene player is one pick away, and the button then repeats it.
-    h.state_mut().play_scene = Some(true);
+    h.state_mut().play_choice.mode = Some(crate::play_game::PlayMode::Scene);
     assert!(h.state().play_runs_scene());
     run(&mut h, Cmd::TogglePlay);
     wait_for(&mut h, "the scene player", |a| {
@@ -1380,8 +1386,9 @@ fn clipboard_events_copy_cut_and_paste_entities() {
     let pasted = h
         .state()
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .expect("the paste is selected");
     assert_ne!(pasted, walker, "the paste is a new entity");
     h.event(egui::Event::Cut);
@@ -1446,13 +1453,16 @@ fn escape_closes_the_shortcut_list_first() {
     h.run_steps(3);
     assert!(!h.state().show_shortcuts, "Esc closes the list");
     assert_eq!(
-        h.state().doc.selected.as_ref(),
+        h.state().doc.sel.active(),
         Some(&walker),
         "and the selection stays"
     );
     h.key_press(egui::Key::Escape);
     h.run_steps(3);
-    assert!(h.state().doc.selected.is_none(), "the next Esc deselects");
+    assert!(
+        h.state().doc.sel.active().is_none(),
+        "the next Esc deselects"
+    );
     assert_eq!(errors(&h), 0);
     leave_temp_project(&repo);
 }
@@ -1694,7 +1704,7 @@ fn a_hierarchy_rename_ends_with_enter_escape_or_a_click() {
     h.run_steps(3);
     assert!(h.state().renaming.is_none(), "Enter ends the rename");
     assert_eq!(name(&h), "walker-b", "the typed name replaced the old one");
-    assert_eq!(h.state().doc.selected, Some(walker.clone()));
+    assert_eq!(h.state().doc.sel.active(), Some(&walker));
 
     rename(&mut h, "never");
     h.key_press(egui::Key::Escape);
@@ -1702,8 +1712,8 @@ fn a_hierarchy_rename_ends_with_enter_escape_or_a_click() {
     assert!(h.state().renaming.is_none(), "Esc ends it");
     assert_eq!(name(&h), "walker-b", "and keeps the old name");
     assert_eq!(
-        h.state().doc.selected,
-        Some(walker.clone()),
+        h.state().doc.sel.active(),
+        Some(&walker),
         "Esc was the field's: the entity stays selected"
     );
 

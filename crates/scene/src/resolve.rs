@@ -710,7 +710,7 @@ fn world_half(m: &Mat34, size: [f32; 3]) -> Vec3 {
     Vec3::new(row(0), row(1), row(2))
 }
 
-/// Is `name` the path `full`, or its end? (How a portal names a cell.)
+/// Is `name` the path `full`, or its end?
 pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }

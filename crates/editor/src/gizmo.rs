@@ -439,7 +439,7 @@ impl OrbitCam {
     }
 
     /// Finish any easing at once (fly mode takes over from the goals).
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         self.target = self.goal_target;
         self.yaw = self.goal_yaw;
         self.pitch = self.goal_pitch;
@@ -492,6 +492,17 @@ impl OrbitCam {
         self.goal_yaw = d.x.atan2(-d.z);
     }
 
+    /// Where the view is going, once its ease has ended.
+    pub fn settled(&self) -> OrbitCam {
+        OrbitCam {
+            target: self.goal_target,
+            yaw: self.goal_yaw,
+            pitch: self.goal_pitch,
+            dist: self.goal_dist,
+            ..*self
+        }
+    }
+
     /// Be there at once (as near `target` as asked, however near that is).
     pub fn put(&mut self, eye: Vec3, target: Vec3) {
         self.look_from(eye, target);
@@ -520,12 +531,17 @@ impl OrbitCam {
     /// scene's convention): an object given it faces where the view looks
     /// (its +Z along the view, +Y up). GameObject › Align With View.
     pub fn rotation_deg(&self) -> [f32; 3] {
-        let m = self.camera().view().m;
-        // The view matrix's rows are the camera's right, up and forward:
-        // its transpose is the camera's own rotation.
-        let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
-        turn::to_euler(&rot, [0.0; 3])
+        rotation_of(&self.camera())
     }
+}
+
+/// [`OrbitCam::rotation_deg`] of any camera, its roll with it.
+pub fn rotation_of(camera: &Camera3) -> [f32; 3] {
+    let m = camera.view().m;
+    // The view matrix's rows are the camera's right, up and forward:
+    // its transpose is the camera's own rotation.
+    let rot: turn::M3 = std::array::from_fn(|i| std::array::from_fn(|j| f64::from(m[j][i])));
+    turn::to_euler(&rot, [0.0; 3])
 }
 
 // ----------------------------------------------------------- projection --

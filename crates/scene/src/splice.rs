@@ -241,6 +241,23 @@ pub(crate) fn first_field(text: &str) -> Option<(String, String)> {
     matches!(p.peek()?, b',' | b')').then_some((key, value))
 }
 
+/// The names of the fields of what `text` holds, a bracket or each of a list,
+/// and of what is in its fields `below`, at any depth. `None` when it is not
+/// read here.
+pub(crate) fn fields(text: &str, below: &str) -> Option<Vec<String>> {
+    fn of(node: &Node, below: &str, out: &mut Vec<String>) {
+        for item in node.group.iter().flat_map(|g| &g.items) {
+            out.extend(item.key.clone());
+            if item.key.as_deref().is_none_or(|k| k == below) {
+                of(&item.node, below, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    of(&parse(text)?, below, &mut out);
+    Some(out)
+}
+
 fn parse(text: &str) -> Option<Node> {
     let mut p = Parser { text, at: 0 };
     p.head()?;

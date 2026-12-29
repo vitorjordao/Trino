@@ -242,6 +242,8 @@ pub enum ViewAction {
     Refused(String),
     ToggleAnimate,
     ToggleEffects,
+    /// Look through this camera of the scene, or through none.
+    LookThrough(Option<carried::CameraAt>),
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
     OpenBudget,
@@ -373,6 +375,11 @@ pub struct Viewport {
     box_start: Option<Pos2>,
     /// The frame it was last drawn in.
     drawn: u64,
+    /// Delete is held on after it took a point of a path out.
+    deleting: bool,
+    /// Where the mouse was when a point was taken out, by Delete or by a
+    /// click, until it leaves the place or clicks.
+    deleted_at: Option<Pos2>,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
     /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
@@ -471,6 +478,8 @@ struct Shot<'a> {
     light: Light,
     sight: &'a Sight,
     size: (u32, u32),
+    /// What it draws of the models.
+    look: Look,
     /// The entity that was just selected, and for how long.
     flash: Option<(Vec<usize>, f32)>,
 }
@@ -595,6 +604,8 @@ impl Viewport {
             hover: None,
             box_start: None,
             drawn: 0,
+            deleting: false,
+            deleted_at: None,
             fly: false,
             hand: false,
             raw_motion: false,
@@ -867,47 +878,70 @@ impl Viewport {
         self.flash.as_ref().is_some_and(glow)
     }
 
-    /// The path of the entity whose camera it looks through.
-    pub fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
-        self.through.iter_mut().for_each(|t| f(&mut t.path));
-    }
-
-    /// Look through the camera of the entity at `path`; `None`: no longer,
-    /// the view stays where it was.
-    pub fn look_through(&mut self, path: Option<Vec<usize>>) {
-        self.through = path.map(Through::new);
+    /// Look through this camera of the scene; `None`: no longer, the view is
+    /// what it was before.
+    pub fn look_through(&mut self, to: Option<Through>) {
         self.rendered = None;
+        // (Moved behind another tab, the view is its own already.)
+        let last = self.through.take().filter(|t| !t.left(&self.cam));
+        self.through = match (to, last) {
+            (Some(to), Some(last)) => Some(to.instead_of(&last)),
+            (Some(to), None) => Some(to),
+            (None, last) => {
+                self.cam = last.map_or(self.cam, |t| t.own());
+                None
+            }
+        };
     }
 
-    /// The entity whose camera this view looks through.
-    pub fn through(&self) -> Option<&[usize]> {
-        self.through.as_ref().map(|t| t.path.as_slice())
+    /// The camera this view looks through.
+    pub fn through(&self) -> Option<&Through> {
+        self.through.as_ref()
+    }
+
+    /// The camera looked through is of the entity at `path` now, or gone
+    /// (`None`): then the view stays where it is, and this says why.
+    pub fn keep_looking(
+        &mut self,
+        path: Option<&[usize]>,
+        scene: &trino_scene::Scene,
+        resolved: &Resolved,
+    ) -> Result<(), String> {
+        let Some(t) = &mut self.through else {
+            return Ok(());
+        };
+        let kept = t.keep(path, scene, resolved);
+        let kept = kept.map_err(|why| format!("no longer looking through {}: {why}", t.name()));
+        if kept.is_err() {
+            self.through = None;
+            self.rendered = None;
+        }
+        kept
     }
 
     /// Be where the camera looked through is now, unless somebody moved the
     /// view: from there on it is the view's own again.
     fn follow_camera(&mut self, input: &ViewInput) {
-        let Some(mut t) = self.through.take() else {
+        let Some(t) = &mut self.through else {
             return;
         };
-        if !t.left(&self.cam) && t.follow(input.resolved, &mut self.cam) {
-            self.through = Some(t);
-        } else {
+        if t.left(&self.cam) {
+            self.through = None;
             self.rendered = None;
+        } else {
+            t.follow(input.resolved, &mut self.cam);
         }
     }
 
     /// The selected camera to show a small picture of: its item, and where.
     fn picture_of(&self, input: &ViewInput, view: Rect) -> Option<(usize, Rect)> {
         let path = input.selected?;
-        if self.kind == ViewKind::Game || self.through() == Some(path) {
+        if self.kind == ViewKind::Game || !input.index.has(index::CAMERA) {
             return None;
         }
-        let item = input
-            .index
-            .has(index::CAMERA)
-            .then(|| carried::camera_of(input.resolved, path))??;
-        Some((item, carried::picture_place(view)?))
+        let item = carried::camera_of(input.resolved, path)?;
+        let through = self.through.as_ref().map(|t| t.item);
+        (through != Some(item)).then_some((item, carried::picture_place(view)?))
     }
 
     /// What this view draws of the models: the Game view all of them.
@@ -1044,6 +1078,7 @@ impl Viewport {
             light,
             sight: &sight,
             size: (w, h),
+            look,
             flash,
         };
         let drew = self.draw_shot(input, &shot);
@@ -1091,6 +1126,8 @@ impl Viewport {
             let (device, queue) = (&self.render_state.device, &self.render_state.queue);
             let wire = self.wire.get_or_insert_with(|| Wire::new(device));
             let items = input.resolved.items.iter();
+            // (Through a camera, only what it sees: the own view sees all.)
+            let items = items.filter(|i| own || sight.pick(input, i).is_some());
             let models = items.filter_map(|i| Some((i.model.as_ref()?.0, place(&i.matrix))));
             let picture = (r.offscreen_view(), (w, h));
             self.wire_lines = wire.draw(device, queue, input.project, picture, &camera, models);
@@ -1112,8 +1149,9 @@ impl Viewport {
 
     /// Draw the scene's 3D as `shot` sees it, on the target or the screen.
     fn draw_shot(&mut self, input: &ViewInput, shot: &Shot) -> Drew {
-        let look = self.look();
-        let Shot { rc, sight, .. } = shot;
+        let Shot {
+            rc, sight, look, ..
+        } = shot;
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
@@ -1137,7 +1175,7 @@ impl Viewport {
         };
         let lod = &mut drew.lod;
         let shown = input.resolved.items.iter();
-        for item in shown.filter(|_| look == Look::Shaded) {
+        for item in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
             };
@@ -1206,7 +1244,7 @@ impl Viewport {
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
-            if look == Look::Shaded
+            if *look == Look::Shaded
                 && let Some(g) = &item.glow
                 && sight.pick(input, item).is_some()
             {
@@ -1219,7 +1257,7 @@ impl Viewport {
             }
         }
         // The entities' effects (issue #339), after what they stand in.
-        if look == Look::Shaded {
+        if *look == Look::Shaded {
             self.effects.draw(r, rc);
         }
         drew
@@ -1260,6 +1298,8 @@ impl Viewport {
                 light: env.core_light(),
                 sight: &sight,
                 size,
+                // (The game's picture, whatever this view shows.)
+                look: Look::Shaded,
                 flash: None,
             },
         );
@@ -1514,9 +1554,9 @@ impl Viewport {
             let typing = ui.ctx().egui_wants_keyboard_input();
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
+            session.particle_scale = scale;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
-            use trino_core::Game as _;
-            session.game.render(&mut *self.renderer);
+            session.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
                 tris: self.renderer.stats().tris as usize,
@@ -1602,6 +1642,15 @@ impl Viewport {
         let painter = ui.painter_at(image_rect.intersect(avail));
         let mouse = response.hover_pos();
 
+        // Through a camera, a model it does not show is not there to pick.
+        let look = self.tools.look;
+        let sight = self.through.is_some().then(|| self.sight(input));
+        let gone = |i: usize| {
+            let item = &input.resolved.items[i];
+            let shown = |s: &Sight| s.pick(input, item).is_some();
+            look != Look::Colliders && !sight.as_ref().is_none_or(shown)
+        };
+
         // ---- selection + gizmo ------------------------------------------
         let sel_item = input.selected.and_then(|sel| {
             let part = &input.resolved.items[input.resolved.under(sel)];
@@ -1673,15 +1722,37 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
+        // Delete with the mouse on a path's point is the point's. After a
+        // point is taken out, by it or by Ctrl + click, Delete is nobody's,
+        // held on or pressed, until the mouse is elsewhere or clicks: the
+        // entity's would be the next.
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (down, at, pressed) = ui.input(|i| {
+            let down = i.key_down(egui::Key::Delete);
+            (down, i.pointer.latest_pos(), i.pointer.any_pressed())
+        });
+        self.deleting &= down;
+        self.deleted_at = self.deleted_at.filter(|was| {
+            let near = |at: Pos2| (at - *was).length() <= crate::tools::handle::GRAB_PX;
+            !pressed && at.is_some_and(near)
+        });
+        if (self.deleting || self.deleted_at.is_some()) && !typing {
+            no_delete(ui);
+        }
         let dots = (shaping && editing && !hand).then(|| {
             // (Asked before: a response asks the same lock as `input`.)
             let starts = response.drag_started_by(egui::PointerButton::Primary);
+            let clicked = response.clicked_by(egui::PointerButton::Primary);
             let pointer = ui.input(|i| Mouse {
                 press,
                 over: mouse,
                 at: i.pointer.interact_pos(),
                 starts: starts && !i.modifiers.alt,
                 down: i.pointer.primary_down(),
+                clicked: clicked && !i.modifiers.alt,
+                adds: i.modifiers.shift && !i.modifiers.alt,
+                removes: i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt,
+                delete: !typing && i.events.iter().any(|e| delete(e, false)),
             });
             let about = self.cam.target;
             let (dots, edit) = self.tools.shape(&proj, input, about, &pointer, &held);
@@ -1689,6 +1760,10 @@ impl Viewport {
             dots
         });
         let on_dot = dots.as_ref().is_some_and(|d| d.on());
+        if dots.as_ref().is_some_and(|d| d.deleted()) {
+            (self.deleting, self.deleted_at) = (true, at);
+            no_delete(ui);
+        }
         if let Some(m) = ui.input(|i| i.pointer.interact_pos())
             && let Some(edits) = self.tools.drag(&proj, input, m, &held)
         {
@@ -1823,8 +1898,9 @@ impl Viewport {
                 );
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
+                    let items = &input.resolved.items;
                     actions.push(ViewAction::SelectMany(
-                        input.index.inside(&proj, &input.resolved.items, rect),
+                        input.index.inside(&proj, items, &gone, rect),
                         shift || command,
                     ));
                 }
@@ -1865,11 +1941,10 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let look = self.tools.look;
         let pick = |pos: Pos2| -> Option<usize> {
             let models = |id| input.project.bounds_of(id);
             let items = &input.resolved.items;
-            input.index.pick(&proj, items, &models, look, pos)
+            input.index.pick(&proj, items, &models, look, &gone, pos)
         };
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
@@ -2130,13 +2205,14 @@ impl Viewport {
         if let Some(t) = &self.through
             && through_banner(ui, avail, t.name())
         {
-            self.look_through(None);
+            actions.push(ViewAction::LookThrough(None));
         }
-        if let Some((item, place)) = picture {
-            let item = &input.resolved.items[item];
+        if let Some((i, place)) = picture {
+            let item = &input.resolved.items[i];
             let texture = self.picture_texture.map(|t| t.0);
             if picture_card(ui, place, item, texture) {
-                self.look_through(Some(item.owner.clone()));
+                let camera = carried::camera_at(input.resolved, i);
+                actions.push(ViewAction::LookThrough(Some(camera)));
             }
         }
         let stats = format!(
@@ -2829,11 +2905,7 @@ impl Viewport {
                                 ),
                                 (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate tool (E)"),
                                 (GizmoMode::Scale, icon::CORNERS_OUT, "Scale tool (R)"),
-                                (
-                                    GizmoMode::Shape,
-                                    icon::POLYGON,
-                                    "Shape tool (T): colliders, lights, props, the sun",
-                                ),
+                                (GizmoMode::Shape, icon::POLYGON, SHAPE_TIP),
                             ] {
                                 if theme::toggle_icon(
                                     ui,
@@ -3662,6 +3734,29 @@ fn controller_overlay(
         egui::FontId::proportional(12.0),
         c::TEXT,
     );
+}
+
+/// What the Shape tool's button says; the keys are not to be guessed.
+const SHAPE_TIP: &str = "Shape tool (T): colliders, lights, props, the sun\n\
+    On a path: Shift + click or drag its line to add a point,\n\
+    Ctrl + click a point (or Delete over it) to delete it";
+
+/// Did Delete go down in `e`, or (`again`) come once more as it is held?
+fn delete(e: &egui::Event, again: bool) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Delete,
+            pressed: true,
+            repeat,
+            ..
+        } if *repeat == again
+    )
+}
+
+/// Delete is nobody's for the rest of this frame.
+fn no_delete(ui: &egui::Ui) {
+    ui.input_mut(|i| i.events.retain(|e| !delete(e, false) && !delete(e, true)));
 }
 
 pub fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {

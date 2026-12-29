@@ -174,7 +174,7 @@ fn a_prefab_document_has_no_environment_cards() {
     assert!(h.state().doc.is_prefab());
     h.state_mut().cmds.push(Cmd::Select(None));
     h.run_steps(4);
-    assert!(h.state().doc.selected.is_none());
+    assert!(h.state().doc.sel.active().is_none());
     assert!(
         h.query_by_label_contains("A prefab has no environment")
             .is_some()
@@ -295,6 +295,43 @@ fn a_variants_file_stays_one() {
     let file = trino_scene::Prefab::from_ron(&red).unwrap();
     assert_eq!(file.base.map(|b| b.overrides.len()), Some(2), "{red}");
     assert!(red.contains("// hidden") && !red.contains("root:"), "{red}");
+
+    // What has no place in one stays, and what breaks by it is told.
+    let parse = |text: &str| trino_scene::Prefab::from_ron(text).unwrap();
+    let arm = r#"(name: "arm", children: [(name: "blade")])"#;
+    let bell = r#"(name: "bell", props: Some((kind: "k", fields: [
+        (key: "to", value: Entity("./foot"))])))"#;
+    let post = format!(
+        r#"(version: 14, root: (name: "post", children: [{arm}, {arm}, {bell}, (name: "foot")]))"#
+    );
+    let one_arm = r#"(version: 14, base: (path: "prefabs/twins", overrides: [
+        (target: "arm", removed: true)]))"#;
+    let lib = &mut h.state_mut().lib;
+    lib.insert_prefab("prefabs/twins", parse(&post));
+    lib.insert_prefab("prefabs/one-arm", parse(one_arm));
+    let hide = |part: &str| trino_scene::Override {
+        target: part.into(),
+        visible: Some(false),
+        ..Default::default()
+    };
+    let instance = h.state_mut().doc.scene.entities[at].prefab.as_mut();
+    *instance.unwrap() = trino_scene::PrefabInstance {
+        path: "prefabs/one-arm".into(),
+        overrides: vec![hide("arm/blade"), hide("foot")],
+    };
+    let said = run(&mut h, Cmd::ApplyOverrides(vec![at]));
+    for want in [
+        "stays on the instance: `arm/blade` can not be changed in `prefabs/one-arm`",
+        "wrong from now on, by this change: post/bell: props `to` refers to `post/foot`",
+    ] {
+        assert!(said.iter().any(|l| l.starts_with(want)), "{said:?}");
+    }
+    let lamp = h.state_mut().doc.scene.entities[at]
+        .prefab
+        .as_mut()
+        .unwrap();
+    assert_eq!(lamp.overrides, [hide("arm/blade")]);
+    *lamp = trino_scene::PrefabInstance::new("prefabs/red-lamp");
 
     // And the file is one before the editor knows (its library says a whole
     // prefab still): it stays, and the instance keeps what it changes.
@@ -450,7 +487,7 @@ fn a_material_made_from_the_inspector_goes_on_the_entity() {
     assert!(app.dialog.is_none());
     let model = app.doc.scene.get(&path).unwrap().model.clone().unwrap();
     assert_eq!(model.material.as_deref(), Some("materials/crate-skin"));
-    assert_eq!(app.doc.selected.as_ref(), Some(&path), "still selected");
+    assert_eq!(app.doc.sel.active(), Some(&path), "still selected");
     assert!(app.asset_sel.is_none(), "the entity shows, not the asset");
     let file = tmp.path().join("assets/materials/crate-skin.material.ron");
     let text = std::fs::read_to_string(&file).unwrap();

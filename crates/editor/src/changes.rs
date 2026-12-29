@@ -706,6 +706,15 @@ fn elsewhere(
     one.then(|| now.remove(0).0).filter(out)
 }
 
+/// [`same_own`], whatever file of a level each is a root of: one that went
+/// under a root of another file has none any more.
+fn same_but_file(a: &mut Entity, b: &mut Entity) -> bool {
+    let files = [std::mem::take(&mut a.part), std::mem::take(&mut b.part)];
+    let same = same_own(a, b);
+    [a.part, b.part] = files;
+    same
+}
+
 /// The entities of `list` that are `own` but for where they are and what they
 /// hold, and where that is.
 fn alike(
@@ -718,7 +727,7 @@ fn alike(
         path.push(i);
         if e.name == own.name {
             own.transform = e.transform;
-            if same_own(e, own) {
+            if same_but_file(e, own) {
                 out.push((path.clone(), e.transform));
             }
         }

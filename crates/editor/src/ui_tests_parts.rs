@@ -999,3 +999,38 @@ fn the_folders_of_a_levels_files_are_followed() {
     drop(h);
     leave_temp_project(&repo);
 }
+
+/// What is made of a part's root is of that part (the copies of Array), and
+/// what is pasted at the root goes in the file picked.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn copies_are_of_the_file_they_are_made_in() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let files = |h: &Ui| {
+        let roots = h.state().doc.scene.entities.iter();
+        let boats = roots.filter(|e| e.name.starts_with("boat"));
+        boats.map(|e| e.part).collect::<Vec<_>>()
+    };
+    let boat = at(&h, "boat");
+    h.state_mut().doc.select_only(Some(boat));
+    let step = [1.0, 0.0, 0.0];
+    run(&mut h, Cmd::ArrayCopies { count: 2, step });
+    assert_eq!(files(&h), [2, 2, 2]);
+    undo(&mut h);
+    assert_eq!(files(&h), [2]);
+
+    let boat = at(&h, "boat");
+    let app = h.state();
+    let refs = app.doc.refs();
+    let clip = trino_scene::clip::Clip::of(&app.doc.scene, &[boat], refs, &app.lib);
+    h.state_mut().doc.select_only(None);
+    run(&mut h, Cmd::ActiveFile(1));
+    run(&mut h, Cmd::PasteEntities(Box::new(clip)));
+    assert_eq!(files(&h), [2, 1]);
+    undo(&mut h);
+    assert_eq!(files(&h), [2]);
+    drop(h);
+    leave_temp_project(&repo);
+}

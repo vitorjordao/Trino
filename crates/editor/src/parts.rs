@@ -2418,4 +2418,31 @@ mod tests {
         isle.doc.is_at(isle.file("north"));
         assert!(!isle.doc.dirty());
     }
+
+    /// Play reads every file: each is asked about, not only the level's own.
+    #[test]
+    fn what_reads_the_files_asks_about_every_one() {
+        let mut isle = Isle::new();
+        let theirs = SOUTH.replace("pier", "dock");
+        std::fs::write(isle.file("south"), &theirs).unwrap();
+        let why = isle.doc.may_write(Saving::OnTheWay).unwrap_err();
+        assert!(why.contains("south"), "{why}");
+        assert_eq!(isle.text("south"), theirs);
+    }
+
+    #[test]
+    fn what_is_held_on_to_goes_under_a_root_of_another_file() {
+        let mut isle = Isle::new();
+        let pier = isle.at("pier");
+        isle.doc.follow(Some(pier.clone()));
+        let tower = isle.at("tower");
+        isle.doc.scene.reparent(&pier, Some(&tower)).unwrap();
+        isle.doc.commit(true);
+        assert_eq!(isle.doc.followed(), Some(&*isle.at("pier")));
+        // And out again, a root of the level's own file.
+        let under = isle.at("pier");
+        isle.doc.scene.reparent(&under, None).unwrap();
+        isle.doc.commit(true);
+        assert_eq!(isle.doc.followed(), Some(&*isle.at("pier")));
+    }
 }

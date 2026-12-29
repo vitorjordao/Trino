@@ -2715,13 +2715,18 @@ impl App {
             }
             Cmd::Copy(path) => self.copy(ctx, &[path])?,
             Cmd::CopySelection => self.copy(ctx, &self.doc.selection())?,
-            Cmd::PasteEntities(clip) => {
+            Cmd::PasteEntities(mut clip) => {
                 // Beside what is selected, after its last sibling.
                 let mut parent = self.doc.sel.active().cloned();
                 parent.as_mut().map(Vec::pop);
                 let mut parent = parent.filter(|p| !p.is_empty());
                 if self.doc.is_prefab() && parent.is_none() {
                     parent = Some(vec![0]);
+                }
+                // (At the root of a level in several files, in the one picked.)
+                if parent.is_none() {
+                    let part = self.doc.active_part();
+                    clip.entities.iter_mut().for_each(|e| e.part = part);
                 }
                 let refs = self.doc.refs();
                 let scene = &mut self.doc.scene;

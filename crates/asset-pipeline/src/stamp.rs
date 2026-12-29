@@ -180,7 +180,16 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
         list.walk(&project.join("scenes"), "scenes", &|_| true)?;
         list.walk(&project.join("prefabs"), "prefabs", &|_| true)?;
         for (name, decl) in &manifest.scenes {
-            list.file(&project.join(&decl.file), &format!("scene:{name}"));
+            let file = project.join(&decl.file);
+            list.file(&file, &format!("scene:{name}"));
+            // (The parts of a level outside `scenes/` are not in the walk.)
+            if !file.starts_with(project.join("scenes")) {
+                for (_, parts) in trino_scene::level::parts_of(&[file]) {
+                    for (i, part) in parts.iter().enumerate() {
+                        list.file(part, &format!("scene:{name}:{i}"));
+                    }
+                }
+            }
         }
     }
     Some(list.finish())
@@ -339,5 +348,36 @@ mod tests {
         let l = l.finish();
         assert_eq!(l.count, 1);
         assert_eq!(l.entries[0].0, "assets/x.png");
+    }
+
+    /// Issue #337: a level's part is an input of its bake, wherever it is.
+    #[test]
+    fn a_part_of_a_level_is_listed_outside_the_scenes_folder_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        std::fs::create_dir_all(root.join("levels/bay")).unwrap();
+        let manifest = "version = 1\n[scenes.bay]\nfile = \"levels/bay.scene.ron\"\n";
+        std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+        let level =
+            "(version: 17, name: \"bay\", parts: [\"bay/north\", \"bay/south\"], entities: [])";
+        std::fs::write(root.join("levels/bay.scene.ron"), level).unwrap();
+        let part = root.join("levels/bay/north.scene.ron");
+        let hash = || inputs(&root.join("assets")).unwrap().hash;
+        let gone = hash();
+        std::fs::write(&part, "(version: 11, name: \"north\")").unwrap();
+        let there = hash();
+        assert_ne!(there, gone);
+        std::fs::write(&part, "(version: 11, name: \"north 2\")").unwrap();
+        let first = hash();
+        assert_ne!(first, there);
+        assert_eq!(hash(), first);
+        // Every part, not the first of the list.
+        let second = root.join("levels/bay/south.scene.ron");
+        std::fs::write(&second, "(version: 11, name: \"south\")").unwrap();
+        let both = hash();
+        assert_ne!(both, first);
+        std::fs::write(&second, "(version: 11, name: \"south 2\")").unwrap();
+        assert_ne!(hash(), both);
     }
 }

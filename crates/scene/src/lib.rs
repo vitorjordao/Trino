@@ -43,8 +43,10 @@ pub mod curve;
 mod edit;
 pub mod i18n;
 pub mod lamp;
+pub mod level;
 pub mod library;
 pub mod liquid;
+mod listed;
 pub mod material;
 pub mod physics;
 pub mod platform;
@@ -85,6 +87,7 @@ pub use resolve::{
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
+/// v17: the other files a level is in (`parts`, issue #337, ADR 0105).
 /// v16: what an instance changes in its prefab grows: a part's model and light,
 /// parts it removes and adds (issue #334, ADR 0103).
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,
@@ -118,7 +121,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 16;
+pub const SCENE_VERSION: u32 = 17;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -133,6 +136,12 @@ pub struct Scene {
     /// report and strict mode count them together.
     #[serde(default = "boot_only")]
     pub requires: Vec<String>,
+    /// The other files of the level (issue #337, ADR 0105): each a scene in
+    /// this one's folder or below it, `valley/north` for
+    /// `valley/north.scene.ron`. [`Scene::load`] joins them and leaves this
+    /// empty; [`Scene::from_ron`] reads one file, see [`level`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
     #[serde(default)]
     pub environment: Environment,
     #[serde(default)]
@@ -1277,6 +1286,10 @@ pub struct Entity {
     /// visibility, or not there at all) — see [`platform`].
     #[serde(default, skip_serializing_if = "PlatformVariants::is_empty")]
     pub platforms: PlatformVariants,
+    /// Of a root of a level held by its files ([`level::Level`]): 0 is in the
+    /// level's own, `i` in its part `i - 1`. In no file, and 0 everywhere else.
+    #[serde(skip)]
+    pub part: u16,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Entity>,
 }
@@ -1313,6 +1326,7 @@ impl Entity {
             props: None,
             blocks: Vec::new(),
             platforms: PlatformVariants::default(),
+            part: 0,
             children: Vec::new(),
         }
     }
@@ -2008,6 +2022,7 @@ impl Scene {
             version: SCENE_VERSION,
             name: name.into(),
             requires: boot_only(),
+            parts: Vec::new(),
             environment: Environment::default(),
             entities: Vec::new(),
         }
@@ -2020,7 +2035,8 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
-            // v15 is v16 without what issue #334 adds to an override, v14 is v15
+            // v16 is v17 without `parts` (issue #337), v15 is v16 without
+            // what issue #334 adds to an override, v14 is v15
             // without the components of issue #339,
             // v13 is v14 without the types of issue #326, v12 is v13 without
             // `blocks` (issue #325), v11 is v12 without exact
@@ -2031,7 +2047,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=15 => {
+            2..=16 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2056,7 +2072,9 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(uses_parts) {
+        if !self.parts.is_empty() {
+            17
+        } else if uses(uses_parts) {
             16
         } else if uses(carried::uses) {
             15
@@ -2071,8 +2089,28 @@ impl Scene {
         }
     }
 
+    /// The scene's file. Of a level, its own file: the parts' entities are in
+    /// theirs ([`level::part_scene`]).
     pub fn to_ron(&self) -> String {
-        with_version(to_ron_pretty(self), self.file_version())
+        let own = self.own();
+        with_version(to_ron_pretty(&*own), own.file_version())
+    }
+
+    /// What this scene's own file has.
+    fn own(&self) -> std::borrow::Cow<'_, Scene> {
+        if !self.entities.iter().any(level::marked) {
+            return std::borrow::Cow::Borrowed(self);
+        }
+        let mut own = Scene {
+            entities: Vec::new(),
+            requires: self.requires.clone(),
+            parts: self.parts.clone(),
+            environment: self.environment.clone(),
+            name: self.name.clone(),
+            version: self.version,
+        };
+        own.entities = level::roots(self, 0);
+        std::borrow::Cow::Owned(own)
     }
 
     /// The scene as text, changing in `disk` (its file's text) only what
@@ -2084,7 +2122,7 @@ impl Scene {
     pub fn to_ron_over(&self, disk: &str) -> String {
         // (v1 has other fields: nothing of its text can stay.)
         let versions = 2..=SCENE_VERSION;
-        rewrite(disk, versions, self, Scene::from_ron, Scene::to_ron)
+        rewrite(disk, versions, &*self.own(), Scene::from_ron, Scene::to_ron)
     }
 
     /// Every asset the scene names, by logical path (`models/boar`,
@@ -2162,10 +2200,10 @@ impl Scene {
         out
     }
 
+    /// The scene at `path`, with every part of a level in it, as if it were
+    /// one file.
     pub fn load(path: &std::path::Path) -> Result<Scene, String> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        Self::from_ron(&text).map_err(|e| format!("{}: {e}", path.display()))
+        Ok(level::Level::load(path)?.flat())
     }
 
     pub fn save(&self, path: &std::path::Path) -> Result<(), String> {
@@ -2233,15 +2271,17 @@ impl Scene {
         (last < list.len()).then(|| list.remove(last))
     }
 
-    /// Insert `entity` as the last child of `parent` (`None` = root).
-    /// Returns the new entity's path.
-    pub fn insert(&mut self, parent: Option<&[usize]>, entity: Entity) -> Option<Vec<usize>> {
+    /// Insert `entity` as the last child of `parent` (`None` = root, of the
+    /// file [`Entity::part`] says). Returns the new entity's path.
+    pub fn insert(&mut self, parent: Option<&[usize]>, mut entity: Entity) -> Option<Vec<usize>> {
         match parent {
             None => {
                 self.entities.push(entity);
                 Some(vec![self.entities.len() - 1])
             }
             Some(p) => {
+                // (It is in its root's file.)
+                level::clear(&mut entity);
                 let parent = self.get_mut(p)?;
                 parent.children.push(entity);
                 let mut path = p.to_vec();
@@ -2252,7 +2292,8 @@ impl Scene {
     }
 
     /// Move the entity at `from` under `new_parent` (`None` = root),
-    /// refusing to move an entity into its own subtree. Returns the new path.
+    /// refusing to move an entity into its own subtree. A child that becomes a
+    /// root stays in the file it was in. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
         self.move_to(&[from.to_vec()], new_parent, usize::MAX)?
             .pop()
@@ -2315,6 +2356,20 @@ pub fn rotation_mismatches(
         "" => e.name.clone(),
         _ => format!("{parent}/{}", e.name),
     };
+    own_rotation_mismatches(e, &name, prefabs, out);
+    for c in &e.children {
+        rotation_mismatches(c, &name, prefabs, out);
+    }
+}
+
+/// [`rotation_mismatches`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+fn own_rotation_mismatches(
+    e: &Entity,
+    name: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     let own = e.transform.rotation_mismatch();
     out.extend(own.map(|p| format!("{name}: {p}")));
     for (inst, prefab) in e
@@ -2327,13 +2382,26 @@ pub fn rotation_mismatches(
             let wrong = part.and_then(|p| o.transform.over(p.transform).rotation_mismatch());
             out.extend(wrong.map(|p| format!("{name}: the override of `{}`: {p}", o.target)));
         }
-        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+        for (at, a) in inst.added_at(name, &prefab.root.name) {
             rotation_mismatches(a, &at, prefabs, out);
         }
     }
-    for c in &e.children {
-        rotation_mismatches(c, &name, prefabs, out);
-    }
+}
+
+/// What the file does with `e`, whose name path is `name`, and maybe was not
+/// meant to: [`prefab::ambiguous_overrides`], [`prefab::first_block_overrides`],
+/// [`prefab::looks_of_nothing`] and [`rotation_mismatches`]. Not of what is
+/// below it, so a tool that goes through a scene knows whose each message is.
+pub fn entity_notes(
+    e: &Entity,
+    name: &str,
+    prefabs: &std::collections::BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
+    prefab::own_ambiguous_overrides(e, name, prefabs, out);
+    prefab::own_first_block_overrides(e, name, prefabs, out);
+    prefab::own_looks_of_nothing(e, name, prefabs, out);
+    own_rotation_mismatches(e, name, prefabs, out);
 }
 
 /// The `quat`s `e` has that are no rotation ([`Transform::quat_problem`]):
@@ -2823,7 +2891,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 16));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 17));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

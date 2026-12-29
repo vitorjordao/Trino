@@ -104,7 +104,9 @@ impl From<Prefab> for PrefabFile {
 }
 
 impl Prefab {
-    pub fn new(root: Entity) -> Self {
+    pub fn new(mut root: Entity) -> Self {
+        // (One taken from a level belongs to none of its files now.)
+        crate::level::clear(&mut root);
         Prefab {
             version: PREFAB_VERSION,
             base: None,
@@ -682,15 +684,32 @@ pub fn ambiguous_overrides(
     prefabs: &BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = if parent.is_empty() {
-        e.name.clone()
-    } else {
-        format!("{parent}/{}", e.name)
-    };
+    let name = path_below(parent, e);
+    own_ambiguous_overrides(e, &name, prefabs, out);
+    for c in &e.children {
+        ambiguous_overrides(c, &name, prefabs, out);
+    }
+}
+
+fn path_below(parent: &str, e: &Entity) -> String {
+    match parent {
+        "" => e.name.clone(),
+        _ => format!("{parent}/{}", e.name),
+    }
+}
+
+/// [`ambiguous_overrides`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+pub(crate) fn own_ambiguous_overrides(
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
-        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+        for (at, a) in inst.added_at(name, &prefab.root.name) {
             ambiguous_overrides(a, &at, prefabs, out);
         }
         for o in &inst.overrides {
@@ -713,9 +732,6 @@ pub fn ambiguous_overrides(
             }
         }
     }
-    for c in &e.children {
-        ambiguous_overrides(c, &name, prefabs, out);
-    }
 }
 
 /// The materials and the tints that the instances in `e` and below it give to
@@ -727,15 +743,25 @@ pub fn looks_of_nothing(
     prefabs: &BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = if parent.is_empty() {
-        e.name.clone()
-    } else {
-        format!("{parent}/{}", e.name)
-    };
+    let name = path_below(parent, e);
+    own_looks_of_nothing(e, &name, prefabs, out);
+    for c in &e.children {
+        looks_of_nothing(c, &name, prefabs, out);
+    }
+}
+
+/// [`looks_of_nothing`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+pub(crate) fn own_looks_of_nothing(
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
-        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+        for (at, a) in inst.added_at(name, &prefab.root.name) {
             looks_of_nothing(a, &at, prefabs, out);
         }
         for o in &inst.overrides {
@@ -750,9 +776,6 @@ pub fn looks_of_nothing(
             }
         }
     }
-    for c in &e.children {
-        looks_of_nothing(c, &name, prefabs, out);
-    }
 }
 
 /// The overrides of the instances in `e` and below it that set `props` in a
@@ -764,15 +787,25 @@ pub fn first_block_overrides(
     prefabs: &BTreeMap<String, Prefab>,
     out: &mut Vec<String>,
 ) {
-    let name = if parent.is_empty() {
-        e.name.clone()
-    } else {
-        format!("{parent}/{}", e.name)
-    };
+    let name = path_below(parent, e);
+    own_first_block_overrides(e, &name, prefabs, out);
+    for c in &e.children {
+        first_block_overrides(c, &name, prefabs, out);
+    }
+}
+
+/// [`first_block_overrides`] of `e`, whose name path is `name`, and of what its
+/// instance adds; not of what is below it.
+pub(crate) fn own_first_block_overrides(
+    e: &Entity,
+    name: &str,
+    prefabs: &BTreeMap<String, Prefab>,
+    out: &mut Vec<String>,
+) {
     if let Some(inst) = &e.prefab
         && let Some(prefab) = prefabs.get(&inst.path)
     {
-        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+        for (at, a) in inst.added_at(name, &prefab.root.name) {
             first_block_overrides(a, &at, prefabs, out);
         }
         for o in inst.overrides.iter().filter(|o| !o.props.is_empty()) {
@@ -790,9 +823,6 @@ pub fn first_block_overrides(
                 ));
             }
         }
-    }
-    for c in &e.children {
-        first_block_overrides(c, &name, prefabs, out);
     }
 }
 

@@ -72,6 +72,7 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
         blocks: _,
         platforms,
         children: _,
+        part: _,
     } = now;
     let at = |name: &str| At::ENTITY.field(name);
     macro_rules! each {
@@ -128,6 +129,7 @@ pub fn differ(a: &Entity, b: &Entity, out: &mut dyn FnMut(At)) {
         blocks: _,
         platforms,
         children: _,
+        part: _,
     } = a;
     let at = |name: &str| At::ENTITY.field(name);
     macro_rules! each {

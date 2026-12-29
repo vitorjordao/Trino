@@ -247,12 +247,14 @@ fn same_head(a: &Scene, b: &Scene) -> bool {
         version,
         name,
         requires,
+        parts,
         environment,
         entities: _,
     } = a;
     *version == b.version
         && *name == b.name
         && *requires == b.requires
+        && *parts == b.parts
         && *environment == b.environment
 }
 
@@ -582,6 +584,7 @@ pub fn copied(to: &Scene, places: &Places, entities: usize) -> Option<Patch> {
             entities: Vec::new(),
             name: to.name.clone(),
             requires: to.requires.clone(),
+            parts: to.parts.clone(),
             environment: to.environment.clone(),
             version: to.version,
         })));

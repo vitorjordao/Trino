@@ -344,9 +344,9 @@ impl World {
                 e.camera = (dice.roll(4) > 0).then_some(c);
             }
             _ => {
-                let own = (std::mem::take(&mut e.children), e.name.clone());
+                let own = (std::mem::take(&mut e.children), e.name.clone(), e.part);
                 *e = dice.of(&self.donors).clone();
-                (e.children, e.name) = own;
+                (e.children, e.name, e.part) = own;
             }
         }
     }

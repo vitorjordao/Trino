@@ -1079,12 +1079,19 @@ mod tests {
             let e = s.entities.remove(0);
             s.entities[2].children.push(e)
         });
-        // (Two at once: the others like it may have changed places.)
+        // (Two at once: it has a place no other like it has.)
         let out = |s: &mut Scene| {
             let mut e = s.entities.remove(1);
             s.entities.push(e.children.remove(1))
         };
-        go("taken out, its parent deleted", &[1, 1], None, out);
+        go("taken out, its parent deleted", &[1, 1], Some(&[3]), out);
+        let mut two = s.clone();
+        two.entities[2].children[1].transform = two.entities[1].children[1].transform;
+        assert_eq!(
+            carried(&two, &[1, 1], out),
+            None,
+            "nor is it told by its place"
+        );
         let mut only = s.clone();
         only.entities[1].children[1].name = "only".into();
         assert_eq!(carried(&only, &[1, 1], out), Some(vec![3]));
@@ -1110,16 +1117,14 @@ mod tests {
             s.entities.pop();
             s.entities[1].children.push(Entity::new("z"))
         });
-        go(
-            "under another, and one beside that edited",
-            &[3],
-            None,
-            |s| {
-                let e = s.entities.pop().unwrap();
-                s.entities[1].children.push(e);
-                s.entities[2].name = "x".into()
-            },
-        );
+        // (This one is: what came has the place that only it had.)
+        let edited = |s: &mut Scene| {
+            let e = s.entities.pop().unwrap();
+            s.entities[1].children.push(e);
+            s.entities[2].name = "x".into()
+        };
+        let what = "under another, and one beside that edited";
+        go(what, &[3], Some(&[1, 2]), edited);
         // Two of one name side by side: in another order each keeps its own,
         // and the one left is not the one deleted.
         let mut twins = Scene::new("t");

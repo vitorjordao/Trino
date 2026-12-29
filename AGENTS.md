@@ -1200,6 +1200,18 @@ since #122.
   - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept,prefab_told}.rs` (helpers in
     `prefabs/mod.rs`), and `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a
     change here).
+- **Levels in several files (2026-12-28, ADR 0105, issue #337):** scene v17 for a scene with `parts:
+  ["valley/north", ..]` (scene files in its folder or below); prefabs and TSCN unchanged.
+  - `Scene::load` joins them into what one file would be (`parts` empty): read a scene **file** with it.
+    `Scene::from_ron` is the text of one file. `level::Level` keeps whose each root is (`Entity::part`, in no
+    file): what rebuilds an entity in its place copies it. Only roots have it (`Scene::{insert, move_to,
+    duplicate}` and `Clip` see to that).
+  - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
+  - Compare files with `level::real_file` (scenes with `real_files`: a link in another folder has other parts),
+    never paths. It asks the disk: once for each into a set or a map, not inside a search.
+  - An entity is its place, never its name (two parts may each have a `rock`): a check that finds something
+    returns the entity's index with the message.
+  - Tests: `crates/scene/tests/level.rs`, `crates/asset-pipeline/tests/scene_check.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.

@@ -233,7 +233,8 @@ fn scenes(root: &Path, files: &[&str]) -> Vec<PathBuf> {
             })
             .unwrap_or_default();
         v.sort();
-        v
+        // (A part of a level collides in the level.)
+        trino_scene::level::without_parts(v)
     } else {
         files.iter().map(|f| root.join(f)).collect()
     }
@@ -384,6 +385,9 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
             Ok(s) => s,
             Err(e) => {
                 failed = true;
+                if !json {
+                    eprintln!("error: {e}");
+                }
                 issues.push((Severity::Error, e));
                 report.push(json!({ "scene": rel, "issues": issues_json(&issues) }));
                 continue;
@@ -393,6 +397,9 @@ fn check(root: &Path, args: &[&str]) -> ExitCode {
             Ok(l) => l,
             Err(e) => {
                 failed = true;
+                if !json {
+                    eprintln!("error: {rel}: {e}");
+                }
                 issues.push((Severity::Error, e));
                 report.push(json!({ "scene": rel, "issues": issues_json(&issues) }));
                 continue;

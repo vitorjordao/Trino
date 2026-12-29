@@ -305,6 +305,7 @@ fn has(e: &Entity, what: &str) -> bool {
         blocks,
         platforms,
         children,
+        part: _,
     } = e;
     let of_model = |f: fn(&ModelComponent) -> bool| model.as_ref().is_some_and(f);
     match what {

@@ -75,7 +75,9 @@ fn update_with(&mut self, platform: &mut dyn Platform, input: &InputState,
   crate names others: `config.watch = vec!["levels".into()]` (`RunConfig::watch`), folders that exist when
   the game starts. One may be a link, out of the project too: its files have the name the project gave the
   folder (`levels/harbor.bin`). A scene that lies in the project's own folder, in none of its folders, is
-  not followed (the build is in there too), and the run says so when it starts.
+  not followed (the build is in there too), and the run says so when it starts. A level in several files
+  ([ADR 0105](adr/0105-levels-in-several-files.md)) has another name for each: a save of
+  `scenes/valley/north.scene.ron` is a change of the level `scenes/valley.scene.ron`, whose bytes are new too.
 - **`link.clock(dt)`** is opting in to Pause and Step: the editor offers them from the first call on. It
   answers `Some(dt)` while the game runs, `Some(1.0 / 60.0)` for the one update of a Step and `None` while it
   is held. Reload before asking, and a scene saved during a pause shows at once.

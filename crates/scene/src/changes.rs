@@ -916,8 +916,18 @@ impl Library {
         let instance = put_at(scene, path, left);
         let mut now = self.told(&logical, scene, targets);
         for (now, before) in now.iter_mut().zip(before) {
-            let before: HashSet<Told> = before.into_iter().collect();
-            now.retain(|m| !before.contains(m));
+            // (How many say it: another entity of the name may have before.)
+            let mut had: HashMap<Told, usize> = HashMap::new();
+            for m in before {
+                *had.entry(m).or_default() += 1;
+            }
+            now.retain(|m| match had.get_mut(m) {
+                Some(left @ 1..) => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            });
         }
         let root = &self.prefabs[&logical].root.name.clone();
         // (In a part that is hidden too: the bake says nothing of it, yet.)
@@ -1354,6 +1364,7 @@ pub(crate) fn own_differences(
         blocks: _,
         platforms,
         children: _,
+        part: _,
     } = mine;
     let mut o = Override {
         target: target.to_string(),

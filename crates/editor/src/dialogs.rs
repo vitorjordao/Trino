@@ -298,7 +298,8 @@ impl Dialog {
                 Dialog::Array { count, step } => {
                     ui.label(RichText::new("Copies of the active entity as its next siblings, each one step further (parent's local units).").size(12.0).color(c::TEXT_WEAK));
                     theme::prop(ui, "Copies", |ui| {
-                        ui.add(theme::drag(count).range(1..=256));
+                        let r = ui.add(theme::drag(count).range(1..=256));
+                        ui.ctx().accesskit_node_builder(r.id, |node| node.set_label("Array copies"));
                     });
                     theme::vec3_row(ui, "Step", step, 0.05, "");
                     true

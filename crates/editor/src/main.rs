@@ -107,6 +107,8 @@ mod ui_tests_kept;
 #[cfg(test)]
 mod ui_tests_large;
 #[cfg(test)]
+mod ui_tests_level;
+#[cfg(test)]
 mod ui_tests_materials;
 #[cfg(test)]
 mod ui_tests_multi;

@@ -188,6 +188,7 @@ impl Library {
                     transform: entity.transform,
                     visible: entity.visible,
                     platforms: entity.platforms.only_shown(),
+                    part: entity.part,
                     children: own.filter(|c| m.stay.contains(&c.name)).collect(),
                     ..Entity::new(std::mem::take(&mut entity.name))
                 };

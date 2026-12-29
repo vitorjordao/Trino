@@ -516,6 +516,39 @@ fn a_part_that_others_name_goes_and_is_told() {
     assert_eq!(given.unwrap().breaks, [format!("{said}{not_the_n64}")]);
 }
 
+/// Two parts of a level may each have a `b` (issue #337). One, made by hand,
+/// has no collider to get a shadow on and says so already; the other loses its
+/// own now, says it in the same words, and is told.
+#[test]
+fn what_breaks_in_another_entity_of_the_name_is_told() {
+    let hook = r#"(name: "hook", collider: Some((shape: Box(size: (1.0, 1.0, 1.0)))))"#;
+    let lib = post_and_red(&house("post", &[hook]));
+    let takes = r#"(target: "hook", collider: Some(Remove))"#;
+    let gets = r#"(target: "hook", shadow: Some((cast: None, receive: true)))"#;
+    let gives = instance("a", POST, takes);
+    let hook = r#"(name: "hook", shadow: Some((cast: None, receive: true)))"#;
+    let own = house("b", &[&house("post", &[hook])]);
+    let loses = instance("b", POST, gets);
+    let said = "b/post/hook: a shadow receiver needs a collider or a model with known bounds — it \
+                receives nothing";
+    for (others, told) in [
+        (vec![&own], 0),
+        (vec![&loses], 1),
+        (vec![&own, &loses], 1),
+        (vec![&loses, &own], 1),
+        (vec![&loses, &own, &loses], 1),
+    ] {
+        let all: Vec<&str> = std::iter::once(&gives)
+            .chain(others)
+            .map(|e| &**e)
+            .collect();
+        let mut s = scene(&all.join(", "));
+        let one = change(&s, "hook: collider");
+        let given = lib.clone().apply_change_to_prefab(&mut s, &[0], &one);
+        assert_eq!(given.unwrap().breaks, vec![said; told], "{all:?}");
+    }
+}
+
 /// A door that an instance adds, to a cell of the scene or to one that stays
 /// on the instance: it goes with its names, and the answer says that they lead
 /// nowhere elsewhere.

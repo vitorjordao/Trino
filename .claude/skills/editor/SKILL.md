@@ -383,8 +383,8 @@ Keys worth knowing (F1 lists all):
   `Vec3::normalized` uses the consoles' fast square root (two Newton steps: its unit vectors are off by up to 5e-6): a
   direction the tools go by takes `turn::unit`.
 - Ctrl+K: the command palette, with every menu action searchable.
-- Ctrl+Shift+P / Esc: start / stop Play here. F9: pause or go on; F10: one step (Play here, or a
-  game that takes them).
+- Ctrl+Shift+P / Esc: start / stop Play here (it has room for 130 entities, and says how many it leaves out).
+  F9: pause or go on; F10: one step (Play here, or a game that takes them).
 - Ctrl/Shift+click in the Scene view: multi-select; in the Hierarchy Shift+click is a range. Shift+C: the
   children. Esc or Shift+D: deselect (the Inspector shows the scene's settings).
 - **Hierarchy** (`panels/hierarchy.rs`, ADR 0110): a row's upper and lower quarter are the edge between two

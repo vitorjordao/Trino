@@ -4383,6 +4383,7 @@ dependencies = [
  "pollster",
  "showcase",
  "solid-eleven",
+ "tempfile",
  "trino-asset-pipeline",
  "trino-core",
  "trino-game-api",

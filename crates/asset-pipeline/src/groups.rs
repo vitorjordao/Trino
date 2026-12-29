@@ -295,38 +295,55 @@ pub fn props_assets(
 ) -> Vec<(String, String, String, u8)> {
     let mut out = Vec::new();
     for item in resolve_for(scene, lib, 0.0, target).items {
-        for (at, p) in item.blocks_at() {
-            for (key, v) in p.fields.iter().flat_map(|f| f.leaves()) {
-                for a in v.assets() {
-                    out.push((at.clone(), key.to_string(), a.to_string(), item.cell));
-                }
+        each_asset(&item, |at, key, path| {
+            out.push((at.to_string(), key.to_string(), path.to_string(), item.cell));
+        });
+    }
+    out
+}
+
+/// `f` with (name path, key, asset path) of each asset `item`'s props name.
+fn each_asset(item: &trino_scene::DrawItem, mut f: impl FnMut(&str, &str, &str)) {
+    for (at, p) in item.blocks_at() {
+        for (key, v) in p.fields.iter().flat_map(|f| f.leaves()) {
+            for a in v.assets() {
+                f(&at, &key, a);
             }
         }
     }
-    out
 }
 
 /// `Asset` props that name no asset the project bakes (issue #174): a
 /// typo, an asset never added to the manifest, or a path that is not an
 /// asset (a prefab: prefabs are flattened at the bake and have no handle).
 /// Every platform's resolve, prefab parts and overrides included; each
-/// message names the entity and the key.
-pub fn props_asset_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
+/// message names the entity and the key, and comes with the entity of the
+/// scene it is in.
+pub fn props_asset_problems(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+) -> Vec<(Vec<usize>, String)> {
     let known = manifest.logicals();
     let mut out = Vec::new();
+    let mut said = std::collections::HashSet::new();
     for target in Target::EVERY {
-        for (entity, key, path, _) in props_assets(scene, lib, target) {
-            if path.is_empty() || known.contains(&path) || lib.impostors.contains_key(&path) {
-                continue;
-            }
-            let msg = format!(
-                "{entity}: props `{key}` names the asset `{path}`, which the manifest does not \
-                 declare (an asset path is `models/x`, `sprites/x`, `sounds/x`, ...; a prefab \
-                 has no handle at run time)"
-            );
-            if !out.contains(&msg) {
-                out.push(msg);
-            }
+        for item in resolve_for(scene, lib, 0.0, target).items {
+            each_asset(&item, |entity, key, path| {
+                let declared = known.iter().any(|k| k == path);
+                if path.is_empty() || declared || lib.impostors.contains_key(path) {
+                    return;
+                }
+                let msg = format!(
+                    "{entity}: props `{key}` names the asset `{path}`, which the manifest does \
+                     not declare (an asset path is `models/x`, `sprites/x`, `sounds/x`, ...; a \
+                     prefab has no handle at run time)"
+                );
+                let problem = (item.owner.clone(), msg);
+                if said.insert(problem.clone()) {
+                    out.push(problem);
+                }
+            });
         }
     }
     out
@@ -441,12 +458,16 @@ pub fn scene_assets(scene: &Scene, lib: &Library) -> Vec<(String, u8)> {
 /// loads where it sits — `requires`, or its cell's groups — so it would
 /// not draw. The RAM those groups take is [`crate::memory::MemoryPlan::check`]'s.
 pub fn scene_problems(scene: &Scene, lib: &Library, manifest: &Manifest) -> Vec<String> {
-    let mut out = props_asset_problems(scene, lib, manifest);
-    out.extend(
-        effect_problems(scene, lib, manifest)
-            .into_iter()
-            .map(|p| p.1),
-    );
+    let of_an_entity = props_asset_problems(scene, lib, manifest)
+        .into_iter()
+        .chain(effect_problems(scene, lib, manifest));
+    let mut said = std::collections::HashSet::new();
+    let mut out: Vec<String> = Vec::new();
+    for (_, message) in of_an_entity {
+        if said.insert(message.clone()) {
+            out.push(message);
+        }
+    }
     let declared = manifest.group_names();
     let cells = resolve_for(scene, lib, 0.0, Target::Pc).cell_groups;
     let mut named: Vec<(String, String)> = scene

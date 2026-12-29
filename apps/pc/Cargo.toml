@@ -34,3 +34,6 @@ solid-eleven = { workspace = true }
 winit = { workspace = true }
 pollster = { workspace = true }
 hot-lib-reloader = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

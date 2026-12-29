@@ -297,6 +297,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   The elements of a list are dragged into order and copied. What is not at its default is marked, and goes back
   by field, by block or by component. The values of a block or of a component are copied and pasted between
   entities.
+- **Play here says what it leaves out**: it plays the first 130 entities of a scene, and said nothing about
+  the rest. It now tells how many they are; Play this scene, in its own window, has them all.
 - **Large scenes open and save in a fraction of the time**: reading one took a time that grew with the
   square of its size (10,000 entities: minutes, now under a tenth of a second).
 - **A path through points, straight or smooth** (every target, GitHub #338,
@@ -392,6 +394,25 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   default, byte for byte. The editor's views draw it too.
 - **`draw_mesh` uploads each vertex once** (PC and Web), with nothing to change; flat shading and
   decals still take three a triangle.
+- **A level in several files** (GitHub #337, [ADR 0105](docs/adr/0105-levels-in-several-files.md)):
+  `parts: ["valley/north", "valley/river"]` in a scene lists other scene files whose entities are in it.
+  It bakes, exports, plays and is checked as if it were one file, with the same bytes; references cross
+  the files. A game that is running gets the level again when any of its files is saved. Scenes are v17,
+  written only for a level with parts. A project's own tool that reads scenes reads
+  a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
+  (`part`, `parts`).
+  - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has
+    its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
+  - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside
+    `scenes/`'s first level. Declare the parts, and not the level, to have a console load it in pieces: each is
+    held to the RAM budget, and the level is not. A part left out of the manifest then is held to none, and a
+    note names it.
+  - A scene that cannot be read or baked no longer ends those two commands: it is one of the problems (`errors` in
+    the JSON of `assets report`), and the other scenes are checked. `cargo xtask physics check` prints why a scene
+    does not load; it only failed.
+  - For tools: `scene_check::Problem` has two fields more (`levels`, `shared`), and `anim::scene_problems` and
+    `groups::props_asset_problems` give the entity with each message. `memory::plan_of_the_rest` is the memory
+    plan without the scenes that do not bake, with why.
 - **More that a prefab instance can change, and prefab variants** (GitHub #334,
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)): another model or light in a part, parts
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own

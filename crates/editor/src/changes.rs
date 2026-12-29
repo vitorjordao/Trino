@@ -92,6 +92,25 @@ impl Places {
         }
     }
 
+    /// May something in the entity at `path`, or in what it holds, have
+    /// changed?
+    pub fn reach(&self, path: &[usize]) -> bool {
+        self.above(path) || self.paths.keys().any(|p| p.starts_with(path))
+    }
+
+    /// May the entity at `path` be another one now, or gone?
+    pub fn above(&self, path: &[usize]) -> bool {
+        let up = |(p, whole): (&Vec<usize>, &bool)| *whole && path.starts_with(p);
+        self.paths.iter().any(up)
+    }
+
+    /// The entity at `path`, with all it holds, in the place of what was noted
+    /// under it.
+    pub fn gather(&mut self, path: &[usize]) {
+        self.paths.retain(|p, _| !p.starts_with(path));
+        self.add(path, true);
+    }
+
     /// Is something of the scene's own in it, which no entity has?
     pub fn head(&self) -> bool {
         self.head
@@ -255,6 +274,9 @@ pub fn same_head(a: &Scene, b: &Scene) -> bool {
 pub struct Tracked {
     scene: Scene,
     touched: Places,
+    /// It has instances unpacked in it ([`crate::parts`]): what somebody may
+    /// edit, and nothing to keep, draw or save.
+    open: bool,
 }
 
 impl Tracked {
@@ -262,7 +284,20 @@ impl Tracked {
         Tracked {
             scene,
             touched: Places::default(),
+            open: false,
         }
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// The scene and what is noted, with nothing noted by this: to open the
+    /// instances in it (`open`), and to close them. Who does it answers for
+    /// the notes.
+    pub(crate) fn unnoted(&mut self, open: bool) -> (&mut Scene, &mut Places) {
+        self.open = open;
+        (&mut self.scene, &mut self.touched)
     }
 
     /// The entity at `path`, to change: only it is looked at afterwards.

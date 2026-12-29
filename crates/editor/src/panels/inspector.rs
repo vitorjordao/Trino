@@ -14,11 +14,13 @@ use trino_scene::{
     SpriteComponent, Target, VisComponent,
 };
 
-use crate::app::{App, AssetSel, Cmd, card};
+use crate::app::{App, AssetSel, Cmd, card, no_circle};
 use crate::dialogs::Dialog;
+use crate::doc::DocKind;
 use crate::multi::{self, blocks::BlockEdit};
 use crate::panels::marks::{Marks, Row};
-use crate::panels::{pickers, props};
+use crate::panels::{overrides, pickers, props};
+use crate::parts::Whose;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -37,6 +39,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         return;
     }
     match app.doc.sel.active().cloned() {
+        Some(path) if app.doc.is_variant() && path == [0] => variant(app, ui),
         Some(path) if app.doc.scene.get(&path).is_some() => entity(app, ui, &path),
         _ => scene_settings(app, ui),
     }
@@ -143,7 +146,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         asked: Default::default(),
         prefab_root: {
             let root = app.doc.scene.entities.first();
-            let root = root.filter(|_| app.doc.is_prefab());
+            let root = root.filter(|_| app.doc.refs() == trino_scene::clip::Refs::Prefab);
             root.map(|e| e.name.clone())
         },
         assets: model_names
@@ -165,7 +168,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         .keys()
         .map(|n| format!("particles/{n}"))
         .collect();
-    let through = app.scene_view.through().is_some_and(|t| t.path == path);
+    // (A part's camera is one of its instance's: with the parts open, its
+    // item is said to be the part's.)
+    let through = app.scene_view.through().is_some_and(|t| {
+        let of = app.resolved.items.get(t.item);
+        t.path == path || of.is_some_and(|i| i.owner == path)
+    });
+    let part = app.parts.shown.clone().filter(|_| app.doc.scene.is_open());
+    let refused = app.part_refused().map(String::from);
     let App {
         doc,
         project,
@@ -195,14 +205,29 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     };
     let e = &mut *own;
 
+    // A part of an instance: of which, and what the instance changes in it.
+    let fixed = part.as_ref().is_some_and(|p| p.whose != Whose::Added);
+    if let Some(part) = &part {
+        part_card(ui, lib, part, refused.as_deref(), cmds);
+        if fixed {
+            let why = format!(
+                "A part of {}: this is the prefab's, for every instance.",
+                part.says.path
+            );
+            theme::lock(ui, NOT_OF_A_PART, why);
+        }
+    }
+
     // Header: icon, name, visibility.
     card().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyph).size(22.0).color(color));
-            ui.add(
+            let width = ui.available_width() - 34.0;
+            ui.add_enabled(
+                !fixed,
                 egui::TextEdit::singleline(&mut e.name)
                     .font(egui::TextStyle::Heading)
-                    .desired_width(ui.available_width() - 34.0),
+                    .desired_width(width),
             );
             let visible = marks.row("visible");
             let (eye, says) = match e.visible {
@@ -219,6 +244,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         ui.add_space(4.0);
         // Tags as chips.
         ui.horizontal_wrapped(|ui| {
+            if fixed {
+                ui.disable();
+            }
             let tags = marks.row("tags");
             match tags.is_mixed() {
                 true => tags.label(ui, "Tags"),
@@ -618,8 +646,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 asset_row(ui, row, "Source", &mut source, &prefab_names);
                 // The instance's own source: no change, keep its overrides.
                 if source != inst.path {
-                    inst.path = source;
-                    inst.overrides.clear();
+                    match circle(lib, &doc.kind, &source) {
+                        Ok(()) => {
+                            inst.path = source;
+                            inst.overrides.clear();
+                        }
+                        Err(why) => log.toast(crate::log::Level::Error, why),
+                    }
                 }
                 // (Wrapped: the two don't fit a row in the smallest window.)
                 ui.horizontal_wrapped(|ui| {
@@ -663,18 +696,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         inst: inst.clone(),
                         tree: Default::default(),
                     };
-                    override_editor(ui, root, "", inst, &material_names, &parts);
-                    if !inst.overrides.is_empty()
-                        && ui
-                            .button(format!("{} Apply overrides to prefab", icon::UPLOAD_SIMPLE))
-                            .on_hover_text(
-                                "Write these overrides into the prefab itself: every \
-                                 instance gets them, this one's overrides are cleared",
-                            )
-                            .clicked()
-                    {
-                        cmds.push(Cmd::ApplyOverrides(path.to_vec()));
+                    let list = (&**lib, root);
+                    // (One the instance adds is no entity of the scene, whose
+                    // changes could be written to a file.)
+                    if part.is_none() && overrides::ui(ui, (inst, path), list, None, cmds) {
+                        ui.add_space(4.0);
                     }
+                    override_editor(ui, root, "", inst, &material_names, &parts);
                     // In-place prefab editing: the source, from the scene.
                     egui::CollapsingHeader::new(
                         RichText::new(format!(
@@ -1081,20 +1109,33 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .unwrap_or_else(|| "models/cube".into());
                     e.model = Some(ModelComponent::new(first));
                 }
-                if e.sprite.is_none() && ui.button(format!("{}  Sprite", icon::IMAGE)).clicked() {
+                if !fixed
+                    && e.sprite.is_none()
+                    && ui.button(format!("{}  Sprite", icon::IMAGE)).clicked()
+                {
                     let first = sprite_names
                         .first()
                         .cloned()
                         .unwrap_or_else(|| "sprites/player".into());
                     e.sprite = Some(SpriteComponent::new(first));
                 }
-                if e.prefab.is_none()
+                if !fixed
+                    && e.prefab.is_none()
                     && !prefab_names.is_empty()
                     && ui
                         .button(format!("{}  Prefab instance", icon::PACKAGE))
                         .clicked()
                 {
-                    e.prefab = Some(PrefabInstance::new(prefab_names[0].clone()));
+                    // (The first that makes no circle.)
+                    let free = |name: &&String| circle(lib, &doc.kind, name).is_ok();
+                    match prefab_names.iter().find(free) {
+                        Some(name) => e.prefab = Some(PrefabInstance::new(name.clone())),
+                        None => {
+                            if let Err(why) = circle(lib, &doc.kind, &prefab_names[0]) {
+                                log.toast(crate::log::Level::Error, why);
+                            }
+                        }
+                    }
                 }
                 if e.collider.is_none()
                     && ui
@@ -1103,7 +1144,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.collider = Some(trino_scene::ColliderComponent::default());
                 }
-                if e.character.is_none()
+                if !fixed
+                    && e.character.is_none()
                     && ui
                         .button(format!("{}  Character", icon::PERSON_SIMPLE_WALK))
                         .on_hover_text("A player or NPC body for the engine's character controller")
@@ -1128,7 +1170,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         }
                     });
                 }
-                if e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked() {
+                if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()
+                {
                     e.glow = Some(trino_scene::GlowComponent::default());
                 }
                 if e.light.is_none()
@@ -1139,7 +1182,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
-                if e.particles.is_none()
+                if !fixed
+                    && e.particles.is_none()
                     && ui
                         .add_enabled(
                             !effect_names.is_empty(),
@@ -1153,7 +1197,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         effect_names[0].clone(),
                     ));
                 }
-                if e.camera.is_none()
+                if !fixed
+                    && e.camera.is_none()
                     && ui
                         .button(format!("{}  Camera", icon::VIDEO_CAMERA))
                         .on_hover_text("Another view of the scene, for the game to look through")
@@ -1162,12 +1207,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     e.camera = Some(trino_scene::CameraComponent::default());
                 }
                 if let Some(schema) = &schema
+                    && !fixed
                     && !schema.kinds.is_empty()
                     && let Some(new) = props::kinds_menu(ui, schema)
                 {
                     block_edit = Some(BlockEdit::Add(new));
                 }
-                if e.model.is_some()
+                if !fixed
+                    && e.model.is_some()
                     && e.outline.is_none()
                     && ui
                         .button(format!("{}  Outline", icon::CIRCLE_DASHED))
@@ -1181,6 +1228,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 // A graph for its model (the first that animates it).
                 let model_path = e.model.as_ref().map(|m| m.path.clone());
                 if let Some(mp) = model_path
+                    && !fixed
                     && e.anim_graph.is_none()
                     && let Some((name, _)) = graphs.iter().find(|(_, d)| d.model_path() == mp)
                     && ui
@@ -1197,7 +1245,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         root_motion: true,
                     });
                 }
-                if e.sound.is_none()
+                if !fixed
+                    && e.sound.is_none()
                     && ui
                         .button(format!("{}  Sound source", icon::SPEAKER_HIGH))
                         .clicked()
@@ -1208,7 +1257,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .unwrap_or_else(|| "sounds/beep".into());
                     e.sound = Some(trino_scene::SoundComponent::new(first));
                 }
-                if e.vis.is_none() {
+                if !fixed && e.vis.is_none() {
                     if ui
                         .button(format!("{}  Cell (room)", icon::CUBE_TRANSPARENT))
                         .clicked()
@@ -1227,6 +1276,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         );
     });
     drop(own);
+    theme::unlock(ui);
     ui.add_space(8.0);
     // Text view (what the file stores) — the AI-facing side of the entity.
     egui::CollapsingHeader::new(RichText::new(format!("{}  RON", icon::CODE)).color(c::TEXT_WEAK))
@@ -1307,6 +1357,70 @@ fn asset_row(ui: &mut egui::Ui, row: Row, label: &str, path: &mut String, names:
             *path = to;
         }
     });
+}
+
+/// Why an instance of `prefab` can not be in the document of `kind`.
+fn circle(lib: &trino_scene::Library, kind: &DocKind, prefab: &str) -> Result<(), String> {
+    let mut one = Entity::new("");
+    one.prefab = Some(PrefabInstance::new(prefab));
+    no_circle(lib, kind, std::slice::from_ref(&one))
+}
+
+/// The sections of an entity an instance can say nothing of for a part of its
+/// prefab.
+const NOT_OF_A_PART: &[&str] = &[
+    "c-sprite",
+    "c-prefab",
+    "c-character",
+    "c-anim-graph",
+    "c-outline",
+    "c-glow",
+    "c-particles",
+    "c-camera",
+    "c-sound",
+    "c-vis",
+    "c-platforms",
+];
+
+/// Of which instance a part is, what the instance changes in it, and why the
+/// last edit of it was not taken.
+fn part_card(
+    ui: &mut egui::Ui,
+    lib: &trino_scene::Library,
+    part: &crate::parts::Shown,
+    refused: Option<&str>,
+    cmds: &mut Vec<Cmd>,
+) {
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(icon::PACKAGE).color(c::PREFAB));
+            let of = match part.whose {
+                Whose::Added => format!("Added in {}", part.name),
+                Whose::Prefab(_) => format!("A part of {}", part.name),
+            };
+            let link = egui::Button::new(of).truncate();
+            let hover = format!("An instance of {}: select it", part.says.path);
+            if ui.add(link).on_hover_text(hover).clicked() {
+                cmds.push(Cmd::Select(Some(part.instance.clone())));
+            }
+        });
+        ui.label(
+            RichText::new("Edits here are this instance's, not the prefab's.")
+                .size(11.5)
+                .color(c::TEXT_FAINT),
+        );
+        if let Some(why) = refused {
+            props::warn(ui, &format!("Not changed: {why}"));
+        }
+        if let Whose::Prefab(target) = &part.whose
+            && let Some(prefab) = lib.prefabs.get(&part.says.path)
+        {
+            let of = (&part.says, &part.instance[..]);
+            overrides::ui(ui, of, (lib, &prefab.root), Some(target), cmds);
+        }
+    });
+    ui.add_space(8.0);
 }
 
 /// The angles of `t`, and under them the exact rotation when it has one
@@ -2505,8 +2619,26 @@ fn prefab_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         icon::PACKAGE,
         c::PREFAB,
         logical.trim_start_matches("prefabs/"),
-        "Prefab",
+        if prefab.base.is_some() {
+            "Prefab variant"
+        } else {
+            "Prefab"
+        },
     );
+    if let Some(base) = &prefab.base {
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("A variant of").color(c::TEXT_WEAK));
+            let r = ui.button(&base.path).on_hover_text("Show it");
+            if r.clicked() {
+                app.cmds
+                    .push(Cmd::SelectAsset(AssetSel::Prefab(base.path.clone())));
+            }
+        });
+        if let Some(why) = app.lib.broken(logical) {
+            props::warn(ui, why);
+        }
+        ui.add_space(4.0);
+    }
     let instances = app.census().instances(logical);
     card().show(ui, |ui| {
         ui.label(
@@ -2544,7 +2676,72 @@ fn prefab_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         {
             app.cmds.push(Cmd::EditPrefab(logical.to_string()));
         }
+        if ui
+            .button(format!("{}  Create variant…", icon::GIT_BRANCH))
+            .clicked()
+        {
+            let of = crate::app::VariantOf::Prefab(logical.to_string());
+            app.cmds
+                .push(Cmd::Open(crate::dialogs::Dialog::make_variant(of, logical)));
+        }
     });
+}
+
+/// A variant's own entity: what it changes in its base. (Its parts are edited
+/// where they are, like an instance's.)
+fn variant(app: &mut App, ui: &mut egui::Ui) {
+    let Some(base) = app.doc.prefab_in().and_then(|p| p.base) else {
+        return;
+    };
+    header(
+        ui,
+        icon::GIT_BRANCH,
+        c::PREFAB,
+        &app.doc.title(),
+        "Prefab variant",
+    );
+    let mut cmds = Vec::new();
+    card().show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("It follows").color(c::TEXT_WEAK));
+            ui.label(RichText::new(&base.path).color(c::PREFAB));
+            let open = ui.button(format!("{} Open base", icon::PENCIL_SIMPLE));
+            let hover = "Edit what it is a variant of (this one is saved first)";
+            if open.on_hover_text(hover).clicked() {
+                cmds.push(Cmd::EditPrefab(base.path.clone()));
+            }
+        });
+        ui.label(
+            RichText::new(
+                "in all it does not change. Select a part to change it here: the base stays.",
+            )
+            .size(11.5)
+            .color(c::TEXT_FAINT),
+        );
+    });
+    ui.add_space(8.0);
+    let Some(prefab) = app.lib.prefabs.get(&base.path) else {
+        props::warn(ui, &format!("`{}` is not in the project", base.path));
+        app.cmds.append(&mut cmds);
+        return;
+    };
+    let title = "What it changes";
+    let glyph = icon::SLIDERS_HORIZONTAL;
+    let mut now = base.clone();
+    theme::component(ui, "c-variant", glyph, c::PREFAB, title, |ui| {
+        props::stale(ui, &prefab.root, &mut now);
+        let list = (&*app.lib, &prefab.root);
+        if !overrides::ui(ui, (&base, &[0]), list, None, &mut cmds) {
+            ui.label(RichText::new("Nothing yet").color(c::TEXT_FAINT));
+        }
+    });
+    if now != base
+        && let Some(mut e) = app.doc.scene.own(&[0])
+    {
+        e.prefab = Some(now);
+    }
+    app.cmds.append(&mut cmds);
 }
 
 fn sprite_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {

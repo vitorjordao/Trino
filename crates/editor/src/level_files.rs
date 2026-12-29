@@ -19,7 +19,7 @@ use trino_scene::level::{self, Level, Part, part_file, part_name_problem, read_p
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::same_head;
-use crate::doc::{Doc, DocKind, Saving, not_a_variant, text_of};
+use crate::doc::{Doc, DocKind, Saving, same_sort, text_of};
 
 /// A part of the level as it is on the screen, besides its entities.
 #[derive(Clone, Debug)]
@@ -1217,11 +1217,11 @@ impl Doc {
         if !refused.is_empty() {
             return Err(format!("nothing was saved: {}", refused.join("; ")));
         }
-        if let DocKind::Prefab { logical } = &self.kind {
-            // (It may be a variant since it was opened.)
+        if let DocKind::Prefab { logical, variant } = &self.kind {
+            // (It may be the other since it was opened.)
             let there = std::fs::read_to_string(&self.path).unwrap_or_default();
             if let Ok(there) = Prefab::from_ron(&there) {
-                not_a_variant(logical, &there).map_err(|e| {
+                same_sort(logical, *variant, &there).map_err(|e| {
                     format!("nothing was saved: {e}. Undo the edits here to leave it")
                 })?;
             }

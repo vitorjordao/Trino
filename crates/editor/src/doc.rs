@@ -31,9 +31,12 @@ const MAX_LOG: usize = 16;
 #[derive(Clone, Debug, PartialEq)]
 pub enum DocKind {
     Scene,
-    /// Editing `prefabs/<name>` (its root is `scene.entities[0]`).
+    /// Editing `prefabs/<name>` (its root is `scene.entities[0]`). A variant
+    /// is what it changes in its base: the entity is an instance of that, with
+    /// nothing else that is its own, and is edited as one is.
     Prefab {
         logical: String,
+        variant: bool,
     },
 }
 
@@ -107,9 +110,31 @@ impl Mark {
     }
 }
 
+/// What a step did besides its scene: to a prefab's file, which had one text
+/// and has another.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Beside {
+    pub logical: String,
+    pub file: PathBuf,
+    /// The text it had and has; `None`: there was no file.
+    pub was: Option<String>,
+    pub now: Option<String>,
+    /// What the library had of it before the step: for a `was` that does not
+    /// open, which is put back as text all the same.
+    pub known: Option<Box<Prefab>>,
+}
+
+impl Beside {
+    fn back(self) -> Beside {
+        let (was, now) = (self.now, self.was);
+        Beside { was, now, ..self }
+    }
+}
+
 /// An undo or redo step: what takes the scene there, the selection it had
-/// there, and the parts as they were.
-type Step = (Patch, Option<Vec<usize>>, Parts);
+/// there, the parts of the level as they were, and what it did besides (from
+/// `now`, it goes to `was`).
+type Step = (Patch, Option<Vec<usize>>, Parts, Option<Beside>);
 
 pub struct Doc {
     pub kind: DocKind,
@@ -143,7 +168,7 @@ pub struct Doc {
     /// The text of its own file when it was last read here, or written.
     pub disk_text: Arc<str>,
     /// The parts of a level in several files, and what else the files have
-    /// ([`crate::parts`]).
+    /// ([`crate::level_files`]).
     pub files: Files,
     /// Another number whenever what is known of the files changes.
     disk_rev: u64,
@@ -155,6 +180,10 @@ pub struct Doc {
     pub active: String,
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// What the next step does besides the scene, and what the last one that
+    /// was undone or redone asks for.
+    beside: Option<Beside>,
+    asked: Option<Beside>,
 }
 
 /// How many entities `list` holds, all the way down.
@@ -198,6 +227,8 @@ impl Doc {
             active: String::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            beside: None,
+            asked: None,
         }
     }
 
@@ -241,7 +272,7 @@ impl Doc {
     /// Take in what was edited since the last call: once a frame before the
     /// scene is resolved, and before a question is asked right after edits.
     pub fn sync(&mut self) {
-        if self.scene.touched().is_empty() {
+        if self.scene.touched().is_empty() || self.scene.is_open() {
             return;
         }
         let (places, now) = self.scene.take_touched();
@@ -354,11 +385,10 @@ impl Doc {
 
     /// Open a prefab for editing as a one-root scene.
     pub fn prefab(logical: String, path: PathBuf, prefab: &Prefab, disk_text: String) -> Self {
-        let mut scene = Scene::new(logical.clone());
-        scene.entities.push(prefab.root.clone());
-        let mut doc = Doc::scene(path, scene, disk_text);
-        doc.kind = DocKind::Prefab { logical };
-        doc.select_only(Some(vec![0]));
+        let variant = prefab.base.is_some();
+        let mut doc = Doc::scene(path, scene_of(&logical, prefab), disk_text);
+        doc.kind = DocKind::Prefab { logical, variant };
+        doc.select_only(Some(doc.root()));
         doc.before = doc.sel.active().cloned();
         doc
     }
@@ -386,7 +416,9 @@ impl Doc {
     /// The entity at `path` as it was before the edit in progress, or as it
     /// is without one.
     pub fn before_edit(&self, path: &[usize]) -> Option<&Entity> {
-        self.committed.scene.get(path)
+        // (A path of the scene with instances open is none of the committed one.)
+        let committed = &self.committed.scene;
+        committed.get(path).filter(|_| !self.scene.is_open())
     }
 
     /// An edit that moves things by as much, from where they were, has begun:
@@ -394,7 +426,7 @@ impl Doc {
     /// what [`before_edit`](Self::before_edit) says. The edit has changed the
     /// entity at `path` already, which was `was` (its children apart).
     pub fn begin_move(&mut self, path: &[usize], was: &Entity) {
-        if self.moving {
+        if self.moving || self.scene.is_open() {
             return;
         }
         let put = |scene: &mut Tracked, e: Entity| {
@@ -413,32 +445,73 @@ impl Doc {
         self.moving = false;
     }
 
-    /// Drop selections that no longer point at an entity that is shown.
+    /// Take back what was edited since the last [`sync`](Self::sync), which
+    /// may differ in `places` too.
+    pub(crate) fn take_back(&mut self, places: &Places) {
+        let (mut all, now) = self.scene.take_touched();
+        all.merge(places);
+        let _ = diff(now, &mut self.seen, &all).apply(now);
+        #[cfg(test)]
+        assert!(self.seen == self.scene, "an edit was not taken back");
+    }
+
+    /// Drop selections that no longer point at an entity that is shown, or at
+    /// a part of an instance ([`crate::parts`], which knows whether it has it).
     pub(crate) fn prune_selection(&mut self) {
         let away = self.away();
         let scene = &self.scene;
-        let part = |p: &[usize]| p.first().and_then(|r| scene.entities.get(*r));
-        self.sel.retain(|p| {
-            scene.get(p).is_some() && !part(p).is_some_and(|root| away.contains(&root.part))
-        });
+        let root = |p: &[usize]| p.first().and_then(|r| scene.entities.get(*r));
+        let there = |p: &[usize]| match crate::parts::split(p) {
+            Some((instance, _)) => scene.get(instance).is_some_and(|e| e.prefab.is_some()),
+            None => scene.get(p).is_some(),
+        };
+        self.sel
+            .retain(|p| there(p) && !root(p).is_some_and(|root| away.contains(&root.part)));
     }
 
     pub fn is_prefab(&self) -> bool {
         matches!(self.kind, DocKind::Prefab { .. })
     }
 
-    /// How references in it name its entities.
+    pub fn is_variant(&self) -> bool {
+        matches!(self.kind, DocKind::Prefab { variant: true, .. })
+    }
+
+    /// Where a prefab's root is: the entity, or the parts' own of a variant.
+    pub fn root(&self) -> Vec<usize> {
+        match (self.is_variant(), self.scene.is_open()) {
+            (false, _) => vec![0],
+            (true, false) => vec![0, crate::parts::PARTS],
+            (true, true) => vec![0, 0],
+        }
+    }
+
+    /// Is `path` a prefab's root? (The one thing it can not be without.)
+    pub fn is_root(&self, path: &[usize]) -> bool {
+        self.is_prefab() && (path == [0] || path == self.root())
+    }
+
+    /// The prefab a document is, as its file has it.
+    pub fn prefab_in(&self) -> Option<Prefab> {
+        let DocKind::Prefab { variant, .. } = self.kind else {
+            return None;
+        };
+        Some(prefab_of(variant, &self.scene))
+    }
+
+    /// How references in it name its entities. (A variant's are an
+    /// instance's.)
     pub fn refs(&self) -> Refs {
         match self.kind {
-            DocKind::Prefab { .. } => Refs::Prefab,
-            DocKind::Scene => Refs::Scene,
+            DocKind::Prefab { variant: false, .. } => Refs::Prefab,
+            _ => Refs::Scene,
         }
     }
 
     pub fn title(&self) -> String {
         match &self.kind {
             DocKind::Scene => self.scene.name.clone(),
-            DocKind::Prefab { logical } => logical.clone(),
+            DocKind::Prefab { logical, .. } => logical.clone(),
         }
     }
 
@@ -513,9 +586,10 @@ impl Doc {
     fn push_undo(&mut self) {
         self.edits += 1;
         let back = self.committed.catch_up(self.scene.take_touched().1);
+        let beside = self.beside.take();
         let before = std::mem::replace(&mut self.before, self.sel.active().cloned());
         let parts = std::mem::replace(&mut self.committed.parts, self.files.shown().clone());
-        self.undo.push((back, before, parts));
+        self.undo.push((back, before, parts, beside));
         if self.undo.len() > MAX_UNDO {
             self.undo.remove(0);
         }
@@ -525,6 +599,10 @@ impl Doc {
     /// Record an undo step if the scene changed and the user is done
     /// interacting (`settled`). Returns true when a step was recorded.
     pub fn commit(&mut self, settled: bool) -> bool {
+        // (With instances open the scene is no version of the document.)
+        if self.scene.is_open() {
+            return false;
+        }
         self.sync();
         self.moving &= !settled;
         if !self.differs(&self.committed) {
@@ -537,6 +615,20 @@ impl Doc {
         self.push_undo();
         self.let_go();
         true
+    }
+
+    /// The edits that are not a step yet, one at least, did this besides: they
+    /// are one now.
+    pub fn commit_with(&mut self, beside: Beside) {
+        self.beside = Some(beside);
+        if !self.commit(true) {
+            self.beside = None;
+        }
+    }
+
+    /// What the last undo or redo is to do besides the scene, asked once.
+    pub fn take_asked(&mut self) -> Option<Beside> {
+        self.asked.take()
     }
 
     pub fn can_undo(&self) -> bool {
@@ -576,19 +668,22 @@ impl Doc {
             *below = edit.clone().then(std::mem::take(below));
         }
         let edit = self.scene.apply(edit);
-        let (back, selected, parts) = self.go(step);
-        self.undo.push((back.then(edit), selected, parts));
+        let (back, selected, parts, beside) = self.go(step);
+        self.undo.push((back.then(edit), selected, parts, beside));
         self.let_go();
         true
     }
 
     /// Take the scene, all of it committed, where `step` leads. What comes
     /// back leads here.
-    fn go(&mut self, (patch, selected, parts): Step) -> Step {
+    fn go(&mut self, (patch, selected, parts, beside): Step) -> Step {
         self.edits += 1;
         let listed = self.scene.parts.clone();
         let here = self.files.shown().clone();
-        let back = (self.scene.apply(patch), self.sel.active().cloned(), here);
+        self.asked = beside.clone();
+        let beside = beside.map(Beside::back);
+        let selected_here = self.sel.active().cloned();
+        let back = (self.scene.apply(patch), selected_here, here, beside);
         self.show(parts);
         self.sync();
         self.listed_again(&listed);
@@ -601,17 +696,36 @@ impl Doc {
     }
 }
 
-/// `prefab`, the file of `logical`, can be a document: a variant can not. It
-/// would open as the tree worked out from its base, and a save would write
-/// that in the place of what it changes.
-pub fn not_a_variant(logical: &str, prefab: &Prefab) -> Result<(), String> {
-    match &prefab.base {
-        None => Ok(()),
-        Some(base) => Err(format!(
-            "`{logical}` is a variant of `{}`, which the editor does not open yet: edit its \
-             file as text (or an instance of it, and Apply overrides)",
+/// `there`, the file of `logical`, is what is about to be written over it, a
+/// `variant` or a whole prefab. One that became the other since says other
+/// things, and they would be gone.
+pub fn same_sort(logical: &str, variant: bool, there: &Prefab) -> Result<(), String> {
+    match (&there.base, variant) {
+        (Some(base), false) => Err(format!(
+            "`{logical}` is a variant of `{}` in its file now, and a whole prefab here",
             base.path
         )),
+        (None, true) => Err(format!(
+            "`{logical}` is a whole prefab in its file now, and a variant here"
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The scene a prefab is edited as.
+pub fn scene_of(logical: &str, prefab: &Prefab) -> Scene {
+    let mut scene = Scene::new(logical);
+    let name = logical.rsplit('/').next().unwrap_or(logical);
+    scene.entities.push(prefab.as_written(name).into_owned());
+    scene
+}
+
+/// The prefab a scene is that one is edited as.
+fn prefab_of(variant: bool, scene: &Scene) -> Prefab {
+    let root = scene.entities.first();
+    match root.and_then(|e| e.prefab.as_ref()).filter(|_| variant) {
+        Some(base) => Prefab::variant(base.clone()),
+        None => Prefab::new(root.cloned().unwrap_or_else(|| Entity::new("root"))),
     }
 }
 
@@ -619,10 +733,7 @@ pub fn not_a_variant(logical: &str, prefab: &Prefab) -> Result<(), String> {
 pub fn text_of(kind: &DocKind, scene: &Scene, disk_text: &str) -> String {
     match kind {
         DocKind::Scene => scene.to_ron_over(disk_text),
-        DocKind::Prefab { .. } => {
-            let root = scene.entities.first().cloned();
-            Prefab::new(root.unwrap_or_else(|| Entity::new("root"))).to_ron_over(disk_text)
-        }
+        DocKind::Prefab { variant, .. } => prefab_of(*variant, scene).to_ron_over(disk_text),
     }
 }
 

@@ -317,6 +317,36 @@ mod tests {
         resolve_for(s, &Library::default(), 0.0, Target::Pc)
     }
 
+    /// Its items are said to be the parts' while one of these is selected: the
+    /// view goes by the item, and finds it again once they are not.
+    #[test]
+    fn a_view_through_an_instances_camera_goes_on_when_a_part_is_selected() {
+        let mut lib = Library::default();
+        let mut root = Entity::new("mast");
+        root.children = scene().entities;
+        lib.insert_prefab("prefabs/mast", trino_scene::Prefab::new(root));
+        let mut s = Scene::new("t");
+        let mut e = Entity::new("one");
+        e.prefab = Some(trino_scene::PrefabInstance::new("prefabs/mast"));
+        s.entities.push(e);
+        let closed = resolve_for(&s, &lib, 0.0, Target::Pc);
+        let mut view = OrbitCam::default();
+        let mut t = Through::new(&closed, &(vec![0], 1), view).unwrap();
+        t.follow(&closed, &mut view);
+        assert_eq!(t.name(), "b");
+        let mut open = resolve_for(&s, &lib, 0.0, Target::Pc);
+        for (n, item) in open.items.iter_mut().enumerate() {
+            item.owner = vec![0, 0, n];
+        }
+        t.follow(&open, &mut view);
+        assert_eq!(
+            (t.name(), closed.items[t.item].name.as_str()),
+            ("b", "one/mast/b")
+        );
+        t.keep(Some(&[0]), &s, &closed).unwrap();
+        assert_eq!(t.name(), "b");
+    }
+
     #[test]
     fn a_view_through_a_camera_follows_it_until_somebody_moves_the_view() {
         let mut s = scene();

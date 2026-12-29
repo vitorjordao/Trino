@@ -363,6 +363,57 @@ fn inns() -> Library {
     lib
 }
 
+/// So does what an instance adds under a part (issue #334), with the portals in
+/// it.
+#[test]
+fn what_an_instance_adds_follows_too() {
+    let mut blade = with("blade", vec![Entity::new("tip")]);
+    let two = vec![field("to", to("gate")), field("own", to("./arm"))];
+    blade.children[0].props = Some(block("x", two));
+    let mut hole = Entity::new("hole");
+    hole.vis = Some(VisComponent::Portal {
+        size: [1.0; 3],
+        a: "gate".into(),
+        b: "yard".into(),
+    });
+    let mut inst = PrefabInstance::new("prefabs/lamp");
+    inst.overrides.push(Override {
+        target: "arm".into(),
+        added: vec![blade, hole],
+        ..Default::default()
+    });
+    let mut lamp = Entity::new("lamp");
+    lamp.prefab = Some(inst);
+    let mut gate = Entity::new("gate");
+    gate.vis = Some(VisComponent::Cell {
+        size: [1.0; 3],
+        groups: Vec::new(),
+    });
+    let mut s = Scene::new("t");
+    s.entities = vec![gate, lamp];
+    s.duplicate(
+        &[vec![0], vec![1]],
+        Refs::Scene,
+        &Library::default(),
+        |_| (),
+    );
+    let of = |at: usize| {
+        let added = &s.entities[at].prefab.as_ref().unwrap().overrides[0].added;
+        let fields = &added[0].children[0].props.as_ref().unwrap().fields;
+        let mut all: Vec<String> = fields
+            .iter()
+            .flat_map(|f| f.value.refs())
+            .cloned()
+            .collect();
+        if let Some(VisComponent::Portal { a, b, .. }) = &added[1].vis {
+            all.extend([a.clone(), b.clone()]);
+        }
+        all
+    };
+    assert_eq!(of(2), ["gate", "./arm", "gate", "yard"]);
+    assert_eq!(of(3), ["gate-2", "./arm", "gate-2", "yard"]);
+}
+
 /// A portal names its cells by the end of their paths.
 #[test]
 fn a_portal_joins_the_cells_copied_with_it() {

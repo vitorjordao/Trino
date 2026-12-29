@@ -740,6 +740,14 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
         {
             app.cmds.push(Cmd::EditPrefab(l.clone()));
         }
+        if let Some(AssetSel::Prefab(l)) = &sel
+            && ui
+                .button(format!("{}  Create variant…", icon::GIT_BRANCH))
+                .clicked()
+        {
+            let of = crate::app::VariantOf::Prefab(l.clone());
+            app.cmds.push(Cmd::Open(Dialog::make_variant(of, l)));
+        }
         if let Some(AssetSel::Material(l)) = &sel
             && ui.button(format!("{}  Duplicate", icon::COPY)).clicked()
         {

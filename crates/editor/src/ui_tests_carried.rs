@@ -340,7 +340,7 @@ fn the_new_widgets_fit_a_small_window() {
         // The picture's button, all of it in the view.
         let view = scene_proj(&h).rect;
         let all = widgets(&h, Some(&h.ctx));
-        let eyes = all.iter().filter(|w| w.label == icon::EYE);
+        let eyes = all.iter().filter(|w| w.label == "Look through this camera");
         let inside: Vec<_> = eyes.filter(|w| view.intersects(w.rect)).collect();
         let whole = |w: &&crate::layout_audit::Widget| w.visible == w.rect;
         let count = inside.iter().filter(|w| whole(w)).count();

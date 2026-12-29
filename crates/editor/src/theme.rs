@@ -270,6 +270,22 @@ pub fn section_title(ui: &mut egui::Ui, glyph: &str, text: &str) {
     );
 }
 
+/// The sections that only show what they have, by id, and why.
+#[derive(Clone)]
+struct Locked(&'static [&'static str], String);
+
+const LOCKED: &str = "sections nobody can edit";
+
+/// From here to [`unlock`], the [`component`]s called one of `ids` show what
+/// they have and take no edit; `why` is said in them.
+pub fn lock(ui: &egui::Ui, ids: &'static [&'static str], why: String) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::new(LOCKED), Locked(ids, why)));
+}
+
+pub fn unlock(ui: &egui::Ui) {
+    ui.data_mut(|d| d.remove::<Locked>(egui::Id::new(LOCKED)));
+}
+
 /// A card-like collapsible component section (inspector).
 pub fn component<R>(
     ui: &mut egui::Ui,
@@ -318,6 +334,11 @@ pub fn component_open<R>(
                 .default_open(open)
                 .show(ui, |ui| {
                     ui.add_space(4.0);
+                    let locked = ui.data(|d| d.get_temp::<Locked>(egui::Id::new(LOCKED)));
+                    if let Some(Locked(_, why)) = locked.filter(|l| l.0.contains(&id)) {
+                        ui.label(RichText::new(why).size(11.5).color(c::TEXT_FAINT));
+                        ui.disable();
+                    }
                     out = Some(add(ui));
                 });
             if cut {

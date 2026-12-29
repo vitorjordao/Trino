@@ -77,6 +77,7 @@ mod overlay;
 mod pacing;
 mod palette;
 mod panels;
+mod parts;
 mod play;
 mod play_game;
 mod preview;
@@ -117,6 +118,8 @@ mod ui_tests_level_files;
 mod ui_tests_materials;
 #[cfg(test)]
 mod ui_tests_multi;
+#[cfg(test)]
+mod ui_tests_overrides;
 #[cfg(test)]
 mod ui_tests_paths;
 #[cfg(test)]

@@ -1196,10 +1196,14 @@ since #122.
     nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
   - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
     file's prefabs around it (`prefab::Around`), or a prefab under a part of itself is a false circle.
-  - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
+  - Editor (ADR 0103 §6, the `editor` skill): `parts.rs` opens the instance around whatever edits a part
+    (`with_parts`, `run`), so panels and commands have no case for one; a new `Cmd` with a path goes in
+    `Cmd::{each_path, works_on}`. `panels/overrides.rs` is the list; an apply is one undo step with the prefab's
+    file in it (`doc::Beside`). A variant is `DocKind::Prefab { variant: true }`: ask `Doc::{root, is_root, refs}`,
+    never `[0]`. A file that changed between variant and whole is not written over (`doc::same_sort`).
   - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept,prefab_told}.rs` (helpers in
     `prefabs/mod.rs`), and `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a
-    change here).
+    change here); `crates/editor/src/ui_tests_overrides.rs`.
 - **Levels in several files (2026-12-28, ADR 0105, issue #337):** scene v17 for a scene with `parts:
   ["valley/north", ..]` (scene files in its folder or below); prefabs and TSCN unchanged.
   - `Scene::load` joins them into what one file would be (`parts` empty): read a scene **file** with it.

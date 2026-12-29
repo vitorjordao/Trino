@@ -597,6 +597,15 @@ impl Doc {
         matches!(now, Some(What::Gone(_) | What::Broken(..)))
     }
 
+    /// Is there something of the document's own to write: an edit, or a file
+    /// that is gone? (Another program's text alone is not.)
+    pub(crate) fn has_own_work(&self) -> bool {
+        let gone = |now: &Now| matches!(now.what, What::Gone(_));
+        self.dirty()
+            && (self.files.now.values().any(gone)
+                || self.level_files().iter().any(|name| self.edited(name)))
+    }
+
     /// Its own file is at `path` from now on.
     pub fn is_at(&mut self, path: PathBuf) {
         self.files.own_at.get_or_insert_with(|| self.path.clone());
@@ -1194,7 +1203,7 @@ impl Doc {
         for (_, file, ..) in &texts {
             if let Some(other) = to.insert(written_to(file), file) {
                 return Err(format!(
-                    "not saved: {} and {} are one file",
+                    "nothing was saved: {} and {} are one file",
                     other.display(),
                     file.display()
                 ));
@@ -1206,14 +1215,15 @@ impl Doc {
             .map(|(name, _, text, _)| self.may_write_file(name, Some(text), by));
         let refused: Vec<String> = may.filter_map(Result::err).collect();
         if !refused.is_empty() {
-            return Err(format!("not saved: {}", refused.join("; ")));
+            return Err(format!("nothing was saved: {}", refused.join("; ")));
         }
         if let DocKind::Prefab { logical } = &self.kind {
             // (It may be a variant since it was opened.)
             let there = std::fs::read_to_string(&self.path).unwrap_or_default();
             if let Ok(there) = Prefab::from_ron(&there) {
-                not_a_variant(logical, &there)
-                    .map_err(|e| format!("not saved: {e}. Undo the edits here to leave it"))?;
+                not_a_variant(logical, &there).map_err(|e| {
+                    format!("nothing was saved: {e}. Undo the edits here to leave it")
+                })?;
             }
         }
         let all: Vec<String> = texts.iter().map(|(n, ..)| self.label(n)).collect();

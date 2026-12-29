@@ -1118,6 +1118,9 @@ fn a_text_refused_once_is_not_saved_over_in_silence() {
     let i = behind.position(|d| d.path == std::path::Path::new(FILE));
     h.state_mut().cmds.push(Cmd::CloseScene(i.unwrap()));
     h.run_steps(3);
+    // The file has what was not shown: closing asks.
+    click(&mut h, "Don't Save");
+    h.run_steps(3);
     h.state_mut().cmds.push(Cmd::OpenScene(FILE.into()));
     h.run_steps(3);
     assert!(h.state().doc.scene == other);
@@ -1404,7 +1407,7 @@ fn play_never_runs_what_is_not_shown() {
     // The edits it was refused over are undone.
     let theirs = refused(&mut h, &tmp);
     undo(&mut h);
-    assert!(!h.state().doc.dirty());
+    assert!(h.state().doc.dirty());
     not_played(&mut h, "File › Revert", "edits");
     assert_eq!(read(), theirs);
     // It said that a save replaces it.

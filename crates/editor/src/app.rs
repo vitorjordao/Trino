@@ -2692,7 +2692,9 @@ impl App {
                 if !self.doc.is_prefab() {
                     return Ok(());
                 }
-                if self.doc.dirty() {
+                // (With nothing of its own to write, another program's text is
+                // left as it is, and there is nothing to stay for.)
+                if self.doc.has_own_work() {
                     self.save_doc(Saving::OnTheWay)?;
                 }
                 if let Some(scene) = self.parked.take() {

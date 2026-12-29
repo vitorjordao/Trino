@@ -74,7 +74,10 @@ impl Mark {
     /// Ask again, `now` being the scene, which may differ in `places` too.
     fn look(&mut self, now: &mut Scene, places: &Places) {
         self.places.merge(places);
-        let still = self.differs.as_ref();
+        // (Not in a level: whether it is only the order of the roots is asked
+        // of what was just looked at.)
+        let level = self.by_file && !now.parts.is_empty();
+        let still = self.differs.as_ref().filter(|_| !level);
         if !still.is_some_and(|d| d.holds(now, &mut self.scene)) {
             self.differs = self.places.difference(now, &mut self.scene);
         }

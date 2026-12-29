@@ -59,6 +59,8 @@ mod groups;
 mod index;
 mod kept;
 #[cfg(test)]
+mod large_project;
+#[cfg(test)]
 mod large_scene;
 mod later;
 mod launcher;

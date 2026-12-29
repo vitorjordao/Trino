@@ -62,7 +62,8 @@ several entities are copied.
    ask for replaces it. Otherwise the first one is refused with what to do, and the next one replaces it. A save
    on the way to something else, which is Play or going back from a prefab, never does, and what it was on the
    way to does not happen. Play is refused with nothing to save too: the game reads the file, so it would run
-   what is not on the screen. A text that cannot be read is never replaced, by any save: somebody is mending it.
+   what is not on the screen. Going back from a prefab with nothing of its own to write saves nothing, and
+   goes: the other program's text stays. A text that cannot be read is never replaced, by any save: somebody is mending it.
    A prefab whose file cannot be read is not opened, since the library still has the one before it, and nothing
    writes over it from the scene. ADR 0105 section 5 holds the same for each file of a level.
 

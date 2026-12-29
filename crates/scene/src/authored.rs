@@ -245,7 +245,7 @@ impl<'a> Walk<'a, '_> {
         let here = self.push(Cow::Owned(e), Some(parent), Some(root), owner);
         self.instance(here, owner);
         // (By where they are before they move.)
-        let files = children.iter().map(|c| self.around.file_of(c));
+        let files = children.iter().map(|c| self.around.file_of_last(c));
         let files: Vec<Option<usize>> = files.collect();
         for (c, file) in children.into_iter().zip(files) {
             let out = self.around.go(file);

@@ -962,7 +962,8 @@ impl Around {
 
     /// Go into `inst`, `root` being what it expands to and `prefab` the tree of
     /// its prefab. `root` keeps its place until [`Around::leave`], which gets
-    /// what this returns.
+    /// what this returns; or each entity of it does until it is asked about
+    /// with [`Around::file_of_last`].
     pub fn enter(
         &mut self,
         inst: &PrefabInstance,
@@ -978,13 +979,21 @@ impl Around {
 
     pub fn leave(&mut self, added: HashSet<*const Entity>) {
         self.prefabs.pop();
-        self.added.retain(|e, _| !added.contains(e));
+        for e in added {
+            self.added.remove(&e);
+        }
     }
 
     /// For `e`, one that an instance adds: how many of the prefabs are around
     /// the file it is written in.
     pub fn file_of(&self, e: &Entity) -> Option<usize> {
         self.added.get(&std::ptr::from_ref(e)).copied()
+    }
+
+    /// The same for one that moves now, asked once: another entity may come to
+    /// where it was.
+    pub fn file_of_last(&mut self, e: &Entity) -> Option<usize> {
+        self.added.remove(&std::ptr::from_ref(e))
     }
 
     /// Go to an entity of that file, from the one that holds it. The prefabs
@@ -1040,4 +1049,40 @@ fn added_in(prefab: &Entity, overrides: &[Override], tree: &Entity) -> HashSet<*
         out.extend(e.children[own..].iter().map(std::ptr::from_ref));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is known of an entity goes by its address, where another may come
+    /// to be: nothing is kept of one that is gone.
+    #[test]
+    fn nothing_is_known_of_an_instance_that_was_left() {
+        let mut inst = PrefabInstance::new("a");
+        let mut more = Entity::new("more");
+        more.prefab = Some(PrefabInstance::new("b"));
+        inst.overrides.push(Override {
+            added: vec![more; 2],
+            ..Default::default()
+        });
+        let prefab = Entity::new("a");
+        let mut tree = prefab.clone();
+        apply_overrides(&mut tree, &inst.overrides);
+
+        let mut around = Around::default();
+        let added = around.enter(&inst, &prefab, &tree);
+        let [one, other] = &tree.children[..] else {
+            panic!("two were added");
+        };
+        assert_eq!(around.file_of(one), Some(0));
+        assert_eq!(around.file_of_last(one), Some(0));
+        assert_eq!(
+            (around.file_of(one), around.file_of(other)),
+            (None, Some(0))
+        );
+        around.leave(added);
+        assert_eq!(around.file_of(other), None);
+        assert!(around.added.is_empty() && around.prefabs.is_empty());
+    }
 }

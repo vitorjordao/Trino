@@ -426,6 +426,17 @@ fn a_portal_joins_the_cells_of_what_an_instance_adds() {
     }
 }
 
+/// The first part of a prefab is not the first child its instance has beside
+/// them: a copy of that child has no cell of the prefab in it.
+#[test]
+fn a_part_of_a_prefab_is_not_a_child_of_its_instance() {
+    let mut s = Scene::new("t");
+    s.entities = vec![instance("inn", "inn")];
+    s.entities[0].children = vec![with("yard", vec![portal("door", "bar", "bar")])];
+    s.duplicate(&[vec![0, 0]], Refs::Scene, &inns(), |_| ());
+    assert_eq!(ends(&s, &[0, 1, 0]), ["bar", "bar"], "as it was written");
+}
+
 /// `s`, with a mark on each entity of the root.
 fn marked(s: &Scene) -> Scene {
     let mut s = s.clone();

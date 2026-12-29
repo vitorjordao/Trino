@@ -901,7 +901,7 @@ fn went(a: &mut Scene, b: &mut Scene, path: &[usize]) -> bool {
         && b.get_mut(&at).is_some_and(|o| {
             // (A root that went under another has no file of a level any more.)
             let place = std::mem::replace(&mut e.transform, o.transform);
-            let file = std::mem::replace(&mut e.part, o.part.clone());
+            let file = std::mem::replace(&mut e.part, o.part);
             let same = e == *o;
             (e.transform, e.part) = (place, file);
             same
@@ -1286,6 +1286,8 @@ mod tests {
             s.entities.extend((0..copies).map(|_| of("eye", 1.0, 1)));
             let under = |s: &mut Scene| {
                 assert!(s.move_to(&[vec![1]], Some(&[0]), 0).is_some());
+                // (Where it was in the world.)
+                s.entities[0].children[0].transform.pos[0] = -3.0;
                 assert_eq!(s.entities[0].children[0].part, 0);
             };
             // (Of two equal in all, nobody can tell which went.)

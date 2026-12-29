@@ -478,10 +478,12 @@ impl Keeper {
         let files = changed(&doc.kind, &doc.path, scene, &doc.disk_text, &doc.files);
         // A file with nothing of the person's is offered to nobody: a document
         // is unsaved for another program's text too, with their edits undone.
-        // (But for one a save of it left half written.)
-        let theirs = files
-            .into_iter()
-            .filter(|c| doc.files.left_half(c.part) || !doc.files.as_read(&doc.kind, c));
+        // (And for one that is gone or that a save of it left half written:
+        // what is here is the only whole copy.)
+        let theirs = files.into_iter().filter(|c| {
+            let only = doc.files.left_half(c.part) || doc.files.is_gone(c.part);
+            only || !doc.files.as_read(&doc.kind, c)
+        });
         let edited = theirs.map(|c| Edited {
             of: (c.file, c.part.map(|_| doc.path.clone())),
             prefab: match &doc.kind {
@@ -923,8 +925,8 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::doc::text_of;
-    use crate::level_files::Outside;
+    use crate::doc::{Saving, text_of};
+    use crate::level_files::{CUT, Outside};
     use trino_scene::Entity;
 
     fn doc(root: &Path, file: &str, x: f32) -> Doc {
@@ -1027,6 +1029,69 @@ mod tests {
         a.wait();
         drop(a);
         left_by_the_dead(root, 0);
+    }
+
+    /// What is on the screen is the only whole copy of a file that is gone,
+    /// and of one a save left half written: both are kept, with no edit too,
+    /// and recovered.
+    #[test]
+    fn a_file_the_disk_has_not_whole_is_kept_with_no_edit() {
+        const ISLE: &str = r#"(version: 17, name: "isle", parts: ["north"], entities: [
+    (name: "start"),
+])"#;
+        const NORTH: &str = r#"(version: 11, name: "north", entities: [(name: "tower")])"#;
+        for half in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path();
+            let isle = root.join("isle.scene.ron");
+            let north = root.join("north.scene.ron");
+            std::fs::write(&isle, ISLE).unwrap();
+            std::fs::write(&north, NORTH).unwrap();
+            let mut d = Doc::open(isle.clone(), ISLE.into()).unwrap();
+            if half {
+                let tower = find(&d, "tower");
+                d.scene.get_mut(&tower).unwrap().transform.pos[0] = 2.0;
+                d.commit(true);
+                CUT.set(Some(20));
+                assert!(d.save(Saving::Asked).is_err());
+                assert!(d.undo());
+            } else {
+                std::fs::remove_file(&north).unwrap();
+                assert_eq!(d.outside(&north), Outside::Gone);
+            }
+            drop(keep(root, std::slice::from_ref(&d)));
+            let left = left_by_the_dead(root, 1);
+            assert_eq!(left[0].level.as_ref().map(|l| &*l.1), Some("north"));
+            // The next editor finds the level without it, and writes it.
+            if !half {
+                let mut next = Doc::open(isle, ISLE.into()).unwrap();
+                let kept = Scene::from_ron(&left[0].text).unwrap();
+                next.recover_file(Some("north"), kept).unwrap();
+                next.save(Saving::Asked).unwrap();
+                let back = Scene::from_ron(&std::fs::read_to_string(&north).unwrap());
+                assert_eq!(back.unwrap().entities[0].name, "tower");
+            }
+        }
+    }
+
+    fn find(d: &Doc, name: &str) -> Vec<usize> {
+        let at = d.scene.entities.iter().position(|e| e.name == name);
+        vec![at.unwrap()]
+    }
+
+    /// The same for a document of one file.
+    #[test]
+    fn a_deleted_scene_is_kept_with_no_edit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut d = doc(root, "scenes/a.scene.ron", 0.0);
+        d.path = root.join("scenes/a.scene.ron");
+        std::fs::remove_file(&d.path).unwrap();
+        let path = d.path.clone();
+        assert_eq!(d.outside(&path), Outside::Gone);
+        drop(keep(root, std::slice::from_ref(&d)));
+        let left = left_by_the_dead(root, 1);
+        assert_eq!(moved(&left[0]), 0.0);
     }
 
     #[test]

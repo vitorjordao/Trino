@@ -288,6 +288,12 @@ impl Files {
         now.is_some_and(|n| n.told == Told::Ours)
     }
 
+    /// Is there no file of `part` any more (none: the document's own)?
+    pub(crate) fn is_gone(&self, part: Option<&str>) -> bool {
+        let now = self.now.get(part.unwrap_or(OWN));
+        now.is_some_and(|n| matches!(n.what, What::Gone(_)))
+    }
+
     /// Is what a save would write of `file` what was last read of it? (Its
     /// text, or with another program's beside it, what that says: a save of an
     /// older version writes the number of this one.)

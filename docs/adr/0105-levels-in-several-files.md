@@ -151,7 +151,8 @@ a console's RAM by it:
 - **A file changed outside is read alone**: the edits of the others stay, unsaved. A part with edits of its own is
   left as it is, like a scene; so is the level's own file when it no longer lists a part that has edits. A part that is
   a link is followed at the file it leads to. A copy kept for after a crash is of one file as well, and only of
-  a file with an edit in it, or one that a save left half written.
+  a file with an edit in it, one that is gone, or one that a save left half written: what is on the screen is
+  then the only whole copy of the last two, edits or none.
 - **The order between roots of two files is in no file**, so changing only that is an undo step and nothing to save.
 - **The file picked in its row takes what is created**; a child is in its parent's. Entities change file by
   the row's menu, or by a drop: on a file's row, between the roots of another file, or on an entity of it. A part

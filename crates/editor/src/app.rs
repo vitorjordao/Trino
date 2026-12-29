@@ -25,8 +25,8 @@ use crate::doc::{Doc, DocKind, Saving};
 use crate::index::{self, Index};
 use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
+use crate::level_files::{Outside, Written};
 use crate::log::{Level, Log};
-use crate::parts::{Outside, Written};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
@@ -2287,14 +2287,14 @@ impl App {
     /// Was the text the file at `path` has kept out for edits that are gone
     /// now? (The same text may come again: an undo, and a second save.)
     fn takes_now(&self, path: &Path) -> bool {
-        let real = crate::parts::real(path);
+        let real = crate::level_files::real(path);
         self.docs().any(|d| d.takes_now(path) || d.takes_now(&real))
     }
 
     /// `path` changed on disk: the documents it is of (a scene's own tab and a
     /// level it is a part of, by this name or a link's) follow.
     fn external_doc_change(&mut self, path: &Path) {
-        let real = crate::parts::real(path);
+        let real = crate::level_files::real(path);
         // (Those in a background tab too: switching back to one must not show,
         // and later save, the old content.)
         let docs = std::iter::once(&mut self.doc)

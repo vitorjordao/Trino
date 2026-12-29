@@ -28,8 +28,8 @@ use trino_scene::Scene;
 use crate::app::{App, Cmd};
 use crate::changes::{Patch, Places, copied};
 use crate::doc::{Doc, DocKind};
+use crate::level_files::{Files, changed};
 use crate::log::Level;
-use crate::parts::{Files, changed};
 use crate::theme::{self, c, icon};
 
 /// In the project's build tree: never committed, gone with `target/`.

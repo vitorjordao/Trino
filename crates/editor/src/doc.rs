@@ -21,7 +21,7 @@ use trino_scene::clip::Refs;
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Difference, Patch, Places, Tracked, carry, diff, new_rev, same_head};
-use crate::parts::{Files, Parts, same_parts, same_roots};
+use crate::level_files::{Files, Parts, same_parts, same_roots};
 use crate::selection::Selection;
 
 const MAX_UNDO: usize = 200;
@@ -629,7 +629,7 @@ pub fn text_of(kind: &DocKind, scene: &Scene, disk_text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::parts::Outside;
+    use crate::level_files::Outside;
 
     fn doc() -> Doc {
         let mut s = Scene::new("t");

@@ -750,7 +750,7 @@ fn the_question_on_closing_reads_the_level_once() {
     let Some((mut h, _tmp, repo)) = isle(WIDE) else {
         return;
     };
-    let texts = || crate::parts::WORKED_OUT.get();
+    let texts = || crate::level_files::WORKED_OUT.get();
     nudge(&mut h, "boat");
     let before = texts();
     h.run_steps(5);

@@ -13,7 +13,7 @@ use trino_scene::{Entity, Scene};
 
 use crate::doc::{Doc, Saving};
 use crate::edits::Dice;
-use crate::parts::Outside;
+use crate::level_files::Outside;
 
 const OWN: &str = "isle";
 /// The files there may be, the level's own first.

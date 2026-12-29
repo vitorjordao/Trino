@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::prefab::{Prefab, PrefabInstance, apply_overrides};
+use crate::prefab::{Around, Prefab, PrefabInstance, apply_overrides};
 use crate::{Entity, MaterialDef, Scene};
 
 pub const MATERIALS_DIR: &str = "assets/materials";
@@ -262,23 +262,21 @@ impl Library {
         .collect()
     }
 
-    /// Tell `f` what `instance` expands to, inside the prefabs of `stack`, which
-    /// has this one too meanwhile. Not when it is one of them (a prefab that
-    /// contains itself) nor deeper than prefabs are resolved: a scene draws
-    /// nothing there.
+    /// Tell `f` what `instance` expands to, with its prefab `around` too
+    /// meanwhile. Not in a circle, where a scene draws nothing.
     pub(crate) fn inside(
         &self,
         instance: &PrefabInstance,
-        stack: &mut Vec<String>,
-        f: impl FnOnce(&Entity, &mut Vec<String>),
+        around: &mut Around,
+        f: impl FnOnce(&Entity, &mut Around),
     ) {
-        if stack.len() >= crate::resolve::MAX_PREFAB_DEPTH || stack.contains(&instance.path) {
+        if around.is_circle(&instance.path) {
             return;
         }
         if let Ok((root, _)) = self.expand(instance) {
-            stack.push(instance.path.clone());
-            f(&root, stack);
-            stack.pop();
+            let added = around.enter(instance, &self.prefabs[&instance.path].root, &root);
+            f(&root, around);
+            around.leave(added);
         }
     }
 

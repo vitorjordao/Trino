@@ -30,6 +30,10 @@ several entities are copied.
    in the path of no other cell, so no portal joins another room by it. When the cell a portal means is not
    copied, but one that is ends the same, the text of the copy has the whole path after a `/` (`/room`), and
    pasting takes the `/` off.
+
+   What an instance adds to its prefab is copied with it, and its references, cells and portals are the
+   copy's as any others, those of an instance that an instance adds too. What is a prefab inside itself is
+   one rule, `prefab::Around`, for the resolver, `authored`, copies and the search (ADR 0103).
 2. **The text of a copy says where it is from.** The clipboard holds RON, as before: one entity alone
    (any reader of an entity still reads it), several as a list. Its first line is a comment with the path
    each had, `// trino copy from ["yard/gate", "yard/lever"]`, since a path cannot be told from the
@@ -83,7 +87,7 @@ several entities are copied.
   cell before this. Nothing warns. Pasted after the room it means, the copy is right. Only a way to write
   "from the root" in the format would end this, and there is none.
 - A copy with a portal goes over the scene's entities to know which cells there are, and so does each paste
-  of one with a cell. Only instances of a prefab with a cell, its own or of a prefab in it, are opened, once
+  of one with a cell. Only instances with a cell in what they add, in their prefab or in a prefab in either, are opened, once
   each time. Among 10,000 instances of a prefab of 20 parts with none, a duplicate takes 4 ms and an Array
   of 20 takes 22 ms (2 and 17 ms with no portal in the copy; 43 and 452 ms when every instance was opened).
   Among 1,000 instances of one that has a cell they take 5 and 49 ms. Best of 8 to 12 runs, on a busy

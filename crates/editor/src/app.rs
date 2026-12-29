@@ -820,6 +820,12 @@ pub struct Tally {
     pub resolved: usize,
     /// Rows of the Hierarchy laid out.
     pub rows: usize,
+    /// Cards of the Assets grid laid out.
+    pub cards: usize,
+    /// Lists of a tab of the Assets grid made again, and choices of its
+    /// cards.
+    pub listed: usize,
+    pub filtered: usize,
 }
 
 pub struct App {
@@ -918,6 +924,8 @@ pub struct App {
     pub assets_filter: String,
     /// The folder each tab of Assets shows (none: all of them).
     pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
+    /// What the Assets grid lists, kept between frames.
+    pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
@@ -1033,7 +1041,7 @@ pub struct App {
     /// The background tab `Leave::Tab` asks about.
     pub closing_tab: Option<PathBuf>,
     /// Particle effects by name (the manifest's `[particles.*]` files).
-    pub particles: std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>,
+    pub particles: Noted<std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>>,
     /// Effects edited in the inspector, written once the user settles.
     pub pending_particles: HashSet<String>,
     /// The particle inspector's live preview.
@@ -1468,6 +1476,7 @@ impl App {
             assets_tab,
             assets_filter: String::new(),
             assets_folders: HashMap::new(),
+            assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
@@ -1585,7 +1594,7 @@ impl App {
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
             budget_job: Default::default(),
-            particles: pipeline::particles::load_all(&root.join("assets")),
+            particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
@@ -2559,7 +2568,7 @@ impl App {
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
-                self.particles = pipeline::particles::load_all(&self.project.assets_dir());
+                *self.particles = pipeline::particles::load_all(&self.project.assets_dir());
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),

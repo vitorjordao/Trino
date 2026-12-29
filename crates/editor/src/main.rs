@@ -99,6 +99,8 @@ mod ui_tests;
 #[cfg(test)]
 mod ui_tests_anim;
 #[cfg(test)]
+mod ui_tests_assets;
+#[cfg(test)]
 mod ui_tests_carried;
 #[cfg(test)]
 mod ui_tests_crawl;

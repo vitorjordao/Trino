@@ -35,6 +35,8 @@ pub struct Groups {
     pub names: Vec<String>,
     /// Each asset's groups, by logical path (`["boot"]` when it names none).
     of: BTreeMap<String, Vec<String>>,
+    /// How many assets each group holds.
+    counts: BTreeMap<String, usize>,
     /// The Assets panel's group chip (`None`: every asset).
     pub filter: Option<String>,
     /// The "New group" field.
@@ -54,6 +56,7 @@ impl Groups {
             manifest: None,
             names: vec![trino_asset_pipeline::groups::BOOT.to_string()],
             of: BTreeMap::new(),
+            counts: BTreeMap::new(),
             filter,
             new_name: String::new(),
             plans: None,
@@ -85,6 +88,10 @@ impl Groups {
                     (l, g)
                 })
                 .collect();
+            self.counts.clear();
+            for group in self.of.values().flatten() {
+                *self.counts.entry(group.clone()).or_default() += 1;
+            }
             self.manifest = Some(Arc::new(m));
         }
         if self
@@ -113,10 +120,12 @@ impl Groups {
 
     /// How many assets `group` holds.
     pub fn count(&self, group: &str) -> usize {
-        self.of
-            .values()
-            .filter(|g| g.iter().any(|x| x == group))
-            .count()
+        self.counts.get(group).copied().unwrap_or(0)
+    }
+
+    /// Another one for another manifest.
+    pub fn rev(&self) -> u64 {
+        self.key
     }
 
     /// The memory plans of [`TIERS`], measured on a worker when the

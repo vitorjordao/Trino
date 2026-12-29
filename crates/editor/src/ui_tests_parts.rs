@@ -1000,6 +1000,36 @@ fn the_folders_of_a_levels_files_are_followed() {
     leave_temp_project(&repo);
 }
 
+/// A file with edits in two documents is written by one of them: Save All does
+/// not write over what it has just written, and says which two.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_does_not_write_one_tab_over_another() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let height = || {
+        let text = std::fs::read_to_string(NORTH).unwrap();
+        let north = Scene::from_ron(&text).unwrap();
+        north.entities[0].children[0].transform.pos[1]
+    };
+    nudge(&mut h, "bell");
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    nudge(&mut h, "bell");
+    nudge(&mut h, "bell");
+    // The one in front goes first.
+    let why = h.state_mut().save_all().unwrap_err();
+    assert!(why.contains(ISLE) && why.contains(NORTH), "{why}");
+    assert_eq!(height(), 2.0);
+    assert!(h.state().any_dirty());
+    // Asked again, the level's are written over those.
+    h.run_steps(3);
+    h.state_mut().save_all().unwrap();
+    assert_eq!(height(), 1.0);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What is made of a part's root is of that part (the copies of Array), and
 /// what is pasted at the root goes in the file picked.
 #[test]
@@ -1031,6 +1061,37 @@ fn copies_are_of_the_file_they_are_made_in() {
     assert_eq!(files(&h), [2, 1]);
     undo(&mut h);
     assert_eq!(files(&h), [2]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The problems of a file put away are worked out again when the entity that
+/// had one leaves it: it is said once, by the views that show it now.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_entity_that_leaves_a_file_put_away_is_said_once() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let rows = |h: &Ui| {
+        let app = h.state();
+        let all = app.problems(0..app.problems_count()).into_iter();
+        all.filter(|r| r.message.contains("materials/no-such"))
+            .count()
+    };
+    let boat = at(&h, "boat");
+    run(&mut h, Cmd::MoveToFile(vec![boat], 0));
+    // Back in south, which is then put away; and out of it again.
+    undo(&mut h);
+    run(&mut h, Cmd::PutAway(1, true));
+    assert_eq!(rows(&h), 1);
+    h.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    h.run_steps(4);
+    assert!(drawn(&h).contains(&"boat".into()), "it left south");
+    assert_eq!(rows(&h), 1);
     drop(h);
     leave_temp_project(&repo);
 }

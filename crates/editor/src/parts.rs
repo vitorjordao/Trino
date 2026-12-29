@@ -2419,6 +2419,83 @@ mod tests {
         assert!(!isle.doc.dirty());
     }
 
+    #[test]
+    fn a_broken_file_with_no_edit_holds_back_no_other() {
+        for (broken, edit, edited) in [("north", "boat", "south"), ("isle", "tower", "north")] {
+            let mut isle = Isle::new();
+            isle.nudge(edit);
+            assert!(isle.outside(broken, MARKS).is_err());
+            // (What the question on closing lists, and an autosave copies.)
+            assert_eq!(isle.unsaved(), [edited]);
+            let written = isle.doc.save(Saving::Asked).unwrap();
+            assert_eq!(names(written.into_iter().map(|w| w.file)), [edited]);
+            assert_eq!(isle.text(broken), MARKS);
+            assert!(isle.doc.dirty() && isle.unsaved().is_empty());
+            let why = isle.doc.never_saved();
+            assert!(why.len() == 1 && why[0].contains(broken), "{why:?}");
+        }
+    }
+
+    /// The text a save of the document did not finish is nobody's work to
+    /// mend: the next one writes it again.
+    #[test]
+    fn a_half_written_file_is_written_again() {
+        let mut isle = Isle::new();
+        isle.nudge("tower");
+        isle.nudge("boat");
+        CUT.set(Some(10));
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
+        assert!(why.contains("north"), "{why}");
+        assert_eq!(isle.text("north").len(), 10);
+        assert_eq!(isle.save(), ["north", "south"]);
+        assert_eq!(isle.x_on_disk("north", 0), 1.0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_save_that_can_not_make_a_folder_says_what_it_saved() {
+        let mut isle = Isle::new();
+        isle.doc.add_part("deep/cave").unwrap();
+        isle.doc.commit(true);
+        isle.push("bat", 3);
+        isle.nudge("tower");
+        std::os::unix::fs::symlink("nowhere/at/all", isle.dir.path().join("deep")).unwrap();
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
+        assert!(
+            why.contains("folder of") && why.contains("cave.scene.ron"),
+            "{why}"
+        );
+        assert!(
+            why.contains("saved: north; not saved: deep/cave, isle"),
+            "{why}"
+        );
+        assert_eq!(isle.x_on_disk("north", 0), 1.0);
+        assert_eq!(isle.text("isle"), ISLE);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn two_new_parts_that_are_one_file_are_not_written_over_each_other() {
+        let mut isle = Isle::new();
+        for name in ["caves", "grotto"] {
+            isle.doc.add_part(name).unwrap();
+            isle.doc.commit(true);
+        }
+        std::os::unix::fs::symlink(isle.file("caves"), isle.file("grotto")).unwrap();
+        isle.push("bat", 3);
+        isle.push("drop", 4);
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
+        assert!(why.contains("are one file"), "{why}");
+        assert!(!isle.file("caves").exists());
+        assert_eq!(isle.text("isle"), ISLE);
+        // With no file yet, names that differ in case only are one on some
+        // systems.
+        let mut isle = Isle::new();
+        isle.doc.add_part("caves").unwrap();
+        let why = isle.doc.add_part("Caves").unwrap_err();
+        assert!(why.contains("one file"), "{why}");
+    }
+
     /// Play reads every file: each is asked about, not only the level's own.
     #[test]
     fn what_reads_the_files_asks_about_every_one() {

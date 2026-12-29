@@ -86,7 +86,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0105](docs/adr/0105-levels-in-several-files.md)). When a file changed on disk and the editor had not said so,
   Save stops and says why; Save again writes yours over it. Play, and going back from a prefab, never write over
   such a text. Over a file that is broken on disk (conflict marks, for example) nothing saves: mend it or delete it
-  first. A file deleted or changed outside makes the document unsaved, so closing it asks.
+  first; with no edit of yours in it, it holds back no other file. A file deleted or changed outside and not loaded
+  makes the document unsaved, and closing asks where there is something a save could write.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the

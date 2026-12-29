@@ -7197,7 +7197,8 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         match a {
             ViewAction::Select(p) => app.cmds.push(Cmd::Select(p)),
             ViewAction::ToggleSelect(p) => app.cmds.push(Cmd::ToggleSelect(p)),
-            ViewAction::SelectMany(mut ps, add) => {
+            ViewAction::SelectMany(ps, add) => {
+                let mut ps = app.whole(ps);
                 // Shift or Ctrl: the box joins the selection,
                 // which keeps its active entity.
                 if add {

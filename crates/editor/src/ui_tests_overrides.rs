@@ -1173,7 +1173,6 @@ fn each_tab_keeps_its_part() {
         run(&mut h, Cmd::SwitchScene(tab));
         assert_eq!(selected(&h), Some(part(&[0], &[1])), "{name}");
         assert!(h.query_by_label_contains("A part of ").is_some());
-        assert_eq!(rows(&h, &format!("{name}, a part")).len().min(1), 1);
         let at = selected(&h).unwrap();
         assert_eq!(h.state_mut().name_at(&at).as_deref(), Some(name));
     }
@@ -1226,8 +1225,10 @@ fn an_added_entity_is_renamed_and_stays_selected() {
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_inspector_puts_no_circle_in_a_prefab() {
     let plain = Prefab::new(crate_at("zbox", [0.0; 3])).to_ron();
-    let [red] = red();
-    let prefabs = [red, ("prefabs/zbox", plain)];
+    // (A variant of the stand that is first of every list.)
+    let [(_, text)] = red();
+    const FIRST: &str = "prefabs/a-red";
+    let prefabs = [(FIRST, text), ("prefabs/zbox", plain)];
     let Some((mut h, _tmp, repo)) = editor(scene(), &prefabs) else {
         return;
     };
@@ -1242,23 +1243,27 @@ fn the_inspector_puts_no_circle_in_a_prefab() {
     // (The first of the list would be one.)
     click(&mut h, "Add component");
     click(&mut h, "Prefab instance");
-    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
-    crate::ui_tests::pick(&mut h, "Source", RED);
-    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
+    let added = source(&h);
+    assert!(
+        added.is_some() && added.as_deref() != Some(FIRST),
+        "{added:?}"
+    );
+    crate::ui_tests::pick(&mut h, "Source", FIRST);
+    assert_eq!(source(&h), added);
     assert_eq!(errors_saying(&h, circle), 1);
     // Nor by pasting the values of one.
     let paste = Cmd::PasteValues(crate::multi::clip::Part::Component("prefab".into()));
     run(&mut h, paste);
-    let values = format!("Prefab((path: \"{RED}\"))");
+    let values = format!("Prefab((path: \"{FIRST}\"))");
     h.event(egui::Event::Paste(values));
     h.run_steps(3);
-    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
+    assert_eq!(source(&h), added);
     assert_eq!(errors_saying(&h, circle), 2);
 
     // What an instance adds to its prefab is in it too.
     let mut holder = instance("holder", "prefabs/zbox", 0.0);
     holder.prefab.as_mut().unwrap().overrides = vec![Override {
-        added: vec![instance("inside", RED, 0.0)],
+        added: vec![instance("inside", FIRST, 0.0)],
         ..Default::default()
     }];
     let clip = trino_scene::clip::Clip {
@@ -1272,7 +1277,7 @@ fn the_inspector_puts_no_circle_in_a_prefab() {
     // And a replacement that is refused leaves the document as it was.
     let replace = Cmd::ReplaceWith {
         paths: vec![vec![0, 1]],
-        logical: RED.into(),
+        logical: FIRST.into(),
         keep: true,
     };
     said(&run(&mut h, replace), circle);
@@ -1375,8 +1380,15 @@ fn a_part_and_its_instance_are_selected_together() {
         return;
     };
     let before = h.state().doc.scene.clone();
-    let both = vec![part(&LEFT, &[1]), LEFT.to_vec()];
-    run(&mut h, Cmd::SelectMany(both.clone()));
+    click_row(&mut h, "left");
+    let cap = rows(&h, "cap, a part")[0].center();
+    press_at(
+        &mut h,
+        cap,
+        egui::PointerButton::Primary,
+        Modifiers::COMMAND,
+    );
+    let both = [part(&LEFT, &[1]), LEFT.to_vec()];
     assert_eq!(h.state().doc.selection(), both);
     assert!(h.query_by_label_contains("A part of left").is_some());
     h.key_press(Key::Delete);

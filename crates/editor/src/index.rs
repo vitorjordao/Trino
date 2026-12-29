@@ -14,7 +14,6 @@ use trino_scene::{DrawItem, ModelBounds, Resolved, Scene};
 
 use crate::gizmo::{self, Proj};
 use crate::kept::Work;
-use crate::parts::split;
 use crate::tools::Look;
 
 /// The box of a model of the project (`Project::bounds_of`).
@@ -307,24 +306,20 @@ impl Index {
         gone: &dyn Fn(usize) -> bool,
         rect: Rect,
     ) -> Vec<Vec<usize>> {
-        // (With its parts open, an item of a part is its instance's here.)
-        let owner = |i: usize| {
-            let owner = &items[i].owner[..];
-            split(owner).map_or(owner, |(instance, _)| instance)
-        };
         let mut hits: Vec<(f32, usize)> = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             if let Some(p) = proj.project(e.origin)
                 && rect.contains(p)
                 && !(e.kinds & MODEL != 0 && gone(i))
                 // (An instance's parts have its owner, and come in a row.)
-                && hits.last().is_none_or(|(_, last)| owner(*last) != owner(i))
+                && hits.last().is_none_or(|(_, last)| items[*last].owner != items[i].owner)
             {
                 hits.push((proj.depth(e.origin), i));
             }
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        hits.into_iter().map(|(_, i)| owner(i).to_vec()).collect()
+        let owner = |(_, i): (f32, usize)| items[i].owner.clone();
+        hits.into_iter().map(owner).collect()
     }
 }
 

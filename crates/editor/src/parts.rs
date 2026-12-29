@@ -698,6 +698,25 @@ impl App {
         slots.map(|s| s.at.clone()).collect()
     }
 
+    /// `paths` of the scene as it is now, with each part for its instance,
+    /// once: what takes entities takes no part of one that is open.
+    pub fn whole(&self, paths: Vec<Path>) -> Vec<Path> {
+        if !self.doc.scene.is_open() {
+            return paths;
+        }
+        // (An instance's parts are under its first child while it is open.)
+        let of = |p: Path| {
+            let slot = self.parts.slots.iter().find(|s| {
+                let root = [&s.open_at[..], &[0]].concat();
+                p.starts_with(&root)
+            });
+            slot.map_or(p, |s| s.open_at.clone())
+        };
+        let mut seen = std::collections::HashSet::new();
+        let all = paths.into_iter().map(of);
+        all.filter(|p| seen.insert(p.clone())).collect()
+    }
+
     /// Pack the instances again. What was done to their parts is what they
     /// change in their prefabs; when one of them can not have it, everything
     /// done since they were opened is taken back, and why comes back.

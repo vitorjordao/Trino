@@ -69,8 +69,9 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     let sel = h
         .state()
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .expect("loose-crate selected");
     assert_eq!(h.state().doc.scene.get(&sel).unwrap().name, "loose-crate");
 
@@ -202,10 +203,10 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         },
     );
     let probe = find(&h.state().doc.scene, "probe");
-    assert_eq!(h.state().doc.selected.as_ref(), Some(&probe));
+    assert_eq!(h.state().doc.sel.active(), Some(&probe));
     cmd(&mut h, Cmd::Duplicate(probe.clone()));
     assert_eq!(h.state().doc.scene.entities.len(), roots + 2);
-    let copy = h.state().doc.selected.clone().unwrap();
+    let copy = h.state().doc.sel.active().cloned().unwrap();
     assert_eq!(
         h.state().doc.scene.get(&copy).unwrap().transform.pos[0],
         1.0
@@ -366,7 +367,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
         cmd(&mut h, Cmd::SelectAsset(sel.clone()));
         cmd(&mut h, Cmd::FocusTab(Tab::Inspector));
         assert_eq!(h.state().asset_sel, Some(sel));
-        assert_eq!(h.state().doc.selected, None);
+        assert_eq!(h.state().doc.sel.active(), None);
     }
     // Assets and Console share a dock node: focusing one hides the other.
     let line = h
@@ -1011,7 +1012,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
             entity: Box::new(boar),
         });
         h.run_steps(3);
-        let sel = h.state().doc.selected.clone().unwrap();
+        let sel = h.state().doc.sel.active().cloned().unwrap();
         h.state_mut().lod_preview = Some((sel, 20.0));
         h.state_mut().inspect_focus = Some("lod".into());
         h.run_steps(4);
@@ -2484,7 +2485,7 @@ fn platform_budget_shows_rsp_reasons_and_unseen_draws() {
         click(&mut h, "unseen: lost-rock");
         h.run_steps(2);
         let lost = find(&h.state().doc.scene, "lost-rock");
-        assert_eq!(h.state().doc.selected, Some(lost));
+        assert_eq!(h.state().doc.sel.active(), Some(&lost));
         h.state_mut().cmds.push(Cmd::Select(None));
         h.run_steps(4);
         // A PC GPU reason opens on the entities it keeps on the CPU, and
@@ -2502,7 +2503,7 @@ fn platform_budget_shows_rsp_reasons_and_unseen_draws() {
             click(&mut h, &item);
             h.run_steps(3);
             let path = h.state().doc.scene.find_draw_name(&name).unwrap();
-            assert_eq!(h.state().doc.selected, Some(path));
+            assert_eq!(h.state().doc.sel.active(), Some(&path));
             assert!(h.query_by_label_contains("Render path").is_some());
             assert!(h.query_by_label_contains("PC CPU").is_some());
             assert!(
@@ -2893,7 +2894,7 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     assert_eq!(now.target, cam.target, "an orbit keeps its pivot");
     assert!((now.dist - cam.dist).abs() < 1e-4);
     assert!(
-        h.state().doc.selected.is_none(),
+        h.state().doc.sel.active().is_none(),
         "Alt + drag selects nothing"
     );
     // Ctrl + Alt + LMB drag pans instead.
@@ -3054,7 +3055,10 @@ fn scene_view_pans_flies_dollies_and_flips_axes() {
     click_and_settle(&mut h, at, 0);
     let at = tip(&h, 0);
     click_and_settle(&mut h, at, 3);
-    assert!(h.state().doc.selected.is_none(), "widget clicks don't pick");
+    assert!(
+        h.state().doc.sel.active().is_none(),
+        "widget clicks don't pick"
+    );
     leave_temp_project(&repo);
 }
 
@@ -3943,6 +3947,11 @@ pub(crate) fn press(h: &mut Harness<'static, App>, role: egui::accesskit::Role, 
 pub(crate) fn pick(h: &mut Harness<'static, App>, combo: &str, item: &str) {
     use egui::accesskit::Role;
     press(h, Role::ComboBox, combo);
+    // (A long list has a search box, and only the rows in view.)
+    if let Some(search) = h.query_by_label("Search options") {
+        search.type_text(item);
+        h.run_steps(3);
+    }
     press(h, Role::Button, item);
     egui::Popup::close_all(&h.ctx);
     h.run_steps(3);
@@ -5057,7 +5066,8 @@ fn physics_layers_inspector_and_play_here_controller() {
     );
     assert!(h.query_by_label_contains("Layer").is_some());
     select(&mut h, "dome");
-    assert!(h.query_by_label_contains("Collision of").is_some());
+    let field = egui::accesskit::Role::ComboBox;
+    assert!(h.query_by_role_and_label(field, "Collision of").is_some());
     assert!(
         h.query_by_label_contains("has no `collision` key")
             .is_none(),
@@ -5753,7 +5763,7 @@ fn props_project(
 }
 
 /// The lines the Scene view painted for props this frame.
-fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
+pub(crate) fn prop_gizmo_lines(h: &Harness<'static, App>) -> Vec<[egui::Pos2; 2]> {
     let color = crate::theme::c::PROPS.gamma_multiply(0.85);
     let shapes = h.output().shapes.iter();
     shapes
@@ -6633,50 +6643,4 @@ fn the_props_section_fits() {
         }
         leave_temp_project(&repo);
     }
-}
-
-/// The gizmos are in metres around the entity, turned with it, and its scale
-/// changes none of them.
-#[test]
-fn prop_gizmos_turn_with_the_entity_and_ignore_its_scale() {
-    use crate::viewport::prop_lines;
-    use trino_core::Vec3;
-    use trino_scene::PropValue;
-    use trino_scene::schema::PropGizmo;
-    let t = trino_scene::Transform {
-        pos: [1.0, 2.0, 3.0],
-        rot: [0.0, 90.0, 0.0],
-        quat: None,
-        scale: [3.0, 0.5, 2.0],
-    };
-    let (m, at) = (t.matrix(), Vec3::new(1.0, 2.0, 3.0));
-    let far = |v: Vec3| v.dot(v).sqrt();
-    let near = |a: Vec3, b: Vec3| far(a - b) < 5e-3;
-    let ends = |g, v: PropValue| prop_lines(g, &v, &m).into_iter().flatten();
-    let sphere: Vec<Vec3> = ends(PropGizmo::Sphere, PropValue::F32(4.0)).collect();
-    assert_eq!(sphere.len(), 3 * 48 * 2);
-    assert!(sphere.iter().all(|p| (far(*p - at) - 4.0).abs() < 1e-3));
-    // Twelve edges; a quarter turn about Y puts the X size along Z.
-    let size = PropValue::Vec3([2.0, 4.0, 6.0]);
-    let corners: Vec<Vec3> = ends(PropGizmo::Box, size).collect();
-    assert_eq!(corners.len(), 24);
-    for p in corners {
-        let d = p - at;
-        let half = Vec3::new(d.x.abs(), d.y.abs(), d.z.abs());
-        assert!(near(half, Vec3::new(3.0, 2.0, 1.0)), "{half:?}");
-    }
-    // Where the entity's own axes put a point.
-    let unit = trino_scene::Transform {
-        scale: [1.0; 3],
-        ..t
-    };
-    let there = unit.matrix().transform_point(Vec3::new(1.0, 0.0, 2.0));
-    let line = prop_lines(PropGizmo::Point, &PropValue::Vec3([1.0, 0.0, 2.0]), &m)[0];
-    assert!(near(line[0], at) && near(line[1], there), "{line:?}");
-    let path = PropValue::Vec3s(vec![[0.0; 3], [1.0, 0.0, 2.0], [0.0; 3]]);
-    let path = prop_lines(PropGizmo::Path, &path, &m);
-    assert_eq!(path.len(), 2);
-    assert!(near(path[0][1], there) && near(path[1][0], there));
-    // Another type is another gizmo's.
-    assert!(prop_lines(PropGizmo::Sphere, &PropValue::I32(1), &m).is_empty());
 }

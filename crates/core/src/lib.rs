@@ -60,9 +60,11 @@ pub mod netpad;
 pub mod options;
 pub mod pad;
 pub mod particles;
+pub mod path;
 pub mod perf;
 pub mod physics;
 pub mod platform;
+pub mod play_link;
 pub mod players;
 pub mod post;
 pub mod precompile;
@@ -80,6 +82,7 @@ pub mod save;
 pub mod scalar;
 pub mod scene;
 pub mod scene_light;
+pub mod scene_table;
 pub mod services;
 pub mod shadow;
 pub mod sky_table;
@@ -158,6 +161,7 @@ pub use platform::{
     BindDevice, BlobId, DisplayInfo, DisplaySettings, GamepadStatus, InputInfo, Platform,
     SaveError, SaveFault, SaveStatus,
 };
+pub use play_link::{PlayLink, PlayStart, StartPoint};
 pub use players::{
     DeviceId, DeviceKind, HostedPlayers, InputDevice, Join, JoinEvent, MAX_DEVICES, MAX_PLAYERS,
     PlayerSetup, PlayersInput, PlayersRequest, Seats, first_seat,
@@ -200,6 +204,9 @@ pub use scene::{
 };
 pub use scene_light::{
     LampShadow, LightPicker, LightSource, LightView, SceneLight, SceneLights, node_lights,
+};
+pub use scene_table::{
+    SceneCamera, SceneCameras, SceneEffect, SceneEffects, SceneRecord, SceneTable,
 };
 pub use services::{
     AchievementId, AchievementInfo, AchievementList, AchievementState, AchievementTable,

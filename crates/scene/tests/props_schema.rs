@@ -1,8 +1,8 @@
 //! `assets/props.schema.ron` (issue #175, ADR 0092): what it accepts, what it
 //! refuses in a scene, and that a project without it is as before.
 
-use trino_scene::schema::{PROPS_SCHEMA_FILE, PropsSchema};
-use trino_scene::{Library, Prefab, PropValue, Scene, bake, resolve};
+use trino_scene::schema::{GizmoShape, GizmoSwitch, PROPS_SCHEMA_FILE, PropGizmo, PropsSchema};
+use trino_scene::{Library, Prefab, PropField, PropValue, Scene, bake, resolve};
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
     // Comments are fine.
@@ -123,6 +123,119 @@ fn a_schema_changes_no_baked_byte() {
     assert!(a.1.is_empty(), "{:?}", a.1);
 }
 
+/// A gizmo's options are read, written back, and left out when they say
+/// nothing: a file from before them is written as it was.
+#[test]
+fn a_gizmo_has_options() {
+    let with = |gizmo: &str| {
+        format!(
+            r#"(version: 1, kinds: [(kind: "zone", fields: [
+            (key: "size", default: Vec3((2.0, 2.0, 2.0)), gizmo: {gizmo}),
+            (key: "center", default: Vec3((0.0, 1.0, 0.0))),
+        ])])"#
+        )
+    };
+    let gizmo = |s: &PropsSchema| s.kinds[0].fields[0].gizmo.clone().unwrap();
+    let all = r#"Box(offset: "center", scaled: true, color: (255, 120, 60), arrow: true, label: "Pushes (out)")"#;
+    let s = PropsSchema::from_ron(&with(all)).unwrap();
+    assert_eq!(
+        gizmo(&s),
+        PropGizmo {
+            shape: GizmoShape::Box,
+            offset: Some("center".into()),
+            scaled: true,
+            color: Some([255, 120, 60]),
+            arrow: true,
+            label: "Pushes (out)".into(),
+            ..GizmoShape::Box.into()
+        }
+    );
+    let text = s.to_ron();
+    assert_eq!(PropsSchema::from_ron(&text).unwrap(), s, "{text}");
+    // Some of them, over lines and with a comment.
+    let some = "Box( // who\n label: \"A\",\n )";
+    let s = PropsSchema::from_ron(&with(some)).unwrap();
+    assert_eq!((gizmo(&s).label.as_str(), gizmo(&s).scaled), ("A", false));
+    assert_eq!(PropsSchema::from_ron(&s.to_ron()).unwrap(), s);
+    // None of them, both ways to write it.
+    for none in ["Box", "Box()"] {
+        let s = PropsSchema::from_ron(&with(none)).unwrap();
+        assert_eq!(gizmo(&s), GizmoShape::Box.into());
+        assert!(s.to_ron().contains("gizmo: Box,"), "{}", s.to_ron());
+    }
+}
+
+/// A path is closed or smooth for every entity, or where a `Bool` field of
+/// its block says so (issue #338).
+#[test]
+fn a_path_is_closed_and_smooth_for_all_or_by_a_field() {
+    let with = |gizmo: &str| {
+        let text = format!(
+            r#"(version: 1, kinds: [(kind: "rail", fields: [
+            (key: "stops", default: Vec3s([]), gizmo: {gizmo}),
+            (key: "loop", default: Bool(true)),
+            (key: "marks", default: Bools([])),
+        ])])"#
+        );
+        PropsSchema::from_ron(&text)
+    };
+    let gizmo = |s: &PropsSchema| s.kinds[0].fields[0].gizmo.clone().unwrap();
+    let s = with(r#"Path(closed: "loop", smooth: true, arrow: true)"#).unwrap();
+    let g = gizmo(&s);
+    assert_eq!(g.closed, GizmoSwitch::Field("loop".into()));
+    assert_eq!(g.smooth, GizmoSwitch::Always(true));
+    assert!(g.arrow);
+    let text = s.to_ron();
+    assert!(text.contains(r#"closed: "loop""#), "{text}");
+    assert_eq!(PropsSchema::from_ron(&text).unwrap(), s, "{text}");
+    // What it is for an entity: a block without the field says no, whatever
+    // the schema's default is, since the game reads nothing there.
+    let says = |v| [PropField::new("loop", v)];
+    assert!(g.closed.of(&says(PropValue::Bool(true))));
+    assert!(!g.closed.of(&says(PropValue::Bool(false))));
+    assert!(!g.closed.of(&says(PropValue::I32(1))));
+    assert!(!g.closed.of(&[]) && g.smooth.of(&[]));
+    let other = PropField::new("armed", PropValue::Bool(true));
+    assert!(!g.closed.of(&[other]), "another field's yes");
+    // Of a key written twice, the one a game reads.
+    let twice = |a, b| [a, b].map(|on| PropField::new("loop", PropValue::Bool(on)));
+    assert!(g.closed.of(&twice(true, false)) && !g.closed.of(&twice(false, true)));
+    // No is what a path without options is, and is written as.
+    for none in ["Path", "Path()", "Path(closed: false, smooth: false)"] {
+        let s = with(none).unwrap();
+        assert_eq!(gizmo(&s), GizmoShape::Path.into());
+        assert!(s.to_ron().contains("gizmo: Path,"), "{}", s.to_ron());
+    }
+    for (wrong, want) in [
+        (
+            r#"Path(closed: "lop")"#,
+            "closed is `lop`, which is not a field",
+        ),
+        (
+            r#"Path(smooth: "stops")"#,
+            "smooth is `stops`, which is not",
+        ),
+        (
+            r#"Path(closed: "marks")"#,
+            "closed is `marks`, which is not",
+        ),
+        ("Path(closed: 1)", "expected true, false or the key"),
+    ] {
+        let e = with(wrong).unwrap_err();
+        assert!(e.contains(want), "{wrong}: {e}");
+    }
+    for option in ["closed: true", "smooth: false", r#"closed: "on""#] {
+        let e = PropsSchema::from_ron(&format!(
+            r#"(version: 1, kinds: [(kind: "k", fields: [
+                (key: "r", default: F32(1.0), gizmo: Sphere({option})),
+                (key: "on", default: Bool(true)),
+            ])])"#
+        ));
+        let e = e.unwrap_err();
+        assert!(e.contains("are a Path's, not a Sphere's"), "{option}: {e}");
+    }
+}
+
 /// What an instance puts in a prefab's part is held to the schema too.
 #[test]
 fn an_instances_value_is_checked() {
@@ -163,6 +276,25 @@ fn a_schema_with_a_mistake_is_refused() {
         (
             one(r#"(key: "a", default: I32(1), gizmo: Sphere)"#),
             "a Sphere gizmo shows f32",
+        ),
+        (one(r#"(key: "a", default: F32(1.0), gizmo: Cube)"#), "Cube"),
+        (
+            one(r#"(key: "a", default: F32(1.0), gizmo: Sphere(colour: (1, 2, 3)))"#),
+            "colour",
+        ),
+        (
+            one(r#"(key: "a", default: F32(1.0), gizmo: Sphere(offset: "b"))"#),
+            "offset is `b`, which is not another field",
+        ),
+        (
+            one(r#"(key: "a", default: Vec3((0.0, 0.0, 0.0)), gizmo: Point(offset: "a"))"#),
+            "offset is `a`, which is not another field",
+        ),
+        (
+            one(
+                r#"(key: "a", default: F32(1.0), gizmo: Sphere(offset: "b")), (key: "b", default: F32(1.0))"#,
+            ),
+            "offset is `b`, which is not another field",
         ),
         (
             one(r#"(key: "a", default: I32(1)), (key: "a", default: I32(1))"#),

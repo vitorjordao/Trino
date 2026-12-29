@@ -53,6 +53,8 @@ pub mod c {
     pub const CELL: Color32 = Color32::from_rgb(120, 170, 255);
     /// Physics of an unloaded cell (issue #115).
     pub const UNLOADED: Color32 = Color32::from_rgb(110, 110, 120);
+    /// A camera of the scene: its lines and its picture (issue #339).
+    pub const CAMERA: Color32 = Color32::from_rgb(200, 214, 255);
     pub const PROPS: Color32 = Color32::from_rgb(120, 220, 190);
     pub const PORTAL: Color32 = Color32::from_rgb(255, 140, 90);
 }
@@ -400,13 +402,24 @@ pub fn vec3_row(
     speed: f64,
     suffix: &str,
 ) -> bool {
+    let plain = |ui: &mut egui::Ui| row_label(ui, label);
+    vec3_row_with(ui, label, plain, v, (speed, suffix), &|_, add| add())
+}
+
+/// [`vec3_row`] whose label is `head`, each of its three numbers drawn by
+/// what `each` is given with its place.
+pub fn vec3_row_with(
+    ui: &mut egui::Ui,
+    label: &str,
+    head: impl FnOnce(&mut egui::Ui),
+    v: &mut [f32; 3],
+    (speed, suffix): (f64, &str),
+    each: &dyn Fn(usize, &mut dyn FnMut()),
+) -> bool {
     let mut changed = false;
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 3.0;
-        ui.add_sized(
-            [label_width(ui), 22.0],
-            egui::Label::new(RichText::new(label).color(c::TEXT_WEAK)).truncate(),
-        );
+        head(ui);
         // label + 3 × (tag + field), with 3 px gaps between all 7 items.
         let w = ((ui.available_width() - 3.0 * 12.0 - 6.0 * 3.0 - 2.0) / 3.0)
             .floor()
@@ -440,18 +453,20 @@ pub fn vec3_row(
                 FontId::new(9.5, bold()),
                 c::BG0,
             );
-            let r = ui.add_sized(
-                [w, 22.0],
-                drag(&mut v[i])
-                    .speed(speed)
-                    .suffix(suffix)
-                    .max_decimals(decimals),
-            );
-            // (`Rotation Y`: its own name in the accessibility tree.)
-            let name = format!("{label} {axis}");
-            ui.ctx()
-                .accesskit_node_builder(r.id, |node| node.set_label(name));
-            changed |= r.changed();
+            each(i, &mut || {
+                let r = ui.add_sized(
+                    [w, 22.0],
+                    drag(&mut v[i])
+                        .speed(speed)
+                        .suffix(suffix)
+                        .max_decimals(decimals),
+                );
+                // (`Rotation Y`: its own name in the accessibility tree.)
+                let name = format!("{label} {axis}");
+                ui.ctx()
+                    .accesskit_node_builder(r.id, |node| node.set_label(name));
+                changed |= r.changed();
+            });
         }
     });
     changed
@@ -483,11 +498,25 @@ pub fn label_width(ui: &egui::Ui) -> f32 {
 /// panel: long texts truncate (with "…") and sliders shrink to fit
 /// (`layout_audit` checks it at the editor's minimum window size).
 pub fn prop<R>(ui: &mut egui::Ui, label: &str, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    prop_with(ui, |ui| row_label(ui, label), add)
+}
+
+/// The label of a property row, in its column.
+pub fn row_label(ui: &mut egui::Ui, label: &str) {
+    ui.add_sized(
+        [label_width(ui), 22.0],
+        egui::Label::new(RichText::new(label).color(c::TEXT_WEAK)).truncate(),
+    );
+}
+
+/// [`prop`] whose label is `head`.
+pub fn prop_with<R>(
+    ui: &mut egui::Ui,
+    head: impl FnOnce(&mut egui::Ui),
+    add: impl FnOnce(&mut egui::Ui) -> R,
+) -> R {
     ui.horizontal(|ui| {
-        ui.add_sized(
-            [label_width(ui), 22.0],
-            egui::Label::new(RichText::new(label).color(c::TEXT_WEAK)).truncate(),
-        );
+        head(ui);
         ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
         // A slider is its track plus a value box (~60 px with a suffix).
         ui.spacing_mut().slider_width = (ui.available_width() - 72.0).clamp(30.0, 120.0);
@@ -593,8 +622,17 @@ pub fn color_rgba(ui: &mut egui::Ui, rgba: &mut [u8; 4]) -> bool {
     if changed {
         apply_hsva_edit(rgba, before, hsva);
         ui.data_mut(|d| d.insert_temp(key, (*rgba, hsva)));
+        several::wrote();
     }
+    several_colors(ui);
     changed
+}
+
+/// (The button shows one of them: the dash says there are others.)
+fn several_colors(ui: &mut egui::Ui) {
+    if several::mixed() {
+        ui.label(RichText::new(several::DASH).color(c::TEXT_WEAK));
+    }
 }
 
 /// Write the picker's edit (`before` to `after`) into `rgba`: an edit that
@@ -619,13 +657,121 @@ pub fn color_rgb(ui: &mut egui::Ui, rgb: &mut [u8; 3]) -> bool {
     let changed = ui.color_edit_button_srgb(&mut c).changed();
     if changed {
         *rgb = c;
+        several::wrote();
     }
+    several_colors(ui);
     changed
+}
+
+/// What the widgets of a row show and tell when the row stands for the same
+/// field of several entities (issue #330). They read it from here, and not
+/// from a parameter, so that a widget is the same one in every panel.
+pub mod several {
+    use std::cell::Cell;
+
+    thread_local! {
+        static MIXED: Cell<bool> = const { Cell::new(false) };
+        static WROTE: Cell<bool> = const { Cell::new(false) };
+        static MOVED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// What stands for a value the entities don't have in common.
+    pub const DASH: &str = "\u{2014}";
+
+    /// Whether the row being drawn has more than one value.
+    pub fn mixed() -> bool {
+        MIXED.get()
+    }
+
+    /// Somebody chose a value in the row, the one it had included.
+    pub fn wrote() {
+        WROTE.set(true);
+    }
+
+    /// The number just drawn went up or down from what it was, by a drag or by
+    /// a step: nobody chose the one it has now. `before` is what
+    /// [`has_written`] said before it was drawn.
+    pub fn moved(before: bool) {
+        WROTE.set(before);
+        MOVED.set(true);
+    }
+
+    pub fn has_written() -> bool {
+        WROTE.get()
+    }
+
+    /// Whether a number was [`moved`] since this was asked.
+    pub fn take_moved() -> bool {
+        MOVED.replace(false)
+    }
+
+    /// Draw a row, or a part of one; whether somebody chose a value in it.
+    pub fn row<R>(mixed: bool, add: impl FnOnce() -> R) -> (R, bool) {
+        let before = (MIXED.replace(mixed), WROTE.replace(false));
+        let r = add();
+        MIXED.set(before.0);
+        (r, WROTE.replace(before.1))
+    }
+
+    /// `text`, or a dash for several.
+    pub fn shown(text: &str) -> &str {
+        if mixed() { DASH } else { text }
+    }
+}
+
+/// A box to tick ([`several`]: neither ticked nor not, and a click ticks it
+/// for all).
+pub fn check(ui: &mut egui::Ui, on: &mut bool, text: &str) -> egui::Response {
+    let mixed = several::mixed();
+    let r = ui.add(egui::Checkbox::new(on, text).indeterminate(mixed));
+    if r.changed() {
+        *on |= mixed;
+        several::wrote();
+    }
+    r
+}
+
+/// One of the options of a list; true when it is clicked.
+pub fn option(ui: &mut egui::Ui, now: bool, text: impl Into<egui::WidgetText>) -> bool {
+    option_response(ui, now, text).clicked()
+}
+
+/// [`option`], for one with more to say.
+pub fn option_response(
+    ui: &mut egui::Ui,
+    now: bool,
+    text: impl Into<egui::WidgetText>,
+) -> egui::Response {
+    let r = ui.selectable_label(now && !several::mixed(), text.into());
+    if r.clicked() {
+        several::wrote();
+    }
+    r
+}
+
+/// A line of text. With [`several`] values it starts empty.
+pub fn text(ui: &mut egui::Ui, v: &mut String, width: f32) -> egui::Response {
+    if !several::mixed() {
+        let r = ui.add(egui::TextEdit::singleline(v).desired_width(width));
+        if r.changed() {
+            several::wrote();
+        }
+        return r;
+    }
+    let mut typed = String::new();
+    let edit = egui::TextEdit::singleline(&mut typed);
+    let r = ui.add(edit.hint_text(several::DASH).desired_width(width));
+    if r.changed() {
+        *v = typed;
+        several::wrote();
+    }
+    r
 }
 
 /// A number to drag or type in ([`drag`]).
 pub struct Drag<'a> {
     inner: egui::DragValue<'a>,
+    suffix: String,
     /// What an edit is held to: egui holds what is dragged and typed to its
     /// own range, but neither the arrow keys nor a screen reader's steps.
     limits: std::rc::Rc<std::cell::Cell<(f64, f64)>>,
@@ -650,7 +796,7 @@ impl Drag<'_> {
     }
 
     pub fn suffix(mut self, text: impl ToString) -> Self {
-        self.inner = self.inner.suffix(text.to_string());
+        self.suffix = text.to_string();
         self
     }
 
@@ -716,10 +862,35 @@ fn forget_text(ui: &egui::Ui, id: egui::Id) {
     }
 }
 
+/// Whether the number box `id` is about to be stepped: by the arrow keys, or
+/// by a screen reader's.
+fn steps(ui: &egui::Ui, id: egui::Id) -> bool {
+    use egui::accesskit::Action;
+    let focused = ui.memory(|m| m.has_focus(id));
+    ui.input(|i| {
+        let key = |k| focused && i.key_pressed(k);
+        key(egui::Key::ArrowUp)
+            || key(egui::Key::ArrowDown)
+            || i.has_accesskit_action_request(id, Action::Increment)
+            || i.has_accesskit_action_request(id, Action::Decrement)
+    })
+}
+
 impl egui::Widget for Drag<'_> {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        forget_text(ui, ui.next_auto_id());
-        ui.add(self.inner)
+        let id = ui.next_auto_id();
+        forget_text(ui, id);
+        let steps = steps(ui, id);
+        let wrote = several::has_written();
+        // (While it is dragged, the number says where the drag is.)
+        let r = match several::mixed() && !ui.ctx().is_being_dragged(id) {
+            true => ui.add(self.inner.custom_formatter(|_, _| several::DASH.into())),
+            false => ui.add(self.inner.suffix(self.suffix)),
+        };
+        if r.changed() && (steps || r.dragged()) {
+            several::moved(wrote);
+        }
+        r
     }
 }
 
@@ -730,12 +901,30 @@ impl egui::Widget for Slider<'_> {
         if let Some(id) = ui.data(|d| d.get_temp::<egui::Id>(number)) {
             forget_text(ui, id);
         }
-        let r = ui.add(self.0);
+        let several = several::mixed() && !ui.ctx().is_being_dragged(ui.next_auto_id());
+        let r = ui.add(match several {
+            true => self
+                .0
+                .custom_formatter(|_, _| several::DASH.into())
+                .custom_parser(typed),
+            false => self.0,
+        });
         if r.has_focus() {
             ui.data_mut(|d| d.insert_temp(number, r.id));
         }
         r
     }
+}
+
+/// The number typed in the box of a slider that shows several values: a
+/// choice, though it is the one the slider has (egui sets only another).
+fn typed(text: &str) -> Option<f64> {
+    let text = text.replace('\u{2212}', "-");
+    let v = text.split_whitespace().collect::<String>().parse().ok();
+    if v.is_some() {
+        several::wrote();
+    }
+    v
 }
 
 /// A slider bound straight to scene or material data: showing it never
@@ -744,7 +933,22 @@ pub fn slider<N: egui::emath::Numeric>(
     value: &mut N,
     range: std::ops::RangeInclusive<N>,
 ) -> Slider<'_> {
-    Slider(egui::Slider::new(value, range).clamping(egui::SliderClamping::Edits))
+    let ends = range.start().to_f64()..=range.end().to_f64();
+    // (egui sets a value only when somebody puts one there, the one it has
+    // included.)
+    let set = move |edit: Option<f64>| {
+        if let Some(v) = edit {
+            *value = N::from_f64(v);
+            several::wrote();
+        }
+        value.to_f64()
+    };
+    let slider = egui::Slider::from_get_set(ends, set).clamping(egui::SliderClamping::Edits);
+    Slider(if N::INTEGRAL {
+        slider.integer()
+    } else {
+        slider
+    })
 }
 
 /// A slider over the editor's own state (a frame, a zoom): it keeps the value
@@ -767,11 +971,16 @@ pub fn drag<N: egui::emath::Numeric>(value: &mut N) -> Drag<'_> {
         if let Some(v) = edit {
             let (lo, hi) = held.get();
             *value = N::from_f64(v.max(lo).min(hi));
+            several::wrote();
         }
         value.to_f64()
     })
     .clamp_existing_to_range(false);
-    let drag = Drag { inner, limits };
+    let drag = Drag {
+        inner,
+        suffix: String::new(),
+        limits,
+    };
     if N::INTEGRAL {
         // As `DragValue::new` has it.
         drag.max_decimals(0).range(N::MIN..=N::MAX).speed(0.25)

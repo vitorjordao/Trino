@@ -65,6 +65,10 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
         (icon::CUBE, c::MODEL)
     } else if e.sprite.is_some() {
         (icon::IMAGE, c::SPRITE)
+    } else if e.camera.is_some() {
+        (icon::VIDEO_CAMERA, c::CAMERA)
+    } else if e.particles.is_some() {
+        (icon::SPARKLE, c::TRIGGER)
     } else if !e.children.is_empty() {
         (icon::FOLDER, c::TEXT_WEAK)
     } else {
@@ -402,8 +406,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // per selection: a group closed by hand afterwards stays closed.
     let reveal = app
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .filter(|s| app.hierarchy_revealed.as_ref() != Some(s));
     if let Some(sel) = &reveal {
         app.open_ancestors(sel);
@@ -411,7 +416,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // One try per selection, whether or not its row is drawn (the search
     // may hide it): a second one would reopen, on every frame, a group the
     // person closes.
-    app.hierarchy_revealed = app.doc.selected.clone();
+    app.hierarchy_revealed = app.doc.sel.active().cloned();
     ui.horizontal(|ui| {
         let w = ui.available_width() - 34.0;
         ui.allocate_ui(Vec2::new(w, 26.0), |ui| {
@@ -521,13 +526,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut toggles: Vec<Vec<usize>> = Vec::new();
     let mut expand_toggle: Option<(Vec<usize>, bool)> = None;
     let mut rename_commit: Option<(Vec<usize>, String)> = None;
-    let selected = app.doc.selected.clone();
+    let selected = app.doc.sel.active().cloned();
     // The rows laid out that are selected. (The selection can be as long as
     // the list.)
     let laid: HashSet<&[usize]> = rows.laid.iter().map(|(_, r)| r.path.as_slice()).collect();
     let extra: HashSet<&[usize]> = app
         .doc
-        .extra
+        .sel
+        .others()
         .iter()
         .filter_map(|p| laid.get(p.as_slice()).copied())
         .collect();
@@ -934,8 +940,7 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
         app.renaming = Some((path.to_vec(), name));
     }
     // On a row of the selection they do it to all of it.
-    let of_all =
-        app.doc.selected.as_deref() == Some(path) || app.doc.extra.iter().any(|p| p == path);
+    let of_all = app.doc.sel.iter().any(|p| p == path);
     let and_select = || (!of_all).then(|| Cmd::Select(Some(path.to_vec())));
     if ui.button(format!("{}  Duplicate", icon::COPY)).clicked() {
         app.cmds.push(match of_all {
@@ -1049,6 +1054,23 @@ pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
     e
 }
 
+/// An entity that plays the effect `particles/<name>` (issue #339).
+pub fn new_effect(name: &str, at: [f32; 3]) -> Entity {
+    // (Its folder is the effect's: a `/` in a name is a level of the tree.)
+    let mut e = Entity::new(name.rsplit('/').next().unwrap_or(name)).at(at);
+    e.particles = Some(trino_scene::ParticlesComponent::new(format!(
+        "particles/{name}"
+    )));
+    e
+}
+
+/// A camera at a person's eye height over `floor` (issue #339).
+pub fn new_camera(floor: [f32; 3]) -> Entity {
+    let mut e = Entity::new("camera").at([floor[0], floor[1] + 1.6, floor[2]]);
+    e.camera = Some(trino_scene::CameraComponent::default());
+    e
+}
+
 /// The Create menu (main menu, hierarchy "+", context menus).
 pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>) {
     ui.set_min_width(210.0);
@@ -1078,6 +1100,37 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
                 });
             }
         }
+    });
+    if ui
+        .button(format!("{}  Camera", icon::VIDEO_CAMERA))
+        .on_hover_text("Another view of the scene, for the game to look through")
+        .clicked()
+    {
+        app.cmds.push(Cmd::Create {
+            parent: parent.clone(),
+            entity: Box::new(new_camera(at(app))),
+        });
+    }
+    ui.menu_button(format!("{}  Particle effect", icon::SPARKLE), |ui| {
+        if app.particles.is_empty() {
+            ui.label(
+                RichText::new("None yet: Assets › Particles › +")
+                    .size(11.5)
+                    .color(c::TEXT_FAINT),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for name in app.particles.keys() {
+                    if ui.button(name).clicked() {
+                        app.cmds.push(Cmd::Create {
+                            parent: parent.clone(),
+                            entity: Box::new(new_effect(name, at(app))),
+                        });
+                    }
+                }
+            });
     });
     ui.separator();
     ui.menu_button(format!("{}  Fake object", icon::GHOST), |ui| {

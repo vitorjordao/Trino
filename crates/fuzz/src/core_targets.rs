@@ -537,6 +537,20 @@ pub fn tscn(data: &[u8]) {
                 assert!(picker.lights().iter().all(|l| l.intensity.is_finite()));
             }
             keep(picker.shadows().count());
+            // v19's effects and cameras (issue #339): a whole one is of the
+            // scene's nodes, and its views are ones a renderer takes.
+            let whole = scene.validate_tables().is_ok();
+            let (effects, cameras) = (scene.effects(), scene.cameras());
+            for e in effects.iter().take(4096) {
+                assert!(!whole || effects.of(e.node as usize) == Some(e));
+                keep(e);
+            }
+            for c in cameras.iter().take(4096) {
+                let matrix = scene.nodes().nth(c.node as usize).map(|n| n.matrix);
+                assert!(!whole || matrix.is_some());
+                keep(c.at(&matrix.unwrap_or(trino_core::Mat34::IDENTITY)));
+                assert!(!whole || (c.near > 0.0 && c.far.is_finite()));
+            }
             for node in scene.nodes().take(4096) {
                 keep(node.position());
                 keep(node.world_aabb());

@@ -415,7 +415,7 @@ in WebKit, a signal to a game that drew a render target once that its picture we
 | A save changes the lines that changed, comments kept | `scene/tests/props_schema.rs`, `editor/src/ui_tests.rs` |
 | An instance's own place, shadow and collider for a part; a stale one reported; older files bake the same bytes | `scene/tests/instance_overrides.rs` |
 
-Not done: `unity import` still unpacks an instance that moves a part; gizmos are drawn, not dragged.
+Not done: `unity import` still unpacks an instance that moves a part; gizmos are drawn, not dragged (dragged since #331, ADR 0102).
 
 ---
 

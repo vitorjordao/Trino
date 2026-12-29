@@ -73,7 +73,7 @@ impl PhysicsSettings {
     }
 
     pub fn to_ron(&self) -> String {
-        let pretty = ron::ser::PrettyConfig::new().struct_names(false);
+        let pretty = crate::pretty_config().struct_names(false);
         let mut text = ron::ser::to_string_pretty(self, pretty).expect("plain data");
         text.push('\n');
         text

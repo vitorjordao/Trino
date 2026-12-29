@@ -530,9 +530,13 @@ fn applying_an_override_of_a_block_that_is_gone_says_so() {
         ]),
         root,
     ]);
-    let (_, prefab, stale) = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
-    assert_eq!(stale, ["bell [trigger #3]", "bell [horn]", "post [props]"]);
-    let bell = &prefab.root.children[0];
+    let given = lib.apply_overrides_to_prefab(&mut s, &[0]).unwrap();
+    let says = |what: &str| given.unfit.iter().filter(|u| u.contains(what)).count();
+    assert_eq!(says("`bell` changes its block `trigger #3`, which"), 1);
+    assert_eq!(says("`bell` changes its block `horn`, which"), 1);
+    assert_eq!(says("`` sets props, but it has none"), 1);
+    assert_eq!((given.unfit.len(), given.stale.len()), (3, 0), "{given:#?}");
+    let bell = &given.content.root.children[0];
     assert!(
         !bell.block("sound", 0).unwrap().enabled,
         "the rest is there"

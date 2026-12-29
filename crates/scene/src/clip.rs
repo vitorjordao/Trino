@@ -113,12 +113,10 @@ impl Clip {
     }
 
     pub fn to_ron(&self) -> String {
-        // (The same text on every system.)
-        let pretty = ron::ser::PrettyConfig::default().new_line("\n");
         let from = ron::to_string(&self.from).expect("names are text");
         let body = match &self.entities[..] {
-            [e] => ron::ser::to_string_pretty(e, pretty),
-            all => ron::ser::to_string_pretty(all, pretty),
+            [e] => ron::ser::to_string_pretty(e, crate::pretty_config()),
+            all => ron::ser::to_string_pretty(all, crate::pretty_config()),
         };
         let body = body.expect("serialization cannot fail");
         format!("{HEAD}{from}\n{body}")
@@ -321,32 +319,19 @@ fn relink(entities: &mut [Entity], from: &[String], to: &[String]) {
         None
     };
     let own = |r: &str| r == "." || r.starts_with("./");
-    each_mut(entities, &mut |e| {
-        for p in e.blocks_mut() {
-            for f in &mut p.fields {
-                f.value.each_ref_mut("", &mut |_, r| {
-                    if let Some(to) = follow(r) {
-                        *r = to;
-                    }
-                });
+    for e in entities {
+        crate::changes::each_ref(e, false, &mut |r, of_instance| {
+            // In what an instance changes or adds, `./x` is of that instance. So
+            // one that was copied into a prefab has no name there: as it was
+            // written, the check of the prefab says it is wrong.
+            if of_instance && own(r) {
+                return;
             }
-        }
-        for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
-            let blocks = o.blocks.iter_mut().flat_map(|b| &mut b.fields);
-            for f in o.props.iter_mut().chain(blocks) {
-                f.value.each_ref_mut("", &mut |_, r| {
-                    // Here `./x` is of the instance it is in. So one that was
-                    // copied into a prefab has no name here: as it was written,
-                    // the check of the prefab says it is wrong.
-                    if !own(r)
-                        && let Some(to) = follow(r).filter(|to| !own(to))
-                    {
-                        *r = to;
-                    }
-                });
+            if let Some(to) = follow(r).filter(|to| !of_instance || !own(to)) {
+                *r = to;
             }
-        }
-    });
+        });
+    }
 }
 
 /// The path of names a reference stands for, without the root of a prefab when
@@ -391,7 +376,8 @@ impl Room {
             ) {
                 crate::tally::visit();
                 let is_cell = matches!(e.vis, Some(VisComponent::Cell { .. }));
-                let inst = e.prefab.as_ref().filter(|i| self.has_cells(&i.path));
+                let inst = e.prefab.as_ref();
+                let inst = inst.filter(|i| adds_cells(i) || self.has_cells(&i.path));
                 if !is_cell && inst.is_none() && e.children.is_empty() {
                     return;
                 }
@@ -420,7 +406,7 @@ impl Room {
             }
 
             /// Most prefabs have none, and a scene has thousands of instances
-            /// of them: those are not opened. (No override makes a cell.)
+            /// of them: those are not opened.
             fn has_cells(&mut self, prefab: &str) -> bool {
                 if let Some(known) = self.cells.get(prefab) {
                     return *known;
@@ -453,7 +439,7 @@ fn has_cells(path: &str, lib: &Library) -> bool {
         let Some(prefab) = lib.prefabs.get(&prefab) else {
             continue;
         };
-        walk(std::slice::from_ref(&prefab.root), &mut |e| {
+        each_held(std::slice::from_ref(&prefab.root), &mut |e| {
             any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
             if let Some(inst) = &e.prefab
                 && met.insert(inst.path.clone())
@@ -465,9 +451,20 @@ fn has_cells(path: &str, lib: &Library) -> bool {
     any
 }
 
+/// Is there a cell in what `inst` adds to its prefab, itself?
+fn adds_cells(inst: &crate::PrefabInstance) -> bool {
+    let mut any = false;
+    for o in &inst.overrides {
+        each_held(&o.added, &mut |e| {
+            any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
+        });
+    }
+    any
+}
+
 fn has_portals(entities: &[Entity]) -> bool {
     let mut any = false;
-    walk(entities, &mut |e| {
+    each_held(entities, &mut |e| {
         any |= matches!(e.vis, Some(VisComponent::Portal { .. }));
     });
     any
@@ -490,9 +487,25 @@ pub(crate) fn walk(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
     }
 }
 
+/// The entities a file has in `list`: those under each and those an instance
+/// adds to its prefab (issue #334).
+fn each_held(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
+    for e in list {
+        f(e);
+        for o in e.prefab.iter().flat_map(|i| &i.overrides) {
+            each_held(&o.added, f);
+        }
+        each_held(&e.children, f);
+    }
+}
+
+/// [`each_held`], to change them.
 fn each_mut(list: &mut [Entity], f: &mut dyn FnMut(&mut Entity)) {
     for e in list {
         f(e);
+        for o in e.prefab.iter_mut().flat_map(|i| &mut i.overrides) {
+            each_mut(&mut o.added, f);
+        }
         each_mut(&mut e.children, f);
     }
 }

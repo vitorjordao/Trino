@@ -290,7 +290,7 @@ impl QualityFile {
     }
 
     pub fn to_ron(&self) -> String {
-        let config = ron::ser::PrettyConfig::default()
+        let config = trino_scene::pretty_config()
             .struct_names(false)
             .extensions(ron::extensions::Extensions::IMPLICIT_SOME);
         let body = ron::ser::to_string_pretty(self, config).expect("serialization cannot fail");

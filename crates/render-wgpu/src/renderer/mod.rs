@@ -6049,6 +6049,13 @@ impl PcRenderer {
         }
     }
 
+    /// View of `target`'s picture, as [`offscreen_view`](Self::offscreen_view)
+    /// is the screen's: `None` before it was drawn. Another size of the target
+    /// is another texture.
+    pub fn target_view(&self, target: &trino_core::RenderTarget) -> Option<&wgpu::TextureView> {
+        self.targets.get(&target.sprite.0).map(|t| &t.view)
+    }
+
     /// **Test hook:** `target`'s last picture (RGBA8, rows from the top),
     /// or `None` before it was drawn or where the GPU can't read back.
     pub fn read_target(&self, target: &trino_core::RenderTarget) -> Option<Vec<u8>> {

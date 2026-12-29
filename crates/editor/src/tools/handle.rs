@@ -22,7 +22,7 @@ use crate::gizmo::Proj;
 
 /// Screen radius of a dot, and of what grabs it.
 pub const DOT_PX: f32 = 5.0;
-const GRAB_PX: f32 = 8.0;
+pub const GRAB_PX: f32 = 8.0;
 
 /// What a held point may move on. Unit vectors.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,6 +39,37 @@ pub struct PointDrag {
     pub along: Along,
     /// From the point to what the mouse took hold of.
     grab: Vec3,
+}
+
+/// Along a line seen under less than this (its sine, 9 degrees) a pixel is a
+/// long way: from the top a height is on such a line.
+const END_ON: f32 = 0.15;
+
+/// Within two degrees of a world axis (their cosine) a view is one along it:
+/// the top and the bottom views stop short of the poles.
+const AXIS_VIEW: f32 = 0.9994;
+
+/// What goes with the mouse in every way it can: the plane square to the
+/// view. In a view along an axis of the world it is square to that axis, so
+/// what is along it keeps its bits.
+pub fn screen(proj: &Proj) -> Along {
+    let forward = proj.forward();
+    let axis = super::volume::AXES
+        .into_iter()
+        .find(|a| a.dot(forward).abs() > AXIS_VIEW);
+    Along::Plane(axis.unwrap_or(forward))
+}
+
+/// Can the mouse take a point at `at` along `along`? Not on a line seen end
+/// on, or nearly so.
+pub fn can_go(proj: &Proj, at: Vec3, along: Along) -> bool {
+    match along {
+        Along::Plane(_) => true,
+        Along::Line(a) => {
+            let across = turn::unit(at - proj.eye).cross(a);
+            across.dot(across) > END_ON * END_ON
+        }
+    }
 }
 
 /// Past this many times the point's distance from the eye, the mouse is
@@ -66,7 +97,9 @@ fn under(proj: &Proj, mouse: Pos2, at: Vec3, along: Along) -> Option<Vec3> {
         return None;
     }
     Some(match along {
-        Along::Plane(_) => p,
+        // (Of the way there, nothing off the plane: from far away the sums
+        // leave some.)
+        Along::Plane(n) => at + ((p - at) - n * (p - at).dot(n)),
         Along::Line(a) => at + a * (p - at).dot(a),
     })
 }
@@ -105,6 +138,8 @@ pub fn draw_dot(painter: &Painter, proj: &Proj, at: Vec3, color: Color32) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::axis_views;
+    use super::super::volume::AXES;
     use super::*;
     use eframe::egui::{Rect, Vec2};
     use trino_core::Camera3;
@@ -172,6 +207,49 @@ mod tests {
         assert!(held.to(&p, horizon - Vec2::new(0.0, 50.0)).is_none());
         assert!(held.to(&p, horizon + Vec2::new(0.0, 0.2)).is_none());
         assert!(held.to(&p, horizon + Vec2::new(0.0, 20.0)).is_some());
+    }
+
+    /// A line that is nearly a point on the screen takes no mouse along: a
+    /// height from the top view, which is two degrees off it.
+    #[test]
+    fn a_line_seen_end_on_goes_nowhere() {
+        let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+        for (axis, p) in axis_views(Vec3::ZERO, 12.0) {
+            for (k, a) in AXES.into_iter().enumerate() {
+                let goes = can_go(&p, Vec3::ZERO, Along::Line(a));
+                assert_eq!(goes, k != axis, "{k} from {axis}");
+            }
+            assert!(can_go(&p, Vec3::ZERO, screen(&p)));
+        }
+        let p = proj(Vec3::new(1.0, 0.0, -8.0), Vec3::ZERO);
+        let z = Along::Line(x.cross(y));
+        assert!(!can_go(&p, Vec3::ZERO, z), "7 degrees");
+        assert!(can_go(&p, Vec3::new(-0.5, 0.0, 0.0), z), "11 degrees");
+    }
+
+    /// In a view along an axis of the world what goes with the mouse stays
+    /// under it, and where it was along that axis to the bit.
+    #[test]
+    fn a_view_along_an_axis_moves_nothing_along_it() {
+        let of = |v: Vec3| [v.x, v.y, v.z].map(f32::to_bits);
+        for (axis, p) in axis_views(Vec3::ZERO, 40.0) {
+            let along = screen(&p);
+            assert_eq!(along, Along::Plane(AXES[axis]));
+            for i in 1..60 {
+                let at = Vec3::new(0.123_456_7, 0.345_678_9, -0.567_890_1) * (i as f32 * 0.37);
+                let from = p.project(at).unwrap();
+                let mouse = from + Vec2::new(3.0, 1.0);
+                let held = PointDrag::begin(&p, mouse, at, along).unwrap();
+                for by in [Vec2::new(120.0, 0.0), Vec2::new(-33.0, 71.0)] {
+                    let to = held.to(&p, mouse + by).unwrap();
+                    assert_eq!(of(to)[axis], of(at)[axis], "from {axis}: {to:?}");
+                    let off = p.project(to).unwrap() - from - by;
+                    assert!(off.length() < 0.5, "from {axis}: {off:?}");
+                }
+            }
+        }
+        let p = proj(Vec3::new(6.0, 7.0, -8.0), Vec3::ZERO);
+        assert_eq!(screen(&p), Along::Plane(p.forward()), "any other view");
     }
 
     #[test]

@@ -222,6 +222,22 @@ See `scenes/interior.scene.ron` for a working portal example.
   `EntityStore::light_sources(LIGHTS, cells)`. Exported code without that call is dark. The editor, the
   scene player and `scene shot` do it for you.
 
+### Effects and cameras (scene v15, prefab v13; issue #339, ADR 0107)
+
+- `particles: Some((effect: "particles/campfire"))` plays an effect of the manifest at the entity; the
+  effect's direction turns with it, its scale changes nothing, a mirror neither (make another effect for a
+  bigger fire).
+  `playing: false` waits for the game. The caps per platform are the effect file's.
+- `camera: Some((fov: 45.0, far: Some(20.0)))` is another view of the scene, along the entity's +Z:
+  `rot: (90.0, 0.0, 0.0)` looks down. `far` leaves out models that lie wholly past it; it clips nothing, and
+  0 or less is no end.
+- See them: `TRINO_SCENE=<scene>` plays the effects and Select goes through the cameras; `cargo xtask scene
+  shot <scene> --camera <entity>` draws one's view (more of the path when two end in that name).
+- In a game: `EffectPlayer<S, N>` over the exported `EFFECTS` (or `BakedScene::effects()`), the nearest
+  offered first: the first `S` that play have the places. And
+  `CAMERAS.of(node).map(|c| c.at(&matrix))`. Nothing plays or looks by itself.
+- `scenes/camp.scene.ron` has all of it; its fire is a prefab whose parts carry the effects.
+
 ### Linear light on the PC and the Web (issue #185, ADR 0067)
 
 - `environment.linear_light: Some(())` lights per pixel in linear light with the scene's own
@@ -373,7 +389,13 @@ props: Some((
 - **Schema (`assets/props.schema.ron`, ADR 0092):** `(version: 1, kinds: [(kind: "warp", help: "..",
   fields: [(key: "lift", default: F32(0.25), min: 0.0, max: 4.0, unit: "m", gizmo: Sphere)])])`. The
   default's variant is the type. Gizmos: `Sphere` (`F32`), `Box` and `Point` (`Vec3`), `Path` (`Vec3s`),
-  in metres, not scaled by the entity. With the file, every kind and key must be in it and every
+  in metres, not scaled by the entity; with options (ADR 0102): `gizmo: Box(offset: "center", scaled:
+  true, color: (255, 120, 60), arrow: true, label: "Pushes")`, `offset` being the key of another `Vec3` field of
+  the kind (an unknown option or key is an error); a `Path` also takes `closed` and `smooth`, each `true`,
+  `false` or the key of a `Bool` field (`gizmo: Path(closed: "loop", smooth: true)`, ADR 0108): the game reads
+  its own `Bool` and walks `trino_core::path::Path::new(list, shape, closed)`; a point written twice is a corner
+  in a smooth one. In the editor's Scene view the Shape tool (T) moves its points, adds one (Shift + click or drag
+  the line) and deletes one (Ctrl + click, or Delete over it). With the file, every kind and key must be in it and every
   number in range (`pad: props `lift` is 9 m, out of the schema's range (0 to 4 m)`); add a new
   kind there first. A key left out is fine and reads as `None`: the default is only what the
   editor writes. Without the file, the first entity of a kind defines the types. A tool of the project may
@@ -450,6 +472,28 @@ children by `/`-joined names below the root (`"trunk/leaves"`) and may set `mate
 `tint`, `visible`, `props` (values of keys the prefab part already has, same type), `transform:
 (pos: .., rot: .., scale: ..)` (any of the three, bare; the rest follows the prefab), `shadow: Some((..))`
 and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Prefabs may nest; cycles are reported, not followed.
+
+Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
+
+- `model: Some(Replace((path: "models/x")))` or `Some(Remove)`, and `light:` the same way. Whole
+  components; `material` and `tint` go over the new model. (Over no model at all they do nothing, and `scene
+  check` warns; the scene still bakes.)
+- `removed: true`: the part and what is under it are not in this instance.
+- `added: [(name: "blade", ..)]`: entities under the part, after its own children. `./x` in their props
+  is from the prefab's root. No other override can target one: edit it where it is written. An instance of
+  the same prefab can be one of them; in the prefab's own file it is a cycle.
+
+**A variant** is a prefab file with a `base` and no `root`. It follows its base, but where it has its own:
+
+```ron
+(version: 14, base: (path: "prefabs/post", overrides: [
+    (target: "arm", tint: Some((200, 0, 0, 255))),
+]))
+```
+
+An instance of it names parts as an instance of the base does (`gate/post/arm`: the root's name is the base's).
+The editor does not open a variant yet: edit its file as text. `scene check` says what is wrong with one in its
+own file, not in the scenes that use it.
 
 ## Loop
 

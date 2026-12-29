@@ -149,7 +149,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn write_index(dir: &Path, docs: Vec<Entry>) -> std::io::Result<()> {
     let version = VERSION;
-    let text = ron::ser::to_string_pretty(&Index { version, docs }, Default::default());
+    let text = ron::ser::to_string_pretty(&Index { version, docs }, trino_scene::pretty_config());
     write_whole(&dir.join(INDEX), &text.map_err(std::io::Error::other)?)
 }
 
@@ -1266,7 +1266,7 @@ mod tests {
             let root = PathBuf::from(root);
             let _a = keep(&root, &[doc(&root, "scenes/a.scene.ron", 7.0)]);
             std::fs::write(root.join("ready"), "").unwrap();
-            std::thread::sleep(Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(240));
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -1281,8 +1281,10 @@ mod tests {
             .unwrap();
         let from = Instant::now();
         while !tmp.path().join("ready").exists() {
+            // (A new process that writes to a disk others are busy with: its own time, not a budget.)
+            assert_eq!(victim.try_wait().unwrap(), None, "it ended by itself");
             assert!(
-                from.elapsed() < Duration::from_secs(30),
+                from.elapsed() < Duration::from_secs(180),
                 "it never got ready"
             );
             std::thread::sleep(Duration::from_millis(10));

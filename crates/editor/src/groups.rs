@@ -157,6 +157,18 @@ impl Groups {
         self.plans.as_ref().map(|(_, p)| p)
     }
 
+    /// No thread works on the problems.
+    #[cfg(test)]
+    pub fn idle(&self) -> bool {
+        self.problems_job.idle()
+    }
+
+    /// How often a panel asked for them.
+    #[cfg(test)]
+    pub fn asked(&self) -> u64 {
+        self.problems_job.asked
+    }
+
     /// What `cargo xtask assets check` says about `scene`'s groups
     /// (`trino_asset_pipeline::groups::scene_problems`), again only when
     /// the scene, the library or the manifest moved; a large scene's come
@@ -219,17 +231,17 @@ impl Groups {
 /// chip takes (prefabs have no groups: their parts' assets do).
 pub fn payload_logical(p: &crate::viewport::AssetPayload) -> Option<&str> {
     match p {
-        crate::viewport::AssetPayload::Model(l) | crate::viewport::AssetPayload::Sprite(l) => {
-            Some(l)
-        }
+        crate::viewport::AssetPayload::Model(l)
+        | crate::viewport::AssetPayload::Sprite(l)
+        | crate::viewport::AssetPayload::Effect(l) => Some(l),
         crate::viewport::AssetPayload::Prefab(_) | crate::viewport::AssetPayload::Material(_) => {
             None
         }
     }
 }
 
-/// What a tile without a scene payload (a sound, a track, a particle
-/// effect) carries while dragged onto a group chip.
+/// What a tile without a scene payload (a sound, a track) carries while
+/// dragged onto a group chip.
 #[derive(Clone, Debug)]
 pub struct GroupDrag(pub String);
 

@@ -16,7 +16,9 @@ use trino_scene::{
 
 use crate::app::{App, AssetSel, Cmd, card};
 use crate::dialogs::Dialog;
-use crate::panels::props;
+use crate::multi::{self, blocks::BlockEdit};
+use crate::panels::marks::{Marks, Row};
+use crate::panels::{pickers, props};
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -34,7 +36,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
         return;
     }
-    match app.doc.selected.clone() {
+    match app.doc.sel.active().cloned() {
         Some(path) if app.doc.scene.get(&path).is_some() => entity(app, ui, &path),
         _ => scene_settings(app, ui),
     }
@@ -127,9 +129,18 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     // Props (issue #175): the project's schema, and what its references and
     // asset paths offer.
     let schema = app.lib.props_schema.clone();
+    // Where the view has the entity: what is measured in its props is there.
+    let draw_name = app.doc.scene.draw_name(path).unwrap_or_default();
+    let shown = crate::tools::knobs::items_of(&app.resolved.items, path);
+    let place = shown.iter().find(|i| i.name == draw_name);
+    // (It has nothing of a hidden one.)
+    let place = place.map(|i| i.matrix);
+    let place = place.or_else(|| crate::ops::world_matrix(&app.doc.scene, path));
     let prop_choices = props::Choices {
+        place,
         scene: &app.resolved,
         names: &app.names,
+        asked: Default::default(),
         prefab_root: {
             let root = app.doc.scene.entities.first();
             let root = root.filter(|_| app.doc.is_prefab());
@@ -147,6 +158,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         layers: &layer_names,
         path: collider_path,
     };
+    // (A number moved in another panel is none here.)
+    theme::several::take_moved();
+    let effect_names: Vec<String> = app
+        .particles
+        .keys()
+        .map(|n| format!("particles/{n}"))
+        .collect();
+    let through = app.scene_view.through().is_some_and(|t| t.path == path);
     let App {
         doc,
         project,
@@ -154,8 +173,18 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         cmds,
         material_thumbs,
         lod_preview,
+        watch,
+        log,
         ..
     } = app;
+    // What the entity is before the panels have it: what they change goes to
+    // the others selected with it (issue #330).
+    let Some(was) = multi::alone(&mut doc.scene, path) else {
+        return;
+    };
+    let mixed = watch.mixed(doc, &was);
+    let marks = Marks::new(&was, schema.as_ref(), mixed.clone());
+    let mut block_edit = None;
     let glyph = doc
         .scene
         .get(path)
@@ -175,19 +204,28 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .font(egui::TextStyle::Heading)
                     .desired_width(ui.available_width() - 34.0),
             );
-            let eye = if e.visible {
-                icon::EYE
-            } else {
-                icon::EYE_SLASH
+            let visible = marks.row("visible");
+            let (eye, says) = match e.visible {
+                _ if visible.is_mixed() => (icon::EYE_CLOSED, "Visible (some are): show all"),
+                true => (icon::EYE, "Visible"),
+                false => (icon::EYE_SLASH, "Visible"),
             };
-            if theme::icon_button(ui, eye, "Visible").clicked() {
-                e.visible = !e.visible;
+            if theme::named_icon_button(ui, eye, says).clicked() {
+                e.visible = !e.visible || visible.is_mixed();
+                visible.say();
             }
         });
+        selection_line(ui, e, &marks, &mixed);
         ui.add_space(4.0);
         // Tags as chips.
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
+            let tags = marks.row("tags");
+            match tags.is_mixed() {
+                true => tags.label(ui, "Tags"),
+                false => {
+                    ui.label(RichText::new(icon::TAG).color(c::TEXT_FAINT));
+                }
+            }
             let mut remove = None;
             for (i, t) in e.tags.iter().enumerate() {
                 // One the project's list has not is a mistake.
@@ -267,28 +305,30 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         "Transform",
         |ui| {
             let t = &mut e.transform;
-            theme::vec3_row(ui, "Position", &mut t.pos, 0.05, "");
-            rotation_row(ui, "Rotation", t, "");
-            theme::vec3_row(ui, "Scale", &mut t.scale, 0.01, "");
-            ui.horizontal(|ui| {
-                ui.add_space(64.0);
+            let place = ["pos", "rot", "scale"].map(|k| marks.row("transform").field(k, k));
+            let [pos, rot, scale] = place;
+            pos.named("transform.pos")
+                .vec3(ui, "Position", &mut t.pos, 0.05, "");
+            rotation_row(ui, rot.named("transform.rot"), "Rotation", t, "");
+            scale
+                .named("transform.scale")
+                .vec3(ui, "Scale", &mut t.scale, 0.01, "");
+            ui.horizontal_wrapped(|ui| {
                 if ui
                     .small_button(format!("{} Reset", icon::ARROW_COUNTER_CLOCKWISE))
                     .clicked()
                 {
-                    // (An entity with an exact rotation keeps having one.)
-                    *t = trino_scene::Transform {
-                        quat: t.quat.map(|_| [0.0, 0.0, 0.0, 1.0]),
-                        ..Default::default()
-                    };
+                    place.iter().for_each(Row::ask_reset);
                 }
                 if ui
                     .small_button("Uniform scale")
                     .on_hover_text("Set Y and Z to X")
                     .clicked()
                 {
-                    t.scale = [t.scale[0]; 3];
+                    // (Each one's own X.)
+                    marks.each(|e| e.transform.scale = [e.transform.scale[0]; 3]);
                 }
+                marks.row("transform").values(ui);
             });
         },
     );
@@ -300,40 +340,27 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         let clips: Vec<String> = asset.map(|a| a.clips.clone()).unwrap_or_default();
         let stats = asset.map(|a| (a.tris, a.joints, a.is_proxy()));
         theme::component(ui, "c-model", icon::CUBE, c::MODEL, "Model", |ui| {
-            theme::prop(ui, "Mesh", |ui| {
-                let w = ui.available_width() - 38.0;
-                theme::fixed_width(ui, w, |ui| {
-                    egui::ComboBox::from_id_salt("model-path")
-                        .selected_text(&m.path)
-                        .width(w)
-                        .truncate()
-                        .height(320.0)
-                        .show_ui(ui, |ui| {
-                            for (name, proxy) in &model_names {
-                                let g = if *proxy { icon::GHOST } else { icon::CUBE };
-                                if ui
-                                    .selectable_label(m.path == *name, format!("{g}  {name}"))
-                                    .clicked()
-                                {
-                                    // Picking the mesh already in use keeps its clip.
-                                    if m.path != *name {
-                                        m.path = name.clone();
-                                        m.anim = None;
-                                    }
-                                }
-                            }
-                        })
-                        .response
-                        .widget_info(|| {
-                            egui::WidgetInfo::labeled(
-                                egui::WidgetType::ComboBox,
-                                true,
-                                "Model mesh",
-                            )
-                        });
-                });
-                if theme::icon_button(ui, icon::ARROW_SQUARE_OUT, "Show asset").clicked() {
-                    cmds.push(Cmd::SelectAsset(AssetSel::Model(m.path.clone())));
+            marks.row("model").who_has(ui);
+            marks.row("model.path").prop(ui, "Mesh", |ui| {
+                let text = |name: &str, proxy: bool| {
+                    let g = if proxy { icon::GHOST } else { icon::CUBE };
+                    format!("{g}  {name}")
+                };
+                let now = text(&m.path, stats.is_some_and(|s| s.2));
+                let combo = pickers::Combo {
+                    shown: Some(&m.path),
+                    ..pickers::Combo::new("Model mesh", &now, pickers::beside(ui))
+                };
+                let all = || {
+                    let all = model_names.iter();
+                    let all = all.map(|(n, proxy)| (text(n, *proxy), n.clone()));
+                    std::sync::Arc::new(all.collect())
+                };
+                let picked = pickers::asset_combo(ui, &combo, &m.path, &all, &mut |c| marks.ask(c));
+                // Picking the mesh already in use keeps its clip.
+                if let Some(name) = picked.filter(|n| *n != m.path) {
+                    m.path = name;
+                    m.anim = None;
                 }
             });
             if let Some((tris, joints, proxy)) = stats {
@@ -372,17 +399,16 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             let used = asset
                 .and_then(|a| trino_core::render3d::Mesh::from_tmdl(&a.tmdl).ok())
                 .map_or(0, |mesh| mesh.slots_used());
-            slot_colors(ui, m, used, &semantic, &sim_colors, sim.cvd);
+            slot_colors(ui, m, used, &semantic, &sim_colors, sim.cvd, &marks);
 
             // Material picker + inline editor.
-            theme::prop(ui, "Material", |ui| {
+            let thumb = |n: &str| material_thumbs.get(n).map(|(_, t)| t.id());
+            marks.row("model.material").prop(ui, "Material", |ui| {
                 let w = ui.available_width() - 38.0;
                 theme::fixed_width(ui, w, |ui| {
                     let now = m.material.as_deref().unwrap_or_default();
-                    let picked =
-                        material_picker(ui, "Material", now, "Default", &material_names, |n| {
-                            material_thumbs.get(n).map(|(_, t)| t.id())
-                        });
+                    let of = ("Material", "Default");
+                    let picked = material_picker(ui, of, now, &material_names, &thumb, &marks);
                     if let Some(name) = picked {
                         m.material = Some(name).filter(|n| !n.is_empty());
                     }
@@ -392,9 +418,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 }
             });
             let submeshes = asset.map_or(&[][..], |a| &a.submeshes);
-            material_slots(ui, m, submeshes, &material_names, |n| {
-                material_thumbs.get(n).map(|(_, t)| t.id())
-            });
+            material_slots(ui, m, submeshes, &material_names, &thumb, &marks);
             // A name the library doesn't have (a typo in a hand-written file,
             // a deleted material): the entity draws with its default.
             if let Some(name) = &m.material
@@ -445,14 +469,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             }
 
             // Per-entity tint.
-            theme::prop(ui, "Tint", |ui| {
+            marks.row("model.tint").prop(ui, "Tint", |ui| {
                 let mut on = m.tint.is_some();
-                if ui
-                    .checkbox(&mut on, "")
+                if theme::check(ui, &mut on, "")
                     .on_hover_text("Multiply over the material's tint")
                     .changed()
                 {
-                    m.tint = on.then_some([255, 255, 255, 255]);
+                    let white = [255, 255, 255, 255];
+                    m.tint = on.then(|| m.tint.unwrap_or(white));
                 }
                 if let Some(t) = &mut m.tint {
                     theme::color_rgba(ui, t);
@@ -461,24 +485,25 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
             // Animation.
             if !clips.is_empty() {
-                theme::prop(ui, "Animation", |ui| {
+                marks.row("model.anim.clip").prop(ui, "Animation", |ui| {
                     let current = m
                         .anim
                         .as_ref()
                         .map(|a| a.clip.clone())
                         .unwrap_or_else(|| "None (bind pose)".into());
                     egui::ComboBox::from_id_salt("clip")
-                        .selected_text(format!("{}  {current}", icon::FILM_STRIP))
+                        .selected_text(format!(
+                            "{}  {}",
+                            icon::FILM_STRIP,
+                            theme::several::shown(&current)
+                        ))
                         .show_ui(ui, |ui| {
-                            if ui
-                                .selectable_label(m.anim.is_none(), "None (bind pose)")
-                                .clicked()
-                            {
+                            if theme::option(ui, m.anim.is_none(), "None (bind pose)") {
                                 m.anim = None;
                             }
                             for clip in &clips {
                                 let sel = m.anim.as_ref().is_some_and(|a| &a.clip == clip);
-                                if ui.selectable_label(sel, clip).clicked() {
+                                if theme::option(ui, sel, clip) {
                                     m.anim = Some(AnimComponent {
                                         clip: clip.clone(),
                                         speed: 1.0,
@@ -488,7 +513,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         });
                 });
                 if let Some(a) = &mut m.anim {
-                    theme::prop(ui, "Speed", |ui| {
+                    marks.row("model.anim.speed").prop(ui, "Speed", |ui| {
                         ui.add(theme::slider(&mut a.speed, 0.0..=4.0).suffix("×"));
                     });
                 }
@@ -503,6 +528,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             .id_salt("model-lod")
             .default_open(open)
             .show(ui, |ui| {
+                marks.row("model.lod").note(ui, "Levels");
                 let base = model_infos.iter().find(|i| i.logical == m.path);
                 let mut preview = lod_preview
                     .as_ref()
@@ -526,15 +552,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     Some(egui::Align::TOP),
                 );
             }
-            ui.horizontal(|ui| {
-                ui.add_space(64.0);
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_model = true;
-                }
-            });
+            remove_model = marks.row("model").foot(ui, "Remove");
         });
     }
     if remove_model {
@@ -551,29 +569,24 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             c::SPRITE,
             "Sprite (2D, screen space)",
             |ui| {
-                theme::prop(ui, "Texture", |ui| {
-                    egui::ComboBox::from_id_salt("sprite-path")
-                        .selected_text(&s.path)
-                        .show_ui(ui, |ui| {
-                            for name in &sprite_names {
-                                if ui.selectable_label(s.path == *name, name).clicked() {
-                                    s.path = name.clone();
-                                }
-                            }
-                        });
-                });
-                theme::prop(ui, "Tint", |ui| theme::color_rgba(ui, &mut s.tint));
+                marks.row("sprite").who_has(ui);
+                asset_row(
+                    ui,
+                    marks.row("sprite.path"),
+                    "Texture",
+                    &mut s.path,
+                    &sprite_names,
+                );
+                let tint = marks.row("sprite.tint");
+                tint.prop(ui, "Tint", |ui| theme::color_rgba(ui, &mut s.tint));
                 theme::prop(ui, "Flip", |ui| {
-                    ui.checkbox(&mut s.flip_x, "X");
-                    ui.checkbox(&mut s.flip_y, "Y");
+                    let x = marks.row("sprite.flip_x");
+                    x.edit(ui, |ui| theme::check(ui, &mut s.flip_x, "X"));
+                    let y = marks.row("sprite.flip_y");
+                    y.edit(ui, |ui| theme::check(ui, &mut s.flip_y, "Y"));
                 });
                 ui.label(RichText::new("Position X/Y are game pixels (Y down); rotation uses Z. Visible in the Game view.").size(11.5).color(c::TEXT_FAINT));
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_sprite = true;
-                }
+                remove_sprite = marks.row("sprite").foot(ui, "Remove");
             },
         );
     }
@@ -583,6 +596,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 
     // Prefab instance.
     let mut remove_prefab = false;
+    let mut forms = Vec::new();
     if let Some(inst) = &mut e.prefab {
         let expanded = lib
             .expand(&PrefabInstance {
@@ -598,21 +612,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             c::PREFAB,
             "Prefab instance",
             |ui| {
-                theme::prop(ui, "Source", |ui| {
-                    egui::ComboBox::from_id_salt("prefab-path")
-                        .selected_text(&inst.path)
-                        .show_ui(ui, |ui| {
-                            for name in &prefab_names {
-                                // The instance's own source: no change, keep its overrides.
-                                if ui.selectable_label(inst.path == *name, name).clicked()
-                                    && inst.path != *name
-                                {
-                                    inst.path = name.clone();
-                                    inst.overrides.clear();
-                                }
-                            }
-                        });
-                });
+                marks.row("prefab").who_has(ui);
+                let mut source = inst.path.clone();
+                let row = marks.row("prefab.path");
+                asset_row(ui, row, "Source", &mut source, &prefab_names);
+                // The instance's own source: no change, keep its overrides.
+                if source != inst.path {
+                    inst.path = source;
+                    inst.overrides.clear();
+                }
                 // (Wrapped: the two don't fit a row in the smallest window.)
                 ui.horizontal_wrapped(|ui| {
                     if !is_prefab_doc
@@ -631,6 +639,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     }
                 });
                 if let Some(root) = &expanded {
+                    if marks.others() > 0 {
+                        forms = multi::Form::of(&inst.path, root);
+                    }
                     ui.add_space(4.0);
                     theme::section_title(
                         ui,
@@ -645,6 +656,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             path: None,
                             ..collider_choices
                         },
+                        items: shown,
+                        root: format!("{draw_name}/{}", root.name),
+                        at: place,
+                        lib,
+                        inst: inst.clone(),
+                        tree: Default::default(),
                     };
                     override_editor(ui, root, "", inst, &material_names, &parts);
                     if !inst.overrides.is_empty()
@@ -677,12 +694,16 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .color(c::TEXT_FAINT),
                         );
                         // (A copy: the library is noted as changed when it is.)
-                        let root = lib.prefabs.get(&inst.path).map(|p| p.root.clone());
-                        if let Some(mut root) = root
+                        // A variant's tree is worked out: its parts are its
+                        // base's.
+                        let own = lib.prefabs.get(&inst.path);
+                        let own = own.filter(|p| p.base.is_none());
+                        if let Some(mut root) = own.map(|p| p.root.clone())
                             && part_source_editor(ui, &mut root, "", &material_names)
                             && let Some(prefab) = lib.prefabs.get_mut(&inst.path)
                         {
                             prefab.root = root;
+                            lib.derive_variants();
                             cmds.push(Cmd::SavePrefab(inst.path.clone()));
                         }
                     });
@@ -691,14 +712,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         RichText::new(format!("{} prefab not found", icon::WARNING)).color(c::WARN),
                     );
                 }
-                if ui
-                    .small_button(
-                        RichText::new(format!("{} Remove link", icon::TRASH)).color(c::ERROR),
-                    )
-                    .clicked()
-                {
-                    remove_prefab = true;
-                }
+                remove_prefab = marks.row("prefab").foot(ui, "Remove link");
             },
         );
     }
@@ -719,13 +733,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             color,
             "Collider",
             |ui| {
-                collider_fields(ui, col, has_model, scale, &collider_choices);
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_collider = true;
-                }
+                marks.row("collider").who_has(ui);
+                collider_fields(ui, col, has_model, scale, &collider_choices, &marks);
+                remove_collider = marks.row("collider").foot(ui, "Remove");
             },
         );
     }
@@ -743,27 +753,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             c::CHARACTER,
             "Character",
             |ui| {
-                theme::prop(ui, "Height", |ui| {
+                marks.row("character").who_has(ui);
+                marks.row("character.height").prop(ui, "Height", |ui| {
                     ui.add(theme::drag(&mut ch.height).speed(0.02).range(0.1..=10.0));
                 });
-                theme::prop(ui, "Radius", |ui| {
+                marks.row("character.radius").prop(ui, "Radius", |ui| {
                     ui.add(theme::drag(&mut ch.radius).speed(0.01).range(0.05..=5.0));
                 });
-                theme::prop(ui, "Max slope", |ui| {
-                    ui.add(
-                        theme::drag(&mut ch.max_slope_deg)
-                            .speed(0.5)
-                            .range(0.0..=89.0)
-                            .suffix("°"),
-                    );
-                });
-                theme::prop(ui, "Step height", |ui| {
-                    ui.add(
-                        theme::drag(&mut ch.step_height)
-                            .speed(0.01)
-                            .range(0.0..=2.0),
-                    );
-                });
+                marks
+                    .row("character.max_slope_deg")
+                    .prop(ui, "Max slope", |ui| {
+                        ui.add(
+                            theme::drag(&mut ch.max_slope_deg)
+                                .speed(0.5)
+                                .range(0.0..=89.0)
+                                .suffix("°"),
+                        );
+                    });
+                marks
+                    .row("character.step_height")
+                    .prop(ui, "Step height", |ui| {
+                        ui.add(
+                            theme::drag(&mut ch.step_height)
+                                .speed(0.01)
+                                .range(0.0..=2.0),
+                        );
+                    });
                 ui.label(
                     RichText::new(
                         "Collides as a box on every target. Play here walks it with \
@@ -772,12 +787,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .color(c::TEXT_WEAK)
                     .small(),
                 );
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_character = true;
-                }
+                remove_character = marks.row("character").foot(ui, "Remove");
             },
         );
     }
@@ -796,7 +806,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             icon::SUN_HORIZON,
             c::TEXT_WEAK,
             "Shadow",
-            |ui| remove_shadow = shadow_component(ui, sh, has_model, has_box),
+            |ui| remove_shadow = shadow_component(ui, sh, has_model, has_box, &marks),
         );
     }
     if remove_shadow {
@@ -813,7 +823,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             icon::TREE_STRUCTURE,
             c::MODEL,
             "Animation graph",
-            |ui| remove_graph = anim_graph_component(ui, gc, &graphs, entity_model.as_deref()),
+            |ui| {
+                let model = entity_model.as_deref();
+                remove_graph = anim_graph_component(ui, gc, &graphs, model, &marks);
+            },
         );
     }
     if remove_graph {
@@ -829,7 +842,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             icon::CIRCLE_DASHED,
             c::WARN,
             "Outline (high contrast)",
-            |ui| remove_outline = outline_component(ui, o, sim.high_contrast),
+            |ui| remove_outline = outline_component(ui, o, sim.high_contrast, &marks),
         );
     }
     if remove_outline {
@@ -840,7 +853,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let mut remove_glow = false;
     if let Some(g) = &mut e.glow {
         theme::component(ui, "c-glow", icon::SUN, c::TEXT_WEAK, "Glow", |ui| {
-            remove_glow = glow_component(ui, g)
+            remove_glow = glow_component(ui, g, &marks)
         });
     }
     if remove_glow {
@@ -851,16 +864,44 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     let mut remove_light = false;
     if let Some(l) = &mut e.light {
         theme::component(ui, "c-light", icon::LIGHTBULB, c::LIGHT, "Light", |ui| {
-            remove_light = light_component(ui, l)
+            remove_light = light_component(ui, l, &marks)
         });
     }
     if remove_light {
         e.light = None;
     }
 
+    // Particle effect and camera (issue #339).
+    let mut remove_effect = false;
+    if let Some(p) = &mut e.particles {
+        let title = "Particle effect";
+        theme::component(ui, "c-particles", icon::SPARKLE, c::TRIGGER, title, |ui| {
+            remove_effect = effect_component(ui, p, &effect_names, cmds, &marks)
+        });
+    }
+    if remove_effect {
+        e.particles = None;
+    }
+    let mut remove_camera = false;
+    if let Some(view) = &mut e.camera {
+        theme::component(
+            ui,
+            "c-camera",
+            icon::VIDEO_CAMERA,
+            c::CAMERA,
+            "Camera",
+            |ui| remove_camera = camera_component(ui, view, path, through, cmds, &marks),
+        );
+    }
+    if remove_camera {
+        e.camera = None;
+    }
+
     // Props (issue #175): a project without a schema sees them, and edits
     // their values in the file.
-    props::blocks(ui, e, schema.as_ref(), &prop_choices);
+    if let Some(edit) = props::blocks(ui, e, schema.as_ref(), &prop_choices, &marks) {
+        block_edit = Some(edit);
+    }
 
     // Sound source.
     let mut remove_sound = false;
@@ -872,18 +913,15 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             c::SPRITE,
             "Sound source (positional loop)",
             |ui| {
-                theme::prop(ui, "Sound", |ui| {
-                    egui::ComboBox::from_id_salt("sound-path")
-                        .selected_text(&snd.path)
-                        .show_ui(ui, |ui| {
-                            for name in &sound_names {
-                                if ui.selectable_label(snd.path == *name, name).clicked() {
-                                    snd.path = name.clone();
-                                }
-                            }
-                        });
-                });
-                theme::prop(ui, "Radius", |ui| {
+                marks.row("sound").who_has(ui);
+                asset_row(
+                    ui,
+                    marks.row("sound.path"),
+                    "Sound",
+                    &mut snd.path,
+                    &sound_names,
+                );
+                marks.row("sound.radius").prop(ui, "Radius", |ui| {
                     ui.add(
                         theme::drag(&mut snd.radius)
                             .speed(0.1)
@@ -891,7 +929,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                             .suffix(" m"),
                     );
                 });
-                theme::prop(ui, "Volume", |ui| {
+                marks.row("sound.volume").prop(ui, "Volume", |ui| {
                     ui.add(theme::slider(&mut snd.volume, 0.0..=1.0));
                 });
                 ui.label(
@@ -902,12 +940,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .size(11.5)
                     .color(c::TEXT_FAINT),
                 );
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_sound = true;
-                }
+                remove_sound = marks.row("sound").foot(ui, "Remove");
             },
         );
     }
@@ -934,10 +967,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 "Portal (doorway)"
             },
             |ui| {
+                let (this, size_row) = (marks.row("vis"), marks.row("vis.size"));
+                this.who_has(ui);
+                this.field("is", "vis.is").note(ui, "Is");
                 match vis {
                     VisComponent::Cell { size, groups } => {
-                        theme::vec3_row(ui, "Size", size, 0.1, "");
-                        theme::prop(ui, "Groups", |ui| {
+                        size_row.vec3(ui, "Size", size, 0.1, "");
+                        marks.row("vis.groups").prop(ui, "Groups", |ui| {
                             // `boot` is always loaded: never a cell's.
                             let names: Vec<String> = group_names
                                 .iter()
@@ -967,28 +1003,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         );
                     }
                     VisComponent::Portal { size, a, b } => {
-                        theme::vec3_row(ui, "Size", size, 0.05, "");
-                        for (label, value) in [("Cell A", a), ("Cell B", b)] {
-                            theme::prop(ui, label, |ui| {
-                                egui::ComboBox::from_id_salt(("portal-cell", label))
-                                    .selected_text(value.as_str())
-                                    .show_ui(ui, |ui| {
-                                        for name in cell_names {
-                                            if ui.selectable_label(value == name, name).clicked() {
-                                                *value = name.clone();
-                                            }
-                                        }
-                                    });
+                        size_row.vec3(ui, "Size", size, 0.05, "");
+                        for (label, value, at) in [("Cell A", a, "vis.a"), ("Cell B", b, "vis.b")] {
+                            marks.row(at).prop(ui, label, |ui| {
+                                let w = ui.available_width() - 8.0;
+                                let combo = pickers::Combo::new(label, value, w);
+                                let all = || pickers::plain(cell_names.iter().cloned());
+                                let (picked, _) = combo.show(ui, &all);
+                                if let Some(Some((name, ()))) = picked {
+                                    *value = name;
+                                }
                             });
                         }
                     }
                 }
-                if ui
-                    .small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-                    .clicked()
-                {
-                    remove_vis = true;
-                }
+                remove_vis = marks.row("vis").foot(ui, "Remove");
             },
         );
     }
@@ -1020,6 +1049,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         &title,
         variants > 0 || focus_platforms,
         |ui| {
+            marks.row("platforms").note(ui, "Variants");
             crate::panels::platforms::ui(
                 ui,
                 e,
@@ -1027,6 +1057,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     models: &model_infos,
                     materials: &material_names,
                 },
+                &mut |t| marks.each(move |e| crate::panels::platforms::follow(e, t)),
             );
         },
     );
@@ -1108,13 +1139,33 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 {
                     e.light = Some(trino_scene::LightComponent::default());
                 }
+                if e.particles.is_none()
+                    && ui
+                        .add_enabled(
+                            !effect_names.is_empty(),
+                            egui::Button::new(format!("{}  Particle effect", icon::SPARKLE)),
+                        )
+                        .on_hover_text("One of the project's effects, at this entity")
+                        .on_disabled_hover_text("The project has none: Assets › Particles › +")
+                        .clicked()
+                {
+                    e.particles = Some(trino_scene::ParticlesComponent::new(
+                        effect_names[0].clone(),
+                    ));
+                }
+                if e.camera.is_none()
+                    && ui
+                        .button(format!("{}  Camera", icon::VIDEO_CAMERA))
+                        .on_hover_text("Another view of the scene, for the game to look through")
+                        .clicked()
+                {
+                    e.camera = Some(trino_scene::CameraComponent::default());
+                }
                 if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
                     && let Some(new) = props::kinds_menu(ui, schema)
                 {
-                    let mut blocks: Vec<_> = e.blocks().cloned().collect();
-                    blocks.push(new);
-                    e.set_blocks(blocks);
+                    block_edit = Some(BlockEdit::Add(new));
                 }
                 if e.model.is_some()
                     && e.outline.is_none()
@@ -1162,21 +1213,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .button(format!("{}  Cell (room)", icon::CUBE_TRANSPARENT))
                         .clicked()
                     {
-                        e.vis = Some(VisComponent::Cell {
-                            size: [8.0, 4.0, 8.0],
-                            groups: Vec::new(),
-                        });
+                        e.vis = Some(multi::cell());
                     }
                     if ui
                         .button(format!("{}  Portal (doorway)", icon::DOOR_OPEN))
                         .clicked()
                     {
                         let name = |i: usize| cell_names.get(i).cloned().unwrap_or_default();
-                        e.vis = Some(VisComponent::Portal {
-                            size: [1.5, 2.5, 0.2],
-                            a: name(0),
-                            b: name(1),
-                        });
+                        e.vis = Some(multi::portal(name(0), name(1)));
                     }
                 }
             },
@@ -1188,9 +1232,8 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     egui::CollapsingHeader::new(RichText::new(format!("{}  RON", icon::CODE)).color(c::TEXT_WEAK))
         .id_salt("entity-ron")
         .show(ui, |ui| {
-            let config = ron::ser::PrettyConfig::default();
             let text = (doc.scene.get(path))
-                .and_then(|e| ron::ser::to_string_pretty(e, config).ok())
+                .and_then(|e| ron::ser::to_string_pretty(e, trino_scene::pretty_config()).ok())
                 .unwrap_or_default();
             ui.add(
                 egui::TextEdit::multiline(&mut text.as_str())
@@ -1201,6 +1244,69 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 ui.ctx().copy_text(text);
             }
         });
+
+    // What was edited is everybody's who is selected, in the one undo step.
+    cmds.extend(prop_choices.asked.into_inner());
+    let asked = marks.asked();
+    let done = multi::Edit {
+        said: asked.said,
+        reset: asked.reset,
+        each: asked.each,
+        block: block_edit,
+        moved: theme::several::take_moved(),
+        forms,
+        ..multi::Edit::of(was)
+    }
+    .apply(doc, schema.as_ref());
+    if let Some(says) = done.says {
+        log.toast(crate::log::Level::Info, says);
+    }
+    cmds.extend(asked.cmds);
+}
+
+/// With others selected: how many, and what they have that the one shown has
+/// not.
+fn selection_line(ui: &mut egui::Ui, e: &Entity, marks: &Marks, mixed: &multi::Mixed) {
+    if mixed.others == 0 {
+        return;
+    }
+    let says = format!("{} selected: an edit is of all of them", mixed.others + 1);
+    let says = RichText::new(says).size(11.5).color(c::ACCENT_TEXT);
+    ui.add(egui::Label::new(says).wrap()).on_hover_text(
+        "The name is this one's alone. Typing a number makes it the same in all; dragging \
+         a position, an angle or a scale, or stepping it with the up and down arrows, moves \
+         each by as much.",
+    );
+    let mut only: Vec<String> = multi::components(e)
+        .into_iter()
+        .filter(|(_, has)| !has)
+        .filter_map(|(key, _)| match marks.row(key).without() {
+            0 => None,
+            n => Some(format!("{} ({n})", key.replace('_', " "))),
+        })
+        .collect();
+    only.extend(mixed.blocks.iter().map(|(b, n)| format!("props {b} ({n})")));
+    if !only.is_empty() {
+        let text = format!("Not on this one: {}", only.join(", "));
+        let text = RichText::new(text).size(11.5).color(c::TEXT_FAINT);
+        ui.add(egui::Label::new(text).wrap()).on_hover_text(
+            "Some of the others have these. Make one of them the active entity (click it \
+             twice with Ctrl) to edit them, or add the component here: those that have it \
+             keep theirs.",
+        );
+    }
+}
+
+/// The row of an asset: a list, a place to drop one, and a button that shows
+/// it.
+fn asset_row(ui: &mut egui::Ui, row: Row, label: &str, path: &mut String, names: &[String]) {
+    row.prop(ui, label, |ui| {
+        let mut ask = |cmd| row.ask(cmd);
+        let all = || names.to_vec();
+        if let Some(to) = pickers::asset(ui, path, &all, label, None, &mut ask) {
+            *path = to;
+        }
+    });
 }
 
 /// The angles of `t`, and under them the exact rotation when it has one
@@ -1210,6 +1316,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
 /// shown it is of. The edits end when the row is not shown.
 pub(super) fn rotation_row(
     ui: &mut egui::Ui,
+    row: Row,
     label: &str,
     t: &mut trino_scene::Transform,
     part: impl egui::AsIdSalt,
@@ -1229,7 +1336,7 @@ pub(super) fn rotation_row(
     };
     let had = t.rot;
     let mut rot = t.rot;
-    theme::vec3_row(ui, label, &mut rot, 0.5, "°");
+    row.vec3(ui, label, &mut rot, 0.5, "°");
     t.set_rot(rot);
     if rot != had && from.0 == turn(t).0 {
         let back = trino_scene::Transform {
@@ -1283,7 +1390,8 @@ fn part_source_editor(
         .show(ui, |ui| {
             let before = e.transform;
             theme::vec3_row(ui, "Position", &mut e.transform.pos, 0.05, "");
-            rotation_row(ui, "Rotation", &mut e.transform, target);
+            let none = Marks::none();
+            rotation_row(ui, none.row(""), "Rotation", &mut e.transform, target);
             theme::vec3_row(ui, "Scale", &mut e.transform.scale, 0.01, "");
             changed |= e.transform != before;
             if let Some(m) = &mut e.model {
@@ -1436,40 +1544,23 @@ fn override_editor(
     }
 }
 
-/// A material to pick from a list or to drop from the Assets panel. Returns
-/// the new one, `""` for `none`.
+/// A material to pick from a list or to drop from the Assets panel: what it is
+/// `of` and what none is called. The new one, `""` for none.
 fn material_picker(
     ui: &mut egui::Ui,
-    name: &str,
+    of: (&str, &str),
     now: &str,
-    none: &str,
     materials: &[String],
-    thumb: impl Fn(&str) -> Option<egui::TextureId>,
+    thumb: &dyn Fn(&str) -> Option<egui::TextureId>,
+    marks: &Marks,
 ) -> Option<String> {
-    let mut picked = None;
-    let w = ui.available_width();
-    let combo = egui::ComboBox::from_id_salt(("material", name))
-        .selected_text(if now.is_empty() { none } else { now })
-        .width(w)
-        .truncate()
-        .show_ui(ui, |ui| {
-            if ui.selectable_label(now.is_empty(), none).clicked() {
-                picked = Some(String::new());
-            }
-            for m in materials {
-                ui.horizontal(|ui| {
-                    if let Some(tex) = thumb(m) {
-                        ui.add(egui::Image::new((tex, Vec2::splat(18.0))));
-                    }
-                    if ui.selectable_label(now == m, m).clicked() {
-                        picked = Some(m.clone());
-                    }
-                });
-            }
-        })
-        .response;
-    named_combo(&combo, name);
-    material_dropped(ui, &combo).or(picked)
+    let combo = pickers::Combo {
+        none: Some(of.1),
+        thumb,
+        ..pickers::Combo::new(of.0, now, pickers::beside(ui))
+    };
+    let all = || std::sync::Arc::new(materials.iter().map(|m| (m.clone(), m.clone())).collect());
+    pickers::asset_combo(ui, &combo, now, &all, &mut |cmd| marks.ask(cmd))
 }
 
 /// What a combo picks, for who does not see the words beside it (screen
@@ -1500,16 +1591,18 @@ fn material_slots(
     m: &mut ModelComponent,
     submeshes: &[String],
     materials: &[String],
-    thumb: impl Fn(&str) -> Option<egui::TextureId> + Copy,
+    thumb: &dyn Fn(&str) -> Option<egui::TextureId>,
+    marks: &Marks,
 ) {
     let n = submeshes.len();
     if n > 1 {
         for (i, of) in submeshes.iter().enumerate() {
-            theme::prop(ui, &format!("{i} {of}"), |ui| {
+            let name = format!("Material of submesh {i}");
+            let row = marks.row("model.materials").index(i, &name);
+            row.prop(ui, &format!("{i} {of}"), |ui| {
                 let now = m.materials.get(i).cloned().unwrap_or_default();
-                let name = format!("Material of submesh {i}");
-                let own = "Same as Material";
-                if let Some(to) = material_picker(ui, &name, &now, own, materials, thumb) {
+                let of = (name.as_str(), "Same as Material");
+                if let Some(to) = material_picker(ui, of, &now, materials, thumb, marks) {
                     crate::dress::set_slot(&mut m.materials, i, n, &to);
                 }
             });
@@ -2758,10 +2851,8 @@ fn scene_settings(app: &mut App, ui: &mut egui::Ui) {
 /// ambient (one or two colors) and the rim. Edits only: a direction or a
 /// strength outside a slider's range is shown as it is.
 pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
-    let d = light.dir;
-    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-    let mut elev = (-d[1] / len).clamp(-1.0, 1.0).asin().to_degrees();
-    let mut azim = d[0].atan2(d[2]).to_degrees();
+    use crate::tools::knobs::{sun_angles, sun_dir};
+    let (mut azim, mut elev) = sun_angles(light.dir);
     let mut changed = false;
     theme::prop(ui, "Azimuth", |ui| {
         let r = ui.add(theme::slider(&mut azim, -180.0..=180.0).suffix("°"));
@@ -2774,8 +2865,7 @@ pub(crate) fn light_card(ui: &mut egui::Ui, light: &mut trino_scene::LightDef) {
         changed |= r.changed();
     });
     if changed {
-        let (a, e) = (azim.to_radians(), elev.to_radians());
-        light.dir = [e.cos() * a.sin(), -e.sin(), e.cos() * a.cos()];
+        light.dir = sun_dir(azim, elev);
     }
     theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut light.color));
     theme::prop(ui, "Ambient", |ui| {
@@ -3877,17 +3967,19 @@ fn anim_graph_component(
     gc: &mut trino_scene::AnimGraphComponent,
     graphs: &[(String, trino_scene::anim::AnimGraphDef)],
     model: Option<&str>,
+    marks: &Marks,
 ) -> bool {
     use trino_scene::anim::ParamDef;
     let def = graphs
         .iter()
         .find(|(n, _)| trino_scene::anim::blob_path(n) == gc.graph)
         .map(|(_, d)| d.clone());
-    theme::prop(ui, "Graph", |ui| {
+    marks.row("anim_graph").who_has(ui);
+    marks.row("anim_graph.graph").prop(ui, "Graph", |ui| {
         let w = ui.available_width();
         theme::fixed_width(ui, w, |ui| {
             egui::ComboBox::from_id_salt("anim-graph-graph")
-                .selected_text(&gc.graph)
+                .selected_text(theme::several::shown(&gc.graph))
                 .width(w)
                 .truncate()
                 .show_ui(ui, |ui| {
@@ -3898,6 +3990,7 @@ fn anim_graph_component(
                             .add_enabled(fits, egui::Button::selectable(gc.graph == path, &path))
                             .clicked()
                         {
+                            theme::several::wrote();
                             gc.graph = path;
                             gc.state = None;
                             gc.params.clear();
@@ -3915,7 +4008,7 @@ fn anim_graph_component(
             RichText::new(format!("{} no such graph under assets/anim", icon::WARNING))
                 .color(c::WARN),
         );
-        return ui.small_button(format!("{} Remove", icon::TRASH)).clicked();
+        return marks.row("anim_graph").foot(ui, "Remove");
     };
     if model.is_some_and(|m| m != def.model_path()) {
         ui.label(
@@ -3927,26 +4020,20 @@ fn anim_graph_component(
             .color(c::WARN),
         );
     }
-    theme::prop(ui, "Start", |ui| {
+    marks.row("anim_graph.state").prop(ui, "Start", |ui| {
         let w = ui.available_width();
         let shown = gc.state.clone().unwrap_or_else(|| "the graph's".into());
         theme::fixed_width(ui, w, |ui| {
             egui::ComboBox::from_id_salt("anim-graph-state")
-                .selected_text(shown)
+                .selected_text(theme::several::shown(&shown))
                 .width(w)
                 .truncate()
                 .show_ui(ui, |ui| {
-                    if ui
-                        .selectable_label(gc.state.is_none(), "the graph's")
-                        .clicked()
-                    {
+                    if theme::option(ui, gc.state.is_none(), "the graph's") {
                         gc.state = None;
                     }
                     for (n, _) in &def.states {
-                        if ui
-                            .selectable_label(gc.state.as_deref() == Some(n), n)
-                            .clicked()
-                        {
+                        if theme::option(ui, gc.state.as_deref() == Some(n), n) {
                             gc.state = Some(n.clone());
                         }
                     }
@@ -3958,10 +4045,11 @@ fn anim_graph_component(
         });
     });
     for (name, p) in &def.params {
+        let row = marks.row("anim_graph.params").field(name, name);
         match p {
             ParamDef::Float(d) => {
                 let mut v = gc.params.get(name).copied().unwrap_or(*d);
-                theme::prop(ui, name, |ui| {
+                row.prop(ui, name, |ui| {
                     if ui.add(theme::drag(&mut v).speed(0.01)).changed() {
                         gc.params.insert(name.clone(), v);
                     }
@@ -3969,16 +4057,20 @@ fn anim_graph_component(
             }
             ParamDef::Bool(d) => {
                 let mut on = gc.params.get(name).map_or(*d, |v| *v != 0.0);
-                if ui.checkbox(&mut on, name.as_str()).changed() {
+                let r = row.edit(ui, |ui| theme::check(ui, &mut on, name));
+                if r.changed() {
                     gc.params.insert(name.clone(), on as u8 as f32);
                 }
             }
             ParamDef::Trigger => {}
         }
     }
-    ui.checkbox(&mut gc.root_motion, "Root motion moves it")
-        .on_hover_text("Play (the scene player) carries it by the graph's root motion");
-    ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
+    let row = marks.row("anim_graph.root_motion");
+    row.edit(ui, |ui| {
+        theme::check(ui, &mut gc.root_motion, "Root motion moves it")
+            .on_hover_text("Play (the scene player) carries it by the graph's root motion");
+    });
+    marks.row("anim_graph").foot(ui, "Remove")
 }
 
 /// A model's color slots (issue #96): for each slot its mesh uses (bits
@@ -3992,6 +4084,7 @@ pub(crate) fn slot_colors(
     semantic: &[(String, trino_core::Color)],
     sim: &std::collections::BTreeMap<String, trino_core::Color>,
     mode: trino_core::access::CvdMode,
+    marks: &Marks,
 ) {
     use trino_scene::{SlotColor, SlotColorDef};
     let slots: Vec<u8> = (1..=4u8).filter(|s| used & (1 << s) != 0).collect();
@@ -4026,25 +4119,27 @@ pub(crate) fn slot_colors(
             Some(SlotColor::Semantic(n)) => n.clone(),
         };
         let mut pick: Option<Option<SlotColor>> = None;
-        theme::prop(ui, &format!("Slot {slot}"), |ui| {
+        let name = format!("model.palette.{slot}");
+        let row = marks.row("model.palette").index(slot.into(), &name);
+        row.prop(ui, &format!("Slot {slot}"), |ui| {
             let w = (ui.available_width() - 60.0).max(80.0);
             theme::fixed_width(ui, w, |ui| {
                 egui::ComboBox::from_id_salt(("slot-color", slot))
-                    .selected_text(&label)
+                    .selected_text(theme::several::shown(&label))
                     .width(w)
                     .truncate()
                     .show_ui(ui, |ui| {
-                        if ui.selectable_label(current.is_none(), "Baked").clicked() {
+                        if theme::option(ui, current.is_none(), "Baked") {
                             pick = Some(None);
                         }
                         let is_rgb = matches!(current, Some(SlotColor::Rgb(_)));
                         // Clicking the chosen "Color" keeps the color it holds.
-                        if ui.selectable_label(is_rgb, "Color").clicked() && !is_rgb {
+                        if theme::option(ui, is_rgb, "Color") && !is_rgb {
                             pick = Some(Some(SlotColor::Rgb([255, 255, 255])));
                         }
                         for (n, _) in semantic {
                             let on = matches!(&current, Some(SlotColor::Semantic(x)) if x == n);
-                            if ui.selectable_label(on, n).clicked() {
+                            if theme::option(ui, on, n) {
                                 pick = Some(Some(SlotColor::Semantic(n.clone())));
                             }
                         }
@@ -4115,9 +4210,12 @@ fn outline_component(
     ui: &mut egui::Ui,
     o: &mut trino_scene::OutlineComponent,
     simulated: bool,
+    marks: &Marks,
 ) -> bool {
-    theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut o.color));
-    theme::prop(ui, "Width", |ui| {
+    marks.row("outline").who_has(ui);
+    let color = marks.row("outline.color");
+    color.prop(ui, "Color", |ui| theme::color_rgb(ui, &mut o.color));
+    marks.row("outline.pixels").prop(ui, "Width", |ui| {
         ui.add(
             theme::drag(&mut o.pixels)
                 .speed(0.1)
@@ -4126,9 +4224,9 @@ fn outline_component(
         )
         .on_hover_text("At the model's depth, in a 240-line picture's pixels");
     });
-    theme::prop(ui, "Radius", |ui| {
+    marks.row("outline.radius").prop(ui, "Radius", |ui| {
         let mut auto = o.radius == 0.0;
-        if ui.checkbox(&mut auto, "From the model").changed() {
+        if theme::check(ui, &mut auto, "From the model").changed() {
             o.radius = if auto { 0.0 } else { 1.0 };
         }
         if !auto {
@@ -4147,14 +4245,15 @@ fn outline_component(
                 .color(c::TEXT_FAINT),
         );
     }
-    ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
+    marks.row("outline").foot(ui, "Remove")
 }
 
 /// An entity's Glow component (issue #64): a halo at its position, the
 /// consoles' bloom. Returns true to remove it.
-fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent) -> bool {
+fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent, marks: &Marks) -> bool {
     use trino_scene::GlowModeDef;
-    theme::prop(ui, "Radius", |ui| {
+    marks.row("glow").who_has(ui);
+    marks.row("glow.radius").prop(ui, "Radius", |ui| {
         ui.add(
             theme::drag(&mut g.radius)
                 .speed(0.02)
@@ -4162,17 +4261,20 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent) -> bool
                 .suffix(" m"),
         );
     });
-    theme::prop(ui, "Color", |ui| theme::color_rgba(ui, &mut g.color));
-    theme::prop(ui, "Draws", |ui| {
+    let color = marks.row("glow.color");
+    color.prop(ui, "Color", |ui| theme::color_rgba(ui, &mut g.color));
+    marks.row("glow.mode").prop(ui, "Draws", |ui| {
         let name = |m: GlowModeDef| match m {
             GlowModeDef::Baked => "Where there is no bloom",
             GlowModeDef::Always => "Everywhere",
         };
         egui::ComboBox::from_id_salt("glow-mode")
-            .selected_text(name(g.mode))
+            .selected_text(theme::several::shown(name(g.mode)))
             .show_ui(ui, |ui| {
                 for m in [GlowModeDef::Baked, GlowModeDef::Always] {
-                    ui.selectable_value(&mut g.mode, m, name(m));
+                    if theme::option(ui, g.mode == m, name(m)) {
+                        g.mode = m;
+                    }
                 }
             })
             .response
@@ -4181,35 +4283,37 @@ fn glow_component(ui: &mut egui::Ui, g: &mut trino_scene::GlowComponent) -> bool
                  profiles (the PC and the Web bloom instead).",
             );
     });
-    ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
+    marks.row("glow").foot(ui, "Remove")
 }
 
 /// An entity's Light component (issue #176). Returns true to remove it.
-fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent) -> bool {
+fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent, marks: &Marks) -> bool {
     use trino_scene::LightKindDef;
-    theme::prop(ui, "Kind", |ui| {
+    marks.row("light").who_has(ui);
+    marks.row("light.kind.is").prop(ui, "Kind", |ui| {
         let spot = matches!(l.kind, LightKindDef::Spot { .. });
         egui::ComboBox::from_id_salt("light-kind")
-            .selected_text(if spot { "Spot" } else { "Point" })
+            .selected_text(theme::several::shown(if spot { "Spot" } else { "Point" }))
             .show_ui(ui, |ui| {
-                if ui.selectable_label(!spot, "Point").clicked() {
+                if theme::option(ui, !spot, "Point") {
                     l.kind = LightKindDef::Point;
                 }
-                if ui.selectable_label(spot, "Spot").clicked() && !spot {
+                if theme::option(ui, spot, "Spot") && !spot {
                     l.kind = LightKindDef::SPOT;
                 }
             });
     });
-    theme::prop(ui, "Color", |ui| theme::color_rgb(ui, &mut l.color));
+    let color = marks.row("light.color");
+    color.prop(ui, "Color", |ui| theme::color_rgb(ui, &mut l.color));
     let named = |r: egui::Response, name: &'static str| {
         r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
         r
     };
-    theme::prop(ui, "Intensity", |ui| {
+    marks.row("light.intensity").prop(ui, "Intensity", |ui| {
         let r = ui.add(theme::drag(&mut l.intensity).speed(0.02).range(0.0..=100.0));
         named(r, "Light intensity");
     });
-    theme::prop(ui, "Reach", |ui| {
+    marks.row("light.radius").prop(ui, "Reach", |ui| {
         let r = ui.add(
             theme::drag(&mut l.radius)
                 .speed(0.05)
@@ -4222,52 +4326,69 @@ fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent) -> bo
         );
     });
     if let LightKindDef::Spot { inner, outer } = &mut l.kind {
-        theme::prop(ui, "Cone", |ui| {
-            let r = ui.add(
-                theme::drag(outer)
-                    .speed(0.25)
-                    .range(1.0..=90.0)
-                    .suffix("\u{b0}"),
-            );
-            // Only an edit of the cone moves the inner one: showing a file
-            // that has them the other way round changes nothing.
-            if r.changed() {
-                *inner = inner.min(*outer);
-            }
-            named(r, "Spot outer angle")
-                .on_hover_text("Half-angle where it ends. It shines along the blue axis (+Z)");
-            let r = ui.add(
-                theme::drag(inner)
-                    .speed(0.25)
-                    .range(0.0..=*outer)
-                    .suffix("\u{b0}"),
-            );
-            named(r, "Spot inner angle").on_hover_text("Half-angle of its full strength");
+        // (Two numbers: the marks are of the outer one, each edits its own.)
+        let of_outer = marks.row("light.kind.outer");
+        let of_inner = marks.row("light.kind.inner");
+        let label = |ui: &mut egui::Ui| match of_outer.is_mixed() || !of_inner.is_mixed() {
+            true => of_outer.label(ui, "Cone"),
+            false => of_inner.label(ui, "Cone"),
+        };
+        theme::prop_with(ui, label, |ui| {
+            of_outer.edit(ui, |ui| {
+                let r = ui.add(
+                    theme::drag(outer)
+                        .speed(0.25)
+                        .range(1.0..=90.0)
+                        .suffix("\u{b0}"),
+                );
+                // Only an edit of the cone moves the inner one: showing a file
+                // that has them the other way round changes nothing.
+                if r.changed() {
+                    *inner = inner.min(*outer);
+                }
+                named(r, "Spot outer angle")
+                    .on_hover_text("Half-angle where it ends. It shines along the blue axis (+Z)");
+            });
+            of_inner.edit(ui, |ui| {
+                let r = ui.add(
+                    theme::drag(inner)
+                        .speed(0.25)
+                        .range(0.0..=*outer)
+                        .suffix("\u{b0}"),
+                );
+                named(r, "Spot inner angle").on_hover_text("Half-angle of its full strength");
+            });
         });
     }
     let mut casts = l.shadow.is_some();
-    if ui
-        .checkbox(&mut casts, "Casts a shadow")
+    let has = marks.row("light.shadow.has");
+    if has
+        .edit(ui, |ui| theme::check(ui, &mut casts, "Casts a shadow"))
         .on_hover_text(
             "On the PC and the Web, for the two most relevant lamps that ask, with Linear \
              Light on in the scene settings. The consoles draw none.",
         )
         .changed()
+        && casts != l.shadow.is_some()
     {
         l.shadow = casts.then(trino_scene::LampShadowDef::default);
     }
     if let Some(s) = &mut l.shadow {
-        theme::prop(ui, "Strength", |ui| {
-            ui.add(theme::slider(&mut s.strength, 0.0..=1.0))
-        });
-        theme::prop(ui, "Softness", |ui| {
-            ui.add(theme::slider(&mut s.softness, 0..=255))
-        });
-        theme::prop(ui, "Bias", |ui| {
+        marks
+            .row("light.shadow.strength")
+            .prop(ui, "Strength", |ui| {
+                ui.add(theme::slider(&mut s.strength, 0.0..=1.0))
+            });
+        marks
+            .row("light.shadow.softness")
+            .prop(ui, "Softness", |ui| {
+                ui.add(theme::slider(&mut s.softness, 0..=255))
+            });
+        marks.row("light.shadow.bias").prop(ui, "Bias", |ui| {
             let d = theme::drag(&mut s.bias).speed(0.002).range(0.0..=1.0);
             ui.add(d.suffix(" m"))
         });
-        theme::prop(ui, "Near", |ui| {
+        marks.row("light.shadow.near").prop(ui, "Near", |ui| {
             let d = theme::drag(&mut s.near).speed(0.01).range(0.0..=100.0);
             ui.add(d.suffix(" m"))
                 .on_hover_text("Nothing closer casts. 0: a 64th of the reach")
@@ -4276,7 +4397,121 @@ fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent) -> bo
     for p in l.problems() {
         ui.label(RichText::new(p).size(11.5).color(c::WARN));
     }
-    ui.small_button(format!("{} Remove", icon::TRASH)).clicked()
+    marks.row("light").foot(ui, "Remove")
+}
+
+/// The effect an entity plays (issue #339). True to remove it.
+fn effect_component(
+    ui: &mut egui::Ui,
+    p: &mut trino_scene::ParticlesComponent,
+    effects: &[String],
+    cmds: &mut Vec<Cmd>,
+    marks: &Marks,
+) -> bool {
+    marks.row("particles").who_has(ui);
+    asset_row(
+        ui,
+        marks.row("particles.effect"),
+        "Effect",
+        &mut p.effect,
+        effects,
+    );
+    marks.row("particles.playing").prop(ui, "Starts", |ui| {
+        theme::check(ui, &mut p.playing, "Starts playing").on_hover_text(
+            "Off: it waits for the game to start it. The Scene view shows only what starts \
+             playing",
+        );
+    });
+    for problem in p.problems() {
+        ui.label(RichText::new(problem).size(11.5).color(c::WARN));
+    }
+    let known = effects.contains(&p.effect);
+    if !known {
+        let text = format!("The project has no effect `{}`", p.effect);
+        ui.label(RichText::new(text).size(11.5).color(c::WARN));
+    }
+    {
+        let edit = egui::Button::new(format!("{} Edit effect", icon::PENCIL_SIMPLE)).small();
+        if ui.add_enabled(known, edit).clicked() {
+            let name = p.effect.strip_prefix("particles/").unwrap_or(&p.effect);
+            cmds.push(Cmd::SelectAsset(AssetSel::Particles(name.into())));
+        }
+    }
+    marks.row("particles").foot(ui, "Remove")
+}
+
+/// The camera of the entity at `path` (issue #339); `through`: the Scene view
+/// looks through it. True to remove it.
+fn camera_component(
+    ui: &mut egui::Ui,
+    view: &mut trino_scene::CameraComponent,
+    path: &[usize],
+    through: bool,
+    cmds: &mut Vec<Cmd>,
+    marks: &Marks,
+) -> bool {
+    use trino_core::Camera3;
+    marks.row("camera").who_has(ui);
+    let named = |r: egui::Response, name: &'static str| {
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+        r
+    };
+    marks.row("camera.fov").prop(ui, "FOV", |ui| {
+        let d = theme::drag(&mut view.fov).speed(0.25);
+        let d = d.range(trino_scene::CameraComponent::FOV).suffix("\u{b0}");
+        named(ui.add(d), "Camera field of view").on_hover_text("From the bottom to the top");
+    });
+    marks.row("camera.near").prop(ui, "Near", |ui| {
+        let d = theme::drag(&mut view.near).speed(0.005);
+        let d = d
+            .range(Camera3::NEAR_MIN..=Camera3::NEAR_MAX)
+            .max_decimals(3)
+            .suffix(" m");
+        named(ui.add(d), "Camera near").on_hover_text("Nothing nearer is drawn");
+    });
+    marks.row("camera.far").prop(ui, "Far", |ui| {
+        let mut ends = view.far.is_some();
+        let r = ui.add(egui::Checkbox::without_text(&mut ends));
+        let on = ends;
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Camera has a far")
+        });
+        let r = r.on_hover_text(
+            "Models wholly past it are not drawn. It cuts no model: fog hides the edge",
+        );
+        if r.changed() {
+            view.far = ends.then_some(100.0);
+        }
+        match &mut view.far {
+            Some(far) => {
+                let d = theme::drag(far).speed(0.25).range(view.near..=100_000.0);
+                named(ui.add(d.suffix(" m")), "Camera far");
+            }
+            None => {
+                ui.label(RichText::new("no end").color(c::TEXT_FAINT));
+            }
+        }
+    });
+    for problem in view.problems() {
+        ui.label(RichText::new(problem).size(11.5).color(c::WARN));
+    }
+    ui.horizontal_wrapped(|ui| {
+        let (glyph, text) = match through {
+            true => (icon::X, "Stop looking through"),
+            false => (icon::EYE, "Look through"),
+        };
+        if ui.small_button(format!("{glyph} {text}")).clicked() {
+            cmds.push(Cmd::LookThrough((!through).then(|| (path.to_vec(), 0))));
+        }
+        if ui
+            .small_button(format!("{} Align with view", icon::VIDEO_CAMERA))
+            .on_hover_text("The entity goes where the Scene view is (Ctrl+Shift+F)")
+            .clicked()
+        {
+            cmds.push(Cmd::AlignWithView);
+        }
+    });
+    marks.row("camera").foot(ui, "Remove")
 }
 
 /// What a collider's fields offer.
@@ -4296,9 +4531,10 @@ pub fn collider_fields(
     has_model: bool,
     scale: [f32; 3],
     choices: &ColliderChoices,
+    marks: &Marks,
 ) {
     use trino_scene::ShapeDef;
-    theme::prop(ui, "Shape", |ui| {
+    marks.row("collider.shape.is").prop(ui, "Shape", |ui| {
         let label = match col.shape {
             ShapeDef::Auto => "Auto (model box)",
             ShapeDef::Box { .. } => "Box",
@@ -4308,46 +4544,37 @@ pub fn collider_fields(
             ShapeDef::Mesh(_) => "Mesh",
         };
         egui::ComboBox::from_id_salt("collider-shape")
-            .selected_text(label)
+            .selected_text(theme::several::shown(label))
             .show_ui(ui, |ui| {
+                let mesh = choices.models.first().cloned();
                 let options = [
                     ("Auto (model box)", ShapeDef::Auto),
-                    (
-                        "Box",
-                        ShapeDef::Box {
-                            size: [1.0, 1.0, 1.0],
-                        },
-                    ),
-                    ("Sphere", ShapeDef::Sphere { radius: 0.5 }),
+                    ("Box", ShapeDef::Box { size: [0.0; 3] }),
+                    ("Sphere", ShapeDef::Sphere { radius: 0.0 }),
                     (
                         "Capsule",
                         ShapeDef::Capsule {
-                            radius: 0.4,
-                            height: 1.8,
+                            radius: 0.0,
+                            height: 0.0,
                         },
                     ),
                     (
                         "Ramp",
                         ShapeDef::Ramp {
-                            size: [2.0, 1.0, 2.0],
+                            size: [0.0; 3],
                             dir: trino_scene::RampDirDef::PosX,
                         },
                     ),
                     (
                         "Mesh",
-                        ShapeDef::Mesh(
-                            choices
-                                .models
-                                .first()
-                                .cloned()
-                                .unwrap_or_else(|| "models/x".into()),
-                        ),
+                        ShapeDef::Mesh(mesh.unwrap_or_else(|| "models/x".into())),
                     ),
-                ];
+                ]
+                .map(|(name, s)| (name, multi::shape_like(&s)));
                 for (name, shape) in options {
                     let same =
                         core::mem::discriminant(&col.shape) == core::mem::discriminant(&shape);
-                    if ui.selectable_label(same, name).clicked() && !same {
+                    if theme::option(ui, same, name) && !same {
                         col.shape = shape;
                     }
                 }
@@ -4366,32 +4593,40 @@ pub fn collider_fields(
             }
         }
         ShapeDef::Box { size } => {
-            theme::vec3_row(ui, "Size", size, 0.05, "");
+            marks
+                .row("collider.shape.size")
+                .vec3(ui, "Size", size, 0.05, "");
         }
         ShapeDef::Sphere { radius } => {
-            theme::prop(ui, "Radius", |ui| {
+            marks.row("collider.shape.radius").prop(ui, "Radius", |ui| {
                 ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
             });
         }
         ShapeDef::Capsule { radius, height } => {
-            theme::prop(ui, "Radius", |ui| {
+            marks.row("collider.shape.radius").prop(ui, "Radius", |ui| {
                 ui.add(theme::drag(radius).speed(0.02).range(0.01..=100.0));
             });
-            theme::prop(ui, "Height", |ui| {
+            marks.row("collider.shape.height").prop(ui, "Height", |ui| {
                 ui.add(theme::drag(height).speed(0.02).range(0.01..=100.0));
             });
         }
         ShapeDef::Ramp { size, dir } => {
-            theme::vec3_row(ui, "Size", size, 0.05, "");
-            theme::prop(ui, "Rises toward", |ui| {
-                egui::ComboBox::from_id_salt("ramp-dir")
-                    .selected_text(format!("{dir:?}"))
-                    .show_ui(ui, |ui| {
-                        for d in trino_scene::RampDirDef::ALL {
-                            ui.selectable_value(dir, d, format!("{d:?}"));
-                        }
-                    });
-            });
+            marks
+                .row("collider.shape.size")
+                .vec3(ui, "Size", size, 0.05, "");
+            marks
+                .row("collider.shape.dir")
+                .prop(ui, "Rises toward", |ui| {
+                    egui::ComboBox::from_id_salt("ramp-dir")
+                        .selected_text(theme::several::shown(&format!("{dir:?}")))
+                        .show_ui(ui, |ui| {
+                            for d in trino_scene::RampDirDef::ALL {
+                                if theme::option(ui, *dir == d, format!("{d:?}")) {
+                                    *dir = d;
+                                }
+                            }
+                        });
+                });
             // The slope the world sees: the entity's scale too.
             let rise = size[1] * scale[1].abs();
             let run = match dir {
@@ -4408,19 +4643,8 @@ pub fn collider_fields(
             );
         }
         ShapeDef::Mesh(model) => {
-            theme::prop(ui, "Collision of", |ui| {
-                let w = ui.available_width().min(170.0);
-                theme::fixed_width(ui, w, |ui| {
-                    egui::ComboBox::from_id_salt("collider-mesh")
-                        .selected_text(model.as_str())
-                        .truncate()
-                        .show_ui(ui, |ui| {
-                            for m in choices.models {
-                                ui.selectable_value(model, m.clone(), m.as_str());
-                            }
-                        });
-                });
-            });
+            let row = marks.row("collider.shape.mesh");
+            asset_row(ui, row, "Collision of", model, choices.models);
             if !choices.models.contains(model) {
                 ui.label(
                     RichText::new(format!(
@@ -4432,14 +4656,16 @@ pub fn collider_fields(
             }
         }
     }
-    theme::vec3_row(ui, "Offset", &mut col.offset, 0.05, "");
-    theme::prop(ui, "Trigger", |ui| {
-        ui.checkbox(&mut col.trigger, "overlap only").on_hover_text(
+    marks
+        .row("collider.offset")
+        .vec3(ui, "Offset", &mut col.offset, 0.05, "");
+    marks.row("collider.trigger").prop(ui, "Trigger", |ui| {
+        theme::check(ui, &mut col.trigger, "overlap only").on_hover_text(
             "A trigger: reports overlaps (coins, doors, zones) \
                             instead of blocking",
         );
     });
-    theme::prop(ui, "Layer", |ui| {
+    marks.row("collider.layer").prop(ui, "Layer", |ui| {
         // Layer 0 is the default; a project's list could be empty.
         let current = col
             .layer
@@ -4447,13 +4673,10 @@ pub fn collider_fields(
             .or_else(|| choices.layers.first().cloned())
             .unwrap_or_else(|| "default".into());
         egui::ComboBox::from_id_salt("collider-layer")
-            .selected_text(current.as_str())
+            .selected_text(theme::several::shown(&current))
             .show_ui(ui, |ui| {
                 for (i, name) in choices.layers.iter().enumerate() {
-                    if ui
-                        .selectable_label(*name == current, name.as_str())
-                        .clicked()
-                    {
+                    if theme::option(ui, *name == current, name) {
                         col.layer = (i != 0).then(|| name.clone());
                     }
                 }
@@ -4465,8 +4688,8 @@ pub fn collider_fields(
         ui.label(RichText::new(text).color(color).small());
     }
     if matches!(col.shape, ShapeDef::Box { .. }) {
-        theme::prop(ui, "One-way", |ui| {
-            ui.checkbox(&mut col.one_way, "solid from above")
+        marks.row("collider.one_way").prop(ui, "One-way", |ui| {
+            theme::check(ui, &mut col.one_way, "solid from above")
                 .on_hover_text("Bodies jump up through it and land on it");
         });
     }
@@ -4479,10 +4702,11 @@ fn shadow_component(
     sh: &mut trino_scene::ShadowComponent,
     has_model: bool,
     has_box: bool,
+    marks: &Marks,
 ) -> bool {
-    shadow_fields(ui, sh, has_model, has_box);
-    ui.small_button(RichText::new(format!("{} Remove", icon::TRASH)).color(c::ERROR))
-        .clicked()
+    marks.row("shadow").who_has(ui);
+    shadow_fields(ui, sh, has_model, has_box, marks);
+    marks.row("shadow").foot(ui, "Remove")
 }
 
 /// The fields of a shadow component, an entity's or an instance's own.
@@ -4491,6 +4715,7 @@ pub fn shadow_fields(
     sh: &mut trino_scene::ShadowComponent,
     has_model: bool,
     has_box: bool,
+    marks: &Marks,
 ) {
     use trino_scene::ShadowCastDef;
     let name = |k: ShadowCastDef| match k {
@@ -4499,17 +4724,19 @@ pub fn shadow_fields(
         ShadowCastDef::Mesh => "Mesh (its shape)",
         ShadowCastDef::Auto => "Auto (the tier's best)",
     };
-    theme::prop(ui, "Cast", |ui| {
+    marks.row("shadow.cast").prop(ui, "Cast", |ui| {
         egui::ComboBox::from_id_salt("shadow-cast")
-            .selected_text(name(sh.cast))
+            .selected_text(theme::several::shown(name(sh.cast)))
             .show_ui(ui, |ui| {
                 for k in ShadowCastDef::ALL {
-                    ui.selectable_value(&mut sh.cast, k, name(k));
+                    if theme::option(ui, sh.cast == k, name(k)) {
+                        sh.cast = k;
+                    }
                 }
             });
     });
     if matches!(sh.cast, ShadowCastDef::Blob | ShadowCastDef::Auto) {
-        theme::prop(ui, "Radius", |ui| {
+        marks.row("shadow.radius").prop(ui, "Radius", |ui| {
             ui.add(
                 theme::drag(&mut sh.radius)
                     .speed(0.02)
@@ -4519,17 +4746,15 @@ pub fn shadow_fields(
             .on_hover_text("The blob's radius: 0 draws none (a limb whose body casts one)");
         });
     }
-    theme::prop(ui, "Receive", |ui| {
-        ui.checkbox(&mut sh.receive, "top of its box")
-            .on_hover_text(
-                "Blob and planar shadows land on the top of its collider (else its \
+    marks.row("shadow.receive").prop(ui, "Receive", |ui| {
+        theme::check(ui, &mut sh.receive, "top of its box").on_hover_text(
+            "Blob and planar shadows land on the top of its collider (else its \
              model's bounds): a floor, a table, a platform",
-            );
+        );
     });
-    theme::prop(ui, "Sun shadow", |ui| {
+    marks.row("shadow.unshadowed").prop(ui, "Sun shadow", |ui| {
         let mut lands = !sh.unshadowed;
-        if ui
-            .checkbox(&mut lands, "darkens it")
+        if theme::check(ui, &mut lands, "darkens it")
             .on_hover_text(
                 "Under Linear Light: whether the sun's shadow map darkens this model. \
                  The other tiers ignore it.",

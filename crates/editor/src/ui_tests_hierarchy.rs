@@ -505,8 +505,7 @@ fn a_range_and_the_children_are_selected() {
     click_row(&mut h, "b", shift);
     assert_eq!(selected(&h), "a b");
     // With the active one there, or none at all, it is a click.
-    h.state_mut().doc.selected = Some(vec![0, 1]);
-    h.state_mut().doc.extra.clear();
+    h.state_mut().doc.select_only(Some(vec![0, 1]));
     h.state_mut().hierarchy_revealed = Some(vec![0, 1]);
     h.run_steps(1);
     click_row(&mut h, "d", shift);
@@ -1417,7 +1416,7 @@ fn play_never_runs_what_is_not_shown() {
     written(&mut h, &file, &mine);
 
     // The file can not be written. (A folder: nobody can, on any system.)
-    h.state_mut().play_scene = Some(true);
+    h.state_mut().play_choice.mode = Some(crate::play_game::PlayMode::Scene);
     h.state_mut().doc.scene.entities.push(Entity::new("more"));
     h.run_steps(3);
     std::fs::remove_file(&file).unwrap();
@@ -1619,6 +1618,19 @@ fn a_prefab_that_can_not_be_read_is_not_edited_over() {
         assert!(errors(&h) > said, "and it is said");
         written(&mut h, &file, &good);
     }
+
+    // Nor is it text at all: UTF-16, from a shell's redirect.
+    // (With its mark, without which it is UTF-8 with zeros in it.)
+    let wide = format!("\u{feff}{good}");
+    let wide: Vec<u8> = wide.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    std::fs::write(&file, &wide).unwrap();
+    let not = crate::app::prefab_text(&file).unwrap_err();
+    assert!(not.contains("can not be read"), "{not}");
+    let said = errors(&h);
+    command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
+    assert!(!h.state().doc.is_prefab() && errors(&h) > said);
+    assert_eq!(std::fs::read(&file).unwrap(), wide);
+    written(&mut h, &file, &good);
 
     // From another prefab: that one stays open.
     let other = Prefab::new(with("other", new(&["leg"])));

@@ -12,6 +12,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
 use trino_scene::{
     ColliderComponent, Entity, ModelComponent, PropField, PropValue, PropsComponent, Scene,
     ShapeDef,
@@ -267,7 +268,30 @@ pub fn settle(h: &mut Harness<'static, App>) {
             false => 0,
         };
     }
-    h.run_steps(3);
+    made(h);
+}
+
+/// Run it until the threads have made what they make of the scene as it is.
+/// One starts with a copy of the scene, in the frame it starts in, once the
+/// one before it is done: on a slow machine that is long after the scene is
+/// still.
+pub fn made(h: &mut Harness<'static, App>) {
+    let since = Instant::now();
+    let mut still = 0;
+    // (What follows one that is done starts a frame later.)
+    while still < 3 {
+        assert!(since.elapsed().as_secs() < 120, "a thread never ends");
+        let asked = h.state().groups.asked();
+        h.step();
+        // (The Inspector asks for a scene's problems while nothing is
+        // selected: with a selection nobody takes them, and none starts.)
+        let unasked = h.state().groups.asked() == asked;
+        still = match h.state().all_made(unasked) {
+            true => still + 1,
+            false => 0,
+        };
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
 }
 
 /// Milliseconds by the clock on the wall and of this thread's work, and
@@ -336,6 +360,79 @@ fn two_hundred_undo_steps_hold_two_hundred_moves() {
     let (small, large) = (undo_memory(500), undo_memory(10_000));
     assert!(large < 100_000, "{large} bytes");
     assert!((large - small).abs() < 10_000, "{small} and {large} bytes");
+}
+
+/// The numbers of ADR 0109 for a selection of 1, 20, 100 and every part, for
+/// the sizes in `TRINO_LARGE`; without it, nothing. Each value is dragged by
+/// the pointer in the Inspector, and the list of a reference is opened.
+#[test]
+#[ignore = "a measure: run alone, in release, with TRINO_LARGE and --nocapture"]
+fn selection_table() {
+    let sizes = std::env::var("TRINO_LARGE").unwrap_or_default();
+    println!();
+    for n in sizes.split(',').filter_map(|n| n.parse::<usize>().ok()) {
+        let Some((mut h, _tmp, repo)) = editor(n) else {
+            return;
+        };
+        h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+        h.run_steps(6);
+        // (The probe has data: it is the one shown, and the rest follow it.)
+        let mut parts = vec![probe(&h.state().doc.scene)];
+        let scene = &h.state().doc.scene;
+        scene.walk(|p, e| parts.extend(e.children.is_empty().then(|| p.to_vec())));
+        for many in [1, 20, 100, parts.len()] {
+            let row = |what: &str, ([wall, cpu, mb], [_, triangles, _]): (Cost, Cost)| {
+                println!(
+                    "| {n} | {many} | {what} | {wall:.2} ms | {cpu:.2} ms | {triangles:.2} ms | {mb:.3} MB |"
+                );
+            };
+            h.state_mut().doc.select_many(parts[..many].to_vec());
+            settle(&mut h);
+            row("idle", frames(&mut h, 15, |_, _| ()));
+            for field in ["Position Y", "Prop speed"] {
+                h.get_by_label(field).scroll_to_me();
+                settle(&mut h);
+                let mid = h.get_by_label(field).rect().center();
+                h.hover_at(mid);
+                h.run_steps(2);
+                h.drag_at(mid);
+                h.step();
+                let along = |h: &mut Harness<'static, App>, i: usize| {
+                    h.hover_at(mid + egui::vec2(4.0 + (i % 12) as f32 * 3.0, 0.0));
+                };
+                let edits = h.state().doc.edits;
+                let first = frames_of(&mut h, 1, along);
+                row(&format!("{field} dragged: it starts"), first);
+                row(
+                    &format!("{field} dragged"),
+                    frames_of(&mut h, 11, |h, i| along(h, i + 1)),
+                );
+                h.drop_at(mid);
+                h.run_steps(3);
+                assert!(h.state().doc.edits > edits, "{field} of {many}");
+            }
+            // (The drag made the scene another: its names are gone through.)
+            let list = h.get_by_label("Prop door");
+            list.scroll_to_me();
+            list.click_accesskit();
+            let mut most = [[0.0; 3]; 2];
+            for _ in 0..5 {
+                let (frame, triangles) = frames(&mut h, 1, |_, _| ());
+                if frame[1] + triangles[1] > most[0][1] + most[1][1] {
+                    most = [frame, triangles];
+                }
+            }
+            row("a reference opens: its longest frame", most.into());
+            assert!(h.query_by_label("Search options").is_some());
+            row("a reference open", frames(&mut h, 11, |_, _| ()));
+            egui::Popup::close_all(&h.ctx);
+            h.run_steps(3);
+            let undo = |a: &mut App, _: usize| a.cmds.push(Cmd::Undo);
+            row("undo", frames(&mut h, 2, undo));
+        }
+        drop(h);
+        leave_temp_project(&repo);
+    }
 }
 
 /// The numbers of `docs/adr/0099-large-scenes-in-the-editor.md`, for the sizes

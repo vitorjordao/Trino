@@ -58,7 +58,7 @@ const SCENE: &str = r#"(version: 14, name: "s", entities: [
     ]))),
 ])"#;
 
-type App_ = Harness<'static, App>;
+pub(crate) type App_ = Harness<'static, App>;
 
 fn project(size: egui::Vec2) -> Option<(App_, tempfile::TempDir, std::path::PathBuf)> {
     let made = temp_project_app_with(size, |_, to| {
@@ -95,11 +95,11 @@ fn value(h: &App_, key: &str) -> PropValue {
 }
 
 /// What it is, and doing it.
-type Step<'a> = (&'a str, &'a mut dyn FnMut(&mut App_));
+pub(crate) type Step<'a> = (&'a str, &'a mut dyn FnMut(&mut App_));
 
 /// Do each step, then undo them one by one, then do them all again: the scene
 /// at every point is the one that was there. What is saved reads back.
-fn each_step_is_one_undo(h: &mut App_, steps: &mut [Step]) {
+pub(crate) fn each_step_is_one_undo(h: &mut App_, steps: &mut [Step]) {
     let mut seen = vec![h.state().doc.scene.clone()];
     for (what, step) in steps.iter_mut() {
         step(h);

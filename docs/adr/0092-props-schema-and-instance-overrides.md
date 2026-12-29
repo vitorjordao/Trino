@@ -120,5 +120,5 @@ at the tightest point (32,768 are needed).
 - Overriding a part's model, sound or light; adding or removing a part. Unpack the instance.
 - `unity import` still unpacks an instance that moves a part or changes a collider (ADR 0056).
 - A schema per scene or per prefab, enumerated texts, a field that depends on another.
-- Dragging a gizmo in the Scene view: they are drawn, the Inspector edits.
+- Dragging a gizmo in the Scene view: they are drawn, the Inspector edits. (Done since: [ADR 0102](0102-shape-tool.md).)
 - A new field written into every scene when a kind gains one.

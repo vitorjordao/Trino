@@ -35,9 +35,12 @@ pub mod anim;
 pub mod authored;
 pub mod bake;
 pub mod budget;
+mod carried;
+pub mod changes;
 pub mod clip;
 pub mod codegen;
 pub mod curve;
+mod edit;
 pub mod i18n;
 pub mod lamp;
 pub mod library;
@@ -47,6 +50,7 @@ pub mod physics;
 pub mod platform;
 pub mod prefab;
 pub mod props;
+mod replace;
 pub mod resolve;
 pub mod schema;
 pub mod search;
@@ -60,15 +64,19 @@ pub mod tuning;
 pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
+pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
+pub use changes::{Change, Changed, Given, prefab_as_scene};
+pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
-pub use library::{Library, ModelBounds};
+pub use library::{Library, ModelBounds, PrefabVariant};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{
-    BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, TransformOverride,
+    BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride,
 };
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
+pub use replace::Replaced;
 pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
     resolve_part,
@@ -77,7 +85,10 @@ pub use resolve::{
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;
 
-/// v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
+/// v16: what an instance changes in its prefab grows: a part's model and light,
+/// parts it removes and adds (issue #334, ADR 0103).
+/// v15: a particle effect and a camera on an entity (`particles`, `camera`,
+/// issue #339, ADR 0107). v14: more types of field in the blocks (issue #326, ADR 0098): `Enum`,
 /// `Flags`, `Struct`, `Block`, `Curve`.
 /// v13: several blocks of props on an entity, each on or off (`blocks`, issue
 /// #325, ADR 0097). v12: an exact rotation beside the angles (`transform.quat`, issue #327,
@@ -107,7 +118,7 @@ use trino_core::SpriteId;
 /// [`SCENE_BASE_VERSION`] up ([`Scene::file_version`]): a scene that uses
 /// nothing newer is written as it was, and an engine from before still opens
 /// it.
-pub const SCENE_VERSION: u32 = 14;
+pub const SCENE_VERSION: u32 = 16;
 
 /// The version of a scene that uses nothing a later one added.
 pub const SCENE_BASE_VERSION: u32 = 11;
@@ -1232,6 +1243,12 @@ pub struct Entity {
     /// A point or spot light that follows it (issue #176, ADR 0088).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub light: Option<LightComponent>,
+    /// A particle effect that follows it (issue #339, ADR 0107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub particles: Option<ParticlesComponent>,
+    /// Another camera of the scene, where it is (issue #339, ADR 0107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub camera: Option<CameraComponent>,
     /// A character's body (issue #66): the controller the game builds
     /// for this spawn point.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1288,6 +1305,8 @@ impl Entity {
             shadow: None,
             glow: None,
             light: None,
+            particles: None,
+            camera: None,
             character: None,
             outline: None,
             anim_graph: None,
@@ -2001,6 +2020,8 @@ impl Scene {
         let version = version_of(text).map_err(|e| format!("scene parse error: {e}"))?;
         match version {
             SCENE_VERSION => ron::from_str(text).map_err(|e| format!("scene parse error: {e}")),
+            // v15 is v16 without what issue #334 adds to an override, v14 is v15
+            // without the components of issue #339,
             // v13 is v14 without the types of issue #326, v12 is v13 without
             // `blocks` (issue #325), v11 is v12 without exact
             // rotations (issue #327), v10 is v11 without the newer instance overrides (issue #175), v9
@@ -2010,7 +2031,7 @@ impl Scene {
             // defaults to boot), v4 is v5 without the hardware tiers, v3 is
             // v4 without the Web, v2 is v3 without variants: same fields,
             // defaults fill the rest.
-            2..=13 => {
+            2..=15 => {
                 let mut scene: Scene = ron::from_str(text)
                     .map_err(|e| format!("scene parse error (v{} file): {e}", version))?;
                 scene.version = SCENE_VERSION;
@@ -2035,7 +2056,11 @@ impl Scene {
     /// The version its file is written with: the lowest that holds it.
     pub fn file_version(&self) -> u32 {
         let uses = |f: fn(&Entity) -> bool| self.entities.iter().any(f);
-        if uses(uses_types) {
+        if uses(uses_parts) {
+            16
+        } else if uses(carried::uses) {
+            15
+        } else if uses(uses_types) {
             14
         } else if uses(uses_blocks) {
             13
@@ -2064,8 +2089,8 @@ impl Scene {
 
     /// Every asset the scene names, by logical path (`models/boar`,
     /// `sprites/hud`, `sounds/water`), each once, sorted: its entities'
-    /// sprites, models (with their LOD levels and platform variants) and
-    /// sounds, and the assets its `props` name. Prefab instances' assets
+    /// sprites, models (with their LOD levels and platform variants),
+    /// sounds and particle effects, and the assets its `props` name. Prefab instances' assets
     /// live in the prefab files.
     pub fn asset_refs(&self) -> Vec<String> {
         fn walk(e: &Entity, out: &mut Vec<String>) {
@@ -2080,12 +2105,22 @@ impl Scene {
             if let Some(s) = &e.sound {
                 out.push(s.path.clone());
             }
+            if let Some(p) = &e.particles {
+                out.push(p.effect.clone());
+            }
             for p in e.blocks() {
                 for f in &p.fields {
                     out.extend(f.value.assets().into_iter().map(String::from));
                 }
             }
             out.extend(e.platforms.models().map(String::from));
+            for o in e.prefab.iter().flat_map(|i| &i.overrides) {
+                if let Some(Swap::Replace(m)) = &o.model {
+                    out.push(m.path.clone());
+                    out.extend(m.lod.iter().filter_map(|l| l.path.clone()));
+                }
+                o.added.iter().for_each(|a| walk(a, out));
+            }
             for c in &e.children {
                 walk(c, out);
             }
@@ -2243,9 +2278,15 @@ impl Scene {
     }
 }
 
+/// Where every pretty RON text of the engine starts from: its lines end by `\n`
+/// on every system, while ron's own default is `\r\n` on Windows.
+pub fn pretty_config() -> ron::ser::PrettyConfig {
+    ron::ser::PrettyConfig::new().new_line("\n")
+}
+
 /// Pretty RON with stable formatting (diffable).
 pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
-    let config = ron::ser::PrettyConfig::default().struct_names(false);
+    let config = pretty_config().struct_names(false);
     ron::ser::to_string_pretty(value, config).expect("serialization cannot fail")
 }
 
@@ -2286,6 +2327,9 @@ pub fn rotation_mismatches(
             let wrong = part.and_then(|p| o.transform.over(p.transform).rotation_mismatch());
             out.extend(wrong.map(|p| format!("{name}: the override of `{}`: {p}", o.target)));
         }
+        for (at, a) in inst.added_at(&name, &prefab.root.name) {
+            rotation_mismatches(a, &at, prefabs, out);
+        }
     }
     for c in &e.children {
         rotation_mismatches(c, &name, prefabs, out);
@@ -2315,11 +2359,24 @@ pub fn rotation_errors(
         let part = prefab::find_by_name_path_ref(&prefab.root, &o.target);
         let wrong = part.and_then(|p| o.transform.over(p.transform).quat_problem());
         let Some(p) = wrong else { continue };
-        let mut at = format!("{name}/{}", prefab.root.name);
-        for below in o.target.split('/').filter(|s| !s.is_empty()) {
-            at = format!("{at}/{below}");
-        }
+        let at = prefab::part_path(name, &prefab.root.name, &o.target);
         out.push(format!("{at}: {p}"));
+    }
+    // What the instance adds is in nobody else's file.
+    fn below(
+        e: &Entity,
+        parent: &str,
+        prefabs: &std::collections::BTreeMap<String, Prefab>,
+        out: &mut Vec<String>,
+    ) {
+        let name = format!("{parent}/{}", e.name);
+        rotation_errors(e, &name, prefabs, out);
+        for c in &e.children {
+            below(c, &name, prefabs, out);
+        }
+    }
+    for (at, a) in inst.added_at(name, &prefab.root.name) {
+        below(a, &at, prefabs, out);
     }
 }
 
@@ -2329,6 +2386,14 @@ pub(crate) fn uses_quat(e: &Entity) -> bool {
     e.transform.quat.is_some()
         || overrides.into_iter().any(|o| o.transform.quat.is_some())
         || e.children.iter().any(uses_quat)
+}
+
+/// Does it, or something under it, use what v16 added: an instance's own model
+/// or light for a part, a part it removes or adds?
+pub(crate) fn uses_parts(e: &Entity) -> bool {
+    let mut overrides = e.prefab.iter().flat_map(|i| &i.overrides);
+    overrides.any(|o| o.model.is_some() || o.light.is_some() || o.removed || !o.added.is_empty())
+        || e.children.iter().any(uses_parts)
 }
 
 /// Does it, or something under it, use what v13 added: `blocks`, a block that
@@ -2758,7 +2823,7 @@ mod tests {
             entities: [(name: "rock", model: Some((path: "models/rock")))])"#;
         let scene = Scene::from_ron(text).unwrap();
         assert_eq!(scene.version, SCENE_VERSION);
-        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 14));
+        assert_eq!((SCENE_BASE_VERSION, SCENE_VERSION), (11, 16));
         assert_eq!(scene.environment.shadows, None);
         assert!(scene.entities[0].shadow.is_none());
         assert!(scene.environment.ao.is_some(), "the rest kept");

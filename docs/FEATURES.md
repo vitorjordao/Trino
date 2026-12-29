@@ -214,8 +214,9 @@ block swaps its model, material or scale per target, or leaves it out. An entity
 carry typed game data, `props` (a kind and fields, with references to other entities),
 baked next to the nodes and read without allocation with `BakedScene::props(node)`
 (ADR 0053); `assets/props.schema.ron` gives each field a type, a range, a unit and a gizmo in
-the editor (ADR 0092), and a field can be a choice, flags, a structure, a list of structures, a
-reference to one block of another entity or a curve (ADR 0098). A prefab instance can move a part, change one key of its props, its
+the editor (ADR 0092), which its Shape tool drags (ADR 0102), and a field can be a choice, flags, a
+structure, a list of structures, a reference to one block of another entity or a curve (ADR 0098). A prefab
+instance can move a part, change one key of its props, its
 shadow or its collider and still follow its prefab. A model baked with `submeshes = true` keeps one range per glTF material (up to
 8, a texture each) and an entity gives each range a material with `materials: [..]`
 (ADR 0059).
@@ -232,7 +233,7 @@ shadow or its collider and still follow its prefab. A model baked with `submeshe
 Read more: [ASSETS.md](ASSETS.md), [ADR 0004](adr/0004-authored-content.md),
 [0009](adr/0009-platform-aware-authoring.md), [0053](adr/0053-scene-props.md),
 [0092](adr/0092-props-schema-and-instance-overrides.md),
-[0098](adr/0098-more-types-of-props.md),
+[0098](adr/0098-more-types-of-props.md), [0102](adr/0102-shape-tool.md),
 [0055](adr/0059-tmdl-submeshes.md); skill
 [`scene-authoring`](../.agents/skills/scene-authoring/SKILL.md).
 
@@ -243,7 +244,9 @@ own scenes. Scene and Game views run the real renderer: the Game view draws the 
 a chosen target does (PC, Web, N64, +Pak, 3DS, New 3DS) with that target's budget HUD.
 Hierarchy, Inspector, Assets, prefabs, per-platform variants, LOD and impostor baking,
 particles, Animation, UI, Localization, Accessibility, Mixer, Memory, Profiler and Net
-tabs. Every action writes a text file, so `git diff` shows it and an agent can do the same.
+tabs. With several entities selected the Inspector edits what they share, shows what they differ in, and
+marks what is not at its default ([ADR 0109](adr/0109-several-entities-at-once.md)).
+Every action writes a text file, so `git diff` shows it and an agent can do the same.
 A scene of ten thousand entities opens in a tenth of a second and saves in a third; a frame
 of a drag of one entity takes 4 ms of processor time, and 20 to 38 ms when the drag moves the whole
 level ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures) has the table).
@@ -430,6 +433,7 @@ best it can afford.
 |---|---|---|---|
 | `LocalLight` (`set_local_lights`) | per pixel, 8 a frame, highlights and wet floors | per vertex, 2 (a lit draw leaves the RSP) | per vertex, 4 |
 | Lights in scenes (the `light` component, `LightPicker`) | the best 8 from the camera, 2 of them with a shadow | the best 2, when the game calls the picker | the best 4 |
+| Effects in scenes (the `particles` component, `EffectPlayer`) | each effect's cap × the quality's | each effect's N64 cap, or off | each effect's 3DS cap |
 | `ModelParams::shadow` | a shadow map with PCF | a blob per caster, 2 planar casters a frame | planar, stencil-merged |
 | Ambient occlusion | screen-space (`set_ambient_occlusion`) | baked into vertex colors (`ao = {..}` in the manifest) | baked |
 | `ModelParams::water` | per pixel: Fresnel, glint, foam | per vertex, the RDP's two-cycle blend, its own RSP overlay | a PICA200 vertex program |

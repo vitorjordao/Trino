@@ -610,6 +610,11 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
   opened scene's, and close them after. A new `Cmd` with a path in it goes in `Cmd::each_path` and, when it
   works on what is there, in `Cmd::works_on` (`parts.rs`), or it finds nothing at a part. One that no override
   can hold is refused first, by `only_in_prefab`.
+- **`works_on` says which parts are opened**, so give it what the command really works on: the whole
+  selection without what is under another of it (`top_level`), the active entity alone, or the paths it moves
+  and, apart, where to. A destination counted with what moves took the part under it for one of its own, and
+  nothing was opened (a crash in a drag). One that only asks for another command (Create Empty asks for a
+  `Create`) is not in it: opened around the first, the second gets paths of the closed scene.
 - **Outside of that the scene is closed**: never save, resolve or compare inside, never keep a path of the
   opened scene. A refused close drops the edit; the reason is in `App::part_refused` and in a toast, once.
 - **While an instance is open a path is another entity's**: its parts are under its first child, and its own
@@ -617,8 +622,15 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
   `App::whole`, and what keeps something by path is keyed with `App::open_instances` too (`Index::select`).
 - **Put no prefab in a document without asking `no_circle`** (drop, paste of entities or of values, the
   Inspector's Source and Add component, replace, apply).
-- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save; every write of the
-  panels goes through `write_echo`, which replaces the file whole (`replace_file`).
+- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save. What writes a
+  prefab's file outside of a document's save goes through `write_echo`, which replaces the file whole
+  (`replace_file`; in place where no new file can be put), as materials and most panels' text files do. Not
+  `Doc::save`, particle effects, animation graphs, placeholder models or the manifest. Whatever writes a scene
+  or a prefab calls `AfterSave::saved`.
+- **A dialog that acts on entities chosen when it was opened** goes in `Dialog::names_entities`: it closes when
+  the document changes under it.
+- **An undo or a redo forgets the names of the selected parts** (`Parts::forget_names`): the step brings its
+  selection. `settle_parts` does nothing while the content and the selection are the ones it saw.
 - **An idle frame with a part selected opens nothing** (`Parts::unpacked` counts; `a_selected_part_changes_nothing_by_itself`).
 - **What an instance can not change** is greyed by `theme::lock` with a reason: a new Inspector section of
   something an `Override` has no field for goes in `inspector::NOT_OF_A_PART`.

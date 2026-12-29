@@ -237,6 +237,12 @@ impl AfterSave {
         self.allowed = Allowed::at(Some(file));
     }
 
+    /// What was saved and no run has been given, once.
+    #[cfg(test)]
+    pub fn take_waiting(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.waiting)
+    }
+
     /// The person saved `file` (a scene or a prefab).
     pub fn saved(&mut self, file: &Path) {
         join(&mut self.waiting, vec![crate::play_game::slashed(file)]);

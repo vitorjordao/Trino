@@ -600,13 +600,25 @@ pub(crate) fn no_circle(lib: &Library, kind: &DocKind, entities: &[Entity]) -> R
 
 /// `text` in the place of what `path` has, all of it or none: written beside
 /// and renamed, as autosave does. A link goes on naming the file it did, and a
-/// file that is kept from being written stays.
+/// file that is kept from being written stays. Where no new file can be put
+/// (a folder that only reads, a link to a file that is not there) the text is
+/// written where it is.
 fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
-    let to = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let to = match std::fs::canonicalize(path) {
+        Ok(to) => to,
+        // (Writing through such a link makes the file it names.)
+        Err(_) if std::fs::read_link(path).is_ok() => return std::fs::write(path, text),
+        Err(_) => path.to_path_buf(),
+    };
     if to.exists() {
         std::fs::OpenOptions::new().write(true).open(&to)?;
     }
-    crate::autosave::write_whole(&to, text)
+    match crate::autosave::write_whole(&to, text) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && to.is_file() => {
+            std::fs::write(&to, text)
+        }
+        done => done,
+    }
 }
 
 /// The text of a prefab's file, to open it or to write over it. Not when it can not
@@ -857,6 +869,9 @@ pub struct App {
     pub update: crate::update::Updater,
     /// Why the dialog's command failed: shown in it, which stays open.
     pub dialog_error: Option<String>,
+    /// The content the open dialog was first shown on: the entities it names
+    /// are those of then.
+    pub dialog_of: Option<(u64, u64)>,
     parked_cam: Option<crate::gizmo::OrbitCam>,
     pub asset_sel: Option<AssetSel>,
     /// The scene as the PC sees it (Scene view, picking, inspector).
@@ -1425,6 +1440,7 @@ impl App {
             // scripted one (hooks, tests) never touches the network.
             update: crate::update::Updater::new(crate::scenes::interactive()),
             dialog_error: None,
+            dialog_of: None,
             asset_sel: None,
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
@@ -2079,10 +2095,14 @@ impl App {
     /// The step just undone or redone wrote a prefab too: its file has the
     /// text from before again, if nothing else was written there since.
     fn turn_prefab(&mut self) {
+        // (The step brought its own selection: the parts it names are those at
+        // its paths.)
+        self.parts.forget_names(self.doc.id());
         let Some(beside) = self.doc.take_asked() else {
             return;
         };
         let logical = beside.logical;
+        let file = beside.file.clone();
         let there = std::fs::read_to_string(&beside.file).ok();
         let done = if there != beside.now {
             Err("it changed since".to_string())
@@ -2100,6 +2120,7 @@ impl App {
         };
         match done {
             Ok(was) => {
+                self.after_save.saved(&file);
                 if let Some(was) = was {
                     self.lib.insert_prefab(logical, was);
                 }
@@ -2153,7 +2174,7 @@ impl App {
             }
         };
         let file = Library::prefab_file(Path::new(""), &logical);
-        if let Err(e) = self.write_echo(file, prefab.to_ron()) {
+        if let Err(e) = self.write_echo(file.clone(), prefab.to_ron()) {
             self.lib.prefabs.remove(&logical);
             self.lib.derive_variants();
             if let Some((path, was)) = undo
@@ -2163,6 +2184,7 @@ impl App {
             }
             return Err(e);
         }
+        self.after_save.saved(&file);
         let base = prefab.base.as_ref().map_or("", |b| &b.path);
         let said = format!("{} created {logical}, a variant of {base}", icon::PACKAGE);
         self.log.toast(Level::Ok, said);
@@ -3084,6 +3106,7 @@ impl App {
             }
             Cmd::Open(d) => {
                 self.dialog_error = None;
+                self.dialog_of = None;
                 self.dialog = Some(d);
             }
             // On an entity, a material is its model's.
@@ -3567,7 +3590,8 @@ impl App {
                 let through = self.scene_view.through().filter(|t| !t.left(&cam));
                 // (The view's own has no roll; the camera's may.)
                 let (eye, rotation) = match through {
-                    Some(t) if t.path == path => {
+                    // (Both of the scene with the parts open, or without.)
+                    Some(t) if self.as_open(&t.path) == path => {
                         let name = t.name();
                         self.log.info(format!("the view is through {name} already"));
                         return Ok(());
@@ -4055,7 +4079,10 @@ impl App {
         let active = top_level(&paths).iter().position(|p| p == active);
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
-        if let Some(active) = active {
+        if new.is_empty() {
+            return Err("nothing to move: it is not there any more".into());
+        }
+        if let Some(active) = active.filter(|a| *a < new.len()) {
             new[..=active].rotate_right(1);
         }
         self.doc.select_many(new);
@@ -7075,6 +7102,8 @@ impl eframe::App for App {
                 crate::dialogs::Outcome::Run(cmd) => match self.run(*cmd, &ctx) {
                     Ok(()) => self.dialog_error = None,
                     Err(e) => {
+                        // (What it changed and put back is none of another's.)
+                        self.dialog_of = None;
                         self.dialog_error = Some(e);
                         self.dialog = Some(d);
                     }
@@ -7786,6 +7815,18 @@ mod tests {
     }
 
     #[test]
+    fn a_file_is_made_and_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.prefab.ron");
+        for text in ["first", "second"] {
+            replace_file(&file, text).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    // (Links, and who may write what, as Unix has them.)
+    #[cfg(unix)]
+    #[test]
     fn a_file_is_replaced_whole_or_not_at_all() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("a.prefab.ron");
@@ -7806,13 +7847,40 @@ mod tests {
         assert_eq!(read(&file), "second");
         lock(false);
 
-        #[cfg(unix)]
         {
             let link = dir.path().join("link.prefab.ron");
             std::os::unix::fs::symlink(&file, &link).unwrap();
             replace_file(&link, "fourth").unwrap();
             assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
             assert_eq!(read(&file), "fourth");
+
+            // A link to no file yet: the file it names is made.
+            let (named, to_none) = (dir.path().join("named"), dir.path().join("to-none"));
+            std::os::unix::fs::symlink("named", &to_none).unwrap();
+            replace_file(&to_none, "made").unwrap();
+            assert!(std::fs::symlink_metadata(&to_none).unwrap().is_symlink());
+            assert_eq!(read(&named), "made");
+
+            // Who may read and write the old file may the new one.
+            use std::os::unix::fs::PermissionsExt;
+            let may = |p: &Path, mode: u32| {
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            may(&file, 0o600);
+            replace_file(&file, "fifth").unwrap();
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+
+            // A folder that takes no new file: written where it is.
+            let locked = dir.path().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            let inside = locked.join("b.prefab.ron");
+            std::fs::write(&inside, "old").unwrap();
+            may(&locked, 0o500);
+            let done = replace_file(&inside, "new");
+            may(&locked, 0o700);
+            done.unwrap();
+            assert_eq!(read(&inside), "new");
         }
     }
 }

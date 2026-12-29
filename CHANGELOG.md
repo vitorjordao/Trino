@@ -239,8 +239,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)):
   - a part selected in the Hierarchy, or by a second click in the Scene view, is edited with the ordinary
     controls and tools, and what changes is that instance. It was only in a fold of the instance's Inspector;
-  - Delete takes a part out of the instance, and what is created, dropped or pasted under one is the
-    instance's own. The Hierarchy shows both, and puts a part back;
+  - Delete takes a part out of the instance, and so does dragging it out of it; what is created, dropped or
+    pasted under one is the instance's own. The Hierarchy shows both, and puts a part back;
   - Inspector › Overrides lists what the instance changes, part by part, to apply to the prefab or revert one
     at a time or all together. An undo of an apply takes the prefab's file back too, unless it was edited since;
   - Create variant…, on an instance or a prefab. A variant opens like any prefab, and what is changed there
@@ -248,9 +248,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - Replace With Prefab… (GameObject menu, Hierarchy, Ctrl+K) puts instances in the place of the selected
     entities, and says before it does what each would keep as an override and what it would lose;
   - a prefab dropped or pasted into one it is made of is refused with the name of the prefab in between;
-  - a prefab's file that does not open is not written over by an apply or a save. The editor now
-    writes prefabs, materials and the other files of its panels through a copy it renames, so a write that fails
-    leaves the old file.
+  - a prefab's file that does not open is not written over by an apply or a save. The prefab an apply, Create
+    Prefab or Create variant writes, materials and the text files of the panels (mixer, accessibility, packaging,
+    quality, UI, translations) now go through a copy that is renamed, so a write that fails leaves the old file.
+    In a folder that takes no new file they are written where they are. A save of a scene or of a prefab opened
+    as a document, particle effects, animation graphs, placeholder models and the asset manifest are still
+    written in place.
 - **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,
   [ADR 0110](docs/adr/0110-hierarchy-clipboard-and-search.md)):
   - rows dropped between two others go there, at the level the line shows, and a row of the selection takes

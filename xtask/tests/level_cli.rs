@@ -521,7 +521,9 @@ fn a_scene_has_its_mistake_once_under_every_name() {
         let o = xtask(root, &["assets", "report", "--platform", "n64", "--json"]);
         assert!(!o.status.success());
         assert_eq!(json(&o)["errors"], serde_json::json!(problems));
-        assert!(problems[0].as_str().unwrap().contains(file), "{problems:?}");
+        // (Windows has the other bar.)
+        let [text, file] = [problems[0].as_str().unwrap(), file].map(|t| t.replace('\\', "/"));
+        assert!(text.contains(&file), "{problems:?}");
     };
     // The bake refuses the first, and nothing reads the second.
     let door = r#"(version: 11, name: "bad", entities: [(name: "door", props: Some((

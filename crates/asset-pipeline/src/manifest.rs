@@ -1331,13 +1331,24 @@ pub mod edit {
         set_key(&out, kind, name, "groups", value.as_deref())
     }
 
+    /// Whether `line` is the header of `[kind.name]`, the name quoted or not
+    /// (one with a `/`, an asset in a folder, has to be).
+    fn heads(line: &str, kind: &str, name: &str) -> bool {
+        let inner = line.trim().strip_prefix('[');
+        let rest = inner
+            .and_then(|l| l.strip_suffix(']'))
+            .and_then(|l| l.strip_prefix(kind))
+            .and_then(|l| l.strip_prefix('.'));
+        let quoted = |r: &str, q| r.strip_prefix(q)?.strip_suffix(q).map(|n| n == name);
+        rest.is_some_and(|r| r == name || quoted(r, '"').or(quoted(r, '\'')) == Some(true))
+    }
+
     /// The lines of `[kind.name]`: (header index, end) with the blank lines
     /// and comments before the next header left out.
     fn table_span(lines: &[String], kind: &str, name: &str) -> Result<(usize, usize), String> {
-        let header = format!("[{kind}.{name}]");
         let start = lines
             .iter()
-            .position(|l| l.trim() == header)
+            .position(|l| heads(l, kind, name))
             .ok_or_else(|| format!("`{kind}/{name}` not found in the manifest"))?;
         let mut end = lines
             .iter()
@@ -1401,8 +1412,7 @@ pub mod edit {
     }
 
     pub fn has_table(text: &str, kind: &str, name: &str) -> bool {
-        let header = format!("[{kind}.{name}]");
-        text.lines().any(|l| l.trim() == header)
+        text.lines().any(|l| heads(l, kind, name))
     }
 
     /// Valid logical name: lowercase ASCII letters, digits, `_` and `-`.
@@ -1500,6 +1510,19 @@ pub mod edit {
             assert!(set_groups(text, "models/rock", &g(&["Bad Name"])).is_err());
             assert!(set_groups(text, "prefabs/rock", &g(&["x"])).is_err());
             assert_eq!(add_group(text, "boot").unwrap(), text);
+        }
+
+        #[test]
+        fn an_asset_in_a_folder_is_found_under_its_quoted_header() {
+            let text = "version = 1\n\n[models.\"set/rock\"]\nfile = \"r.glb\"\n\n[sprites.'ui/hud']\nfile = \"h.png\"\n";
+            let g = vec!["level".to_string()];
+            let out = set_groups(text, "models/set/rock", &g).unwrap();
+            let out = set_groups(&out, "sprites/ui/hud", &g).unwrap();
+            let m: crate::Manifest = toml::from_str(&out).unwrap();
+            assert_eq!(m.groups_of("models/set/rock"), ["level"]);
+            assert_eq!(m.groups_of("sprites/ui/hud"), ["level"]);
+            assert!(has_table(text, "models", "set/rock"));
+            assert!(!has_table(text, "models", "rock"));
         }
 
         #[test]

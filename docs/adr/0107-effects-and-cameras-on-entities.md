@@ -151,8 +151,9 @@ from the project's files, the 64 nearest to the eye of those that play something
     field, place too, in one list, when either is deleted or put elsewhere. One of several alike under
     another parent is found again only when nothing else changed;
   - one of several entities alike, when more than one entity was moved at once. Each kept its place in what
-    holds it, so one with a place of its own is known by it, and one without by what holds it, when that
-    is known. Two alike with the same place in two parents alike are not.
+    holds it, so one with a place of its own is known by it. One without is by what holds it, when that is
+    known and no other like it came there or left. So the camera of a copied car is known by its car, and
+    is not when the two cars are alike too.
 
   So after one edit the view is through its camera or through none. Three things cannot be told, and there it
   can be another without a word:

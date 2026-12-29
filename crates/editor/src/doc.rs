@@ -21,7 +21,7 @@ use trino_scene::clip::Refs;
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Difference, Patch, Places, Tracked, carry, diff, new_rev, same_head};
-use crate::level_files::{Files, Parts, same_parts, same_roots};
+use crate::level_files::{Files, Parts, in_the_order_of, same_parts, same_roots};
 use crate::selection::Selection;
 
 const MAX_UNDO: usize = 200;
@@ -61,6 +61,9 @@ struct Mark {
     /// By what the files say: in a level, the order between the roots of two
     /// files is in none of them.
     by_file: bool,
+    /// A file has another number of roots here, as last counted: it is not
+    /// only their order until the list of roots changes.
+    uneven: bool,
 }
 
 impl Mark {
@@ -71,26 +74,36 @@ impl Mark {
             places: Places::default(),
             differs: None,
             by_file,
+            uneven: false,
         }
     }
 
     /// Ask again, `now` being the scene, which may differ in `places` too.
-    fn look(&mut self, now: &mut Scene, places: &Places) {
+    /// `refiled`: a root may be another one, or in another file, than before.
+    fn look(&mut self, now: &mut Scene, places: &Places, refiled: bool) {
         self.places.merge(places);
-        // (Not in a level: whether it is only the order of the roots is asked
-        // of what was just looked at.)
-        let level = self.by_file && !now.parts.is_empty();
-        let still = self.differs.as_ref().filter(|_| !level);
+        self.uneven &= !refiled;
+        let still = self.differs.as_ref();
         if !still.is_some_and(|d| d.holds(now, &mut self.scene)) {
             self.differs = self.places.difference(now, &mut self.scene);
         }
-        if self.differs.is_some()
-            && self.by_file
-            && self.places.may_be_order()
-            && same_roots(now, &self.scene)
+        // Is it only the order between the roots of two files? With each root
+        // where it was, in the file it was, it is not: nothing is gone over
+        // to say so.
+        if self.by_file
+            && !now.parts.is_empty()
+            && self.differs.is_some()
+            && !self.uneven
+            && self.places.refiles(&self.scene, now)
         {
-            // (The places stay: an entity is not at the same index.)
-            self.differs = None;
+            // This order between files is as good as the one held: from here
+            // on, what differs is where it is.
+            if in_the_order_of(&mut self.scene, now) {
+                self.places.of_roots(&self.scene, now);
+                self.differs = self.places.difference(now, &mut self.scene);
+            } else {
+                self.uneven = true;
+            }
         }
     }
 
@@ -106,6 +119,7 @@ impl Mark {
         let patch = diff(&mut self.scene, now, &self.places);
         self.places = Places::default();
         self.differs = None;
+        self.uneven = false;
         patch.apply(&mut self.scene)
     }
 }
@@ -281,6 +295,7 @@ impl Doc {
             return;
         }
         let (places, moves) = (patch.places(), patch.only_moves());
+        let refiled = places.refiles(&self.seen, now);
         if let Some(path) = &self.followed {
             self.followed = carry(&patch, &mut self.seen, now, path);
         }
@@ -295,7 +310,7 @@ impl Doc {
             self.entities = count(&self.seen.entities);
         }
         for mark in [&mut self.committed, &mut self.saved] {
-            mark.look(now, &places);
+            mark.look(now, &places, refiled);
         }
         #[cfg(test)]
         self.check();
@@ -346,7 +361,7 @@ impl Doc {
         self.sync();
         self.saved = Mark::new(scene, parts, true);
         let (_, now) = self.scene.take_touched();
-        self.saved.look(now, &Places::everywhere());
+        self.saved.look(now, &Places::everywhere(), true);
         self.files_moved();
     }
 

@@ -11,7 +11,7 @@
 //! replaces it. One that is no scene is never written over.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -62,7 +62,34 @@ pub fn same_roots(a: &Scene, b: &Scene) -> bool {
     };
     let (a_order, b_order) = (by_file(a), by_file(b));
     let mut both = a_order.into_iter().zip(b_order);
-    both.all(|(i, j)| a.entities[i] == b.entities[j])
+    both.all(|(i, j)| {
+        trino_scene::tally::visit();
+        a.entities[i] == b.entities[j]
+    })
+}
+
+/// Put the roots of `held` in the order `now` has them in between its files,
+/// each file's keeping theirs. `false`, and nothing moved, when a file has
+/// another number of them.
+pub fn in_the_order_of(held: &mut Scene, now: &Scene) -> bool {
+    let counts = |s: &Scene| {
+        let mut of: BTreeMap<u16, usize> = BTreeMap::new();
+        for e in &s.entities {
+            trino_scene::tally::visit();
+            *of.entry(e.part).or_default() += 1;
+        }
+        of
+    };
+    if counts(held) != counts(now) {
+        return false;
+    }
+    let mut of: BTreeMap<u16, VecDeque<Entity>> = BTreeMap::new();
+    for e in std::mem::take(&mut held.entities) {
+        of.entry(e.part).or_default().push_back(e);
+    }
+    let next = |e: &Entity| of.get_mut(&e.part)?.pop_front();
+    held.entities = now.entities.iter().filter_map(next).collect();
+    true
 }
 
 /// Where a part is, and the text it had when it was last read here, or

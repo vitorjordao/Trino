@@ -734,7 +734,11 @@ mod tests {
         std::fs::write(&file, text).unwrap();
         let player = ScenePlayer::load(file.clone());
         std::fs::remove_file(&file).unwrap();
-        player.unwrap().render(&mut r);
+        let mut player = player.unwrap();
+        let mut blocks = [0; 5];
+        player.scene.walk(|_, e| blocks[e.blocks().count()] += 1);
+        assert_eq!(blocks, [0, 20 + 2 * 2_000, 2_000, 2_000, 2_000]);
+        player.render(&mut r);
         assert_eq!(r.stats().not_loaded, 20 * (1 + 100 * (1 + 4)));
     }
 

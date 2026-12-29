@@ -50,3 +50,8 @@ Prefab) is not covered here.
 - A scene where nothing refers to what changed is saved with the same bytes as before this decision.
 - A rename or a move reads every entity of the document once. A scene that is not open is found by
   reading the project's scene files when the edit is done.
+- Measured on a scene of 10,000 entities (release, `large_scene_table`). Reading the references takes
+  8 to 9 ms. A rename or a move of an entity that nothing refers to cost 7 to 24 ms more than the same
+  edit without the rewrite, on a loaded machine. One that 5,000 entities refer to costs much more than a
+  frame, some 80 to 220 ms in that run: it is an edit of 5,000 entities, each one resolved again and
+  kept in the undo step.

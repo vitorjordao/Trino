@@ -35,6 +35,10 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
         (icon::CUBE, c::MODEL)
     } else if e.sprite.is_some() {
         (icon::IMAGE, c::SPRITE)
+    } else if e.camera.is_some() {
+        (icon::VIDEO_CAMERA, c::CAMERA)
+    } else if e.particles.is_some() {
+        (icon::SPARKLE, c::TRIGGER)
     } else if !e.children.is_empty() {
         (icon::FOLDER, c::TEXT_WEAK)
     } else {
@@ -754,6 +758,23 @@ pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
     e
 }
 
+/// An entity that plays the effect `particles/<name>` (issue #339).
+pub fn new_effect(name: &str, at: [f32; 3]) -> Entity {
+    // (Its folder is the effect's: a `/` in a name is a level of the tree.)
+    let mut e = Entity::new(name.rsplit('/').next().unwrap_or(name)).at(at);
+    e.particles = Some(trino_scene::ParticlesComponent::new(format!(
+        "particles/{name}"
+    )));
+    e
+}
+
+/// A camera at a person's eye height over `floor` (issue #339).
+pub fn new_camera(floor: [f32; 3]) -> Entity {
+    let mut e = Entity::new("camera").at([floor[0], floor[1] + 1.6, floor[2]]);
+    e.camera = Some(trino_scene::CameraComponent::default());
+    e
+}
+
 /// The Create menu (main menu, hierarchy "+", context menus).
 pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>) {
     ui.set_min_width(210.0);
@@ -783,6 +804,37 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
                 });
             }
         }
+    });
+    if ui
+        .button(format!("{}  Camera", icon::VIDEO_CAMERA))
+        .on_hover_text("Another view of the scene, for the game to look through")
+        .clicked()
+    {
+        app.cmds.push(Cmd::Create {
+            parent: parent.clone(),
+            entity: Box::new(new_camera(at(app))),
+        });
+    }
+    ui.menu_button(format!("{}  Particle effect", icon::SPARKLE), |ui| {
+        if app.particles.is_empty() {
+            ui.label(
+                RichText::new("None yet: Assets › Particles › +")
+                    .size(11.5)
+                    .color(c::TEXT_FAINT),
+            );
+        }
+        egui::ScrollArea::vertical()
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for name in app.particles.keys() {
+                    if ui.button(name).clicked() {
+                        app.cmds.push(Cmd::Create {
+                            parent: parent.clone(),
+                            entity: Box::new(new_effect(name, at(app))),
+                        });
+                    }
+                }
+            });
     });
     ui.separator();
     ui.menu_button(format!("{}  Fake object", icon::GHOST), |ui| {

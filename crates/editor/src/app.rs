@@ -236,6 +236,9 @@ pub enum Cmd {
     /// GameObject › Align View to Selected: the Scene view looks along the
     /// active entity's forward axis.
     AlignViewToSelected,
+    /// The Scene view through the camera of an entity (issue #339), or its own
+    /// again.
+    LookThrough(Option<crate::carried::CameraAt>),
     /// The scene's game camera (`environment.camera`) takes the Scene
     /// view's eye and pivot / the Scene view takes the game camera's.
     CameraToView,
@@ -751,6 +754,8 @@ pub struct App {
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
     pub animate: bool,
+    /// The entities' particle effects play in the views, with the animations.
+    pub effects: bool,
     pub anim_start: Instant,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
@@ -1291,6 +1296,7 @@ impl App {
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
+            effects: true,
             anim_start: Instant::now(),
             rev: 0,
             scene_rev: 0,
@@ -1494,6 +1500,8 @@ impl App {
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
             lib: &self.lib,
+            particles: &self.particles,
+            effects: self.effects,
             access: self.access.view(),
             captions: Some((
                 &self.access.caption,
@@ -2208,6 +2216,8 @@ impl App {
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
         for cmd in cmds {
+            // (One edit at a time: of two, what is followed could be another.)
+            self.doc.sync();
             if let Err(e) = self.run(cmd, ctx) {
                 self.log.toast(Level::Error, e);
             }
@@ -2493,6 +2503,7 @@ impl App {
                 let text = std::fs::read_to_string(&path).unwrap_or_default();
                 let doc = Doc::prefab(logical.clone(), path, &prefab, text);
                 self.parked = Some(std::mem::replace(&mut self.doc, doc));
+                self.scene_view.look_through(None);
                 self.parked_cam = Some(self.scene_view.cam);
                 self.asset_sel = None;
                 // Frame the prefab once it has been resolved this frame.
@@ -2509,6 +2520,7 @@ impl App {
                     self.save_doc()?;
                 }
                 if let Some(scene) = self.parked.take() {
+                    self.scene_view.look_through(None);
                     self.doc = scene;
                 }
                 if let Some(cam) = self.parked_cam.take() {
@@ -2600,6 +2612,10 @@ impl App {
                         e.sprite = Some(SpriteComponent::new(l.clone()));
                         e.transform.pos = [144.0, 104.0, 0.0];
                         e
+                    }
+                    AssetPayload::Effect(l) => {
+                        let name = l.strip_prefix("particles/").unwrap_or(l);
+                        crate::panels::hierarchy::new_effect(name, at)
                     }
                     AssetPayload::Material(l) => {
                         return Err(format!("{l} is a material: drop it on a model"));
@@ -3017,13 +3033,24 @@ impl App {
                     .active()
                     .cloned()
                     .ok_or("Align With View needs a selected entity")?;
-                let cam = self.scene_view.cam;
-                crate::ops::set_world_pose(
-                    &mut self.doc.scene,
-                    &path,
-                    cam.eye(),
-                    cam.rotation_deg(),
-                );
+                let mut cam = self.scene_view.cam;
+                // (Behind another tab it is not drawn: it is where it goes,
+                // and may have left the camera it looked through.)
+                if !self.scene_view.shown(ctx) {
+                    cam.settle();
+                }
+                let through = self.scene_view.through().filter(|t| !t.left(&cam));
+                // (The view's own has no roll; the camera's may.)
+                let (eye, rotation) = match through {
+                    Some(t) if t.path == path => {
+                        let name = t.name();
+                        self.log.info(format!("the view is through {name} already"));
+                        return Ok(());
+                    }
+                    Some(t) => (t.camera.eye, crate::gizmo::rotation_of(&t.camera)),
+                    None => (cam.eye(), cam.rotation_deg()),
+                };
+                crate::ops::set_world_pose(&mut self.doc.scene, &path, eye, rotation);
             }
             Cmd::AlignViewToSelected => {
                 let path = self
@@ -3042,6 +3069,23 @@ impl App {
                 }
                 let dist = self.scene_view.cam.dist;
                 self.scene_view.cam.look_from(at, at + ahead * (dist / len));
+            }
+            Cmd::LookThrough(None) => {
+                self.doc.follow(None);
+                self.scene_view.look_through(None);
+            }
+            Cmd::LookThrough(Some(camera)) => {
+                // (The document may have just changed.)
+                self.resolve_now();
+                let own = self.scene_view.cam;
+                let through = crate::carried::Through::new(&self.resolved, &camera, own);
+                let through = through.ok_or_else(|| {
+                    let why = crate::carried::no_camera(&self.doc.scene, &camera.0);
+                    format!("nothing to look through: {why}")
+                })?;
+                self.run(Cmd::FocusTab(Tab::Scene), ctx)?;
+                self.doc.follow(Some(camera.0));
+                self.scene_view.look_through(Some(through));
             }
             Cmd::CameraToView => {
                 if self.doc.is_prefab() {
@@ -3256,6 +3300,8 @@ impl App {
     /// view for when its tab comes back, and the one in front gets its own
     /// (the game camera's, the first time it shows).
     fn swap_scene_view(&mut self, leaving: &Path) {
+        // (Its own, not that of a camera it looked through.)
+        self.scene_view.look_through(None);
         self.scene_cams
             .insert(leaving.to_path_buf(), self.scene_view.cam);
         match self.scene_cams.get(&self.doc.path) {
@@ -3798,6 +3844,10 @@ impl App {
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
                 ui.checkbox(&mut self.animate, "Preview animations");
+                ui.add_enabled(
+                    self.animate,
+                    egui::Checkbox::new(&mut self.effects, "Preview particle effects"),
+                );
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
@@ -4408,6 +4458,32 @@ impl App {
                 },
             );
         }
+        add(
+            "Create camera".into(),
+            "GameObject",
+            Cmd::Create {
+                parent: None,
+                entity: Box::new(crate::panels::hierarchy::new_camera([t.x, 0.0, t.z])),
+            },
+        );
+        for name in self.particles.keys() {
+            let effect = crate::panels::hierarchy::new_effect(name, [t.x, 0.0, t.z]);
+            add(
+                format!("Create particle effect: {name}"),
+                "GameObject",
+                Cmd::Create {
+                    parent: None,
+                    entity: Box::new(effect),
+                },
+            );
+        }
+        for i in self.index.all(crate::index::CAMERA) {
+            add(
+                format!("Look through camera: {}", self.resolved.items[i].name),
+                "View",
+                Cmd::LookThrough(Some(crate::carried::camera_at(&self.resolved, i))),
+            );
+        }
         add("Move to view".into(), "Ctrl+Alt+F", Cmd::MoveToView);
         add("Align with view".into(), "Ctrl+Shift+F", Cmd::AlignWithView);
         add(
@@ -4693,7 +4769,7 @@ impl App {
             &self.lib,
             target,
             screen,
-            &self.project.collision,
+            (&self.project.collision, &self.particles),
             self.simulate_controller,
         ) {
             Ok(session) => {
@@ -6065,6 +6141,16 @@ impl eframe::App for App {
         }
         let work = self.resolve_kept();
         let content = self.content();
+        // The Scene view goes with the camera it looks through, wherever the
+        // edits took it.
+        let (path, scene) = (self.doc.followed(), &self.doc.scene);
+        let kept = self.scene_view.keep_looking(path, scene, &self.resolved);
+        if let Err(why) = kept {
+            self.log.info(why);
+        }
+        if self.scene_view.through().is_none() && self.doc.followed().is_some() {
+            self.doc.follow(None);
+        }
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);
@@ -6471,6 +6557,8 @@ impl egui_dock::TabViewer for TabView<'_> {
                     props_schema: app.lib.props_schema.as_ref(),
                     prefab: app.doc.is_prefab(),
                     lib: &app.lib,
+                    particles: &app.particles,
+                    effects: app.effects,
                     access: app.access.view(),
                     captions: Some((
                         &app.access.caption,
@@ -6522,6 +6610,8 @@ impl egui_dock::TabViewer for TabView<'_> {
                         }
                         ViewAction::Refused(why) => app.log.toast(Level::Error, why),
                         ViewAction::ToggleAnimate => app.animate = !app.animate,
+                        ViewAction::ToggleEffects => app.effects = !app.effects,
+                        ViewAction::LookThrough(to) => app.cmds.push(Cmd::LookThrough(to)),
                         ViewAction::OpenBudget => {
                             app.cmds.push(Cmd::Select(None));
                             app.scroll_to_budget = true;

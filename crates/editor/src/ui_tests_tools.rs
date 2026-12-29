@@ -42,7 +42,7 @@ fn placed(mut e: Entity, rot: [f32; 3], scale: [f32; 3]) -> Entity {
 }
 
 /// The editor on a scene of `entities`, seen from the front and above.
-fn editor(
+pub(crate) fn editor(
     entities: Vec<Entity>,
     size: Vec2,
 ) -> Option<(Harness<'static, App>, tempfile::TempDir, std::path::PathBuf)> {
@@ -141,7 +141,9 @@ pub(crate) fn one_undo_step(h: &mut Harness<'static, App>, before: &Scene) {
 }
 
 pub(crate) fn no_errors(h: &Harness<'static, App>) {
-    assert_eq!(h.state().log.counts().1, 0);
+    let all = h.state().log.entries.iter();
+    let errors = all.filter(|e| e.level == crate::log::Level::Error);
+    assert_eq!(errors.map(|e| &e.text).collect::<Vec<_>>(), [""; 0]);
 }
 
 /// The acceptance line of issue #332: a selection under rotated, scaled and

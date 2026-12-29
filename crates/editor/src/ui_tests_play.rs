@@ -1177,3 +1177,87 @@ fn a_template_game_opens_on_the_edited_scene_and_follows_it() {
     }
     leave_temp_project(&repo);
 }
+
+/// The window's own close button with edits that are not saved, one of them of
+/// that very frame: the window stays, asks, and goes when the command after the
+/// save has ended.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn closing_with_unsaved_edits_asks_and_then_waits_for_the_command() {
+    use egui::{ViewportCommand, ViewportEvent, ViewportId};
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| {
+        kart(p);
+        bakes(p);
+    }) else {
+        return;
+    };
+    let project = tmp.path();
+    let _person = Person::is_there();
+    allow(&mut h);
+    let close = |h: &mut Ui| -> Vec<ViewportCommand> {
+        let root = h.input_mut().viewports.entry(ViewportId::ROOT).or_default();
+        root.events.push(ViewportEvent::Close);
+        h.run_steps(1);
+        h.output().viewport_output[&ViewportId::ROOT]
+            .commands
+            .clone()
+    };
+    let held = |all: &[ViewportCommand]| all.contains(&ViewportCommand::CancelClose);
+    write(project, "wait", "");
+    // (An edit of the very frame the close comes in.)
+    h.state_mut().doc.scene.entities[0].transform.pos[1] += 0.25;
+    assert!(held(&close(&mut h)), "unsaved: held");
+    h.run_steps(3);
+    assert_eq!(h.state().closing, Some(Leave::Quit));
+    assert!(held(&close(&mut h)), "unsaved still: held again");
+    h.run_steps(2);
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert!(!h.state().doc.dirty() && h.state().after_save.busy());
+    assert_eq!(
+        h.state().closing,
+        Some(Leave::Quit),
+        "waits for the command"
+    );
+    std::fs::remove_file(project.join("wait")).unwrap();
+    wait_for(&mut h, "the close", |a| a.closing.is_none());
+    assert_eq!(told(&mut h, project), ["scenes/showcase.scene.ron"]);
+    assert!(!held(&close(&mut h)));
+    leave_temp_project(&repo);
+}
+
+/// Play the game here at the selection: of several, it is the active one,
+/// whichever comes first in the scene, and still that one with a prefab open.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_at_the_selection_starts_at_the_active_one_of_several() {
+    let Some((mut h, tmp, repo)) = temp_project_app_with(SIZE, |_, p| kart(p)) else {
+        return;
+    };
+    let project = tmp.path();
+    let _cargo = Vars::cargo(project.join("fake-cargo.sh"));
+    h.state_mut().play_choice.at = StartAt::Selection;
+    let (path, name, _) = player(h.state());
+    let scene = &h.state().doc.scene;
+    let other = (0..scene.entities.len())
+        .map(|i| vec![i])
+        .find(|p| !path.starts_with(p))
+        .unwrap();
+    let others = scene.draw_name(&other).unwrap();
+    run(&mut h, Cmd::SelectMany(vec![path.clone(), other.clone()]));
+    let call = play(&mut h, project);
+    assert_eq!(call["TRINO_PLAY_ENTITY"], name);
+    stop(&mut h);
+    run(&mut h, Cmd::SelectMany(vec![other.clone(), path.clone()]));
+    let call = play(&mut h, project);
+    assert_eq!(call["TRINO_PLAY_ENTITY"], others);
+    stop(&mut h);
+    run(&mut h, Cmd::SelectMany(vec![path, other]));
+    run(&mut h, Cmd::EditPrefab("prefabs/lamp".into()));
+    assert!(h.state().doc.is_prefab());
+    let call = play(&mut h, project);
+    assert_eq!(call["TRINO_PLAY_SCENE"], "scenes/showcase");
+    assert_eq!(call["TRINO_PLAY_ENTITY"], name);
+    stop(&mut h);
+    leave_temp_project(&repo);
+}

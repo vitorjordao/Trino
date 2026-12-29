@@ -160,6 +160,12 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     };
     // (A number moved in another panel is none here.)
     theme::several::take_moved();
+    let effect_names: Vec<String> = app
+        .particles
+        .keys()
+        .map(|n| format!("particles/{n}"))
+        .collect();
+    let through = app.scene_view.through().is_some_and(|t| t.path == path);
     let App {
         doc,
         project,
@@ -861,6 +867,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         e.light = None;
     }
 
+    // Particle effect and camera (issue #339).
+    let mut remove_effect = false;
+    if let Some(p) = &mut e.particles {
+        let title = "Particle effect";
+        theme::component(ui, "c-particles", icon::SPARKLE, c::TRIGGER, title, |ui| {
+            remove_effect = effect_component(ui, p, &effect_names, cmds, &marks)
+        });
+    }
+    if remove_effect {
+        e.particles = None;
+    }
+    let mut remove_camera = false;
+    if let Some(view) = &mut e.camera {
+        theme::component(
+            ui,
+            "c-camera",
+            icon::VIDEO_CAMERA,
+            c::CAMERA,
+            "Camera",
+            |ui| remove_camera = camera_component(ui, view, path, through, cmds, &marks),
+        );
+    }
+    if remove_camera {
+        e.camera = None;
+    }
+
     // Props (issue #175): a project without a schema sees them, and edits
     // their values in the file.
     if let Some(edit) = props::blocks(ui, e, schema.as_ref(), &prop_choices, &marks) {
@@ -1102,6 +1134,28 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .clicked()
                 {
                     e.light = Some(trino_scene::LightComponent::default());
+                }
+                if e.particles.is_none()
+                    && ui
+                        .add_enabled(
+                            !effect_names.is_empty(),
+                            egui::Button::new(format!("{}  Particle effect", icon::SPARKLE)),
+                        )
+                        .on_hover_text("One of the project's effects, at this entity")
+                        .on_disabled_hover_text("The project has none: Assets › Particles › +")
+                        .clicked()
+                {
+                    e.particles = Some(trino_scene::ParticlesComponent::new(
+                        effect_names[0].clone(),
+                    ));
+                }
+                if e.camera.is_none()
+                    && ui
+                        .button(format!("{}  Camera", icon::VIDEO_CAMERA))
+                        .on_hover_text("Another view of the scene, for the game to look through")
+                        .clicked()
+                {
+                    e.camera = Some(trino_scene::CameraComponent::default());
                 }
                 if let Some(schema) = &schema
                     && !schema.kinds.is_empty()
@@ -4340,6 +4394,120 @@ fn light_component(ui: &mut egui::Ui, l: &mut trino_scene::LightComponent, marks
         ui.label(RichText::new(p).size(11.5).color(c::WARN));
     }
     marks.row("light").foot(ui, "Remove")
+}
+
+/// The effect an entity plays (issue #339). True to remove it.
+fn effect_component(
+    ui: &mut egui::Ui,
+    p: &mut trino_scene::ParticlesComponent,
+    effects: &[String],
+    cmds: &mut Vec<Cmd>,
+    marks: &Marks,
+) -> bool {
+    marks.row("particles").who_has(ui);
+    asset_row(
+        ui,
+        marks.row("particles.effect"),
+        "Effect",
+        &mut p.effect,
+        effects,
+    );
+    marks.row("particles.playing").prop(ui, "Starts", |ui| {
+        theme::check(ui, &mut p.playing, "Starts playing").on_hover_text(
+            "Off: it waits for the game to start it. The Scene view shows only what starts \
+             playing",
+        );
+    });
+    for problem in p.problems() {
+        ui.label(RichText::new(problem).size(11.5).color(c::WARN));
+    }
+    let known = effects.contains(&p.effect);
+    if !known {
+        let text = format!("The project has no effect `{}`", p.effect);
+        ui.label(RichText::new(text).size(11.5).color(c::WARN));
+    }
+    {
+        let edit = egui::Button::new(format!("{} Edit effect", icon::PENCIL_SIMPLE)).small();
+        if ui.add_enabled(known, edit).clicked() {
+            let name = p.effect.strip_prefix("particles/").unwrap_or(&p.effect);
+            cmds.push(Cmd::SelectAsset(AssetSel::Particles(name.into())));
+        }
+    }
+    marks.row("particles").foot(ui, "Remove")
+}
+
+/// The camera of the entity at `path` (issue #339); `through`: the Scene view
+/// looks through it. True to remove it.
+fn camera_component(
+    ui: &mut egui::Ui,
+    view: &mut trino_scene::CameraComponent,
+    path: &[usize],
+    through: bool,
+    cmds: &mut Vec<Cmd>,
+    marks: &Marks,
+) -> bool {
+    use trino_core::Camera3;
+    marks.row("camera").who_has(ui);
+    let named = |r: egui::Response, name: &'static str| {
+        r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::DragValue, true, name));
+        r
+    };
+    marks.row("camera.fov").prop(ui, "FOV", |ui| {
+        let d = theme::drag(&mut view.fov).speed(0.25);
+        let d = d.range(trino_scene::CameraComponent::FOV).suffix("\u{b0}");
+        named(ui.add(d), "Camera field of view").on_hover_text("From the bottom to the top");
+    });
+    marks.row("camera.near").prop(ui, "Near", |ui| {
+        let d = theme::drag(&mut view.near).speed(0.005);
+        let d = d
+            .range(Camera3::NEAR_MIN..=Camera3::NEAR_MAX)
+            .max_decimals(3)
+            .suffix(" m");
+        named(ui.add(d), "Camera near").on_hover_text("Nothing nearer is drawn");
+    });
+    marks.row("camera.far").prop(ui, "Far", |ui| {
+        let mut ends = view.far.is_some();
+        let r = ui.add(egui::Checkbox::without_text(&mut ends));
+        let on = ends;
+        r.widget_info(|| {
+            egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Camera has a far")
+        });
+        let r = r.on_hover_text(
+            "Models wholly past it are not drawn. It cuts no model: fog hides the edge",
+        );
+        if r.changed() {
+            view.far = ends.then_some(100.0);
+        }
+        match &mut view.far {
+            Some(far) => {
+                let d = theme::drag(far).speed(0.25).range(view.near..=100_000.0);
+                named(ui.add(d.suffix(" m")), "Camera far");
+            }
+            None => {
+                ui.label(RichText::new("no end").color(c::TEXT_FAINT));
+            }
+        }
+    });
+    for problem in view.problems() {
+        ui.label(RichText::new(problem).size(11.5).color(c::WARN));
+    }
+    ui.horizontal_wrapped(|ui| {
+        let (glyph, text) = match through {
+            true => (icon::X, "Stop looking through"),
+            false => (icon::EYE, "Look through"),
+        };
+        if ui.small_button(format!("{glyph} {text}")).clicked() {
+            cmds.push(Cmd::LookThrough((!through).then(|| (path.to_vec(), 0))));
+        }
+        if ui
+            .small_button(format!("{} Align with view", icon::VIDEO_CAMERA))
+            .on_hover_text("The entity goes where the Scene view is (Ctrl+Shift+F)")
+            .clicked()
+        {
+            cmds.push(Cmd::AlignWithView);
+        }
+    });
+    marks.row("camera").foot(ui, "Remove")
 }
 
 /// What a collider's fields offer.

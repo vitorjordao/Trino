@@ -448,6 +448,26 @@ The Scene view draws collider, cell and portal wireframes.
 lit by the ones their platform picks from their camera, without fades, so a still view is the same
 picture however it got there. The HUD says `lights: 2 of 20 ..., 18 in view stay dark`.
 
+**Effects and cameras** (ADR 0107, `carried.rs`): Create › Particle effect or Camera, Add component, or an
+effect dragged from Assets. `Effects` plays the scene's in both views (`App::effects`, with
+`App::animate`), asks for a frame only while one plays or has particles in the air
+(`EffectPlayback::is_idle`), and draws through `Placed`, which puts the billboards where the
+near-orthographic view has the world: anything else drawn with a `RenderCam` needs its `scale` too. Play
+here has its own beside the game (`play.rs::Effects`), drawn through `ShowcaseGame::render_with`.
+`Through` is the Scene view looking through a camera (`CameraAt`: an entity, and which of its own it is, for
+an instance with several): it puts `Viewport::cam` beside it each frame and is over when the cam's goal is
+another one, so new navigation needs nothing for it. The view's own cam waits in it: whatever stores or
+replaces `scene_view.cam` calls `look_through(None)` first. The selected camera's picture is
+`Viewport::draw_picture`, a render target: what every shot of the scene draws goes in `draw_shot`, or the
+picture lacks it.
+
+**A path kept from frame to frame** is another entity's after an edit before it. `Doc::follow(path)` has
+`Doc::sync` carry one through every edit, whatever made it (`changes::carry`, by what the entity is), and
+`Doc::followed()` is where it is now, `None` when it is gone or not to be told from another: say so then
+(`Through::keep` gives the reason), never go on with the old path. It is sure of one edit, not of several
+taken as one: `run_cmds` syncs before each command. There is one path, the camera looked through; for
+more, make it a list.
+
 **Props** (ADR 0092): Inspector › Props appears for a project with `assets/props.schema.ron`
 (`panels/props.rs`; the gizmos are `tools/prop_gizmo.rs`, drawn by `viewport::props`). A prefab instance's parts have a **More**
 fold with their own position, props, shadow and collider. A new widget over file data uses
@@ -528,9 +548,10 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |
-| `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`) |
+| `play.rs` | Play here: the scene as a game inside the Game view (keys → `InputState`), its effects beside it |
 | `play_game.rs` | what the Play button runs and where the game starts, the link with a running game (Pause, Step) |
 | `after_save.rs` | `[editor] after_save`: the project's command after a save, and the person's Allow |
+| `carried.rs` | the scene's effects in the views, the view through a camera, the selected camera's picture and lines |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |

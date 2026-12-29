@@ -145,7 +145,12 @@ fn slab_app_with(
 }
 
 /// Drag the Assets tile named `tile` to `to`, with `held` down at the drop.
-fn drag_tile(h: &mut Harness<'static, App>, tile: &str, to: egui::Pos2, held: egui::Modifiers) {
+pub(crate) fn drag_tile(
+    h: &mut Harness<'static, App>,
+    tile: &str,
+    to: egui::Pos2,
+    held: egui::Modifiers,
+) {
     carry_tile(h, tile, to, held);
     drop_tile(h, to, held);
 }

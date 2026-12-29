@@ -1179,9 +1179,13 @@ since #122.
   - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
     cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
   - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
-    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player and `scene shot`
-    (the editor plays none yet). `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player, `scene shot` and
+    the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
   - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
+  - Editor: `carried.rs` (the effects in both views, looking through a camera, the selected one's picture),
+    `play.rs` (the effects in Play here). What a shot of the scene draws goes in `Viewport::draw_shot`. The
+    camera looked through is found again after each edit by `Doc::follow` (`changes::carry`); tests in
+    `ui_tests_carried.rs`.
   - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
     platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web

@@ -1075,8 +1075,8 @@ fn errors_saying(h: &Window, what: &str) -> usize {
 
 /// A prefab's file that does not open is not written over by an apply or a
 /// save, before the watcher tells of it too; an undo puts back the text the
-/// file had, whether it opens or not; and a file that is gone is not made
-/// again by an apply.
+/// file had, whether it opens or not, and takes away a file that an apply made
+/// again.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_prefab_file_that_does_not_open_is_not_written_over() {
@@ -1095,9 +1095,15 @@ fn a_prefab_file_that_does_not_open_is_not_written_over() {
     assert_eq!(changes(&h, &LEFT), ["cap: position"]);
 
     std::fs::remove_file(file_of(STAND)).unwrap();
-    said(&at_once(&mut h, apply()), "is gone: nothing is applied");
+    said(&at_once(&mut h, apply()), "was gone, and is written again");
+    assert!(text(STAND).contains("cap") && changes(&h, &LEFT).is_empty());
+    undo(&mut h);
     assert!(!std::path::Path::new(&file_of(STAND)).exists());
     assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    redo(&mut h);
+    assert!(text(STAND).contains("cap") && changes(&h, &LEFT).is_empty());
+    undo(&mut h);
+    assert!(!std::path::Path::new(&file_of(STAND)).exists());
 
     // Emptied: there is nothing of anybody's to lose, and it comes back empty.
     std::fs::write(file_of(STAND), &good).unwrap();
@@ -1169,8 +1175,9 @@ fn each_tab_keeps_its_part() {
     h.run_steps(3);
     click_row(&mut h, "sail, a part");
     assert_eq!(selected(&h), Some(part(&[0], &[1])));
-    for (tab, name) in [(0, "cap"), (1, "sail"), (0, "cap")] {
-        run(&mut h, Cmd::SwitchScene(tab));
+    for name in ["cap", "sail", "cap"] {
+        // (The other of the two: the one not shown.)
+        run(&mut h, Cmd::SwitchScene(0));
         assert_eq!(selected(&h), Some(part(&[0], &[1])), "{name}");
         assert!(h.query_by_label_contains("A part of ").is_some());
         let at = selected(&h).unwrap();

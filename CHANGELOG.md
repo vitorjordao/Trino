@@ -244,7 +244,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   - Replace With Prefab… (GameObject menu, Hierarchy, Ctrl+K) puts instances in the place of the selected
     entities, and says before it does what each would keep as an override and what it would lose;
   - a prefab dropped or pasted into one it is made of is refused with the name of the prefab in between;
-  - a prefab's file that does not open, or is gone, is not written over by an apply or a save. The editor now
+  - a prefab's file that does not open is not written over by an apply or a save. The editor now
     writes prefabs, materials and the other files of its panels through a copy it renames, so a write that fails
     leaves the old file.
 - **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,

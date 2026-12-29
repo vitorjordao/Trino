@@ -1483,7 +1483,8 @@ fn play_asks_the_scene_behind_a_prefab() {
 }
 
 /// A prefab whose file is a variant since a moment ago, which the library has
-/// not heard of: it is not opened, and no whole prefab is written over it.
+/// not heard of: it is opened as what the file is, and no whole prefab is
+/// written over it.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_file_that_has_become_a_variant_is_not_edited_over() {
@@ -1496,16 +1497,27 @@ fn a_file_that_has_become_a_variant_is_not_edited_over() {
     let file = tmp.path().join("prefabs/rows.prefab.ron");
     let variant = Prefab::variant(PrefabInstance::new("prefabs/other")).to_ron();
     let logical = || "prefabs/rows".to_string();
-    for edit in [Cmd::EditPrefab(logical()), Cmd::SavePrefab(logical())] {
+    for open in [true, false] {
+        let edit = match open {
+            true => Cmd::EditPrefab(logical()),
+            false => Cmd::SavePrefab(logical()),
+        };
         std::fs::write(&file, &variant).unwrap();
         h.state_mut().cmds.push(edit);
         let library = &h.state().lib.prefabs[&logical()];
         assert!(library.base.is_none(), "not heard of yet");
         h.run_steps(1);
-        assert!(!h.state().doc.is_prefab());
-        let said = last_error(&h);
-        assert!(said.contains("is a variant of `prefabs/other`"), "{said}");
+        if open {
+            assert!(h.state().doc.is_variant() && !h.state().doc.dirty());
+        } else {
+            assert!(!h.state().doc.is_prefab());
+            let said = last_error(&h);
+            assert!(said.contains("is a variant of `prefabs/other`"), "{said}");
+        }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), variant);
+        if open {
+            command(&mut h, Cmd::ExitPrefab);
+        }
         let whole = Prefab::new(with("rows", new(&["leg"]))).to_ron();
         written(&mut h, &file, &whole);
     }

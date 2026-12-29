@@ -106,8 +106,9 @@ impl Mark {
 pub struct Beside {
     pub logical: String,
     pub file: PathBuf,
-    pub was: String,
-    pub now: String,
+    /// The text it had and has; `None`: there was no file.
+    pub was: Option<String>,
+    pub now: Option<String>,
     /// What the library had of it before the step: for a `was` that does not
     /// open, which is put back as text all the same.
     pub known: Option<Box<Prefab>>,

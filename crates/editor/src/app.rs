@@ -1981,15 +1981,10 @@ impl App {
         let of = instance.ok_or("not a prefab instance")?.path.clone();
         // (Asked first: once applied, the instance has none left.)
         let file = Library::prefab_file(Path::new(""), &of);
-        let was = prefab_text(&file)?;
-        // (The watcher may not have said so yet: to write it would be to make
-        // it again, and no undo could take that back.)
-        if !file.exists() {
-            return Err(format!(
-                "{} is gone: nothing is applied. Put the file back first",
-                file.display()
-            ));
-        }
+        let text = prefab_text(&file)?;
+        // (The watcher may not have said so yet: the undo takes away the file
+        // that this makes again.)
+        let was = file.exists().then_some(text);
         let known = self.lib.prefabs.get(&of).cloned();
         let refs = self.doc.refs();
         let (lib, scene) = (&mut *self.lib, &mut self.doc.scene);
@@ -2013,7 +2008,11 @@ impl App {
             }
             return Err(e);
         }
-        let now = std::fs::read_to_string(&file).unwrap_or_default();
+        if was.is_none() {
+            let gone = format!("{} was gone, and is written again", file.display());
+            self.log.warn(gone);
+        }
+        let now = std::fs::read_to_string(&file).ok();
         self.doc.commit_with(crate::doc::Beside {
             logical: logical.clone(),
             file,
@@ -2051,13 +2050,19 @@ impl App {
             return;
         };
         let logical = beside.logical;
-        let there = std::fs::read_to_string(&beside.file).unwrap_or_default();
+        let there = std::fs::read_to_string(&beside.file).ok();
         let done = if there != beside.now {
             Err("it changed since".to_string())
         } else {
-            // The text goes back as it was, whether it opens or not.
-            let was = Prefab::from_ron(&beside.was).ok();
-            let done = self.write_echo(beside.file, beside.was);
+            // The text goes back as it was, whether it opens or not, and a
+            // file that was not there goes.
+            let was = beside.was.as_deref();
+            let was = was.and_then(|t| Prefab::from_ron(t).ok());
+            let done = match beside.was {
+                Some(text) => self.write_echo(beside.file, text),
+                None => std::fs::remove_file(&beside.file)
+                    .map_err(|e| format!("cannot remove {}: {e}", beside.file.display())),
+            };
             done.map(|()| was.or(beside.known.map(|p| *p)))
         };
         match done {

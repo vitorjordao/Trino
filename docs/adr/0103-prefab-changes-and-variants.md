@@ -219,8 +219,8 @@ the scene would leave the change in the prefab, twice in the picture), and apply
 instances would not follow on screen).
 
 **A prefab's file that can not be read is not written over.** An apply is refused, with the reason, when the file
-does not open or is gone, whether or not the watcher has told of it; a save of the prefab's own document says it
-and takes a second one to replace it, as for any text refused (ADR 0110). The editor writes through a copy beside
+does not open, whether or not the watcher has told of it (a file that is gone is written again, it is said, and
+the undo takes it away); a save of the prefab's own document says it and takes a second one to replace it, as for any text refused (ADR 0110). The editor writes through a copy beside
 the file and renames it, so a write that fails half way leaves the old one.
 
 **A variant is a document whose one entity is the instance of its base** (`DocKind::Prefab { variant: true }`).

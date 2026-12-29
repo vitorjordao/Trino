@@ -154,7 +154,8 @@ a console's RAM by it:
   a file with an edit in it, or one that a save left half written.
 - **The order between roots of two files is in no file**, so changing only that is an undo step and nothing to save.
 - **The file picked in its row takes what is created**; a child is in its parent's. Entities change file by
-  the row's menu or by a drop on the file's row, and one undo brings them back.
+  the row's menu, or by a drop: on a file's row, between the roots of another file, or on an entity of it. A part
+  of an instance goes out of its instance by any of these, and one undo brings all of it back.
 - **There is no unload: there is "put away", which hides.** The issue asked for parts that load and unload in the
   editor. The eye of a file's row takes a part out of the views, the picking, the selection and the search (which
   says how many it matches there), to work on the rest,

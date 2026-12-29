@@ -673,7 +673,8 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 - A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
   each is (0 the level's own, `i` its part `i - 1`). What each part's file says besides its entities, and why a part is
   out of the level, is a `Parts` that goes with every undo step; what the disk has (`Files`) does not.
-- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part`.
+- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part` (`Cmd::MoveToFile`) or `Cmd::MoveInFile`, which puts
+  it at a place among the roots. Both open instances for the parts they are given (`Cmd::works_on`).
   A child's own `part` says nothing: ask `Doc::whose(path)`.
 - `Doc::save` writes the files whose text changed (`level_files::changed`, which the kept copies use too) and
   returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.

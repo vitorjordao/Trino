@@ -9,13 +9,14 @@ use eframe::egui::{self, Vec2, accesskit::Role};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable as _;
 use trino_platform_pc::SimProfile;
-use trino_scene::Scene;
+use trino_scene::{Entity, Override, Prefab, PrefabInstance, Scene};
 
 use crate::app::{App, Cmd, Tab};
+use crate::parts::PARTS;
 use crate::ui_tests::{
     click, evidence, find, leave_temp_project, press, temp_project_app_with, wait_for,
 };
-use crate::ui_tests_tools::no_errors;
+use crate::ui_tests_tools::{crate_at, drag, no_errors};
 
 type Ui = Harness<'static, App>;
 
@@ -1311,6 +1312,169 @@ fn a_root_dropped_between_rows_goes_in_their_file() {
     undo(&mut h);
     assert!(h.state().doc.scene == before);
     assert_eq!(files(&h), [0, 1, 2]);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The isle with a `stand(post cap)` instance in north, which has `extra` added
+/// under its root; its parts show.
+fn isle_with_an_instance() -> Option<(Ui, tempfile::TempDir, std::path::PathBuf)> {
+    let (mut h, tmp, repo) = isle_with(WIDE, |project| {
+        let one = |name: &str| crate_at(name, [0.0, 0.0, 0.0]);
+        let mut root = Entity::new("stand");
+        root.children = vec![one("post"), one("cap")];
+        let prefab = Prefab::new(root).to_ron();
+        std::fs::write(project.join("prefabs/stand.prefab.ron"), prefab).unwrap();
+        let mut instance = Entity::new("stand-1");
+        let mut says = PrefabInstance::new("prefabs/stand");
+        says.overrides = vec![Override {
+            added: vec![one("extra")],
+            ..Default::default()
+        }];
+        instance.prefab = Some(says);
+        let mut north = Scene::new("north");
+        let mut tower = one("tower");
+        tower.children = vec![one("bell")];
+        north.entities = vec![tower, instance];
+        std::fs::write(project.join(NORTH), north.to_ron()).unwrap();
+    })?;
+    let instance = at(&h, "stand-1");
+    h.state_mut().expanded.insert(instance);
+    h.run_steps(2);
+    Some((h, tmp, repo))
+}
+
+/// The rows of the two sorts of part, and the change each leaves in the
+/// instance it goes out of.
+const PARTS_OUT: [(&str, &str, &str); 2] = [
+    ("cap, a part", "cap", "cap: removed"),
+    ("extra, added here", "extra", ""),
+];
+
+/// `name` is a root of file `whose`, selected, and out of the instance, which
+/// says `says` (`""`: nothing any more).
+fn is_out(h: &Ui, name: &str, whose_file: usize, says: &str) {
+    assert_eq!(at(h, name).len(), 1, "{name} is a root");
+    assert_eq!(whose(h, name), whose_file, "{name}");
+    assert!(h.state().doc.selection().contains(&at(h, name)), "{name}");
+    let e = h.state().doc.scene.get(&at(h, "stand-1")).unwrap();
+    let changes = e.prefab.as_ref().unwrap().changes();
+    let changes: Vec<String> = changes.iter().map(|c| c.to_string()).collect();
+    match says {
+        "" => assert!(changes.is_empty(), "{changes:?}"),
+        says => assert!(changes.iter().any(|c| c == says), "{changes:?}"),
+    }
+}
+
+/// One undo is all of it.
+fn undone(h: &mut Ui, before: &Scene) {
+    undo(h);
+    assert!(h.state().doc.scene == *before);
+    assert!(!h.state().doc.can_undo(), "one step");
+}
+
+fn drag_row(h: &mut Ui, from: egui::Pos2, to: egui::Pos2) {
+    drag(h, &[from, from.lerp(to, 0.5), to]);
+}
+
+/// A part of an instance dropped between the roots of any file goes out of the
+/// instance and is a root there, as in a scene of one file.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_dropped_between_rows_is_a_root_of_that_file() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    // The upper edge of a row, at the level of a root.
+    let edge = |h: &Ui, name: &str| h.get_by_label(name).rect().min + egui::vec2(44.0, 2.0);
+    for (label, name, says) in PARTS_OUT {
+        // "gate" is the first root, before the instance: 0 is still 0 with the
+        // instance open.
+        for (over, file) in [("gate", 0), ("boat", 2)] {
+            let from = h.get_by_label(label).rect().center();
+            let to = edge(&h, over);
+            drag_row(&mut h, from, to);
+            no_errors(&h);
+            is_out(&h, name, file, says);
+            assert_eq!(at(&h, name)[0] + 1, at(&h, over)[0], "before {over}");
+            let unsaved = h.state().unsaved();
+            assert!(unsaved.iter().any(|f| f == Path::new(NORTH)), "{unsaved:?}");
+            undone(&mut h, &before);
+        }
+
+        // With the rest of the selection it is in, and another one active.
+        let nth = if name == "cap" { 1 } else { 2 };
+        let part = [&at(&h, "stand-1")[..], &[PARTS, nth]].concat();
+        let gate = at(&h, "gate");
+        run(&mut h, Cmd::Select(Some(part.clone())));
+        run(&mut h, Cmd::ToggleSelect(gate.clone()));
+        assert_eq!(h.state().doc.sel.active(), Some(&gate));
+        let from = h.get_by_label(label).rect().center();
+        let to = edge(&h, "boat");
+        drag_row(&mut h, from, to);
+        no_errors(&h);
+        is_out(&h, name, 2, says);
+        assert_eq!(whose(&h, "gate"), 2);
+        assert_eq!(h.state().doc.selection().len(), 2);
+        assert_eq!(h.state().doc.sel.active(), Some(&at(&h, "gate")));
+        undone(&mut h, &before);
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A part goes to another file by its row's menu, and by a drop on the file's
+/// row; nothing to move is said.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_goes_to_a_file_by_its_menu_and_by_a_drop() {
+    let Some((mut h, _tmp, repo)) = isle_with_an_instance() else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    for (label, name, says) in PARTS_OUT {
+        h.get_by_label(label).click_secondary();
+        h.run_steps(3);
+        press(&mut h, Role::Button, "Move to file");
+        press(&mut h, Role::Button, "isle/south");
+        egui::Popup::close_all(&h.ctx);
+        h.run_steps(3);
+        no_errors(&h);
+        is_out(&h, name, 2, says);
+        undone(&mut h, &before);
+
+        let from = h.get_by_label(label).rect().center();
+        let to = h.get_by_label("File isle").rect().center();
+        drag_row(&mut h, from, to);
+        no_errors(&h);
+        is_out(&h, name, 0, says);
+        undone(&mut h, &before);
+    }
+
+    let gate = at(&h, "gate");
+    run(&mut h, Cmd::Select(Some(gate.clone())));
+    let in_file = Cmd::MoveInFile {
+        paths: Vec::new(),
+        at: 0,
+        whose: 1,
+    };
+    for cmd in [
+        Cmd::MoveToFile(Vec::new(), 1),
+        Cmd::MoveToFile(vec![vec![99]], 1),
+        in_file,
+    ] {
+        let from = h.state().log.entries.len();
+        run(&mut h, cmd);
+        let lines = h.state().log.entries.iter().skip(from);
+        let lines: Vec<_> = lines.map(|l| l.text.as_str()).collect();
+        assert!(
+            lines.iter().any(|l| l.contains("nothing to move")),
+            "{lines:?}"
+        );
+        assert!(h.state().doc.scene == before);
+        assert_eq!(h.state().doc.selection(), std::slice::from_ref(&gate));
+    }
     drop(h);
     leave_temp_project(&repo);
 }

@@ -1503,8 +1503,12 @@ impl Doc {
         tops.sort();
         let (roots, children): (Vec<_>, Vec<_>) = tops.into_iter().partition(|p| p.len() == 1);
         let mut moved = roots;
+        moved.retain(|p| self.scene.get(p).is_some());
         for path in children.iter().rev() {
             moved.extend(self.scene.reparent(path, None));
+        }
+        if moved.is_empty() {
+            return Err("nothing to move: it is not there any more".into());
         }
         for path in &moved {
             if self.whose(path) != whose

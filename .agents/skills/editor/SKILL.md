@@ -172,6 +172,11 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   Reimport All bakes them all).
   A new file a bake reads outside those folders goes into `stamp::inputs`, or its
   edit while the editor is closed is not seen until the next change.
+- **A project may have thousands of assets** (ADR 0111). The Assets grid lays out the rows in view
+  and keeps its list (`panels/assets.rs::Listing`: give it a revision for anything new it is made
+  from). A picture is made only for what says it is shown (`App::wanted`, `pictures.rs`): a panel that
+  shows a thumbnail asks for it every frame, or it stays a glyph. A renderer of the editor's takes
+  `viewport::meshes_when_drawn` before its first mesh. Nothing that costs per asset belongs in a frame.
 - **The clipboard keys are events, not keys.** The window layer (egui-winit) turns
   Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Event::Cut` and `Event::Paste(text)`
   and never sends the key, so `consume_shortcut(COMMAND, Key::C)` only ever matched a

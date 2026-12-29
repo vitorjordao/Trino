@@ -250,7 +250,9 @@ marks what is not at its default ([ADR 0109](adr/0109-several-entities-at-once.m
 Every action writes a text file, so `git diff` shows it and an agent can do the same.
 A scene of ten thousand entities opens in a tenth of a second and saves in a third; a frame
 of a drag of one entity takes 4 ms of processor time, and 20 to 38 ms when the drag moves the whole
-level ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures) has the table).
+level ([ADR 0099](adr/0099-large-scenes-in-the-editor.md#measures) has the table). A project of
+5,000 models opens without drawing a picture of one, and the Assets tab costs what its cards in view
+cost ([ADR 0111](adr/0111-projects-of-thousands-of-assets.md)).
 
 <img src="media/editor-budget-960x600.png" width="760" alt="The editor with the Game view simulating the N64 and its budget HUD: CPU versus RSP time and the reasons draws leave the RSP." />
 

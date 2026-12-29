@@ -100,6 +100,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The editor's save keeps a file's comments and layout** (ADR 0092 §5): it changes only
   what was edited, and an entity that moves in the list takes its comments along. A file of an older
   version changes its number in place. Comments a save can't keep are listed in the Console.
+- **The editor works on projects of thousands of assets** (ADR 0111): with 5,000 models and the Assets
+  tab open a frame used to lay out every card, and opening the project drew a picture of every model
+  for minutes. Now the tab lays out the cards in view, their pictures are made when they are shown, and
+  a mesh goes to the graphics card when a view draws it. The tab does what it did.
+- **A project of many asset groups shows its Assets grid**: a few dozen group chips wrapped into rows
+  that pushed every card off the tab. They scroll now, and leave a row of cards.
+- **An asset in a folder is found in the manifest**: its table is `[models."set/rock"]`, quoted, and
+  an edit of it (a drop on a group chip, a setting in an inspector) used to answer `model `set/rock`
+  not found in the manifest`. A table of `[models.set/rock]` never was TOML.
 - **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
   open, three and a half to save and a fifth of a second for each frame of a drag; now it opens in a
   tenth of a second, saves in a third, and a frame of a drag of one entity takes 4 ms (20 to 38 ms when

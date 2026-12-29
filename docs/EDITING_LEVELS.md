@@ -141,8 +141,8 @@ Measured with 10,000 entities (`TRINO_LARGE=10000 cargo test --release -p trino-
 | Save | 1 s | 0.3 s |
 
 Three cases are over the budget of a drag: one entity that holds the whole level (20 ms a frame), every entity
-selected on its own (38 ms), and a number of an entity's data dragged in the Inspector (about 18 ms). Move the
-groups instead of all, and type the number.
+selected on its own (38 ms), and a number of an entity's data dragged in the Inspector (about 18 ms,
+[ADR 0109](adr/0109-several-entities-at-once.md)). Move the groups instead of all, and type the number.
 
 On a console the limit is the console's, not the editor's: the Game view's budget lines say what the frame
 costs on the N64, the 3DS and the Web.

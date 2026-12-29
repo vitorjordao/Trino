@@ -1076,12 +1076,19 @@ mod tests {
             let e = s.entities.remove(0);
             s.entities[2].children.push(e)
         });
-        // (Two at once: the others like it may have changed places.)
+        // (Two at once: it has a place no other like it has.)
         let out = |s: &mut Scene| {
             let mut e = s.entities.remove(1);
             s.entities.push(e.children.remove(1))
         };
-        go("taken out, its parent deleted", &[1, 1], None, out);
+        go("taken out, its parent deleted", &[1, 1], Some(&[3]), out);
+        let mut two = s.clone();
+        two.entities[2].children[1].transform = two.entities[1].children[1].transform;
+        assert_eq!(
+            carried(&two, &[1, 1], out),
+            None,
+            "nor is it told by its place"
+        );
         let mut only = s.clone();
         only.entities[1].children[1].name = "only".into();
         assert_eq!(carried(&only, &[1, 1], out), Some(vec![3]));

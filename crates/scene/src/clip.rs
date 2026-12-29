@@ -470,17 +470,6 @@ fn has_cells(path: &str, lib: &Library) -> bool {
     any
 }
 
-/// Is there a cell in what `inst` adds to its prefab, itself?
-fn adds_cells(inst: &crate::PrefabInstance) -> bool {
-    let mut any = false;
-    for o in &inst.overrides {
-        each_held(&o.added, &mut |e| {
-            any |= matches!(e.vis, Some(VisComponent::Cell { .. }));
-        });
-    }
-    any
-}
-
 fn has_portals(entities: &[Entity]) -> bool {
     let mut any = false;
     each_held(entities, &mut |e| {

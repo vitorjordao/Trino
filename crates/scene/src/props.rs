@@ -613,8 +613,9 @@ pub(crate) enum Given<'a> {
 }
 
 /// What the file of `e` gives blocks: its own, then those of the parts of its
-/// prefab, each with where a message about it is (`name` is `e`'s name path).
-/// Not of what is below `e`, nor of what the prefab has.
+/// prefab and of what the instance adds, each with where a message about it is
+/// (`name` is `e`'s name path). Not of what is below `e`, nor of what the
+/// prefab has.
 pub(crate) fn each_given(
     e: &crate::Entity,
     name: &str,
@@ -633,17 +634,30 @@ pub(crate) fn each_given(
         let Some(part) = crate::prefab::find_by_name_path_ref(&prefab.root, &o.target) else {
             continue;
         };
-        // The part's name path, as `resolve` gives it.
-        let mut at = format!("{name}/{}", prefab.root.name);
-        for below in o.target.split('/').filter(|s| !s.is_empty()) {
-            at = format!("{at}/{below}");
-        }
+        let at = crate::prefab::part_path(name, &prefab.root.name, &o.target);
         let many = part.blocks().count() > 1;
         for (i, (nth, block)) in numbered(part.blocks()).enumerate() {
             let at = at_block(&at, many, &block.kind, nth);
             let changes = o.fields_of(i == 0, &block.kind, nth).collect();
             f(&at, Given::Changes(&block.kind, changes));
         }
+    }
+    for (at, added) in inst.added_at(name, &prefab.root.name) {
+        tree_given(added, &at, prefabs, f);
+    }
+}
+
+/// [`each_given`] of `e`, below `parent`, and of everything below it.
+fn tree_given(
+    e: &crate::Entity,
+    parent: &str,
+    prefabs: &BTreeMap<String, crate::Prefab>,
+    f: &mut dyn FnMut(&str, Given),
+) {
+    let name = format!("{parent}/{}", e.name);
+    each_given(e, &name, prefabs, f);
+    for c in &e.children {
+        tree_given(c, &name, prefabs, f);
     }
 }
 

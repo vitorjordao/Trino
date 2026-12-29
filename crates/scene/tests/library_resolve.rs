@@ -391,11 +391,11 @@ fn prefabs_can_be_made_applied_unpacked_and_nested() {
             material: Some("materials/glow".into()),
             ..Override::default()
         });
-    let (logical, applied, stale) = lib.apply_overrides_to_prefab(&mut scene, &[0]).unwrap();
-    assert_eq!(logical, "prefabs/house");
-    assert!(stale.is_empty());
+    let given = lib.apply_overrides_to_prefab(&mut scene, &[0]).unwrap();
+    assert_eq!(given.prefab, "prefabs/house");
+    assert!(given.stale.is_empty());
     assert_eq!(
-        applied.root.children[0]
+        given.content.root.children[0]
             .model
             .as_ref()
             .unwrap()

@@ -149,8 +149,11 @@ pub struct ViewInput<'a> {
     /// The project's quality presets (the Game view's preset picker).
     pub quality: Option<&'a trino_core::PresetTable>,
     /// The asset memory plans per console tier (the HUD's assets RAM line,
-    /// issue #56).
-    pub memory: Option<(&'a [trino_asset_pipeline::memory::MemoryPlan], &'a [String])>,
+    /// issue #56), with the groups the level asks for, its parts' too.
+    pub memory: Option<(
+        &'a [trino_asset_pipeline::memory::MemoryPlan],
+        std::borrow::Cow<'a, [String]>,
+    )>,
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
@@ -2251,7 +2254,7 @@ impl Viewport {
                 input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
-                input.memory,
+                input.memory.as_ref().map(|(p, g)| (*p, g.as_ref())),
                 collision,
             );
             if let Some(lines) = lines {

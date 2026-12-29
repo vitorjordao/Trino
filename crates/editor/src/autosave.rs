@@ -27,8 +27,9 @@ use trino_scene::Scene;
 
 use crate::app::{App, Cmd};
 use crate::changes::{Patch, Places, copied};
-use crate::doc::{Doc, DocKind, text_of};
+use crate::doc::{Doc, DocKind};
 use crate::log::Level;
+use crate::parts::{Files, changed};
 use crate::theme::{self, c, icon};
 
 /// In the project's build tree: never committed, gone with `target/`.
@@ -51,6 +52,10 @@ struct Entry {
     path: PathBuf,
     /// A prefab's logical path; none for a scene.
     prefab: Option<String>,
+    /// The level it was edited in and its name there, when it is a part of
+    /// one (issue #337): the same file may be open by itself too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    level: Option<(PathBuf, String)>,
     /// The side file, in the same folder.
     file: String,
     /// Seconds since the Unix epoch.
@@ -65,10 +70,16 @@ struct Entry {
 pub struct Left {
     pub path: PathBuf,
     pub prefab: Option<String>,
+    /// The level it is a part of and its name there, when it was edited there.
+    pub level: Option<(PathBuf, String)>,
+    /// The side file in `session`.
+    pub file: String,
     pub text: String,
     pub at: u64,
     /// The file on disk is not the one these edits were made on.
     pub moved_on: bool,
+    /// The text of that one, as a number.
+    pub(crate) base: u64,
     /// The dead editor's folder.
     pub session: PathBuf,
 }
@@ -81,7 +92,7 @@ enum Job {
     /// not before a `Keep` has them in this editor's folder.
     Forget {
         session: PathBuf,
-        docs: Vec<PathBuf>,
+        files: Vec<String>,
         copied: bool,
     },
     /// The last one: `true` takes the folder away too.
@@ -95,6 +106,7 @@ struct Snapshot {
     kind: DocKind,
     change: Change,
     disk_text: Arc<str>,
+    files: Files,
     /// Has it edits its file has not?
     unsaved: bool,
     /// What the thread's copy must be now.
@@ -255,6 +267,7 @@ impl Autosave {
                     None => Change::Whole(Box::new(d.scene.clone())),
                 },
                 disk_text: d.disk_text.clone(),
+                files: d.files.clone(),
                 unsaved: d.dirty(),
                 #[cfg(test)]
                 check: (d.entities() <= crate::kept::CHECKED).then(|| d.scene.clone()),
@@ -266,13 +279,13 @@ impl Autosave {
         let _ = self.jobs.send(Job::Keep(open));
     }
 
-    /// These documents of a dead editor's folder are dealt with; the folder
+    /// These side files of a dead editor's folder are dealt with; the folder
     /// goes with its last one. `copied`: they are this editor's now, so not
     /// before it has its own copy, however long that takes.
-    pub fn forget(&self, session: PathBuf, docs: Vec<PathBuf>, copied: bool) {
+    pub fn forget(&self, session: PathBuf, files: Vec<String>, copied: bool) {
         let _ = self.jobs.send(Job::Forget {
             session,
-            docs,
+            files,
             copied,
         });
     }
@@ -313,6 +326,19 @@ struct Unsaved {
     path: PathBuf,
     kind: DocKind,
     disk_text: Arc<str>,
+    files: Files,
+}
+
+/// A file, and the level it was edited in when that was not by itself.
+type Of = (PathBuf, Option<PathBuf>);
+
+/// A file's text to keep.
+struct Edited {
+    of: Of,
+    prefab: Option<String>,
+    level: Option<(PathBuf, String)>,
+    base: u64,
+    text: Arc<str>,
 }
 
 /// The thread's side: one job after the other.
@@ -322,12 +348,12 @@ struct Keeper {
     lock: Option<File>,
     /// The copies in the folder and the text of each: the same edits are not
     /// written twice.
-    has: BTreeMap<PathBuf, (Entry, Arc<str>)>,
+    has: BTreeMap<Of, (Entry, Arc<str>)>,
     /// What the index on disk names: those, but after a write that failed.
     index: Vec<Entry>,
     files: usize,
     /// Dead editors' documents that are this one's now, waiting for its copy.
-    owed: Vec<(PathBuf, Vec<PathBuf>)>,
+    owed: Vec<(PathBuf, Vec<String>)>,
     /// Every open document's scene, as of the last `Keep`.
     scenes: BTreeMap<PathBuf, Scene>,
 }
@@ -370,10 +396,10 @@ impl Keeper {
                 }
                 Job::Forget {
                     session,
-                    docs,
+                    files,
                     copied,
                 } => {
-                    self.owed.push((session, docs));
+                    self.owed.push((session, files));
                     if kept || !copied {
                         self.pay();
                     }
@@ -425,6 +451,7 @@ impl Keeper {
                     path: d.path,
                     kind: d.kind,
                     disk_text: d.disk_text,
+                    files: d.files,
                 });
             }
         }
@@ -432,13 +459,30 @@ impl Keeper {
     }
 
     fn pay(&mut self) {
-        for (session, docs) in self.owed.drain(..) {
-            forget(&session, &docs);
+        for (session, files) in self.owed.drain(..) {
+            forget(&session, &files);
         }
     }
 
     fn drop_file(&self, e: &Entry) {
         let _ = std::fs::remove_file(self.dir.join(&e.file));
+    }
+
+    /// The files `doc` has edits for, with what a save would write.
+    fn edited(&self, doc: &Unsaved) -> Vec<Edited> {
+        let scene = &self.scenes[&doc.path];
+        let files = changed(&doc.kind, &doc.path, scene, &doc.disk_text, &doc.files);
+        let edited = files.into_iter().map(|c| Edited {
+            of: (c.file, c.part.map(|_| doc.path.clone())),
+            prefab: match &doc.kind {
+                DocKind::Prefab { logical } => Some(logical.clone()),
+                DocKind::Scene => None,
+            },
+            level: c.part.map(|name| (doc.path.clone(), name.to_string())),
+            base: number(c.was),
+            text: c.text.into(),
+        });
+        edited.collect()
     }
 
     /// The folder has what is in `unsaved`. A text that can not be written
@@ -453,36 +497,39 @@ impl Keeper {
             self.index.clear();
             self.lock = Some(hold(&self.dir).map_err(|e| e.to_string())?);
         }
+        let edited: Vec<Edited> = unsaved.iter().flat_map(|d| self.edited(d)).collect();
         // What was saved or dropped goes first, and needs no room to: a file
         // the index names and nobody finds is offered to nobody.
         let had = std::mem::take(&mut self.has);
-        for (path, copy) in had {
-            match unsaved.iter().any(|d| d.path == path) {
-                true => _ = self.has.insert(path, copy),
+        for (of, copy) in had {
+            match edited.iter().any(|e| e.of == of) {
+                true => _ = self.has.insert(of, copy),
                 false => self.drop_file(&copy.0),
             }
         }
         let mut wrote = Ok(());
         let mut now = BTreeMap::new();
         let mut new = Vec::new();
-        for doc in unsaved {
-            let scene = &self.scenes[&doc.path];
-            let text: Arc<str> = text_of(&doc.kind, scene, &doc.disk_text).into();
-            let base = number(&doc.disk_text);
-            let old = self.has.get(&doc.path);
+        for Edited {
+            of,
+            prefab,
+            level,
+            base,
+            text,
+        } in edited
+        {
+            let old = self.has.get(&of);
             if let Some(old) = old.filter(|(e, t)| e.base == base && *t == text) {
-                now.insert(doc.path, old.clone());
+                now.insert(of, old.clone());
                 continue;
             }
             // A new name each time: the index goes from one whole file to
             // the other.
             self.files += 1;
             let entry = Entry {
-                path: doc.path.clone(),
-                prefab: match doc.kind {
-                    DocKind::Prefab { logical } => Some(logical),
-                    DocKind::Scene => None,
-                },
+                path: of.0.clone(),
+                prefab,
+                level,
                 file: format!("{}.ron", self.files),
                 at: crate::recent::now(),
                 base,
@@ -490,12 +537,12 @@ impl Keeper {
             match write_whole(&self.dir.join(&entry.file), &text) {
                 Ok(()) => {
                     new.push(entry.clone());
-                    now.insert(doc.path, (entry, text));
+                    now.insert(of, (entry, text));
                 }
                 Err(e) => {
                     wrote = Err(e);
                     if let Some(old) = old {
-                        now.insert(doc.path, old.clone());
+                        now.insert(of, old.clone());
                     }
                 }
             }
@@ -524,12 +571,12 @@ impl Keeper {
     }
 }
 
-/// Take `docs` out of a dead editor's folder, and the folder with the last.
-fn forget(session: &Path, docs: &[PathBuf]) {
+/// Take `files` out of a dead editor's folder, and the folder with the last.
+fn forget(session: &Path, files: &[String]) {
     let index = std::fs::read_to_string(session.join(INDEX));
     let index = index.ok().and_then(|t| ron::from_str::<Index>(&t).ok());
     let mut rest = index.unwrap_or_default().docs;
-    rest.retain(|e| !docs.contains(&e.path));
+    rest.retain(|e| !files.contains(&e.file));
     // (Not written: they are offered again, no more than that.)
     let _ = match rest.is_empty() {
         true => std::fs::remove_dir_all(session),
@@ -582,8 +629,11 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
             }
             out.push(Left {
                 moved_on: number(&on_disk) != e.base,
+                base: e.base,
                 path: e.path,
                 prefab: e.prefab,
+                level: e.level,
+                file: e.file,
                 text,
                 at: e.at,
                 session: session.clone(),
@@ -596,6 +646,18 @@ pub fn left_behind(root: &Path) -> Vec<Left> {
     }
     out.sort_by_key(|l| std::cmp::Reverse(l.at));
     out
+}
+
+/// Did a file of `left` change since the question was made? It says so from
+/// now on.
+fn moved_since(root: &Path, left: &mut [Left]) -> bool {
+    let mut any = false;
+    for l in left.iter_mut().filter(|l| !l.moved_on) {
+        let on_disk = std::fs::read_to_string(root.join(&l.path)).unwrap_or_default();
+        l.moved_on = number(&on_disk) != l.base;
+        any |= l.moved_on;
+    }
+    any
 }
 
 /// How often to look: `TRINO_EDITOR_AUTOSAVE=<seconds>` (`off`, or 0, for
@@ -722,6 +784,11 @@ pub fn window(app: &mut App, ctx: &egui::Context) {
     if later {
         app.left.clear();
     }
+    // (A save goes over what a file has now only where the question said it.)
+    if recover && moved_since(&app.project.root, &mut app.left) {
+        ctx.request_repaint();
+        return;
+    }
     if recover || discard {
         let left = std::mem::take(&mut app.left);
         deal(app, ctx, left, recover);
@@ -750,7 +817,9 @@ fn deal(app: &mut App, ctx: &egui::Context, mut left: Vec<Left>, recover: bool) 
                 ),
             ),
         };
-        for l in scenes {
+        // (A level's own file says which parts it has.)
+        let (parts, scenes): (Vec<_>, Vec<_>) = scenes.into_iter().partition(|l| l.level.is_some());
+        for l in scenes.into_iter().chain(parts) {
             bring(app, l);
         }
         // Of the prefabs only one, the last edited of those that still open:
@@ -778,13 +847,13 @@ fn deal(app: &mut App, ctx: &egui::Context, mut left: Vec<Left>, recover: bool) 
         // This session's copy first, then the old one goes.
         app.keep_unsaved();
     }
-    let mut sessions: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
+    let mut sessions: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for l in done {
-        sessions.entry(l.session).or_default().push(l.path);
+        sessions.entry(l.session).or_default().push(l.file);
     }
     if let Some(keep) = &app.autosave {
-        for (session, docs) in sessions {
-            keep.forget(session, docs, recover);
+        for (session, files) in sessions {
+            keep.forget(session, files, recover);
         }
     }
 }
@@ -797,22 +866,30 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
         None => DocKind::Scene,
     };
     let scene = crate::app::parse_doc(&kind, &l.text)?;
-    if app.doc.path != l.path || app.doc.kind != kind {
+    // The document it goes in.
+    let path = l.level.as_ref().map_or(&l.path, |(level, _)| level);
+    if app.doc.path != *path || app.doc.kind != kind {
         match &l.prefab {
             Some(logical) => app.run(Cmd::EditPrefab(logical.clone()), ctx)?,
             // (Open already: another dead editor left it too.)
-            None if app.scene_is_open(&l.path) || app.project.root.join(&l.path).is_file() => {
-                app.run(Cmd::OpenScene(l.path.clone()), ctx)?;
+            None if app.scene_is_open(path) || app.project.root.join(path).is_file() => {
+                app.run(Cmd::OpenScene(path.clone()), ctx)?;
             }
             // Never saved, or gone: a document whose first save makes it.
             None => app.show_scene(Doc::scene(
-                l.path.clone(),
-                trino_scene::Scene::new(crate::scenes::stem(&l.path)),
+                path.clone(),
+                trino_scene::Scene::new(crate::scenes::stem(path)),
                 String::new(),
             )),
         }
     }
-    app.doc.recover(scene);
+    match &l.prefab {
+        Some(_) => app.doc.recover(scene),
+        None => {
+            let part = l.level.as_ref().map(|(_, name)| &**name);
+            app.doc.recover_file(part, scene)?;
+        }
+    }
     app.log.toast(
         Level::Ok,
         format!(
@@ -827,6 +904,7 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::doc::text_of;
     use trino_scene::Entity;
 
     fn doc(root: &Path, file: &str, x: f32) -> Doc {
@@ -941,15 +1019,53 @@ mod tests {
         a.look(docs.iter());
         a.leave();
         let left = left_by_the_dead(root, 2);
+        // (The newest first, and the two may be of one second or of two.)
+        let first = left.iter().find(|l| l.path == docs[0].path).unwrap();
         let b = Autosave::start(root, EVERY).unwrap();
-        b.forget(left[0].session.clone(), vec![docs[0].path.clone()], false);
+        b.forget(first.session.clone(), vec![first.file.clone()], false);
         b.wait();
         let rest = left_by_the_dead(root, 1);
         assert_eq!(rest[0].path, docs[1].path);
-        b.forget(rest[0].session.clone(), vec![docs[1].path.clone()], false);
+        b.forget(rest[0].session.clone(), vec![rest[0].file.clone()], false);
         b.wait();
         assert!(!rest[0].session.exists());
         b.end();
+    }
+
+    /// One file edited in two levels, and by itself, has a copy for each: they
+    /// are three edits, and each goes back where it was made.
+    #[test]
+    fn a_part_edited_in_two_levels_has_a_copy_for_each() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let level = r#"(version: 17, name: "bay", parts: ["door"], entities: [])"#;
+        let door = r#"(version: 11, name: "door", entities: [(name: "door")])"#;
+        let file = |name: &str| root.join(format!("{name}.scene.ron"));
+        for (name, text) in [("bay", level), ("lake", level), ("door", door)] {
+            std::fs::write(file(name), text).unwrap();
+        }
+        let edited = |(name, x): (&str, f32)| {
+            let text = std::fs::read_to_string(file(name)).unwrap();
+            let mut doc = Doc::open(file(name), text).unwrap();
+            doc.scene.entities[0].transform.pos[0] = x;
+            doc
+        };
+        let docs = [("bay", 1.0), ("lake", 2.0), ("door", 3.0)].map(edited);
+        let mut a = Autosave::start(root, EVERY).unwrap();
+        a.look(docs.iter());
+        a.leave();
+        let left = left_by_the_dead(root, 3);
+        let of = |l: &Left| {
+            assert_eq!(l.path, file("door"));
+            let level = l.level.as_ref().map(|(level, _)| level.clone());
+            (level, moved(l) as i32)
+        };
+        let mut kept: Vec<_> = left.iter().map(of).collect();
+        kept.sort_by_key(|k| k.1);
+        assert_eq!(
+            kept,
+            [(Some(file("bay")), 1), (Some(file("lake")), 2), (None, 3)]
+        );
     }
 
     /// The old copy is thrown away for a new one only when there is a new
@@ -968,7 +1084,7 @@ mod tests {
         let refuse = |b: &Autosave, n: usize| std::fs::create_dir(b.dir.join(format!("{n}.new")));
         refuse(&b, 1).unwrap();
         b.look(docs.iter());
-        b.forget(left[0].session.clone(), vec![docs[0].path.clone()], true);
+        b.forget(left[0].session.clone(), vec![left[0].file.clone()], true);
         b.wait();
         assert!(b.error().is_some_and(|e| e.contains("autosave")));
         assert_eq!(left_behind(root), left, "still the only copy");
@@ -1065,7 +1181,7 @@ mod tests {
             docs[0].scene.entities[0].transform.pos[0] = 10.0 + i as f32;
             a.look(docs.iter());
             if i == 20 {
-                a.forget(old.session.clone(), vec![old.path.clone()], true);
+                a.forget(old.session.clone(), vec![old.file.clone()], true);
             }
         }
         a.wait();
@@ -1124,6 +1240,7 @@ mod tests {
                         let mut disk = front.scene.clone();
                         w.arrange(&mut disk, &mut dice);
                         let text = disk.to_ron();
+                        std::fs::write(&path, &text).unwrap();
                         front.reload_from(disk, text);
                     }
                     _ => other.scene.entities[0].transform.pos[1] = step as f32,
@@ -1182,7 +1299,7 @@ mod tests {
         let dead = Autosave::start(root, EVERY).unwrap();
         let session = dead.dir.clone();
         dead.leave();
-        a.forget(session.clone(), vec!["scenes/c.scene.ron".into()], true);
+        a.forget(session.clone(), vec!["1.ron".into()], true);
         a.wait();
         assert!(!session.exists());
         assert!(a.error().is_some_and(|e| e.contains("not text")));

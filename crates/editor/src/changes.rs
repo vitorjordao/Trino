@@ -113,6 +113,16 @@ impl Places {
         Some(tops)
     }
 
+    /// Can the roots be the same ones in another order, of two scenes that
+    /// differ in each of these places?
+    pub fn may_be_order(&self) -> bool {
+        let Some(paths) = self.entities().filter(|_| !self.head) else {
+            return !self.head;
+        };
+        // (One moves another. And an edit, of one, asks for no more.)
+        paths.len() > 1 && paths.iter().all(|p| p.len() == 1)
+    }
+
     /// Is it worth going to each of its entities, in a scene of `entities`?
     /// (Many, each on its own, take longer than all together.)
     pub fn few(&self, entities: usize) -> bool {
@@ -221,7 +231,8 @@ fn between(a: &mut [Entity], b: &mut [Entity], path: &mut Vec<usize>) -> Option<
     })
 }
 
-fn same_head(a: &Scene, b: &Scene) -> bool {
+/// Are the two equal, but for their entities?
+pub fn same_head(a: &Scene, b: &Scene) -> bool {
     // Every field but the entities: a new one does not compile until it is
     // here.
     let Scene {
@@ -888,15 +899,26 @@ fn went(a: &mut Scene, b: &mut Scene, path: &[usize]) -> bool {
     let mut at = Vec::new();
     let found = one_more(&mut a.entities, &mut b.entities, &mut at)
         && b.get_mut(&at).is_some_and(|o| {
+            // (A root that went under another has no file of a level any more.)
             let place = std::mem::replace(&mut e.transform, o.transform);
+            let file = std::mem::replace(&mut e.part, o.part.clone());
             let same = e == *o;
-            e.transform = place;
+            (e.transform, e.part) = (place, file);
             same
         });
     if let Some(list) = list_mut(a, above) {
         list.insert(i, e);
     }
     found
+}
+
+/// [`same_own`], whatever file of a level each is a root of: one that went
+/// under a root of another file has none any more.
+fn same_but_file(a: &mut Entity, b: &mut Entity) -> bool {
+    let files = [std::mem::take(&mut a.part), std::mem::take(&mut b.part)];
+    let same = same_own(a, b);
+    [a.part, b.part] = files;
+    same
 }
 
 /// The entities of `scene` that are `own` but for where they are and what they
@@ -912,7 +934,7 @@ fn alike(list: &mut [Entity], own: &mut Entity, path: &mut Vec<usize>, out: &mut
         path.push(i);
         if e.name == own.name {
             own.transform = e.transform;
-            if same_own(e, own) {
+            if same_but_file(e, own) {
                 out.push(path.clone());
             }
         }
@@ -1247,6 +1269,34 @@ mod tests {
             assert!(s.move_to(&some, Some(&[0]), 2).is_some())
         };
         assert_eq!(carried(&s, &[0, 1], into), Some(vec![0, 1]));
+    }
+
+    /// A root of another file of the level that goes under one of this one is
+    /// in its file from then on: the same camera, also beside a copy of it.
+    #[test]
+    fn a_camera_that_changes_file_is_the_same() {
+        let of = |name: &str, x: f32, part| {
+            let mut e = Entity::new(name).at([x, 0.0, 0.0]);
+            e.part = part;
+            e
+        };
+        for copies in [1, 2] {
+            let mut s = Scene::new("t");
+            s.entities = vec![of("car", 4.0, 0)];
+            s.entities.extend((0..copies).map(|_| of("eye", 1.0, 1)));
+            let under = |s: &mut Scene| {
+                assert!(s.move_to(&[vec![1]], Some(&[0]), 0).is_some());
+                assert_eq!(s.entities[0].children[0].part, 0);
+            };
+            // (Of two equal in all, nobody can tell which went.)
+            let there = (copies == 1).then(|| vec![0, 0]);
+            assert_eq!(carried(&s, &[1], under), there);
+            if copies == 2 {
+                s.entities[2].transform.pos[0] = 7.0;
+                assert_eq!(carried(&s, &[1], under), Some(vec![0, 0]));
+                assert_eq!(carried(&s, &[2], under), Some(vec![1]));
+            }
+        }
     }
 
     /// Rows alike in another order are edits of each, and a camera is not the

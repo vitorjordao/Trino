@@ -129,13 +129,8 @@ fn pinned(h: &Harness<'static, App>, name: &str, glyph: &str) -> bool {
 /// Where two pictures of a view `w` pixels wide differ by more than a shade.
 fn changed(a: &[u8], b: &[u8], w: u32) -> Option<Rect> {
     let mut out: Option<Rect> = None;
-    for (i, (a, b)) in a
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<4>().0)
-        .enumerate()
-    {
+    let (a, b) = (a.as_chunks::<4>().0, b.as_chunks::<4>().0);
+    for (i, (a, b)) in a.iter().zip(b).enumerate() {
         if (0..3).any(|k| a[k].abs_diff(b[k]) > 24) {
             let at = Pos2::new((i as u32 % w) as f32, (i as u32 / w) as f32);
             let here = Rect::from_min_max(at, at);

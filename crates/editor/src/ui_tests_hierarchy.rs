@@ -1014,7 +1014,9 @@ fn a_text_refused_once_is_loaded_when_the_edits_are_gone() {
         written(&mut h, &file, &theirs);
         assert_eq!(h.state().log.counts().0, warned + 1);
         undo(&mut h);
-        assert!(!h.state().doc.dirty());
+        // What is shown is not what the file has: unsaved, and said.
+        assert!(h.state().doc.dirty());
+        assert_eq!(h.state().log.counts().0, warned + 2);
         if behind {
             h.state_mut().cmds.push(Cmd::OpenScene(first.clone()));
             h.run_steps(3);
@@ -1116,6 +1118,9 @@ fn a_text_refused_once_is_not_saved_over_in_silence() {
     let i = behind.position(|d| d.path == std::path::Path::new(FILE));
     h.state_mut().cmds.push(Cmd::CloseScene(i.unwrap()));
     h.run_steps(3);
+    // The file has what was not shown: closing asks.
+    click(&mut h, "Don't Save");
+    h.run_steps(3);
     h.state_mut().cmds.push(Cmd::OpenScene(FILE.into()));
     h.run_steps(3);
     assert!(h.state().doc.scene == other);
@@ -1146,7 +1151,7 @@ fn refused(h: &mut Harness<'static, App>, tmp: &tempfile::TempDir) -> String {
     h.run_steps(3);
     written(h, &file, &theirs);
     undo(h);
-    assert!(!h.state().doc.dirty());
+    assert!(h.state().doc.dirty(), "the file has what is not shown");
     add(&mut h.state_mut().doc, "later");
     h.run_steps(3);
     theirs
@@ -1335,7 +1340,7 @@ fn a_document_without_edits_is_saved_when_asked_again() {
     let on_disk = || std::fs::read_to_string(tmp.path().join(FILE)).unwrap();
     let theirs = refused(&mut h, &tmp);
     undo(&mut h);
-    assert!(!h.state().doc.dirty());
+    assert!(h.state().doc.dirty());
     let mine = h.state().doc.to_text();
     let before = h.state().log.counts();
     for (n, file) in [&theirs, &mine].into_iter().enumerate() {
@@ -1402,7 +1407,7 @@ fn play_never_runs_what_is_not_shown() {
     // The edits it was refused over are undone.
     let theirs = refused(&mut h, &tmp);
     undo(&mut h);
-    assert!(!h.state().doc.dirty());
+    assert!(h.state().doc.dirty());
     not_played(&mut h, "File › Revert", "edits");
     assert_eq!(read(), theirs);
     // It said that a save replaces it.
@@ -1583,8 +1588,9 @@ fn a_scene_saved_as_another_leaves_the_refused_text() {
 }
 
 /// A text that can not be read (one with the marks of a merge, say) is refused
-/// as well: the next save says so before it replaces it, and what makes a prefab
-/// or changes one from the scene does not write over one.
+/// as well, and no save replaces it, however often it is asked: it is mended or
+/// deleted first. Nor does what makes a prefab or changes one from the scene
+/// write over one.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
@@ -1598,6 +1604,7 @@ fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
             command(&mut h, Cmd::EditPrefab("prefabs/rows".into()));
         }
         let path = h.state().doc.path.clone();
+        let was = read(&path);
         let theirs = format!("<<<<<<< ours\n{}", h.state().doc.to_text());
         let said = errors(&h);
         for _ in 0..2 {
@@ -1606,12 +1613,20 @@ fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
         }
         h.state_mut().doc.scene.entities[0].tags = vec!["seen".into()];
         h.run_steps(3);
-        command(&mut h, Cmd::Save);
-        assert_eq!((read(&path), errors(&h)), (theirs, said + 2));
+        for again in 0..2 {
+            command(&mut h, Cmd::Save);
+            assert_eq!(
+                (read(&path), errors(&h)),
+                (theirs.clone(), said + 2 + again)
+            );
+            assert!(h.state().doc.dirty());
+        }
+        // Mended, a save goes.
+        written(&mut h, &tmp.path().join(&path), &was);
         command(&mut h, Cmd::Save);
         assert!(read(&path).contains("seen") && !h.state().doc.dirty());
-        assert_eq!(errors(&h), said + 2);
-        // Put back as it was, it is nobody else's any more.
+        assert_eq!(errors(&h), said + 3);
+        // Broken and put back as it was, it is nobody else's.
         let mine = read(&path);
         for text in ["<<<<<<< ours", &mine] {
             written(&mut h, &tmp.path().join(&path), text);
@@ -1620,7 +1635,7 @@ fn a_text_that_can_not_be_read_is_not_replaced_in_silence() {
         h.run_steps(3);
         command(&mut h, Cmd::Save);
         assert!(read(&path).contains("again"));
-        assert_eq!(errors(&h), said + 3);
+        assert_eq!(errors(&h), said + 4);
     }
     command(&mut h, Cmd::ExitPrefab);
     let broken = std::path::Path::new("prefabs/broken.prefab.ron");

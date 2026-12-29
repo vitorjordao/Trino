@@ -229,9 +229,12 @@ fn a_variant_is_not_opened_and_its_file_stays() {
         h.state_mut().left = vec![crate::autosave::Left {
             path: RED.into(),
             prefab: Some("prefabs/red-lamp".into()),
+            level: None,
+            file: "red-lamp.ron".into(),
             text: text.into(),
             at: 0,
-            moved_on: false,
+            moved_on: true,
+            base: 0,
             session: tmp.path().join("session"),
         }];
         h.run_steps(4);

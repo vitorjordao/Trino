@@ -189,14 +189,14 @@ impl Groups {
             && doc.entities() > crate::later::IN_FRAME
         {
             let made = self.problems_job.frame(ctx, key, have, || {
-                let (scene, lib, m) = (doc.scene.clone(), (**lib).clone(), m.clone());
+                let (scene, lib, m) = (doc.whole().into_owned(), (**lib).clone(), m.clone());
                 move || scene_problems(&scene, &lib, &m)
             });
             if made.is_some() {
                 self.problems = made;
             }
         } else if have != Some(key) {
-            let made = |m: &Arc<Manifest>| scene_problems(&doc.scene, lib, m);
+            let made = |m: &Arc<Manifest>| scene_problems(&doc.whole(), lib, m);
             self.problems = Some((key, self.manifest.as_ref().map_or_else(Vec::new, made)));
         }
         self.problems

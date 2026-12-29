@@ -1095,3 +1095,37 @@ fn an_entity_that_leaves_a_file_put_away_is_said_once() {
     drop(h);
     leave_temp_project(&repo);
 }
+
+/// Dropped between two rows of another file, a root goes there, in that file,
+/// and one undo brings it back.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_root_dropped_between_rows_goes_in_their_file() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let files = |h: &Ui| ["gate", "tower", "boat"].map(|n| whose(h, n));
+    let before = h.state().doc.scene.clone();
+    let from = h.get_by_label("boat").rect().center();
+    // The upper edge of the row of "tower", at the level of a root.
+    let tower = h.get_by_label("tower").rect();
+    let to = tower.min + egui::vec2(44.0, 2.0);
+    h.hover_at(from);
+    h.run_steps(2);
+    h.drag_at(from);
+    h.run_steps(1);
+    for i in 1..=6 {
+        h.hover_at(from + (to - from) * (i as f32 / 6.0));
+        h.run_steps(1);
+    }
+    h.drop_at(to);
+    h.run_steps(3);
+    assert_eq!(files(&h), [0, 1, 1]);
+    let (boat, tower) = (at(&h, "boat"), at(&h, "tower"));
+    assert_eq!((boat.len(), boat[0] + 1), (1, tower[0]));
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+    assert_eq!(files(&h), [0, 1, 2]);
+    drop(h);
+    leave_temp_project(&repo);
+}

@@ -304,8 +304,8 @@ Limits, each with its reason:
 - The second of two parts with one name is drawn as unchanged, with no row of the list: what an override says by
   that name is the first one's.
 - A frame with a part selected and nothing edited costs what one with an entity does, with thousands selected
-  beside it too: 10,000 entities and a part selected, 3.7 to 9 ms a still frame against 3.1 to 8 ms without the
-  part, where it was 190 ms when the selection was gone through on every frame (medians of 15 frames, test
+  beside it too: 10,000 entities and a part selected, 3.7 to 7.1 ms a still frame against 3.1 to 5.6 ms without
+  the part, where it was 190 ms when the selection was gone through on every frame (medians of 15 frames, test
   build, busy machine). A frame that edits still maps every selected path to the opened scene and back. What an
   edit of a part costs more than one of an entity is not in proportion to the prefab: an override is a change of the tree, so
   the census, the outline and the counts are made again. Least of 10 to 30 frames on a busy machine, 10,000

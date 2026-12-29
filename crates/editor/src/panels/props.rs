@@ -6,6 +6,7 @@
 //! has it, with a warning, until somebody edits it.
 
 use std::cell::OnceCell;
+use std::collections::HashMap;
 
 use eframe::egui::{self, RichText};
 use trino_core::Mat34;
@@ -20,6 +21,19 @@ use trino_scene::{
 use crate::theme::{self, c, icon};
 use crate::tools::prop_gizmo;
 
+/// What the pickers of references offer: lists as long as the scene, each
+/// made when one first opens and kept until an entity or a block may be
+/// another one (then the app starts this anew).
+#[derive(Default)]
+pub struct Names {
+    entities: OnceCell<Vec<String>>,
+    /// By their kind.
+    blocks: OnceCell<HashMap<String, Blocks>>,
+}
+
+/// The blocks of a kind in the scene's order, and what each is called.
+type Blocks = (Vec<BlockRef>, Vec<String>);
+
 /// What the reference and asset pickers offer. The scene's names are worked
 /// out while a list is open and not at every frame: there may be ten thousand
 /// entities with several blocks each.
@@ -27,6 +41,7 @@ pub struct Choices<'a> {
     /// Logical paths (`models/boar`).
     pub assets: Vec<String>,
     pub scene: &'a Resolved,
+    pub names: &'a Names,
     /// The root's name in a prefab's own document: references are relative
     /// to it there.
     pub prefab_root: Option<String>,
@@ -46,24 +61,45 @@ impl Choices<'_> {
         })
     }
 
-    fn entities(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.nodes().map(|(name, _)| name).collect();
-        names.sort();
-        names.dedup();
-        names
+    pub fn entities(&self) -> &[String] {
+        self.names.entities.get_or_init(|| {
+            let mut names: Vec<String> = self.nodes().map(|(name, _)| name).collect();
+            names.sort();
+            names.dedup();
+            names
+        })
     }
 
-    /// The blocks of `kind` a reference can point at, in the scene's order.
-    fn blocks(&self, kind: &str) -> Vec<BlockRef> {
-        let mut all = Vec::new();
-        for (entity, item) in self.nodes() {
-            let of_kind = numbered(item.blocks()).filter(|(_, p)| p.kind == kind);
-            all.extend(of_kind.map(|(nth, _)| BlockRef {
-                entity: entity.clone(),
-                nth,
-            }));
-        }
-        all
+    /// The blocks of `kind` a reference can point at, in the scene's order,
+    /// and what each is called.
+    pub fn blocks(&self, kind: &str) -> (&[BlockRef], &[String]) {
+        let all = self.names.blocks.get_or_init(|| {
+            let mut all = HashMap::<String, Blocks>::new();
+            for (entity, item) in self.nodes() {
+                for (nth, p) in numbered(item.blocks()) {
+                    let entity = entity.clone();
+                    let block = BlockRef { entity, nth };
+                    if !all.contains_key(&p.kind) {
+                        all.insert(p.kind.clone(), Default::default());
+                    }
+                    if let Some((blocks, texts)) = all.get_mut(&p.kind) {
+                        texts.push(called(&block));
+                        blocks.push(block);
+                    }
+                }
+            }
+            all
+        });
+        all.get(kind).map_or((&[], &[]), |(b, t)| (b, t))
+    }
+}
+
+/// What a list of blocks calls one: its entity, and which of its kind there.
+fn called(b: &BlockRef) -> String {
+    match b.nth {
+        _ if b.entity.is_empty() => String::new(),
+        0 => b.entity.clone(),
+        n => format!("{} #{}", b.entity, n + 1),
     }
 }
 
@@ -184,8 +220,11 @@ fn choose<'a>(
         });
         let words: Vec<String> = text.split_whitespace().map(str::to_lowercase).collect();
         let has = |i: &usize| {
-            let lower = option(*i).0.to_lowercase();
-            words.iter().all(|w| lower.contains(w))
+            // (Nothing is made of ten thousand names nobody searches.)
+            words.is_empty() || {
+                let lower = option(*i).0.to_lowercase();
+                words.iter().all(|w| lower.contains(w))
+            }
         };
         let found: Vec<usize> = (0..n).filter(has).collect();
         if found.is_empty() {
@@ -229,10 +268,10 @@ pub fn kinds_menu(ui: &mut egui::Ui, schema: &PropsSchema) -> Option<PropsCompon
 /// A list that opens under `now`, its `options` worked out while it is open:
 /// the place and the text of the one picked, or no one for "(none)", which is
 /// there when `unset`.
-fn combo(
+fn combo<'a>(
     ui: &mut egui::Ui,
     now: &str,
-    options: &dyn Fn() -> Vec<String>,
+    options: &dyn Fn() -> &'a [String],
     name: &str,
     unset: bool,
 ) -> Option<Option<(usize, String)>> {
@@ -245,23 +284,23 @@ fn combo(
         // (`choose` closes it; a click in its search box does not.)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .show_ui(ui, |ui| {
-            let mut options = options();
+            let options = options();
             if unset && ui.selectable_label(now.is_empty(), "(none)").clicked() {
                 ui.close();
                 return Some(None);
             }
             let i = choose(ui, options.len(), |i| (options[i].as_str(), ""), now)?;
-            Some(Some((i, options.swap_remove(i))))
+            Some(Some((i, options[i].clone())))
         });
     let label = || egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, name);
     r.response.widget_info(label);
     r.inner?
 }
 
-fn picker(
+fn picker<'a>(
     ui: &mut egui::Ui,
     v: &mut String,
-    options: &dyn Fn() -> Vec<String>,
+    options: &dyn Fn() -> &'a [String],
     name: &str,
     unset: bool,
 ) {
@@ -324,14 +363,9 @@ fn pick<T: PartialEq + Copy>(ui: &mut egui::Ui, v: &mut T, all: &[(T, &str)], na
 
 /// A reference to a block of the kind `kind`.
 fn block_ref(ui: &mut egui::Ui, v: &mut BlockRef, kind: &str, choices: &Choices, name: &str) {
-    let label = |b: &BlockRef| match b.nth {
-        _ if b.entity.is_empty() => String::new(),
-        0 => b.entity.clone(),
-        n => format!("{} #{}", b.entity, n + 1),
-    };
-    let options = || -> Vec<String> { choices.blocks(kind).iter().map(label).collect() };
-    if let Some(picked) = combo(ui, &label(v), &options, name, true) {
-        let to = picked.map(|(i, _)| choices.blocks(kind).swap_remove(i));
+    let options = || choices.blocks(kind).1;
+    if let Some(picked) = combo(ui, &called(v), &options, name, true) {
+        let to = picked.map(|(i, _)| choices.blocks(kind).0[i].clone());
         *v = to.unwrap_or_default();
     }
 }
@@ -540,14 +574,12 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
             theme::color_rgba(ui, x);
         }),
         Asset(x) => row(ui, &mut |ui| {
-            picker(ui, x, &|| choices.assets.clone(), name, false)
+            picker(ui, x, &|| &choices.assets, name, false)
         }),
         Entity(x) => row(ui, &mut |ui| {
             picker(ui, x, &|| choices.entities(), name, true)
         }),
-        Enum(x) => row(ui, &mut |ui| {
-            picker(ui, x, &|| f.options.clone(), name, false)
-        }),
+        Enum(x) => row(ui, &mut |ui| picker(ui, x, &|| &f.options, name, false)),
         Flags(x) => row(ui, &mut |ui| {
             ui.horizontal_wrapped(|ui| {
                 for o in &f.options {
@@ -588,7 +620,7 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
             title(ui, x.len());
             let first = f.options.first().cloned().unwrap_or_default();
             list(ui, x, first, path, |ui, x, n| {
-                picker(ui, x, &|| f.options.clone(), n, false)
+                picker(ui, x, &|| &f.options, n, false)
             });
         }
         Blocks(x) => {
@@ -637,7 +669,7 @@ fn value(ui: &mut egui::Ui, v: &mut PropValue, f: &FieldSchema, path: &str, choi
             title(ui, x.len());
             let first = choices.assets.first().cloned().unwrap_or_default();
             list(ui, x, first, path, |ui, x, n| {
-                picker(ui, x, &|| choices.assets.clone(), n, false)
+                picker(ui, x, &|| &choices.assets, n, false)
             });
         }
         Entities(x) => {
@@ -1287,6 +1319,7 @@ mod tests {
         let choices = Choices {
             assets: Vec::new(),
             scene: &resolved,
+            names: &Names::default(),
             prefab_root: None,
         };
         let parts = Parts {

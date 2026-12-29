@@ -502,7 +502,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `unity.rs` | Help › Coming from Unity: the cheat sheet's rows (kept equal to `docs/unity/README.md` by a test) |
 | `update.rs` | the updater's state and window over `trino-install` (Help menu, launcher) |
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
-| `doc.rs` | the document (scene or prefab being edited) + snapshot undo/redo (auto-coalescing) |
+| `doc.rs` | the document (scene or prefab being edited) + undo/redo (auto-coalescing; a step holds what differs) |
+| `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
 | `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
@@ -527,6 +528,7 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `layout_audit.rs` | test helper: no widget off the window, none overlapping (accesskit rects); `assert_clean` first `settle`s (frames until two in a row lay out the same, ≤ 20) and leaves floating layers (toasts, tooltips: `Order::Tooltip` and up) out of the overlap check (GitHub #72) |
 | `ui_tests.rs` | headless UI flows with egui_kittest (real `App` + wgpu): drive panels by accessibility label |
 | `ui_tests_shell.rs` | the shell's flows: scenes in tabs, Save As, Revert, the leave question, the menus, box select and the View tool; `unity_guide_media` records the Unity guide's pictures and clips |
+| `ui_tests_large.rs`, `large_scene.rs` | scenes of thousands of entities: the work of a frame counted, and the times (`TRINO_LARGE=500,2000,10000`, release) |
 | `ui_tests_play.rs` | playing the project's game: the menu, Pause and Step, the command after a save, a template built and played for real |
 | `ui_tests_anim.rs`, `ui_tests_inspector.rs` | the Animation tab's and the Inspector's regression flows |
 | `widget_tests.rs` | widget tests with egui_kittest and no renderer (no GPU, not ignored): inspector editors, Console |
@@ -536,6 +538,31 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `ui_screens.rs`, `panels/ui_screens.rs` | the UI tab (issue #58): edits `ui/*.ui.ron` live — tree (add/duplicate/delete/drag), inspector, preview through the real renderer profile per target (3DS: both screens) and language, focus-order/selection/overflow overlays, issues from `validate` + `audit`; saves when the pointer and keyboard are idle, keeping the leading comments; outside edits reload. Tests: `ui_tests.rs::ui_tab_edits_screens_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
 | `profiler.rs`, `panels/profiler.rs`, `panels/profiler_reports.rs` | the Profiler tab (issues #62, #79): traces A/B from `target/traces/` through `trino-trace`, timeline, frame flame graph, zone and diff tables, live reload, the budget's measured N64 line; the Reports view (live PC frame, `target/perf/` reports) and the A/B view (see "Profiler tab") |
 | `localization.rs`, `panels/localization.rs` | the Localization tab (issue #59): keys × languages from `assets/i18n/*.ron` (default first, pseudo-locales last), cells marked own / fallback (amber) / missing (red), edits written through `write_echo` (comments are not kept), add or remove keys and languages, a pseudo-locale, CSV at `assets/i18n/strings.csv`, `check()` issues with click-to-select, glyph coverage and N64 TMEM per checked font and language measured on a worker; the preview language is editor-wide (UI tab, Play's `TRINO_LANG`). Wide tables page sideways (‹ ›) so the layout audit stays clean. Tests: `ui_tests.rs::localization_tab_edits_the_tables_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
+
+## Large scenes (issue #329, ADR 0099)
+
+A frame does the work of what is in sight and of what was edited, not of the scene. To keep it so:
+
+- **Write through the narrowest door.** `doc.scene.own(path)` for one entity but for its children (what a
+  panel asks for on every frame: a level is often one entity that holds the rest), `get_mut(path)` for one
+  with them, `environment_mut()`, `requires_mut()`; anything else that writes to `doc.scene` counts as an
+  edit of everything (right, and slow). `app.lib` gets a new revision on every write: a panel edits a copy
+  and puts it back when it changed, or every frame would be an edit of the library.
+- **What is made from the scene is kept by its content**: `App::content()`, (document, library, baked
+  assets). A view is given the content of what it shows (`ViewInput::content`).
+- **No walk over `resolved.items` or the entities on every frame**: `resolved.under(path)` is an
+  entity's items, `Index` has the kinds, the origins and the picking. What a panel shows of the whole
+  scene (the cells' names, who has a material) is in `App::census()`, made again when the tree changes and
+  not when an entity moves (`Doc::tree_rev`); the Hierarchy's rows are kept the same way (`Outline`). A
+  list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
+  What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
+  edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+- **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
+  the item is made from it.
+- `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go
+  through and what is compared (`Scene::walk` and an entity's `==` count themselves; a loop of your own says
+  `trino_scene::tally::visit()`), and bounds the time of the rest, loosely. Every other UI test compares
+  what is kept with what is made anew, on every frame.
 
 ## Water (ADR 0015)
 
@@ -950,8 +977,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
 - New structural edits go through `Cmd` (undo + echo guards stay correct).
 - Watcher paths are compared without `./` (`Library::logical_for_file` normalizes) — use
   root `Path::new("")`, never `"."`.
-- Views re-render only when their `RenderKey` changes; request a repaint for anything
-  animated (toasts, flashes, camera easing).
+- Views re-render only when their `RenderKey` changes, so it names everything that changes
+  the picture: a toggle, and the end of a preview or of a flash as much as its start. What
+  it leaves out stays on screen as it was: a still view is not drawn again later. What
+  plays raises `App::rev` on every frame (`has_anim`: on the PC, or on the console the Game
+  view shows). A new input of a view's picture goes in the key and in
+  `ui_tests_kept.rs::a_still_view_shows_each_change_of_its_picture`. Request a repaint for
+  anything animated (toasts, flashes, camera easing).
 - Hand-painted widgets must expose `widget_info` (accessibility), otherwise screen
   readers and the kittest flows cannot find them (see the Hierarchy rows).
 - Extend `ui_tests.rs` for new panel flows (run them with `cargo test -p trino-editor

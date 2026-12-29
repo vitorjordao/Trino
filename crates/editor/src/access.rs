@@ -186,13 +186,13 @@ impl CaptionPreview {
     }
 
     /// Age the queue by the time since the last call; `true` while it
-    /// shows something (the views repaint).
+    /// shows something, and once more as the last one goes (the views
+    /// repaint).
     pub fn tick(&mut self) -> bool {
-        if let Some(t) = self.last {
-            let now = std::time::Instant::now();
-            self.queue.update(now.duration_since(t).as_secs_f32());
-            self.last = Some(now);
-        }
-        !self.queue.is_empty()
+        let Some(t) = self.last else { return false };
+        let now = std::time::Instant::now();
+        self.queue.update(now.duration_since(t).as_secs_f32());
+        self.last = (!self.queue.is_empty()).then_some(now);
+        true
     }
 }

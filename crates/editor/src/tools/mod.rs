@@ -105,7 +105,7 @@ pub struct Held {
 }
 
 /// What a selection's [`Body`] was gathered from.
-type Of = (u64, u64, bool, Vec<Vec<usize>>);
+type Of = ((u64, u64, bool), Vec<Vec<usize>>);
 
 #[derive(Default)]
 pub struct Tools {
@@ -170,10 +170,8 @@ impl Active {
     /// Is the scene as the drag left it, with the same selection? Paths say
     /// where an entity is, not which one it is.
     fn holds(&self, input: &ViewInput) -> bool {
-        let selected = input.selected.into_iter();
-        let selected = selected.chain(input.extra.iter().map(Vec::as_slice));
         self.file == input.scene_path
-            && selected.eq(self.moving.iter().map(Vec::as_slice))
+            && selected(input).eq(self.moving.iter().map(Vec::as_slice))
             && self.left.iter().all(|was| {
                 let e = input.scene.get(&was.path);
                 e.is_some_and(|e| e.name == was.name && e.transform == was.now)
@@ -188,12 +186,9 @@ impl Active {
     }
 }
 
-fn selection(input: &ViewInput) -> Vec<Vec<usize>> {
-    let active = input.selected.map(<[usize]>::to_vec);
-    active
-        .into_iter()
-        .chain(input.extra.iter().cloned())
-        .collect()
+fn selected<'a>(input: &ViewInput<'a>) -> impl Iterator<Item = &'a [usize]> {
+    let others = input.extra.iter().map(Vec::as_slice);
+    input.selected.into_iter().chain(others)
 }
 
 impl Tools {
@@ -259,16 +254,14 @@ impl Tools {
     /// the assets or of the selection.
     fn body(&mut self, input: &ViewInput) -> &Body {
         let colliders = self.colliders();
-        let of = (
-            input.scene_rev,
-            input.project.generation,
-            colliders,
-            selection(input),
-        );
-        if self.body.as_ref().is_none_or(|(was, _)| *was != of) {
-            let (items, project) = (&input.resolved.items, input.project);
-            let body = Body::new(items, project, &of.3, colliders, &mut self.work);
-            self.body = Some((of, body));
+        let of = (input.scene_rev, input.project.generation, colliders);
+        let same =
+            |(was, paths): &Of| *was == of && selected(input).eq(paths.iter().map(Vec::as_slice));
+        if !self.body.as_ref().is_some_and(|b| same(&b.0)) {
+            let paths: Vec<_> = selected(input).map(<[usize]>::to_vec).collect();
+            let (all, project) = (input.resolved, input.project);
+            let body = Body::new(all, project, &paths, colliders, &mut self.work);
+            self.body = Some(((of, paths), body));
         }
         // (Just put there.)
         &self.body.as_ref().expect("the body of this selection").1
@@ -282,8 +275,8 @@ impl Tools {
             return Some(d.drag.gizmo(proj));
         }
         let active = input.selected?;
-        let items = &input.resolved.items;
-        let item = items.iter().find(|i| i.owner == active && !i.from_prefab)?;
+        let own = &input.resolved.items[input.resolved.under(active)];
+        let item = own.iter().find(|i| i.owner == active && !i.from_prefab)?;
         let mut origin = translation(&item.matrix);
         if self.pivot == Pivot::Center {
             origin = self.body(input).center().unwrap_or(origin);
@@ -334,7 +327,8 @@ impl Tools {
         let Some(active) = input.selected else {
             return false;
         };
-        let (moving, scene) = (selection(input), input.scene);
+        let moving: Vec<_> = selected(input).map(<[usize]>::to_vec).collect();
+        let scene = input.scene;
         let local = self.space == Space::Local;
         let Some(drag) = Drag::begin(
             mode, handle, gizmo, local, proj, mouse, scene, &moving, active, vertex,

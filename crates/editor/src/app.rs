@@ -17,8 +17,12 @@ use trino_scene::{
     SpriteComponent, resolve,
 };
 
+use crate::census::Census;
+use crate::changes::Noted;
 use crate::dialogs::{Dialog, Named};
 use crate::doc::{Doc, DocKind};
+use crate::index::{self, Index};
+use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::log::{Level, Log};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
@@ -629,9 +633,20 @@ pub fn engine_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// The work of a frame that a large scene must not make larger: what the
+/// tests of its budget count.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tally {
+    /// Items of the scene resolved again.
+    pub resolved: usize,
+    /// Rows of the Hierarchy laid out.
+    pub rows: usize,
+}
+
 pub struct App {
     pub project: Project,
-    pub lib: Library,
+    pub lib: Noted<Library>,
     pub doc: Doc,
     /// Scene document (and its camera) parked while a prefab is open.
     pub parked: Option<Doc>,
@@ -696,9 +711,13 @@ pub struct App {
     pub log: Log,
     pub cmds: Vec<Cmd>,
     pub dialog: Option<Dialog>,
-    pub collapsed: HashSet<Vec<usize>>,
+    pub collapsed: Noted<HashSet<Vec<usize>>>,
     /// Prefab instances expanded in the hierarchy (collapsed by default).
-    pub expanded: HashSet<Vec<usize>>,
+    pub expanded: Noted<HashSet<Vec<usize>>>,
+    /// The rows of the hierarchy.
+    pub outline: crate::panels::hierarchy::Outline,
+    /// What the panels show of the whole scene, and the tree it is of.
+    census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
     pub hierarchy_filter: String,
     /// The document the Hierarchy's search was typed in (it is cleared
@@ -719,9 +738,23 @@ pub struct App {
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
-    rev_scene: Option<Scene>,
-    lib_rev: u64,
-    seen_lib_rev: u64,
+    /// The content the views were last told of: (document, library).
+    seen: (u64, u64),
+    kept: Kept,
+    kept_game: Kept,
+    /// What the Inspector's reference pickers offer.
+    pub names: crate::panels::props::Names,
+    /// `resolved_game` is a copy of `resolved`.
+    game_is_pc: bool,
+    /// It is of a frame before, when the Game view was last seen.
+    game_behind: bool,
+    /// What the views look up in `resolved`, and in `resolved_game` when it
+    /// is not a copy.
+    index: Index,
+    index_game: Index,
+    /// What the frame did that can grow with the scene.
+    #[cfg(test)]
+    pub tally: Tally,
     pub(crate) play: Option<crate::game_process::GameProcess>,
     /// What the Play button runs and where the game starts, as the person
     /// picked for this project ([`App::play_mode`]).
@@ -840,7 +873,8 @@ pub struct App {
     /// The scene's frame from its camera on every target (variants, LOD and
     /// impostors applied; `budget::BUDGET_TARGETS`), with the content key
     /// it is for.
-    pub budgets: Option<(u64, crate::budget::Budgets)>,
+    pub budgets: Option<(crate::kept::Content, crate::budget::Budgets)>,
+    budget_job: crate::later::Later<crate::budget::Budgets>,
     /// Ripples dropped on water surfaces from the material inspector
     /// ("Drop a ripple"), aged by the real clock: the views ring them out.
     pub ripples: trino_core::RippleBuffer<{ trino_core::MAX_RIPPLES }>,
@@ -849,7 +883,7 @@ pub struct App {
     /// the console bake of a model with its own source there (an
     /// `assets/n64/...` override), or `None` for a model that platform does
     /// not bake. With the project generation it was read at.
-    pub console_models: (u64, ConsoleModels),
+    pub console_models: (u64, std::sync::Arc<ConsoleModels>),
     /// eframe's wgpu device (panels with their own preview renderer).
     pub render_state: eframe::egui_wgpu::RenderState,
 }
@@ -1191,7 +1225,7 @@ impl App {
 
         App {
             project,
-            lib,
+            lib: Noted::new(lib),
             doc,
             parked: None,
             parked_cam: None,
@@ -1223,8 +1257,10 @@ impl App {
             log,
             cmds,
             dialog: None,
-            collapsed: HashSet::new(),
-            expanded: HashSet::new(),
+            collapsed: Noted::new(HashSet::new()),
+            expanded: Noted::new(HashSet::new()),
+            outline: Default::default(),
+            census: Default::default(),
             renaming: None,
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
@@ -1238,9 +1274,16 @@ impl App {
             anim_start: Instant::now(),
             rev: 0,
             scene_rev: 0,
-            rev_scene: None,
-            lib_rev: 0,
-            seen_lib_rev: 0,
+            seen: (0, 0),
+            kept: Kept::default(),
+            kept_game: Kept::default(),
+            names: Default::default(),
+            game_is_pc: false,
+            game_behind: true,
+            index: Index::default(),
+            index_game: Index::default(),
+            #[cfg(test)]
+            tally: Tally::default(),
             play: None,
             play_choice: PlayChoice::load(Path::new("")),
             play_link: None,
@@ -1338,7 +1381,8 @@ impl App {
             budgets: None,
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
-            console_models: (u64::MAX, ConsoleModels::new()),
+            console_models: (u64::MAX, Default::default()),
+            budget_job: Default::default(),
             particles: pipeline::particles::load_all(&root.join("assets")),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
@@ -1410,9 +1454,10 @@ impl App {
             project: &self.project,
             selected: self.doc.selected.as_deref(),
             extra: &self.doc.extra,
+            index: &self.index,
             rev: self.rev,
             scene_rev: self.scene_rev,
-            time: self.time(),
+            content: self.kept.content(),
             animate: self.animate,
             lod_preview: self.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
             budgets: self.budgets.as_ref().map(|b| &b.1),
@@ -1420,7 +1465,7 @@ impl App {
             water: (self.water_time(), self.ripples.as_slice()),
             audio: self.audio.totals.as_ref().map(|(_, t)| t),
             quality: Some(&self.quality.table),
-            memory: self.groups.ready_plans(),
+            memory: (self.groups.ready_plans()).map(|p| (p, &self.census.1.groups[..])),
             stereo_preview: self.game_view.stereo_view != trino_platform_pc::StereoView::Off,
             ships: self.ships,
             scene_path: &self.doc.path,
@@ -1466,26 +1511,86 @@ impl App {
         self.ripples.spawn(at, 0.12);
     }
 
-    /// Entities using a material (inspector "shared by N").
-    pub fn material_users(&self, logical: &str) -> usize {
-        let mut n = 0;
-        self.doc.scene.walk(|_, e| {
-            if e.model.as_ref().and_then(|m| m.material.as_deref()) == Some(logical) {
-                n += 1;
-            }
-        });
-        n
+    /// What the panels show of the whole scene, as it is.
+    pub fn census(&mut self) -> std::sync::Arc<Census> {
+        self.doc.sync();
+        let of = self.doc.tree_rev();
+        if self.census.0 != of {
+            self.census = (of, std::sync::Arc::new(Census::of(&self.doc.scene)));
+        }
+        self.census.1.clone()
     }
 
-    /// What the platform budgets depend on: the scene, the library and the
-    /// baked assets.
-    fn budget_key(&self) -> u64 {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.doc.scene.to_ron().hash(&mut h);
-        self.lib_rev.hash(&mut h);
-        self.project.generation.hash(&mut h);
-        h.finish()
+    /// What is made from the scene depends on: the document, the library and
+    /// the baked assets.
+    pub fn content(&self) -> crate::kept::Content {
+        (self.doc.rev(), self.lib.rev(), self.project.generation)
+    }
+
+    /// Bring what the Game view shows up to the scene; `work` is what brought
+    /// `resolved` there since the last time.
+    fn follow_game(&mut self, mut work: Work) {
+        if std::mem::take(&mut self.game_behind) {
+            work = Work::All;
+        }
+        let graphs = self.index.has(index::GRAPH);
+        match self.game_view.target() {
+            trino_scene::Target::Pc => {
+                if !std::mem::replace(&mut self.game_is_pc, true) {
+                    work = Work::All;
+                    self.kept_game.forget();
+                }
+                let out = &mut self.resolved_game;
+                self.kept.copy(&self.resolved, out, &work);
+                #[cfg(test)]
+                if out.items.len() <= crate::kept::CHECKED {
+                    assert!(*out == self.resolved, "stale after {work:?}");
+                }
+            }
+            t => {
+                self.game_is_pc = false;
+                // (Edits of this frame included, when a tab asks for it.)
+                self.doc.sync();
+                let (content, time) = (self.content(), self.time());
+                let (from, out) = ((&self.doc, &*self.lib), &mut self.resolved_game);
+                let work = self.kept_game.refresh(out, content, from, time, t);
+                let models = |id| self.project.bounds_of(id);
+                self.index_game.follow(&work, out, &self.doc.scene, &models);
+                if graphs {
+                    self.graph_play.apply(&mut out.items);
+                }
+            }
+        }
+    }
+
+    /// Bring `resolved` up to the scene as it is, edits of this frame
+    /// included.
+    fn resolve_now(&mut self) {
+        let work = self.resolve_kept();
+        if self.game_is_pc && !self.game_behind {
+            let to = &mut self.resolved_game;
+            self.kept.copy(&self.resolved, to, &work);
+        }
+    }
+
+    fn resolve_kept(&mut self) -> Work {
+        self.doc.sync();
+        let (content, time) = (self.content(), self.time());
+        let from = (&self.doc, &*self.lib);
+        let pc = trino_scene::Target::Pc;
+        let out = &mut self.resolved;
+        let work = self.kept.refresh(out, content, from, time, pc);
+        if work == Work::All {
+            // (A part resolved again has the names and the blocks it had.)
+            self.names = Default::default();
+        }
+        let models = |id| self.project.bounds_of(id);
+        self.index.follow(&work, out, &self.doc.scene, &models);
+        #[cfg(test)]
+        {
+            self.tally.resolved += work.items(out);
+        }
+        work
     }
 
     /// The scene's frame on the N64, the 3DS, the PC native profile, the
@@ -1494,27 +1599,52 @@ impl App {
     /// `budget::BUDGET_TARGETS` order: the PC bakes of the models, except
     /// where a console has its own.
     pub fn platform_budgets(&self) -> crate::budget::Budgets {
-        use trino_scene::budget;
-        let env = &self.doc.scene.environment;
-        let (camera, light) = (env.core_camera(), env.core_light());
-        crate::budget::BUDGET_TARGETS.map(|t| {
-            let resolved = trino_scene::resolve_for(&self.doc.scene, &self.lib, 0.0, t);
-            budget::estimate(
-                &resolved,
-                &|id| match self.console_models.1.get(&(t, id.0)) {
-                    Some(own) => own.as_deref(),
-                    None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
-                },
-                &camera,
-                &light,
-                budget::screen_of(t, trino_core::Vec2::new(640.0, 480.0)),
-                t,
-            )
+        let consoles = &self.console_models.1;
+        crate::budget::budgets_of(&self.doc.scene, &self.lib, &|t, id| match consoles
+            .get(&(t, id.0))
+        {
+            Some(own) => own.as_deref(),
+            None => self.project.model_by_id(id).map(|m| m.tmdl.as_slice()),
         })
     }
 
-    pub fn mark_lib_changed(&mut self) {
-        self.lib_rev += 1;
+    /// The budgets are the scene's as it is, and no thread works on more.
+    #[cfg(test)]
+    pub fn all_made(&self, unasked: bool) -> bool {
+        let of = self.budgets.as_ref().map(|b| b.0);
+        of == Some(self.content()) && self.budget_job.idle() && (unasked || self.groups.idle())
+    }
+
+    /// `budgets` for the scene as it is, or on their way for a large one.
+    fn keep_budgets(&mut self, ctx: &egui::Context, content: crate::kept::Content) {
+        // (Before the small scenes' way out: going back to a large one from a
+        // small one is another document as well.)
+        if self.budget_job.turn_to(self.doc.id()) {
+            self.budgets = None;
+        }
+        let have = self.budgets.as_ref().map(|b| b.0);
+        if self.resolved.items.len() <= crate::later::IN_FRAME {
+            if have != Some(content) {
+                self.budgets = Some((content, self.platform_budgets()));
+            }
+            return;
+        }
+        let made = self.budget_job.frame(ctx, content, have, || {
+            let (scene, lib) = (self.doc.scene.clone(), self.lib.clone());
+            let consoles = self.console_models.1.clone();
+            let models = self.project.models.values();
+            let models: std::collections::HashMap<u32, std::sync::Arc<Vec<u8>>> =
+                models.map(|m| (m.id, m.tmdl.clone())).collect();
+            move || {
+                crate::budget::budgets_of(&scene, &lib, &|t, id| match consoles.get(&(t, id.0)) {
+                    Some(own) => own.as_deref(),
+                    None => models.get(&id.0).map(|m| m.as_slice()),
+                })
+            }
+        });
+        if made.is_some() {
+            self.budgets = made;
+        }
     }
 
     // ------------------------------------------------------------ files --
@@ -1573,9 +1703,10 @@ impl App {
                 .scene
                 .get(above)
                 .is_some_and(|e| e.prefab.is_some());
-            if instance {
+            // (Only when it is not: the rows are made again.)
+            if instance && !self.expanded.contains(above) {
                 self.expanded.insert(above.to_vec());
-            } else {
+            } else if !instance && self.collapsed.contains(above) {
                 self.collapsed.remove(above);
             }
         }
@@ -1723,7 +1854,6 @@ impl App {
                     let impostors = pipeline::impostor::baked(&self.project.assets_dir());
                     if impostors != self.lib.impostors {
                         self.lib.impostors = impostors;
-                        self.mark_lib_changed();
                     }
                     let logicals = self.project.logicals_for_ids(&changed_ids);
                     self.scene_view.upload(&self.project, &logicals);
@@ -1908,7 +2038,6 @@ impl App {
                     Ok(settings) => {
                         if settings != self.lib.physics {
                             self.lib.physics = settings;
-                            self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
                                 format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -1930,7 +2059,6 @@ impl App {
                     Ok(schema) => {
                         if schema != self.lib.props_schema {
                             self.lib.props_schema = schema;
-                            self.mark_lib_changed();
                             self.log.toast(
                                 Level::Ok,
                                 format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -1961,11 +2089,10 @@ impl App {
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
                     Ok(Some(logical)) => {
-                        self.mark_lib_changed();
                         self.material_thumbs.remove(&logical);
                         // An open prefab that changed on disk.
                         if self.doc.path == p
-                            && self.doc.disk_text != text.clone().unwrap_or_default()
+                            && *self.doc.disk_text != *text.as_deref().unwrap_or_default()
                         {
                             self.external_doc_change(&p, text.clone());
                         }
@@ -2027,7 +2154,7 @@ impl App {
         } else {
             return;
         };
-        if text == doc.disk_text {
+        if *text == *doc.disk_text {
             return;
         }
         if doc.dirty() {
@@ -2148,7 +2275,7 @@ impl App {
                 self.doc.select_many(all);
             }
             Cmd::DropToSurface => {
-                self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolve_now();
                 let boxes: Vec<(Vec<usize>, trino_core::Aabb)> = self
                     .resolved
                     .items
@@ -2183,7 +2310,6 @@ impl App {
                     .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.save_prefab_file(file, &prefab)?;
-                self.mark_lib_changed();
                 for s in stale {
                     self.log.warn(format!("dropped stale override `{s}`"));
                 }
@@ -2204,7 +2330,6 @@ impl App {
                     .clone();
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.save_prefab_file(file, &prefab)?;
-                self.mark_lib_changed();
             }
             Cmd::PlayHere => self.start_play_here(),
             Cmd::RunInBrowser => self.run_in_browser(),
@@ -2323,7 +2448,6 @@ impl App {
                 let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file.clone(), prefab.to_ron())?;
                 self.after_save.saved(&file);
-                self.mark_lib_changed();
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
@@ -2371,7 +2495,7 @@ impl App {
             }
             Cmd::Focus(path) => {
                 // Resolve now: the document may have just changed (prefab mode).
-                self.resolved = resolve(&self.doc.scene, &self.lib, self.time());
+                self.resolve_now();
                 let input = self.view_input();
                 if let Some((c, r)) = crate::viewport::selection_sphere(&input, &path) {
                     self.scene_view.cam.focus(c, r);
@@ -2461,7 +2585,6 @@ impl App {
                 // The in-memory library already has the edit (views update
                 // live); the file is written once the interaction settles.
                 self.pending_materials.insert(logical);
-                self.mark_lib_changed();
             }
             Cmd::NewMaterial(name, def, assign) => {
                 if Named::of(&name, "materials", self.lib.materials.keys()) != Named::Good {
@@ -3123,7 +3246,7 @@ impl App {
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         for d in others.filter(|d| d.dirty()) {
             lost.push((d.path.clone(), d.save()?));
-            self.written.insert(d.path.clone(), d.disk_text.clone());
+            self.written.insert(d.path.clone(), d.disk_text.to_string());
             self.after_save.saved(&d.path);
         }
         for (path, lost) in lost {
@@ -3142,15 +3265,14 @@ impl App {
         let path = self.doc.path.clone();
         let lost = self.doc.save()?;
         self.written
-            .insert(path.clone(), self.doc.disk_text.clone());
+            .insert(path.clone(), self.doc.disk_text.to_string());
         self.after_save.saved(&path);
-        if let DocKind::Prefab { logical } = &self.doc.kind {
-            if let Some(root) = self.doc.scene.entities.first() {
-                self.lib
-                    .prefabs
-                    .insert(logical.clone(), Prefab::new(root.clone()));
-            }
-            self.mark_lib_changed();
+        if let DocKind::Prefab { logical } = &self.doc.kind
+            && let Some(root) = self.doc.scene.entities.first()
+        {
+            self.lib
+                .prefabs
+                .insert(logical.clone(), Prefab::new(root.clone()));
         }
         self.log.toast(
             Level::Ok,
@@ -4038,8 +4160,7 @@ impl App {
                      (trino_core::perf::N64_COST); strict mode stops above \
                      Caps::max_3d_us_per_frame.",
                 );
-                let mut n = 0;
-                self.doc.scene.walk(|_, _| n += 1);
+                let n = self.doc.entities();
                 ui.label(
                     RichText::new(format!("{} {n}", icon::TREE_STRUCTURE)).color(c::TEXT_FAINT),
                 );
@@ -4783,7 +4904,7 @@ impl App {
             match d.save() {
                 Ok(lost) => {
                     let path = d.path.clone();
-                    self.written.insert(path.clone(), d.disk_text.clone());
+                    self.written.insert(path.clone(), d.disk_text.to_string());
                     self.after_save.saved(&path);
                     self.warn_lost(&path, &lost);
                 }
@@ -4943,9 +5064,12 @@ impl App {
         let scripted = self.smoke_frames.is_some()
             || self.screenshot.is_some()
             || !crate::scenes::interactive();
-        // (Asked again while the command after a save runs: close.)
-        let held = self.any_dirty() || (self.after_save.busy() && !self.closing_waits);
-        if asked && !self.close_confirmed && !scripted && held {
+        if !asked || self.close_confirmed || scripted {
+            return;
+        }
+        // (Asked again while the command after a save runs: close. `any_dirty`
+        // is not for every frame: it compares the scene.)
+        if self.any_dirty() || (self.after_save.busy() && !self.closing_waits) {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.closing = Some(Leave::Quit);
         }
@@ -5028,7 +5152,7 @@ impl App {
                 let d = &mut app.open_docs[i];
                 let lost = d.save()?;
                 let path = d.path.clone();
-                app.written.insert(path.clone(), d.disk_text.clone());
+                app.written.insert(path.clone(), d.disk_text.to_string());
                 app.after_save.saved(&path);
                 app.warn_lost(&path, &lost);
                 Ok(())
@@ -5849,7 +5973,12 @@ impl eframe::App for App {
         }
         // Resolve once per frame; bump the revision when content changed.
         let time = self.time();
-        self.resolved = resolve(&self.doc.scene, &self.lib, time);
+        #[cfg(test)]
+        {
+            self.tally = Tally::default();
+        }
+        let work = self.resolve_kept();
+        let content = self.content();
         // Entities with an animation graph play it in place (issue #65; Play
         // carries them by its root motion).
         let dt = (time - self.graph_clock).clamp(0.0, 0.25);
@@ -5859,33 +5988,32 @@ impl eframe::App for App {
             self.graph_gen = self.project.generation;
             self.graph_play.clear();
         }
-        let _ = self.graph_play.step(&mut self.resolved.items, dt);
-        self.resolved_game = match self.game_view.target() {
-            trino_scene::Target::Pc => self.resolved.clone(),
-            t => {
-                let mut r = trino_scene::resolve_for(&self.doc.scene, &self.lib, time, t);
-                self.graph_play.apply(&mut r.items);
-                r
-            }
-        };
-        if self.rev_scene.as_ref() != Some(&self.doc.scene) || self.lib_rev != self.seen_lib_rev {
+        let graphs = self.index.has(index::GRAPH);
+        if graphs {
+            let _ = self.graph_play.step(&mut self.resolved.items, dt);
+        }
+        // (Nobody sees it while another tab is over it, and a large scene
+        // costs as much again.)
+        let small = self.doc.entities() <= crate::later::IN_FRAME;
+        if small || self.game_view.shown(&ctx) {
+            self.follow_game(work);
+        } else {
+            self.game_behind = true;
+        }
+        if self.seen != (content.0, content.1) {
             self.rev += 1;
             self.scene_rev += 1;
-            self.rev_scene = Some(self.doc.scene.clone());
-            self.seen_lib_rev = self.lib_rev;
+            self.seen = (content.0, content.1);
         }
         // The consoles' frames, once per content change (not per animated
         // frame: the estimate is from the scene camera at time 0).
-        let key = self.budget_key();
         if self.console_models.0 != self.project.generation {
             self.console_models = (
                 self.project.generation,
-                console_models(&self.project.assets_dir()),
+                std::sync::Arc::new(console_models(&self.project.assets_dir())),
             );
         }
-        if self.budgets.as_ref().map(|b| b.0) != Some(key) {
-            self.budgets = Some((key, self.platform_budgets()));
-        }
+        self.keep_budgets(&ctx, content);
         // The ripple hook keeps one ringing on the selection (screenshots).
         if self.ripple_hook
             && self.ripples.is_empty()
@@ -5898,10 +6026,14 @@ impl eframe::App for App {
         let dt = self.ripple_tick.elapsed().as_secs_f32();
         self.ripple_tick = Instant::now();
         self.ripples.update(dt.min(0.1));
-        let has_anim = self.resolved.items.iter().any(|i| i.moves()) || !self.ripples.is_empty();
-        if self.lod_preview.is_some() {
-            self.rev += 1; // the preview distance moves without a scene edit
-        }
+        let moves = |index: &Index, kept: &Kept, of: &Resolved| {
+            index.has(index::FLOWS | index::SCROLLS) || kept.plays(of)
+        };
+        // (A console may show what the PC does not.)
+        let of_console = !self.game_is_pc && !self.game_behind;
+        let has_anim = moves(&self.index, &self.kept, &self.resolved)
+            || (of_console && moves(&self.index_game, &self.kept_game, &self.resolved_game))
+            || !self.ripples.is_empty();
         if self.animate && has_anim {
             self.rev += 1; // animated content re-renders every frame
             ctx.request_repaint();
@@ -5987,6 +6119,7 @@ impl eframe::App for App {
         crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        self.doc.sync();
         self.poll_problems(&ctx);
         self.update_title(&ctx);
         #[cfg(test)]
@@ -6208,20 +6341,31 @@ impl egui_dock::TabViewer for TabView<'_> {
                         &app.project.assets_dir(),
                         app.project.generation,
                     );
+                    app.census();
                 }
+                if kind == ViewKind::Game && app.game_behind {
+                    app.follow_game(Work::All);
+                }
+                let (resolved, index) = match kind {
+                    ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
+                    ViewKind::Game => (&app.resolved_game, &mut app.index_game),
+                    ViewKind::Scene => (&app.resolved, &mut app.index),
+                };
+                index.select(resolved, app.doc.selected.as_deref(), &app.doc.extra);
+                let (index, kept) = match kind {
+                    ViewKind::Game if !app.game_is_pc => (&app.index_game, &app.kept_game),
+                    _ => (&app.index, &app.kept),
+                };
                 let input = ViewInput {
                     scene: &app.doc.scene,
-                    resolved: if kind == ViewKind::Game {
-                        &app.resolved_game
-                    } else {
-                        &app.resolved
-                    },
+                    resolved,
                     project: &app.project,
                     selected: app.doc.selected.as_deref(),
                     extra: &app.doc.extra,
+                    index,
                     rev: app.rev,
                     scene_rev: app.scene_rev,
-                    time: app.anim_start.elapsed().as_secs_f32(),
+                    content: kept.content(),
                     animate: app.animate,
                     lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
                     budgets: app.budgets.as_ref().map(|b| &b.1),
@@ -6229,7 +6373,7 @@ impl egui_dock::TabViewer for TabView<'_> {
                     water: (app.water_time(), app.ripples.as_slice()),
                     audio: app.audio.totals.as_ref().map(|(_, t)| t),
                     quality: Some(&app.quality.table),
-                    memory: app.groups.ready_plans(),
+                    memory: (app.groups.ready_plans()).map(|p| (p, &app.census.1.groups[..])),
                     stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
                     ships: app.ships,
                     scene_path: &app.doc.path,
@@ -6270,18 +6414,16 @@ impl egui_dock::TabViewer for TabView<'_> {
                                     .chain(app.doc.extra.iter())
                                     .cloned()
                                     .collect();
-                                for p in ps {
-                                    if !all.contains(&p) {
-                                        all.push(p);
-                                    }
-                                }
+                                let had: std::collections::HashSet<Vec<usize>> =
+                                    all.iter().cloned().collect();
+                                all.extend(ps.into_iter().filter(|p| !had.contains(p)));
                                 ps = all;
                             }
                             app.cmds.push(Cmd::SelectMany(ps));
                         }
                         ViewAction::SetTransforms(edits) => {
                             for (path, t) in edits {
-                                if let Some(e) = app.doc.scene.get_mut(&path) {
+                                if let Some(mut e) = app.doc.scene.own(&path) {
                                     e.transform = t;
                                 }
                             }

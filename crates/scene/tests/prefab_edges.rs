@@ -5,7 +5,8 @@
 
 use trino_scene::prefab::{ambiguous_overrides, first_block_overrides, looks_of_nothing};
 use trino_scene::{
-    Entity, Library, Prefab, Scene, authored, resolve, rotation_errors, rotation_mismatches,
+    Entity, Library, Override, Prefab, PrefabInstance, Scene, authored, resolve, rotation_errors,
+    rotation_mismatches,
 };
 
 mod prefabs;
@@ -72,6 +73,96 @@ fn a_prefab_inside_itself_is_a_circle_by_whatever_way() {
     }
     assert!(lib.contains(POST, "prefabs/box") && !lib.contains("prefabs/box", POST));
     assert!(lib.contains("prefabs/own", "prefabs/box"), "its base");
+}
+
+/// What an instance adds is not in its prefab, but what comes after that is.
+#[test]
+fn a_circle_after_what_an_instance_adds_is_seen() {
+    let mut lib = library();
+    let nest = format!(
+        "(name: \"nest\", children: [(name: \"arm\"), {}])",
+        instance("in", "prefabs/nest", "")
+    );
+    lib.insert_prefab("prefabs/nest", prefab(&nest));
+    let more = instance("more", POST, "");
+    let s = scene(&instance(
+        "a",
+        "prefabs/nest",
+        &format!("(target: \"arm\", added: [{more}])"),
+    ));
+    let said = warnings(&s, &lib);
+    let [one] = &said[..] else { panic!("{said:?}") };
+    assert!(one.contains("a/nest/in: prefab cycle through"), "{one}");
+    assert!(one.contains("(prefabs/nest)"), "{one}");
+}
+
+/// Prefabs that hold and add one another at random, circles and all: what is
+/// said of a scene is of the entities that it draws, and says the same.
+#[test]
+fn what_is_authored_is_what_is_drawn_in_circles_too() {
+    const NAMES: [&str; 3] = ["x", "y", "z"];
+    const PREFABS: [&str; 4] = ["a", "b", "c", "v"];
+    struct Dice(u64);
+    impl Dice {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 = self.0.wrapping_mul(6_364_136_223_846_793_005);
+            self.0 = self.0.wrapping_add(9);
+            (self.0 >> 33) as usize % n
+        }
+        fn entity(&mut self, depth: usize) -> Entity {
+            let mut e = Entity::new(NAMES[self.below(3)]);
+            if self.below(2) == 0 {
+                e.prefab = Some(self.instance(depth));
+            }
+            for _ in 0..self.below(3) * depth.min(1) {
+                e.children.push(self.entity(depth - 1));
+            }
+            e
+        }
+        fn instance(&mut self, depth: usize) -> PrefabInstance {
+            let mut inst = PrefabInstance::new(PREFABS[self.below(4)]);
+            for _ in 0..self.below(3) * depth.min(1) {
+                let target = ["", "x", "y", "x/y", "z"][self.below(5)];
+                let added = (0..self.below(3)).map(|_| self.entity(depth - 1));
+                inst.overrides.push(Override {
+                    added: added.collect(),
+                    removed: !target.is_empty() && self.below(6) == 0,
+                    target: target.into(),
+                    ..Default::default()
+                });
+            }
+            inst
+        }
+    }
+    let (mut dice, mut circles) = (Dice(7), 0);
+    for round in 0..4000 {
+        let mut lib = Library::default();
+        for name in &PREFABS[..3] {
+            let mut root = dice.entity(2);
+            root.name = name.to_string();
+            lib.insert_prefab(*name, Prefab::new(root));
+        }
+        lib.insert_prefab("v", Prefab::variant(dice.instance(2)));
+        let mut s = Scene::new("t");
+        s.entities = vec![dice.entity(2), dice.entity(2)];
+        let drawn = resolve(&s, &lib, 0.0);
+        if drawn.items.len() > 2000 {
+            continue;
+        }
+        let all = authored(&s, &lib);
+        let names = all.entities.iter().map(|e| &e.name);
+        assert!(
+            names.eq(drawn.items.iter().map(|i| &i.name)),
+            "round {round}"
+        );
+        let circle = |all: &[String]| -> Vec<String> {
+            let all = all.iter().filter(|w| w.contains("prefab cycle"));
+            all.cloned().collect()
+        };
+        assert_eq!(circle(&all.problems), circle(&drawn.warnings), "{round}");
+        circles += circle(&drawn.warnings).len();
+    }
+    assert!(circles > 4000, "{circles}");
 }
 
 /// The instance may have another of its prefab, the prefab may not.

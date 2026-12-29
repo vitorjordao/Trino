@@ -14,8 +14,9 @@ use trino_scene::{
     SpriteComponent, Target, VisComponent,
 };
 
-use crate::app::{App, AssetSel, Cmd, card};
+use crate::app::{App, AssetSel, Cmd, card, no_circle};
 use crate::dialogs::Dialog;
+use crate::doc::DocKind;
 use crate::multi::{self, blocks::BlockEdit};
 use crate::panels::marks::{Marks, Row};
 use crate::panels::{overrides, pickers, props};
@@ -645,8 +646,13 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 asset_row(ui, row, "Source", &mut source, &prefab_names);
                 // The instance's own source: no change, keep its overrides.
                 if source != inst.path {
-                    inst.path = source;
-                    inst.overrides.clear();
+                    match circle(lib, &doc.kind, &source) {
+                        Ok(()) => {
+                            inst.path = source;
+                            inst.overrides.clear();
+                        }
+                        Err(why) => log.toast(crate::log::Level::Error, why),
+                    }
                 }
                 // (Wrapped: the two don't fit a row in the smallest window.)
                 ui.horizontal_wrapped(|ui| {
@@ -1120,7 +1126,16 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                         .button(format!("{}  Prefab instance", icon::PACKAGE))
                         .clicked()
                 {
-                    e.prefab = Some(PrefabInstance::new(prefab_names[0].clone()));
+                    // (The first that makes no circle.)
+                    let free = |name: &&String| circle(lib, &doc.kind, name).is_ok();
+                    match prefab_names.iter().find(free) {
+                        Some(name) => e.prefab = Some(PrefabInstance::new(name.clone())),
+                        None => {
+                            if let Err(why) = circle(lib, &doc.kind, &prefab_names[0]) {
+                                log.toast(crate::log::Level::Error, why);
+                            }
+                        }
+                    }
                 }
                 if e.collider.is_none()
                     && ui
@@ -1342,6 +1357,13 @@ fn asset_row(ui: &mut egui::Ui, row: Row, label: &str, path: &mut String, names:
             *path = to;
         }
     });
+}
+
+/// Why an instance of `prefab` can not be in the document of `kind`.
+fn circle(lib: &trino_scene::Library, kind: &DocKind, prefab: &str) -> Result<(), String> {
+    let mut one = Entity::new("");
+    one.prefab = Some(PrefabInstance::new(prefab));
+    no_circle(lib, kind, std::slice::from_ref(&one))
 }
 
 /// The sections of an entity an instance can say nothing of for a part of its

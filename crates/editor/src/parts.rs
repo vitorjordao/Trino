@@ -62,6 +62,9 @@ fn names(root: &Entity, path: &[usize]) -> Option<Names> {
 
 type Names = Vec<(String, usize)>;
 
+/// The names down to the parts selected in a document, as of a content.
+type Known = (Key, HashMap<Path, Names>);
+
 /// Where below `root` the entity with these `names` is.
 fn find(root: &Entity, names: &[(String, usize)]) -> Option<Path> {
     let mut at = root;
@@ -78,6 +81,8 @@ fn find(root: &Entity, names: &[(String, usize)]) -> Option<Path> {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Whose {
     /// The prefab's, which an override names so ([`trino_scene::Override`]).
+    /// One that no name reaches, the second of two of a name or under it, has
+    /// a NUL first, which no override's target holds.
     Prefab(String),
     /// The instance's own: it, or what it is under, was added.
     Added,
@@ -89,9 +94,10 @@ pub fn whose(lib: &Library, inst: &PrefabInstance, tree: &Entity, path: &[usize]
     let mut theirs = &lib.prefabs.get(&inst.path)?.root;
     let mut at = tree;
     let mut target = String::new();
+    let mut namesake = false;
     for i in path {
         let under = target.trim_matches('/');
-        let of = |o: &&trino_scene::Override| o.target.trim_matches('/') == under;
+        let of = |o: &&trino_scene::Override| !namesake && o.target.trim_matches('/') == under;
         let added: usize = inst
             .overrides
             .iter()
@@ -103,12 +109,24 @@ pub fn whose(lib: &Library, inst: &PrefabInstance, tree: &Entity, path: &[usize]
         if *i + added >= at.children.len() {
             return Some(Whose::Added);
         }
-        theirs = theirs.children.iter().find(|c| c.name == e.name)?;
+        // (A name finds the first of it: no override says anything of the next.)
+        let nth = at.children[..*i].iter().filter(|c| c.name == e.name);
+        let nth = nth.count();
+        let mut same = theirs.children.iter().filter(|c| c.name == e.name);
+        let first = same.next()?;
+        theirs = match nth {
+            0 => first,
+            nth => same.nth(nth - 1).unwrap_or(first),
+        };
+        namesake |= nth > 0;
         if !target.is_empty() {
             target.push('/');
         }
         target.push_str(&e.name);
         at = e;
+    }
+    if namesake {
+        target.insert(0, '\0');
     }
     Some(Whose::Prefab(target))
 }
@@ -181,7 +199,8 @@ pub struct Parts {
     /// The trees of the instances looked at, and the names down to the parts
     /// that are selected, as of a content.
     trees: (Key, HashMap<Path, Option<Entity>>),
-    known: (Key, HashMap<Path, Names>),
+    /// (Of each document: the same path is another part in the next one.)
+    known: HashMap<u64, Known>,
     pub shown: Option<Shown>,
     /// How many instances were unpacked from their prefabs.
     pub unpacked: u64,
@@ -508,10 +527,10 @@ impl App {
         let key = self.parts_key();
         let selection = self.doc.selection();
         if !selection.iter().any(|p| split(p).is_some()) {
-            self.parts.known.1.clear();
+            self.parts.known.remove(&key.0);
             return;
         }
-        let (of, known) = std::mem::take(&mut self.parts.known);
+        let (of, known) = self.parts.known.remove(&key.0).unwrap_or_default();
         let mut now = HashMap::new();
         let mut kept: Vec<Path> = Vec::new();
         for path in &selection {
@@ -548,7 +567,7 @@ impl App {
         if kept != selection {
             self.doc.select_many(kept);
         }
-        self.parts.known = (key, now);
+        self.parts.known.insert(key.0, (key, now));
     }
 
     /// What is kept as the path of an entity and is read while instances are
@@ -585,7 +604,12 @@ impl App {
         if self.doc.scene.is_open() {
             return false;
         }
-        let of = top_level(of);
+        // A command does to an instance what it was to do to a part of it too.
+        // A panel shows the part, whatever else is selected.
+        let of = match marked {
+            true => top_level(of),
+            false => of.to_vec(),
+        };
         let mut at: Vec<Path> = of
             .iter()
             .filter_map(|p| Some(split(p)?.0.to_vec()))
@@ -665,6 +689,13 @@ impl App {
             _ => self.parts.selections = Some((self.parts.before.clone(), self.doc.sel.clone())),
         }
         true
+    }
+
+    /// Where the instances with their parts open are, in the closed scene:
+    /// none while it is closed.
+    pub fn open_instances(&self) -> Vec<Path> {
+        let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
+        slots.map(|s| s.at.clone()).collect()
     }
 
     /// Pack the instances again. What was done to their parts is what they
@@ -753,6 +784,8 @@ impl App {
         self.doc.sync();
         let mut trees: HashMap<Path, Option<Entity>> = HashMap::new();
         let mut to: HashMap<Path, Path> = HashMap::new();
+        // (A part renamed is looked for by its new name from now on.)
+        let mut now = HashMap::new();
         for (path, (n, names)) in &named {
             let instance = to_closed(&path[..*n], &open);
             let tree = trees.entry(instance.clone()).or_insert_with(|| {
@@ -761,7 +794,11 @@ impl App {
             });
             let at = tree.as_ref().and_then(|tree| find(tree, names));
             let path_now = match at {
-                Some(at) => [&instance[..], &[PARTS], &at].concat(),
+                Some(at) => {
+                    let at = [&instance[..], &[PARTS], &at].concat();
+                    now.insert(at.clone(), names.clone());
+                    at
+                }
                 None => instance,
             };
             to.insert(path.clone(), path_now);
@@ -773,6 +810,8 @@ impl App {
             }
         });
         self.same_selection(&self.parts.before.clone());
+        let key = self.parts_key();
+        self.parts.known.insert(key.0, (key, now));
         for note in notes {
             self.log.toast(Level::Warn, note);
         }

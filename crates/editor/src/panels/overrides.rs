@@ -2,6 +2,8 @@
 //! by part, each thing given to the prefab or taken back (issue #334, ADR
 //! 0103). For a selected part, what is of that part.
 
+use std::collections::{HashMap, HashSet};
+
 use eframe::egui::{self, RichText};
 use trino_scene::prefab::find_by_name_path_ref;
 use trino_scene::{Change, Changed, Entity, Library, Override, PrefabInstance, PropField, Swap};
@@ -22,21 +24,47 @@ pub struct Listed {
 /// is of no part the prefab with the tree `root` has is not here: nothing
 /// comes of it ([`super::props::stale`] says so).
 pub fn listed(inst: &PrefabInstance, root: &Entity) -> Vec<Listed> {
+    let changes = inst.changes();
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    // Looked up, not searched: an instance may change thousands of parts.
+    let mut there = HashSet::from([String::new()]);
+    name_paths(root, "", &mut there);
+    let mut at: HashMap<String, usize> = HashMap::new();
     let mut all: Vec<Listed> = Vec::new();
-    for change in inst.changes() {
+    for change in changes {
         let part = change.target.trim_matches('/').to_string();
-        if find_by_name_path_ref(root, &part).is_none() {
+        if !there.contains(&part) {
             continue;
         }
-        match all.iter_mut().find(|l| l.part == part) {
-            Some(l) => l.changes.push(change),
-            None => all.push(Listed {
-                part,
-                changes: vec![change],
-            }),
+        match at.get(&part) {
+            Some(i) => all[*i].changes.push(change),
+            None => {
+                at.insert(part.clone(), all.len());
+                all.push(Listed {
+                    part,
+                    changes: vec![change],
+                });
+            }
         }
     }
     all
+}
+
+/// The name paths of what is under `e`, which is at `above`, as
+/// [`find_by_name_path_ref`] finds them.
+fn name_paths(e: &Entity, above: &str, out: &mut HashSet<String>) {
+    for c in &e.children {
+        let path = match above {
+            "" => c.name.clone(),
+            above => format!("{above}/{}", c.name),
+        };
+        // (The first of a name is the one a path finds.)
+        if out.insert(path.clone()) {
+            name_paths(c, &path, out);
+        }
+    }
 }
 
 /// Three numbers as a person writes them.

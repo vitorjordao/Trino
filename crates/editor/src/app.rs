@@ -555,6 +555,41 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
     path
 }
 
+/// Can these be in the document of `kind`? A prefab is in none of its own
+/// parts, however many prefabs down.
+pub(crate) fn no_circle(lib: &Library, kind: &DocKind, entities: &[Entity]) -> Result<(), String> {
+    fn find<'a>(lib: &Library, e: &'a Entity, logical: &str) -> Option<&'a str> {
+        let inst = e.prefab.as_ref();
+        if let Some(i) = inst.filter(|i| lib.contains(&i.path, logical)) {
+            return Some(&i.path);
+        }
+        let says = inst.into_iter().flat_map(|i| &i.overrides);
+        let mut under = says.flat_map(|o| &o.added).chain(&e.children);
+        under.find_map(|e| find(lib, e, logical))
+    }
+    let DocKind::Prefab { logical, .. } = kind else {
+        return Ok(());
+    };
+    match entities.iter().find_map(|e| find(lib, e, logical)) {
+        None => Ok(()),
+        Some(it) if it == logical => Err("a prefab cannot contain itself".into()),
+        Some(it) => Err(format!(
+            "`{it}` has `{logical}` in it, or comes from it: a prefab cannot contain itself"
+        )),
+    }
+}
+
+/// `text` in the place of what `path` has, all of it or none: written beside
+/// and renamed, as autosave does. A link goes on naming the file it did, and a
+/// file that is kept from being written stays.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let to = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if to.exists() {
+        std::fs::OpenOptions::new().write(true).open(&to)?;
+    }
+    crate::autosave::write_whole(&to, text)
+}
+
 /// The text of a prefab's file, to open it or to write over it. Not when it can not
 /// be read (the marks of a merge, say): the library still has the one before it.
 pub(crate) fn prefab_text(file: &Path) -> Result<String, String> {
@@ -1897,7 +1932,7 @@ impl App {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&path, &text)
+        replace_file(&path, &text)
             .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         self.written.insert(path, text);
         Ok(())
@@ -1946,7 +1981,16 @@ impl App {
         let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
         let of = instance.ok_or("not a prefab instance")?.path.clone();
         // (Asked first: once applied, the instance has none left.)
-        let was = prefab_text(&Library::prefab_file(Path::new(""), &of))?;
+        let file = Library::prefab_file(Path::new(""), &of);
+        let was = prefab_text(&file)?;
+        // (The watcher may not have said so yet: to write it would be to make
+        // it again, and no undo could take that back.)
+        if !file.exists() {
+            return Err(format!(
+                "{} is gone: nothing is applied. Put the file back first",
+                file.display()
+            ));
+        }
         let known = self.lib.prefabs.get(&of).cloned();
         let refs = self.doc.refs();
         let (lib, scene) = (&mut *self.lib, &mut self.doc.scene);
@@ -1976,6 +2020,7 @@ impl App {
             file,
             was,
             now,
+            known: known.map(Box::new),
         });
         for s in given.stale {
             self.log.warn(format!("dropped stale override `{s}`"));
@@ -2011,11 +2056,17 @@ impl App {
         let done = if there != beside.now {
             Err("it changed since".to_string())
         } else {
-            let was = Prefab::from_ron(&beside.was);
-            was.and_then(|was| self.write_echo(beside.file, beside.was).map(|()| was))
+            // The text goes back as it was, whether it opens or not.
+            let was = Prefab::from_ron(&beside.was).ok();
+            let done = self.write_echo(beside.file, beside.was);
+            done.map(|()| was.or(beside.known.map(|p| *p)))
         };
         match done {
-            Ok(was) => self.lib.insert_prefab(logical, was),
+            Ok(was) => {
+                if let Some(was) = was {
+                    self.lib.insert_prefab(logical, was);
+                }
+            }
             Err(why) => self.log.toast(
                 Level::Warn,
                 format!("{logical} stays as it is, only the scene changed: {why}"),
@@ -2130,28 +2181,9 @@ impl App {
         })
     }
 
-    /// Can these be in the open document? A prefab is in none of its own
-    /// parts, however many prefabs down.
+    /// [`no_circle`] for the open document.
     fn no_circle(&self, entities: &[Entity]) -> Result<(), String> {
-        fn find<'a>(lib: &Library, e: &'a Entity, logical: &str) -> Option<&'a str> {
-            let inst = e.prefab.as_ref();
-            if let Some(i) = inst.filter(|i| lib.contains(&i.path, logical)) {
-                return Some(&i.path);
-            }
-            let says = inst.into_iter().flat_map(|i| &i.overrides);
-            let mut under = says.flat_map(|o| &o.added).chain(&e.children);
-            under.find_map(|e| find(lib, e, logical))
-        }
-        let DocKind::Prefab { logical, .. } = &self.doc.kind else {
-            return Ok(());
-        };
-        match entities.iter().find_map(|e| find(&self.lib, e, logical)) {
-            None => Ok(()),
-            Some(it) if it == logical => Err("a prefab cannot contain itself".into()),
-            Some(it) => Err(format!(
-                "`{it}` has `{logical}` in it, or comes from it: a prefab cannot contain itself"
-            )),
-        }
+        no_circle(&self.lib, &self.doc.kind, entities)
     }
 
     /// Say which comments of a file a save could not keep.
@@ -3920,9 +3952,24 @@ impl App {
 
     /// The clipboard's `text` onto `part` of the entities selected.
     fn paste_values(&mut self, part: &crate::multi::clip::Part, text: &str) {
-        let schema = self.lib.props_schema.as_ref();
         let paths = self.doc.selection();
+        let at = |e: &Vec<usize>| Some((e.clone(), self.doc.scene.get(e)?.clone()));
+        let was: Vec<_> = match self.doc.is_prefab() {
+            true => paths.iter().filter_map(at).collect(),
+            false => Vec::new(),
+        };
+        let schema = self.lib.props_schema.as_ref();
         let pasted = crate::multi::clip::paste(&mut self.doc.scene, &paths, part, text, schema);
+        // (A prefab pasted may be one the document is in.)
+        let now = was.iter().filter_map(|(p, _)| self.doc.scene.get(p).cloned());
+        if let Err(why) = self.no_circle(&now.collect::<Vec<_>>()) {
+            for (path, was) in was {
+                if let Some(e) = self.doc.scene.get_mut(&path) {
+                    *e = was;
+                }
+            }
+            return self.log.toast(Level::Error, why);
+        }
         let (level, says) = match pasted {
             Ok(p) => (
                 if p.refused.is_empty() {
@@ -7083,6 +7130,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation);
         app.census();
     }
+    let open = app.open_instances();
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7090,6 +7138,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
     };
     index.select(
         resolved,
+        &open,
         app.doc.sel.active().map(Vec::as_slice),
         app.doc.sel.others(),
     );

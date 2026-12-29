@@ -133,9 +133,13 @@ fn number(text: &str) -> u64 {
 /// All of `text` or none of it: a reader never sees half a file, nor the
 /// next start an empty one after a power cut (it is on the disk before it has
 /// its name, and before anything that names it).
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
     let wrote = File::create(&new).and_then(|mut f| {
+        // (Who may read and write the old one may the new one.)
+        if let Ok(old) = std::fs::metadata(path) {
+            f.set_permissions(old.permissions())?;
+        }
         f.write_all(text.as_bytes())?;
         f.sync_all()
     });

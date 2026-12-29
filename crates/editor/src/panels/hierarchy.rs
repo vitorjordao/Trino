@@ -294,8 +294,12 @@ impl Outline {
         let theirs = e.children.len() - said.map_or(0, |s| s.added.min(e.children.len()));
         for (i, child) in e.children.iter().enumerate() {
             let below = target.as_ref().filter(|_| i < theirs);
+            // (A name finds the first of it: nothing said is the next one's.)
+            let next = e.children[..i].iter().any(|c| c.name == child.name);
             let below = below.map(|t| match t.as_str() {
+                "" if next => format!("\0{}", child.name),
                 "" => child.name.clone(),
+                t if next => format!("\0{t}/{}", child.name),
                 t => format!("{t}/{}", child.name),
             });
             path.push(i);

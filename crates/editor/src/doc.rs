@@ -108,6 +108,9 @@ pub struct Beside {
     pub file: PathBuf,
     pub was: String,
     pub now: String,
+    /// What the library had of it before the step: for a `was` that does not
+    /// open, which is put back as text all the same.
+    pub known: Option<Box<Prefab>>,
 }
 
 impl Beside {
@@ -524,6 +527,17 @@ impl Doc {
     pub fn save(&mut self, by: Saving) -> Result<Vec<String>, String> {
         self.may_write(by).map_err(|e| format!("not saved: {e}"))?;
         if let DocKind::Prefab { logical, variant } = &self.kind {
+            // (The watcher may not have said so yet: a text that can not be
+            // read is not replaced in silence, as one it told of is not.)
+            if self.theirs == Theirs::No
+                && let Err(e) = crate::app::prefab_text(&self.path)
+            {
+                self.theirs = match self.dirty() {
+                    true => Theirs::Told,
+                    false => Theirs::Warned,
+                };
+                return Err(format!("not saved: {e}\nSave again to replace it"));
+            }
             // (It may be the other since it was opened.)
             let there = std::fs::read_to_string(&self.path).unwrap_or_default();
             if let Ok(there) = Prefab::from_ron(&there) {

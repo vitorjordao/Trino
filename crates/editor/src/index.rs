@@ -12,6 +12,7 @@ use eframe::egui::{Pos2, Rect};
 use trino_core::{ModelId, Vec3};
 use trino_scene::{DrawItem, ModelBounds, Resolved, Scene};
 
+use crate::parts::split;
 use crate::gizmo::{self, Proj};
 use crate::kept::Work;
 use crate::tools::Look;
@@ -128,6 +129,9 @@ pub struct Index {
     cells: BTreeMap<u8, [usize; 3]>,
     /// The selected entities, the active one first, and each one's items.
     selection: Vec<Vec<usize>>,
+    /// The instances that had their parts open: with them, a path is another
+    /// entity's.
+    open: Vec<Vec<usize>>,
     parts: Vec<Range<usize>>,
     /// The items of them that show more for being selected: [`TOLD`], each
     /// once, in the scene's order.
@@ -156,6 +160,7 @@ impl Index {
                 self.entries.clear();
                 self.entries.extend(items.iter().map(entry));
                 self.selection.clear();
+                self.open.clear();
                 self.parts.clear();
                 self.told.clear();
             }
@@ -172,11 +177,18 @@ impl Index {
     }
 
     /// The selection is `active` and `extra`.
-    pub fn select(&mut self, resolved: &Resolved, active: Option<&[usize]>, extra: &[Vec<usize>]) {
+    pub fn select(
+        &mut self,
+        resolved: &Resolved,
+        open: &[Vec<usize>],
+        active: Option<&[usize]>,
+        extra: &[Vec<usize>],
+    ) {
         let now = active.into_iter().chain(extra.iter().map(|p| p.as_slice()));
-        if self.selection.iter().map(|p| p.as_slice()).eq(now.clone()) {
+        if self.open == open && self.selection.iter().map(|p| p.as_slice()).eq(now.clone()) {
             return;
         }
+        self.open = open.to_vec();
         self.selection = now.map(|p| p.to_vec()).collect();
         // One after the other in the order of the tree: thousands of searches
         // from the start would each go all over the memory.
@@ -295,20 +307,24 @@ impl Index {
         gone: &dyn Fn(usize) -> bool,
         rect: Rect,
     ) -> Vec<Vec<usize>> {
+        // (With its parts open, an item of a part is its instance's here.)
+        let owner = |i: usize| {
+            let owner = &items[i].owner[..];
+            split(owner).map_or(owner, |(instance, _)| instance)
+        };
         let mut hits: Vec<(f32, usize)> = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             if let Some(p) = proj.project(e.origin)
                 && rect.contains(p)
                 && !(e.kinds & MODEL != 0 && gone(i))
                 // (An instance's parts have its owner, and come in a row.)
-                && hits.last().is_none_or(|(_, last)| items[*last].owner != items[i].owner)
+                && hits.last().is_none_or(|(_, last)| owner(*last) != owner(i))
             {
                 hits.push((proj.depth(e.origin), i));
             }
         }
         hits.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let owner = |(_, i): (f32, usize)| items[i].owner.clone();
-        hits.into_iter().map(owner).collect()
+        hits.into_iter().map(|(_, i)| owner(i).to_vec()).collect()
     }
 }
 
@@ -413,7 +429,7 @@ mod tests {
             assert_eq!(inside, all);
 
             let active = dice.path(&scene);
-            index.select(&resolved, Some(&active), &extra);
+            index.select(&resolved, &[], Some(&active), &extra);
             let under = |p: &[usize], i: usize| items[i].owner.starts_with(p);
             for (path, part) in std::iter::once(&active).chain(&extra).zip(index.parts()) {
                 assert!((0..items.len()).all(|i| under(path, i) == part.contains(&i)));

@@ -1027,3 +1027,497 @@ fn a_selected_part_follows_its_prefab() {
     );
     leave_temp_project(&repo);
 }
+
+/// Do `cmd` in the next frame, before a watcher tells of a file written just
+/// now (it holds what it sees for 200 ms).
+fn at_once(h: &mut Window, cmd: Cmd) -> Vec<String> {
+    let from = h.state().log.entries.len();
+    h.state_mut().cmds.push(cmd);
+    h.run_steps(1);
+    let said = h.state().log.entries.iter().skip(from);
+    said.map(|l| l.text.clone()).collect()
+}
+
+/// Run frames until `done`, for what another program wrote.
+fn until(h: &mut Window, done: impl Fn(&Window) -> bool) {
+    for _ in 0..200 {
+        if done(h) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        h.run_steps(1);
+    }
+    h.run_steps(2);
+    assert!(done(h), "it did not come");
+}
+
+/// The names of the items the views say are the active entity's.
+fn outlined(h: &Window) -> Vec<String> {
+    let app = h.state();
+    let range = app.index.parts()[0].clone();
+    let items = &app.resolved.items[range];
+    items.iter().map(|i| i.name.clone()).collect()
+}
+
+fn errors_saying(h: &Window, what: &str) -> usize {
+    let entries = h.state().log.entries.iter();
+    let errors = entries.filter(|l| l.level == crate::log::Level::Error);
+    errors.filter(|l| l.text.contains(what)).count()
+}
+
+/// A prefab's file that does not open is not written over by an apply or a
+/// save, before the watcher tells of it too; an undo puts back the text the
+/// file had, whether it opens or not; and a file that is gone is not made
+/// again by an apply.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_file_that_does_not_open_is_not_written_over() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "cap, a part");
+    set_value(&mut h, "Position Y", 2.0);
+    run(&mut h, Cmd::Select(Some(LEFT.to_vec())));
+    let apply = || Cmd::ApplyOverrides(LEFT.to_vec());
+    let good = text(STAND);
+    let broken = format!("<<<<<<< ours\n{good}");
+    std::fs::write(file_of(STAND), &broken).unwrap();
+    said(&at_once(&mut h, apply()), "can not be read");
+    assert_eq!(text(STAND), broken);
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+
+    std::fs::remove_file(file_of(STAND)).unwrap();
+    said(&at_once(&mut h, apply()), "is gone: nothing is applied");
+    assert!(!std::path::Path::new(&file_of(STAND)).exists());
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+
+    // Emptied: there is nothing of anybody's to lose, and it comes back empty.
+    std::fs::write(file_of(STAND), &good).unwrap();
+    h.run_steps(12);
+    std::fs::write(file_of(STAND), "").unwrap();
+    at_once(&mut h, apply());
+    assert!(changes(&h, &LEFT).is_empty());
+    assert!(text(STAND).contains("cap"));
+    undo(&mut h);
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    assert_eq!(text(STAND), "");
+    let cap = &h.state().lib.prefabs[STAND].root.children[1];
+    assert_eq!(cap.transform.pos[1], 1.5);
+
+    // Open in the editor, a save asks first.
+    std::fs::write(file_of(STAND), &good).unwrap();
+    h.run_steps(12);
+    run(&mut h, Cmd::EditPrefab(STAND.into()));
+    run(&mut h, Cmd::Select(Some(vec![0, 1])));
+    set_value(&mut h, "Position Y", 2.25);
+    std::fs::write(file_of(STAND), &broken).unwrap();
+    said(&at_once(&mut h, Cmd::Save), "Save again to replace it");
+    assert_eq!(text(STAND), broken);
+    assert!(h.state().doc.dirty());
+    run(&mut h, Cmd::Save);
+    assert!(text(STAND).contains("2.25") && !h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
+/// A prefab's file is replaced whole, never written in place: what still holds
+/// the old one has all of it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_file_is_replaced_whole() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "cap, a part");
+    set_value(&mut h, "Position Y", 2.0);
+    let old = text(STAND);
+    std::fs::hard_link(file_of(STAND), "kept").unwrap();
+    run(&mut h, Cmd::ApplyOverrides(LEFT.to_vec()));
+    assert!(text(STAND) != old);
+    assert_eq!(std::fs::read_to_string("kept").unwrap(), old);
+    leave_temp_project(&repo);
+}
+
+/// The parts selected in a tab are the ones selected when it is shown again,
+/// whatever has the same place in the other.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn each_tab_keeps_its_part() {
+    let feet = vec![
+        crate_at("foot", [0.0; 3]),
+        crate_at("sail", [0.0, 1.5, 0.0]),
+    ];
+    let mast = Prefab::new(with(Entity::new("mast"), feet));
+    let prefabs = [("prefabs/mast", mast.to_ron())];
+    let Some((mut h, _tmp, repo)) = editor(scene(), &prefabs) else {
+        return;
+    };
+    let mut other = Scene::new("other");
+    other.entities = vec![instance("ship", "prefabs/mast", 0.0)];
+    std::fs::write("scenes/other.scene.ron", other.to_ron()).unwrap();
+    let selected = |h: &Window| h.state().doc.sel.active().cloned();
+    click_row(&mut h, "cap, a part");
+    run(&mut h, Cmd::OpenScene("scenes/other.scene.ron".into()));
+    h.state_mut().expanded.insert(vec![0]);
+    h.run_steps(3);
+    click_row(&mut h, "sail, a part");
+    assert_eq!(selected(&h), Some(part(&[0], &[1])));
+    for (tab, name) in [(0, "cap"), (1, "sail"), (0, "cap")] {
+        run(&mut h, Cmd::SwitchScene(tab));
+        assert_eq!(selected(&h), Some(part(&[0], &[1])), "{name}");
+        assert!(h.query_by_label_contains("A part of ").is_some());
+        assert_eq!(rows(&h, &format!("{name}, a part")).len().min(1), 1);
+        let at = selected(&h).unwrap();
+        assert_eq!(h.state_mut().name_at(&at).as_deref(), Some(name));
+    }
+    leave_temp_project(&repo);
+}
+
+/// An entity an instance adds stays selected when it is renamed, and the rest
+/// of the typing is its name's.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_added_entity_is_renamed_and_stays_selected() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let entity = Box::new(crate_at("mine", [0.0, 1.0, 0.0]));
+    let parent = Some(part(&LEFT, &[1]));
+    run(&mut h, Cmd::Create { parent, entity });
+    let mine = part(&LEFT, &[1, 0]);
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(mine.clone()));
+    let name = |h: &Window| overrides(h, &LEFT)[0].added[0].name.clone();
+
+    // In the Inspector, a letter at a time.
+    let role = egui::accesskit::Role::TextInput;
+    h.get_by(|n| n.role() == role && n.value().as_deref() == Some("mine"))
+        .focus();
+    h.run_steps(2);
+    h.key_press(Key::End);
+    for letter in ["x", "y", "z"] {
+        h.event(egui::Event::Text(letter.into()));
+        h.run_steps(3);
+        assert_eq!(h.state().doc.sel.active().cloned(), Some(mine.clone()));
+    }
+    assert_eq!(name(&h), "minexyz");
+    h.key_press(Key::Enter);
+    h.run_steps(3);
+
+    // By its row.
+    run(&mut h, Cmd::Rename);
+    h.event(egui::Event::Text("yours".into()));
+    h.run_steps(2);
+    h.key_press(Key::Enter);
+    h.run_steps(4);
+    assert_eq!(name(&h), "yours");
+    assert_eq!(h.state().doc.sel.active().cloned(), Some(mine));
+    leave_temp_project(&repo);
+}
+
+/// Where the Inspector would put a prefab inside itself, it is refused.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_inspector_puts_no_circle_in_a_prefab() {
+    let plain = Prefab::new(crate_at("zbox", [0.0; 3])).to_ron();
+    let [red] = red();
+    let prefabs = [red, ("prefabs/zbox", plain)];
+    let Some((mut h, _tmp, repo)) = editor(scene(), &prefabs) else {
+        return;
+    };
+    run(&mut h, Cmd::EditPrefab(STAND.into()));
+    run(&mut h, Cmd::CreateEmpty(false));
+    let at = h.state().doc.sel.active().cloned().unwrap();
+    let source = |h: &Window| {
+        let e = h.state().doc.scene.get(&at).unwrap();
+        e.prefab.as_ref().map(|i| i.path.clone())
+    };
+    let circle = "a prefab cannot contain itself";
+    // (The first of the list would be one.)
+    click(&mut h, "Add component");
+    click(&mut h, "Prefab instance");
+    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
+    crate::ui_tests::pick(&mut h, "Source", RED);
+    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
+    assert_eq!(errors_saying(&h, circle), 1);
+    // Nor by pasting the values of one.
+    let paste = Cmd::PasteValues(crate::multi::clip::Part::Component("prefab".into()));
+    run(&mut h, paste);
+    let values = format!("Prefab((path: \"{RED}\"))");
+    h.event(egui::Event::Paste(values));
+    h.run_steps(3);
+    assert_eq!(source(&h).as_deref(), Some("prefabs/zbox"));
+    assert_eq!(errors_saying(&h, circle), 2);
+
+    // What an instance adds to its prefab is in it too.
+    let mut holder = instance("holder", "prefabs/zbox", 0.0);
+    holder.prefab.as_mut().unwrap().overrides = vec![Override {
+        added: vec![instance("inside", RED, 0.0)],
+        ..Default::default()
+    }];
+    let clip = trino_scene::clip::Clip {
+        entities: vec![holder],
+        from: vec!["holder".into()],
+    };
+    let before = h.state().doc.scene.clone();
+    let refused = run(&mut h, Cmd::PasteEntities(Box::new(clip)));
+    said(&refused, circle);
+    assert!(h.state().doc.scene == before);
+    // And a replacement that is refused leaves the document as it was.
+    let replace = Cmd::ReplaceWith {
+        paths: vec![vec![0, 1]],
+        logical: RED.into(),
+        keep: true,
+    };
+    said(&run(&mut h, replace), circle);
+    assert!(h.state().doc.scene == before);
+    leave_temp_project(&repo);
+}
+
+/// The outline goes where the selection goes, between an instance's own child
+/// and its parts, which have one path when they are open.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_outline_follows_the_selection_into_the_parts() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    run(&mut h, Cmd::Select(Some(vec![0, 0])));
+    assert_eq!(outlined(&h), ["left/pet"]);
+    run(&mut h, Cmd::Select(Some(part(&LEFT, &[]))));
+    assert!(outlined(&h).iter().any(|n| n == "left/stand/cap"), "{:?}", outlined(&h));
+    run(&mut h, Cmd::Select(Some(vec![0, 0])));
+    assert_eq!(outlined(&h), ["left/pet"]);
+    leave_temp_project(&repo);
+}
+
+/// A box takes entities, never parts, with a part selected too.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_box_takes_no_part() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "post, a part");
+    let cap = proj(&h).project(Vec3::new(-3.0, 1.5, 0.0)).unwrap();
+    let from = cap + egui::vec2(-60.0, -60.0);
+    drag(&mut h, &[from, cap, cap + egui::vec2(12.0, 12.0)]);
+    assert_eq!(h.state().doc.selection(), [LEFT.to_vec()]);
+    leave_temp_project(&repo);
+}
+
+/// The dialog of Replace with prefab goes when the document changes under it:
+/// its paths may be other entities.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_replacement_asked_for_is_not_done_to_another_entity() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let dialog = crate::dialogs::Dialog::replace_with(vec![vec![2]]);
+    run(&mut h, Cmd::Open(dialog));
+    crate::ui_tests::pick(&mut h, "Prefab to put", STAND);
+    assert!(h.state().dialog.is_some());
+    let mut theirs = h.state().doc.scene.clone();
+    theirs.entities.insert(2, crate_at("before", [0.0, 0.0, 2.0]));
+    std::fs::write("scenes/showcase.scene.ron", theirs.to_ron()).unwrap();
+    until(&mut h, |h| h.state().doc.scene.entities.len() == 4);
+    assert!(h.state().dialog.is_none());
+    assert!(h.state().doc.scene.entities[2].prefab.is_none());
+    assert!(!h.state().doc.dirty());
+    leave_temp_project(&repo);
+}
+
+/// Of two parts of a name, what an instance says by it is the first one's.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_second_part_of_a_name_is_not_marked_as_the_first() {
+    let arms = vec![
+        crate_at("arm", [0.0; 3]),
+        crate_at("arm", [1.5, 0.0, 0.0]),
+    ];
+    let twins = Prefab::new(with(Entity::new("twins"), arms));
+    let mut one = instance("one", "prefabs/twins", 0.0);
+    one.prefab.as_mut().unwrap().overrides = vec![Override {
+        target: "arm".into(),
+        tint: Some([255, 0, 0, 255]),
+        ..Default::default()
+    }];
+    let prefabs = [("prefabs/twins", twins.to_ron())];
+    let Some((mut h, _tmp, repo)) = editor(vec![one], &prefabs) else {
+        return;
+    };
+    assert_eq!(rows(&h, "arm, a part changed here").len(), 1);
+    assert_eq!(rows(&h, "arm, a part").len(), 1);
+    click_row(&mut h, "arm, a part changed here");
+    assert!(h.query_by_label("Revert tint of arm").is_some());
+    click_row(&mut h, "arm, a part");
+    assert!(h.query_by_label_contains("A part of one").is_some());
+    assert!(h.query_by_label("Revert tint of arm").is_none());
+    leave_temp_project(&repo);
+}
+
+/// A part and its whole instance selected: the Inspector shows the part, and
+/// what is done to the selection is done to the instance.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_and_its_instance_are_selected_together() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let both = vec![part(&LEFT, &[1]), LEFT.to_vec()];
+    run(&mut h, Cmd::SelectMany(both.clone()));
+    assert_eq!(h.state().doc.selection(), both);
+    assert!(h.query_by_label_contains("A part of left").is_some());
+    h.key_press(Key::Delete);
+    h.run_steps(4);
+    assert_eq!(h.state().doc.scene.entities.len(), 2);
+    assert_eq!(h.state().doc.scene.entities[0].name, "right");
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+    assert!(!h.state().doc.can_undo(), "one step");
+    leave_temp_project(&repo);
+}
+
+/// What was edited before an apply is a step of its own, and Revert all is of
+/// each instance it is asked of.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_undo_of_an_apply_takes_nothing_else() {
+    let mut entities = scene();
+    for e in &mut entities[..2] {
+        let says = e.prefab.as_mut().unwrap();
+        says.overrides = vec![Override {
+            target: "cap".into(),
+            visible: Some(false),
+            ..Default::default()
+        }];
+    }
+    let Some((mut h, _tmp, repo)) = editor(entities, &[]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    let both = vec![LEFT.to_vec(), RIGHT.to_vec()];
+    run(&mut h, Cmd::RevertOverrides(both));
+    assert!(overrides(&h, &LEFT).is_empty() && overrides(&h, &RIGHT).is_empty());
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
+    assert!(!h.state().doc.can_undo(), "one step");
+
+    // Edited, and applied in the same frame.
+    h.state_mut().doc.scene.entities[2].tags = vec!["edited".into()];
+    run(&mut h, Cmd::ApplyOverrides(LEFT.to_vec()));
+    assert!(overrides(&h, &LEFT).is_empty());
+    undo(&mut h);
+    assert_eq!(overrides(&h, &LEFT).len(), 1);
+    assert_eq!(h.state().doc.scene.entities[2].tags, ["edited"]);
+    leave_temp_project(&repo);
+}
+
+/// An undo that can not write the prefab's file back says so, and the library
+/// goes on with what the file has.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_undo_that_can_not_write_says_so() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "cap, a part");
+    set_value(&mut h, "Position Y", 2.0);
+    run(&mut h, Cmd::ApplyOverrides(LEFT.to_vec()));
+    let new = text(STAND);
+    let kept = |on: bool| {
+        let file = file_of(STAND);
+        let mut may = std::fs::metadata(&file).unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions(&file, may).unwrap();
+    };
+    kept(true);
+    let said_so = run(&mut h, Cmd::Undo);
+    said(&said_so, "stays as it is, only the scene changed: cannot write");
+    assert_eq!(changes(&h, &LEFT), ["cap: position"]);
+    assert_eq!(text(STAND), new);
+    let cap = &h.state().lib.prefabs[STAND].root.children[1];
+    assert_eq!(cap.transform.pos[1], 2.0);
+    kept(false);
+    leave_temp_project(&repo);
+}
+
+/// A variant whose file can not be written leaves the instance as it was.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_variant_that_can_not_be_written_changes_nothing() {
+    let mut entities = scene();
+    let says = entities[0].prefab.as_mut().unwrap();
+    says.overrides = vec![Override {
+        target: "cap".into(),
+        visible: Some(false),
+        ..Default::default()
+    }];
+    let Some((mut h, _tmp, repo)) = editor(entities, &[]) else {
+        return;
+    };
+    let kept = |on: bool| {
+        let mut may = std::fs::metadata("prefabs/locked").unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions("prefabs/locked", may).unwrap();
+    };
+    std::fs::create_dir_all("prefabs/locked").unwrap();
+    kept(true);
+    let before = h.state().doc.scene.clone();
+    let of = crate::app::VariantOf::Instance(LEFT.to_vec());
+    let refused = run(&mut h, Cmd::MakeVariant(of, "locked/x".into()));
+    said(&refused, "cannot write");
+    assert!(h.state().doc.scene == before);
+    assert!(!h.state().doc.can_undo());
+    assert!(!h.state().lib.prefabs.contains_key("prefabs/locked/x"));
+    kept(false);
+    leave_temp_project(&repo);
+}
+
+/// A refusal that goes on, frame after frame, is said once.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_refused_edit_is_said_once() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    click_row(&mut h, "cap, a part");
+    for frame in 1..10 {
+        h.state_mut().with_parts(frame, false, |app| {
+            let at = app.doc.sel.active().cloned().unwrap();
+            app.doc.scene.get_mut(&at).unwrap().name = "lid".into();
+        });
+    }
+    assert_eq!(errors_saying(&h, "cap"), 1);
+    assert!(overrides(&h, &LEFT).is_empty());
+    leave_temp_project(&repo);
+}
+
+/// A part of a part is put back from its row, and a part that is gone from its
+/// prefab leaves its instance selected.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_that_goes_and_one_that_comes_back() {
+    let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
+        return;
+    };
+    let before = h.state().doc.scene.clone();
+    run(&mut h, Cmd::Delete(part(&LEFT, &[0, 0])));
+    assert_eq!(changes(&h, &LEFT), ["post/flag: removed"]);
+    click(&mut h, "Put flag back");
+    assert!(h.state().doc.scene == before);
+
+    // With several instances selected a click takes an instance, no part.
+    run(&mut h, Cmd::SelectMany(vec![RIGHT.to_vec(), LEFT.to_vec()]));
+    let cap = proj(&h).project(Vec3::new(-2.7, 2.2, 0.0)).unwrap();
+    click_at(&mut h, cap);
+    assert_eq!(h.state().doc.selection(), [LEFT.to_vec()]);
+
+    click_row(&mut h, "cap, a part");
+    let mut there = Prefab::from_ron(&text(STAND)).unwrap();
+    there.root.children.remove(1);
+    std::fs::write(file_of(STAND), there.to_ron()).unwrap();
+    until(&mut h, |h| drawn(h, "stand/cap").is_empty());
+    assert_eq!(h.state().doc.selection(), [LEFT.to_vec()]);
+    leave_temp_project(&repo);
+}

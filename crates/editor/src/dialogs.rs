@@ -8,13 +8,14 @@ use trino_asset_pipeline::Primitive;
 use trino_scene::{MaterialDef, Replaced};
 
 use crate::app::{App, Cmd, VariantOf};
+use crate::log::Level;
 use crate::panels::hierarchy::PROXY_COLORS;
 use crate::project::Project;
 use crate::theme::{self, c, icon};
 
-/// What a replacement would do, or why it can not, for a prefab and whether
-/// what is different is kept.
-type Report = ((String, bool), Result<Vec<Replaced>, String>);
+/// What a replacement would do, or why it can not, for a prefab, whether what
+/// is different is kept and the number of the library's content.
+type Report = ((String, bool, u64), Result<Vec<Replaced>, String>);
 
 pub enum Dialog {
     FakeObject {
@@ -48,6 +49,8 @@ pub enum Dialog {
         keep: bool,
         /// What would come of it, as of these choices.
         report: Option<Report>,
+        /// The document and its content as the entities were chosen in it.
+        of: Option<(u64, u64)>,
     },
     NewScene {
         name: String,
@@ -194,6 +197,7 @@ impl Dialog {
             to: String::new(),
             keep: true,
             report: None,
+            of: None,
         }
     }
 
@@ -348,7 +352,14 @@ impl Dialog {
                     ui.label(RichText::new(format!("prefabs/{name}.prefab.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)
                 }
-                Dialog::ReplaceWith { paths, to, keep, report } => {
+                Dialog::ReplaceWith { paths, to, keep, report, of } => {
+                    // (Changed under it, by another program say: these paths
+                    // may be other entities now.)
+                    let now = (app.doc.id(), app.doc.rev());
+                    if *of.get_or_insert(now) != now {
+                        app.log.toast(Level::Warn, "Nothing was replaced: the document changed. Choose the entities again");
+                        outcome = Outcome::Close;
+                    }
                     let n = paths.len();
                     let what = match n {
                         1 => "The entity becomes a linked instance of the prefab, where it is and with its name.".to_string(),
@@ -370,9 +381,9 @@ impl Dialog {
                     ui.checkbox(keep, "Keep what is different").on_hover_text("As what each instance changes in the prefab. Without it they are the prefab as it is.");
                     if to.is_empty() {
                         *report = None;
-                    } else if report.as_ref().is_none_or(|((l, k), _)| l != to || k != keep) {
-                        let of = app.replace_report(paths, to, *keep);
-                        *report = Some(((to.clone(), *keep), of));
+                    } else if report.as_ref().is_none_or(|((l, k, r), _)| l != to || k != keep || *r != app.lib.rev()) {
+                        let would = app.replace_report(paths, to, *keep);
+                        *report = Some(((to.clone(), *keep, app.lib.rev()), would));
                     }
                     match report {
                         None => false,
@@ -382,7 +393,7 @@ impl Dialog {
                         }
                         Some((_, Ok(all))) => {
                             replaced(ui, all, *keep);
-                            true
+                            matches!(outcome, Outcome::Keep)
                         }
                     }
                 }

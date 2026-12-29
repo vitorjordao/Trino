@@ -485,13 +485,6 @@ fn each_portal(entities: &mut [Entity], f: &mut dyn FnMut(&mut String)) {
     });
 }
 
-fn walk(list: &[Entity], f: &mut dyn FnMut(&Entity)) {
-    for e in list {
-        f(e);
-        walk(&e.children, f);
-    }
-}
-
 /// The entities a file has in `list`: those under each and those an instance
 /// adds to its prefab (issue #334).
 fn each_held(list: &[Entity], f: &mut dyn FnMut(&Entity)) {

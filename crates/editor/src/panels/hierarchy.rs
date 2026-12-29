@@ -1,9 +1,14 @@
 //! Hierarchy: the scene's entity tree (Blender outliner / Unity hierarchy).
-//! Drag rows onto each other to parent, onto the empty area to unparent;
-//! double-click or F2 renames; right-click for everything else.
+//! Drag rows onto each other to parent, between two to order them, onto the
+//! empty area to unparent; double-click or F2 renames; right-click for
+//! everything else. What a search is: `trino_scene::search` (ADR 0110).
+
+use std::collections::{HashMap, HashSet};
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 use trino_asset_pipeline::{Primitive, Shape};
+use trino_scene::clip::top_level;
+use trino_scene::search::{Query, Search};
 use trino_scene::{Entity, PrefabInstance};
 
 use crate::app::{App, Cmd};
@@ -11,9 +16,34 @@ use crate::dialogs::Dialog;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
-/// Payload for dragging hierarchy rows.
+/// What a drag from the Hierarchy carries, wherever it is dropped
+/// (`theme::dropped::<RowDrag>`).
 #[derive(Clone, Debug)]
-struct RowDrag(Vec<usize>);
+pub struct RowDrag {
+    /// The entity of the row under the pointer.
+    pub row: Vec<usize>,
+    /// It, or everything selected when it is: in the order of the tree, and
+    /// none under another.
+    pub paths: Vec<Vec<usize>>,
+}
+
+impl RowDrag {
+    /// Can they go under `to`? (Not into themselves.)
+    fn fits(&self, to: &Place) -> bool {
+        let to = to.parent.as_deref().unwrap_or_default();
+        !self.paths.iter().any(|p| to.starts_with(p))
+    }
+}
+
+/// Where dropped rows go: before number `at` of the children of `parent`
+/// (`None`: the root), or after the last. Among the roots of a level in
+/// several files, in which of them.
+#[derive(Clone, Debug, PartialEq)]
+struct Place {
+    parent: Option<Vec<usize>>,
+    at: usize,
+    file: Option<usize>,
+}
 
 struct Row {
     path: Vec<usize>,
@@ -26,6 +56,8 @@ struct Row {
     prefab: Option<String>,
     /// Display-only rows: parts inside a prefab instance.
     ghost: bool,
+    /// Shown for what is under it, not found by the search.
+    above: bool,
     /// One of the level's files (issue #337), over its roots: 0 is its own,
     /// `i` its part `i - 1`.
     file: Option<usize>,
@@ -60,155 +92,421 @@ pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
 /// milliseconds a frame.
 const ALL_ROWS: usize = 300;
 
+/// How far a level is to the right of the one above it.
+const STEP: f32 = 14.0;
+/// Where the glyph of the first level is.
+const LEFT: f32 = 26.0;
+
 /// The rows a frame lays out, each with its place in the list.
 struct Rows {
     laid: Vec<(usize, Row)>,
     /// How many the list has.
     all: usize,
-    in_sight: std::ops::Range<usize>,
-    /// Entities whose row is laid out wherever it is: the one to scroll to,
-    /// the one being renamed or dragged.
-    always: Vec<Vec<usize>>,
 }
 
-impl Rows {
-    /// The next row of the list, made if it is one to lay out.
-    fn push(&mut self, path: &[usize], ghost: bool, row: impl FnOnce() -> Row) {
-        if self.in_sight.contains(&self.all) || !ghost && self.always.iter().any(|p| p == path) {
-            self.laid.push((self.all, row()));
+/// The tree as the panel lists it: every row there is, laid out or not. It is
+/// made again when the tree, the library, the groups open or the search
+/// change, and not on every frame.
+#[derive(Default)]
+pub struct Outline {
+    of: Option<Of>,
+    /// In the order of the tree: by path, an instance's parts after it. In a
+    /// level in several files, the roots of each under its row.
+    lines: Vec<Line>,
+    /// The lines of each of those files, its row first; none in one file.
+    files: Vec<std::ops::Range<usize>>,
+    /// The entities the search finds, in the order of the tree; none without a
+    /// search.
+    found: Vec<Vec<usize>>,
+    /// What is wrong with the search.
+    wrong: Option<String>,
+    folds: Folds,
+}
+
+/// The groups closed and the instances opened by hand, with their names. They
+/// are kept by place, and an edit, an undo or another program's save gives
+/// them others.
+#[derive(Default)]
+struct Folds {
+    /// The document, and how many entities it had.
+    of: (u64, usize),
+    named: Vec<(Vec<usize>, String)>,
+}
+
+/// What an [`Outline`] was made from: the revisions of the tree, the library,
+/// the groups closed and the instances opened, the search, and the files put
+/// away.
+type Of = ([u64; 4], String, Vec<u16>);
+
+struct Line {
+    /// The entity's, or for a part its instance's.
+    path: Vec<usize>,
+    depth: usize,
+    part: Option<Part>,
+    /// Shown for what is under it, not found by the search.
+    above: bool,
+    /// The row of one of the level's files: its path is [`file_row`].
+    file: Option<usize>,
+}
+
+/// A row that is no entity of the document: a part of a prefab instance, shown
+/// and not edited here.
+struct Part {
+    name: String,
+    glyph: &'static str,
+    visible: bool,
+}
+
+impl Outline {
+    /// Bring it up to `app` and its search.
+    pub fn follow(&mut self, app: &mut App) {
+        app.doc.sync();
+        let revs = |app: &App| {
+            [
+                app.doc.tree_rev(),
+                app.lib.rev(),
+                app.collapsed.rev(),
+                app.expanded.rev(),
+            ]
+        };
+        let same =
+            |(r, f, a): &Of| *r == revs(app) && *f == app.hierarchy_filter && *a == app.doc.away();
+        if self.of.as_ref().is_some_and(same) {
+            return;
         }
-        self.all += 1;
-    }
-}
-
-fn collect(
-    app: &App,
-    filter: &str,
-    in_sight: std::ops::Range<usize>,
-    always: Vec<Vec<usize>>,
-) -> Rows {
-    let mut rows = Rows {
-        laid: Vec::new(),
-        all: 0,
-        in_sight,
-        always,
-    };
-    let needle = filter.to_lowercase();
-    fn matches(e: &Entity, needle: &str) -> bool {
-        e.name.to_lowercase().contains(needle) || e.children.iter().any(|c| matches(c, needle))
-    }
-    fn rec<'a>(
-        app: &App,
-        list: impl Iterator<Item = (usize, &'a Entity)>,
-        path: &mut Vec<usize>,
-        depth: usize,
-        needle: &str,
-        rows: &mut Rows,
-    ) {
-        for (i, e) in list {
-            if !needle.is_empty() && !matches(e, needle) {
-                continue;
+        self.folds.follow(app);
+        self.of = Some((revs(app), app.hierarchy_filter.clone(), app.doc.away()));
+        self.lines.clear();
+        self.files.clear();
+        self.found.clear();
+        self.wrong = None;
+        let query = match Query::parse(&app.hierarchy_filter) {
+            Ok(query) => query,
+            Err(e) => {
+                self.wrong = Some(e);
+                return;
             }
-            path.push(i);
-            // Prefab instances start collapsed (their parts are read-only).
-            let expanded = if e.prefab.is_some() {
-                app.expanded.contains(path)
-            } else {
-                !app.collapsed.contains(path) || !needle.is_empty()
-            };
-            rows.push(path, false, || {
-                let (glyph, color) = entity_glyph(e);
-                Row {
-                    path: path.clone(),
-                    depth,
-                    name: e.name.clone(),
-                    glyph,
-                    color,
-                    has_children: !e.children.is_empty() || e.prefab.is_some(),
-                    visible: e.visible,
-                    prefab: e.prefab.as_ref().map(|p| p.path.clone()),
-                    ghost: false,
-                    file: None,
+        };
+        if !query.is_empty() {
+            let mut search = Search::new(&query, &app.lib);
+            app.doc.scene.walk(|path, e| {
+                if search.finds(e) {
+                    self.found.push(path.to_vec());
                 }
             });
-            if expanded {
+            if self.found.is_empty() {
+                return;
+            }
+        }
+        let scene = &app.doc.scene;
+        if scene.parts.is_empty() {
+            self.list(app, &scene.entities, &mut Vec::new());
+            return;
+        }
+        // The level's files, each over its roots.
+        let mut files = vec![Vec::new(); scene.parts.len() + 1];
+        for (i, e) in scene.entities.iter().enumerate() {
+            if let Some(roots) = files.get_mut(usize::from(e.part)) {
+                roots.push((i, e));
+            }
+        }
+        let put_away = app.doc.away();
+        let searching = !self.found.is_empty();
+        for (whose, roots) in files.into_iter().enumerate() {
+            if searching && !roots.iter().any(|(i, _)| self.finds(&[*i]).1) {
+                continue;
+            }
+            let row = file_row(whose);
+            let away = put_away.contains(&(whose as u16));
+            let open = !away && (searching || !app.collapsed.contains(&row));
+            let start = self.lines.len();
+            self.lines.push(Line {
+                path: row,
+                depth: 0,
+                part: None,
+                above: false,
+                file: Some(whose),
+            });
+            if open {
+                for (i, e) in roots {
+                    self.one(app, i, e, &mut Vec::new());
+                }
+            }
+            self.files.push(start..self.lines.len());
+        }
+    }
+
+    /// What the search finds, or what is wrong with it.
+    pub fn found(&self) -> Result<&[Vec<usize>], &str> {
+        match &self.wrong {
+            Some(wrong) => Err(wrong),
+            None => Ok(&self.found),
+        }
+    }
+
+    /// Does the search find the entity at `path`, or something under it?
+    fn finds(&self, path: &[usize]) -> (bool, bool) {
+        let at = self.found.partition_point(|f| f.as_slice() < path);
+        let next = self.found.get(at);
+        let (it, under) = (|f| f == path, |f: &Vec<usize>| f.starts_with(path));
+        (next.is_some_and(it), next.is_some_and(under))
+    }
+
+    /// Add the rows of `list`, under `path`.
+    fn list(&mut self, app: &App, list: &[Entity], path: &mut Vec<usize>) {
+        for (i, e) in list.iter().enumerate() {
+            self.one(app, i, e, path);
+        }
+    }
+
+    /// Add the rows of `e`, number `i` under `path`.
+    fn one(&mut self, app: &App, i: usize, e: &Entity, path: &mut Vec<usize>) {
+        let searching = !self.found.is_empty();
+        // (Under the row of its file, everything is a level to the right.)
+        let shift = usize::from(!app.doc.scene.parts.is_empty());
+        trino_scene::tally::visit();
+        path.push(i);
+        let (it, under) = self.finds(path);
+        if !searching || under {
+            self.lines.push(Line {
+                path: path.clone(),
+                depth: path.len() - 1 + shift,
+                part: None,
+                above: searching && !it,
+                file: None,
+            });
+            // Prefab instances start collapsed (their parts are read-only).
+            let open = if e.prefab.is_some() {
+                app.expanded.contains(path)
+            } else {
+                !app.collapsed.contains(path) || searching
+            };
+            if open {
                 // Prefab contents (read-only preview).
                 if let Some(inst) = &e.prefab
                     && let Ok((root, _)) = app.lib.expand(inst)
                 {
-                    for part in &root.children {
-                        ghost_rows(part, path, depth + 1, rows);
-                    }
+                    self.parts(&root.children, path, path.len() + shift);
                 }
-                // (Boxed: a list in a list has one type.)
-                let below: Box<dyn Iterator<Item = _>> = Box::new(e.children.iter().enumerate());
-                rec(app, below, path, depth + 1, needle, rows);
+                self.list(app, &e.children, path);
             }
-            path.pop();
+        }
+        path.pop();
+    }
+
+    fn parts(&mut self, list: &[Entity], owner: &[usize], depth: usize) {
+        for e in list {
+            self.lines.push(Line {
+                path: owner.to_vec(),
+                depth,
+                part: Some(Part {
+                    name: e.name.clone(),
+                    glyph: entity_glyph(e).0,
+                    visible: e.visible,
+                }),
+                above: false,
+                file: None,
+            });
+            self.parts(&e.children, owner, depth + 1);
         }
     }
-    fn ghost_rows(e: &Entity, owner: &[usize], depth: usize, rows: &mut Rows) {
-        rows.push(owner, true, || Row {
-            path: owner.to_vec(),
-            depth,
-            name: e.name.clone(),
-            glyph: entity_glyph(e).0,
-            color: c::PREFAB.gamma_multiply(0.7),
-            has_children: false,
-            visible: e.visible,
-            prefab: None,
-            ghost: true,
-            file: None,
+
+    /// Which row is the entity's at `path`.
+    fn row_of(&self, path: &[usize]) -> Option<usize> {
+        let in_order = |lines: std::ops::Range<usize>| {
+            let at = lines.start
+                + self.lines[lines.clone()].partition_point(|l| l.path.as_slice() < path);
+            (lines.contains(&at) && self.lines[at].path == path).then_some(at)
+        };
+        if self.files.is_empty() {
+            return in_order(0..self.lines.len());
+        }
+        // (The order is that of the tree within a file, not across them.)
+        self.files.iter().find_map(|f| {
+            let row = (self.lines[f.start].path == path).then_some(f.start);
+            row.or_else(|| in_order(f.start + 1..f.end))
+        })
+    }
+
+    /// Where rows dropped on the edge over line `at` go. The groups that end
+    /// there leave a choice of levels: `level` is the one the pointer is at,
+    /// and `top` the highest there may be. The level of the row it is, too.
+    fn edge(&self, at: usize, level: usize, top: usize) -> Option<(Place, usize)> {
+        // (A file's row ends the rows of the one before, and is no entity.)
+        let entity = |l: &&Line| l.file.is_none();
+        let below = self.lines.get(at).filter(entity);
+        let above = at.checked_sub(1).and_then(|i| self.lines.get(i));
+        let shift = usize::from(!self.files.is_empty());
+        let file = at.checked_sub(1).and_then(|i| {
+            let section = self.files.iter().find(|f| f.contains(&i))?;
+            self.lines[section.start].file
         });
-        for child in &e.children {
-            ghost_rows(child, owner, depth + 1, rows);
+        if !self.files.is_empty() && file.is_none() {
+            return None;
+        }
+        let above = above.filter(entity);
+        let high = above.map_or(0, |l| l.path.len() - 1);
+        let low = below.map_or(0, |l| l.depth - shift).max(top);
+        let level = level.saturating_sub(shift).min(high).max(low);
+        // After the one above at that level, or before the one below. (Among the
+        // parts of a prefab it is neither: they are a level under the instance.)
+        let (path, after) = match above {
+            Some(l) if high >= level => (Some(&l.path[..=level]), 1),
+            _ => (below.map(|l| &l.path[..]), 0),
+        };
+        let Some(path) = path else {
+            // A file with no row under it: among its roots, the last.
+            let place = Place {
+                parent: None,
+                at: usize::MAX,
+                file,
+            };
+            return (!self.files.is_empty()).then_some((place, shift));
+        };
+        let (last, parent) = path.split_last().filter(|(_, p)| p.len() == level)?;
+        let place = Place {
+            parent: (!parent.is_empty()).then(|| parent.to_vec()),
+            at: last + after,
+            file: file.filter(|_| parent.is_empty()),
+        };
+        Some((place, level + shift))
+    }
+
+    /// The entities of the rows from the one at `a` to the one at `b`, first
+    /// `a`; `None` when either has no row. Under a search, those it found: what
+    /// is done to one that is there for them is done to all it hides. (The two
+    /// were pointed at, whatever they are.)
+    fn between(&self, a: &[usize], b: &[usize]) -> Option<Vec<Vec<usize>>> {
+        let (a, b) = (self.row_of(a)?, self.row_of(b)?);
+        let one = |at: usize| {
+            let l = &self.lines[at];
+            let entity = l.part.is_none() && l.file.is_none();
+            (entity && (!l.above || at == a || at == b)).then(|| l.path.clone())
+        };
+        let mut all: Vec<_> = (a.min(b)..=a.max(b)).filter_map(one).collect();
+        if a > b {
+            all.rotate_right(1);
+        }
+        Some(all)
+    }
+
+    /// The rows `in_sight`, and those of the entities in `always` wherever
+    /// they are: the one to scroll to, the one being renamed or dragged.
+    fn rows(&self, app: &App, in_sight: std::ops::Range<usize>, always: &[Vec<usize>]) -> Rows {
+        let all = self.lines.len();
+        let mut lay: Vec<usize> = (in_sight.start.min(all)..in_sight.end.min(all)).collect();
+        lay.extend(always.iter().filter_map(|p| self.row_of(p)));
+        lay.sort_unstable();
+        lay.dedup();
+        let row = |at: usize| {
+            let line = &self.lines[at];
+            let path = line.path.clone();
+            if let Some(whose) = line.file {
+                let scene = &app.doc.scene;
+                let part = whose.checked_sub(1).and_then(|i| scene.parts.get(i));
+                let away = app.doc.away().contains(&(whose as u16));
+                let has_roots = scene.entities.iter().any(|e| usize::from(e.part) == whose);
+                return Some(Row {
+                    path,
+                    depth: 0,
+                    name: part.unwrap_or(&scene.name).clone(),
+                    glyph: icon::FILE,
+                    color: c::TEXT_WEAK,
+                    has_children: has_roots && !away,
+                    visible: !away,
+                    prefab: None,
+                    ghost: false,
+                    above: false,
+                    file: Some(whose),
+                });
+            }
+            if let Some(part) = &line.part {
+                return Some(Row {
+                    path,
+                    depth: line.depth,
+                    name: part.name.clone(),
+                    glyph: part.glyph,
+                    color: c::PREFAB.gamma_multiply(0.7),
+                    has_children: false,
+                    visible: part.visible,
+                    prefab: None,
+                    ghost: true,
+                    above: false,
+                    file: None,
+                });
+            }
+            let e = app.doc.scene.get(&path)?;
+            let (glyph, color) = entity_glyph(e);
+            Some(Row {
+                path,
+                depth: line.depth,
+                name: e.name.clone(),
+                glyph,
+                color,
+                has_children: !e.children.is_empty() || e.prefab.is_some(),
+                visible: e.visible,
+                prefab: e.prefab.as_ref().map(|p| p.path.clone()),
+                ghost: false,
+                above: line.above,
+                file: None,
+            })
+        };
+        let laid = lay.into_iter().filter_map(|at| Some((at, row(at)?)));
+        Rows {
+            laid: laid.collect(),
+            all,
         }
     }
-    let scene = &app.doc.scene;
-    let roots = scene.entities.iter().enumerate();
-    if scene.parts.is_empty() {
-        rec(app, roots, &mut Vec::new(), 0, &needle, &mut rows);
-        return rows;
-    }
-    // The level's files, each over its roots.
-    let mut files: Vec<Vec<(usize, &Entity)>> = vec![Vec::new(); scene.parts.len() + 1];
-    for (i, e) in roots {
-        files[usize::from(e.part)].push((i, e));
-    }
-    let put_away = app.doc.away();
-    for (whose, roots) in files.into_iter().enumerate() {
-        let part = whose.checked_sub(1);
-        if !needle.is_empty() && !roots.iter().any(|(_, e)| matches(e, &needle)) {
-            continue;
-        }
-        let away = put_away.contains(&(whose as u16));
-        let row = file_row(whose);
-        let open = !away && (!app.collapsed.contains(&row) || !needle.is_empty());
-        rows.push(&row, true, || Row {
-            path: row.clone(),
-            depth: 0,
-            name: part.map_or(&scene.name, |i| &scene.parts[i]).clone(),
-            glyph: icon::FILE,
-            color: c::TEXT_WEAK,
-            has_children: !roots.is_empty() && !away,
-            visible: !away,
-            prefab: None,
-            ghost: false,
-            file: Some(whose),
-        });
-        if open {
-            rec(
-                app,
-                roots.into_iter(),
-                &mut Vec::new(),
-                1,
-                &needle,
-                &mut rows,
-            );
-        }
-    }
-    rows
 }
+
+impl Folds {
+    /// Whatever was folded and has another place now is folded there.
+    fn follow(&mut self, app: &mut App) {
+        let of = (app.doc.id(), app.doc.entities());
+        let scene = &app.doc.scene;
+        let gone = |(p, name): &&(Vec<usize>, String)| scene.draw_name(p).as_ref() != Some(name);
+        if self.of.0 == of.0 && self.named.iter().any(|f| gone(&f)) {
+            // By its path of names, or by its name when only one has it.
+            let mut now: HashMap<String, Option<Vec<usize>>> = HashMap::new();
+            scene.walk(|p, e| {
+                let path = scene.draw_name(p).expect("it is there");
+                now.entry(path).or_insert_with(|| Some(p.to_vec()));
+                let name = now.entry(format!("/{}", e.name));
+                name.and_modify(|p| *p = None)
+                    .or_insert_with(|| Some(p.to_vec()));
+            });
+            let mut moves = Vec::new();
+            for (p, name) in self.named.iter().filter(gone) {
+                let last = &name[name.rfind('/').map_or(0, |i| i + 1)..];
+                let to = now.get(name).or_else(|| now.get(&format!("/{last}")));
+                // (With as many entities as before, it has another name.)
+                let to = to
+                    .cloned()
+                    .flatten()
+                    .or((self.of.1 == of.1).then(|| p.clone()));
+                moves.push((p.clone(), to));
+            }
+            for set in [&mut app.collapsed, &mut app.expanded] {
+                // (All of them out before any goes in: two may change places.)
+                let mine: Vec<_> = moves.iter().filter(|(p, _)| set.contains(p)).collect();
+                for (p, _) in &mine {
+                    set.remove(p);
+                }
+                set.extend(mine.into_iter().filter_map(|(_, to)| to.clone()));
+            }
+        }
+        let all = app.collapsed.iter().chain(app.expanded.iter());
+        let named = all.filter_map(|p| Some((p.clone(), app.doc.scene.draw_name(p)?)));
+        (self.of, self.named) = (of, named.collect());
+    }
+}
+
+/// What the search's box says of its grammar.
+const SEARCH_HELP: &str = "Words of the name, and what else an entity has to have:\n\
+     tag:hazard   kind:patrol   has:light\n\
+     field:speed   field:speed>3   field:to=gate\n\
+     * is any text, and quotes hold what has spaces: tag:\"two words\"\n\
+     Enter selects everything it finds";
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // A search belongs to the document it was typed in. Kept across a
@@ -225,8 +523,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // per selection: a group closed by hand afterwards stays closed.
     let reveal = app
         .doc
-        .selected
-        .clone()
+        .sel
+        .active()
+        .cloned()
         .filter(|s| app.hierarchy_revealed.as_ref() != Some(s));
     if let Some(sel) = &reveal {
         app.open_ancestors(sel);
@@ -234,11 +533,16 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     // One try per selection, whether or not its row is drawn (the search
     // may hide it): a second one would reopen, on every frame, a group the
     // person closes.
-    app.hierarchy_revealed = app.doc.selected.clone();
+    app.hierarchy_revealed = app.doc.sel.active().cloned();
     ui.horizontal(|ui| {
         let w = ui.available_width() - 34.0;
         ui.allocate_ui(Vec2::new(w, 26.0), |ui| {
-            theme::search_box(ui, &mut app.hierarchy_filter, "Search entities…");
+            let r = theme::search_box(ui, &mut app.hierarchy_filter, "Search entities…");
+            let entered = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if entered && !app.hierarchy_filter.trim().is_empty() {
+                app.cmds.push(Cmd::SelectMatching);
+            }
+            r.on_hover_text(SEARCH_HELP);
         });
         ui.menu_button(RichText::new(icon::PLUS).size(16.0), |ui| {
             create_menu(app, ui, None);
@@ -248,7 +552,20 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     });
     ui.add_space(6.0);
 
-    let filter = app.hierarchy_filter.clone();
+    let mut outline = std::mem::take(&mut app.outline);
+    outline.follow(app);
+    let searching = !app.hierarchy_filter.trim().is_empty();
+    if !outline.found.is_empty() {
+        ui.horizontal(|ui| {
+            let n = outline.found.len();
+            let found = format!("{n} found");
+            ui.label(RichText::new(found).size(12.0).color(c::TEXT_WEAK));
+            if ui.small_button("Select All Matching").clicked() {
+                app.cmds.push(Cmd::SelectMatching);
+            }
+        });
+        ui.add_space(2.0);
+    }
     let row_h = 24.0;
     let gap = ui.spacing().item_spacing.y;
     let in_sight = if app.doc.entities() <= ALL_ROWS {
@@ -261,10 +578,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let always = [
         reveal.clone(),
         app.renaming.as_ref().map(|(p, _)| p.clone()),
-        egui::DragAndDrop::payload::<RowDrag>(ui.ctx()).map(|d| d.0.clone()),
+        egui::DragAndDrop::payload::<RowDrag>(ui.ctx()).map(|d| d.row.clone()),
     ];
-    let always = always.into_iter().flatten().collect();
-    let rows = collect(app, &filter, in_sight, always);
+    let always: Vec<_> = always.into_iter().flatten().collect();
+    let rows = outline.rows(app, in_sight, &always);
+    app.outline = outline;
     #[cfg(test)]
     {
         app.tally.rows = rows.laid.len();
@@ -314,21 +632,25 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 });
             }
         } else {
-            theme::empty_state(ui, icon::MAGNIFYING_GLASS, "No matches", "Try another name");
+            let (title, why) = match &app.outline.wrong {
+                Some(e) => ("Not a search", e.as_str()),
+                None => ("No matches", "Try another name"),
+            };
+            theme::empty_state(ui, icon::MAGNIFYING_GLASS, title, why);
         }
     }
 
     let mut toggles: Vec<Vec<usize>> = Vec::new();
     let mut expand_toggle: Option<(Vec<usize>, bool)> = None;
     let mut rename_commit: Option<(Vec<usize>, String)> = None;
-    let selected = app.doc.selected.clone();
+    let selected = app.doc.sel.active().cloned();
     // The rows laid out that are selected. (The selection can be as long as
     // the list.)
-    let laid: std::collections::HashSet<&[usize]> =
-        rows.laid.iter().map(|(_, r)| r.path.as_slice()).collect();
-    let extra: std::collections::HashSet<&[usize]> = app
+    let laid: HashSet<&[usize]> = rows.laid.iter().map(|(_, r)| r.path.as_slice()).collect();
+    let extra: HashSet<&[usize]> = app
         .doc
-        .extra
+        .sel
+        .others()
         .iter()
         .filter_map(|p| laid.get(p.as_slice()).copied())
         .collect();
@@ -347,6 +669,9 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         }
     };
     let mut next = 0;
+    // (A prefab has one root.)
+    let top = usize::from(app.doc.is_prefab());
+    let mut landing = None;
     for (at, row) in &rows.laid {
         skip(ui, at - next);
         next = at + 1;
@@ -390,9 +715,45 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 c::ACCENT.gamma_multiply(t_sel),
             );
         }
+        // Rows go under this one, or on the edge between it and the next.
+        let mut place = None;
+        if let Some(drag) = resp.dnd_hover_payload::<RowDrag>()
+            && let Some(at_pointer) = ui.ctx().pointer_latest_pos()
+        {
+            let part = (at_pointer.y - rect.min.y) / rect.height();
+            let level = ((at_pointer.x - rect.min.x - LEFT) / STEP).max(0.0) as usize;
+            let edge = match part {
+                p if p < 0.25 => Some((*at, rect.min.y - gap * 0.5)),
+                p if p > 0.75 => Some((at + 1, rect.max.y + gap * 0.5)),
+                _ => None,
+            };
+            let to = match edge {
+                Some((line, y)) => {
+                    let edge = app.outline.edge(line, level, top);
+                    edge.map(|(to, level)| (to, Some((level, y))))
+                }
+                None if row.ghost => None,
+                None => {
+                    let place = Place {
+                        parent: Some(row.path.clone()),
+                        at: usize::MAX,
+                        file: None,
+                    };
+                    Some((place, None))
+                }
+            };
+            place = to.map(|(to, line)| (drag.fits(&to), to, line));
+            if place.as_ref().is_none_or(|(fits, ..)| !fits) {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::NoDrop);
+            }
+            if let Some((true, _, Some((level, y)))) = &place {
+                let x = rect.min.x + LEFT + *level as f32 * STEP;
+                landing = Some((Pos2::new(x, *y), rect.max.x));
+            }
+        }
         // Drop target highlight: a material goes on a model, the others on
         // any row.
-        let over = resp.dnd_hover_payload::<RowDrag>().is_some()
+        let over = matches!(place, Some((true, _, None)))
             || (resp.dnd_hover_payload::<AssetPayload>()).is_some_and(|p| match *p {
                 AssetPayload::Material(_) => {
                     let platform = app.scene_view.target();
@@ -410,14 +771,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             );
         }
 
-        let x0 = rect.min.x + 6.0 + row.depth as f32 * 14.0;
+        let x0 = rect.min.x + LEFT - 20.0 + row.depth as f32 * STEP;
         let cy = rect.center().y;
         // Expander caret.
         if row.has_children && !row.ghost {
             let open = if row.prefab.is_some() {
                 app.expanded.contains(&row.path)
             } else {
-                !app.collapsed.contains(&row.path) || !filter.is_empty()
+                !app.collapsed.contains(&row.path) || searching
             };
             let caret = Rect::from_center_size(Pos2::new(x0 + 6.0, cy), Vec2::splat(16.0));
             let cresp = ui.interact(caret, id.with("caret"), Sense::click());
@@ -440,7 +801,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 expand_toggle = Some((row.path.clone(), row.prefab.is_some()));
             }
         }
-        let alpha = if row.visible { 1.0 } else { 0.4 };
+        let alpha = if row.visible && !row.above { 1.0 } else { 0.4 };
         painter.text(
             Pos2::new(x0 + 20.0, cy),
             egui::Align2::LEFT_CENTER,
@@ -553,6 +914,24 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             }
         }
 
+        if let Some(drag) = theme::dropped::<RowDrag>(&resp)
+            && let Some((_, to, _)) = place
+            && to.parent.as_ref() != Some(&drag.row)
+        {
+            let paths = drag.paths.clone();
+            app.cmds.push(match to.file {
+                Some(whose) => Cmd::MoveInFile {
+                    paths,
+                    at: to.at,
+                    whose,
+                },
+                None => Cmd::Move {
+                    paths,
+                    to: to.parent,
+                    at: to.at,
+                },
+            });
+        }
         if row.ghost {
             if resp.clicked() {
                 app.cmds.push(Cmd::Select(Some(row.path.clone())));
@@ -560,26 +939,33 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             continue;
         }
         if resp.clicked() {
-            let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
-            app.cmds.push(if additive {
-                Cmd::ToggleSelect(row.path.clone())
-            } else {
-                Cmd::Select(Some(row.path.clone()))
+            let held = ui.input(|i| i.modifiers);
+            let from = selected.as_deref().filter(|_| held.shift);
+            let range = from.and_then(|from| app.outline.between(from, &row.path));
+            app.cmds.push(match range {
+                Some(mut range) => {
+                    if held.command {
+                        let known: HashSet<Vec<usize>> = range.iter().cloned().collect();
+                        let more = app.doc.selection().into_iter();
+                        range.extend(more.filter(|p| !known.contains(p)));
+                    }
+                    Cmd::SelectMany(range)
+                }
+                None if held.command => Cmd::ToggleSelect(row.path.clone()),
+                None => Cmd::Select(Some(row.path.clone())),
             });
         }
         if resp.double_clicked() {
             app.renaming = Some((row.path.clone(), row.name.clone()));
         }
         if resp.drag_started() {
-            resp.dnd_set_drag_payload(RowDrag(row.path.clone()));
-        }
-        if let Some(p) = crate::theme::dropped::<RowDrag>(&resp)
-            && p.0 != row.path
-        {
-            app.cmds.push(Cmd::Reparent {
-                from: p.0.clone(),
-                to: Some(row.path.clone()),
-            });
+            // The whole selection goes when the row is in it.
+            let paths = match is_sel {
+                true => top_level(&app.doc.selection()),
+                false => vec![row.path.clone()],
+            };
+            let row = row.path.clone();
+            resp.dnd_set_drag_payload(RowDrag { row, paths });
         }
         if let Some(p) = crate::theme::dropped::<AssetPayload>(&resp) {
             // Asset dropped on a row: create it as a child.
@@ -594,12 +980,33 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     }
 
     skip(ui, rows.all - next);
+    // The line between two rows starts at the level it is of.
+    if let Some((at, right)) = landing {
+        let painter = ui.painter();
+        let line = Stroke::new(2.0, c::ACCENT);
+        painter.line_segment([at + Vec2::new(4.0, 0.0), Pos2::new(right, at.y)], line);
+        painter.circle_stroke(at, 4.0, line);
+    }
+    if let Some(drag) = egui::DragAndDrop::payload::<RowDrag>(ui.ctx())
+        && drag.paths.len() > 1
+        && let Some(at) = ui.ctx().pointer_latest_pos()
+    {
+        let layer = egui::LayerId::new(egui::Order::Tooltip, ui.id().with("dragged"));
+        let painter = ui.ctx().layer_painter(layer);
+        let text = format!("{} entities", drag.paths.len());
+        let font = egui::FontId::proportional(12.0);
+        let text = painter.layout_no_wrap(text, font, Color32::WHITE);
+        let at = at + Vec2::new(14.0, 10.0);
+        let back = Rect::from_min_size(at, text.size()).expand2(Vec2::new(6.0, 3.0));
+        painter.rect_filled(back, CornerRadius::same(5), c::ACCENT_SOFT);
+        painter.galley(at, text, Color32::WHITE);
+    }
 
     // Empty area: drop to unparent, click to deselect.
     let rest = ui.available_rect_before_wrap();
     let rest = Rect::from_min_size(rest.min, Vec2::new(rest.width(), rest.height().max(40.0)));
     let resp = ui.interact(rest, ui.id().with("hier-empty"), Sense::click());
-    if resp.dnd_hover_payload::<RowDrag>().is_some() {
+    if top == 0 && resp.dnd_hover_payload::<RowDrag>().is_some() {
         ui.painter().rect_stroke(
             rest.shrink(2.0),
             CornerRadius::same(6),
@@ -614,10 +1021,11 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             c::TEXT_WEAK,
         );
     }
-    if let Some(p) = crate::theme::dropped::<RowDrag>(&resp) {
-        app.cmds.push(Cmd::Reparent {
-            from: p.0.clone(),
+    if let Some(drag) = theme::dropped::<RowDrag>(&resp) {
+        app.cmds.push(Cmd::Move {
+            paths: drag.paths.clone(),
             to: None,
+            at: usize::MAX,
         });
     }
     if resp.clicked() {
@@ -626,7 +1034,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     resp.context_menu(|ui| create_menu(app, ui, None));
 
     for p in toggles {
-        if let Some(e) = app.doc.scene.get_mut(&p) {
+        if let Some(mut e) = app.doc.scene.own(&p) {
             e.visible = !e.visible;
         }
     }
@@ -643,7 +1051,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         app.renaming = None;
     }
     if let Some((p, name)) = rename_commit
-        && let Some(e) = app.doc.scene.get_mut(&p)
+        && let Some(mut e) = app.doc.scene.own(&p)
         && !name.trim().is_empty()
     {
         e.name = name.trim().to_string();
@@ -664,8 +1072,28 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
             .unwrap_or_default();
         app.renaming = Some((path.to_vec(), name));
     }
+    // On a row of the selection they do it to all of it.
+    let of_all = app.doc.sel.iter().any(|p| p == path);
+    let and_select = || (!of_all).then(|| Cmd::Select(Some(path.to_vec())));
     if ui.button(format!("{}  Duplicate", icon::COPY)).clicked() {
-        app.cmds.push(Cmd::Duplicate(path.to_vec()));
+        app.cmds.push(match of_all {
+            true => Cmd::DuplicateSelection,
+            false => Cmd::Duplicate(path.to_vec()),
+        });
+    }
+    if ui
+        .button(format!("{}  Duplicate in Place", icon::COPY_SIMPLE))
+        .clicked()
+    {
+        app.cmds.extend(and_select());
+        app.cmds.push(Cmd::DuplicateInPlace);
+    }
+    if ui
+        .button(format!("{}  Select Children", icon::TREE_STRUCTURE))
+        .clicked()
+    {
+        app.cmds.extend(and_select());
+        app.cmds.push(Cmd::SelectChildren);
     }
     if ui
         .button(format!("{}  Frame in view", icon::CROSSHAIR))
@@ -674,7 +1102,10 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
         app.cmds.push(Cmd::Focus(path.to_vec()));
     }
     if ui.button(format!("{}  Copy as RON", icon::CODE)).clicked() {
-        app.cmds.push(Cmd::Copy(path.to_vec()));
+        app.cmds.push(match of_all {
+            true => Cmd::CopySelection,
+            false => Cmd::Copy(path.to_vec()),
+        });
     }
     ui.menu_button(format!("{}  Create child", icon::PLUS), |ui| {
         create_menu(app, ui, Some(path.to_vec()));
@@ -738,7 +1169,10 @@ fn context_menu(app: &mut App, ui: &mut egui::Ui, path: &[usize], prefab: Option
         .button(RichText::new(format!("{}  Delete", icon::TRASH)).color(c::ERROR))
         .clicked()
     {
-        app.cmds.push(Cmd::Delete(path.to_vec()));
+        app.cmds.push(match of_all {
+            true => Cmd::DeleteSelection,
+            false => Cmd::Delete(path.to_vec()),
+        });
     }
 }
 
@@ -752,9 +1186,8 @@ fn file_name(app: &App, whose: usize) -> String {
 /// What goes along when the row at `path` goes to a file: the selection it is
 /// in, or it alone.
 fn moved_with(app: &App, path: &[usize]) -> Vec<Vec<usize>> {
-    let selected = app.doc.selection();
-    match selected.iter().any(|p| p == path) {
-        true => selected,
+    match app.doc.sel.iter().any(|p| p == path) {
+        true => top_level(&app.doc.selection()),
         false => vec![path.to_vec()],
     }
 }
@@ -852,8 +1285,8 @@ fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: 
              and exported with the others",
         );
     }
-    if let Some(p) = theme::dropped::<RowDrag>(&resp) {
-        app.cmds.push(Cmd::MoveToFile(moved_with(app, &p.0), whose));
+    if let Some(drag) = theme::dropped::<RowDrag>(&resp) {
+        app.cmds.push(Cmd::MoveToFile(drag.paths.clone(), whose));
     }
     if resp.clicked() && broken.is_none() && row.visible {
         app.cmds.push(Cmd::ActiveFile(whose));
@@ -932,7 +1365,8 @@ pub fn new_light(spot: bool, floor: [f32; 3]) -> Entity {
 
 /// An entity that plays the effect `particles/<name>` (issue #339).
 pub fn new_effect(name: &str, at: [f32; 3]) -> Entity {
-    let mut e = Entity::new(name).at(at);
+    // (Its folder is the effect's: a `/` in a name is a level of the tree.)
+    let mut e = Entity::new(name.rsplit('/').next().unwrap_or(name)).at(at);
     e.particles = Some(trino_scene::ParticlesComponent::new(format!(
         "particles/{name}"
     )));
@@ -1129,5 +1563,156 @@ pub fn capitalize(s: &str) -> String {
     match c.next() {
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use trino_scene::clip::{Clip, Refs};
+    use trino_scene::{Library, Scene};
+
+    use super::*;
+
+    /// `a(a0 a1(x(y)) a2) b(b0) c(c0) d(d0)`, `c` closed and `d` an instance
+    /// with two parts in sight.
+    fn scene() -> Scene {
+        fn with(name: &str, children: Vec<Entity>) -> Entity {
+            let mut e = Entity::new(name);
+            e.children = children;
+            e
+        }
+        let one = |name: &str| with(name, Vec::new());
+        let x = with("x", vec![one("y")]);
+        let a = vec![one("a0"), with("a1", vec![x]), one("a2")];
+        let mut s = Scene::new("s");
+        s.entities = vec![
+            with("a", a),
+            with("b", vec![one("b0")]),
+            with("c", vec![one("c0")]),
+            one("d"),
+        ];
+        s
+    }
+
+    fn outline(s: &Scene) -> Outline {
+        let mut o = Outline::default();
+        s.walk(|path, e| {
+            let mut line = |part: Option<Part>, depth: usize| {
+                o.lines.push(Line {
+                    path: path.to_vec(),
+                    depth,
+                    part,
+                    above: false,
+                    file: None,
+                })
+            };
+            if e.name == "c0" {
+                return;
+            }
+            line(None, path.len() - 1);
+            for name in ["p", "q"].iter().filter(|_| e.name == "d") {
+                let part = Part {
+                    name: name.to_string(),
+                    glyph: "",
+                    visible: true,
+                };
+                line(Some(part), path.len());
+            }
+        });
+        o
+    }
+
+    /// What is dropped on an edge has its row there, at the level the line
+    /// says, whichever edge and level are pointed at.
+    #[test]
+    fn what_is_dropped_on_an_edge_comes_out_there() {
+        let s = scene();
+        let lines = outline(&s).lines.len();
+        let mut levels = 0;
+        for at in 0..=lines {
+            let mut seen = HashSet::new();
+            for pointed in 0..6 {
+                let Some((place, level)) = outline(&s).edge(at, pointed, 0) else {
+                    // Among the parts of `d`, and over the first of them.
+                    assert!(at + 2 == lines || at + 1 == lines, "edge {at}");
+                    continue;
+                };
+                let mut after = s.clone();
+                let new = Clip {
+                    entities: vec![Entity::new("new")],
+                    from: vec!["new".into()],
+                };
+                let (parent, lib) = (place.parent.as_deref(), Library::default());
+                let put = new
+                    .paste(&mut after, parent, place.at, Refs::Scene, &lib)
+                    .expect("its parent");
+                let after = outline(&after);
+                assert_eq!(after.row_of(&put[0]), Some(at), "edge {at}, {pointed}");
+                assert_eq!(after.lines[at].depth, level, "edge {at}, {pointed}");
+                seen.insert(level);
+            }
+            levels += seen.len();
+            // As near to the one pointed at as there is.
+            if let Some((_, level)) = outline(&s).edge(at, 1, 0) {
+                let near = seen.iter().map(|l| l.abs_diff(1)).min();
+                assert_eq!(near, Some(level.abs_diff(1)));
+            }
+        }
+        // One at each edge but two; under `y` two groups end, one under `a2` and
+        // one under `b0`.
+        assert_eq!(levels, lines + 1 - 2 + 2 + 1 + 1);
+    }
+
+    /// In a prefab nothing goes over the root, nor after it.
+    #[test]
+    fn a_prefab_has_no_edge_beside_its_root() {
+        let mut s = scene();
+        s.entities.truncate(1);
+        let o = outline(&s);
+        assert!(o.edge(0, 0, 1).is_none());
+        for at in 1..=o.lines.len() {
+            let (place, level) = o.edge(at, 0, 1).unwrap();
+            assert!(level > 0 && place.parent.is_some());
+        }
+        s.entities[0].children.clear();
+        assert!(outline(&s).edge(1, 0, 1).is_none());
+    }
+
+    /// From one row to another, upward too, the first asked for in front.
+    #[test]
+    fn a_range_starts_with_the_first_row() {
+        let o = outline(&scene());
+        let between = |a: &[usize], b: &[usize]| o.between(a, b);
+        let down = between(&[0, 1], &[1]).unwrap();
+        let want: Vec<Vec<usize>> = vec![
+            vec![0, 1],
+            vec![0, 1, 0],
+            vec![0, 1, 0, 0],
+            vec![0, 2],
+            vec![1],
+        ];
+        assert_eq!(down, want);
+        let up = between(&[1], &[0, 1]).unwrap();
+        assert_eq!((up.len(), &up[0]), (5, &vec![1]));
+        assert_eq!(up[1..], want[..4]);
+        // One with no row, and an instance with its parts.
+        assert!(between(&[2, 0], &[1]).is_none());
+        assert_eq!(between(&[2], &[3]).unwrap(), [vec![2], vec![3]]);
+        // Under a search a row that is there for others is not of it, unless it
+        // is one of the two.
+        let mut o = o;
+        for l in &mut o.lines {
+            l.above = [&[0][..], &[0, 1], &[1]].contains(&&l.path[..]);
+        }
+        let between = |a: &[usize], b: &[usize]| o.between(a, b).unwrap();
+        let under = [vec![0, 1, 0], vec![0, 1, 0, 0], vec![0, 2]];
+        assert_eq!(
+            between(&[0, 0], &[1, 0]),
+            [&[vec![0, 0]], &under[..], &[vec![1, 0]]].concat()
+        );
+        assert_eq!(
+            between(&[1], &[0, 1]),
+            [&[vec![1], vec![0, 1]], &under[..]].concat()
+        );
     }
 }

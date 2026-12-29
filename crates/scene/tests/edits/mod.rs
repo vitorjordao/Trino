@@ -13,7 +13,7 @@ use trino_scene::{
     AnimComponent, BlockOverride, BlockRef, CameraComponent, ColliderComponent, Entity,
     LampShadowDef, Library, LightComponent, MaterialDef, ModelComponent, Override,
     ParticlesComponent, Prefab, PrefabInstance, PropField, PropValue, PropsComponent, Scene,
-    SpriteComponent, Target, Variant, VisComponent,
+    SpriteComponent, Swap, Target, TransformOverride, Variant, VisComponent,
 };
 
 /// xorshift64.
@@ -96,7 +96,19 @@ pub fn world() -> World {
         fields: vec![field("of", PropValue::Entity(".".into()))],
     });
     lamp.children.push(bulb);
-    lib.prefabs.insert("prefabs/post".into(), Prefab::new(lamp));
+    // (And a variant of it, whose bulb is higher.)
+    let mut tall = PrefabInstance::new("prefabs/post");
+    tall.overrides.push(Override {
+        target: "bulb".into(),
+        transform: TransformOverride {
+            pos: Some([0.0, 4.0, 0.0]),
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    lib.prefabs
+        .insert("prefabs/tall".into(), Prefab::variant(tall));
+    lib.insert_prefab("prefabs/post", Prefab::new(lamp));
     lib.materials
         .insert("materials/red".into(), MaterialDef::default());
     lib.props_schema = Some(schema());
@@ -257,9 +269,9 @@ impl World {
                 e.platforms.n64 = Some(v);
             }
             23 => {
-                let path = dice.mostly(&["prefabs/post", "prefabs/lamp"], "prefabs/none");
-                let mut p = PrefabInstance::new(path);
-                p.overrides.push(Override {
+                let good = ["prefabs/post", "prefabs/lamp", "prefabs/tall"];
+                let mut p = PrefabInstance::new(dice.mostly(&good, "prefabs/none"));
+                let mut o = Override {
                     target: dice.mostly(&["bulb"], "gone").into(),
                     visible: Some(dice.roll(2) == 0),
                     blocks: vec![BlockOverride {
@@ -268,7 +280,34 @@ impl World {
                         ..Default::default()
                     }],
                     ..Default::default()
-                });
+                };
+                // What an instance does with a whole component, or a part.
+                match dice.roll(9) {
+                    0 => o.model = Some(Swap::Replace(ModelComponent::new("models/crate"))),
+                    1 => o.model = Some(Swap::Remove),
+                    2 => o.light = Some(Swap::Replace(LightComponent::default())),
+                    3 => o.light = Some(Swap::Remove),
+                    4 => o.removed = true,
+                    5..=6 => {
+                        let mut more = Entity::new("more").at([dice.number(), 0.0, 0.0]);
+                        more.model = Some(ModelComponent::new("models/crate"));
+                        let next = dice.mostly(&["./bulb", "."], "./gone").into();
+                        more.props = Some(PropsComponent {
+                            kind: "home".into(),
+                            enabled: true,
+                            fields: vec![field("next", PropValue::Entity(next))],
+                        });
+                        if dice.roll(2) == 0 {
+                            let mut post = Entity::new("post");
+                            post.prefab = Some(PrefabInstance::new("prefabs/post"));
+                            more.children.push(post);
+                        }
+                        o.target = dice.mostly(&["", "bulb"], "gone").into();
+                        o.added.push(more);
+                    }
+                    _ => {}
+                }
+                p.overrides.push(o);
                 e.prefab = (dice.roll(3) > 0).then_some(p);
             }
             24 => e.sprite = Some(SpriteComponent::new("sprites/none")),
@@ -305,9 +344,9 @@ impl World {
                 e.camera = (dice.roll(4) > 0).then_some(c);
             }
             _ => {
-                let own = (std::mem::take(&mut e.children), e.name.clone());
+                let own = (std::mem::take(&mut e.children), e.name.clone(), e.part);
                 *e = dice.of(&self.donors).clone();
-                (e.children, e.name) = own;
+                (e.children, e.name, e.part) = own;
             }
         }
     }
@@ -388,7 +427,7 @@ impl World {
                 };
                 part.transform.pos[1] = dice.number();
                 let post = "prefabs/post".to_string();
-                self.lib.prefabs.insert(post, Prefab::new(root));
+                self.lib.insert_prefab(post, Prefab::new(root));
             }
             1 => {
                 let red = self.lib.materials.get_mut("materials/red").unwrap();

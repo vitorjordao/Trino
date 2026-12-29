@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use trino_scene::level::{clear, part_scene, places, read_part};
 use trino_scene::{Entity, Scene};
 
-use crate::doc::Doc;
+use crate::doc::{Doc, Saving};
 use crate::edits::Dice;
 use crate::parts::Outside;
 
@@ -347,7 +347,7 @@ impl Game {
     fn save(&mut self) {
         let before = NAMES.map(|name| self.disk(name));
         let (dirty, had_unheard) = (self.doc.dirty(), !self.unheard.is_empty());
-        let saved = self.doc.save();
+        let saved = self.doc.save(Saving::Asked);
         let after = NAMES.map(|name| self.disk(name));
         let wrote = match saved {
             Err(why) => {
@@ -430,7 +430,13 @@ impl Game {
         for (name, scene) in &shown {
             if self.says(name).as_ref() != Some(scene) {
                 assert!(self.doc.dirty(), "{name} is another on disk, and clean");
-                assert!(unsaved.contains(&self.file(name)), "{name}: {unsaved:?}");
+                // (Or that it is broken there, with no edit of ours.)
+                let file = self.file(name).display().to_string();
+                let said = self.doc.never_saved().iter().any(|w| w.starts_with(&file));
+                assert!(
+                    unsaved.contains(&self.file(name)) || said,
+                    "{name}: {unsaved:?}"
+                );
             }
         }
         for (i, name) in self.doc.scene.parts.iter().enumerate() {

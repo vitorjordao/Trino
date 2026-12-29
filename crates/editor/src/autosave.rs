@@ -79,7 +79,7 @@ pub struct Left {
     /// The file on disk is not the one these edits were made on.
     pub moved_on: bool,
     /// The text of that one, as a number.
-    base: u64,
+    pub(crate) base: u64,
     /// The dead editor's folder.
     pub session: PathBuf,
 }
@@ -161,7 +161,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 
 fn write_index(dir: &Path, docs: Vec<Entry>) -> std::io::Result<()> {
     let version = VERSION;
-    let text = ron::ser::to_string_pretty(&Index { version, docs }, Default::default());
+    let text = ron::ser::to_string_pretty(&Index { version, docs }, trino_scene::pretty_config());
     write_whole(&dir.join(INDEX), &text.map_err(std::io::Error::other)?)
 }
 
@@ -1229,12 +1229,13 @@ mod tests {
             for step in 0..200 {
                 let at = dice.path(&front.scene);
                 match dice.roll(16) {
-                    0..=8 => w.change(front.scene.get_mut(&at).unwrap(), &mut dice),
+                    0..=4 => w.change(front.scene.get_mut(&at).unwrap(), &mut dice),
+                    5..=8 => w.change(&mut front.scene.own(&at).unwrap(), &mut dice),
                     9 => w.arrange(&mut front.scene, &mut dice),
                     10 => w.set(&mut front.scene, &mut dice),
                     11 => _ = front.undo(),
                     12 => _ = front.redo(),
-                    13 => _ = front.save().unwrap(),
+                    13 => _ = front.save(crate::doc::Saving::Asked).unwrap(),
                     14 => {
                         let mut disk = front.scene.clone();
                         w.arrange(&mut disk, &mut dice);
@@ -1382,7 +1383,7 @@ mod tests {
             let root = PathBuf::from(root);
             let _a = keep(&root, &[doc(&root, "scenes/a.scene.ron", 7.0)]);
             std::fs::write(root.join("ready"), "").unwrap();
-            std::thread::sleep(Duration::from_secs(60));
+            std::thread::sleep(Duration::from_secs(240));
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -1397,8 +1398,10 @@ mod tests {
             .unwrap();
         let from = Instant::now();
         while !tmp.path().join("ready").exists() {
+            // (A new process that writes to a disk others are busy with: its own time, not a budget.)
+            assert_eq!(victim.try_wait().unwrap(), None, "it ended by itself");
             assert!(
-                from.elapsed() < Duration::from_secs(30),
+                from.elapsed() < Duration::from_secs(180),
                 "it never got ready"
             );
             std::thread::sleep(Duration::from_millis(10));

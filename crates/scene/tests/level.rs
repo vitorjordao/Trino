@@ -3,8 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
+use trino_scene::clip::{Clip, Refs};
 use trino_scene::level::{
-    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, without_parts,
+    Level, listed_parts, part_file, part_name_problem, parts_of, places, real_file, real_files,
+    without_parts,
 };
 use trino_scene::{
     Entity, Library, Prefab, Resolved, SCENE_VERSION, Scene, Target, bake, codegen, resolve_for,
@@ -275,8 +277,113 @@ fn an_entity_remade_stays_in_its_file() {
         (&scene.entities[4].name, scene.entities[4].part),
         (&rock, 3)
     );
+    // Worked on as entities and closed, or refused: where it is, also when it
+    // was given to another file meanwhile.
+    let own_tag = |s: &mut Scene| s.entities[3].children[0].tags.push("own".into());
+    for (part, refused) in [(2, false), (1, false), (3, true), (2, true)] {
+        let opened = lib.open_instance(&mut scene, &[3]).unwrap();
+        scene.entities[3].part = part;
+        if refused {
+            own_tag(&mut scene);
+        }
+        let closed = lib.close_instance(&mut scene, &opened);
+        assert_eq!(closed.is_err(), refused, "{closed:?}");
+        let post = &scene.entities[3];
+        assert_eq!((post.part, post.prefab.is_some()), (part, true));
+    }
+    // A copy made of it while it was open is not taken for it.
+    let opened = lib.open_instance(&mut scene, &[3]).unwrap();
+    scene.duplicate(&[vec![3]], Refs::Scene, &lib, |_| ());
+    scene.entities[3].part = 1;
+    lib.close_instance(&mut scene, &opened).unwrap();
+    assert!(scene.entities[3].prefab.is_some() && scene.entities[4].prefab.is_none());
+    scene.entities[3].part = 2;
     lib.unpack(&mut scene, &[3]).unwrap();
     assert_eq!(scene.entities[3].part, 2);
+}
+
+/// Issue #333's moves and copies in a level: a root is in the file it was in,
+/// a child that becomes one stays in its root's, and only roots say a file.
+#[test]
+fn what_moves_and_what_is_copied_is_in_one_file() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = split(&Scene::from_ron(VALLEY).unwrap(), tmp.path());
+    let lib = Library::default();
+    let level = || Level::load(&file).unwrap();
+    // The roots, each with its file, after an edit; and the level is that when
+    // its files are read again.
+    let after = |edit: &dyn Fn(&mut Scene)| -> String {
+        let mut level = level();
+        edit(&mut level.scene);
+        level
+            .scene
+            .walk(|p, e| assert!(p.len() == 1 || e.part == 0, "{p:?}"));
+        let other = tempfile::tempdir().unwrap();
+        let own = write(other.path(), "level.scene.ron", &level.scene.to_ron());
+        for (i, name) in level.scene.parts.iter().enumerate() {
+            let part = format!("{name}.scene.ron");
+            write(other.path(), &part, &level.part(i).to_ron());
+        }
+        let roots = level.scene.entities.iter();
+        let roots: Vec<String> = roots.map(|e| format!("{}:{}", e.name, e.part)).collect();
+        assert_eq!(Scene::load(&own).unwrap(), level.flat());
+        roots.join(" ")
+    };
+    let is = |want: &str, edit: &dyn Fn(&mut Scene)| assert_eq!(after(edit), want);
+    let all = "door:0 lamp:1 yard:1 post:2 rock:3 wall:3";
+    is(all, &|_| ());
+
+    // Among the roots, out of one, and under one of another file.
+    is("lamp:1 door:0 wall:3 yard:1 post:2 rock:3", &|s| {
+        s.move_to(&[vec![5], vec![0]], None, 2).unwrap();
+    });
+    is("lever:1 door:0 lamp:1 yard:1 post:2 rock:3 wall:3", &|s| {
+        s.move_to(&[vec![2, 0], vec![9]], None, 0).unwrap();
+    });
+    is("lever:1 door:0 lamp:1 yard:1 post:2 rock:3 wall:3", &|s| {
+        s.move_to(&[vec![0, 9], vec![2, 0]], None, 0).unwrap();
+    });
+    is(&format!("{all} lever:1"), &|s| {
+        assert_eq!(s.reparent(&[2, 0], None), Some(vec![6]));
+    });
+    is("lamp:1 yard:1 post:2 wall:3", &|s| {
+        s.move_to(&[vec![4], vec![0]], Some(&[2]), 0).unwrap();
+    });
+    is(all, &|s| {
+        let rock = s.entities[4].clone();
+        s.insert(Some(&[0]), rock).unwrap();
+    });
+    // In and out again: in the file of the one it was under.
+    is("door:0 lamp:1 yard:1 post:2 wall:3 rock:1", &|s| {
+        let at = s.reparent(&[4], Some(&[2])).unwrap();
+        s.reparent(&at, None).unwrap();
+    });
+
+    // Beside its own, in its own's file.
+    is(
+        "door:0 lamp:1 yard:1 post:2 post-2:2 rock:3 rock-2:3 wall:3",
+        &|s| {
+            let of = [vec![4], vec![3], vec![2, 0]];
+            s.duplicate(&of, Refs::Scene, &lib, |_| ());
+        },
+    );
+    // A copy is its text, which has no file: at the root of the level it is
+    // the level's own, or where a tool says.
+    let rock = Clip::of(&level().scene, &[vec![4]], Refs::Scene, &lib);
+    assert_eq!(Clip::from_ron(&rock.to_ron()).unwrap(), rock);
+    is(&format!("{all} rock-2:0"), &|s| {
+        rock.clone().paste(s, None, 9, Refs::Scene, &lib).unwrap();
+    });
+    let mut to = rock.clone();
+    to.entities[0].part = 2;
+    is(&format!("{all} rock-2:2"), &|s| {
+        to.clone().paste(s, None, 9, Refs::Scene, &lib).unwrap();
+    });
+    is(all, &|s| {
+        to.clone()
+            .paste(s, Some(&[2]), 9, Refs::Scene, &lib)
+            .unwrap();
+    });
 }
 
 #[test]
@@ -430,7 +537,6 @@ fn a_level_with_a_mistake_in_it_has_its_parts() {
         ("no comma before", "[\"no\"],", "[\"no\"]"),
         ("no comma after", "river\"],", "river\"]"),
         ("no comma inside", "north\",", "north\""),
-        ("no end of the list", "river\"],", "river\","),
         ("no end of the file", "],\n)", ""),
     ] {
         let text = good.replace(was, is);
@@ -468,6 +574,120 @@ fn a_level_with_a_mistake_in_it_has_its_parts() {
     assert_eq!(without_parts(files), [level]);
 }
 
+/// Nor is a part lost when the mistake is in the list, or in what is around it:
+/// what the text may name, and is there, is one. Only that: `old` is a scene
+/// that the level's text has, and not as a part.
+#[test]
+fn a_mistake_in_the_list_itself_loses_no_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let files = ["level", "north", "valley/river", "old"];
+    let files = files.map(|name| {
+        let plain = r#"(version: 11, name: "p", entities: [])"#;
+        write(root, &format!("{name}.scene.ron"), plain)
+    });
+    let [level, north, river, old] = files.clone();
+    let whole = |body: &str| format!("(version: 17, {body}, entities: [(name: \"old\")])\n");
+    let parts_in = |text: &str| {
+        assert!(Scene::from_ron(text).is_err(), "{text}");
+        write(root, "level.scene.ron", text);
+        let mut all = parts_of(std::slice::from_ref(&level));
+        assert_eq!(all.len(), 1, "{text}");
+        all[0].1.sort();
+        let whole = [level.clone(), old.clone()];
+        assert_eq!(without_parts(files.to_vec()), whole, "{text}");
+        (all.remove(0).1, listed_parts(text))
+    };
+    let parts = |body: &str| parts_in(&whole(body));
+    let both = [north, river];
+    let in_the_list = [
+        r#"parts: ["north, "valley/river"]"#,
+        r#"parts: [north", "valley/river"]"#,
+        r#"parts: [north, "valley/river"]"#,
+        r#"parts: ["north", "valley/river]"#,
+        r#"parts: ["north" "valley/river]"#,
+        r#"parts: ["nor"th", "valley/river"]"#,
+        r#"parts: ("north", "valley/river")"#,
+        r#"parts: ["north", "valley/river""#,
+        r#"parts ["north", "valley/river"]"#,
+        r#"parts = ["north", "valley/river"]"#,
+        r#"parts: ["north /* or "old", */, "valley/river"]"#,
+        "parts: [\"north, // not \"old\", nor the entities\n\"valley/river\"]",
+        // Before it, and it hides the list: in a string, in a comment.
+        r#"name: "the parts, parts: ["north", "valley/river"]"#,
+        r#"name: "a, parts: ["north, "valley/river"]"#,
+        r#"name: "a", /* parts: ["north", "valley/river"]"#,
+        r#"environment: (parts: ["north", "valley/river"]"#,
+    ];
+    for body in in_the_list {
+        assert_eq!(parts(body), (both.to_vec(), vec![]), "{body}");
+    }
+    // Around the whole scene.
+    for before in ["\"", "/* "] {
+        let text = whole(r#"parts: ["north", "valley/river"]"#);
+        let text = format!("{before}{text}");
+        assert_eq!(parts_in(&text), (both.to_vec(), vec![]), "{text}");
+    }
+    // Somewhere else, and the list is as it is written, whatever is beside it.
+    let names = ["north", "valley/river"].map(str::to_string);
+    for body in [
+        r#"name: "a" parts: ["north", /* (or "old */ "valley/river"]"#,
+        r#"name: "a" parts: ["north", "valley/river" /* " */]"#,
+        r#"/* parts: ["old"] */ name: "a" parts: ["north", "valley/river"]"#,
+        r#"/* /* a */ parts: ["old"] */ name: "a" parts: ["north", "valley/river"]"#,
+        r#"name: "a//b" parts: ["north", "valley/river"]"#,
+        r#"name: "\"parts\": [" parts: ["north", "valley/river"]"#,
+        r#"name: "a"), parts: ["north", "valley/river"]"#,
+        r##"name: r#"("# parts: ["north", "valley/river"]"##,
+    ] {
+        assert_eq!(parts(body), (both.to_vec(), names.to_vec()), "{body}");
+    }
+    // And a scene that is no level has none for a word of its text.
+    for body in [
+        r#"name: "the parts, "old""#,
+        r#"name: "a, spare_parts: ["old"]"#,
+        r#"name: "a" spare_parts: ["old"]"#,
+        r#"/* parts: ["old"] */ name: "a" x: 1"#,
+        "// parts: [\"old\"]\nname: \"a\" x: 1",
+        "name: \"a, // parts: [\"old\"]\nx: 1",
+        // In a string, or not a field of the scene itself.
+        r#"name: "parts: [old]" x: 1"#,
+        r#"name: "\"parts: [\"old\"]" x: 1"#,
+        r##"name: r#"a", parts: ["old"], "b"# x: 1"##,
+        r#"environment: (parts: ["old"]) x: 1"#,
+        r#"entities: [(name: "a", parts: ["old"])] x: 1"#,
+    ] {
+        let text = whole(body);
+        assert!(Scene::from_ron(&text).is_err(), "{body}");
+        write(root, "level.scene.ron", &text);
+        assert_eq!(parts_of(std::slice::from_ref(&level)), [], "{body}");
+    }
+}
+
+/// A scene with no mistake in it lists what its reader has, whatever else its
+/// text has that looks like a list.
+#[test]
+fn a_good_scene_has_the_parts_it_is_read_with() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = write(root, "old.scene.ron", &Scene::new("old").to_ron());
+    for text in [
+        r#"/* parts: ["old"] */ (version: 11, name: "a", entities: [])"#,
+        // (What the format does not know is let through.)
+        r#"(version: 11, name: "a", entities: [(name: "b", parts: ["old"])])"#,
+    ] {
+        assert_eq!(Scene::from_ron(text).unwrap().parts, [""; 0]);
+        assert_eq!(listed_parts(text), [""; 0], "{text}");
+        let files = vec![write(root, "a.scene.ron", text), old.clone()];
+        assert_eq!(without_parts(files.clone()), files, "{text}");
+    }
+    // A name written in another way is the one its reader has.
+    let text = r#"(version: 17, name: "a", parts: ["\u{6f}ld"], entities: [])"#;
+    assert_eq!(listed_parts(text), ["old"]);
+    let level = write(root, "a.scene.ron", text);
+    assert_eq!(without_parts(vec![level.clone(), old]), [level]);
+}
+
 /// A part that is there and is no text is wrong itself, like one that does not
 /// parse; the level's list is right.
 #[test]
@@ -501,4 +721,31 @@ fn a_file_that_is_not_there_is_in_its_real_folder() {
         std::os::unix::fs::symlink("a/b", root.join("link")).unwrap();
         assert_eq!(real_file(&root.join("link/gone")), root.join("a/b/gone"));
     }
+}
+
+/// Two paths are one scene when all their files are: a link in another folder has
+/// the parts that are there.
+#[cfg(unix)]
+#[test]
+fn a_level_is_its_file_and_its_parts() {
+    use std::os::unix::fs::symlink;
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    let text = r#"(version: 17, name: "l", parts: ["p"], entities: [])"#;
+    let level = write(&root, "l.scene.ron", text);
+    let part = write(&root, "p.scene.ron", &Scene::new("p").to_ron());
+    let all = [level.clone(), part.clone()];
+    symlink("l.scene.ron", root.join("beside.scene.ron")).unwrap();
+    for name in ["l", "./l", "beside", "sub/../l"] {
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        let path = root.join(format!("{name}.scene.ron"));
+        assert_eq!(real_files(&path), all, "{name}");
+    }
+    symlink("../l.scene.ron", root.join("sub/l.scene.ron")).unwrap();
+    let there = root.join("sub/p.scene.ron");
+    let far = real_files(&root.join("sub/l.scene.ron"));
+    assert_eq!(far, [level, there.clone()]);
+    symlink("../p.scene.ron", there).unwrap();
+    assert_eq!(real_files(&root.join("sub/l.scene.ron")), all);
+    assert_eq!(real_files(&part), std::slice::from_ref(&part));
 }

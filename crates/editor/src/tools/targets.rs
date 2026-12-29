@@ -57,6 +57,8 @@ pub struct Work {
     pub vertices: usize,
     /// Vertices looked for behind the surfaces.
     pub looks: usize,
+    /// Things the Shape tool gave dots ([`super::knobs`]).
+    pub dotted: usize,
 }
 
 /// A mesh's points and triangles, read once.
@@ -714,7 +716,7 @@ impl Body {
         };
         // (Each once, in the scene's order.)
         let mut from = 0;
-        for path in crate::ops::top_level(paths) {
+        for path in trino_scene::clip::top_level(paths) {
             let part = all.under_from(from, &path);
             from = part.end;
             work.gathered += part.len();

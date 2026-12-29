@@ -326,6 +326,11 @@ struct File {
     #[serde(default)]
     #[allow(dead_code)]
     net: Option<toml::Value>,
+    /// `[editor]` (ADR 0100): validated by
+    /// `trino_asset_pipeline::editor_config`, which the editor reads.
+    #[serde(default)]
+    #[allow(dead_code)]
+    editor: Option<toml::Value>,
 }
 
 /// `[threads]` (issue #101): `auto`, `N` or `-N` each.
@@ -708,6 +713,7 @@ impl Project {
 
     pub(crate) fn parse(text: &str, root: PathBuf, engine: PathBuf) -> Result<Self, String> {
         let f: File = toml::from_str(text).map_err(|e| e.to_string())?;
+        trino_asset_pipeline::editor_config::EditorConfig::parse(text)?;
         trino_asset_pipeline::quality::ProjectQuality::parse(text)?;
         trino_asset_pipeline::net::ProjectNet::parse(text)?;
         if f.project.name.is_empty()
@@ -1172,6 +1178,23 @@ watch = ["game"]
         let bad = format!("{SAMPLE}\n[threads]\nbuild = \"lots\"\n");
         let e = Project::parse(&bad, "/g".into(), "/e".into()).unwrap_err();
         assert!(e.contains("[threads] build") && e.contains("lots"), "{e}");
+    }
+
+    /// `[editor]` (ADR 0100) is the editor's: every command takes a project
+    /// that has it, and a wrong one is said here too.
+    #[test]
+    fn the_editors_table_is_taken_and_checked() {
+        let with = |table: &str| {
+            let text = format!("{SAMPLE}\n[editor]\n{table}\n");
+            Project::parse(&text, "/g".into(), "/e".into())
+        };
+        assert!(with("after_save = [\"cargo\", \"run\", \"-p\", \"levels\"]").is_ok());
+        for wrong in ["after_save = \"cargo run\"", "after_saves = [\"cargo\"]"] {
+            let Err(e) = with(wrong) else {
+                panic!("taken: {wrong}");
+            };
+            assert!(e.contains("after_save"), "{e}");
+        }
     }
 
     /// The shipping keys (issue #61): `[pc]`'s packaging, `[steam]`,

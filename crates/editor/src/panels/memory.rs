@@ -15,7 +15,8 @@ use crate::theme::{self, c, icon};
 const TWO_COLUMNS: f32 = 620.0;
 
 pub fn ui(app: &mut App, ui: &mut egui::Ui) {
-    let scene = app.doc.groups();
+    let census = app.census();
+    let scene = app.doc.groups_with(&census.groups);
     let name = app.doc.title();
     let ctx = ui.ctx().clone();
     let assets = app.project.assets_dir();

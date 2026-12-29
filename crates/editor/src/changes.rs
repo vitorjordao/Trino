@@ -1,14 +1,14 @@
 //! What changed in a scene, without comparing all of it (issue #329).
 //!
 //! [`Tracked`] is a [`Scene`] that notes what it hands out for writing: one
-//! entity by its path ([`Tracked::get_mut`]), what is not an entity
-//! ([`Tracked::head_mut`]), or, through `DerefMut`, everything. Handing out
-//! is not changing (the Inspector asks for its entity on every frame):
+//! entity by its path ([`Tracked::get_mut`]), one but for its children
+//! ([`Tracked::own`]), what is not an entity ([`Tracked::environment_mut`]),
+//! or, through `DerefMut`, everything. Handing out is not changing:
 //! [`diff`] compares what was noted, and only that, and gives a [`Patch`]:
 //! the smallest edits that turn one scene into another. Applying a patch
 //! gives the one that takes it back, which is what an undo step holds.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::{Deref, DerefMut};
 
 use trino_scene::{Entity, Environment, Scene, Transform};
@@ -61,15 +61,16 @@ impl<T> DerefMut for Noted<T> {
 pub struct Places {
     /// The scene's own fields: name, groups, environment.
     head: bool,
-    /// Entities with all they contain; the empty path is all of them.
-    paths: BTreeSet<Vec<usize>>,
+    /// Entities, with all they contain (true) or but for their children; the
+    /// empty path is all of them.
+    paths: BTreeMap<Vec<usize>, bool>,
 }
 
 impl Places {
     pub fn everywhere() -> Places {
         Places {
             head: true,
-            paths: BTreeSet::from([Vec::new()]),
+            paths: BTreeMap::from([(Vec::new(), true)]),
         }
     }
 
@@ -77,16 +78,17 @@ impl Places {
         !self.head && self.paths.is_empty()
     }
 
-    fn add(&mut self, path: &[usize]) {
-        if !self.paths.contains(path) {
-            self.paths.insert(path.to_vec());
+    fn add(&mut self, path: &[usize], whole: bool) {
+        match self.paths.get_mut(path) {
+            Some(w) => *w |= whole,
+            None => drop(self.paths.insert(path.to_vec(), whole)),
         }
     }
 
     pub fn merge(&mut self, other: &Places) {
         self.head |= other.head;
-        for p in &other.paths {
-            self.add(p);
+        for (p, whole) in &other.paths {
+            self.add(p, *whole);
         }
     }
 
@@ -95,10 +97,20 @@ impl Places {
         self.head
     }
 
-    /// The entities with a change, when it is not any of them.
+    /// The entities with a change, in them or in what they hold, when it is
+    /// not any of them: none is under another.
     pub fn entities(&self) -> Option<Vec<&[usize]>> {
-        let whole = self.paths.first().is_some_and(|p| p.is_empty());
-        (!whole).then(|| self.tops())
+        if self.paths.contains_key(&[][..]) {
+            return None;
+        }
+        let mut tops: Vec<&[usize]> = Vec::new();
+        for p in self.paths.keys() {
+            // (In order: what is under a path comes right after it.)
+            if !tops.last().is_some_and(|t| p.starts_with(t)) {
+                tops.push(p);
+            }
+        }
+        Some(tops)
     }
 
     /// Can the roots be the same ones in another order, of two scenes that
@@ -117,35 +129,106 @@ impl Places {
         self.paths.len() <= entities / 4
     }
 
-    /// The paths with no other of them above.
-    fn tops(&self) -> Vec<&[usize]> {
-        let mut tops: Vec<&[usize]> = Vec::new();
-        for p in &self.paths {
-            // (In order: what is under a path comes right after it.)
-            if !tops.last().is_some_and(|t| p.starts_with(t)) {
-                tops.push(p);
+    /// What to compare, each once: the paths with none above that is there
+    /// with all it contains.
+    fn each(&self) -> Vec<(&[usize], bool)> {
+        let mut out = Vec::with_capacity(self.paths.len());
+        let mut over: Option<&[usize]> = None;
+        for (p, whole) in &self.paths {
+            if !over.is_some_and(|t| p.starts_with(t)) {
+                out.push((p.as_slice(), *whole));
+                over = whole.then_some(p.as_slice()).or(over);
             }
         }
-        tops
+        out
     }
 
-    /// Do the two differ here? Places where they turn out equal are dropped.
-    pub fn differ(&mut self, a: &Scene, b: &Scene) -> bool {
-        self.head = self.head && !same_head(a, b);
-        self.paths.retain(|p| match p.as_slice() {
-            [] => {
-                #[cfg(test)]
-                tests::compared(crate::doc::count(&a.entities));
-                a.entities != b.entities
+    /// The first difference between the two here. The places before it, where
+    /// they are equal, are dropped; those after it are not looked at.
+    pub fn difference(&mut self, a: &mut Scene, b: &mut Scene) -> Option<Difference> {
+        if self.head {
+            if !same_head(a, b) {
+                return Some(Difference::Head);
             }
-            p => {
-                #[cfg(test)]
-                tests::compared(a.get(p).map_or(0, |e| 1 + crate::doc::count(&e.children)));
-                a.get(p) != b.get(p)
+            self.head = false;
+        }
+        while let Some((path, whole)) = self.paths.first_key_value() {
+            let (mut path, whole) = (path.clone(), *whole);
+            let found = match (at(a, &path), at(b, &path)) {
+                (Some(At::List(x)), Some(At::List(y))) => between(x, y, &mut path),
+                (Some(At::One(x)), Some(At::One(y))) => in_entity(x, y, &mut path, whole),
+                (None, None) => None,
+                _ => Some(Difference::Shape(path.clone())),
+            };
+            if found.is_some() {
+                return found;
             }
-        });
-        !self.is_empty()
+            self.paths.pop_first();
+        }
+        None
     }
+}
+
+/// One thing two scenes do not have the same. As long as it is so there is no
+/// need to look for another.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Difference {
+    Head,
+    /// The entity there, but for its children.
+    Own(Vec<usize>),
+    /// How many entities are under it (the empty path: at the top), or
+    /// whether it is there.
+    Shape(Vec<usize>),
+}
+
+impl Difference {
+    pub fn holds(&self, a: &mut Scene, b: &mut Scene) -> bool {
+        match self {
+            Difference::Head => !same_head(a, b),
+            Difference::Own(p) => match (a.get_mut(p), b.get_mut(p)) {
+                (Some(x), Some(y)) => !same_own(x, y),
+                (x, y) => x.is_some() != y.is_some(),
+            },
+            Difference::Shape(p) => {
+                let len = |s: &mut Scene| Some(list_mut(s, p)?.len());
+                len(a) != len(b)
+            }
+        }
+    }
+}
+
+/// Are the two the same but for their children? (They give them away
+/// meanwhile, so that no list of an entity's fields is kept here.)
+fn same_own(a: &mut Entity, b: &mut Entity) -> bool {
+    let under = [&mut *a, &mut *b].map(|e| std::mem::take(&mut e.children));
+    let same = a == b;
+    [a.children, b.children] = under;
+    same
+}
+
+fn in_entity(
+    a: &mut Entity,
+    b: &mut Entity,
+    path: &mut Vec<usize>,
+    whole: bool,
+) -> Option<Difference> {
+    if !same_own(a, b) {
+        return Some(Difference::Own(path.clone()));
+    }
+    let lists = whole.then_some((&mut a.children, &mut b.children));
+    lists.and_then(|(a, b)| between(a, b, path))
+}
+
+fn between(a: &mut [Entity], b: &mut [Entity], path: &mut Vec<usize>) -> Option<Difference> {
+    if a.len() != b.len() {
+        return Some(Difference::Shape(path.clone()));
+    }
+    a.iter_mut().zip(b).enumerate().find_map(|(i, (x, y))| {
+        path.push(i);
+        let found = in_entity(x, y, path, true);
+        path.pop();
+        found
+    })
 }
 
 /// Are the two equal, but for their entities?
@@ -156,8 +239,8 @@ pub fn same_head(a: &Scene, b: &Scene) -> bool {
         version,
         name,
         requires,
-        environment,
         parts,
+        environment,
         entities: _,
     } = a;
     *version == b.version
@@ -186,8 +269,23 @@ impl Tracked {
     /// (`Scene::get_mut`, noted.)
     pub fn get_mut(&mut self, path: &[usize]) -> Option<&mut Entity> {
         let e = self.scene.get_mut(path)?;
-        self.touched.add(path);
+        self.touched.add(path, true);
         Some(e)
+    }
+
+    /// The entity at `path` without its children, to change: what is handed
+    /// out has none, and none can be given to it here. Nothing is noted when
+    /// it comes back as it was, so a panel can ask on every frame.
+    pub fn own(&mut self, path: &[usize]) -> Option<Own<'_>> {
+        let entity = self.scene.get_mut(path)?;
+        let under = std::mem::take(&mut entity.children);
+        Some(Own {
+            was: entity.clone(),
+            entity,
+            under,
+            path: path.to_vec(),
+            touched: &mut self.touched,
+        })
     }
 
     /// The environment, to change.
@@ -215,6 +313,40 @@ impl Tracked {
     pub fn apply(&mut self, patch: Patch) -> Patch {
         self.touched.merge(&patch.places());
         patch.apply(&mut self.scene)
+    }
+}
+
+/// An entity handed out without its children ([`Tracked::own`]).
+pub struct Own<'a> {
+    entity: &'a mut Entity,
+    under: Vec<Entity>,
+    was: Entity,
+    path: Vec<usize>,
+    touched: &'a mut Places,
+}
+
+impl Deref for Own<'_> {
+    type Target = Entity;
+    fn deref(&self) -> &Entity {
+        self.entity
+    }
+}
+
+impl DerefMut for Own<'_> {
+    fn deref_mut(&mut self) -> &mut Entity {
+        self.entity
+    }
+}
+
+impl Drop for Own<'_> {
+    fn drop(&mut self) {
+        // (Whoever gives it children here loses them, and is told in a test.)
+        let given = std::mem::take(&mut self.entity.children);
+        debug_assert!(given.is_empty(), "children given to an entity without");
+        if *self.entity != self.was {
+            self.touched.add(&self.path, false);
+        }
+        std::mem::swap(&mut self.entity.children, &mut self.under);
     }
 }
 
@@ -285,11 +417,37 @@ impl Patch {
         for e in &self.0 {
             match e {
                 Edit::Head(_) => places.head = true,
-                Edit::Place(p, _) | Edit::Own(p, _) => places.add(p),
-                Edit::List { parent, .. } => places.add(parent),
+                Edit::Place(p, _) | Edit::Own(p, _) => places.add(p, false),
+                Edit::List { parent, .. } => places.add(parent, true),
             }
         }
         places
+    }
+
+    /// Do entities only go elsewhere in the world, the same ones, with all
+    /// they had?
+    pub fn only_moves(&self) -> bool {
+        self.0.iter().all(|e| matches!(e, Edit::Place(..)))
+    }
+
+    /// Which children of `parent` it changes, in them or under them; `None`
+    /// when it takes or puts some, there or further up.
+    fn touched(&self, parent: &[usize]) -> Option<BTreeSet<usize>> {
+        let mut out = BTreeSet::new();
+        for e in &self.0 {
+            let at = match e {
+                Edit::Head(_) => continue,
+                Edit::Place(p, _) | Edit::Own(p, _) => p,
+                Edit::List { parent: p, at, .. } => match parent.strip_prefix(&p[..]) {
+                    Some(under) if under.first().is_none_or(|i| i >= at) => return None,
+                    _ => p,
+                },
+            };
+            if at.len() > parent.len() && at.starts_with(parent) {
+                out.insert(at[parent.len()]);
+            }
+        }
+        Some(out)
     }
 
     /// The scene it was made for becomes the other one. A path that is not
@@ -345,25 +503,37 @@ fn list_mut<'a>(scene: &'a mut Scene, parent: &[usize]) -> Option<&'a mut Vec<En
 /// become it again: a copy of all that is in them. `None` when that is every
 /// entity, or many of them: copy the scene then.
 pub fn copied(to: &Scene, places: &Places, entities: usize) -> Option<Patch> {
-    let paths = places.entities().filter(|_| places.few(entities))?;
-    let mut out = Vec::with_capacity(paths.len() + 1);
+    if places.entities().is_none() || !places.few(entities) {
+        return None;
+    }
+    let each = places.each();
+    let mut out = Vec::with_capacity(each.len() + 1);
     if places.head {
         out.push(Edit::Head(Box::new(Scene {
             entities: Vec::new(),
             name: to.name.clone(),
             requires: to.requires.clone(),
+            parts: to.parts.clone(),
             environment: to.environment.clone(),
             version: to.version,
-            parts: to.parts.clone(),
         })));
     }
-    for path in paths {
+    for (path, whole) in each {
         let (&at, parent) = path.split_last()?;
+        let e = to.get(path)?;
+        if !whole {
+            let own = Entity {
+                children: Vec::new(),
+                ..e.clone()
+            };
+            out.push(Edit::Own(path.to_vec(), Box::new(own)));
+            continue;
+        }
         out.push(Edit::List {
             parent: parent.to_vec(),
             at,
             take: 1,
-            put: vec![to.get(path)?.clone()],
+            put: vec![e.clone()],
         });
     }
     Some(Patch(out))
@@ -379,11 +549,11 @@ pub fn diff(from: &mut Scene, to: &mut Scene, places: &Places) -> Patch {
         out.push(Edit::Head(Box::new(to.clone())));
         to.entities = entities;
     }
-    for path in places.tops() {
+    for (path, whole) in places.each() {
         let mut path = path.to_vec();
-        match (list_or_entity(from, &path), list_or_entity(to, &path)) {
+        match (at(from, &path), at(to, &path)) {
             (Some(At::List(a)), Some(At::List(b))) => lists(a, b, &mut path, &mut out),
-            (Some(At::One(a)), Some(At::One(b))) => entities(a, b, &mut path, &mut out),
+            (Some(At::One(a)), Some(At::One(b))) => entities(a, b, &mut path, whole, &mut out),
             _ => {
                 // Not the same shape above `path`: look everywhere.
                 out.retain(|e| matches!(e, Edit::Head(_)));
@@ -400,12 +570,169 @@ pub fn diff(from: &mut Scene, to: &mut Scene, places: &Places) -> Patch {
     Patch(out)
 }
 
+/// Where the entity at `path` of `from` is in `to`, which `patch` makes of it:
+/// edited where it was, or elsewhere because of what was put, taken or put in
+/// another order, itself, beside it or around what holds it. No edit says what
+/// it does, so it is known by what it is. `None`: it is gone, or nothing tells
+/// it from another like it.
+pub fn carry(
+    patch: &Patch,
+    from: &mut Scene,
+    to: &mut Scene,
+    path: &[usize],
+) -> Option<Vec<usize>> {
+    let mut at = Vec::with_capacity(path.len());
+    for (level, &i) in path.iter().enumerate() {
+        let parent = &path[..level];
+        let touched = match at == parent {
+            true => patch.touched(parent),
+            false => None,
+        };
+        let (a, b) = (list_mut(from, parent)?, list_mut(to, &at)?);
+        if i >= a.len() {
+            return None;
+        }
+        // (Dragged, it is the only one that changes: no other is looked at.)
+        let alone = touched.is_some_and(|t| !t.contains(&i) || t.len() == 1);
+        let still = |b: &mut Entity| same_one(&mut a[i], b);
+        let found = match alone && b.get_mut(i).is_some_and(still) {
+            true => Some(i),
+            false => among(a, b, i),
+        };
+        match found {
+            Some(i) => at.push(i),
+            None => match elsewhere(from, to, &path[..=level], Some(&at)) {
+                Some(there) => at = there,
+                // (What holds it is gone: it may have been taken out before.)
+                None if level + 1 < path.len() => return elsewhere(from, to, path, None),
+                None => return None,
+            },
+        }
+    }
+    Some(at)
+}
+
+/// Is `b`, in the place `a` had, the same entity after an edit?
+fn same_one(a: &mut Entity, b: &mut Entity) -> bool {
+    if a.name == b.name {
+        return true;
+    }
+    let name = std::mem::replace(&mut a.name, b.name.clone());
+    let renamed = same_own(a, b);
+    a.name = name;
+    renamed
+}
+
+/// `e` without its children.
+fn own_of(e: &mut Entity) -> Entity {
+    let under = std::mem::take(&mut e.children);
+    let own = e.clone();
+    e.children = under;
+    own
+}
+
+/// Where the child `i` of `a` is among those of `b`, the same list later.
+fn among(a: &mut [Entity], b: &mut [Entity], i: usize) -> Option<usize> {
+    let short = a.len().min(b.len());
+    let head = (0..short).take_while(|&k| a[k] == b[k]).count();
+    if i < head {
+        return Some(i);
+    }
+    let same_end = |k: &usize| a[a.len() - 1 - k] == b[b.len() - 1 - k];
+    let tail = (0..short - head).take_while(same_end).count();
+    let (end, new_end) = (a.len() - tail, b.len() - tail);
+    if i >= end {
+        return Some(i - end + new_end);
+    }
+    let (a, b, i) = (&mut a[head..end], &mut b[head..new_end], i - head);
+    // As many as there were, edited where they are: in its place is itself,
+    // unless that is another one of them.
+    if a.len() == b.len() && same_one(&mut a[i], &mut b[i]) {
+        let other = |(k, e): (usize, &mut Entity)| k != i && same_own(e, &mut b[i]);
+        if !a.iter_mut().enumerate().any(other) {
+            return Some(i + head);
+        }
+    }
+    // By all of it, by all but its children, by its name. Of several alike
+    // that are all still there, each keeps its turn.
+    let (whole, mut own) = (a[i].clone(), own_of(&mut a[i]));
+    let mut find = |same: &mut dyn FnMut(&mut Entity) -> bool, twins: bool| {
+        let mut of = |l: &mut [Entity]| -> Vec<usize> {
+            let same = l
+                .iter_mut()
+                .enumerate()
+                .filter_map(|(k, e)| same(e).then_some(k));
+            same.collect()
+        };
+        let (was, now) = (of(a), of(b));
+        let turn = was.iter().position(|k| *k == i)?;
+        let sure = was.len() == now.len() && (twins || now.len() == 1);
+        sure.then(|| now[turn] + head)
+    };
+    find(&mut |e| *e == whole, true)
+        .or_else(|| find(&mut |e| same_own(e, &mut own), true))
+        .or_else(|| find(&mut |e| e.name == whole.name, false))
+}
+
+/// Where the entity at `path` of `from` went in `to`, whatever holds it there:
+/// the only one like it but for its place that came, when it is the only one
+/// that went. Not under `parent`, what held it, when that is still there: there
+/// [`among`] looked.
+fn elsewhere(
+    from: &mut Scene,
+    to: &mut Scene,
+    path: &[usize],
+    parent: Option<&[usize]>,
+) -> Option<Vec<usize>> {
+    let mut own = own_of(from.get_mut(path)?);
+    let place = std::mem::take(&mut own.transform);
+    let (mut was, mut now) = (Vec::new(), Vec::new());
+    alike(&mut from.entities, &mut own, &mut Vec::new(), &mut was);
+    alike(&mut to.entities, &mut own, &mut Vec::new(), &mut now);
+    let there = |of: &[(Vec<usize>, Transform)]| of.iter().filter(|(_, t)| *t == place).count();
+    let out = |p: &Vec<usize>| Some(&p[..p.len() - 1]) != parent;
+    if there(&was) == 1 && there(&now) == 1 {
+        let found = now.into_iter().find(|(_, t)| *t == place);
+        return found.map(|(p, _)| p).filter(out);
+    }
+    was.retain(|(_, t)| match now.iter().position(|(_, u)| u == t) {
+        Some(stayed) => {
+            now.remove(stayed);
+            false
+        }
+        None => true,
+    });
+    let one = matches!((&was[..], &now[..]), ([(p, _)], [_]) if p == path);
+    one.then(|| now.remove(0).0).filter(out)
+}
+
+/// The entities of `list` that are `own` but for where they are and what they
+/// hold, and where that is.
+fn alike(
+    list: &mut [Entity],
+    own: &mut Entity,
+    path: &mut Vec<usize>,
+    out: &mut Vec<(Vec<usize>, Transform)>,
+) {
+    for (i, e) in list.iter_mut().enumerate() {
+        path.push(i);
+        if e.name == own.name {
+            own.transform = e.transform;
+            if same_own(e, own) {
+                out.push((path.clone(), e.transform));
+            }
+        }
+        alike(&mut e.children, own, path, out);
+        path.pop();
+    }
+}
+
 enum At<'a> {
     List(&'a mut Vec<Entity>),
     One(&'a mut Entity),
 }
 
-fn list_or_entity<'a>(scene: &'a mut Scene, path: &[usize]) -> Option<At<'a>> {
+fn at<'a>(scene: &'a mut Scene, path: &[usize]) -> Option<At<'a>> {
     match path {
         [] => Some(At::List(&mut scene.entities)),
         p => scene.get_mut(p).map(At::One),
@@ -416,7 +743,7 @@ fn lists(a: &mut [Entity], b: &mut [Entity], path: &mut Vec<usize>, out: &mut Ve
     if a.len() == b.len() {
         for (i, (x, y)) in a.iter_mut().zip(b).enumerate() {
             path.push(i);
-            entities(x, y, path, out);
+            entities(x, y, path, true, out);
             path.pop();
         }
         return;
@@ -433,9 +760,13 @@ fn lists(a: &mut [Entity], b: &mut [Entity], path: &mut Vec<usize>, out: &mut Ve
     });
 }
 
-fn entities(a: &mut Entity, b: &mut Entity, path: &mut Vec<usize>, out: &mut Vec<Edit>) {
-    #[cfg(test)]
-    tests::compared(1);
+fn entities(
+    a: &mut Entity,
+    b: &mut Entity,
+    path: &mut Vec<usize>,
+    whole: bool,
+    out: &mut Vec<Edit>,
+) {
     let (mut under_a, mut under_b) = (
         std::mem::take(&mut a.children),
         std::mem::take(&mut b.children),
@@ -450,7 +781,7 @@ fn entities(a: &mut Entity, b: &mut Entity, path: &mut Vec<usize>, out: &mut Vec
             Edit::Own(path.clone(), Box::new(b.clone()))
         });
     }
-    if !(under_a.is_empty() && under_b.is_empty()) {
+    if whole && !(under_a.is_empty() && under_b.is_empty()) {
         lists(&mut under_a, &mut under_b, path, out);
     }
     a.children = under_a;
@@ -458,17 +789,210 @@ fn entities(a: &mut Entity, b: &mut Entity, path: &mut Vec<usize>, out: &mut Vec
 }
 
 #[cfg(test)]
-pub mod tests {
+mod tests {
     use super::*;
+    use trino_scene::tally::compared;
 
-    thread_local! {
-        /// The entities compared so far on this thread: the work of finding
-        /// what changed.
-        pub static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// `path` of `from`, carried to what `edit` makes of it.
+    fn carried(from: &Scene, path: &[usize], edit: impl FnOnce(&mut Scene)) -> Option<Vec<usize>> {
+        let (mut from, mut to) = (from.clone(), from.clone());
+        edit(&mut to);
+        let patch = diff(&mut from, &mut to, &Places::everywhere());
+        let (was, is) = (from.clone(), to.clone());
+        let found = carry(&patch, &mut from, &mut to, path);
+        assert!(from == was && to == is, "it only looks");
+        let mut back = from.clone();
+        let _ = patch.apply(&mut back);
+        assert!(back == to);
+        found
     }
 
-    pub fn compared(n: usize) {
-        COMPARED.with(|c| c.set(c.get() + n));
+    /// Two cars, each with an `eye` like the other's but for its place, and an
+    /// `eye` of the scene's own.
+    fn cameras() -> Scene {
+        let eye = |x: f32| {
+            let mut e = Entity::new("eye").at([x, 0.0, 0.0]);
+            e.camera = Some(Default::default());
+            e
+        };
+        let car = |name: &str, x: f32| {
+            let mut e = Entity::new(name).at([x, 0.0, 0.0]);
+            e.children = vec![Entity::new("wheel"), eye(x + 1.0)];
+            e
+        };
+        let mut s = Scene::new("t");
+        s.entities = vec![Entity::new("floor"), car("a", 4.0), car("b", 8.0), eye(0.0)];
+        s
+    }
+
+    #[test]
+    fn a_path_is_carried_through_the_edits_that_move_it() {
+        let s = cameras();
+        let go = |what: &str, path: &[usize], want: Option<&[usize]>, edit: fn(&mut Scene)| {
+            assert_eq!(carried(&s, path, edit).as_deref(), want, "{what}");
+        };
+        go("nothing", &[1, 1], Some(&[1, 1]), |_| ());
+        go("renamed", &[3], Some(&[3]), |s| {
+            s.entities[3].name = "x".into()
+        });
+        go("moved", &[3], Some(&[3]), |s| {
+            s.entities[3].transform.pos[0] = 9.0
+        });
+        go("all moved", &[1, 1], Some(&[1, 1]), |s| {
+            s.entities
+                .iter_mut()
+                .for_each(|e| e.transform.pos[0] += 4.0)
+        });
+        go("its parent renamed", &[1, 1], Some(&[1, 1]), |s| {
+            s.entities[1].name = "x".into()
+        });
+        // Others come and go.
+        go("one before gone", &[3], Some(&[2]), |s| {
+            drop(s.entities.remove(0))
+        });
+        go("one after gone", &[1, 1], Some(&[1, 1]), |s| {
+            drop(s.entities.remove(2))
+        });
+        go("one put before", &[1, 1], Some(&[2, 1]), |s| {
+            s.entities.insert(0, Entity::new("n"))
+        });
+        go("one put beside", &[1, 1], Some(&[1, 2]), |s| {
+            s.entities[1].children.insert(0, Entity::new("n"))
+        });
+        let copy = |s: &mut Scene| s.entities.insert(2, s.entities[1].clone());
+        go("a copy after it", &[1, 1], Some(&[1, 1]), copy);
+        go("a copy of the other", &[2, 1], Some(&[3, 1]), copy);
+        go(
+            "another put before it, the list above edited",
+            &[1, 1],
+            Some(&[1, 2]),
+            |s| {
+                s.entities[0].name = "n".into();
+                s.entities.push(Entity::new("m"));
+                let mut other = s.entities[1].children[1].clone();
+                other.transform.pos[0] = 7.0;
+                s.entities[1].children.insert(1, other);
+            },
+        );
+        // It goes elsewhere itself, or what holds it does.
+        go("under another", &[3], Some(&[0, 0]), |s| {
+            let e = s.entities.remove(3);
+            s.entities[0].children.push(e)
+        });
+        // (It stays where it is in the world, so its own place is another.)
+        go(
+            "under another that is elsewhere",
+            &[3],
+            Some(&[1, 0]),
+            |s| {
+                let mut e = s.entities.remove(3);
+                e.transform.pos[0] = -4.0;
+                s.entities[1].children.insert(0, e)
+            },
+        );
+        go("its parent under another", &[2, 1], Some(&[0, 0, 1]), |s| {
+            let e = s.entities.remove(2);
+            s.entities[0].children.push(e)
+        });
+        go("another under it", &[3], Some(&[2]), |s| {
+            let e = s.entities.remove(0);
+            s.entities[2].children.push(e)
+        });
+        go("taken out, its parent deleted", &[1, 1], Some(&[3]), |s| {
+            let mut e = s.entities.remove(1);
+            s.entities.push(e.children.remove(1))
+        });
+        go("another order", &[1, 1], Some(&[2, 1]), |s| {
+            s.entities.swap(1, 2)
+        });
+        go("the first last", &[3], Some(&[2]), |s| {
+            s.entities.rotate_left(1)
+        });
+        // Gone, with others like it that stay.
+        go("deleted", &[3], None, |s| drop(s.entities.remove(3)));
+        go("deleted in its parent", &[1, 1], None, |s| {
+            drop(s.entities[1].children.remove(1))
+        });
+        go("deleted with its parent", &[1, 1], None, |s| {
+            drop(s.entities.remove(1))
+        });
+        go("another in its place", &[3], None, |s| {
+            s.entities[3] = Entity::new("z")
+        });
+        // Two of one name side by side: in another order each keeps its own,
+        // and the one left is not the one deleted.
+        let mut twins = Scene::new("t");
+        twins.entities = [0.0, 9.0]
+            .map(|x| Entity::new("eye").at([x, 0.0, 0.0]))
+            .into();
+        assert_eq!(
+            carried(&twins, &[0], |s| s.entities.swap(0, 1)),
+            Some(vec![1])
+        );
+        assert_eq!(carried(&twins, &[0], |s| drop(s.entities.remove(0))), None);
+        assert_eq!(
+            carried(&twins, &[1], |s| drop(s.entities.remove(0))),
+            Some(vec![0])
+        );
+        // Moved together by as much as there is between them, nothing tells
+        // the first from the second: it is let go, not passed on.
+        let both = |s: &mut Scene| {
+            s.entities
+                .iter_mut()
+                .for_each(|e| e.transform.pos[0] += 9.0)
+        };
+        assert_eq!(carried(&twins, &[0], both), None);
+        assert_eq!(carried(&twins, &[1], both), Some(vec![1]));
+    }
+
+    /// Whatever is done to a scene, what is carried to is the entity, or
+    /// nothing: each has a mark of its own the search does not ask for.
+    #[test]
+    fn a_path_is_never_carried_to_another_entity() {
+        let mut dice = 7u32;
+        let mut roll = move |n: usize| {
+            dice = dice.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (dice >> 16) as usize % n.max(1)
+        };
+        let (mut kept, mut lost) = (0, 0);
+        for _ in 0..4000 {
+            let mut s = cameras();
+            // Where it is on the y axis is the mark.
+            let mut mark = 0.0;
+            let mut paths = Vec::new();
+            s.walk(|p, _| paths.push(p.to_vec()));
+            for p in &paths {
+                mark += 1.0;
+                s.get_mut(p).unwrap().transform.pos[1] = mark;
+            }
+            let path = paths[roll(paths.len())].clone();
+            let was = s.get(&path).unwrap().transform.pos[1];
+            let (what, a, b) = (roll(5), paths[roll(paths.len())].clone(), roll(4));
+            let mut to = s.clone();
+            let (&last, parent) = a.split_last().unwrap();
+            let list = list_mut(&mut to, parent).unwrap();
+            match what {
+                0 => drop(list.remove(last)),
+                1 => list.insert(b.min(list.len()), Entity::new("eye")),
+                2 => {
+                    let e = list.remove(last);
+                    list.insert(b.min(list.len()), e);
+                }
+                3 => {
+                    let e = list.remove(last);
+                    to.entities.insert(b.min(to.entities.len()), e);
+                }
+                _ => list[last].name = "renamed".into(),
+            }
+            let found = carried(&s, &path, |s| *s = to.clone());
+            let gone = what == 0 && path.starts_with(&a);
+            match &found {
+                Some(p) => assert_eq!(to.get(p).unwrap().transform.pos[1], was, "{what} {a:?} {b}"),
+                None => assert!(gone, "{what} {a:?} {b}: {path:?} let go"),
+            }
+            (kept, lost) = (kept + found.is_some() as u32, lost + gone as u32);
+        }
+        assert!(kept > 3000 && lost > 100, "{kept} {lost}");
     }
 
     #[test]
@@ -557,14 +1081,103 @@ pub mod tests {
 
     #[test]
     fn places_drop_what_turned_out_equal() {
-        let (a, mut b) = (scene(), Tracked::new(scene()));
+        let (mut a, mut b) = (scene(), Tracked::new(scene()));
         b.get_mut(&[1]).unwrap().visible = false;
+        let _ = b.get_mut(&[0]);
         let _ = b.get_mut(&[2]);
         b.environment_mut();
-        let mut p = b.touched().clone();
-        assert!(p.differ(&a, &b));
-        assert_eq!(p.paths, BTreeSet::from([vec![1]]));
-        assert!(!p.head);
-        assert!(!Places::everywhere().differ(&a, &scene()));
+        let (mut p, b) = b.take_touched();
+        let at = Some(Difference::Own(vec![1]));
+        assert_eq!(p.difference(&mut a, b), at);
+        // (What comes after the first is not looked at.)
+        let left = BTreeMap::from([(vec![1], true), (vec![2], true)]);
+        assert_eq!((p.head, &p.paths), (false, &left));
+        b.entities[1].visible = true;
+        assert_eq!(p.difference(&mut a, b), None);
+        assert!(p.is_empty());
+        assert_eq!(Places::everywhere().difference(&mut a, &mut scene()), None);
+    }
+
+    /// A difference is found wherever it is, holds while it is there, and is
+    /// one entity's work to ask about again, whatever the scene has.
+    #[test]
+    fn a_difference_is_kept_and_asked_about_again() {
+        let find = |edit: &dyn Fn(&mut Scene)| {
+            let (mut a, mut b) = (scene(), scene());
+            edit(&mut b);
+            let found = Places::everywhere().difference(&mut a, &mut b);
+            if let Some(d) = &found {
+                let from = compared();
+                assert!(d.holds(&mut a, &mut b) && d.holds(&mut b, &mut a));
+                assert!(compared() - from <= 2, "{d:?}");
+                assert!(!d.holds(&mut a, &mut scene()), "{d:?}");
+            }
+            assert_eq!(a, scene(), "asking changes neither");
+            found
+        };
+        use Difference::{Head, Own, Shape};
+        assert_eq!(find(&|_| ()), None);
+        assert_eq!(find(&|s| s.name = "other".into()), Some(Head));
+        let own = |s: &mut Scene| s.entities[4].children[3].visible = false;
+        assert_eq!(find(&own), Some(Own(vec![4, 3])));
+        let more = |s: &mut Scene| s.entities[4].children.push(Entity::new("x"));
+        assert_eq!(find(&more), Some(Shape(vec![4])));
+        assert_eq!(find(&|s| drop(s.entities.remove(1))), Some(Shape(vec![])));
+        assert_eq!(find(&|s| s.entities.swap(1, 4)), Some(Own(vec![1])));
+        // An entity only one of them has, looked at by its path.
+        let (mut a, mut b) = (scene(), scene());
+        b.entities.pop();
+        let mut p = Places::default();
+        p.add(&[5, 2], true);
+        let d = p.difference(&mut a, &mut b);
+        assert_eq!(d, Some(Shape(vec![5, 2])));
+        assert!(d.unwrap().holds(&mut a, &mut b));
+    }
+
+    /// An entity handed out without its children takes none.
+    #[test]
+    #[should_panic(expected = "children given to an entity without")]
+    fn children_are_not_given_to_an_entity_handed_out_alone() {
+        let mut s = Tracked::new(scene());
+        let mut own = s.own(&[5]).unwrap();
+        own.children.push(Entity::new("lost"));
+    }
+
+    /// An entity asked for without its children: only it is compared, nothing
+    /// is noted when it did not change, and its children stay its own.
+    #[test]
+    fn an_entity_can_be_changed_without_its_children() {
+        let mut s = Tracked::new(scene());
+        let from = compared();
+        {
+            let mut own = s.own(&[5]).unwrap();
+            assert!(own.children.is_empty());
+            let was = own.transform;
+            own.transform.pos[0] = 9.0;
+            own.transform = was;
+        }
+        assert!(s.touched().is_empty() && compared() - from == 1);
+        assert_eq!(s, scene());
+        let from = compared();
+        s.own(&[5]).unwrap().tags.push("a".into());
+        let (places, now) = s.take_touched();
+        assert_eq!(places.paths, BTreeMap::from([(vec![5], false)]));
+        assert_eq!(now.entities[5].children.len(), 5);
+        let patch = diff(&mut scene(), now, &places);
+        assert!(matches!(&patch.0[..], [Edit::Own(p, _)] if p[..] == [5]));
+        assert!(compared() - from <= 3);
+        // The thread's copy of it has no children either: they stay.
+        let copy = copied(now, &places, 21).unwrap();
+        assert!(matches!(&copy.0[..], [Edit::Own(_, e)] if e.children.is_empty()));
+        let mut other = scene();
+        let _ = copy.apply(&mut other);
+        assert_eq!(&other, now);
+        // One under it that changed as well is still looked at.
+        let mut both = places.clone();
+        both.add(&[5, 1], true);
+        now.entities[5].children[1].visible = false;
+        assert_eq!(diff(&mut scene(), now, &both).0.len(), 2);
+        assert_eq!(both.entities(), Some(vec![&[5][..]]));
+        assert!(s.own(&[9]).is_none());
     }
 }

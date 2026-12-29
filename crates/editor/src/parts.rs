@@ -7,7 +7,8 @@
 //! part that could not be read too. **What the disk has** ([`OnDisk`],
 //! [`Now`]) is no edit, and no undo changes it. The document is clean when the
 //! first says what the second does, file by file, and a save goes over a text
-//! only when it was on the screen, or somebody was told of it.
+//! only when it was on the screen, or somebody was told that the save
+//! replaces it. One that is no scene is never written over.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -15,10 +16,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use trino_scene::level::{self, Level, Part, part_file, part_name_problem, read_part, real_file};
-use trino_scene::{Entity, Scene};
+use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::same_head;
-use crate::doc::{Doc, DocKind, text_of};
+use crate::doc::{Doc, DocKind, Saving, not_a_variant, text_of};
 
 /// A part of the level as it is on the screen, besides its entities.
 #[derive(Clone, Debug)]
@@ -89,10 +90,13 @@ enum What {
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 enum Told {
     No,
-    /// It came while there were edits here, and a save keeps those.
+    /// It came while there were edits here, and a save that was asked for
+    /// keeps those. Undone, there is nothing to keep ([`Doc::let_go`]).
     Edits,
-    /// The next save goes over it.
+    /// The next save that is asked for goes over it.
     Over,
+    /// A save of this document left it so: any save goes over it.
+    Ours,
 }
 
 #[derive(Clone, Debug)]
@@ -114,6 +118,9 @@ pub struct Files {
     /// The files that have something else, as far as it is known; the
     /// document's own is [`OWN`].
     now: Arc<BTreeMap<String, Now>>,
+    /// Where the text of the document's own file was read or written, when
+    /// the document has moved since (Save As).
+    own_at: Option<PathBuf>,
 }
 
 /// A file as it was just read.
@@ -185,6 +192,38 @@ pub fn real(file: &Path) -> PathBuf {
     }
 }
 
+/// The file a write of `file` goes to, a link to one that is not there
+/// followed too.
+fn written_to(file: &Path) -> PathBuf {
+    let mut at = file.to_path_buf();
+    // (A circle of links ends the write, not this.)
+    for _ in 0..40 {
+        let Ok(to) = std::fs::read_link(&at) else {
+            break;
+        };
+        at = at.parent().map_or_else(|| to.clone(), |p| p.join(&to));
+    }
+    real_file(&at)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The next write of this thread ends after so many bytes, as on a full
+    /// disk.
+    pub(crate) static CUT: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// Write `text` as the whole of `file`.
+fn write(file: &Path, text: &str) -> std::io::Result<()> {
+    #[cfg(test)]
+    if let Some(at) = CUT.take() {
+        std::fs::write(file, &text.as_bytes()[..at.min(text.len())])?;
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    std::fs::write(file, text)
+}
+
 /// Which of `names`, the list of the level at `path`, are no part whatever
 /// their files have.
 fn refused(path: &Path, names: &[String]) -> Vec<bool> {
@@ -219,7 +258,9 @@ impl Files {
     /// or was written.
     fn text_is(&mut self, path: &Path, name: &str, text: Arc<str>) {
         self.forget(name);
-        if name != OWN {
+        if name == OWN {
+            self.own_at = None;
+        } else {
             let file = part_file(path, name);
             let real = real(&file);
             let disk = OnDisk { file, real, text };
@@ -312,12 +353,27 @@ pub fn changed<'a>(
         was: disk_text,
         text,
     };
+    // A file that is broken on disk and has no edit here: there is nothing to
+    // write in it, and it holds back no other.
+    // (The file a Save As goes to was never read: it is not one of those.)
+    let elsewhere = files.own_at.as_deref().is_some_and(|at| at != path);
+    let broken = |name: &str| {
+        let now = files.now.get(name);
+        now.is_some_and(|n| matches!(n.what, What::Broken(..)) && n.told != Told::Ours)
+            && !(name == OWN && elsewhere)
+    };
     if scene.parts.is_empty() {
-        return vec![own(text_of(kind, scene, disk_text))];
+        let unedited = || crate::app::parse_doc(kind, disk_text).is_ok_and(|was| was == *scene);
+        return match broken(OWN) && unedited() {
+            true => Vec::new(),
+            false => vec![own(text_of(kind, scene, disk_text))],
+        };
     }
     // (A file somebody deleted, or a level saved under another name. With
     // what it had here it gets the text it had.)
-    let other = |name: &str, file: &Path| files.now.contains_key(name) || !file.is_file();
+    let other = |name: &str, file: &Path| {
+        !broken(name) && (files.now.contains_key(name) || !file.is_file())
+    };
     let parts = scene.parts.iter().zip(files.shown.iter()).enumerate();
     let parts = parts.filter(|(_, (_, part))| part.out.is_none());
     let parts = parts.filter_map(|(i, (name, part))| {
@@ -508,14 +564,31 @@ impl Doc {
     }
 
     /// What is not saved and no save can: the parts that are not on the screen
-    /// while their files have something.
+    /// while their files have something, and the files that are broken on disk
+    /// and have no edit here.
     pub fn never_saved(&self) -> Vec<String> {
         let parts = self.scene.parts.iter().zip(self.files.shown.iter());
         let parts = parts.enumerate().filter(|(_, (name, part))| {
             let now = self.files.now.get(*name).map(|n| &n.what);
             matches!(part.out, Some(Out::File)) && matches!(now, None | Some(What::Other(_)))
         });
-        parts.filter_map(|(i, _)| self.part_out(i)).collect()
+        let mut out: Vec<String> = parts.filter_map(|(i, _)| self.part_out(i)).collect();
+        let broken = self.files.now.iter().filter(|(name, now)| {
+            let here = name.is_empty()
+                || self
+                    .placed(name)
+                    .is_some_and(|i| self.files.shown[i].out.is_none());
+            here && matches!(now.what, What::Broken(..))
+                && now.told != Told::Ours
+                && !self.edited(name)
+        });
+        out.extend(broken.map(|(name, _)| {
+            format!(
+                "{} is broken on disk and is not written: mend it or delete it",
+                self.file(name).display()
+            )
+        }));
+        out
     }
 
     /// Is its own file gone, or a text that is no scene?
@@ -526,6 +599,7 @@ impl Doc {
 
     /// Its own file is at `path` from now on.
     pub fn is_at(&mut self, path: PathBuf) {
+        self.files.own_at.get_or_insert_with(|| self.path.clone());
         self.path = path;
         self.files.forget(OWN);
         let had = self.text(OWN).is_some();
@@ -921,7 +995,7 @@ impl Doc {
             for (name, got) in &read {
                 self.came(name, got);
             }
-            self.goes_over(OWN);
+            self.goes_over_own();
             return Ok(());
         };
         let i = self.placed(name).ok_or_else(|| {
@@ -933,53 +1007,152 @@ impl Doc {
         let scene = with_part(&self.scene, i, entities);
         let parts = with_shown(&self.files.shown, i, Shown::new(own));
         self.step_to(scene, parts);
-        self.goes_over(name);
+        self.goes_over(name, Told::Over);
         Ok(())
     }
 
     pub(crate) fn goes_over_own(&mut self) {
-        self.goes_over(OWN);
+        self.goes_over(OWN, Told::Over);
     }
 
-    /// A save goes over what the file of `name` has now, whatever it is.
-    fn goes_over(&mut self, name: &str) {
+    /// What the file of `name` has now is written over, as `told` says.
+    fn goes_over(&mut self, name: &str, told: Told) {
         if let Some(got) = self.look(name) {
-            self.has(name, &got, Told::Over);
+            self.has(name, &got, told);
         }
     }
 
-    /// May a save write `text` in the file of `name`? Not over one nobody has
-    /// seen here, nor over a broken one, which somebody is mending.
-    fn may_write(&mut self, name: &str, text: &str) -> Result<(), String> {
+    /// The scene `text` has, as the file of `name`.
+    fn parse(&self, name: &str, text: &str) -> Option<Scene> {
+        match name {
+            OWN => crate::app::parse_doc(&self.kind, text).ok(),
+            _ => Scene::from_ron(text).ok(),
+        }
+    }
+
+    /// What another program wrote over edits here is kept from them only while
+    /// they are here. With them gone, what is shown is not what the file has:
+    /// that is said, once, and a save asks again. (Not loaded by itself: the
+    /// edits are a redo away, and loading would end that.)
+    pub(crate) fn let_go(&mut self) {
+        let told = self.files.now.iter().filter(|(name, now)| {
+            now.told == Told::Edits
+                && (name.is_empty() || self.scene.parts.iter().any(|p| p == *name))
+        });
+        let gone: Vec<String> = told
+            .filter(|(name, now)| {
+                let What::Other(text) = &now.what else {
+                    return false;
+                };
+                let now = self.parse(name, text);
+                now.is_some_and(|now| self.kept_from(name, &now).is_none())
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        for name in gone {
+            if let Some(now) = Arc::make_mut(&mut self.files.now).get_mut(&name) {
+                now.told = Told::No;
+            }
+            let file = self.file(&name).display();
+            self.news.push(format!(
+                "{file} has another program's changes, not shown here: File › Revert loads \
+                 what the file has"
+            ));
+        }
+    }
+
+    /// Was the text `file` has kept out for edits that are gone? Written again,
+    /// it is loaded.
+    pub fn takes_now(&self, file: &Path) -> bool {
+        let Some(name) = self.name_of(file) else {
+            return false;
+        };
+        let Some(What::Other(text)) = self.files.now.get(name).map(|n| &n.what) else {
+            return false;
+        };
+        let now = self.parse(name, text);
+        now.is_some_and(|now| self.kept_from(name, &now).is_none())
+    }
+
+    /// May a save go over what each of its files has, the parts too? Not over
+    /// a text that was never shown here, unless somebody was told that a save
+    /// replaces it and this is one that was asked for; never over a broken one.
+    /// The error tells them. (What runs the files asks before it does: it would
+    /// run what is not on the screen.)
+    pub fn may_write(&mut self, by: Saving) -> Result<(), String> {
+        self.let_go();
+        let mut no = Vec::new();
+        for name in self.level_files() {
+            match self.placed(&name).and_then(|i| self.part_out(i)) {
+                Some(why) => no.push(why),
+                None => no.extend(self.may_write_file(&name, None, by).err()),
+            }
+        }
+        match no.is_empty() {
+            true => Ok(()),
+            false => Err(no.join("; ")),
+        }
+    }
+
+    /// The names of its files: its own, and each part its list has that is
+    /// one, on the screen or not.
+    fn level_files(&self) -> Vec<String> {
+        let mut names = vec![OWN.to_string()];
+        for name in &self.scene.parts {
+            if self.placed(name).is_some() && !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        names
+    }
+
+    /// May a save write `text` in the file of `name`? With no text: has the
+    /// file what may be run, or written over?
+    fn may_write_file(&mut self, name: &str, text: Option<&str>, by: Saving) -> Result<(), String> {
         let Some(got) = self.look(name) else {
             return Ok(());
         };
         let now = self.files.now.get(name).filter(|n| n.what == got.what());
         let told = now.map_or(Told::No, |n| n.told);
-        let file = self.file(name).display().to_string();
+        let asked = by == Saving::Asked;
+        let path = self.file(name).to_path_buf();
+        let file = path.display().to_string();
         let (why, told) = match &got {
             Got::Not(What::Gone(_)) => return Ok(()),
-            _ if told == Told::Over => return Ok(()),
-            Got::Scene(now, _) if **now == *text => return Ok(()),
-            // (The edits it was kept from are still here.)
-            Got::Scene(_, now) if told == Told::Edits && self.kept_from(name, now).is_some() => {
-                return Ok(());
+            _ if told == Told::Ours || told == Told::Over && asked => return Ok(()),
+            Got::Scene(now, _) if text.is_some_and(|text| **now == *text) => return Ok(()),
+            Got::Scene(_, now) if text.is_none() && self.says(name, now) => return Ok(()),
+            Got::Scene(_, now) => {
+                let edits = self.kept_from(name, now).is_some();
+                // (The edits it was kept from are still here.)
+                if told == Told::Edits && edits && asked {
+                    return Ok(());
+                }
+                let how = match by {
+                    Saving::Asked => "Save again to replace them",
+                    Saving::OnTheWay => "File › Save replaces them",
+                };
+                let why = format!(
+                    "{file} has another program's changes, which are not in what is shown \
+                     here. {how}; File › Revert loads what the file has"
+                );
+                (why, if edits { Told::Edits } else { Told::Over })
             }
-            Got::Scene(..) => (
-                format!(
-                    "{file} changed on disk, and that was never shown here: Save again writes \
-                     what is here over it, File › Revert loads the file's"
-                ),
-                Told::Over,
-            ),
+            Got::Not(_) if path.is_dir() => {
+                let why = format!(
+                    "cannot write {file}: there is a folder in its place; mend it or delete \
+                     it, then save"
+                );
+                (why, Told::No)
+            }
             Got::Not(what) => {
                 let why = match what {
                     What::Broken(_, why) => why,
                     _ => "",
                 };
                 let why = format!(
-                    "{file} is broken on disk, and no save goes over it: mend it or delete it, \
-                     then save ({why})"
+                    "{file} is broken on disk, and no save goes over it: what it has can not \
+                     be read until it is corrected: mend it or delete it, then save ({why})"
                 );
                 (why, Told::No)
             }
@@ -989,8 +1162,23 @@ impl Doc {
     }
 
     /// Write to disk the files that changed ([`changed`]): all of them, or none
-    /// and why, when one may not be written.
-    pub fn save(&mut self) -> Result<Vec<Written>, String> {
+    /// and why, when one may not be written. The only way there is.
+    pub fn save(&mut self, by: Saving) -> Result<Vec<Written>, String> {
+        self.sync();
+        self.let_go();
+        // (A file that broke with no word of it is heard of now, to stay out;
+        // one that was broken, or gone, as it is now.)
+        for name in self.level_files() {
+            match self.look(&name) {
+                None => self.is_back(&name),
+                Some(got) => {
+                    let broke = matches!(got, Got::Not(What::Broken(..)));
+                    if broke || self.files.now.contains_key(&name) {
+                        self.has(&name, &got, Told::No);
+                    }
+                }
+            }
+        }
         let (files, disk) = (self.files.clone(), self.disk_text.clone());
         let texts = changed(&self.kind, &self.path, &self.scene, &disk, &files);
         let texts: Vec<_> = texts
@@ -1000,32 +1188,63 @@ impl Doc {
                 (c.part.unwrap_or(OWN).to_string(), c.file, c.text, lost)
             })
             .collect();
+        // (Two names may turn out to be one file: the second would be written
+        // over the first.)
+        let mut to: BTreeMap<PathBuf, &Path> = BTreeMap::new();
+        for (_, file, ..) in &texts {
+            if let Some(other) = to.insert(written_to(file), file) {
+                return Err(format!(
+                    "not saved: {} and {} are one file",
+                    other.display(),
+                    file.display()
+                ));
+            }
+        }
         // (An entity may have gone from one of them to another.)
         let may = texts
             .iter()
-            .map(|(name, _, text, _)| self.may_write(name, text));
+            .map(|(name, _, text, _)| self.may_write_file(name, Some(text), by));
         let refused: Vec<String> = may.filter_map(Result::err).collect();
         if !refused.is_empty() {
-            return Err(format!("nothing was saved: {}", refused.join("; ")));
+            return Err(format!("not saved: {}", refused.join("; ")));
         }
+        if let DocKind::Prefab { logical } = &self.kind {
+            // (It may be a variant since it was opened.)
+            let there = std::fs::read_to_string(&self.path).unwrap_or_default();
+            if let Ok(there) = Prefab::from_ron(&there) {
+                not_a_variant(logical, &there)
+                    .map_err(|e| format!("not saved: {e}. Undo the edits here to leave it"))?;
+            }
+        }
+        let all: Vec<String> = texts.iter().map(|(n, ..)| self.label(n)).collect();
         let mut written = Vec::with_capacity(texts.len());
         let mut done: Vec<String> = Vec::new();
         for (name, file, text, lost) in texts {
             let folder = file.parent().map_or(Ok(()), std::fs::create_dir_all);
-            let folder = folder.map_err(|e| e.to_string());
+            let folder =
+                folder.map_err(|e| format!("cannot make the folder of {}: {e}", file.display()));
             let wrote = folder.and_then(|()| {
-                std::fs::write(&file, &text)
-                    .map_err(|e| format!("cannot write {}: {e}", file.display()))
+                write(&file, &text).map_err(|e| format!("cannot write {}: {e}", file.display()))
             });
             if let Err(e) = wrote {
                 // (It may have half of the text: that is nobody's.)
-                self.goes_over(&name);
-                for name in done {
-                    if let Some(got) = self.known(&name) {
-                        self.saved_has(&name, &got);
+                self.goes_over(&name, Told::Ours);
+                for name in &done {
+                    if let Some(got) = self.known(name) {
+                        self.saved_has(name, &got);
                     }
                 }
-                return Err(e);
+                let n = written.len();
+                return Err(match all.len() {
+                    1 => e,
+                    _ => {
+                        let saved = match n {
+                            0 => "nothing".to_string(),
+                            _ => all[..n].join(", "),
+                        };
+                        format!("{e}; saved: {saved}; not saved: {}", all[n..].join(", "))
+                    }
+                });
             }
             let text: Arc<str> = text.into();
             self.text_is(&name, text.clone());
@@ -1040,15 +1259,29 @@ impl Doc {
         Ok(written)
     }
 
-    /// The files have what is here, and those of the parts that are out what
-    /// they have.
+    /// `name`, for a list of files.
+    fn label(&self, name: &str) -> String {
+        if !name.is_empty() {
+            return name.to_string();
+        }
+        let file = self.path.file_name().unwrap_or_default();
+        let file = file.to_string_lossy();
+        let stem = file.strip_suffix(".scene.ron");
+        stem.or_else(|| file.strip_suffix(".prefab.ron"))
+            .unwrap_or(&file)
+            .to_string()
+    }
+
+    /// The files have what is here, and those of the parts that are out, or
+    /// broken and not written, what they have.
     fn saved_but_out(&mut self) {
         let (mut scene, mut parts) = (self.scene.clone(), self.files.shown.clone());
         for (i, name) in self.scene.parts.iter().enumerate() {
-            if !matches!(self.files.shown[i].out, Some(Out::File)) {
+            let other = self.files.now.contains_key(name);
+            if !matches!(self.files.shown[i].out, Some(Out::File)) && !other {
                 continue;
             }
-            let got = match self.files.now.contains_key(name) {
+            let got = match other {
                 true => Some(self.read(name)),
                 false => self.known(name),
             };
@@ -1111,8 +1344,22 @@ impl Doc {
             false if self.scene.parts.len() >= usize::from(u16::MAX) => {
                 Some("a level has at most 65,535 parts".into())
             }
-            false => None,
+            false => self.other_case(name),
         })
+    }
+
+    /// A part with no file yet whose name is that of another one but for its
+    /// case: where files are found without it, they would be one.
+    fn other_case(&self, name: &str) -> Option<String> {
+        if part_file(&self.path, name).exists() {
+            return None;
+        }
+        let lower = name.to_lowercase();
+        let mut parts = self.scene.parts.iter();
+        let other = parts.find(|n| n.to_lowercase() == lower)?;
+        Some(format!(
+            "`{name}` and `{other}` are one file on some systems: take another name"
+        ))
     }
 
     /// Take part `i` (from 0) and its entities off the level. Its file stays,
@@ -1182,7 +1429,7 @@ impl Doc {
     }
 
     /// Can part `i` take entities?
-    fn writable(&self, i: usize) -> Result<(), String> {
+    pub(crate) fn writable(&self, i: usize) -> Result<(), String> {
         let name = self.scene.parts.get(i).ok_or("no such part")?;
         match self.shown(i) {
             Some(_) => self.part_out(i).map_or(Ok(()), Err),
@@ -1274,10 +1521,20 @@ impl Doc {
     }
 
     /// The asset groups the level needs, its parts' too.
+    #[cfg(test)]
     pub fn groups(&self) -> Vec<String> {
-        let mut out = trino_asset_pipeline::groups::scene_groups(&self.scene);
+        let of_scene = trino_asset_pipeline::groups::scene_groups(&self.scene);
+        self.groups_with(&of_scene).into_owned()
+    }
+
+    /// The same, `of_scene` being those the scene as it is here needs.
+    pub fn groups_with<'a>(&self, of_scene: &'a [String]) -> Cow<'a, [String]> {
+        if self.scene.parts.is_empty() {
+            return Cow::Borrowed(of_scene);
+        }
+        let mut out = of_scene.to_vec();
         self.more_groups(&mut out);
-        out
+        Cow::Owned(out)
     }
 
     /// Those the parts' own files require.
@@ -1353,12 +1610,15 @@ mod tests {
 
         /// The files a save wrote.
         fn save(&mut self) -> Vec<String> {
-            let written = self.doc.save().unwrap();
+            let written = self.doc.save(Saving::Asked).unwrap();
             for w in &written {
                 assert_eq!(*w.text, *std::fs::read_to_string(&w.file).unwrap());
             }
             assert!(!self.doc.dirty());
-            assert!(self.doc.save().unwrap().is_empty(), "nothing left to write");
+            assert!(
+                self.doc.save(Saving::Asked).unwrap().is_empty(),
+                "nothing left to write"
+            );
             names(written.into_iter().map(|w| w.file))
         }
 
@@ -1408,7 +1668,7 @@ mod tests {
         let all = [(0, "start"), (1, "tower"), (2, "pier"), (2, "boat")];
         assert_eq!(isle.roots(), all);
         assert!(!isle.doc.dirty() && isle.unsaved().is_empty());
-        assert!(isle.doc.save().unwrap().is_empty());
+        assert!(isle.doc.save(Saving::Asked).unwrap().is_empty());
 
         isle.nudge("bell");
         assert_eq!(isle.unsaved(), ["north"]);
@@ -1468,17 +1728,19 @@ mod tests {
         let mut isle = Isle::new();
         let e = isle.outside("north", "(version: 11, nam").unwrap_err();
         assert!(e.contains("north"), "{e}");
-        assert_eq!(isle.unsaved(), ["north"]);
+        assert!(isle.doc.dirty() && isle.unsaved().is_empty());
         assert!(isle.outside("isle", "(").is_err());
         assert_eq!(isle.roots()[1], (1, "tower"));
-        assert_eq!(isle.unsaved(), ["north", "isle"]);
-        let why = isle.doc.save().unwrap_err();
+        // With no edit in them there is nothing to write, and it is said.
+        assert!(isle.doc.dirty() && isle.unsaved().is_empty());
+        assert!(isle.doc.save(Saving::Asked).unwrap().is_empty());
+        let why = isle.doc.never_saved().join("; ");
         assert!(why.contains("north") && why.contains("isle"), "{why}");
         assert_eq!(isle.text("north"), "(version: 11, nam");
         assert_eq!(isle.text("isle"), "(");
         // Mended to what they had, there is nothing to save.
         isle.outside("isle", ISLE).unwrap();
-        assert_eq!(isle.unsaved(), ["north"]);
+        assert_eq!(isle.doc.never_saved().len(), 1);
         isle.outside("north", NORTH).unwrap();
         assert!(!isle.doc.dirty());
     }
@@ -1645,7 +1907,7 @@ mod tests {
         assert_eq!(isle.roots()[1], (1, "tower"));
         assert_eq!(isle.doc.news.len(), 1, "{:?}", isle.doc.news);
         assert_eq!(isle.unsaved(), ["north", "isle"]);
-        let why = isle.doc.save().unwrap_err();
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
         assert!(why.contains("north") && why.contains("Save again"), "{why}");
         assert_eq!(isle.text("north"), gong);
         assert_eq!(isle.save(), ["north", "isle"]);
@@ -1848,7 +2110,7 @@ mod tests {
             isle.nudge("boat");
             if !gone {
                 for _ in 0..2 {
-                    let why = isle.doc.save().unwrap_err();
+                    let why = isle.doc.save(Saving::Asked).unwrap_err();
                     assert!(why.contains("north") && why.contains("mend it"), "{why}");
                 }
                 assert_eq!(isle.text("north"), MARKS);
@@ -1894,7 +2156,7 @@ mod tests {
         let why = isle.doc.never_saved();
         assert!(why.len() == 1 && why[0].contains("mended"), "{why:?}");
         isle.nudge("boat");
-        let written = isle.doc.save().unwrap();
+        let written = isle.doc.save(Saving::Asked).unwrap();
         assert_eq!(names(written.into_iter().map(|w| w.file)), ["south"]);
         assert_eq!(isle.text("north"), NORTH);
         assert!(isle.doc.dirty(), "north is not what is shown");
@@ -1922,7 +2184,7 @@ mod tests {
         assert!(isle.doc.redo());
         assert_eq!(isle.doc.news.len(), 1);
         assert_eq!(isle.unsaved(), ["caves", "isle"]);
-        assert!(isle.doc.save().is_err());
+        assert!(isle.doc.save(Saving::Asked).is_err());
         assert_eq!(isle.text("caves"), theirs);
         assert_eq!(isle.text("isle"), ISLE);
         // An event for the text that is known: a save goes over it only from
@@ -1977,7 +2239,7 @@ mod tests {
         assert!(isle.outside("north", &theirs).is_err());
         assert!(isle.doc.undo());
         assert_eq!(isle.unsaved(), ["north"], "what is here is not on disk");
-        let why = isle.doc.save().unwrap_err();
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
         assert!(why.contains("Save again"), "{why}");
         assert_eq!(isle.text("north"), theirs);
         // Told again, with nothing here to lose: read.
@@ -1988,7 +2250,7 @@ mod tests {
         // Before anybody was told, a save looks for itself.
         std::fs::write(isle.file("north"), NORTH).unwrap();
         isle.nudge("bell");
-        assert!(isle.doc.save().is_err());
+        assert!(isle.doc.save(Saving::Asked).is_err());
         assert_eq!(isle.text("north"), NORTH);
         // The same edit in both is no edit.
         let mut isle = Isle::new();
@@ -2019,7 +2281,7 @@ mod tests {
         {
             return; // (Nothing is read-only for root.)
         }
-        let why = isle.doc.save().unwrap_err();
+        let why = isle.doc.save(Saving::Asked).unwrap_err();
         assert!(why.contains("south"), "{why}");
         assert_eq!(isle.x_on_disk("north", 0), 1.0);
         assert_eq!(isle.unsaved(), ["south"]);
@@ -2082,7 +2344,7 @@ mod tests {
         // Changed with no word of it, it is not written over.
         std::fs::write(&real, NORTH).unwrap();
         isle.nudge("rock");
-        assert!(isle.doc.save().is_err());
+        assert!(isle.doc.save(Saving::Asked).is_err());
         assert_eq!(std::fs::read_to_string(&real).unwrap(), NORTH);
     }
 
@@ -2104,14 +2366,14 @@ mod tests {
             std::fs::write(&file, &text).unwrap();
             let mut doc = Doc::open(file.clone(), text.clone()).unwrap();
             assert!(!doc.dirty() && doc.unsaved().is_empty());
-            doc.save().unwrap();
+            doc.save(Saving::Asked).unwrap();
             let now = std::fs::read_to_string(&file).unwrap();
             assert!(now == want.to_ron_over(&text), "{}", scene.display());
             for scene in [&mut *doc.scene, &mut want] {
                 scene.entities[0].transform.pos[0] += 1.0;
             }
             assert_eq!(doc.unsaved(), std::slice::from_ref(&file));
-            doc.save().unwrap();
+            doc.save(Saving::Asked).unwrap();
             let edited = std::fs::read_to_string(&file).unwrap();
             assert!(edited == want.to_ron_over(&now), "{}", scene.display());
             assert!(!doc.dirty());
@@ -2128,21 +2390,21 @@ mod tests {
         doc.scene.entities[0].name = "mine".into();
         doc.commit(true);
         std::fs::write(isle.file("north"), MARKS).unwrap();
-        assert!(doc.save().is_err());
+        assert!(doc.save(Saving::Asked).is_err());
         assert!(matches!(doc.outside(&isle.file("north")), Outside::Same));
-        assert!(doc.save().unwrap_err().contains("broken"));
+        assert!(doc.save(Saving::Asked).unwrap_err().contains("broken"));
         assert_eq!(isle.text("north"), MARKS);
         assert!(doc.undo() && doc.dirty(), "the file is another");
         std::fs::remove_file(isle.file("north")).unwrap();
         assert_eq!(doc.outside(&isle.file("north")), Outside::Gone);
         assert_eq!(doc.unsaved(), [isle.file("north")]);
-        assert_eq!(doc.save().unwrap().len(), 1);
+        assert_eq!(doc.save(Saving::Asked).unwrap().len(), 1);
         assert_eq!(isle.text("north"), NORTH, "with the bytes it had");
         assert!(!doc.dirty());
         // Under another name, and back when that could not be written.
         std::mem::swap(&mut isle.doc, &mut doc);
         isle.doc.is_at(isle.dir.path().join("a".repeat(300)));
-        assert!(isle.doc.save().is_err());
+        assert!(isle.doc.save(Saving::Asked).is_err());
         isle.doc.is_at(isle.file("north"));
         assert!(!isle.doc.dirty());
     }

@@ -244,7 +244,7 @@ fn a_file_put_away_is_not_drawn_and_is_saved() {
     press(&mut h, Role::Button, "Put away north");
     assert_eq!(drawn(&h), ["boat", "gate"]);
     assert!(!row(&h, "tower") && row(&h, "File north"));
-    assert_eq!(h.state().doc.selected, None);
+    assert_eq!(h.state().doc.sel.active(), None);
     run(&mut h, Cmd::SelectAll);
     let selected = h.state().doc.selection();
     assert!(selected.iter().all(|p| !h.state().doc.is_away(p)));
@@ -404,7 +404,7 @@ fn a_problem_in_a_part_leads_to_its_entity() {
     // (The row, with its icon: the Console has the message too.)
     click(&mut h, "  boat: unknown material `materials/no-such`");
     h.run_steps(3);
-    assert_eq!(h.state().doc.selected, Some(boat.clone()));
+    assert_eq!(h.state().doc.sel.active(), Some(&boat));
 
     // From another scene: the check says the part's file and its place there.
     run(&mut h, Cmd::OpenScene("scenes/showcase.scene.ron".into()));
@@ -420,7 +420,7 @@ fn a_problem_in_a_part_leads_to_its_entity() {
         Path::new(ISLE),
         "the level, not the part alone"
     );
-    assert_eq!(h.state().doc.selected, Some(boat));
+    assert_eq!(h.state().doc.sel.active(), Some(&boat));
     drop(h);
     leave_temp_project(&repo);
 }
@@ -871,7 +871,7 @@ fn the_problems_of_a_file_put_away_stay() {
     let boat = at(&h, "boat");
     h.state_mut().go_to_problem(&before[0]);
     h.run_steps(4);
-    assert_eq!(h.state().doc.selected, Some(boat.clone()));
+    assert_eq!(h.state().doc.sel.active(), Some(&boat));
     assert!(!h.state().doc.is_away(&boat) && drawn(&h).contains(&"boat".into()));
     // Mended while it is away (an undo, another program): gone.
     run(&mut h, Cmd::PutAway(1, true));

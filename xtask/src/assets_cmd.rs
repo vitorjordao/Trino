@@ -22,7 +22,8 @@ use std::process::ExitCode;
 use trino_asset_pipeline::memory::{self, MemoryPlan, show_bytes};
 use trino_asset_pipeline::{Manifest, Platform, groups};
 use trino_core::HwTier;
-use trino_scene::Scene;
+use trino_scene::level::{Level, parts_of, real_files, without_parts};
+use trino_scene::{Entity, Library, Scene};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask assets report [--platform n64|3ds|pc|web] \
                      [--tier base|expanded] [--json]\n  cargo xtask assets check [--json]\n  \
@@ -70,6 +71,8 @@ fn parse_tier(s: &str) -> Option<HwTier> {
 /// A project scene: its file (relative to the root) and contents.
 struct SceneFile {
     file: String,
+    /// The manifest's scenes that are this one, by the `file` each has there.
+    declared: Vec<String>,
     /// Or why it cannot be read: a problem of this one, and the rest go on.
     scene: Result<Scene, String>,
     /// Why the bake refuses it, when the manifest names it.
@@ -78,26 +81,74 @@ struct SceneFile {
     /// parts as scenes of their own, and not the level (ADR 0105 §4). Its
     /// groups are never in RAM together, so no budget is held to their sum.
     in_pieces: bool,
-    /// The parts of a level that are in the list too, by `file`.
-    pieces: Vec<String>,
+    /// Of a level with parts that are in the list too.
+    split: Option<Split>,
     /// The other parts of one in pieces: nothing says when they are in RAM.
     no_budget: Vec<String>,
 }
 
-impl SceneFile {
-    /// Why it cannot be read or baked. Each has the file's name in it.
-    fn errors(&self) -> impl Iterator<Item = &String> {
-        let read = self.scene.as_ref().err();
-        let baked = self.unbaked.iter().filter(move |why| Some(*why) != read);
-        read.into_iter().chain(baked)
+/// A level by what says its mistakes: its row, or the one a part has.
+struct Split {
+    /// Its own file and the parts with no row, in the groups of all of it.
+    own: Scene,
+    /// The parts with a row, in the same groups.
+    pieces: Scene,
+    /// What only they ask for.
+    requires: Vec<String>,
+}
+
+impl Split {
+    fn of(level: &Level, is_piece: impl Fn(&Path) -> bool) -> Split {
+        let piece: Vec<bool> = level.parts.iter().map(|p| is_piece(&p.file)).collect();
+        let half = |pieces: bool| {
+            let mut half = level.clone();
+            let is = |e: &Entity| usize::from(e.part).checked_sub(1).is_some_and(|i| piece[i]);
+            half.scene.entities.retain(|e| is(e) == pieces);
+            half.flat()
+        };
+        let parts = level.parts.iter().zip(&piece).filter(|(_, piece)| !**piece);
+        let own = parts.flat_map(|(part, _)| &part.own.requires);
+        let own: BTreeSet<&String> = own.chain(&level.scene.requires).collect();
+        let (own_half, pieces) = (half(false), half(true));
+        let only = own_half.requires.iter().filter(|g| !own.contains(g));
+        Split {
+            requires: only.cloned().collect(),
+            own: own_half,
+            pieces,
+        }
     }
 }
 
-/// `scenes/*.scene.ron`, sorted, then the other files the manifest names. A
-/// part of a level is in the level, and in the list only when the manifest
-/// names it too, as a scene the game loads by itself.
+impl SceneFile {
+    /// Why it cannot be read or baked. Each has the file's name in it.
+    fn errors(&self) -> &[String] {
+        match &self.scene {
+            // (And so it does not bake.)
+            Err(why) => std::slice::from_ref(why),
+            Ok(_) => &self.unbaked,
+        }
+    }
+
+    /// Its groups and assets against the manifest. A level has what is wrong in
+    /// its parts: a part with a row of its own says it there.
+    fn problems(&self, lib: &Library, manifest: &Manifest) -> Vec<String> {
+        let of = |scene: &Scene| groups::scene_problems(scene, lib, manifest);
+        let mut all = self.scene.as_ref().map(of).unwrap_or_default();
+        if let Some(split) = &self.split {
+            let mut asks = Scene::new("");
+            asks.requires = split.requires.clone();
+            let of = |scene: &Scene| -> BTreeSet<String> { of(scene).into_iter().collect() };
+            let (own, pieces, asks) = (of(&split.own), of(&split.pieces), of(&asks));
+            all.retain(|p| !asks.contains(p) && (own.contains(p) || !pieces.contains(p)));
+        }
+        all
+    }
+}
+
+/// `scenes/*.scene.ron`, sorted, then the other files the manifest names, each
+/// once under whatever names. A part of a level is in the level, and in the list
+/// only when the manifest names it too, as a scene the game loads by itself.
 fn scenes(root: &Path, manifest: &Manifest) -> Vec<SceneFile> {
-    use trino_scene::level::{parts_of, real_file, without_parts};
     let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("scenes"))
         .map(|d| {
             d.flatten()
@@ -107,46 +158,47 @@ fn scenes(root: &Path, manifest: &Manifest) -> Vec<SceneFile> {
         })
         .unwrap_or_default();
     files.sort();
-    let mut known: BTreeSet<PathBuf> = files.iter().map(|f| real_file(f)).collect();
-    let mut declared = BTreeSet::new();
+    let mut declared: BTreeMap<Vec<PathBuf>, Vec<String>> = BTreeMap::new();
     for scene in manifest.scenes.values() {
         let file = root.join(&scene.file);
-        declared.insert(real_file(&file));
-        if known.insert(real_file(&file)) {
-            files.push(file);
-        }
+        let names = declared.entry(real_files(&file)).or_default();
+        names.push(scene.file.clone());
+        files.push(file);
     }
-    let is_declared = |f: &Path| declared.contains(&real_file(f));
-    let whole = without_parts(files.clone());
-    files.retain(|f| whole.contains(f) || is_declared(f));
+    let mut known = BTreeSet::new();
+    files.retain(|f| known.insert(real_files(f)));
+    let whole: BTreeSet<PathBuf> = without_parts(files.clone()).into_iter().collect();
     let named = |p: &Path| {
-        let file = p.strip_prefix(root).unwrap_or(p);
-        file.to_string_lossy().replace('\\', "/")
+        let file = p.strip_prefix(root).unwrap_or(p).to_string_lossy();
+        file.replace(std::path::MAIN_SEPARATOR, "/")
     };
-    // (A piece is in the list under the name it was found by.)
-    let listed: BTreeMap<PathBuf, String> =
-        files.iter().map(|f| (real_file(f), named(f))).collect();
-    let mut levels: BTreeMap<PathBuf, Vec<PathBuf>> = parts_of(&files).into_iter().collect();
-    files
-        .into_iter()
-        .map(|p| {
-            let parts = levels.remove(&p).unwrap_or_default();
-            let (pieces, rest): (Vec<_>, Vec<_>) = parts.into_iter().partition(|f| is_declared(f));
-            let in_pieces = !is_declared(&p) && !pieces.is_empty();
-            let known = |f: &PathBuf| listed.get(&real_file(f)).cloned();
-            SceneFile {
-                file: named(&p),
-                scene: Scene::load(&p),
-                unbaked: Vec::new(),
-                in_pieces,
-                pieces: pieces.iter().filter_map(known).collect(),
-                no_budget: match in_pieces {
-                    true => rest.iter().map(|f| named(f)).collect(),
-                    false => Vec::new(),
-                },
-            }
+    let row = |p: PathBuf| {
+        let names = declared.get(&real_files(&p)).cloned().unwrap_or_default();
+        if names.is_empty() && !whole.contains(&p) {
+            return None;
+        }
+        let parts = parts_of(std::slice::from_ref(&p));
+        let parts: Vec<PathBuf> = parts.into_iter().flat_map(|(_, parts)| parts).collect();
+        let is_declared = |f: &&PathBuf| declared.contains_key(&real_files(f));
+        let pieces: BTreeSet<&Path> = parts.iter().filter(is_declared).map(|f| &**f).collect();
+        let rest = parts.iter().filter(|f| !pieces.contains(f.as_path()));
+        let in_pieces = names.is_empty() && !pieces.is_empty();
+        let level = Level::load(&p);
+        let whole = level.as_ref().ok().filter(|_| !pieces.is_empty());
+        Some(SceneFile {
+            file: named(&p),
+            declared: names,
+            unbaked: Vec::new(),
+            in_pieces,
+            split: whole.map(|level| Split::of(level, |f| pieces.contains(f))),
+            scene: level.map(Level::flat),
+            no_budget: match in_pieces {
+                true => rest.map(|f| named(f)).collect(),
+                false => Vec::new(),
+            },
         })
-        .collect()
+    };
+    files.into_iter().filter_map(row).collect()
 }
 
 /// The memory plan of each of `targets`. A scene that does not bake is in none
@@ -156,21 +208,24 @@ fn plans(
     targets: &[(Platform, HwTier)],
     scenes: &mut [SceneFile],
 ) -> Result<Vec<MemoryPlan>, String> {
-    use trino_scene::level::real_file;
+    let rows = scenes.iter().enumerate();
+    let rows = rows.flat_map(|(i, s)| s.declared.iter().map(move |file| (file.clone(), i)));
+    let rows: BTreeMap<String, usize> = rows.collect();
     let mut plans = Vec::new();
     for (platform, tier) in targets {
         let (plan, unbaked) = memory::plan_of_the_rest(&root.join("assets"), *platform, *tier)?;
         plans.push(plan);
         for (file, why) in unbaked {
-            let file = real_file(&root.join(file));
-            let of = scenes
-                .iter_mut()
-                .find(|s| real_file(&root.join(&s.file)) == file);
-            // (The same on each platform, but for what one alone has.)
-            if let Some(s) = of
-                && !s.unbaked.contains(&why)
-            {
-                s.unbaked.push(why);
+            // (The manifest is another one by now: said, and not here.)
+            let Some(row) = rows.get(&file) else {
+                return Err(why);
+            };
+            let scene = &mut scenes[*row];
+            // (The same under each name, and on each platform but for what one
+            // alone has.)
+            let why = why.replace(&file, &scene.file);
+            if !scene.unbaked.contains(&why) {
+                scene.unbaked.push(why);
             }
         }
     }
@@ -404,30 +459,17 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
     let lib = crate::scene::load_library(root);
     let mut scenes = scenes(root, &manifest);
     let plans = plans(root, &consoles(), &mut scenes)?;
-    // Its groups and assets against the manifest, by file.
-    let of_scene = |s: &SceneFile| match &s.scene {
-        Ok(scene) => groups::scene_problems(scene, &lib, &manifest),
-        Err(_) => Vec::new(),
-    };
-    let own: BTreeMap<&str, Vec<String>> = scenes
-        .iter()
-        .map(|s| (s.file.as_str(), of_scene(s)))
-        .collect();
     let mut problems = 0;
     let mut rows = Vec::new();
     for s in &scenes {
-        // (A level has what is wrong in its parts: a part with a row of its own
-        // says it there.)
-        let in_a_piece = |p: &String| s.pieces.iter().any(|f| own[f.as_str()].contains(p));
-        let mut p: Vec<String> = own[s.file.as_str()].clone();
-        p.retain(|p| !in_a_piece(p));
+        let mut p = s.problems(&lib, &manifest);
         if let Ok(scene) = s.scene.as_ref()
             && !s.in_pieces
         {
             p.extend(over_budget(scene, &plans));
         }
         let mut p: Vec<String> = p.iter().map(|p| format!("{}: {p}", s.file)).collect();
-        p.extend(s.errors().cloned());
+        p.extend(s.errors().iter().cloned());
         let none = Scene::new("");
         let scene = s.scene.as_ref().unwrap_or(&none);
         rows.push(serde_json::json!({

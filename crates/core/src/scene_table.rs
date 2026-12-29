@@ -170,7 +170,9 @@ impl SceneRecord for SceneEffect {
 }
 
 /// A camera a node carries: at the node's origin, looking along its +Z with
-/// its +Y up. A scale of the node changes nothing.
+/// its +Y up. A scale of the node changes nothing, a mirror or a flattened axis
+/// neither ([`ParticleSystem::place`](crate::particles::ParticleSystem::place)
+/// has the rule).
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct SceneCamera {
     pub node: u32,
@@ -191,14 +193,15 @@ impl SceneCamera {
     /// The view of a node at world matrix `m`.
     pub fn at(&self, m: &Mat34) -> Camera3 {
         let eye = m.transform_point(Vec3::ZERO);
+        let [_, up, forward] = m.turned_axes();
         // (As far as the eye is from the origin: next to a large coordinate a
         // point one meter ahead has no bits left for the direction.)
         let ahead = 1.0 + sqrt(eye.dot(eye));
         Camera3 {
             eye,
-            target: eye + axis(m, Vec3::new(0.0, 0.0, 1.0)) * ahead,
+            target: eye + forward * ahead,
             fov_y: self.fov_y,
-            up: axis(m, Vec3::new(0.0, 1.0, 0.0)),
+            up,
             near: self.near,
         }
     }
@@ -206,9 +209,16 @@ impl SceneCamera {
     /// Whether some of a ball in the world is nearer than [`Self::far`], seen
     /// from a node at `m`.
     pub fn reaches(&self, m: &Mat34, center: Vec3, radius: f32) -> bool {
-        let ahead = axis(m, Vec3::new(0.0, 0.0, 1.0));
-        let depth = (center - m.transform_point(Vec3::ZERO)).dot(ahead);
-        self.far <= 0.0 || depth - radius <= self.far
+        if self.far <= 0.0 {
+            return true;
+        }
+        // (A game asks this of every model: the +Z alone, unless it is flat.)
+        let mut forward = m.transform_dir(Vec3::new(0.0, 0.0, 1.0)).normalized();
+        if forward == Vec3::ZERO {
+            forward = m.turned_axes()[2];
+        }
+        let depth = (center - m.transform_point(Vec3::ZERO)).dot(forward);
+        depth - radius <= self.far
     }
 
     pub fn to_bytes(&self) -> [u8; SCENE_CAMERA_BYTES] {
@@ -219,12 +229,6 @@ impl SceneCamera {
         }
         b
     }
-}
-
-/// Where the node's `local` axis points, itself when the matrix flattens it.
-fn axis(m: &Mat34, local: Vec3) -> Vec3 {
-    let d = m.transform_dir(local).normalized();
-    if d == Vec3::ZERO { local } else { d }
 }
 
 impl SceneRecord for SceneCamera {

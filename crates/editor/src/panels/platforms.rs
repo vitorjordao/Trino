@@ -42,8 +42,20 @@ pub const TIER_COLUMN_WIDTH: f32 = 70.0;
 
 const SAME: &str = "Same as PC";
 
-/// The section body. Returns true when a variant changed.
-pub fn ui(ui: &mut egui::Ui, e: &mut Entity, choices: &Choices) -> bool {
+/// Leave `e` nothing of its own on `t`: it is as on the platform `t` follows.
+pub fn follow(e: &mut Entity, t: Target) {
+    *e.platforms.get_mut(t) = None;
+    e.platforms.prune();
+}
+
+/// The section body. Returns true when a variant changed; `back` is asked for
+/// the platforms to [`follow`] again, which is no edit of a variant's fields.
+pub fn ui(
+    ui: &mut egui::Ui,
+    e: &mut Entity,
+    choices: &Choices,
+    back: &mut dyn FnMut(Target),
+) -> bool {
     let base_model = e.model.as_ref().map(|m| m.path.clone());
     let base_material = e.model.as_ref().and_then(|m| m.material.clone());
     let mut changed = false;
@@ -59,6 +71,7 @@ pub fn ui(ui: &mut egui::Ui, e: &mut Entity, choices: &Choices) -> bool {
             base_model.as_deref(),
             base_material.as_deref(),
             choices,
+            back,
         );
     } else {
         for t in targets {
@@ -69,6 +82,7 @@ pub fn ui(ui: &mut egui::Ui, e: &mut Entity, choices: &Choices) -> bool {
                 base_model.as_deref(),
                 base_material.as_deref(),
                 choices,
+                back,
             );
             ui.separator();
         }
@@ -231,6 +245,7 @@ fn grid(
     base_model: Option<&str>,
     base_material: Option<&str>,
     choices: &Choices,
+    back: &mut dyn FnMut(Target),
 ) -> bool {
     let label_w = 52.0;
     let n = targets.len() as f32;
@@ -260,18 +275,8 @@ fn grid(
                 .color(c::TEXT),
         )
         .on_hover_text(t.long_label());
-        let back = t.fallback().unwrap_or(Target::Pc);
-        if owned[i]
-            && ui
-                .add(
-                    egui::Button::new(RichText::new(icon::ARROW_COUNTER_CLOCKWISE).size(12.0))
-                        .frame_when_inactive(false)
-                        .min_size(egui::vec2(16.0, 16.0)),
-                )
-                .on_hover_text(format!("Back to the {} look", back.label()))
-                .clicked()
-        {
-            reset[i] = true;
+        if owned[i] {
+            reset[i] = back_to(ui, t, 12.0, egui::vec2(16.0, 16.0));
         }
     });
     // With a tier shown: where each column's look comes from.
@@ -399,15 +404,28 @@ fn grid(
 
     let mut changed = false;
     for (i, &t) in targets.iter().enumerate() {
-        let slot = e.platforms.get_mut(t);
         if reset[i] {
-            changed |= slot.take().is_some();
+            back(t);
         } else if vs[i] != before[i] {
-            *slot = Some(vs[i].clone());
+            *e.platforms.get_mut(t) = Some(vs[i].clone());
             changed = true;
         }
     }
     changed
+}
+
+/// The button that takes the variant of `t` away. Clicked?
+fn back_to(ui: &mut egui::Ui, t: Target, glyph: f32, size: egui::Vec2) -> bool {
+    let look = t.fallback().unwrap_or(Target::Pc).label();
+    let r = ui.add(
+        egui::Button::new(RichText::new(icon::ARROW_COUNTER_CLOCKWISE).size(glyph))
+            .frame_when_inactive(false)
+            .min_size(size),
+    );
+    let name = format!("{}: back to the {look} look", t.label());
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &name));
+    r.on_hover_text(format!("Back to the {look} look"))
+        .clicked()
 }
 
 /// One platform as a vertical block (narrow inspectors).
@@ -418,11 +436,11 @@ fn target_column(
     base_model: Option<&str>,
     base_material: Option<&str>,
     choices: &Choices,
+    back: &mut dyn FnMut(Target),
 ) -> bool {
     let mut changed = false;
     let width = ui.available_width();
     let has_variant = e.platforms.own(t).is_some();
-    let back = t.fallback().unwrap_or(Target::Pc).label();
     ui.horizontal(|ui| {
         ui.add(
             egui::Label::new(
@@ -432,16 +450,8 @@ fn target_column(
             )
             .truncate(),
         );
-        if has_variant
-            && theme::icon_button(
-                ui,
-                icon::ARROW_COUNTER_CLOCKWISE,
-                &format!("Back to the {back} look"),
-            )
-            .clicked()
-        {
-            *e.platforms.get_mut(t) = None;
-            changed = true;
+        if has_variant && back_to(ui, t, 15.0, egui::vec2(26.0, 24.0)) {
+            back(t);
         }
     });
     // A tier (and the Web) starts from what it draws: its console's (the

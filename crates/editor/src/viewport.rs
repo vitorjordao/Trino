@@ -36,6 +36,9 @@ use crate::project::Project;
 use crate::theme::{self, c, icon};
 use crate::tools::gizmo::{GizmoMode, Handle};
 use crate::tools::handle;
+use crate::tools::knobs::{self, Mouse, across};
+use crate::tools::prop_gizmo;
+use crate::tools::volume;
 use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
@@ -131,7 +134,6 @@ pub struct ViewInput<'a> {
     pub scene_rev: u64,
     /// The content `resolved` is of.
     pub content: crate::kept::Content,
-    pub time: f32,
     pub animate: bool,
     /// Inspector › LOD › Preview: draw this entity's LOD as if the camera
     /// were this far away (both views), to see each switch live.
@@ -147,10 +149,10 @@ pub struct ViewInput<'a> {
     /// The project's quality presets (the Game view's preset picker).
     pub quality: Option<&'a trino_core::PresetTable>,
     /// The asset memory plans per console tier (the HUD's assets RAM line,
-    /// issue #56), and the document, for the groups its files ask for.
+    /// issue #56), with the groups the level asks for, its parts' too.
     pub memory: Option<(
         &'a [trino_asset_pipeline::memory::MemoryPlan],
-        &'a crate::doc::Doc,
+        std::borrow::Cow<'a, [String]>,
     )>,
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
@@ -167,6 +169,8 @@ pub struct ViewInput<'a> {
     /// What the project's props mean (issue #175): the Scene view draws the
     /// selected entities' fields that have a gizmo.
     pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
+    /// `scene` is a prefab's: it has no sun of its own.
+    pub prefab: bool,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
     /// The project's particle effects, and whether the entities' play
@@ -228,6 +232,8 @@ pub enum ViewAction {
     /// Live gizmo edit of the selection (the app's undo coalesces until
     /// release).
     SetTransforms(Vec<(Vec<usize>, Transform)>),
+    /// The same, of a collider, a light, a prop or the sun (the Shape tool).
+    SetShape(knobs::Edit),
     /// The session's snap steps become the project's (`assets/editor.ron`).
     SaveSnapSteps,
     Drop(AssetPayload, Vec3),
@@ -237,6 +243,8 @@ pub enum ViewAction {
     Refused(String),
     ToggleAnimate,
     ToggleEffects,
+    /// Look through this camera of the scene, or through none.
+    LookThrough(Option<carried::CameraAt>),
     /// The budget HUD's platform lines were clicked: show the Inspector's
     /// platform budget, where each reason lists its entities.
     OpenBudget,
@@ -292,6 +300,8 @@ pub struct Viewport {
     pub show_colliders: bool,
     collider_marks: Overlay<Body>,
     pin_marks: Overlay<(Vec3, usize)>,
+    /// The boxes of the models selected: which, where, and of the active one.
+    outlines: Overlay<(ModelId, trino_core::Mat34, bool)>,
     collision: Option<CollisionLine>,
     /// Scene view: the screen-space AO as the scene sets it, forced on
     /// (defaults when the scene has none), off, or the occlusion alone.
@@ -351,15 +361,26 @@ pub struct Viewport {
     uploaded_gen: u64,
     rendered: Option<RenderKey>,
     flash: Option<(Vec<usize>, Instant)>,
+    /// Why the last frame was drawn, for a test that expected none.
+    #[cfg(test)]
+    pub drawn_for: String,
     last_selected: Option<Vec<usize>>,
     grid: ModelId,
     pub stats: Stats,
+    /// Pictures of the scene drawn so far.
+    #[cfg(test)]
+    pub pictures: usize,
     hover: Option<Vec<usize>>,
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
     /// The frame it was last drawn in.
     drawn: u64,
+    /// Delete is held on after it took a point of a path out.
+    deleting: bool,
+    /// Where the mouse was when a point was taken out, by Delete or by a
+    /// click, until it leaves the place or clicks.
+    deleted_at: Option<Pos2>,
     /// Flythrough: RMB held on the Scene view (mouselook + WASD/QE).
     fly: bool,
     /// The View (hand) tool, Unity's Q: a left drag pans, nothing is
@@ -422,10 +443,27 @@ impl Sight {
     }
 }
 
-/// What a rendered frame depended on: (content rev, size, asset generation,
-/// camera, animation time, the accessibility simulation's mode and
-/// contrast). Same key = skip the render.
-type RenderKey = (u64, (u32, u32), u64, [f32; 7], f32, (u8, bool));
+/// What a rendered frame depended on. Same key = skip the render, so it names
+/// everything that changes the picture (but the modes [`Viewport`] keeps a
+/// `_rendered` of): a still view is not drawn again later, and what is left out
+/// stays on screen as it was.
+#[derive(Debug, PartialEq)]
+struct RenderKey {
+    /// The scene's content; what plays, flows or scrolls has a new one on
+    /// every frame.
+    rev: u64,
+    size: (u32, u32),
+    generation: u64,
+    cam: [f32; 7],
+    /// The simulation's mode and contrast pick slot colors and outlines
+    /// (issue #96).
+    access: (u8, bool),
+    animate: bool,
+    grid: bool,
+    /// The glow of a new selection: as it ends, one picture without it.
+    flashing: bool,
+    lod_preview: Option<(Vec<usize>, f32)>,
+}
 
 /// The interior cells `camera` sees, in a picture of `size`.
 fn cells_in_view(input: &ViewInput, camera: &trino_core::Camera3, (w, h): (u32, u32)) -> u64 {
@@ -441,6 +479,8 @@ struct Shot<'a> {
     light: Light,
     sight: &'a Sight,
     size: (u32, u32),
+    /// What it draws of the models.
+    look: Look,
     /// The entity that was just selected, and for how long.
     flash: Option<(Vec<usize>, f32)>,
 }
@@ -509,6 +549,7 @@ impl Viewport {
             show_colliders: true,
             collider_marks: Overlay::default(),
             pin_marks: Overlay::default(),
+            outlines: Overlay::default(),
             collision: None,
             ao_view: AoView::Game,
             ao_rendered: AoView::Game,
@@ -542,8 +583,12 @@ impl Viewport {
             uploaded_gen: u64::MAX,
             rendered: None,
             flash: None,
+            #[cfg(test)]
+            drawn_for: String::new(),
             last_selected: None,
             grid,
+            #[cfg(test)]
+            pictures: 0,
             stats: Stats {
                 items: 0,
                 tris: 0,
@@ -560,6 +605,8 @@ impl Viewport {
             hover: None,
             box_start: None,
             drawn: 0,
+            deleting: false,
+            deleted_at: None,
             fly: false,
             hand: false,
             raw_motion: false,
@@ -718,10 +765,23 @@ impl Viewport {
         Some(input.scene.environment.graded(&lut))
     }
 
+    /// Was it drawn in the last frame, or in this one? (Not while another tab
+    /// is over it.)
+    pub fn shown(&self, ctx: &egui::Context) -> bool {
+        ctx.cumulative_frame_nr() <= self.drawn + 1
+    }
+
     /// The marks laid out in the last frame, of items that may have one.
     #[cfg(test)]
     pub fn marks_made(&self) -> usize {
-        self.collider_marks.made + self.pin_marks.made
+        self.collider_marks.made + self.pin_marks.made + self.outlines.made
+    }
+
+    /// The budget's line of the colliders, as it was last made.
+    #[cfg(test)]
+    pub fn kept_collision_line(&self) -> Option<&str> {
+        let (_, line) = self.collision.as_ref()?;
+        line.as_ref().map(|l| l.0.as_str())
     }
 
     /// The entity under the pointer.
@@ -735,6 +795,7 @@ impl Viewport {
     pub fn keep_marks(&mut self, over: usize) {
         self.collider_marks.live = over;
         self.pin_marks.live = over;
+        self.outlines.live = over;
     }
 
     /// Internal resolution of this view's renderer.
@@ -812,42 +873,75 @@ impl Viewport {
         }
     }
 
-    /// Look through the camera of the entity at `path`; `None`: no longer,
-    /// the view stays where it was.
-    pub fn look_through(&mut self, path: Option<Vec<usize>>) {
-        self.through = path.map(Through::new);
-        self.rendered = None;
+    /// Whether what was just selected still glows.
+    pub fn flashing(&self) -> bool {
+        let glow = |(_, since): &(_, Instant)| since.elapsed().as_secs_f32() < 0.6;
+        self.flash.as_ref().is_some_and(glow)
     }
 
-    /// The entity whose camera this view looks through.
-    pub fn through(&self) -> Option<&[usize]> {
-        self.through.as_ref().map(|t| t.path.as_slice())
+    /// Look through this camera of the scene; `None`: no longer, the view is
+    /// what it was before.
+    pub fn look_through(&mut self, to: Option<Through>) {
+        self.rendered = None;
+        let last = self.through.take();
+        self.through = match (to, last) {
+            (Some(to), Some(last)) => Some(to.instead_of(&last)),
+            (Some(to), None) => Some(to),
+            (None, last) => {
+                self.cam = last.map_or(self.cam, |t| t.own());
+                None
+            }
+        };
+    }
+
+    /// The camera this view looks through.
+    pub fn through(&self) -> Option<&Through> {
+        self.through.as_ref()
+    }
+
+    /// The camera looked through is of the entity at `path` now, or gone
+    /// (`None`): then the view stays where it is, and this says why.
+    pub fn keep_looking(
+        &mut self,
+        path: Option<&[usize]>,
+        scene: &trino_scene::Scene,
+        resolved: &Resolved,
+    ) -> Result<(), String> {
+        let Some(t) = &mut self.through else {
+            return Ok(());
+        };
+        let kept = t.keep(path, scene, resolved);
+        let kept = kept.map_err(|why| format!("no longer looking through {}: {why}", t.name()));
+        if kept.is_err() {
+            self.through = None;
+            self.rendered = None;
+        }
+        kept
     }
 
     /// Be where the camera looked through is now, unless somebody moved the
     /// view: from there on it is the view's own again.
     fn follow_camera(&mut self, input: &ViewInput) {
-        let Some(mut t) = self.through.take() else {
+        let Some(t) = &mut self.through else {
             return;
         };
-        if !t.left(&self.cam) && t.follow(input.resolved, &mut self.cam) {
-            self.through = Some(t);
-        } else {
+        if t.left(&self.cam) {
+            self.through = None;
             self.rendered = None;
+        } else {
+            t.follow(input.resolved, &mut self.cam);
         }
     }
 
     /// The selected camera to show a small picture of: its item, and where.
     fn picture_of(&self, input: &ViewInput, view: Rect) -> Option<(usize, Rect)> {
         let path = input.selected?;
-        if self.kind == ViewKind::Game || self.through() == Some(path) {
+        if self.kind == ViewKind::Game || !input.index.has(index::CAMERA) {
             return None;
         }
-        let item = input
-            .index
-            .has(index::CAMERA)
-            .then(|| carried::camera_of(input.resolved, path))??;
-        Some((item, carried::picture_place(view)?))
+        let item = carried::camera_of(input.resolved, path)?;
+        let through = self.through.as_ref().map(|t| t.item);
+        (through != Some(item)).then_some((item, carried::picture_place(view)?))
     }
 
     /// What this view draws of the models: the Game view all of them.
@@ -984,6 +1078,7 @@ impl Viewport {
             light,
             sight: &sight,
             size: (w, h),
+            look,
             flash,
         };
         let drew = self.draw_shot(input, &shot);
@@ -1031,6 +1126,8 @@ impl Viewport {
             let (device, queue) = (&self.render_state.device, &self.render_state.queue);
             let wire = self.wire.get_or_insert_with(|| Wire::new(device));
             let items = input.resolved.items.iter();
+            // (Through a camera, only what it sees: the own view sees all.)
+            let items = items.filter(|i| own || sight.pick(input, i).is_some());
             let models = items.filter_map(|i| Some((i.model.as_ref()?.0, place(&i.matrix))));
             let picture = (r.offscreen_view(), (w, h));
             self.wire_lines = wire.draw(device, queue, input.project, picture, &camera, models);
@@ -1052,8 +1149,9 @@ impl Viewport {
 
     /// Draw the scene's 3D as `shot` sees it, on the target or the screen.
     fn draw_shot(&mut self, input: &ViewInput, shot: &Shot) -> Drew {
-        let look = self.look();
-        let Shot { rc, sight, .. } = shot;
+        let Shot {
+            rc, sight, look, ..
+        } = shot;
         let camera = rc.camera;
         let ortho = rc.scale != 1.0;
         let place = |m: &trino_core::Mat34| if ortho { rc.world.mul(m) } else { *m };
@@ -1077,7 +1175,7 @@ impl Viewport {
         };
         let lod = &mut drew.lod;
         let shown = input.resolved.items.iter();
-        for item in shown.filter(|_| look == Look::Shaded) {
+        for item in shown.filter(|_| *look == Look::Shaded) {
             let Some(pick) = sight.pick(input, item) else {
                 continue;
             };
@@ -1146,7 +1244,7 @@ impl Viewport {
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
-            if look == Look::Shaded
+            if *look == Look::Shaded
                 && let Some(g) = &item.glow
                 && sight.pick(input, item).is_some()
             {
@@ -1159,7 +1257,7 @@ impl Viewport {
             }
         }
         // The entities' effects (issue #339), after what they stand in.
-        if look == Look::Shaded {
+        if *look == Look::Shaded {
             self.effects.draw(r, rc);
         }
         drew
@@ -1200,6 +1298,8 @@ impl Viewport {
                 light: env.core_light(),
                 sight: &sight,
                 size,
+                // (The game's picture, whatever this view shows.)
+                look: Look::Shaded,
                 flash: None,
             },
         );
@@ -1362,10 +1462,7 @@ impl Viewport {
             self.last_selected = input.selected.map(|s| s.to_vec());
             self.flash = input.selected.map(|s| (s.to_vec(), Instant::now()));
         }
-        let flashing = self
-            .flash
-            .as_ref()
-            .is_some_and(|(_, t)| t.elapsed().as_secs_f32() < 0.6);
+        let flashing = self.flashing();
 
         // Layout: Scene fills the panel; Game letterboxes the console image.
         let avail = ui.available_rect_before_wrap();
@@ -1413,20 +1510,18 @@ impl Viewport {
             let (e, t) = (cam.eye, cam.target);
             [e.x, e.y, e.z, t.x, t.y, t.z, cam.fov_y]
         };
-        let clocked = input.index.has(index::FLOWS | index::SCROLLS);
-        let moving = input.animate && clocked;
-        let anim_time = if moving { input.time } else { 0.0 };
-        let key = (
-            input.rev,
-            internal,
-            input.project.generation,
-            cam_key,
-            anim_time,
-            // The simulation's mode and contrast pick slot colors and
-            // outlines (issue #96).
-            (input.access.1.cvd as u8, input.access.1.high_contrast),
-        );
-        let size_changed = self.rendered.as_ref().map(|r| r.1) != Some(internal);
+        let key = RenderKey {
+            rev: input.rev,
+            size: internal,
+            generation: input.project.generation,
+            cam: cam_key,
+            access: (input.access.1.cvd as u8, input.access.1.high_contrast),
+            animate: input.animate,
+            grid: self.show_grid,
+            flashing,
+            lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
+        };
+        let size_changed = self.rendered.as_ref().map(|r| r.size) != Some(internal);
         let dynres_live = self
             .quality_settings()
             .is_some_and(|q| q.dynamic_resolution.is_some());
@@ -1459,9 +1554,9 @@ impl Viewport {
             let typing = ui.ctx().egui_wants_keyboard_input();
             // The simulated seats (issue #67), or the replay's frame; a
             // recording takes it.
+            session.particle_scale = scale;
             ui.input(|i| session.step(|k| !typing && i.key_down(k), dt));
-            use trino_core::Game as _;
-            session.game.render(&mut *self.renderer);
+            session.render(&mut *self.renderer);
             self.stats = Stats {
                 items: input.resolved.items.len(),
                 tris: self.renderer.stats().tris as usize,
@@ -1495,6 +1590,14 @@ impl Viewport {
             || picture_changed
             || effects
         {
+            #[cfg(test)]
+            {
+                self.drawn_for = format!(
+                    "{:?} -> {key:?}, flash {flashing}, camera {cam_moving}, resolution \
+                     {dynres_live}, eyes {flipping}, picture {picture_changed}, effects {effects}",
+                    self.rendered
+                );
+            }
             self.ao_rendered = self.ao_view;
             self.shadow_rendered = self.shadow_view;
             self.cvd_rendered = self.cvd_view;
@@ -1503,6 +1606,10 @@ impl Viewport {
             self.look_rendered = self.tools.look;
             self.stereo_rendered = (self.stereo_view, self.stereo_slider);
             self.render(input, internal);
+            #[cfg(test)]
+            {
+                self.pictures += 1;
+            }
             if size_changed {
                 self.reregister();
             }
@@ -1535,6 +1642,15 @@ impl Viewport {
         let painter = ui.painter_at(image_rect.intersect(avail));
         let mouse = response.hover_pos();
 
+        // Through a camera, a model it does not show is not there to pick.
+        let look = self.tools.look;
+        let sight = self.through.is_some().then(|| self.sight(input));
+        let gone = |i: usize| {
+            let item = &input.resolved.items[i];
+            let shown = |s: &Sight| s.pick(input, item).is_some();
+            look != Look::Colliders && !sight.as_ref().is_none_or(shown)
+        };
+
         // ---- selection + gizmo ------------------------------------------
         let sel_item = input.selected.and_then(|sel| {
             let part = &input.resolved.items[input.resolved.under(sel)];
@@ -1547,7 +1663,7 @@ impl Viewport {
         // The button may have been let go where nobody said so: behind
         // another tab, in another window. A drag does not outlive that.
         let frame = ui.ctx().cumulative_frame_nr();
-        let hidden = frame > self.drawn + 1;
+        let hidden = !self.shown(ui.ctx());
         self.drawn = frame;
         let away = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
         if hidden || ui.input(|i| i.events.iter().any(away)) {
@@ -1569,18 +1685,24 @@ impl Viewport {
         if self.tools.dragging() && ui.input(|i| i.events.iter().any(esc)) {
             ui.input_mut(|i| i.events.retain(|e| !esc(e)));
             actions.extend(self.tools.cancel().map(ViewAction::SetTransforms));
+            let was = self.tools.cancel_shape(&proj, input, self.cam.target);
+            actions.extend(was.map(ViewAction::SetShape));
         }
-        let gizmo = if self.hand || sel_item.is_none() || !editing {
+        // A drag is its own tool's to the end, whatever key is pressed.
+        let busy = self.tools.busy();
+        let mode = busy.unwrap_or(self.gizmo);
+        let hand = self.hand && busy.is_none();
+        let shaping = mode == GizmoMode::Shape;
+        let gizmo = if hand || sel_item.is_none() || !editing || shaping {
             None
         } else {
-            self.tools.gizmo(self.gizmo, &proj, input)
+            self.tools.gizmo(mode, &proj, input)
         };
         // Drag start / update / end. A drag starts once the pointer has
         // moved past egui's threshold: the handle (and the drag's start) is
         // the one under where the button went down, not where the pointer is
         // by then (a quick drag off a thin handle grabbed its neighbour).
         let press = ui.input(|i| i.pointer.press_origin());
-        let mode = self.gizmo;
         let going = self.tools.dragging();
         let mut over = |at: Option<Pos2>| {
             // (A drag has its handle.)
@@ -1600,15 +1722,55 @@ impl Viewport {
             self.tools.begin(g, mode, h, &proj, input, m);
         }
         let hot_handle = self.tools.dragged().or(hot.map(|h| h.0));
-        if self.tools.dragging() {
-            if let Some(m) = ui.input(|i| i.pointer.interact_pos())
-                && let Some(edits) = self.tools.drag(&proj, input, m, &held)
-            {
-                actions.push(ViewAction::SetTransforms(edits));
-            }
-            if !ui.input(|i| i.pointer.primary_down()) {
-                self.tools.end();
-            }
+        // Delete with the mouse on a path's point is the point's. After a
+        // point is taken out, by it or by Ctrl + click, Delete is nobody's,
+        // held on or pressed, until the mouse is elsewhere or clicks: the
+        // entity's would be the next.
+        let typing = ui.ctx().egui_wants_keyboard_input();
+        let (down, at, pressed) = ui.input(|i| {
+            let down = i.key_down(egui::Key::Delete);
+            (down, i.pointer.latest_pos(), i.pointer.any_pressed())
+        });
+        self.deleting &= down;
+        self.deleted_at = self.deleted_at.filter(|was| {
+            let near = |at: Pos2| (at - *was).length() <= crate::tools::handle::GRAB_PX;
+            !pressed && at.is_some_and(near)
+        });
+        if (self.deleting || self.deleted_at.is_some()) && !typing {
+            no_delete(ui);
+        }
+        let dots = (shaping && editing && !hand).then(|| {
+            // (Asked before: a response asks the same lock as `input`.)
+            let starts = response.drag_started_by(egui::PointerButton::Primary);
+            let clicked = response.clicked_by(egui::PointerButton::Primary);
+            let pointer = ui.input(|i| Mouse {
+                press,
+                over: mouse,
+                at: i.pointer.interact_pos(),
+                starts: starts && !i.modifiers.alt,
+                down: i.pointer.primary_down(),
+                clicked: clicked && !i.modifiers.alt,
+                adds: i.modifiers.shift && !i.modifiers.alt,
+                removes: i.modifiers.command && !i.modifiers.shift && !i.modifiers.alt,
+                delete: !typing && i.events.iter().any(|e| delete(e, false)),
+            });
+            let about = self.cam.target;
+            let (dots, edit) = self.tools.shape(&proj, input, about, &pointer, &held);
+            actions.extend(edit.map(ViewAction::SetShape));
+            dots
+        });
+        let on_dot = dots.as_ref().is_some_and(|d| d.on());
+        if dots.as_ref().is_some_and(|d| d.deleted()) {
+            (self.deleting, self.deleted_at) = (true, at);
+            no_delete(ui);
+        }
+        if let Some(m) = ui.input(|i| i.pointer.interact_pos())
+            && let Some(edits) = self.tools.drag(&proj, input, m, &held)
+        {
+            actions.push(ViewAction::SetTransforms(edits));
+        }
+        if self.tools.dragging() && !ui.input(|i| i.pointer.primary_down()) {
+            self.tools.end();
         }
 
         // ---- camera controls (Unity's Scene view) -----------------------
@@ -1715,11 +1877,12 @@ impl Viewport {
             let orbit = lmb && alt && !command;
             let zoom = rmb && alt;
             // A left drag that starts on empty space (no gizmo handle, no
-            // camera modifier): box select.
+            // dot, no camera modifier): box select.
             if response.drag_started_by(egui::PointerButton::Primary)
                 && !alt
                 && !self.hand
                 && press_handle.is_none()
+                && !on_dot
             {
                 self.box_start = press.or(response.interact_pointer_pos());
             }
@@ -1735,8 +1898,9 @@ impl Viewport {
                 );
                 if !ui.input(|i| i.pointer.primary_down()) {
                     self.box_start = None;
+                    let items = &input.resolved.items;
                     actions.push(ViewAction::SelectMany(
-                        input.index.inside(&proj, &input.resolved.items, rect),
+                        input.index.inside(&proj, items, &gone, rect),
                         shift || command,
                     ));
                 }
@@ -1777,22 +1941,22 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let look = self.tools.look;
         let pick = |pos: Pos2| -> Option<Vec<usize>> {
             let models = |id| input.project.bounds_of(id);
             let items = &input.resolved.items;
-            input.index.pick(&proj, items, &models, look, pos)
+            input.index.pick(&proj, items, &models, look, &gone, pos)
         };
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
-        self.hover = if !self.tools.dragging() && hot_handle.is_none() {
+        self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
             mouse.and_then(pick)
         } else {
             None
         };
         if response.clicked_by(egui::PointerButton::Primary)
             && handle.is_none()
+            && !on_dot
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
         {
@@ -1854,14 +2018,45 @@ impl Viewport {
             outline(&painter, &proj, input, part, stroke);
         }
         if !playing {
-            let mut active = input.selected.is_some();
-            for part in input.index.parts() {
-                let stroke = match std::mem::take(&mut active) {
-                    true => Stroke::new(1.6, c::ACCENT),
-                    false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
-                };
-                outline(&painter, &proj, input, part.clone(), stroke);
-            }
+            // The items of what is selected, one part after the other: a
+            // level is often one entity that holds the rest.
+            let parts = input.index.parts();
+            let mut all = 0;
+            let ends: Vec<usize> = parts
+                .iter()
+                .map(|p| {
+                    all += p.len();
+                    all
+                })
+                .collect();
+            let nth = |i: usize| {
+                let part = ends.partition_point(|end| *end <= i);
+                let item = parts[part].end - (ends[part] - i);
+                (item, part == 0 && input.selected.is_some())
+            };
+            let key = |i: usize| {
+                let (i, active) = nth(i);
+                let item = &input.resolved.items[i];
+                Some((item.model.as_ref()?.0, item.matrix, active))
+            };
+            let draw = |p: &egui::Painter, run: Range<usize>, _| {
+                for (i, active) in run.map(nth) {
+                    let stroke = match active {
+                        true => Stroke::new(1.6, c::ACCENT),
+                        false => Stroke::new(1.2, c::ACCENT.gamma_multiply(0.7)),
+                    };
+                    outline(p, &proj, input, i..i + 1, stroke);
+                }
+            };
+            let of = (of.0, input.index.chosen(), of.2);
+            let shown = (Frame::new(&painter, &proj, of), input.content);
+            let items = Items {
+                all,
+                selected: None,
+                held: &[],
+            };
+            let to = (&painter, &self.render_state);
+            self.outlines.show(to, shown, items, key, draw);
         }
         if !playing {
             let frame = Frame::new(&painter, &proj, of);
@@ -1895,8 +2090,8 @@ impl Viewport {
             && let Some(g) = &gizmo
         {
             // (Where the drag has just taken it.)
-            let g = self.tools.gizmo(self.gizmo, &proj, input).unwrap_or(*g);
-            g.draw(&painter, &proj, self.gizmo, hot_handle);
+            let g = self.tools.gizmo(mode, &proj, input).unwrap_or(*g);
+            g.draw(&painter, &proj, mode, hot_handle);
             if let Some((_, Some(v))) = hot.filter(|_| !self.tools.dragging()) {
                 handle::draw_dot(&painter, &proj, v, c::ACCENT_TEXT);
             }
@@ -1904,6 +2099,10 @@ impl Viewport {
             if let Some(m) = ui.input(|i| i.pointer.interact_pos()) {
                 self.tools.feedback(&painter, &proj, m, &held);
             }
+        }
+        if let Some(dots) = &dots {
+            let at = ui.input(|i| i.pointer.interact_pos());
+            self.tools.draw_shape(&painter, &proj, dots, at);
         }
 
         // ---- drag & drop from the Assets panel ------------------------------
@@ -1992,13 +2191,14 @@ impl Viewport {
         if let Some(t) = &self.through
             && through_banner(ui, avail, t.name())
         {
-            self.look_through(None);
+            actions.push(ViewAction::LookThrough(None));
         }
-        if let Some((item, place)) = picture {
-            let item = &input.resolved.items[item];
+        if let Some((i, place)) = picture {
+            let item = &input.resolved.items[i];
             let texture = self.picture_texture.map(|t| t.0);
             if picture_card(ui, place, item, texture) {
-                self.look_through(Some(item.owner.clone()));
+                let camera = carried::camera_at(input.resolved, i);
+                actions.push(ViewAction::LookThrough(Some(camera)));
             }
         }
         let stats = format!(
@@ -2053,7 +2253,7 @@ impl Viewport {
                 input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
-                input.memory,
+                input.memory.as_ref().map(|(p, g)| (*p, g.as_ref())),
                 collision,
             );
             if let Some(lines) = lines {
@@ -2075,12 +2275,13 @@ impl Viewport {
             && !ui.ctx().egui_wants_keyboard_input()
         {
             use egui::Key;
-            let (q, w, e, r, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
+            let (q, w, e, r, t, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
                 (
                     i.key_pressed(Key::Q),
                     i.key_pressed(Key::W),
                     i.key_pressed(Key::E),
                     i.key_pressed(Key::R),
+                    i.key_pressed(Key::T),
                     i.key_pressed(Key::F),
                     i.key_pressed(Key::G),
                     i.key_pressed(Key::Num1),
@@ -2091,7 +2292,8 @@ impl Viewport {
                 )
             });
             if !ctrl {
-                // Unity's tool keys: Q view, W move, E rotate, R scale.
+                // Unity's tool keys: Q view, W move, E rotate, R scale; T
+                // is its Rect tool's, here the Shape tool's.
                 if q {
                     self.hand = true;
                 }
@@ -2099,6 +2301,7 @@ impl Viewport {
                     (w, GizmoMode::Translate),
                     (e, GizmoMode::Rotate),
                     (r, GizmoMode::Scale),
+                    (t, GizmoMode::Shape),
                 ] {
                     if pressed {
                         self.gizmo = mode;
@@ -2107,7 +2310,6 @@ impl Viewport {
                 }
                 if g {
                     self.show_grid = !self.show_grid;
-                    self.rendered = None;
                 }
             }
             if f && !ctrl {
@@ -2152,10 +2354,7 @@ impl Viewport {
         budgets: Option<(&crate::budget::Budgets, crate::budget::Ships)>,
         tmem: Option<&std::collections::BTreeMap<u32, Option<u32>>>,
         audio: Option<&crate::audio::Totals>,
-        memory: Option<(
-            &[trino_asset_pipeline::memory::MemoryPlan],
-            &crate::doc::Doc,
-        )>,
+        memory: Option<(&[trino_asset_pipeline::memory::MemoryPlan], &[String])>,
         collision: Option<(String, crate::budget::Level)>,
     ) -> Option<Rect> {
         let ships = budgets.map_or(crate::budget::Ships::ALL, |b| b.1);
@@ -2204,11 +2403,10 @@ impl Viewport {
             SimProfile::N3ds => Some(trino_asset_pipeline::Platform::N3ds),
             _ => None,
         };
-        let assets_ram = memory.zip(console).and_then(|((plans, doc), console)| {
+        let assets_ram = memory.zip(console).and_then(|((plans, groups), console)| {
             let plan = plans
                 .iter()
                 .find(|p| p.platform == console && p.tier == self.tier)?;
-            let groups = doc.groups();
             let refs: Vec<&str> = groups.iter().map(String::as_str).collect();
             let (line, level) = crate::budget::assets_ram_line(target.label(), plan, &refs);
             let color = match level {
@@ -2693,6 +2891,7 @@ impl Viewport {
                                 ),
                                 (GizmoMode::Rotate, icon::ARROW_CLOCKWISE, "Rotate tool (E)"),
                                 (GizmoMode::Scale, icon::CORNERS_OUT, "Scale tool (R)"),
+                                (GizmoMode::Shape, icon::POLYGON, SHAPE_TIP),
                             ] {
                                 if theme::toggle_icon(
                                     ui,
@@ -2716,7 +2915,6 @@ impl Viewport {
                                 .clicked()
                             {
                                 self.show_grid = !self.show_grid;
-                                self.rendered = None;
                             }
                             if theme::toggle_icon(
                                 ui,
@@ -2740,12 +2938,18 @@ impl Viewport {
                             }
                             let on = input.animate && input.effects;
                             let tip = "Preview particle effects (with the animations)";
-                            let r = theme::toggle_icon(ui, on, icon::SPARKLE, tip);
-                            r.widget_info(|| {
-                                let kind = egui::WidgetType::Button;
-                                egui::WidgetInfo::selected(kind, true, on, "Play effects")
-                            });
-                            if r.clicked() {
+                            // (No room for it in a narrow window: View › Preview
+                            // particle effects.)
+                            let room = ui.available_width() >= 33.0;
+                            let clicked = room && {
+                                let r = theme::toggle_icon(ui, on, icon::SPARKLE, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Button;
+                                    egui::WidgetInfo::selected(kind, true, on, "Play effects")
+                                });
+                                r.clicked()
+                            };
+                            if clicked {
                                 // (On, they play: whatever held them back.)
                                 if input.animate || !input.effects {
                                     actions.push(ViewAction::ToggleEffects);
@@ -3518,7 +3722,30 @@ fn controller_overlay(
     );
 }
 
-fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {
+/// What the Shape tool's button says; the keys are not to be guessed.
+const SHAPE_TIP: &str = "Shape tool (T): colliders, lights, props, the sun\n\
+    On a path: Shift + click or drag its line to add a point,\n\
+    Ctrl + click a point (or Delete over it) to delete it";
+
+/// Did Delete go down in `e`, or (`again`) come once more as it is held?
+fn delete(e: &egui::Event, again: bool) -> bool {
+    matches!(
+        e,
+        egui::Event::Key {
+            key: egui::Key::Delete,
+            pressed: true,
+            repeat,
+            ..
+        } if *repeat == again
+    )
+}
+
+/// Delete is nobody's for the rest of this frame.
+fn no_delete(ui: &egui::Ui) {
+    ui.input_mut(|i| i.events.retain(|e| !delete(e, false) && !delete(e, true)));
+}
+
+pub fn line(painter: &egui::Painter, proj: &Proj, a: Vec3, b: Vec3, s: Stroke) {
     if let (Some(p), Some(q)) = (proj.project(a), proj.project(b)) {
         painter.line_segment([p, q], s);
     }
@@ -3876,14 +4103,7 @@ fn vis_volumes(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
 /// ring where it stops being at full strength.
 pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
     let mut out = Vec::new();
-    let mut circle = |at: Vec3, u: Vec3, v: Vec3, r: f32| {
-        let n = 48;
-        let p = |i: i32| {
-            let (s, c) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
-            at + u * (c * r) + v * (s * r)
-        };
-        out.extend((0..n).map(|i| [p(i), p(i + 1)]));
-    };
+    let mut circle = |at, u, v, r| out.extend(volume::circle(at, u, v, r));
     let (x, y, z) = (
         Vec3::new(1.0, 0.0, 0.0),
         Vec3::new(0.0, 1.0, 0.0),
@@ -3897,9 +4117,7 @@ pub fn light_lines(light: &trino_core::LocalLight) -> Vec<[Vec3; 2]> {
             circle(at, z, x, r);
         }
         trino_core::LightKind::Spot { dir, inner, outer } => {
-            let side = if dir.y.abs() < 0.9 { y } else { x };
-            let u = side.cross(dir).normalized();
-            let v = dir.cross(u);
+            let (u, v) = across(dir);
             for half in [outer, inner] {
                 circle(at + dir * (r * half.cos()), u, v, r * half.sin());
             }
@@ -3938,54 +4156,6 @@ fn lights(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     }
 }
 
-/// What the Scene view draws for one field with a gizmo (issue #175), as line
-/// segments in the world. The value is in metres from the entity, turned with
-/// it and never scaled. Nothing for a value that isn't the gizmo's type.
-pub fn prop_lines(
-    gizmo: trino_scene::schema::PropGizmo,
-    value: &trino_scene::PropValue,
-    matrix: &trino_core::Mat34,
-) -> Vec<[Vec3; 2]> {
-    use trino_scene::PropValue;
-    use trino_scene::schema::PropGizmo;
-    let origin = matrix.transform_point(Vec3::ZERO);
-    let axes = [
-        Vec3::new(1.0, 0.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-        Vec3::new(0.0, 0.0, 1.0),
-    ]
-    .map(|a| (matrix.transform_point(a) - origin).normalized());
-    let at = |p: [f32; 3]| origin + axes[0] * p[0] + axes[1] * p[1] + axes[2] * p[2];
-    match (gizmo, value) {
-        (PropGizmo::Sphere, PropValue::F32(r)) => light_lines(&trino_core::LocalLight::point(
-            origin,
-            trino_core::Color::WHITE,
-            r.abs(),
-        )),
-        (PropGizmo::Box, PropValue::Vec3(size)) => {
-            let corner = |i: usize| {
-                let side = |a: usize| if i >> a & 1 == 1 { 0.5 } else { -0.5 };
-                at([size[0] * side(0), size[1] * side(1), size[2] * side(2)])
-            };
-            (0..8)
-                .flat_map(|i| (0..3).map(move |a| (i, i | 1 << a)))
-                .filter(|(i, j)| i != j)
-                .map(|(i, j)| [corner(i), corner(j)])
-                .collect()
-        }
-        (PropGizmo::Point, PropValue::Vec3(p)) => {
-            let arm = 0.15;
-            let mut out = vec![[origin, at(*p)]];
-            out.extend(axes.map(|a| [at(*p) - a * arm, at(*p) + a * arm]));
-            out
-        }
-        (PropGizmo::Path, PropValue::Vec3s(points)) => {
-            points.windows(2).map(|w| [at(w[0]), at(w[1])]).collect()
-        }
-        _ => Vec::new(),
-    }
-}
-
 /// The selected entities' props that have a gizmo, each named.
 fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     let Some(schema) = input.props_schema else {
@@ -3993,25 +4163,31 @@ fn props(painter: &egui::Painter, proj: &Proj, input: &ViewInput) {
     };
     for i in input.index.picked(index::PROPS) {
         let item = &input.resolved.items[i];
-        let fields = item
+        let blocks = item
             .blocks()
             .filter_map(|p| Some((p, schema.kind(&p.kind)?)));
-        for (kind, f) in fields.flat_map(|(p, kind)| p.fields.iter().map(move |f| (kind, f))) {
-            let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo) else {
+        // (A gizmo's other keys are of its own block.)
+        for (p, kind, f) in blocks.flat_map(|(p, k)| p.fields.iter().map(move |f| (p, k, f))) {
+            let Some(g) = kind.field(&f.key).and_then(|s| s.gizmo.as_ref()) else {
                 continue;
             };
-            let lines = prop_lines(g, &f.value, &item.matrix);
-            let stroke = Stroke::new(1.4, c::PROPS.gamma_multiply(0.85));
-            for [a, b] in &lines {
+            let drawn = prop_gizmo::drawn(g, &f.value, &p.fields, &item.matrix);
+            let color = prop_gizmo::color(g);
+            let stroke = Stroke::new(1.4, color.gamma_multiply(0.85));
+            for [a, b] in &drawn.lines {
                 line(painter, proj, *a, *b, stroke);
             }
-            if let Some(at) = lines.last().and_then(|l| proj.project(l[1])) {
+            for [a, b] in &drawn.arrows {
+                arrow(painter, proj, *a, *b, stroke);
+            }
+            let last = drawn.lines.last().or(drawn.arrows.last());
+            if let Some(at) = last.and_then(|l| proj.project(l[1])) {
                 painter.text(
                     at + Vec2::new(4.0, -4.0),
                     egui::Align2::LEFT_BOTTOM,
-                    &f.key,
+                    prop_gizmo::label(g, &f.key),
                     egui::FontId::proportional(11.0),
-                    c::PROPS,
+                    color,
                 );
             }
         }
@@ -4112,8 +4288,11 @@ fn picture_card(
 
 /// Says whose camera the view looks through. True to look no longer.
 fn through_banner(ui: &mut egui::Ui, view: Rect, name: &str) -> bool {
-    let size = Vec2::new((view.width() - 20.0).clamp(80.0, 300.0), 28.0);
-    let place = Rect::from_center_size(Pos2::new(view.center().x, view.min.y + 62.0), size);
+    // (Beside the orientation widget: in a narrow view, short of it.)
+    let right = view.max.x - 48.0 - gizmo::AXIS_WIDGET_RADIUS - 8.0;
+    let size = Vec2::new((right - view.min.x - 10.0).clamp(80.0, 300.0), 28.0);
+    let x = view.center().x.min(right - 0.5 * size.x);
+    let place = Rect::from_center_size(Pos2::new(x, view.min.y + 62.0), size);
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(place));
     let frame = egui::Frame::new()
         .fill(c::BG1.gamma_multiply(0.9))

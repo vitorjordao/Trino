@@ -122,6 +122,44 @@ fn a_new_entity_does_not_take_the_comment_of_one_that_went() {
     assert_eq!(out, YARD.replace(r#"name: "B""#, r#"name: "gate""#));
 }
 
+/// A comment with an empty line after it is about none of the items: it stays
+/// when the one below goes, wherever the next one is (issue #333).
+#[test]
+fn a_heading_stays_when_the_next_one_is_on_the_same_line() {
+    let of = |kids: &str| {
+        format!("(version: 11, name: \"s\", entities: [(name: \"p\", children: [{kids}])])")
+    };
+    let saved = |disk: &str, gone: &[usize]| {
+        let mut disk = disk.to_string();
+        // One save for each, as somebody would.
+        for i in gone {
+            let mut s = Scene::from_ron(&disk).unwrap();
+            s.entities[0].children.remove(*i);
+            let (out, lost) = save(&s, &disk);
+            assert_eq!(lost, [""; 0], "{out}");
+            disk = out;
+        }
+        disk
+    };
+    let loose = "(name: \"c\"),\n// loose\n\n(name: \"d\")";
+    // The last one goes, with the bracket right after it. (The list ends
+    // without a comma, as it did.)
+    assert_eq!(saved(&of(loose), &[1]), of("(name: \"c\")\n// loose\n"));
+    // The next one is on the line of the one that goes.
+    let next = format!("{loose}, (name: \"e\")");
+    let kept = of("(name: \"c\"),\n// loose\n\n(name: \"e\")");
+    assert_eq!(saved(&of(&next), &[1]), kept);
+    // And over the next one in turn: it was no comment about that either.
+    assert_eq!(saved(&of(&next), &[1, 1]), of("(name: \"c\")\n// loose\n"));
+    // A comment between two brackets, on a line of its own, and in the front.
+    let block = loose.replace("// loose", "/* loose */");
+    let kept = of("(name: \"c\"),\n/* loose */\n\n(name: \"e\")");
+    assert_eq!(saved(&of(&format!("{block}, (name: \"e\")")), &[1]), kept);
+    let first = "\n  // loose\n\n  (name: \"c\"), (name: \"d\")\n";
+    let kept = of("\n  // loose\n\n  (name: \"d\")\n");
+    assert_eq!(saved(&of(first), &[0]), kept);
+}
+
 /// Two of the same name are told apart by what they hold.
 #[test]
 fn twins_that_change_places_keep_their_comments() {

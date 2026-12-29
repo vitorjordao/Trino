@@ -40,6 +40,9 @@ pub const SCROLLS: Kinds = 1 << 8;
 /// It plays a particle effect.
 pub const EFFECT: Kinds = 1 << 9;
 pub const CAMERA: Kinds = 1 << 10;
+/// What shows more while it is selected: a light's reach, a block's gizmos, what a
+/// camera takes in.
+const TOLD: Kinds = LIGHT | PROPS | CAMERA;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Entry {
@@ -126,6 +129,11 @@ pub struct Index {
     /// The selected entities, the active one first, and each one's items.
     selection: Vec<Vec<usize>>,
     parts: Vec<Range<usize>>,
+    /// The items of them that show more for being selected: [`TOLD`], each
+    /// once, in the scene's order.
+    told: Vec<usize>,
+    /// Which of the selections since it began this is.
+    chosen: u64,
 }
 
 impl Index {
@@ -142,12 +150,14 @@ impl Index {
                         *slot = new;
                     }
                 }
+                self.tell();
             }
             Work::All => {
                 self.entries.clear();
                 self.entries.extend(items.iter().map(entry));
                 self.selection.clear();
                 self.parts.clear();
+                self.told.clear();
             }
         }
         self.any = self.entries.iter().fold(0, |any, e| any | e.kinds);
@@ -172,12 +182,24 @@ impl Index {
         // from the start would each go all over the memory.
         let mut order: Vec<usize> = (0..self.selection.len()).collect();
         order.sort_by(|a, b| self.selection[*a].cmp(&self.selection[*b]));
+        self.chosen += 1;
         self.parts = vec![0..0; order.len()];
         let mut from = 0;
         for n in order {
             self.parts[n] = resolved.under_from(from, &self.selection[n]);
             from = self.parts[n].start;
         }
+        self.tell();
+    }
+
+    fn tell(&mut self) {
+        let mut told = std::mem::take(&mut self.told);
+        told.clear();
+        told.extend(self.parts.iter().cloned().flatten());
+        told.retain(|i| self.is(*i, TOLD));
+        told.sort_unstable();
+        told.dedup();
+        self.told = told;
     }
 
     /// Each selected entity's items, the active one's first.
@@ -185,14 +207,16 @@ impl Index {
         &self.parts
     }
 
-    /// The items of the selection that are one of `kinds`, each once, in the
-    /// scene's order.
-    pub fn picked(&self, kinds: Kinds) -> Vec<usize> {
-        let mut all: Vec<usize> = self.parts.iter().cloned().flatten().collect();
-        all.retain(|i| self.is(*i, kinds));
-        all.sort_unstable();
-        all.dedup();
-        all
+    /// Another number whenever [`parts`](Self::parts) may be others.
+    pub fn chosen(&self) -> u64 {
+        self.chosen
+    }
+
+    /// The items of the selection that are one of `kinds` ([`TOLD`]), each
+    /// once, in the scene's order.
+    pub fn picked(&self, kinds: Kinds) -> impl Iterator<Item = usize> + '_ {
+        let told = self.told.iter().copied();
+        told.filter(move |i| self.is(*i, kinds))
     }
 
     pub fn is(&self, i: usize, kinds: Kinds) -> bool {
@@ -218,13 +242,15 @@ impl Index {
     }
 
     /// What a click at `pos` selects: the nearest model or pin under it, or
-    /// where only the colliders show, collider or pin.
+    /// where only the colliders show, collider or pin. The model of an item
+    /// `gone` from the picture is not there.
     pub fn pick(
         &self,
         proj: &Proj,
         items: &[DrawItem],
         models: Models,
         look: Look,
+        gone: &dyn Fn(usize) -> bool,
         pos: Pos2,
     ) -> Option<Vec<usize>> {
         if !proj.rect.contains(pos) {
@@ -242,6 +268,7 @@ impl Index {
             if !solids && e.kinds & MODEL != 0 && near((e.center, e.reach), o, d) {
                 let model = items[i].model.as_ref();
                 t = model.and_then(|(id, _)| models(*id)).and_then(met);
+                t = t.filter(|_| !gone(i));
             }
             if t.is_none() && e.kinds & PIN != 0 {
                 t = proj
@@ -259,12 +286,20 @@ impl Index {
     }
 
     /// The entities a box select takes: those whose origin shows inside
-    /// `rect`, nearest the eye first (the first becomes the active one).
-    pub fn inside(&self, proj: &Proj, items: &[DrawItem], rect: Rect) -> Vec<Vec<usize>> {
+    /// `rect`, nearest the eye first (the first becomes the active one), but
+    /// for the models `gone` from the picture.
+    pub fn inside(
+        &self,
+        proj: &Proj,
+        items: &[DrawItem],
+        gone: &dyn Fn(usize) -> bool,
+        rect: Rect,
+    ) -> Vec<Vec<usize>> {
         let mut hits: Vec<(f32, usize)> = Vec::new();
         for (i, e) in self.entries.iter().enumerate() {
             if let Some(p) = proj.project(e.origin)
                 && rect.contains(p)
+                && !(e.kinds & MODEL != 0 && gone(i))
                 // (An instance's parts have its owner, and come in a row.)
                 && hits.last().is_none_or(|(_, last)| items[*last].owner != items[i].owner)
             {
@@ -346,7 +381,7 @@ mod tests {
             let look = [Look::Shaded, Look::Wireframe, Look::Colliders][round % 3];
             for _ in 0..200 {
                 let at = Pos2::new(10.0 + dice.roll(640) as f32, 20.0 + dice.roll(480) as f32);
-                let found = index.pick(&proj, items, &models, look, at);
+                let found = index.pick(&proj, items, &models, look, &|_| false, at);
                 let depth = pick(&proj, items, look, |i| index.is(i, PIN), at);
                 assert_eq!(found.is_some(), depth.is_some());
                 let part = found.map_or(0..0, |f| resolved.under(&f));
@@ -371,7 +406,7 @@ mod tests {
                     all.push(item.owner.clone());
                 }
             }
-            let mut inside = index.inside(&proj, items, rect);
+            let mut inside = index.inside(&proj, items, &|_| false, rect);
             boxed += inside.len();
             let extra = inside.clone();
             inside.sort();
@@ -386,7 +421,21 @@ mod tests {
             let covered = |i: &usize| extra.iter().chain([&active]).any(|p| under(p, *i));
             let lights = |i: &usize| items[*i].light.is_some();
             let lit: Vec<usize> = (0..items.len()).filter(covered).filter(lights).collect();
-            assert_eq!(index.picked(LIGHT), lit);
+            assert!(index.picked(LIGHT).eq(lit));
+            // One of them edited since, and nothing else resolved.
+            let Some(at) = index.parts()[0].clone().next() else {
+                continue;
+            };
+            let mut resolved = resolved.clone();
+            let light = resolved.items[at].light.take();
+            resolved.items[at].light = match light {
+                Some(_) => None,
+                None => Some(trino_scene::LightComponent::default().core()),
+            };
+            let part = std::iter::once(at..at + 1).collect();
+            index.follow(&Work::Parts(part), &resolved, &scene, &models);
+            let is = index.picked(LIGHT).any(|i| i == at);
+            assert_eq!(is, resolved.items[at].light.is_some());
         }
         assert!(hits > 500 && boxed > 300, "{hits} hits, {boxed} boxed");
         assert!(solid > 100, "{solid} colliders");

@@ -111,7 +111,7 @@ fn the_checks_go_through_a_level_once() {
     // And one scene when the manifest names it, by whatever path.
     let manifest = root.join("assets/manifest.toml");
     let was = std::fs::read_to_string(&manifest).unwrap();
-    let named = "\n[scenes.west]\nfile = \"scenes/./west.scene.ron\"\n";
+    let named = "\n[scenes.west]\nfile = \"scenes/../scenes/west.scene.ron\"\n";
     std::fs::write(&manifest, format!("{was}{named}")).unwrap();
     assert_eq!(findings().as_array().unwrap().len(), 1, "{}", findings());
     std::fs::write(&manifest, was).unwrap();
@@ -235,7 +235,7 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
     ];
     assert_eq!(in_pieces(), all);
     assert!(!out.contains("note: "), "{out}");
-    for east in ["isle/east", "isle/../isle/./east"] {
+    let one_named = |east: &str| {
         declare(&[("east", east)]);
         let rows = check();
         assert_eq!(rows.len(), 2, "{east}: {rows:?}");
@@ -251,7 +251,25 @@ fn a_level_loaded_in_pieces_is_held_to_no_single_budget() {
         assert_eq!(out.matches("note: ").count(), 1, "{out}");
         assert!(out.contains(note), "{out}");
         assert_eq!(report(), [("scene east".to_string(), true)], "{east}");
+    };
+    one_named("isle/east");
+    one_named("isle/../isle/./east");
+    // The level has it by a link, and the manifest where it is.
+    #[cfg(unix)]
+    {
+        let [link, file] = ["isle", "far"].map(|d| root.join(format!("scenes/{d}/east.scene.ron")));
+        std::fs::create_dir(root.join("scenes/far")).unwrap();
+        std::fs::rename(&link, &file).unwrap();
+        std::os::unix::fs::symlink("../far/east.scene.ron", &link).unwrap();
+        one_named("far/east");
+        std::fs::rename(file, link).unwrap();
     }
+
+    // Not when the level is declared itself: it is loaded whole, with that part.
+    declare(&[("east", "isle/east"), ("isle", "isle")]);
+    assert_eq!(in_pieces(), [(false, none.clone()), (false, none.clone())]);
+    let out = text(&xtask(root, &["assets", "check"]).stdout);
+    assert!(!out.contains("pieces"), "{out}");
 
     // One that needs both is over it, by itself.
     declare(&[("east", "isle/east"), ("west", "isle/west")]);
@@ -416,6 +434,251 @@ fn a_scene_that_does_not_load_does_not_end_a_check() {
     let whole = Path::new("scenes").join("whole.scene.ron");
     let whole = format!("error: {}: ", whole.display());
     assert!(!o.status.success() && err.contains(&whole), "{err}");
+}
+
+/// Each problem has one row: a level says what is wrong in its own file and in
+/// the parts with no row, also when a declared part has the same mistake.
+#[test]
+fn a_mistake_is_said_by_the_file_that_has_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "trino.toml", TOML);
+    write(root, "assets/shared/models/crate.prim.ron", CRATE);
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n\n[models.crate]\nfile = \"models/crate.prim.ron\"\ngroups = [\"far\"]\n\n\
+         [groups.far]\n\n[groups.isle]\n\n[scenes.east]\nfile = \"scenes/isle/east.scene.ron\"\n",
+    );
+    // Three mistakes: an asset and a group that do not exist, and a model of a
+    // group that nobody asks for.
+    let files = ["isle", "isle/east", "isle/west"];
+    let check = |bad: [bool; 3]| -> Vec<(String, usize)> {
+        for (file, bad) in files.into_iter().zip(bad) {
+            let (parts, group) = match file {
+                "isle" => (r#""isle/east", "isle/west""#, r#", "isle""#),
+                _ => ("", ""),
+            };
+            let (none, rock) = match bad {
+                false => ("", ""),
+                true => (
+                    r#", "none""#,
+                    r#"(name: "rock", model: Some((path: "models/crate")), props: Some((
+                        kind: "rock", fields: [(key: "a", value: Asset("models/none"))])))"#,
+                ),
+            };
+            let text = format!(
+                r#"(version: 17, name: "{file}", requires: ["boot"{group}{none}],
+                    parts: [{parts}], entities: [{rock}])"#
+            );
+            write(root, &format!("scenes/{file}.scene.ron"), &text);
+        }
+        let r = json(&xtask(root, &["assets", "check", "--json"]));
+        let rows = r["scenes"].as_array().unwrap().iter();
+        rows.map(|s| {
+            let problems = s["problems"].as_array().unwrap();
+            let mut of = ["`models/none`", "group `none`", "draws `models/crate`"].iter();
+            let each = |what: &&str| problems.iter().any(|p| p.as_str().unwrap().contains(*what));
+            assert!(problems.is_empty() || of.all(each), "{problems:#?}");
+            (s["file"].as_str().unwrap().to_string(), problems.len())
+        })
+        .collect()
+    };
+    let rows = |level: usize, east: usize| {
+        [("isle", level), ("isle/east", east)].map(|(f, n)| (format!("scenes/{f}.scene.ron"), n))
+    };
+    assert_eq!(check([false, false, false]), rows(0, 0));
+    assert_eq!(check([true, false, false]), rows(3, 0));
+    assert_eq!(check([false, true, false]), rows(0, 3), "its own row");
+    assert_eq!(check([false, false, true]), rows(3, 0), "no row");
+    assert_eq!(check([true, true, false]), rows(3, 3));
+    assert_eq!(check([false, true, true]), rows(3, 3));
+}
+
+/// One scene is one row, with its mistake once, under every name the manifest
+/// has for it; and one that the bake refuses is never left out.
+#[test]
+fn a_scene_has_its_mistake_once_under_every_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "trino.toml", TOML);
+    let declare = |files: &[&str]| {
+        let scene = |(i, file): (usize, &&str)| format!("\n[scenes.s{i}]\nfile = '{file}'\n");
+        let scenes: String = files.iter().enumerate().map(scene).collect();
+        write(
+            root,
+            "assets/manifest.toml",
+            &format!("version = 1\n{scenes}"),
+        );
+    };
+    let said = |file: &str| {
+        let o = xtask(root, &["assets", "check", "--json"]);
+        let r = json(&o);
+        assert!(!o.status.success() && r["ok"] == false, "{r}");
+        assert_eq!(names(&r["scenes"], "file"), [file.replace('\\', "/")]);
+        let problems = r["scenes"][0]["problems"].as_array().unwrap().clone();
+        assert_eq!(problems.len(), 1, "{problems:#?}");
+        let o = xtask(root, &["assets", "report", "--platform", "n64", "--json"]);
+        assert!(!o.status.success());
+        assert_eq!(json(&o)["errors"], serde_json::json!(problems));
+        assert!(problems[0].as_str().unwrap().contains(file), "{problems:?}");
+    };
+    // The bake refuses the first, and nothing reads the second.
+    let door = r#"(version: 11, name: "bad", entities: [(name: "door", props: Some((
+        kind: "door", fields: [(key: "to", value: Entity("nowhere"))],
+    )))])"#;
+    let bad = "scenes/bad.scene.ron";
+    for text in [door, "(version: 11, name: "] {
+        let file = write(root, bad, text);
+        let [dot, up] = ["./scenes/bad.scene.ron", "scenes/../scenes/bad.scene.ron"];
+        for files in [&[bad][..], &[dot], &[up], &[up, bad, dot]] {
+            declare(files);
+            said(bad);
+        }
+        std::fs::remove_file(file).unwrap();
+        // Declared where it is, and listed by the link to it in `scenes/`.
+        #[cfg(unix)]
+        {
+            let far = write(root, "scenes/far/bad.scene.ron", text);
+            let link = root.join(bad);
+            std::os::unix::fs::symlink("far/bad.scene.ron", &link).unwrap();
+            declare(&["scenes/far/bad.scene.ron"]);
+            said(bad);
+            std::fs::remove_file(link).unwrap();
+            said("scenes/far/bad.scene.ron");
+            std::fs::remove_file(far).unwrap();
+            // A name that is a path somewhere else.
+            let odd = r"scenes/a\b.scene.ron";
+            let file = write(root, odd, text);
+            declare(&[odd]);
+            said(odd);
+            std::fs::remove_file(file).unwrap();
+        }
+    }
+    // Two links to one, and the manifest has neither.
+    #[cfg(unix)]
+    {
+        let text = r#"(version: 11, name: "bad", environment: (post: Some((grading:
+            Some("luts/none")))), entities: [])"#;
+        write(root, "scenes/far/bad.scene.ron", text);
+        for link in ["a", "b"] {
+            let link = root.join(format!("scenes/{link}.scene.ron"));
+            std::os::unix::fs::symlink("far/bad.scene.ron", link).unwrap();
+        }
+        declare(&[]);
+        let r = json(&xtask(root, &["assets", "check", "--json"]));
+        assert_eq!(names(&r["scenes"], "file"), ["scenes/a.scene.ron"]);
+        let r = json(&xtask(root, &["post", "check", "--json"]));
+        let [found] = &r["findings"].as_array().unwrap()[..] else {
+            panic!("{r}");
+        };
+        assert!(found.to_string().contains("luts/none"), "{found}");
+    }
+}
+
+/// A link to a level in another folder, where its list leads to other files, is
+/// a scene of its own to the manifest's commands too.
+#[cfg(unix)]
+#[test]
+fn a_link_with_other_parts_is_another_scene() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "trino.toml", TOML);
+    let level = r#"(version: 17, name: "l", parts: ["p"], entities: [(name: "own")])"#;
+    write(root, "scenes/l.scene.ron", level);
+    write(
+        root,
+        "scenes/p.scene.ron",
+        r#"(version: 11, name: "p", environment: (post: Some((grading: Some("luts/none")))),
+            entities: [])"#,
+    );
+    let part = r#"(version: 11, name: "p", requires: ["none"], entities: [(name: "rock",
+        props: Some((kind: "rock", fields: [(key: "a", value: Asset("models/none"))])))])"#;
+    let part = write(root, "scenes/sub/p.scene.ron", part);
+    symlink("../l.scene.ron", root.join("scenes/sub/l.scene.ron")).unwrap();
+    let declare = |names: &[&str]| {
+        let scene = |n: &&str| format!("\n[scenes.s{}]\nfile = \"scenes/{n}\"\n", n.len());
+        let scenes: String = names.iter().map(scene).collect();
+        write(
+            root,
+            "assets/manifest.toml",
+            &format!("version = 1\n{scenes}"),
+        );
+    };
+    let check = || {
+        let r = json(&xtask(root, &["assets", "check", "--json"]));
+        let rows = r["scenes"].as_array().unwrap().iter();
+        let problems = |s: &serde_json::Value| s["problems"].as_array().unwrap().len();
+        let problems: Vec<usize> = rows.map(problems).collect();
+        (names(&r["scenes"], "file"), problems)
+    };
+    let own = "scenes/l.scene.ron".to_string();
+    let both = (
+        vec![own.clone(), "scenes/sub/l.scene.ron".into()],
+        vec![0, 2],
+    );
+    declare(&["l.scene.ron", "sub/l.scene.ron"]);
+    assert_eq!(check(), both);
+    // The one that is not declared is a scene of the folder still, and so its
+    // part is one of a level.
+    declare(&["sub/l.scene.ron"]);
+    assert_eq!(check(), both);
+    let o = xtask(root, &["post", "check", "--json"]);
+    assert_eq!(json(&o)["findings"], serde_json::json!([]));
+    // With the same part there it is the same level.
+    std::fs::remove_file(&part).unwrap();
+    symlink("../p.scene.ron", part).unwrap();
+    declare(&["l.scene.ron", "sub/l.scene.ron"]);
+    assert_eq!(check(), (vec![own], vec![0]));
+}
+
+/// What a check costs grows with the scenes, not with their square: a project of
+/// many takes a few times, at most, what one with nothing wrong takes. (To look
+/// through all of them for each took 12 times that, and 25.)
+#[test]
+fn what_a_check_costs_grows_with_the_scenes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(root, "trino.toml", TOML);
+    let scenes = |to: &str| {
+        let mut manifest = String::from("version = 1\n");
+        for i in 0..400 {
+            let text = format!(
+                r#"(version: 11, name: "s{i}", entities: [(name: "door", props: Some((
+                    kind: "door", fields: [(key: "to", value: Entity("{to}"))],
+                )))])"#
+            );
+            write(root, &format!("scenes/s{i}.scene.ron"), &text);
+            manifest += &format!("\n[scenes.s{i}]\nfile = \"scenes/s{i}.scene.ron\"\n");
+        }
+        write(root, "assets/manifest.toml", &manifest);
+    };
+    // (The least of three: something else may be running.)
+    let time = |command: &str, ok: bool| {
+        let run = |_| {
+            let start = std::time::Instant::now();
+            let o = xtask(root, &[command, "check"]);
+            let time = start.elapsed();
+            assert_eq!(o.status.success(), ok, "{}", text(&o.stderr));
+            time
+        };
+        (0..3).map(run).min().unwrap()
+    };
+    let some = std::time::Duration::from_millis(250);
+    scenes("door");
+    let good = time("assets", true);
+    let post = time("post", true);
+    assert!(
+        post < good * 3 + some,
+        "{post:?}, and {good:?} for the assets"
+    );
+    scenes("nowhere");
+    let refused = time("assets", false);
+    assert!(
+        refused < good * 3 + some,
+        "{refused:?}, and {good:?} with none refused"
+    );
 }
 
 /// The level the manifest names, in one file and in three: `scene export` writes

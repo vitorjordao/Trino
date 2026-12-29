@@ -157,3 +157,272 @@ fn a_save_bakes_and_reports_only_its_own_asset() {
     );
     assert_eq!(bake().rebaked, [""; 0], "the watcher left its record");
 }
+
+/// The editor and the game it runs watch one project and bake into one
+/// folder: whoever bakes second finds nothing to write, and is told all the
+/// same. Before, the running game reloaded or not by who came first.
+#[test]
+fn two_watchers_of_one_folder_both_hear_of_every_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    write_png(&assets.join("shared/a.png"), 4, 4, [9, 0, 0, 255]);
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n[sprites.a]\nfile = \"a.png\"\n",
+    )
+    .unwrap();
+    bake_all(&assets, Platform::Pc, &out).unwrap();
+    let start = || {
+        let (tx, rx) = mpsc::channel();
+        watch(assets.clone(), Platform::Pc, out.clone(), move |ids| {
+            let _ = tx.send(ids);
+        })
+        .map(|g| (g, rx))
+    };
+    let (Ok(one), Ok(two)) = (start(), start()) else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    let a = asset_id("sprites/a");
+    for shade in 1..=3 {
+        write_png(&assets.join("shared/a.png"), 4, 4, [0, shade, 0, 255]);
+        assert_eq!(wait_for(&one.1, a), vec![a]);
+        assert_eq!(wait_for(&two.1, a), vec![a]);
+        // Settled: nobody is told twice of one save.
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(one.1.try_iter().count() + two.1.try_iter().count(), 0);
+    }
+}
+
+/// What a game that reads its own files is told: every file of the project
+/// that changed, by its path from the project's folder, whether the bake
+/// reads it, fails on it or knows nothing of it.
+#[test]
+fn every_changed_file_is_named_from_the_projects_folder() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let assets = root.join("assets");
+    for d in ["scenes/world", "prefabs", "levels", "other"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    write_png(&assets.join("shared/a.png"), 1, 1, [9, 0, 0, 255]);
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n[sprites.a]\nfile = \"a.png\"\n",
+    )
+    .unwrap();
+    let out = root.join("target/out");
+    // What every bake of the watcher's writes.
+    let stamp = root.join("target/out.trino-stamp");
+    bake_all(&assets, Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let also = ["levels".into(), "nowhere".into()];
+    let guard = watch_project(assets.clone(), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    let told = |file: &str| -> Changed {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while let Ok(c) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            if c.files.iter().any(|f| f == file) {
+                return c;
+            }
+        }
+        panic!("never told of {file}");
+    };
+    // No manifest entry bakes a scene here: still told.
+    std::fs::write(root.join("scenes/world/b.scene.ron"), "(").unwrap();
+    assert_eq!(told("scenes/world/b.scene.ron").ids, [0u32; 0]);
+    let _ = std::fs::remove_file(&stamp);
+    std::fs::write(root.join("levels/one.bin"), [1, 2]).unwrap();
+    assert_eq!(told("levels/one.bin").ids, [0u32; 0]);
+    assert!(!stamp.exists(), "it is not the bake's to read");
+    // A master that no longer decodes fails the bake, and is told.
+    std::fs::write(assets.join("shared/a.png"), b"\x89PNG trunc").unwrap();
+    assert_eq!(told("assets/shared/a.png").ids, [0u32; 0]);
+    write_png(&assets.join("shared/a.png"), 1, 1, [0, 9, 0, 255]);
+    let mended = loop {
+        let c = told("assets/shared/a.png");
+        if !c.ids.is_empty() {
+            break c;
+        }
+    };
+    assert_eq!(mended.ids, [asset_id("sprites/a")]);
+    assert!(stamp.exists());
+    // An editor's half-written copy, and a folder nobody asked about.
+    std::fs::write(root.join("levels/.one.bin.swp"), "x").unwrap();
+    std::fs::write(root.join("levels/one.bin.tmp"), "x").unwrap();
+    std::fs::write(root.join("other/c.txt"), "x").unwrap();
+    std::fs::write(root.join("levels/last.bin"), "x").unwrap();
+    let last = told("levels/last.bin");
+    assert_eq!(last.files, ["levels/last.bin"]);
+    std::fs::remove_file(root.join("levels/last.bin")).unwrap();
+    told("levels/last.bin");
+}
+
+/// The system names a changed file by the path the folder was watched with,
+/// or by its real one, as it likes: a project reached through a link, or by a
+/// path with `..` in it (Windows: any path that is not the canonical one), is
+/// told of the same names, and its scenes are still scenes.
+#[test]
+fn a_project_reached_by_another_path_names_its_files_the_same() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let real = dir.path().join("real");
+    for d in [
+        "scenes",
+        "levels",
+        "pc",
+        "assets/shared",
+        "assets/materials",
+    ] {
+        std::fs::create_dir_all(real.join(d)).unwrap();
+    }
+    std::fs::write(real.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let mut ways = vec![real.clone(), real.join("pc/..")];
+    #[cfg(unix)]
+    {
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        ways.push(link);
+    }
+    for (i, root) in ways.iter().enumerate() {
+        let out = dir.path().join(format!("out{i}"));
+        bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+        let (tx, rx) = mpsc::channel::<Changed>();
+        let also = ["levels".into()];
+        let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+            let _ = tx.send(c);
+        });
+        let Ok(_guard) = guard else {
+            eprintln!("skipping: file watching unavailable here");
+            return;
+        };
+        for file in [
+            "scenes/a.scene.ron",
+            "levels/one.bin",
+            "assets/materials/m.mat.ron",
+            "assets/shared/b.txt",
+        ] {
+            std::fs::write(real.join(file), format!("{i}")).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let mut told = Vec::new();
+            while !told.iter().any(|f| f == file) {
+                let left = deadline.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left) {
+                    Ok(c) => told.extend(c.files),
+                    Err(_) => panic!("{}: never told of {file}: {told:?}", root.display()),
+                }
+            }
+        }
+    }
+}
+
+/// A folder the project names that is a link, out of the project or to
+/// another folder in it: its files are told by the name the project gave it.
+#[cfg(unix)]
+#[test]
+fn a_watched_folder_that_is_a_link_keeps_the_name_it_was_given() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("project");
+    let elsewhere = dir.path().join("elsewhere/kept");
+    for d in [
+        &root.join("assets"),
+        &root.join("pc"),
+        &root.join("data/maps"),
+        &elsewhere,
+    ] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::os::unix::fs::symlink(&elsewhere, root.join("levels")).unwrap();
+    std::os::unix::fs::symlink(root.join("data/maps"), root.join("maps")).unwrap();
+    std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let out = root.join("target/out");
+    bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel::<Changed>();
+    let also = ["levels".into(), "pc/../maps".into()];
+    let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    for (written, named) in [
+        (elsewhere.join("one.bin"), "levels/one.bin"),
+        (root.join("data/maps/two.bin"), "maps/two.bin"),
+    ] {
+        std::fs::write(written, "x").unwrap();
+        let told = rx.recv_timeout(Duration::from_secs(20));
+        let told = told.unwrap_or_else(|_| panic!("never told of {named}"));
+        assert_eq!(told.files, [named]);
+    }
+}
+
+/// A level the manifest has in a folder of the game's own (issue #337): a save
+/// of one of its parts there bakes it, one that is listed only now too, and
+/// a scene beside them that is in no level bakes nothing.
+#[test]
+fn a_part_saved_in_a_folder_of_the_games_own_bakes_its_level() {
+    use trino_asset_pipeline::watch::{Changed, watch_project};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let level = |parts: &str| {
+        let text = format!("(version: 17, name: \"bay\", parts: [{parts}], entities: [])");
+        std::fs::write(root.join("levels/bay.scene.ron"), text).unwrap();
+    };
+    let scene = |file: &str, entity: &str| {
+        let text = format!("(version: 11, name: \"s\", entities: [(name: \"{entity}\")])");
+        std::fs::write(root.join(file), text).unwrap();
+    };
+    for d in ["assets", "levels/bay"] {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+    }
+    let manifest = "version = 1\n[scenes.bay]\nfile = \"levels/bay.scene.ron\"\n";
+    std::fs::write(root.join("assets/manifest.toml"), manifest).unwrap();
+    level("\"bay/north\"");
+    for name in ["north", "south"] {
+        scene(&format!("levels/bay/{name}.scene.ron"), "one");
+    }
+    let out = root.join("target/out");
+    let stamp = root.join("target/out.trino-stamp");
+    bake_all(&root.join("assets"), Platform::Pc, &out).unwrap();
+    let (tx, rx) = mpsc::channel::<Changed>();
+    let also = ["levels".into()];
+    let guard = watch_project(root.join("assets"), Platform::Pc, out, &also, move |c| {
+        let _ = tx.send(c);
+    });
+    let Ok(_guard) = guard else {
+        eprintln!("skipping: file watching unavailable here");
+        return;
+    };
+    // The handles that were baked by the time it was told of `file`.
+    let told = |file: &str| -> Vec<u32> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut ids = Vec::new();
+        while let Ok(c) = rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            ids.extend(c.ids);
+            if c.files.iter().any(|f| f == file) {
+                return ids;
+            }
+        }
+        panic!("never told of {file}");
+    };
+    let bay = asset_id("scenes/bay");
+    scene("levels/bay/north.scene.ron", "two");
+    assert_eq!(told("levels/bay/north.scene.ron"), [bay]);
+    let _ = std::fs::remove_file(&stamp);
+    scene("levels/bay/south.scene.ron", "two");
+    assert_eq!(told("levels/bay/south.scene.ron"), [0u32; 0]);
+    assert!(!stamp.exists(), "it is in no level");
+    level("\"bay/north\", \"bay/south\"");
+    assert_eq!(told("levels/bay.scene.ron"), [bay]);
+    scene("levels/bay/south.scene.ron", "three");
+    assert_eq!(told("levels/bay/south.scene.ron"), [bay]);
+}

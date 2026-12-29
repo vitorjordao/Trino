@@ -10,7 +10,7 @@ use trino_core::{
     BillboardParams, Camera3, Caps, Color, Mat34, Material, ModelId, ModelParams, RenderTarget,
     Renderer, SceneCamera, SpriteId, SpriteParams, Transform3, Vec2 as TVec2, Vec3,
 };
-use trino_scene::{Resolved, Target};
+use trino_scene::{Entity, Resolved, Scene, Target, Variant};
 
 use crate::gizmo::{OrbitCam, RenderCam};
 use crate::index;
@@ -29,7 +29,8 @@ pub struct Effects {
 impl Effects {
     /// `dt` seconds later, as `target` plays them, seen from `eye` (and
     /// `scale`: the quality's share of the particles). Whether the picture is
-    /// another one for it.
+    /// another one for it: not when none of them plays (each waits for the
+    /// game, say), but once more when the last particle is gone.
     pub fn step(&mut self, input: &ViewInput, target: Target, seen: (Vec3, f32), dt: f32) -> bool {
         let on = input.effects && input.animate && input.index.has(index::EFFECT);
         if !on || self.of != input.scene_path {
@@ -42,7 +43,8 @@ impl Effects {
             // (What it says, the Problems tab and the Inspector say too.)
             let _ = self.playback.step(input.particles, items, target, seen, dt);
         }
-        std::mem::replace(&mut self.shown, on) || on
+        let plays = on && !self.playback.is_idle();
+        std::mem::replace(&mut self.shown, plays) || plays
     }
 
     /// Draw them with `cam`'s world.
@@ -84,44 +86,97 @@ impl Renderer for Placed<'_> {
     fn end_frame(&mut self) {}
 }
 
-/// The item that is the camera of the entity at `path`: its own, or the first
+/// A camera of the scene: the entity it is of, and which of its own it is (0
+/// but for an instance of a prefab with several).
+pub type CameraAt = (Vec<usize>, usize);
+
+/// The items that are the cameras of the entity at `path`: its own, and those
 /// of the prefab it is an instance of.
-pub fn camera_of(resolved: &Resolved, path: &[usize]) -> Option<usize> {
-    let is = |i: &usize| {
+fn cameras_of<'a>(resolved: &'a Resolved, path: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+    let is = move |i: &usize| {
         let item = &resolved.items[*i];
         item.owner == path && item.camera.is_some()
     };
-    resolved.under(path).find(is)
+    resolved.under(path).filter(is)
+}
+
+/// The item that is the first camera of the entity at `path`.
+pub fn camera_of(resolved: &Resolved, path: &[usize]) -> Option<usize> {
+    cameras_of(resolved, path).next()
+}
+
+/// Which camera the item `i` is.
+pub fn camera_at(resolved: &Resolved, i: usize) -> CameraAt {
+    let path = &resolved.items[i].owner;
+    let before = cameras_of(resolved, path).take_while(|k| *k < i);
+    (path.clone(), before.count())
+}
+
+/// Why nothing looks through a camera of the entity at `path`.
+pub fn no_camera(scene: &Scene, path: &[usize]) -> String {
+    let hidden = |e: &Entity| !Variant::shows(e.platforms.get(Target::Pc), e.visible);
+    let above = (1..=path.len()).filter_map(|n| scene.get(&path[..n]));
+    match above.enumerate().find(|(_, e)| hidden(e)) {
+        Some((n, e)) if n + 1 < path.len() => format!("{}, which holds it, is hidden", e.name),
+        Some((_, e)) => format!("{} is hidden", e.name),
+        None => "the entity has no such camera".into(),
+    }
 }
 
 /// The Scene view looks through a camera of the scene, until the view is
 /// moved: it goes on from there.
 pub struct Through {
     pub path: Vec<usize>,
-    /// The camera's name: another one may come to its place in the tree.
-    name: Option<String>,
+    /// Which of the entity's cameras: its name in the prefab (empty: the
+    /// entity's own), the how manieth of that name, and how many have it.
+    part: (String, usize, usize),
+    /// The entity had no other.
+    only: bool,
+    /// The view's own camera, to go back to.
+    own: OrbitCam,
     /// Where the view's own camera was put beside it. Found elsewhere,
     /// somebody moved the view.
     put: Option<[f32; 7]>,
     pub item: usize,
     pub camera: Camera3,
+    name: String,
 }
 
 impl Through {
-    pub fn new(path: Vec<usize>) -> Through {
-        Through {
-            path,
-            name: None,
+    /// `view` is what it goes back to.
+    pub fn new(resolved: &Resolved, (path, nth): &CameraAt, view: OrbitCam) -> Option<Through> {
+        let item = cameras_of(resolved, path).nth(*nth)?;
+        let part = part_name(resolved, item);
+        let twins: Vec<_> = twins(resolved, path, part).collect();
+        Some(Through {
+            path: path.clone(),
+            part: (
+                part.into(),
+                twins.iter().position(|i| *i == item)?,
+                twins.len(),
+            ),
+            only: cameras_of(resolved, path).count() == 1,
+            own: view,
             put: None,
-            item: 0,
+            item,
             camera: Camera3::DEFAULT,
-        }
+            name: last_name(&resolved.items[item].name).into(),
+        })
     }
 
-    /// The name of the camera, once it was looked through.
     pub fn name(&self) -> &str {
-        let name = self.name.as_deref().unwrap_or_default();
-        name.rsplit('/').next().unwrap_or(name)
+        &self.name
+    }
+
+    /// The view as it was before, when nobody moved it since.
+    pub fn own(&self) -> OrbitCam {
+        self.own
+    }
+
+    /// Another camera in place of this one goes back to where this one does.
+    pub fn instead_of(mut self, last: &Through) -> Through {
+        self.own = last.own;
+        self
     }
 
     /// Was the view moved since [`follow`](Self::follow)?
@@ -129,23 +184,71 @@ impl Through {
         self.put.is_some_and(|p| p != view.goal())
     }
 
-    /// Be where the camera is now, and `view` beside it. Not when it is gone.
-    pub fn follow(&mut self, resolved: &Resolved, view: &mut OrbitCam) -> bool {
-        let Some(item) = camera_of(resolved, &self.path) else {
-            return false;
+    /// Its entity is at `path` now (`None`: no longer in the scene). `Err`
+    /// says why the view can look through it no more: never does it go on
+    /// through another.
+    pub fn keep(
+        &mut self,
+        path: Option<&[usize]>,
+        scene: &Scene,
+        resolved: &Resolved,
+    ) -> Result<(), String> {
+        let Some(path) = path else {
+            return Err("it is no longer in the scene, or not to be told from another".into());
         };
-        let camera = &resolved.items[item];
-        let name = self.name.get_or_insert_with(|| camera.name.clone());
-        let Some(view_of) = camera.camera.filter(|_| *name == camera.name) else {
-            return false;
+        if self.path != path {
+            self.path = path.to_vec();
+        }
+        let (part, nth, of) = &self.part;
+        let mut all = cameras_of(resolved, path);
+        let item = match (self.only, all.next(), all.next()) {
+            // (Made a prefab, or renamed in it, it is the one there is.)
+            (true, Some(one), None) => Some(one),
+            _ => {
+                let twins: Vec<_> = twins(resolved, path, part).collect();
+                (twins.len() == *of).then(|| twins[*nth])
+            }
         };
-        (self.item, self.camera) = (item, view_of.at(&camera.matrix));
+        self.item = item.ok_or_else(|| no_camera(scene, path))?;
+        self.name = last_name(&resolved.items[self.item].name).into();
+        Ok(())
+    }
+
+    /// Be where the camera is, and `view` beside it.
+    pub fn follow(&mut self, resolved: &Resolved, view: &mut OrbitCam) {
+        let item = resolved.items.get(self.item);
+        let Some((item, camera)) = item.and_then(|i| Some((i, i.camera?))) else {
+            return;
+        };
+        self.camera = camera.at(&item.matrix);
         view.ortho = false;
         let ahead = (self.camera.target - self.camera.eye).normalized();
-        view.put(self.camera.eye, self.camera.eye + ahead * view.dist);
+        // (As far as it was, not as it is: each frame would round it.)
+        view.put(self.camera.eye, self.camera.eye + ahead * self.own.dist);
         self.put = Some(view.goal());
-        true
     }
+}
+
+/// The cameras of the entity at `path` with one name in its prefab.
+fn twins<'a>(
+    resolved: &'a Resolved,
+    path: &'a [usize],
+    part: &'a str,
+) -> impl Iterator<Item = usize> + 'a {
+    cameras_of(resolved, path).filter(move |i| part_name(resolved, *i) == part)
+}
+
+/// The name of item `i` in the prefab its entity is an instance of; empty for
+/// the entity itself.
+fn part_name(resolved: &Resolved, i: usize) -> &str {
+    let item = &resolved.items[i];
+    let entity = &resolved.items[resolved.under(&item.owner).start];
+    let part = item.name.strip_prefix(&entity.name).unwrap_or(&item.name);
+    part.trim_start_matches('/')
+}
+
+fn last_name(name: &str) -> &str {
+    name.rsplit('/').next().unwrap_or(name)
 }
 
 /// The picture of what the selected camera sees.
@@ -218,9 +321,10 @@ mod tests {
     fn a_view_through_a_camera_follows_it_until_somebody_moves_the_view() {
         let mut s = scene();
         let mut view = OrbitCam::default();
-        let mut t = Through::new(vec![0]);
+        let at = (vec![0], 0);
+        let mut t = Through::new(&resolved(&s), &at, view).unwrap();
         assert!(!t.left(&view));
-        assert!(t.follow(&resolved(&s), &mut view));
+        t.follow(&resolved(&s), &mut view);
         assert_eq!((t.name(), t.camera.eye), ("a", Vec3::new(0.0, 1.0, 0.0)));
         // The view stands where the camera is, and looks where it looks.
         let own = view.camera();
@@ -232,20 +336,111 @@ mod tests {
         // The camera moves, with a roll the view's own cannot have.
         s.entities[0].transform.pos = [0.0, 2.0, 0.0];
         s.entities[0].transform.set_rot([0.0, 90.0, 30.0]);
-        assert!(!t.left(&view) && t.follow(&resolved(&s), &mut view));
+        t.follow(&resolved(&s), &mut view);
+        assert!(!t.left(&view));
         assert_eq!(t.camera.eye.y, 2.0);
         assert!(t.camera.up.y < 0.9, "{:?}", t.camera.up);
+
+        // Ten minutes later the pivot is as far ahead as it was.
+        s.entities[0].transform.pos = [0.3, 41.7, -123.4];
+        s.entities[0].transform.set_rot([11.0, 73.0, 30.0]);
+        let r = resolved(&s);
+        for _ in 0..36_000 {
+            t.follow(&r, &mut view);
+        }
+        let dist = OrbitCam::default().dist;
+        assert!((view.dist - dist).abs() < 1e-3, "{}", view.dist);
 
         // Moved by hand, the view is no longer the camera's.
         view.orbit(Vec2::new(30.0, 0.0));
         assert!(t.left(&view));
+        // (So is one made orthographic.)
+        t.follow(&r, &mut view);
+        assert!(!t.left(&view));
+        view.ortho = true;
+        assert!(t.left(&view));
+        assert!(Through::new(&r, &(vec![3], 0), view).is_none());
+        assert!(Through::new(&r, &(vec![0], 1), view).is_none());
+    }
 
-        // Another camera in its place in the tree is not it.
-        let mut t = Through::new(vec![0]);
-        assert!(t.follow(&resolved(&s), &mut view));
-        s.entities.remove(0);
-        assert!(!t.follow(&resolved(&s), &mut view));
-        assert!(!Through::new(vec![3]).follow(&resolved(&s), &mut view));
+    /// An instance of a prefab whose parts are cameras of these names.
+    fn rig(parts: &[&str]) -> (Scene, Library) {
+        let mut root = Entity::new("rig");
+        for (i, name) in parts.iter().enumerate() {
+            let mut e = Entity::new(*name).at([i as f32, 0.0, 0.0]);
+            e.camera = Some(CameraComponent::default());
+            root.children.push(e);
+        }
+        let mut lib = Library::default();
+        lib.prefabs
+            .insert("prefabs/rig".into(), trino_scene::Prefab::new(root));
+        let mut s = Scene::new("t");
+        let mut e = Entity::new("one");
+        e.prefab = Some(trino_scene::PrefabInstance::new("prefabs/rig"));
+        s.entities = vec![e];
+        (s, lib)
+    }
+
+    #[test]
+    fn a_view_goes_on_through_its_camera_or_says_why_not() {
+        let at = |s: &Scene, lib: &Library, t: &mut Through, path: &[usize]| {
+            let r = resolve_for(s, lib, 0.0, Target::Pc);
+            t.keep(Some(path), s, &r)
+                .map(|_| r.items[t.item].matrix.transform_point(Vec3::ZERO).x)
+        };
+        // The second of a prefab's cameras, wherever its instance is.
+        let (mut s, lib) = rig(&["front", "back", "front"]);
+        let r = resolve_for(&s, &lib, 0.0, Target::Pc);
+        for (nth, name) in ["front", "back", "front"].into_iter().enumerate() {
+            let camera = (vec![0], nth);
+            let mut t = Through::new(&r, &camera, OrbitCam::default()).unwrap();
+            assert_eq!((t.name(), t.item), (name, nth + 2));
+            assert_eq!(camera_at(&r, t.item), camera);
+            assert_eq!(at(&s, &lib, &mut t, &[0]), Ok(nth as f32));
+            // One less of the same name: which is it?
+            let (_, less) = rig(&["back", "front"]);
+            let now = at(&s, &less, &mut t, &[0]);
+            match name {
+                "back" => assert_eq!(now, Ok(0.0)),
+                _ => assert!(now.unwrap_err().contains("no such camera")),
+            }
+            assert_eq!(at(&s, &lib, &mut t, &[0]), Ok(nth as f32));
+        }
+        // The only one is it by any name.
+        let (_, lib) = rig(&["lens"]);
+        let r = resolve_for(&s, &lib, 0.0, Target::Pc);
+        let mut t = Through::new(&r, &(vec![0], 0), OrbitCam::default()).unwrap();
+        let (_, renamed) = rig(&["glass"]);
+        assert_eq!(at(&s, &renamed, &mut t, &[0]), Ok(0.0));
+        assert_eq!(t.name(), "glass");
+
+        // The entity elsewhere in the tree, hidden, in a hidden one, gone.
+        let one = s.entities.remove(0);
+        let mut group = Entity::new("group").at([5.0, 0.0, 0.0]);
+        group.children = vec![Entity::new("first"), one];
+        s.entities = vec![group];
+        assert_eq!(at(&s, &lib, &mut t, &[0, 1]), Ok(5.0));
+        assert_eq!(t.path, [0, 1]);
+        s.entities[0].children[1].visible = false;
+        let why = at(&s, &lib, &mut t, &[0, 1]).unwrap_err();
+        assert_eq!(why, "one is hidden");
+        s.entities[0].visible = false;
+        let why = at(&s, &lib, &mut t, &[0, 1]).unwrap_err();
+        assert_eq!(why, "group, which holds it, is hidden");
+        let why = t.keep(None, &s, &r).unwrap_err();
+        assert!(why.contains("no longer in the scene"), "{why}");
+    }
+
+    #[test]
+    fn a_childs_camera_is_not_its_parents() {
+        let mut s = scene();
+        let child = s.entities.remove(1);
+        s.entities[0].camera = None;
+        s.entities[0].children.push(child);
+        let r = resolved(&s);
+        assert_eq!(camera_of(&r, &[0]), None);
+        assert_eq!(camera_of(&r, &[0, 0]), Some(1));
+        assert!(no_camera(&s, &[0]).contains("no such camera"));
     }
 
     #[test]

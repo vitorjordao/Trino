@@ -8,8 +8,8 @@
 
 use trino_scene::{
     BlockOverride, Changed, ColliderComponent, Entity, Library, LightComponent, MaterialDef,
-    ModelComponent, Override, Prefab, PrefabInstance, PropField, PropValue, PropsComponent, Scene,
-    ShadowComponent, ShapeDef, Swap, Target, Transform, TransformOverride, bake, codegen,
+    ModelComponent, Opened, Override, Prefab, PrefabInstance, PropField, PropValue, PropsComponent,
+    Scene, ShadowComponent, ShapeDef, Swap, Target, Transform, TransformOverride, bake, codegen,
     prefab_as_scene, resolve,
 };
 
@@ -125,6 +125,20 @@ fn by_hand(edit: impl FnOnce(&mut Entity)) -> Vec<(Vec<u8>, String, Vec<String>)
     let mut s = scene(Vec::new());
     s.entities[0].prefab = Some(PrefabInstance::new("prefabs/hand"));
     made(&s, &lib)
+}
+
+/// Edit an instance, or close one that was opened, where nothing is to be
+/// said of it: whether anything changed.
+fn change(lib: &Library, inst: &mut PrefabInstance, edited: &Entity) -> Result<bool, String> {
+    let done = lib.edit_instance(inst, edited)?;
+    assert_eq!(done.notes, [""; 0]);
+    Ok(done.changed)
+}
+
+fn close(lib: &Library, s: &mut Scene, opened: &Opened) -> Result<bool, String> {
+    let done = lib.close_instance(s, opened)?;
+    assert_eq!(done.notes, [""; 0]);
+    Ok(done.changed)
 }
 
 type Edit = fn(&mut Entity);
@@ -933,7 +947,9 @@ fn an_instance_becomes_a_variant() {
         },
     ]);
     let before = made(&s, &lib);
-    let p = lib.make_variant(&mut s, &[0], "prefabs/mine").unwrap();
+    let given = lib.make_variant(&mut s, &[0], "prefabs/mine").unwrap();
+    assert_eq!((given.stale.len(), given.unfit.len()), (0, 0));
+    let p = given.content;
     assert_eq!(p.base.as_ref().unwrap().path, POST);
     assert!(p.absolute_refs().is_empty(), "{:?}", p.absolute_refs());
     let i = s.entities[0].prefab.as_ref().unwrap();
@@ -1097,22 +1113,17 @@ fn an_edited_instance_says_what_was_changed() {
         let mut inst = PrefabInstance::new(POST);
         let mut edited = tree(&inst);
         edit(&mut edited);
-        assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true), "{what}");
+        assert_eq!(change(&lib, &mut inst, &edited), Ok(true), "{what}");
         // (The same in one change, if not always in the same words: a
         // model's material in it or over it, a value by its key or its block.)
         let said = inst.changes();
         assert!(said.len() == 1 && said[0].target == want.target, "{said:?}");
         assert_eq!(tree(&inst), edited, "{what}");
         // Again: nothing is left to say.
-        assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(false), "{what}");
+        assert_eq!(change(&lib, &mut inst, &edited), Ok(false), "{what}");
         // And back: it follows its prefab again.
-        assert_eq!(lib.edit_instance(&mut inst, &post()), Ok(true), "{what}");
-        let left = inst.changes();
-        match what {
-            // (A part put back is the instance's own: `unpack` or revert.)
-            Changed::Removed => assert_eq!(left.len(), 2, "{left:?}"),
-            _ => assert_eq!(left, [], "{what}"),
-        }
+        assert_eq!(change(&lib, &mut inst, &post()), Ok(true), "{what}");
+        assert_eq!(inst.changes(), [], "{what}");
     }
 }
 
@@ -1139,18 +1150,18 @@ fn an_edit_leaves_the_other_changes_alone() {
     };
     let mut edited = lib.expand(&inst).unwrap().0;
     edited.children[0].transform.scale = [2.0; 3];
-    assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+    assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
     let mut both = arm.clone();
     both.transform.scale = Some([2.0; 3]);
     assert_eq!(inst.overrides, [gone.clone(), same.clone(), both]);
     // The scale back to the prefab's: only that goes.
     edited.children[0].transform.scale = [1.0; 3];
-    assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+    assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
     assert_eq!(inst.overrides, [gone.clone(), same.clone(), arm.clone()]);
     // The same kind of change as the other two have: only the arm's goes.
     for visible in [false, true] {
         edited.children[0].visible = visible;
-        assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+        assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
     }
     assert_eq!(inst.overrides, [gone, same, arm]);
 }
@@ -1178,7 +1189,7 @@ fn an_edit_of_what_took_a_parts_place_goes_in_it() {
     for edit in edits {
         let mut edited = lib.expand(&inst).unwrap().0;
         edit(&mut edited);
-        assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+        assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
         assert_eq!(lib.expand(&inst).unwrap(), (edited.clone(), Vec::new()));
         let [out, own] = &inst.overrides[..] else {
             panic!("{:?}", inst.overrides);
@@ -1195,10 +1206,10 @@ fn an_edit_no_override_can_say_is_refused() {
     let mut inst = PrefabInstance::new(POST);
     let mut edited = post();
     edited.children[0].children.push(Entity::new("flag"));
-    assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+    assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
     let before = inst.clone();
     edited.children[0].children[1].tags = vec!["blue".into()];
-    assert_eq!(lib.edit_instance(&mut inst, &edited), Ok(true));
+    assert_eq!(change(&lib, &mut inst, &edited), Ok(true));
     assert_eq!(lib.expand(&inst).unwrap().0, edited);
     let added = &inst.overrides[0].added;
     assert!(inst.overrides.len() == 1 && added.len() == 1 && added[0].tags == ["blue"]);
@@ -1290,7 +1301,7 @@ fn an_opened_instance_is_edited_in_its_scene() {
         assert!(s.entities[0].prefab.is_none());
         assert_eq!(s.draw_name(&[0, 1, 0]).unwrap(), "a/post/arm");
         edit(&mut s.entities[0].children[1]);
-        assert_eq!(lib.close_instance(&mut s, opened), Ok(true), "{what}");
+        assert_eq!(close(&lib, &mut s, &opened), Ok(true), "{what}");
         assert_eq!(s.entities[0].children, before.entities[0].children);
         assert_eq!(s.entities[1..], before.entities[1..]);
         s.entities[0].children.clear();
@@ -1315,7 +1326,7 @@ fn an_instance_opened_and_closed_is_what_it_was() {
         let mut s = scene(vec![o]);
         let before = s.clone();
         let opened = lib.open_instance(&mut s, &[0]).unwrap();
-        assert_eq!(lib.close_instance(&mut s, opened), Ok(false));
+        assert_eq!(close(&lib, &mut s, &opened), Ok(false));
         assert_eq!(s, before);
     }
 }
@@ -1339,7 +1350,7 @@ fn the_references_of_an_opened_instance_lead_where_they_did() {
         let mut s = s.clone();
         let arm = &mut s.entities[0].children[0].children[0];
         arm.blocks_mut().next().unwrap().fields[1].value = PropValue::Entity(to.into());
-        let changed = lib.close_instance(&mut s, opened.clone());
+        let changed = close(&lib, &mut s, &opened);
         assert_eq!(changed, Ok(true));
         let i = s.entities[0].prefab.as_ref().unwrap();
         assert_eq!(i.changes().len(), 1);
@@ -1377,7 +1388,7 @@ fn what_an_opened_instance_can_not_say_is_refused() {
         let before = s.clone();
         let opened = lib.open_instance(&mut s, &[0]).unwrap();
         edit(&mut s.entities[0]);
-        let e = lib.close_instance(&mut s, opened).unwrap_err();
+        let e = lib.close_instance(&mut s, &opened).unwrap_err();
         assert!(e.contains(want), "{e}");
         assert_eq!(s, before, "{want}");
     }
@@ -1403,7 +1414,13 @@ fn entities_go_in_and_out_of_an_opened_instance() {
     let arm = &mut s.entities[0].children[0].children[0];
     arm.children.push(Entity::new("flag"));
     s.entities.push(base.clone());
-    assert_eq!(lib.close_instance(&mut s, opened), Ok(true));
+    // (One came and one went: it may be one that was moved, and that is said.)
+    let done = lib.close_instance(&mut s, &opened).unwrap();
+    assert!(done.changed);
+    let [note] = &done.notes[..] else {
+        panic!("{:?}", done.notes);
+    };
+    assert!(note.starts_with("`base` is not in this instance any more, and `arm/flag` is its own"));
     let a = &s.entities[0];
     assert_eq!(a.children, [Entity::new("sign")]);
     let said = a.prefab.as_ref().unwrap().changes();
@@ -1433,7 +1450,7 @@ fn an_opened_instances_own_children_come_and_go() {
         let children = &mut s.entities[0].children;
         children[opened.at].children[1].visible = false;
         around(children);
-        assert_eq!(lib.close_instance(&mut s, opened), Ok(true));
+        assert_eq!(close(&lib, &mut s, &opened), Ok(true));
         let names: Vec<_> = s.entities[0].children.iter().map(|c| &c.name).collect();
         assert_eq!(names, want);
         let hidden = Override {
@@ -1455,7 +1472,7 @@ fn an_entity_an_instance_added_is_renamed_in_it() {
     let opened = lib.open_instance(&mut s, &[0]).unwrap();
     let arm = &mut s.entities[0].children[0].children[0];
     arm.children[1].name = "banner".into();
-    assert_eq!(lib.close_instance(&mut s, opened), Ok(true));
+    assert_eq!(close(&lib, &mut s, &opened), Ok(true));
     let banner = Override {
         added: vec![Entity::new("banner")],
         ..of("arm")

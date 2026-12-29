@@ -31,7 +31,8 @@ people working on two ends of a level, and about opening one end of it.
   one part twice under two names, and a part reached through a link is still a part.
 - **A level is its file and its parts'.** The names in the list are looked for in the folder the level was
   opened from. So a link beside a level is that level, and a link to it in another folder is a level of its own
-  when that folder has other parts: `scene check` goes through those too.
+  when that folder has other parts (`level::real_files`): `scene check` goes through those too, and so do the
+  commands that go by the manifest when it names the link.
 - The level's file is written v17 only when it lists parts. The parts keep the version they need.
 
 ### 2. Joined in one place, as if they were one file
@@ -49,6 +50,11 @@ root has `Entity::part`, which is in no file and says whose it is. A mark on the
 beside the scene, because entities are moved, copied, sorted and undone in many places, and a mark goes with
 them. `Scene::to_ron` writes the level's own file from it, `Level::part` gives each of the others, and a file
 whose entities did not change comes out with the text it had.
+
+Only a root has the mark: what is under it is in its file. So a root that goes under another entity is in that
+one's file from then on, and a child that is taken out to the root stays in the file it was in. A duplicate is
+in the file of its own. A copy is text, with no file: pasted at the root it goes to the level's own, unless the
+tool gives it another (`Entity::part`, before `Clip::paste`).
 
 ### 3. A name path crosses files
 
@@ -70,9 +76,14 @@ part that no level lists is a scene like any other.
 - **A part that is not a scene file's text** (it does not parse, or is no text at all) is a mistake in that
   file, said there once however many levels list it. A part that is missing, or may not be one, is a mistake in
   the list.
-- **A level that does not parse has its parts still.** What it lists is read from its text, as far as that goes
-  (`level::listed_parts`), so the parts are not taken for scenes of their own, with references that lead nowhere.
-  Until the level is mended they are not checked in it, and its error says so.
+- **A level that does not parse has its parts still.** What it lists is read from its text, so the parts are not
+  taken for scenes of their own, with references that lead nowhere. Until the level is mended they are not
+  checked in it, and its error says so. The list is the scene's own `parts`: the word in a string, in a comment
+  or in another field is none. When the mistake is in the list itself, or a quote, a bracket or a `*/` that is
+  missing may hide it, the text no longer says what the list was: then every scene whose name is in the stretch
+  of text after the first `parts` counts as a part (`level::parts_of`), wherever that word is. One that is none
+  waits for the mend with them, which costs a second run of the check; a mistake that is not there costs a
+  search for it. A listed file that is a level is checked by itself here too.
 
 Two roots with one name in two parts are fine until something refers to them, and then the reference is
 refused, as in one file: a level has a hundred rocks called `rock`.
@@ -92,7 +103,7 @@ a console's RAM by it:
 - **A level with a declared part, and not declared itself, is loaded in pieces.** Its whole is never in RAM, so it
   is held to no budget as one; each declared piece is, wherever its file is. The check of the groups (does
   something draw what no group loads) still goes through the level whole, and what is wrong in a declared piece
-  is said of the piece.
+  is said of the piece. A mistake of the level's own is said of the level, also when a piece has the same one.
 - **One declared part is enough for that.** Nothing says when the parts that are not declared are in RAM, so
   they are held to no budget, and that may be a line forgotten in the manifest: `assets check` names each of them
   in a note (`no_budget` in its JSON). A note and not an error: a project may load them with code of its own.
@@ -112,13 +123,25 @@ a console's RAM by it:
   - **The document is saved only when what is on the screen is what is on disk, in every file.** An undo past a
     reload, a file deleted or broken outside, a mended part that an undo hid again: all are unsaved.
   - **A save writes over no text that was never shown here**, nor writes a part whose entities are not in the
-    level. It looks at each file it is about to write. One with another text stops it, with the reason, and the next
-    save goes over that text; a warning that came with edits ("Save keeps yours") counts as that reason only while
-    there are edits to keep. **A broken file is never written over**: somebody is mending it. Mend it or delete it.
-    The exceptions are Recover, whose question says that it replaces the file, and a file that a save of this
-    document left half written.
-  - **It writes all the files or none**, since an entity may have gone from one to another. (A disk that fills up in
-    the middle is the exception: the files already written are saved, and the document knows which.)
+    level. It looks at each file it is about to write. One with another text stops it, with the reason, and a
+    save that was asked for goes over that text the next time. A warning that came with edits ("Save keeps
+    yours") counts as that reason only while there are edits to keep: once they are undone the editor says that
+    the file has changes it does not show, and the first save after is refused again.
+  - **Play, and going back from a prefab, never go over such a text.** They save on their way, and neither
+    happens then: what they say is that File › Save replaces it. Play asks for every file of the level first,
+    so that it runs nothing that is not on the screen (ADR 0110 decision 7).
+  - **A broken file is never written over**: somebody is mending it. Mend it or delete it. One with no edit
+    here stays out of the save, which writes the others; the document says so and stays unsaved. The exceptions
+    are Recover, whose question says that it replaces the file, and a file that a save of this document left
+    half written.
+  - **It writes all the files or none** for what can be seen before writing: a text that may not be written
+    over, a folder in the place of a file, two names that turn out to be one file. An entity may have gone from
+    one file to another. What only the write finds (a disk that fills up, a read-only file, a folder that is a
+    file, a link to nowhere) leaves the files before it written: the error names the file, what was saved and
+    what was not, and the document knows it too.
+  - **A file with edits in two documents** (a part open by itself beside its level) is written by the first of
+    them in Save All, and in the question on closing. The other is refused, and both are named: a warning that
+    the same save gave is no answer.
   - What stays out of a save is said after it.
   All of this holds for a scene in one file and for a prefab.
 - **A file changed outside is read alone**: the edits of the others stay, unsaved. A part with edits of its own is
@@ -135,7 +158,9 @@ a console's RAM by it:
 - **A part that does not open says why** in its row, and nothing writes its file. A name listed twice is one part, the
   first, and the second row says so. **Removing a part** from the list keeps its file, and is refused while it has edits
   its file lacks.
-- **A new scene does not take the name of a part** that an open level lists and has not saved yet.
+- **A new scene does not take the name of a part** that an open level lists and has not saved yet. Nor does a
+  new part take, while it has no file, a name that differs only in case from another of the list: on some
+  systems they would be one file.
 
 ## Not done
 

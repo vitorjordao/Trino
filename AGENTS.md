@@ -76,8 +76,8 @@ new skill when none fits. Then run `cargo xtask agents sync`. The steps are in
   (scene camera at N64/3DS/PC resolution and look), Hierarchy tree (parenting by drag,
   rename, visibility, prefab instances), Inspector (components, inline material editing,
   prefab overrides, scene environment), Assets browser (rendered thumbnails), Console,
-  toasts, status bar. Snapshot **undo/redo**, copy/paste entities **as RON** (Ctrl+C/V —
-  round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
+  toasts, status bar. **Undo/redo** (a step holds what the edit changed), copy/paste entities **as
+  RON** (Ctrl+C/V — round-trips through any AI chat), keyboard shortcuts (F1). **Play** runs the open
   scene (`TRINO_SCENE`, live reload) or the game, in a separate process. Every UI action
   writes a text file.
   Agent hooks: the `editor` skill.
@@ -641,7 +641,8 @@ since #122.
     with a `default` (its variant is the type), `min`, `max`, `unit`, `help`, `gizmo`. `scene check`, the
     bake and the export refuse what it does not allow. It is never baked and fills nothing in.
     Without it: as before, and no Props section in the Inspector.
-  - Editor: `panels/props.rs`, `viewport::prop_lines` (metres, not scaled by the entity).
+  - Editor: `panels/props.rs`, `tools/prop_gizmo.rs::drawn` (metres, not scaled by the entity unless the
+    gizmo says so).
   - `Override::{transform, shadow, collider}`; `Override::problems` says what is stale.
   - `Scene::to_ron_over(disk)` / `Prefab::to_ron_over`: a save edits the text on disk in place
     (`scene/src/splice.rs`), list items moving with their comments, checked by parsing it again; else the
@@ -675,20 +676,72 @@ since #122.
   holds them** (`file_version`, from `SCENE_BASE_VERSION`): a new field needs its arm there.
   `trino_scene::authored` is the scene as written (hidden entities, prefab parts) for a project's own bake.
   Tests: `crates/scene/tests/exact_rotation.rs`.
+- **Play the game on the open scene (2026-12-28, ADR 0100, issue #328):** `docs/PLAY_FROM_EDITOR.md` is the
+  contract.
+  - `Platform::play_link` (`trino_core::play_link`, `None` by default): what to open, `next_change`, `clock`
+    (Pause, Step). The host's side is `trino_platform_pc::play_link` (variables, control file, both ends) and
+    `runner-pc/src/play.rs` (`PlayHost`). No link in a package, a recording, a replay or online play.
+  - `asset-pipeline/src/watch.rs::watch_project` names the files that changed; the editor and the game bake
+    into one folder in turns (`record::turn`) and `write_if_changed` replaces a file whole.
+  - Editor: `play_game.rs` (what Play runs, from where), `after_save.rs` (`[editor] after_save`, the person's
+    Allow; every place that writes a scene or a prefab calls `AfterSave::saved`).
+  - Tests: `crates/runner-pc/tests/play_link.rs` (with `--features watch`), `crates/editor/src/ui_tests_play.rs`.
 - **Transform tools in the editor (2026-12-27, ADR 0101, issue #332):** `crates/editor/src/tools/`.
   - World or local axes (X), the active entity or the center as the pivot (Z), and the whole selection
     turned and stretched as one body (`group.rs`). A turn writes positions and rotations, a stretch
     positions and scales: the shear a transform cannot hold is left out.
   - Steps of the session, or of the project in `assets/editor.ron` (`snap.rs`), an absolute grid, vertex
     snap (V), surface snap (Ctrl + Shift, `targets.rs`), wireframe and colliders-only views.
-  - New handles (colliders, paths) start from `handle.rs` and `Snap`.
+  - New handles start from `handle.rs` and `Snap`.
   - Tests: `tools/tests.rs` and each file's own, `ui_tests_tools.rs`.
+- **Shape tool in the editor (2026-12-28, ADR 0102, issue #331):** T: dots on the active entity's collider,
+  light and props with a gizmo, and on the sun with nothing selected (`tools/{knobs,volume,prop_gizmo}.rs`).
+  - A dot is there for a number the file has; an instance's are its overrides'. A drag is one
+    `ViewAction::SetShape` with whole values, one undo step. It stays its own tool's until the button is up
+    (`Tools::busy`), whatever key is pressed.
+  - A dot on a line seen end on goes nowhere (`handle::can_go`): test a new one in the six axis views too
+    (`tools/tests.rs::axis_views`).
+  - `props.schema.ron`: `gizmo: Box(offset: "center", scaled: true, color: (r, g, b), arrow: true,
+    label: "..")` (`schema::{PropGizmo, GizmoShape}`): what is the same for every entity is in the schema,
+    what differs is another field of the block named by its key.
+  - Tests: `tools/knobs/tests.rs`, `ui_tests_handles.rs`, `crates/scene/tests/props_schema.rs`.
 - **Materials where they are seen (2026-12-27, ADR 0106, issue #336):** in the editor, a material dragged
   from Assets onto a surface of the Scene view, a Hierarchy row or an Inspector field; a slot per submesh;
   a folder tree over the logical paths (`crates/editor/src/dress.rs`, `ui_tests_materials.rs`). A drop takes
   what the view draws there (`Viewport::surface_at`), and where it would not show `dress::check` says why. The
   editor's views draw through `DrawItem::draw_with`. A project's own shading is not drawn in the Scene view,
   by decision: write `*.material.ron` files, or play the open scene.
+- **Paths (2026-12-28, ADR 0108, issue #338):** `trino_core::path::Path` over a
+  `const`, a slice or a baked `Vec3s`: straight or centripetal Catmull-Rom, open or closed, by segment or by
+  distance, the same bits on every target.
+  - `gizmo: Path(closed: .., smooth: ..)` (`schema::GizmoSwitch`: `true`, `false` or a `Bool` field's key).
+    `tools/prop_gizmo.rs::path` is the one the Scene view draws and the Inspector measures: the points are
+    placed in the world first, since a curve does not survive an uneven scale.
+  - The Shape tool moves its points, adds one (Shift on the line) and deletes one (Ctrl + click, Delete over it):
+    `tools/points.rs` has the sums, `tools/knobs.rs` the gestures. A path's point comes before a center at its
+    place. What the view takes a key for it also takes the key's repeats and next taps for, and the Delete
+    after a Ctrl + click (`Viewport::{deleting, deleted_at}`): they would be the entity's.
+  - A point written twice is a corner in a smooth path. `Path::segment` is one segment for many places on it.
+  - Lengths are measured where the entity is, hidden or not: axes under a stretched parent are not square.
+  - Tests: `crates/core/tests/path.rs`, `tools/{prop_gizmo,points}.rs`, `tools/knobs/tests.rs`,
+    `ui_tests_paths.rs`.
+- **The Inspector on several entities (2026-12-28, ADR 0109, issue #330):** no format changes. The panels
+  edit the active entity; `multi::Edit` gives what changed from the copy kept before them, leaf by leaf and never
+  the whole value, to the others selected (`crates/editor/src/multi/`), so a panel has no second form. The
+  selection is `Doc::sel`, set whole. A button that is no edit of a value asks `marks.each(|e| ..)`, done to each
+  with its own values. A new component or field:
+  - is listed in `multi/fields.rs` (its macros destructure, so the build asks) and in `multi::{write, differ}`;
+  - has its row drawn with `marks.row("component.field")` (`panels/marks.rs`), which gives the ≠, the bar of what
+    is not the default and the menu of its label. `multi/tests.rs` fails on a path that is no field, and on one
+    that names something and is not in `multi::NO_DEFAULT`.
+  - A reference goes through `panels/pickers.rs`, never a `ComboBox` of names.
+  - Tests: `multi/tests.rs` (no window), `ui_tests_multi.rs`.
+- **Copies, moves and searches of entities (2026-12-28, ADR 0110, issue #333):** no format changes.
+  `trino_scene::clip` copies entities as text, pastes, duplicates and moves them (`Scene::{move_to, take,
+  duplicate}`): a reference among the copies is to the copy, any other stays. They take the `Library`: a
+  portal may name a cell inside an instance. `trino_scene::search` is the
+  Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
+  an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;
@@ -1132,31 +1185,52 @@ since #122.
   - A variant is a `Prefab` with a `base`: `Prefab::root` is worked out by `Library::derive_variants`. Put
     prefabs in with `Library::insert_prefab`, never in the map by hand; check a file by `Prefab::as_written`.
   - `changes.rs`: `PrefabInstance::{changes, take}`, `Library::{apply_change_to_prefab,
-    apply_overrides_to_prefab, edit_instance, open_instance, close_instance, make_variant, replace_with}`; `prefab_as_scene` around an edit of a prefab's own
-    document (`./x` is from its root there).
-  - Tests: `crates/scene/tests/prefab_changes.rs`.
+    apply_overrides_to_prefab, make_variant}`; `prefab_as_scene` around an edit of a prefab's own document
+    (`./x` is from its root there). A tool shows all of `Given`: `stale` and `unfit` are in no file, `kept`
+    stays on the instance, `breaks` is what a bake says from now on. `edit.rs`: `Library::{edit_instance,
+    open_instance, close_instance}`, whose `Edited::notes` a tool shows (a refused close drops the edit: keep a
+    copy). `replace.rs`: `Library::replace_with`, whose `lost` a tool shows too.
+  - A name in a file is one for every platform, and a platform may leave out what it leads to: judge one on all
+    of them (`replace::Rooms`, `changes::told`), never by the PC's drawing.
+  - A warning of `resolve` stops a bake: a new one is only for what no older file could say. What always did
+    nothing (a tint on a part without a model, `looks_of_nothing`) is a note of `scene_check::Checker`.
+  - What an instance adds is of the file that has the instance: `resolve` and `authored` visit it with that
+    file's prefabs around it (`prefab::added_in`), or a prefab under a part of itself is a false circle.
+  - The editor refuses to open a variant (`doc::not_a_variant`) and to write a whole prefab over one.
+  - Tests: `crates/scene/tests/{prefab_changes,prefab_edges,prefab_kept,prefab_told}.rs` (helpers in
+    `prefabs/mod.rs`), and `prefab_random.rs` (a thousand worlds from seeds: run it with more `SEEDS` after a
+    change here).
 - **Levels in several files (2026-12-28, ADR 0105, issue #337):** scene v17 for a scene with `parts:
   ["valley/north", ..]` (scene files in its folder or below); prefabs and TSCN unchanged.
   - `Scene::load` joins them into what one file would be (`parts` empty): read a scene **file** with it.
     `Scene::from_ron` is the text of one file. `level::Level` keeps whose each root is (`Entity::part`, in no
-    file): what rebuilds an entity in its place copies it.
+    file): what rebuilds an entity in its place copies it. Only roots have it (`Scene::{insert, move_to,
+    duplicate}` and `Clip` see to that).
   - What walks the scenes of a project goes through `level::without_parts`; `scene check` finds a part's levels.
-  - Compare files with `level::real_file`, never paths; an entity by its place, never its name (two parts may each
-    have a `rock`): a check that finds something returns the entity's index with the message.
+  - Compare files with `level::real_file` (scenes with `real_files`: a link in another folder has other parts),
+    never paths. It asks the disk: once for each into a set or a map, not inside a search.
+  - An entity is its place, never its name (two parts may each have a `rock`): a check that finds something
+    returns the entity's index with the message.
   - Editor: `parts.rs`. One document holds every file (`Doc::{holds, paths, unsaved, outside}`); a new
     root goes in `Doc::active_part()`; what shows or picks entities skips `Doc::is_away` (put away is hidden, still
     in memory); what plays, exports or counts the level uses `Doc::flat()` or `Doc::whole()`. A save refuses to go
-    over a text the document never showed. Tests: `ui_tests_parts.rs`, `parts_dice.rs`.
+    over a text the document never showed: `Doc::save(Saving::{Asked, OnTheWay})` is the only way to a file, and
+    `Doc::may_write` asks for every file before something reads them. Tests: `ui_tests_parts.rs`,
+    `parts_dice.rs`.
   - Tests: `crates/scene/tests/level.rs`, `crates/asset-pipeline/tests/scene_check.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;
   scene v15, prefab v13, **TSCN v19 only for a scene with one** on that platform.
   - `core/src/scene_table.rs`: `SceneTable<T>` beside the nodes (`EFFECTS`/`CAMERAS`, `BakedScene::{effects,
     cameras}`); nothing in `SceneNode` or `Entity`. The next thing few nodes carry is another `SceneRecord`.
-  - `EffectPlayer<S, N>` plays them in a game; `asset_pipeline::particles::EffectPlayback` in the scene
-    player, `scene shot` and the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
-  - Editor: `carried.rs` (the effects in both views, looking through a camera, the selected one's picture).
-    What a shot of the scene draws goes in `Viewport::draw_shot`; tests in `ui_tests_carried.rs`.
+  - `EffectPlayer<S, N>` plays them in a game, the first `S` offered (a late one waits out `PATIENCE` and the
+    particles in the air); `asset_pipeline::particles::EffectPlayback` in the scene player, `scene shot` and
+    the editor. `SceneCamera::{at, reaches}`: `far` skips whole models, no plane.
+  - Both go by `Mat34::turned_axes`: no scale, mirror or flattened axis turns them.
+  - Editor: `carried.rs` (the effects in both views, looking through a camera, the selected one's picture),
+    `play.rs` (the effects in Play here). What a shot of the scene draws goes in `Viewport::draw_shot`. The
+    camera looked through is found again after each edit by `Doc::follow` (`changes::carry`); tests in
+    `ui_tests_carried.rs`.
   - Tests: `crates/core/tests/scene_table.rs`, `crates/scene/tests/carried.rs` (a golden bake and export per
     platform), `xtask/tests/scene_carried.rs` (`scenes/camp.scene.ron`).
 - **Textures written at run time (2026-12-25, ADR 0086, issue #222 item 1):** PC native and Web

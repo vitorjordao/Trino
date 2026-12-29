@@ -2,7 +2,7 @@
 //! materials, expanded prefab instances. The editor viewport renders this
 //! list every frame; [`crate::codegen`] bakes it into game code.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
@@ -10,6 +10,7 @@ use trino_core::{
     SpriteId, Vec3, VisVolume,
 };
 
+use crate::prefab::added_in;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
 /// Prefab nesting deeper than this is treated as a cycle.
@@ -260,6 +261,10 @@ pub struct Resolved {
     /// entity's index path (a prefab part's is its instance's), empty for
     /// one that is the scene's. Ask with [`Resolved::warned`].
     warned: Vec<Vec<usize>>,
+    /// How many of them come from the entities one by one, in the order of the
+    /// tree, and how many with those of the portals, which come next. The rest
+    /// are of what props refer to, and of the light.
+    stages: [usize; 2],
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
@@ -313,6 +318,7 @@ impl Resolved {
             items: Vec::new(),
             warnings: self.warnings.clone(),
             warned: self.warned.clone(),
+            stages: self.stages,
             cell_groups: self.cell_groups.clone(),
             shadows: self.shadows,
             stereo: self.stereo,
@@ -331,6 +337,7 @@ impl Resolved {
             items: _,
             warnings: _,
             warned: _,
+            stages: _,
             cell_groups: _,
             shadows,
             stereo,
@@ -418,7 +425,11 @@ struct Ctx<'a> {
     target: Target,
     time: f32,
     out: Resolved,
+    /// The prefabs being expanded.
     stack: Vec<String>,
+    /// What the instances being expanded add, with how many of those prefabs
+    /// are around the file it is written in.
+    added: HashMap<*const Entity, usize>,
     /// Cell the entities being visited belong to.
     cell: u8,
     /// Name paths of the cells so far, in index order.
@@ -434,23 +445,7 @@ struct Ctx<'a> {
     said: HashSet<(Vec<usize>, String)>,
 }
 
-impl<'a> Ctx<'a> {
-    fn new(lib: &'a Library, time: f32, target: Target) -> Ctx<'a> {
-        Ctx {
-            lib,
-            target,
-            time,
-            out: Resolved::default(),
-            stack: Vec::new(),
-            cell: NO_CELL,
-            cells: Vec::new(),
-            portals: Vec::new(),
-            scope: None,
-            away: Vec::new(),
-            said: HashSet::new(),
-        }
-    }
-
+impl Ctx<'_> {
     /// A props problem of the scene's entity at `owner`: a warning every tool
     /// shows, and an error for the ones that write the scene out
     /// ([`Resolved::props_errors`]). Once for each entity, whatever the names:
@@ -460,6 +455,25 @@ impl<'a> Ctx<'a> {
         if self.said.insert((owner.to_vec(), message.clone())) {
             self.out.warnings.push(message.clone());
             self.out.props_errors.push(message);
+        }
+    }
+}
+
+impl<'a> Ctx<'a> {
+    fn new(lib: &'a Library, time: f32, target: Target) -> Ctx<'a> {
+        Ctx {
+            lib,
+            target,
+            time,
+            out: Resolved::default(),
+            stack: Vec::new(),
+            added: HashMap::new(),
+            cell: NO_CELL,
+            cells: Vec::new(),
+            portals: Vec::new(),
+            scope: None,
+            away: Vec::new(),
+            said: HashSet::new(),
         }
     }
 }
@@ -536,7 +550,9 @@ pub fn resolve_without_into(
         let root = Parent2D::ROOT;
         visit(&mut ctx, e, &[i], &Mat34::IDENTITY, root, "", false);
     }
+    let alone = ctx.out.warnings.len();
     link_portals(&mut ctx);
+    ctx.out.stages = [alone, ctx.out.warnings.len()];
     link_props(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
@@ -582,7 +598,7 @@ pub fn resolve_environment(out: &mut Resolved, scene: &Scene) -> bool {
 /// what it holds): only that part is resolved again (issue #329). Gives the
 /// items it replaced, or `None`, with `out` untouched, when the change can
 /// reach further (an entity more, less or renamed, props, cells and portals,
-/// which lights cast, anything there is a warning about). Then resolve it all.
+/// which lights cast, a warning that comes or goes). Then resolve it all.
 pub fn resolve_part(
     out: &mut Resolved,
     scene: &Scene,
@@ -607,16 +623,18 @@ pub fn resolve_part(
         name.push_str(&e.name);
         list = &e.children;
     }
-    // (Each warning knows whose it is.)
-    if out.warned.iter().any(|w| w.starts_with(path)) {
-        return None;
-    }
     let mut ctx = Ctx::new(lib, time, target);
     ctx.cell = first.cell;
+    ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
-    // Nothing but items: no warning, and no list of the whole scene's (one a
-    // new kind of component fills counts without being named here).
+    if !out.warns_the_same(path, &ctx) {
+        return None;
+    }
+    // Nothing else but items: no list of the whole scene's (one a new kind of
+    // component fills counts without being named here).
     let items = std::mem::take(&mut ctx.out.items);
+    (ctx.out.warnings, ctx.out.warned) = Default::default();
+    ctx.out.props_errors.clear();
     let mut pairs = out.items[range.clone()].iter().zip(&items);
     if items.len() != range.len()
         || ctx.out != Resolved::default()
@@ -630,45 +648,83 @@ pub fn resolve_part(
     Some(range)
 }
 
+impl Resolved {
+    /// Does the entity at `path`, with what it holds, warn about the same
+    /// things in `new`, which resolved it alone? (What is said of props and of
+    /// the light hangs on what [`DrawItem::gives_way`] looks at. A portal with
+    /// a warning is no volume of its item any more: nothing tells whether the
+    /// entity still has it.)
+    fn warns_the_same(&self, path: &[usize], new: &Ctx) -> bool {
+        let [alone, portals] = self.stages;
+        let mut portals = self.warned[alone..portals].iter();
+        if portals.any(|w| w.starts_with(path)) {
+            return false;
+        }
+        let all = &self.warned[..alone];
+        let from = all.partition_point(|w| w.as_slice() < path);
+        let len = all[from..].partition_point(|w| w.starts_with(path));
+        let mut was = self.warnings[from..from + len].iter().peekable();
+        for w in &new.out.warnings {
+            if was.next_if(|x| *x == w).is_some() {
+                continue;
+            }
+            // What is wrong with a prefab's props is said once, by the first
+            // instance that shows it; the rest, by each entity that has it.
+            let of_a_prefab = new.said.contains(&(Vec::new(), w.clone()));
+            if !of_a_prefab || !self.warnings[..from].contains(w) {
+                return false;
+            }
+        }
+        was.next().is_none()
+    }
+}
+
 impl DrawItem {
     /// Can `new` take this one's place with nothing else in the scene to
     /// resolve again?
     fn gives_way(&self, new: &DrawItem) -> bool {
-        // What nothing outside the item is made from. A field that is not in
-        // this list may be (names, props, cells are), so a new one is until
-        // somebody adds it here.
-        let own = DrawItem {
-            tags: new.tags.clone(),
-            matrix: new.matrix,
-            model: new.model.clone(),
-            params: new.params,
-            material: new.material.clone(),
-            sprite: new.sprite.clone(),
-            collider: new.collider,
-            lod: new.lod.clone(),
-            sound: new.sound,
-            receiver: new.receiver,
-            glow: new.glow,
-            light: new.light,
-            particles: new.particles.clone(),
-            camera: new.camera,
-            character: new.character,
-            anim_graph: new.anim_graph.clone(),
-            semantic: new.semantic,
-            semantic_names: new.semantic_names.clone(),
-            outline: new.outline,
-            surfaces: new.surfaces.clone(),
-            liquid: new.liquid,
-            ..self.clone()
-        };
+        // First what something outside the item may be made from (names,
+        // props, cells are), then what nothing is. A new field does not
+        // compile until it is on one side or the other.
+        let DrawItem {
+            owner,
+            name,
+            cell,
+            vis,
+            from_prefab,
+            props,
+            more_props,
+            tags: _,
+            matrix: _,
+            model: _,
+            params: _,
+            material: _,
+            sprite: _,
+            collider: _,
+            lod: _,
+            sound: _,
+            receiver: _,
+            glow: _,
+            light: _,
+            particles: _,
+            camera: _,
+            character: _,
+            anim_graph: _,
+            semantic: _,
+            semantic_names: _,
+            outline: _,
+            surfaces: _,
+            liquid: _,
+        } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
         // one node more moves the numbers of those after it, the first
         // light that casts can have a warning, and a volume is linked to
         // others.)
-        own == *new
+        (owner, name, cell, from_prefab) == (&new.owner, &new.name, &new.cell, &new.from_prefab)
+            && (props, more_props) == (&new.props, &new.more_props)
+            && (vis, &new.vis) == (&None, &None)
             && self.exported() == new.exported()
             && self.casts() == new.casts()
-            && new.vis.is_none()
     }
 
     /// Does its light throw shadows?
@@ -685,7 +741,8 @@ fn world_half(m: &Mat34, size: [f32; 3]) -> Vec3 {
     Vec3::new(row(0), row(1), row(2))
 }
 
-fn name_matches(full: &str, name: &str) -> bool {
+/// Is `name` the path `full`, or its end?
+pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
 }
 
@@ -948,10 +1005,9 @@ fn visit(
     // A scale variant changes this entity's own model (or instanced
     // prefab) only; its children and cells/portals keep the base transform.
     let base_matrix = parent.mul(&e.transform.matrix());
-    let matrix = if transform == e.transform {
-        base_matrix
-    } else {
-        parent.mul(&transform.matrix())
+    let matrix = match variant.and_then(|v| v.scale) {
+        None => base_matrix,
+        Some(_) => parent.mul(&transform.matrix()),
     };
     let name = if parent_name.is_empty() {
         e.name.clone()
@@ -1284,12 +1340,10 @@ fn visit(
         blocks.push(abs);
     }
     let mut blocks = blocks.into_iter();
-    let light = e.light.iter().flat_map(|l| l.problems());
-    let particles = e.particles.iter().flat_map(|p| p.problems());
-    let camera = e.camera.iter().flat_map(|c| c.problems());
-    for problem in light.chain(particles).chain(camera) {
+    for problem in e.light.iter().flat_map(|l| l.problems()) {
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
+    ctx.out.warnings.extend(crate::carried_problems(e, &name));
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -1347,24 +1401,24 @@ fn visit(
                     }
                     let said = said.into_iter().map(|p| format!("{name}: {p}"));
                     ctx.out.warnings.extend(said);
-                    if let Some(prefab) = ctx.lib.prefabs.get(&inst.path) {
-                        // (Once per variant, however many instances.)
-                        let (said, props) = ctx.lib.variant_problems(&inst.path);
-                        for p in props {
-                            ctx.props_problem(&[], p);
-                        }
-                        for p in said {
-                            if !ctx.out.warnings.contains(&p) {
-                                ctx.out.warnings.push(p);
-                            }
-                        }
-                        // A path from the scene root written in the prefab
-                        // file names one entity for every instance (once per
-                        // prefab, however many instances).
-                        for p in prefab.absolute_refs() {
-                            ctx.props_problem(&[], format!("prefab `{}`: {p}", inst.path));
+                    // (Once per variant, however many instances.)
+                    let (said, props) = ctx.lib.variant_problems(&inst.path);
+                    // A path from the scene root written in the prefab file
+                    // names one entity for every instance (once per prefab,
+                    // however many instances).
+                    let refs = ctx.lib.absolute_refs(&inst.path);
+                    for p in props.into_iter().chain(refs) {
+                        ctx.props_problem(&[], p);
+                    }
+                    for p in said {
+                        if !ctx.out.warnings.contains(&p) {
+                            ctx.out.warnings.push(p);
                         }
                     }
+                    let prefab = &ctx.lib.prefabs[&inst.path].root;
+                    let added = added_in(prefab, &inst.overrides, &root);
+                    let file = ctx.stack.len();
+                    ctx.added.extend(added.iter().map(|e| (*e, file)));
                     ctx.stack.push(inst.path.clone());
                     // The prefab's parts name their own parts as `./x`.
                     let outer_scope = ctx.scope.replace(format!("{name}/{}", root.name));
@@ -1374,6 +1428,7 @@ fn visit(
                     visit(ctx, &root, owner, &matrix, own, &name, true);
                     ctx.scope = outer_scope;
                     ctx.stack.pop();
+                    ctx.added.retain(|e, _| !added.contains(e));
                 }
                 Err(err) => ctx.out.warnings.push(format!("{name}: {err}")),
             }
@@ -1391,6 +1446,10 @@ fn visit(
             p.push(i);
             p
         };
+        // What an instance adds is of the file that has the instance: the
+        // prefab around it is none it is inside of.
+        let file = ctx.added.get(&std::ptr::from_ref(child)).copied();
+        let around = file.map(|at| ctx.stack.split_off(at));
         visit(
             ctx,
             child,
@@ -1400,6 +1459,7 @@ fn visit(
             &name,
             from_prefab,
         );
+        ctx.stack.extend(around.into_iter().flatten());
     }
     ctx.cell = outer_cell;
 }

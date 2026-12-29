@@ -201,7 +201,7 @@ impl ParticlesDef {
     }
 
     pub fn to_ron(&self) -> String {
-        let config = ron::ser::PrettyConfig::default().struct_names(false);
+        let config = trino_scene::pretty_config().struct_names(false);
         ron::ser::to_string_pretty(self, config).expect("serialization cannot fail")
     }
 
@@ -391,6 +391,19 @@ pub fn save(assets_root: &std::path::Path, name: &str, def: &ParticlesDef) -> Re
     Ok(true)
 }
 
+/// What [`load_all`] reads: the manifest, and every place where the file of an
+/// effect it declares can be, there or not yet. When one of them changes, comes
+/// or goes, the effects are to be read again.
+pub fn files(assets: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = vec![assets.join("manifest.toml")];
+    if let Ok(manifest) = crate::Manifest::load(&out[0]) {
+        for decl in manifest.particles.values() {
+            out.extend(["pc", "shared"].map(|dir| assets.join(dir).join(&decl.file)));
+        }
+    }
+    out
+}
+
 /// Every `[particles.*]` effect of the project whose assets are in `assets`
 /// that parses, by its name in the manifest.
 pub fn load_all(assets: &std::path::Path) -> BTreeMap<String, ParticlesDef> {
@@ -406,8 +419,16 @@ pub fn load_all(assets: &std::path::Path) -> BTreeMap<String, ParticlesDef> {
         .collect()
 }
 
+/// An effect that plays this frame, for [`EffectPlayback::play`].
+pub struct Playing {
+    /// Whose it is: its name path and, of those with one name, which.
+    pub key: (String, u32),
+    pub effect: Effect,
+    pub matrix: trino_core::Mat34,
+}
+
 /// Plays the particle effects of a scene's entities (`particles`, issue #339)
-/// with no game code: the PC scene player and the editor's Scene view. One
+/// with no game code: the PC scene player and `cargo xtask scene shot`. One
 /// system per entity, by its name path and, of siblings with one name, which.
 #[derive(Default)]
 pub struct EffectPlayback {
@@ -416,7 +437,7 @@ pub struct EffectPlayback {
 
 impl EffectPlayback {
     /// The most entities that play at once: past them the farthest from the
-    /// eye wait.
+    /// eye wait. (One that plays nothing is not among them.)
     pub const MAX: usize = 64;
 
     /// Advance by `dt` the effects `items` carry, as `target` plays them
@@ -433,43 +454,65 @@ impl EffectPlayback {
         let target = target.into();
         let mut said = Vec::new();
         let mut named: HashMap<&str, u32> = HashMap::new();
-        let mut near: Vec<(f32, (String, u32), &trino_scene::DrawItem, Effect)> = Vec::new();
+        let mut play = Vec::new();
         for item in items {
             let Some(p) = &item.particles else { continue };
             let nth = named.entry(&item.name).or_default();
             let key = (item.name.clone(), *nth);
             *nth += 1;
-            let name = p.effect.strip_prefix("particles/").unwrap_or(&p.effect);
-            let Some(def) = defs.get(name) else {
+            // (With its folder, as a game asks for its blob.)
+            let name = p.effect.strip_prefix("particles/");
+            let Some(def) = name.and_then(|n| defs.get(n)) else {
                 said.push(format!("{}: no effect `{}`", item.name, p.effect));
                 continue;
             };
-            let d = item.matrix.transform_point(Vec3::ZERO) - eye;
-            near.push((d.dot(d), key, item, def.effect(target)));
+            let effect = def.effect(target);
+            if p.playing {
+                play.push(Playing {
+                    key,
+                    effect,
+                    matrix: item.matrix,
+                });
+            }
         }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
-        near.truncate(Self::MAX);
+        self.play(play, (eye, scale), dt);
+        said
+    }
+
+    /// [`step`](Self::step) for a scene that runs: advance by `dt` these
+    /// effects, each where its entity is now. What one left out had in the
+    /// air ends all the same.
+    pub fn play(&mut self, mut all: Vec<Playing>, (eye, scale): (Vec3, f32), dt: f32) {
+        all.retain(|p| p.effect.max > 0 && p.effect.emitter.rate > 0.0);
+        let far = |p: &Playing| {
+            let d = p.matrix.transform_point(Vec3::ZERO) - eye;
+            d.dot(d)
+        };
+        all.sort_by(|a, b| far(a).total_cmp(&far(b)));
+        all.truncate(Self::MAX);
         let mut offered = HashMap::new();
-        for (_, key, item, effect) in &near {
-            let playing = item.particles.as_ref().is_some_and(|p| p.playing);
-            // (Its own stream, the same whatever else plays.)
-            let id = trino_core::asset_id(&item.name).wrapping_add(key.1);
+        for Playing {
+            key,
+            effect,
+            matrix,
+        } in &all
+        {
             let source = EffectSource {
-                id,
+                // (Its own stream, the same whatever else plays.)
+                id: trino_core::asset_id(&key.0).wrapping_add(key.1),
                 effect,
-                matrix: item.matrix,
-                playing,
+                matrix: *matrix,
+                playing: true,
             };
-            if playing && !self.playing.contains_key(key) {
+            if !self.playing.contains_key(key) {
                 self.playing.insert(key.clone(), Box::default());
             }
             offered.insert(key, source);
         }
         self.playing.retain(|key, player| {
             player.update(dt, scale, offered.get(key).copied());
-            !player.is_empty() || offered.get(key).is_some_and(|s| s.playing)
+            !player.is_empty() || offered.contains_key(key)
         });
-        said
     }
 
     /// Draw every particle (after `set_camera`), in the same order each time.
@@ -488,6 +531,12 @@ impl EffectPlayback {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+
+    /// Nothing plays and nothing is in the air: another step shows the same.
+    /// (Between two births of a slow effect there may be no particle either.)
+    pub fn is_idle(&self) -> bool {
+        self.playing.is_empty()
     }
 
     /// Every particle gone: another scene, the preview switched off.
@@ -602,6 +651,28 @@ mod tests {
         assert_eq!(p.len(), 10);
     }
 
+    /// Idle: another step shows the same. Not between two births of a slow
+    /// one, nor while what one that stopped had in the air ends.
+    #[test]
+    fn idle_is_when_nothing_plays_and_nothing_is_in_the_air() {
+        let mut one = items(&[("a", 0.0)]);
+        let mut p = EffectPlayback::default();
+        assert!(p.is_idle());
+        one[0].particles.as_mut().unwrap().playing = false;
+        play(&mut p, &one, Platform::Pc, 30);
+        assert!(p.is_idle(), "it waits");
+        one[0].particles.as_mut().unwrap().playing = true;
+        play(&mut p, &one, Platform::Pc, 1);
+        p.playing.values_mut().for_each(|p| p.clear());
+        assert!(p.is_empty() && !p.is_idle(), "it plays");
+        play(&mut p, &one, Platform::Pc, 30);
+        one[0].particles.as_mut().unwrap().playing = false;
+        play(&mut p, &one, Platform::Pc, 1);
+        assert!(!p.is_empty() && !p.is_idle(), "some are in the air");
+        play(&mut p, &one, Platform::Pc, 600);
+        assert!(p.is_idle(), "they ended");
+    }
+
     #[test]
     fn an_effect_the_project_has_not_is_said() {
         let mut one = items(&[("a", 0.0), ("b", 0.0)]);
@@ -610,6 +681,95 @@ mod tests {
         let said = p.step(&jet(), &one, Platform::Pc, (Vec3::ZERO, 1.0), DT);
         assert_eq!(said, ["b: no effect `particles/gone`"]);
         assert_eq!(p.playing.len(), 1, "the other plays");
+    }
+
+    /// By its folder, as a game's own `blob("particles/jet")`: without it a
+    /// game plays nothing, and the tools say so.
+    #[test]
+    fn an_effect_without_its_folder_does_not_play() {
+        let mut one = items(&[("a", 0.0)]);
+        one[0].particles.as_mut().unwrap().effect = "jet".into();
+        let mut p = EffectPlayback::default();
+        let said = p.step(&jet(), &one, Platform::Pc, (Vec3::ZERO, 1.0), DT);
+        assert_eq!(said, ["a: no effect `jet`"]);
+        assert!(p.playing.is_empty());
+    }
+
+    /// Those that play nothing take no place from those that do.
+    #[test]
+    fn what_plays_nothing_takes_no_place() {
+        let mut defs = jet();
+        let with = |f: fn(&mut ParticlesDef)| {
+            let mut d = jet().remove("jet").unwrap();
+            f(&mut d);
+            d
+        };
+        let off = Some(PlatformCap {
+            max: None,
+            disabled: true,
+        });
+        defs.insert("off".into(), {
+            let mut d = with(|_| ());
+            d.platforms.pc = off;
+            d
+        });
+        defs.insert("none".into(), with(|d| d.max = 0));
+        defs.insert("still".into(), with(|d| d.rate = 0.0));
+        let names: Vec<_> = (0..EffectPlayback::MAX + 1)
+            .map(|i| format!("e{i}"))
+            .collect();
+        // The nearest of all is the last.
+        let far = names.len() as f32;
+        let of: Vec<_> = (names.iter().enumerate())
+            .map(|(i, n)| (n.as_str(), far - i as f32))
+            .collect();
+        for quiet in ["paused", "off", "none", "still"] {
+            let mut all = items(&of);
+            for i in &mut all[1..] {
+                let p = i.particles.as_mut().unwrap();
+                match quiet {
+                    "paused" => p.playing = false,
+                    name => p.effect = format!("particles/{name}"),
+                }
+            }
+            let mut p = EffectPlayback::default();
+            for _ in 0..10 {
+                let said = p.step(&defs, &all, Platform::Pc, (Vec3::ZERO, 1.0), DT);
+                assert_eq!(said, [""; 0]);
+            }
+            assert!(p.playing.contains_key(&("e0".into(), 0)), "{quiet}");
+            assert_eq!(p.playing.len(), 1, "{quiet}");
+            assert!(p.len() > 5, "{quiet}");
+        }
+    }
+
+    /// The manifest and each place where a declared effect's file can be.
+    #[test]
+    fn the_files_of_the_effects_are_wherever_the_manifest_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let assets = tmp.path();
+        assert_eq!(files(assets), [assets.join("manifest.toml")]);
+        let manifest = "version = 1\n\n[particles.a]\nfile = \"particles/a.particles.ron\"\n\n\
+                        [particles.b]\nfile = \"b.particles.ron\"\n";
+        std::fs::write(assets.join("manifest.toml"), manifest).unwrap();
+        let own = [
+            "manifest.toml",
+            "pc/particles/a.particles.ron",
+            "shared/particles/a.particles.ron",
+            "pc/b.particles.ron",
+            "shared/b.particles.ron",
+        ];
+        assert_eq!(files(assets), own.map(|f| assets.join(f)));
+        // `load_all` finds each in one of them.
+        for (file, rate) in [("shared/b.particles.ron", 3.0), ("pc/b.particles.ron", 4.0)] {
+            let path = assets.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut d = ParticlesDef::new("sprites/smoke");
+            d.rate = rate;
+            std::fs::write(path, d.to_ron()).unwrap();
+            let all = load_all(assets);
+            assert_eq!((all.len(), all["b"].rate), (1, rate));
+        }
     }
 
     #[test]

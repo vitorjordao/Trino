@@ -100,6 +100,13 @@ fn with_fire(mut s: Scene) -> Scene {
     s
 }
 
+/// A scene whose last node is a camera.
+fn with_eye(mut s: Scene) -> Scene {
+    let last = s.entities.last_mut().unwrap();
+    last.camera = Some(trino_scene::CameraComponent::default());
+    s
+}
+
 /// A scene whose first node draws a model under two materials.
 fn with_materials(mut s: Scene) -> Scene {
     s.entities[0].model.as_mut().unwrap().materials = vec!["".into(), "".into()];
@@ -310,6 +317,9 @@ fn each_version_loads_and_the_next_is_refused() {
         ),
         (bake(&with_types(turned())), TSCN_TYPES_VERSION),
         (bake(&with_types(with_light(turned()))), TSCN_TYPES_VERSION),
+        (bake(&with_fire(turned())), TSCN_TABLES_VERSION),
+        (bake(&with_eye(turned())), TSCN_TABLES_VERSION),
+        (bake(&with_eye(with_fire(turned()))), TSCN_TABLES_VERSION),
         (bake(&with_fire(with_props(turned()))), TSCN_TABLES_VERSION),
         (
             bake(&with_fire(with_types(with_light(turned())))),
@@ -452,5 +462,32 @@ fn a_light_makes_it_v16_and_leaves_the_rest() {
             assert_eq!(y.light, (i == 1) as u16);
             assert_eq!((x.name, x.matrix, x.model), (y.name, y.matrix, y.model));
         }
+    }
+}
+
+/// An effect or a camera, each alone, changes nothing of what was there: the
+/// same nodes and physics, and in the environment where the two sections are.
+#[test]
+fn an_effect_or_a_camera_alone_makes_it_v19_and_leaves_the_rest() {
+    let before = bake(&turned());
+    let nodes = |b: &[u8]| {
+        let end = b.len() - data_table_len(b);
+        b[end - 3 * trino_core::scene::TSCN_NODE_BYTES..end].to_vec()
+    };
+    for (with, effects, cameras) in [
+        (with_fire(turned()), 1, 0),
+        (with_eye(turned()), 0, 1),
+        (with_eye(with_fire(turned())), 1, 1),
+    ] {
+        let blob = bake(&with);
+        assert_eq!(version(&blob), TSCN_TABLES_VERSION);
+        assert_eq!(physics_bytes(&blob), physics_bytes(&before));
+        assert!(nodes(&blob) == nodes(&before));
+        let baked = BakedScene::parse(blob.leak()).unwrap();
+        baked.validate_tables().unwrap();
+        let has = (baked.effects().len(), baked.cameras().len());
+        assert_eq!(has, (effects, cameras));
+        assert_eq!(baked.effects().of(0).is_some(), effects == 1);
+        assert_eq!(baked.cameras().of(2).is_some(), cameras == 1);
     }
 }

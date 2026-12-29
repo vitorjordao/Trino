@@ -37,31 +37,38 @@ pub mod bake;
 pub mod budget;
 mod carried;
 pub mod changes;
+pub mod clip;
 pub mod codegen;
 pub mod curve;
+mod edit;
 pub mod i18n;
 pub mod lamp;
 pub mod level;
 pub mod library;
 pub mod liquid;
+mod listed;
 pub mod material;
 pub mod physics;
 pub mod platform;
 pub mod prefab;
 pub mod props;
+mod replace;
 pub mod resolve;
 pub mod schema;
+pub mod search;
 pub mod services;
 mod splice;
 pub use splice::lost_comments;
 pub mod steam;
 pub mod tags;
+pub mod tally;
 pub mod tuning;
 pub mod ui;
 
 pub use authored::{Authored, AuthoredEntity, authored};
-pub use carried::{CameraComponent, ParticlesComponent};
-pub use changes::{Change, Changed, Given, Replaced, prefab_as_scene};
+pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
+pub use changes::{Change, Changed, Given, prefab_as_scene};
+pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
 pub use library::{Library, ModelBounds, PrefabVariant};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
@@ -71,6 +78,7 @@ pub use prefab::{
     BlockOverride, ColliderOverride, Override, Prefab, PrefabInstance, Swap, TransformOverride,
 };
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
+pub use replace::Replaced;
 pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
     resolve_part, resolve_without_into,
@@ -1363,7 +1371,7 @@ impl Entity {
 
 /// Local transform relative to the parent. 3D world is Y-up (meters);
 /// sprites read `pos.x/pos.y` as screen pixels (Y-down) and `rot.z`.
-#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
 pub struct Transform {
     pub pos: [f32; 3],
     /// Euler XYZ, **degrees** (human- and AI-friendly).
@@ -1380,6 +1388,19 @@ pub struct Transform {
     )]
     pub quat: Option<[f32; 4]>,
     pub scale: [f32; 3],
+}
+
+impl PartialEq for Transform {
+    fn eq(&self, other: &Self) -> bool {
+        tally::compare();
+        let Transform {
+            pos,
+            rot,
+            quat,
+            scale,
+        } = self;
+        (pos, rot, quat, scale) == (&other.pos, &other.rot, &other.quat, &other.scale)
+    }
 }
 
 impl Default for Transform {
@@ -2111,6 +2132,7 @@ impl Scene {
     /// live in the prefab files.
     pub fn asset_refs(&self) -> Vec<String> {
         fn walk(e: &Entity, out: &mut Vec<String>) {
+            tally::visit();
             if let Some(s) = &e.sprite {
                 out.push(s.path.clone());
             }
@@ -2153,6 +2175,7 @@ impl Scene {
     /// The groups of the scene's cells, by name path, in cell order.
     pub fn cell_groups(&self) -> Vec<(String, Vec<String>)> {
         fn walk<'a>(e: &'a Entity, path: &mut Vec<&'a str>, out: &mut Vec<(String, Vec<String>)>) {
+            tally::visit();
             path.push(&e.name);
             if let Some(VisComponent::Cell { groups, .. }) = &e.vis
                 && !groups.is_empty()
@@ -2272,29 +2295,15 @@ impl Scene {
     /// refusing to move an entity into its own subtree. A child that becomes a
     /// root stays in the file it was in. Returns the new path.
     pub fn reparent(&mut self, from: &[usize], new_parent: Option<&[usize]>) -> Option<Vec<usize>> {
-        if let Some(p) = new_parent
-            && p.starts_with(from)
-        {
-            return None;
-        }
-        // Removing `from` shifts later siblings; fix up the target path.
-        let mut target = new_parent.map(|p| p.to_vec());
-        if let Some(t) = target.as_mut() {
-            let depth = from.len() - 1;
-            if t.len() > depth && t[..depth] == from[..depth] && t[depth] > from[depth] {
-                t[depth] -= 1;
-            }
-        }
-        let part = self.entities.get(*from.first()?)?.part;
-        let mut entity = self.remove(from)?;
-        entity.part = part;
-        self.insert(target.as_deref(), entity)
+        self.move_to(&[from.to_vec()], new_parent, usize::MAX)?
+            .pop()
     }
 
     /// Depth-first visit of every entity with its index path.
     pub fn walk(&self, mut f: impl FnMut(&[usize], &Entity)) {
         fn rec(list: &[Entity], path: &mut Vec<usize>, f: &mut dyn FnMut(&[usize], &Entity)) {
             for (i, e) in list.iter().enumerate() {
+                tally::visit();
                 path.push(i);
                 f(path, e);
                 rec(&e.children, path, f);
@@ -2306,23 +2315,19 @@ impl Scene {
 
     /// A name not used by any entity: `base`, `base-2`, `base-3`, ...
     pub fn unique_name(&self, base: &str) -> String {
-        let mut taken = std::collections::HashSet::new();
-        self.walk(|_, e| {
-            taken.insert(e.name.clone());
-        });
-        if !taken.contains(base) {
-            return base.to_string();
-        }
-        (2..)
-            .map(|n| format!("{base}-{n}"))
-            .find(|n| !taken.contains(n))
-            .unwrap()
+        clip::Names::of(self).unique(base)
     }
+}
+
+/// Where every pretty RON text of the engine starts from: its lines end by `\n`
+/// on every system, while ron's own default is `\r\n` on Windows.
+pub fn pretty_config() -> ron::ser::PrettyConfig {
+    ron::ser::PrettyConfig::new().new_line("\n")
 }
 
 /// Pretty RON with stable formatting (diffable).
 pub(crate) fn to_ron_pretty<T: Serialize>(value: &T) -> String {
-    let config = ron::ser::PrettyConfig::default().struct_names(false);
+    let config = pretty_config().struct_names(false);
     ron::ser::to_string_pretty(value, config).expect("serialization cannot fail")
 }
 
@@ -2384,9 +2389,9 @@ fn own_rotation_mismatches(
 }
 
 /// What the file does with `e`, whose name path is `name`, and maybe was not
-/// meant to: [`prefab::ambiguous_overrides`], [`prefab::first_block_overrides`]
-/// and [`rotation_mismatches`]. Not of what is below it, so a tool that goes
-/// through a scene knows whose each message is.
+/// meant to: [`prefab::ambiguous_overrides`], [`prefab::first_block_overrides`],
+/// [`prefab::looks_of_nothing`] and [`rotation_mismatches`]. Not of what is
+/// below it, so a tool that goes through a scene knows whose each message is.
 pub fn entity_notes(
     e: &Entity,
     name: &str,
@@ -2395,6 +2400,7 @@ pub fn entity_notes(
 ) {
     prefab::own_ambiguous_overrides(e, name, prefabs, out);
     prefab::own_first_block_overrides(e, name, prefabs, out);
+    prefab::own_looks_of_nothing(e, name, prefabs, out);
     own_rotation_mismatches(e, name, prefabs, out);
 }
 

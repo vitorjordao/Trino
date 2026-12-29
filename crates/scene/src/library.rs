@@ -2,7 +2,7 @@
 //! by logical path. The editor keeps one `Library` and reloads entries when
 //! their files change; tools and tests load one with [`Library::load`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use crate::prefab::{Prefab, PrefabInstance, apply_overrides};
@@ -173,7 +173,7 @@ impl Library {
         if !file.exists() {
             self.materials.remove(&logical);
             if self.prefabs.remove(&logical).is_some() {
-                self.derive_variants();
+                self.derive_from(&logical);
             }
             return Ok(Some(logical));
         }
@@ -215,19 +215,71 @@ impl Library {
         (said, props)
     }
 
+    /// The prefab `logical` and, when it is a variant, the ones it comes from,
+    /// one after the other. (The bases of a broken one may go round.)
+    fn lineage<'a>(&'a self, logical: &'a str) -> impl Iterator<Item = (&'a str, &'a Prefab)> {
+        let named = |name: &'a str| Some((name, self.prefabs.get(name)?));
+        std::iter::successors(named(logical), move |(name, prefab)| {
+            let base = prefab.base.as_ref().filter(|_| self.broken(name).is_none());
+            named(&base?.path)
+        })
+    }
+
     /// The same of the variant `logical` and of the ones it comes from.
     pub(crate) fn variant_problems(&self, logical: &str) -> (Vec<String>, Vec<String>) {
         let (mut said, mut props) = (Vec::new(), Vec::new());
-        let mut next = Some(logical);
-        while let Some((name, v)) = next.and_then(|n| Some((n, self.variants.get(n)?))) {
-            let named = |p: &String| format!("prefab `{name}`: {p}");
+        for (name, _) in self.lineage(logical) {
+            let Some(v) = self.variants.get(name) else {
+                continue;
+            };
+            let named = |p: &String| of_prefab(name, p);
             said.extend(v.problems.iter().map(named));
             props.extend(v.props.iter().map(named));
-            let base = self.prefabs.get(name).and_then(|p| p.base.as_ref());
-            // (A broken one's bases may go round.)
-            next = base.filter(|_| v.broken.is_none()).map(|b| b.path.as_str());
         }
         (said, props)
+    }
+
+    /// [`Prefab::absolute_refs`] of the prefab `logical` and of the ones it
+    /// comes from, each with the prefab whose file says it.
+    pub(crate) fn absolute_refs(&self, logical: &str) -> Vec<String> {
+        let all = self.lineage(logical);
+        all.flat_map(|(name, p)| {
+            let refs = p.absolute_refs().into_iter();
+            refs.map(move |r| of_prefab(name, &r))
+        })
+        .collect()
+    }
+
+    /// Everything that [`crate::resolve`] and [`crate::authored`] say of a
+    /// variant wherever there is an instance of it: what is wrong in its own
+    /// file, for a tool that reads that file too.
+    pub fn said_of_variants(&self) -> BTreeSet<String> {
+        let all = self.variants.iter();
+        all.flat_map(|(name, v)| {
+            let both = v.problems.iter().chain(&v.props);
+            both.map(move |p| of_prefab(name, p))
+        })
+        .collect()
+    }
+
+    /// Tell `f` what `instance` expands to, inside the prefabs of `stack`, which
+    /// has this one too meanwhile. Not when it is one of them (a prefab that
+    /// contains itself) nor deeper than prefabs are resolved: a scene draws
+    /// nothing there.
+    pub(crate) fn inside(
+        &self,
+        instance: &PrefabInstance,
+        stack: &mut Vec<String>,
+        f: impl FnOnce(&Entity, &mut Vec<String>),
+    ) {
+        if stack.len() >= crate::resolve::MAX_PREFAB_DEPTH || stack.contains(&instance.path) {
+            return;
+        }
+        if let Ok((root, _)) = self.expand(instance) {
+            stack.push(instance.path.clone());
+            f(&root, stack);
+            stack.pop();
+        }
     }
 
     /// "Make instance real": replace the prefab link on the entity at
@@ -265,6 +317,10 @@ impl Library {
         self.insert_prefab(logical, prefab.clone());
         Ok(prefab)
     }
+}
+
+fn of_prefab(name: &str, problem: &str) -> String {
+    format!("prefab `{name}`: {problem}")
 }
 
 /// Drop `.` components (Path comparisons treat a leading `./` as real).

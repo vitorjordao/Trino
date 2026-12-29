@@ -518,6 +518,47 @@ mod tests {
         assert_eq!(show_bytes(4_823_449), "4.6 MB");
     }
 
+    /// A scene that does not bake ends the plan, and is in the list of the one
+    /// that goes on. What every scene needs is asked for when there is one.
+    #[test]
+    fn a_plan_has_every_scene_or_says_which_it_has_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let write = |file: &str, text: &str| {
+            let path = root.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let door = |to: &str| {
+            format!(
+                r#"(version: 11, name: "s", entities: [(name: "door", props: Some((
+                    kind: "door", fields: [(key: "to", value: Entity("{to}"))],
+                )))])"#
+            )
+        };
+        write("scenes/bad.scene.ron", &door("nowhere"));
+        write("scenes/good.scene.ron", &door("door"));
+        let scenes = "version = 1\n\n[scenes.bad]\nfile = \"scenes/bad.scene.ron\"\n\n\
+                      [scenes.good]\nfile = \"scenes/good.scene.ron\"\n";
+        write("assets/manifest.toml", scenes);
+        let assets = root.join("assets");
+        let whole = || plan(&assets, Platform::N64, HwTier::Base);
+        let rest = || plan_of_the_rest(&assets, Platform::N64, HwTier::Base);
+        let (left, unbaked) = rest().unwrap();
+        let names: Vec<&str> = left.assets.iter().map(|a| a.logical.as_str()).collect();
+        assert_eq!(names, ["scenes/good"]);
+        assert_eq!(unbaked.len(), 1, "{unbaked:?}");
+        assert_eq!(unbaked[0].0, "scenes/bad.scene.ron");
+        assert!(unbaked[0].1.contains("nowhere"), "{unbaked:?}");
+        assert_eq!(whole().err(), Some(unbaked[0].1.clone()));
+
+        write("assets/materials/bad.material.ron", "(");
+        let why = rest().err().unwrap();
+        assert!(why.starts_with("library error: "), "{why}");
+        write("assets/manifest.toml", "version = 1\n");
+        assert!(whole().unwrap().assets.is_empty());
+    }
+
     fn asset(logical: &str, groups: &[&str], bytes: u64) -> AssetMemory {
         AssetMemory {
             logical: logical.into(),

@@ -991,6 +991,14 @@ mod tests {
         // Free names.
         assert_eq!(project.unique_model_name("tree"), "tree");
         assert_eq!(project.unique_model_name("block"), "block-2");
+
+        // One put there by hand, or whose handle is another now.
+        let mut other = project.models.remove("models/cube").unwrap();
+        let was = std::mem::replace(&mut other.id, 1);
+        other.name = "other".into();
+        project.models.insert("models/other".into(), other);
+        assert_eq!(project.model_by_id(ModelId(1)).unwrap().name, "other");
+        assert!(project.model_by_id(ModelId(was)).is_none());
     }
 
     #[test]

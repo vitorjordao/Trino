@@ -226,7 +226,7 @@ fn a_drag_beside_an_unsaved_root_goes_over_no_scene() {
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
     h.run_steps(2);
-    made(&mut h);
+    settle(&mut h);
     // (The last of the roots is edited, the first dragged: the order in which
     // the files are gone through meets the edit last.)
     let last = h.state().doc.scene.entities.len() - 1;
@@ -235,7 +235,8 @@ fn a_drag_beside_an_unsaved_root_goes_over_no_scene() {
     let drag = |h: &mut Harness<'static, App>, what: &str| {
         assert!(h.state().doc.dirty());
         h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
-        made(h);
+        // (Still, too: a view that moves has its marks made anew.)
+        settle(h);
         h.drag_at(empty);
         h.step();
         for i in 1..6 {

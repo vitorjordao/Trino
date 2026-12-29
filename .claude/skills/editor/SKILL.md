@@ -396,8 +396,10 @@ Keys worth knowing (F1 lists all):
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
-  (`Doc::refuse`) and said. Once those edits are undone they no longer explain a save: `Doc::save` refuses the
-  first one after, and the next one replaces the file. `Doc::save` is the only way from a document to its
+  (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
+  `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the
+  file as it was changes nothing of this; one that leaves it half written makes it the editor's to write again.
+  A save that ends in the middle leaves what it wrote in `Doc::half`. `Doc::save` is the only way from a document to its
   file, and `App::save_open` the only caller in the app. It asks what the save is for: one on the way to
   something else (`Saving::OnTheWay`: Play, back from a prefab) never replaces a refused text, and what it was
   on the way to does not happen; Play asks `Doc::may_write` with nothing to save too. The text of a prefab's
@@ -665,6 +667,27 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   through and what is compared (`Scene::walk` and an entity's `==` count themselves; a loop of your own says
   `trino_scene::tally::visit()`), and bounds the time of the rest, loosely. Every other UI test compares
   what is kept with what is made anew, on every frame.
+
+## A level in several files (issue #337, ADR 0105, `level_files.rs`)
+
+- A scene with `parts` opens as **one document**: `Doc::scene` has every file's roots, `Entity::part` says whose
+  each is (0 the level's own, `i` its part `i - 1`). What each part's file says besides its entities, and why a part is
+  out of the level, is a `Parts` that goes with every undo step; what the disk has (`Files`) does not.
+- What makes a root sets `entity.part = doc.active_part()`; what moves one between files is `Doc::move_to_part` (`Cmd::MoveToFile`) or `Cmd::MoveInFile`, which puts
+  it at a place among the roots. Both open instances for the parts they are given (`Cmd::works_on`).
+  A child's own `part` says nothing: ask `Doc::whose(path)`.
+- `Doc::save` writes the files whose text changed (`level_files::changed`, which the kept copies use too) and
+  returns them; pass them to `App::note_written`, or the watcher reads them back as somebody else's.
+- `Doc::saved` is what the disk has as far as it is known, so `dirty()` is true after an outside change too. A save
+  **refuses** (`Err`, nothing written) over a text that was never shown here, once, and over a broken file always. After
+  a save that worked, `Doc::never_saved` says what is still not in it.
+- A file that changed outside: write it, then `Doc::outside(file)`, which reads it and says what it did. A test that
+  makes one up without writing it gets a refused save. Ask `Doc::holds(file)`, never `doc.path == file`.
+- `Doc::unsaved` works out the text of every file: never each frame (`dirty()` is the cheap one).
+- **Put away** is of the document and not of the scene: `resolved` leaves those parts out, so what reads it needs
+  nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit. It hides
+  and does not unload: the part is in memory, is saved, and `App::away` keeps its problems.
+- The last check names a problem by the part's file and its index there: `Doc::root_of`.
 
 ## Water (ADR 0015)
 

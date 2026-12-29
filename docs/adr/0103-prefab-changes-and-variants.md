@@ -226,7 +226,8 @@ instances would not follow on screen).
 
 **A prefab's file that can not be read is not written over.** An apply is refused, with the reason, when the file
 does not open, whether or not the watcher has told of it (a file that is gone is written again, it is said, and
-the undo takes it away); a save of the prefab's own document says it and takes a second one to replace it, as for any text refused (ADR 0110).
+the undo takes it away); a save of the prefab's own document never replaces it either, as with every document
+(ADR 0110).
 
 **What is written whole.** What goes through `App::write_echo` (the prefab of an apply, of its undo, of Create
 Prefab and Create variant; materials; the snap steps and the text files of the Mixer, Accessibility, Packaging,

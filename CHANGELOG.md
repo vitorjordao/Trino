@@ -82,6 +82,17 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **A program that prints without end no longer fills the editor's memory** (Play, Run in Browser): the
   Console counts the lines it does not show. Output that is not UTF-8 is read on: it closed the pipe, and
   the game died of its next line.
+- **The editor saves over nothing it has not shown you**, in every scene and prefab (GitHub #333 and #337,
+  [ADR 0105](docs/adr/0105-levels-in-several-files.md)). When a file changed on disk and the editor had not said so,
+  Save, Save All or the one offered when a tab or the window closes stops and says why; asked again, it writes yours
+  over it. The same holds for a text refused over unsaved edits once they are undone: the document counts as
+  unsaved, the editor says that the file has changes it does not show, and written again it is loaded (it passed for
+  one already loaded). Play, and going back from a prefab, never write over such a text. A file that cannot be read
+  (conflict marks, for example) is not written over by a save: mend it or delete it; with no edit of yours in it, it
+  holds back no other file. The exceptions are Recover, whose question says that it replaces the file, and a file
+  that the editor's own save left half written. A prefab with such a file is not opened, and nothing that changes a
+  prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes over one. A file deleted or changed outside
+  and not loaded makes the document unsaved, and closing asks where there is something a save could write.
 - **A draw whose texture blends goes to the GPU T&L where no order shows** (PC and Web,
   [ADR 0016 §15](docs/adr/0016-pc-hardware-tnl.md)): a flat mesh, or a convex one drawn from one side,
   that nothing else translucent stands among. The order is the one it was; a channel may differ by the
@@ -95,17 +106,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the drag moves the whole level). Files, undo and what is on screen are the same. In a scene
   of more than 200 entities the platform budgets follow an edit a moment after it, and the pin of
   what is selected is drawn over the others.
-- **Another program's text refused over unsaved edits is not lost once they are undone** (editor, GitHub
-  #333): written again, it is loaded (it passed for one already loaded); the editor says that the file has
-  changes it does not show; and the first save after that is refused, with what to do, whether it is Save,
-  Save All or the one offered when a tab or the window closes. The next one replaces it. A text that cannot
-  be read, one with the marks of a merge for example, is held to the same. A prefab with such a file is not
-  opened, and nothing that changes a prefab from the scene (Make Prefab, Apply overrides, Edit parts) writes
-  over one.
 - **Play, and going back from a prefab, never replace another program's changes** (editor, GitHub #333).
   Both save on their way. When that save is refused or fails, it is said on the screen and nothing else
   happens: Play used to say it in the Console alone and start the game with the file as it was. Nor does
-  Play start with nothing to save while the file has changes that were refused: they are not on the screen.
+  Play start with nothing to save while a file of the scene, a part's too, has a text that is not on the screen.
 - **Save All goes on when one document cannot be saved** (editor): the others are, and the comments they
   lost are listed.
 - **Array in the editor refuses a prefab's root**: a prefab has one, and the copies were not saved.
@@ -419,7 +423,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the files. A game that is running gets the level again when any of its files is saved. Scenes are v17,
   written only for a level with parts. A project's own tool that reads scenes reads
   a level with `Scene::load`; `Scene::from_ron` is one file's text. `Entity` and `Scene` have a field more
-  (`part`, `parts`).
+  (`part`, `parts`). The editor opens the files as one level, with a row for each in the Hierarchy, and a save
+  writes only the ones that changed (File › Add File to Level). The eye of a file's row **puts it away**: hidden, to
+  work on the rest (the search does not find what is there, and says how much that is), and still in memory, saved,
+  played and exported with the others. It is not an unload. Play here says which files that did not open it goes
+  without.
   - `cargo xtask scene check` says a problem at the place of the entity that has it, also when another one has
     its name, and counts the files it read (`N scene file(s)` in its last line, which said `scene(s)`).
   - `cargo xtask assets check` and `assets report` also go through the scenes the manifest declares outside

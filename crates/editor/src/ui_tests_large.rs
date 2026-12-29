@@ -98,16 +98,18 @@ fn let_go(h: &mut Harness<'static, App>) -> Did {
 /// again, for less than a copy of it; and the scene is copied once it stopped
 /// changing, for the thread of the budgets: not for the one that keeps the
 /// unsaved edits.
+/// All of it in a level of four files too.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
     let mut still = Vec::new();
-    for n in [2_000, 10_000] {
-        let Some((mut h, _tmp, repo)) = editor(n) else {
+    for (n, files) in [(2_000, 1), (10_000, 1), (2_000, 4), (10_000, 4)] {
+        let Some((mut h, _tmp, repo)) = editor(n, files) else {
             return;
         };
         h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
         h.run_steps(2);
+        assert_eq!(h.state().doc.scene.parts.len(), files - 1);
         assert_eq!(h.state().doc.entities(), n);
         settle(&mut h);
         // What the budgets' thread is given on the frame that finds the scene
@@ -117,7 +119,7 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         let given = asked() - given;
         let check = |what: &str, did: &Did, edited: usize, given: u64| {
             let selected = if what.contains("five") { 5 } else { 1 };
-            let said = format!("{what}, {n} entities: {did:?}");
+            let said = format!("{what}, {n} entities in {files} file(s): {did:?}");
             assert_eq!(did.tally.resolved, edited, "{said}");
             assert!((10..=80).contains(&did.tally.rows), "{said}");
             // (Its collider, its pin and its box.)
@@ -189,8 +191,11 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         // The file saved is checked on a thread too, and read once here: the
         // watcher asks whether it is what was written.
         settle(&mut h);
+        // (The one that has the probe, the last.)
+        let file = h.state().doc.unsaved().pop().unwrap();
         h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap();
-        let file = h.state().doc.disk_text.len() as u64;
+        assert!(!h.state().doc.dirty());
+        let file = std::fs::metadata(file).unwrap().len();
         assert!(h.state().problems.running());
         let from = std::time::Instant::now();
         while h.state().problems.running() {
@@ -204,8 +209,64 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
         drop(h);
         leave_temp_project(&repo);
     }
-    let [a, b, c, d] = still[..] else { panic!() };
-    assert!(c < a + a / 4 && d < b + b / 4, "{still:?} bytes");
+    for still in still.chunks(4) {
+        let [a, b, c, d] = still[..] else { panic!() };
+        assert!(c < a + a / 4 && d < b + b / 4, "{still:?} bytes");
+    }
+}
+
+/// With a root of a level edited and not saved, or gone to another file, a
+/// drag of another root goes over no scene: whether the two are only another
+/// order of the files' roots is told from what changed.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_drag_beside_an_unsaved_root_goes_over_no_scene() {
+    let Some((mut h, _tmp, repo)) = editor(10_000, 4) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    settle(&mut h);
+    // (The last of the roots is edited, the first dragged: the order in which
+    // the files are gone through meets the edit last.)
+    let last = h.state().doc.scene.entities.len() - 1;
+    let held = 1 + h.state().doc.scene.entities[0].children.len();
+    let empty = egui::pos2(700.0, 8.0); // the menu bar's empty end
+    let drag = |h: &mut Harness<'static, App>, what: &str| {
+        assert!(h.state().doc.dirty());
+        h.state_mut().cmds.push(Cmd::Select(Some(vec![0])));
+        // (Still, too: a view that moves has its marks made anew.)
+        settle(h);
+        h.drag_at(empty);
+        h.step();
+        for i in 1..6 {
+            let did = frame(h, |a| {
+                let mut root = a.doc.scene.own(&[0]).unwrap();
+                root.transform.pos[1] += 0.1 * i as f32;
+            });
+            let said = format!("{what}: {did:?}");
+            assert_eq!(did.tally.resolved, held, "{said}");
+            assert_eq!(did.visited, 0, "{said}");
+            assert!(did.compared <= 16, "{said}");
+            assert!(did.bytes < 6_000_000, "{said}");
+        }
+        let_go(h);
+        made(h);
+    };
+    h.state_mut().doc.scene.own(&[last]).unwrap().transform.pos[1] = 1.0;
+    h.run_steps(3);
+    drag(&mut h, "one root edited");
+    let whose = h.state().doc.scene.entities[0].part;
+    let other = vec![vec![last]];
+    h.state_mut()
+        .cmds
+        .push(Cmd::MoveToFile(other, whose.into()));
+    h.run_steps(3);
+    assert_eq!(h.state().doc.unsaved().len(), 2);
+    drag(&mut h, "one root in another file");
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+    leave_temp_project(&repo);
 }
 
 /// With thousands selected and a part among them (issue #334), a still frame
@@ -214,7 +275,7 @@ fn a_frame_does_the_work_of_the_edit_not_of_the_scene() {
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_part_among_thousands_selected_leaves_a_frame_still() {
     let n = 10_000;
-    let Some((mut h, _tmp, repo)) = editor(n) else {
+    let Some((mut h, _tmp, repo)) = editor(n, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -267,7 +328,7 @@ fn a_part_among_thousands_selected_leaves_a_frame_still() {
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_root_that_holds_the_level_is_one_entity() {
     let n = 10_000;
-    let Some((mut h, _tmp, repo)) = editor(n) else {
+    let Some((mut h, _tmp, repo)) = editor(n, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -309,7 +370,7 @@ fn a_root_that_holds_the_level_is_one_entity() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_frame_takes_about_as_long_with_five_times_the_entities() {
-    let Some((mut h, tmp, repo)) = editor(10_000) else {
+    let Some((mut h, tmp, repo)) = editor(10_000, 1) else {
         return;
     };
     let small = "scenes/small.scene.ron";
@@ -355,7 +416,7 @@ fn a_frame_takes_about_as_long_with_five_times_the_entities() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn an_effect_that_shows_nothing_leaves_the_scene_still() {
-    let Some((mut h, _tmp, repo)) = editor(10_000) else {
+    let Some((mut h, _tmp, repo)) = editor(10_000, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -435,7 +496,7 @@ fn the_tools_do_the_work_of_what_they_touch() {
         assert!(did.bytes < 6_000_000, "{said}");
     };
     for n in [2_000, 10_000] {
-        let Some((mut h, _tmp, repo)) = editor(n) else {
+        let Some((mut h, _tmp, repo)) = editor(n, 1) else {
             return;
         };
         h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -532,7 +593,7 @@ fn the_tools_do_the_work_of_what_they_touch() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_long_hierarchy_goes_to_its_rows() {
-    let Some((mut h, _tmp, repo)) = editor(2_000) else {
+    let Some((mut h, _tmp, repo)) = editor(2_000, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -578,7 +639,7 @@ fn a_long_hierarchy_goes_to_its_rows() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn the_budgets_of_a_large_scene_come_when_it_is_still() {
-    let Some((mut h, _tmp, repo)) = editor(600) else {
+    let Some((mut h, _tmp, repo)) = editor(600, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -634,7 +695,7 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_view_is_told_of_the_content_it_shows() {
-    let Some((mut h, _tmp, repo)) = editor(100) else {
+    let Some((mut h, _tmp, repo)) = editor(100, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -658,7 +719,7 @@ fn a_view_is_told_of_the_content_it_shows() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn an_edit_of_a_selection_does_the_work_of_the_selection() {
-    let Some((mut h, _tmp, repo)) = editor(2_000) else {
+    let Some((mut h, _tmp, repo)) = editor(2_000, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -707,7 +768,7 @@ fn an_edit_of_a_selection_does_the_work_of_the_selection() {
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_reference_offers_the_entities_there_are() {
-    let Some((mut h, _tmp, repo)) = editor(500) else {
+    let Some((mut h, _tmp, repo)) = editor(500, 1) else {
         return;
     };
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
@@ -767,7 +828,7 @@ const VIEW: [std::ops::Range<usize>; 2] = [350..1300, 130..640];
 /// What the Scene view shows after each edit of a walk through a scene of 600
 /// entities, with the marks kept as a picture or drawn on every frame.
 fn walk(kept: bool) -> Option<Vec<Vec<u8>>> {
-    let (mut h, _tmp, repo) = editor(600)?;
+    let (mut h, _tmp, repo) = editor(600, 1)?;
     h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
     h.run_steps(2);
     let over = if kept { 0 } else { usize::MAX };

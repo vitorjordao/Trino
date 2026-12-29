@@ -1215,6 +1215,14 @@ since #122.
     never paths. It asks the disk: once for each into a set or a map, not inside a search.
   - An entity is its place, never its name (two parts may each have a `rock`): a check that finds something
     returns the entity's index with the message.
+  - Editor: `level_files.rs`. One document holds every file (`Doc::{holds, paths, unsaved, outside}`); a new
+    root goes in `Doc::active_part()`; what shows, picks or searches entities skips `Doc::is_away` (put away is
+    hidden, still in memory). Export takes `Doc::flat()`, which refuses a part that did not open; the budgets take
+    `Doc::whole()`; Play here takes `Doc::scene`, what is in it, put away too, and says which files it goes
+    without. A save refuses to go
+    over a text the document never showed: `Doc::save(Saving::{Asked, OnTheWay})` is the only way to a file, and
+    `Doc::may_write` asks for every file before something reads them. Tests: `ui_tests_level_files.rs`,
+    `level_dice.rs`.
   - Tests: `crates/scene/tests/level.rs`, `crates/asset-pipeline/tests/scene_check.rs`.
 - **Effects and cameras in scenes (2026-12-27, ADR 0107, issue #339):** `particles: Some((effect:
   "particles/x", playing: false))` and `camera: Some((fov: 45.0, near: 0.1, far: Some(20.0)))` on an entity;

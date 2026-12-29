@@ -1124,16 +1124,20 @@ fn a_prefab_file_that_does_not_open_is_not_written_over() {
     let cap = &h.state().lib.prefabs[STAND].root.children[1];
     assert_eq!(cap.transform.pos[1], 1.5);
 
-    // Open in the editor, a save asks first.
+    // Open in the editor, no save goes over it until it is corrected.
     std::fs::write(file_of(STAND), &good).unwrap();
     settle(&mut h);
     run(&mut h, Cmd::EditPrefab(STAND.into()));
     run(&mut h, Cmd::Select(Some(vec![0, 1])));
     set_value(&mut h, "Position Y", 2.25);
     std::fs::write(file_of(STAND), &broken).unwrap();
-    said(&at_once(&mut h, Cmd::Save), "Save again to replace it");
-    assert_eq!(text(STAND), broken);
-    assert!(h.state().doc.dirty());
+    for _ in 0..2 {
+        said(&at_once(&mut h, Cmd::Save), "until it is corrected");
+        assert_eq!(text(STAND), broken);
+        assert!(h.state().doc.dirty());
+    }
+    std::fs::write(file_of(STAND), &good).unwrap();
+    settle(&mut h);
     run(&mut h, Cmd::Save);
     assert!(text(STAND).contains("2.25") && !h.state().doc.dirty());
     leave_temp_project(&repo);
@@ -1897,10 +1901,11 @@ fn a_part_is_aligned_with_a_view_through_its_instances_camera() {
     leave_temp_project(&repo);
 }
 
-/// Leaving a prefab whose file another program broke does not write over it.
+/// Leaving a prefab whose file another program broke does not write over it,
+/// however often it is asked.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn leaving_a_prefab_whose_file_broke_asks_first() {
+fn leaving_a_prefab_whose_file_broke_writes_nothing() {
     let Some((mut h, _tmp, repo)) = editor(scene(), &[]) else {
         return;
     };
@@ -1909,10 +1914,7 @@ fn leaving_a_prefab_whose_file_broke_asks_first() {
     set_value(&mut h, "Position Y", 2.25);
     let broken = format!("<<<<<<< ours\n{}", text(STAND));
     std::fs::write(file_of(STAND), &broken).unwrap();
-    said(
-        &at_once(&mut h, Cmd::ExitPrefab),
-        "Save again to replace it",
-    );
+    said(&at_once(&mut h, Cmd::ExitPrefab), "until it is corrected");
     assert_eq!(text(STAND), broken);
     settle(&mut h);
     run(&mut h, Cmd::ExitPrefab);

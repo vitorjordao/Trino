@@ -149,8 +149,11 @@ pub struct ViewInput<'a> {
     /// The project's quality presets (the Game view's preset picker).
     pub quality: Option<&'a trino_core::PresetTable>,
     /// The asset memory plans per console tier (the HUD's assets RAM line,
-    /// issue #56).
-    pub memory: Option<(&'a [trino_asset_pipeline::memory::MemoryPlan], &'a [String])>,
+    /// issue #56), with the groups the level asks for, its parts' too.
+    pub memory: Option<(
+        &'a [trino_asset_pipeline::memory::MemoryPlan],
+        std::borrow::Cow<'a, [String]>,
+    )>,
     /// The Game view previews stereo (issue #63): the Scene view shows the
     /// convergence plane even when the scene sets no stereo of its own.
     pub stereo_preview: bool,
@@ -900,17 +903,22 @@ impl Viewport {
     }
 
     /// The camera looked through is of the entity at `path` now, or gone
-    /// (`None`): then the view stays where it is, and this says why.
+    /// (`None`), or in a file put `away`: then the view stays where it is, and
+    /// this says why.
     pub fn keep_looking(
         &mut self,
         path: Option<&[usize]>,
         scene: &trino_scene::Scene,
         resolved: &Resolved,
+        away: bool,
     ) -> Result<(), String> {
         let Some(t) = &mut self.through else {
             return Ok(());
         };
-        let kept = t.keep(path, scene, resolved);
+        let kept = match away {
+            true => Err("its file is put away".into()),
+            false => t.keep(path, scene, resolved),
+        };
         let kept = kept.map_err(|why| format!("no longer looking through {}: {why}", t.name()));
         if kept.is_err() {
             self.through = None;
@@ -2267,7 +2275,7 @@ impl Viewport {
                 input.budgets.map(|b| (b, input.ships)),
                 input.tmem,
                 input.audio,
-                input.memory,
+                input.memory.as_ref().map(|(p, g)| (*p, g.as_ref())),
                 collision,
             );
             if let Some(lines) = lines {

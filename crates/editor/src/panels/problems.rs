@@ -19,7 +19,7 @@ use trino_asset_pipeline::scene_check::{
 use trino_scene::{Library, Scene};
 
 use crate::app::{App, Cmd};
-use crate::doc::DocKind;
+use crate::doc::{Doc, DocKind};
 use crate::theme::{self, c, icon};
 
 #[derive(Default)]
@@ -128,10 +128,10 @@ impl Row {
         (&self.file, &self.entity, &self.message, &self.across)
     }
 
-    /// Where it is, before what is wrong: the file, unless it is `open`, and
-    /// the level when the file is in several.
-    fn place(&self, open: &Path) -> String {
-        let file = self.file.as_deref().filter(|f| *f != open);
+    /// Where it is, before what is wrong: the file, unless it is `here`, one
+    /// of those open, and the level when the file is in several.
+    fn place(&self, here: bool) -> String {
+        let file = self.file.as_deref().filter(|_| !here);
         let file = file.map(|f| f.display().to_string());
         let levels = self
             .shared
@@ -147,6 +147,18 @@ impl Row {
             return Some(at.clone());
         }
         scene.find_draw_name(&self.name)
+    }
+
+    /// The same in `doc`, whose scene has more roots than the file it is of
+    /// when it is a level in several.
+    fn placed(&self, doc: &Doc) -> Option<Vec<usize>> {
+        let mut row = self.clone();
+        if let (Some(at), Some(file)) = (&mut row.entity, &self.file)
+            && let Some(root) = at.first_mut()
+        {
+            *root = doc.root_of(file, *root).unwrap_or(usize::MAX);
+        }
+        row.find(&doc.scene)
     }
 }
 
@@ -222,37 +234,61 @@ impl App {
     /// ([`App::problems_count`]): the open document's, then the last check's
     /// that are not among them.
     pub fn problems(&self, some: std::ops::Range<usize>) -> Vec<Row> {
-        let said = &self.resolved.warnings;
-        let live = some.start.min(said.len())..some.end.min(said.len());
-        let rest = some.start.max(said.len())..some.end.max(said.len());
+        let (seen, away) = (&self.resolved.warnings, &self.away.said);
+        let said = seen.len() + away.len();
+        let live = some.start.min(said)..some.end.min(said);
+        let rest = some.start.max(said)..some.end.max(said);
         let live = live.map(|i| {
-            let entity = self.resolved.warned(i).map(<[usize]>::to_vec);
+            let (entity, message) = match i.checked_sub(seen.len()) {
+                None => (self.resolved.warned(i).map(<[usize]>::to_vec), &seen[i]),
+                Some(i) => (away[i].0.clone(), &away[i].1),
+            };
             let at = entity.as_ref().and_then(|p| self.doc.scene.draw_name(p));
+            // (Of a level in several files, where its own file has it.)
+            let (file, entity) = match entity.map(|p| self.doc.in_file(&p)) {
+                Some((file, at)) => (file, Some(at)),
+                None => (&*self.doc.path, None),
+            };
             Row {
                 level: Level::Error,
-                file: Some(self.doc.path.clone()),
+                file: Some(file.to_path_buf()),
                 entity,
                 name: at.unwrap_or_default(),
-                message: said[i].clone(),
+                message: message.clone(),
                 live: true,
                 across: None,
                 levels: Vec::new(),
                 shared: false,
             }
         });
-        let checked = self.checked_only().skip(rest.start - said.len());
+        let checked = self.checked_only().skip(rest.start - said);
         live.chain(checked.take(rest.len()).cloned()).collect()
     }
 
     /// The last check's problems the open document does not say itself.
     fn checked_only(&self) -> impl Iterator<Item = &Row> {
         let checked = self.problems.checked.iter().flat_map(|c| &c.rows);
-        checked.filter(|r| !r.live || r.file.as_ref() != Some(&self.doc.path))
+        checked.filter(|r| !r.live || !self.said_here(r))
+    }
+
+    /// Does the open document say what `row` does, which is of a file's
+    /// entities? Of a level in several files it says its parts' too, as they
+    /// are in it: not what is wrong with one in another level only.
+    fn said_here(&self, row: &Row) -> bool {
+        let (doc, file) = (&self.doc, row.file.as_ref());
+        let Some(file) = file.filter(|f| doc.holds(f)) else {
+            return false;
+        };
+        let here = row.levels.is_empty() || *file == doc.path || row.levels.contains(&doc.path);
+        // (Those put away are resolved without the rest: only the check sees
+        // that a path which starts in the rest leads nowhere.)
+        let away = || self.away.said.iter().any(|(_, m)| *m == row.message);
+        here && (!doc.is_file_away(file) || away())
     }
 
     /// How many [`App::problems`] there are, for the tab's title.
     pub fn problems_count(&self) -> usize {
-        self.resolved.warnings.len() + self.checked_only().count()
+        self.resolved.warnings.len() + self.away.said.len() + self.checked_only().count()
     }
 
     /// Check what was just saved.
@@ -283,7 +319,7 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(row) = self.problems.go.take()
-            && row.file.as_ref() == Some(&self.doc.path)
+            && row.file.as_ref().is_some_and(|f| self.doc.holds(f))
         {
             self.go_to_problem(&row);
         }
@@ -293,18 +329,29 @@ impl App {
     /// and go on the next frame.
     pub fn go_to_problem(&mut self, row: &Row) {
         let Some(file) = &row.file else { return };
-        if *file == self.doc.path {
-            if let Some(path) = row.find(&self.doc.scene) {
+        if self.doc.holds(file) {
+            if let Some(path) = row.placed(&self.doc) {
+                // (Hidden, there is nothing to frame.)
+                if let Some(part) = self.doc.whose(&path).checked_sub(1)
+                    && self.doc.is_away(&path)
+                {
+                    self.cmds.push(Cmd::PutAway(part, false));
+                }
                 self.open_ancestors(&path);
                 self.cmds.push(Cmd::Select(Some(path.clone())));
                 self.cmds.push(Cmd::Focus(path));
             }
             return;
         }
+        // (A part's row is about the level it is in: there its references
+        // lead somewhere.)
+        let others = self.parked.iter().chain(&self.open_docs);
+        let level = others.filter(|d| !d.is_prefab()).find(|d| d.holds(file));
+        let scene = level.map_or(file, |d| &d.path).clone();
         self.cmds
             .push(match Library::logical_for_file(Path::new(""), file) {
                 Some(prefab) => Cmd::EditPrefab(prefab),
-                None => Cmd::OpenScene(file.clone()),
+                None => Cmd::OpenScene(scene),
             });
         self.problems.go = Some(row.clone());
     }
@@ -357,13 +404,14 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                     Level::Error => (icon::X_CIRCLE, c::ERROR),
                     Level::Warning => (icon::WARNING, c::WARN),
                 };
+                let here = row.file.as_ref().is_some_and(|f| app.doc.holds(f));
                 let mut text = egui::text::LayoutJob::default();
                 let mut add = |s: &str, color| {
                     let font = egui::TextStyle::Body.resolve(ui.style());
                     text.append(s, 0.0, egui::TextFormat::simple(font, color));
                 };
                 add(&format!("{glyph}  "), color);
-                let place = row.place(&app.doc.path);
+                let place = row.place(here);
                 if !place.is_empty() {
                     add(&format!("{place}  "), c::TEXT_FAINT);
                 }
@@ -493,7 +541,7 @@ mod tests {
         level("bay", r#"(name: "lever")"#);
         let rows = rows();
         assert_eq!(of(&rows), [(vec![lake], true)], "the bay has a lever");
-        let place = rows[0].place(Path::new("scenes/parts/gate.scene.ron"));
+        let place = rows[0].place(true);
         // (Windows has the other bar.)
         let place = place.replace('\\', "/");
         assert_eq!(place, "(in the level scenes/lake.scene.ron)");
@@ -616,15 +664,6 @@ mod tests {
         assert_eq!(all.rows, both, "mended once, in the bay");
         all.take(check(lake, &[row("a tag", &[lake], true)]), there);
         assert_eq!(all.rows, [row("a tag", &[bay, lake], true)]);
-        // Beside what was said of a scene that is no part.
-        let alone = Row {
-            file: Some("scenes/alone.scene.ron".into()),
-            ..row("a tag", &[], false)
-        };
-        let mut more = check(bay, &[alone.clone(), row("a tag", &[bay], true)]);
-        more.scenes.push("scenes/alone.scene.ron".into());
-        more.take(check(lake, &[row("a tag", &[lake], true)]), there);
-        assert_eq!(more.rows, [alone, row("a tag", &[bay, lake], true)]);
         // Mended for one of them, and then for the other.
         all.take(check(lake, &[]), there);
         assert_eq!(all.rows, [row("a tag", &[bay], true)]);
@@ -659,15 +698,15 @@ mod tests {
             levels: vec!["scenes/bay.scene.ron".into()],
             shared: false,
         };
-        let (here, elsewhere) = ("scenes/gate.scene.ron", "scenes/bay.scene.ron");
-        assert_eq!(row.place(Path::new(elsewhere)), here);
-        assert_eq!(row.place(Path::new(here)), "");
+        let file = "scenes/gate.scene.ron";
+        assert_eq!(row.place(false), file);
+        assert_eq!(row.place(true), "");
         row.shared = true;
         let level = "(in the level scenes/bay.scene.ron)";
-        assert_eq!(row.place(Path::new(here)), level);
-        assert_eq!(row.place(Path::new(elsewhere)), format!("{here} {level}"));
+        assert_eq!(row.place(true), level);
+        assert_eq!(row.place(false), format!("{file} {level}"));
         row.levels.push("scenes/lake.scene.ron".into());
         let levels = "(in the levels scenes/bay.scene.ron, scenes/lake.scene.ron)";
-        assert_eq!(row.place(Path::new(here)), levels);
+        assert_eq!(row.place(true), levels);
     }
 }

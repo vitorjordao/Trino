@@ -162,7 +162,11 @@ pub fn array(
         return Vec::new();
     };
     let parent = (!parent.is_empty()).then_some(parent);
-    let clip = Clip::of(scene, &[path.to_vec()], refs, lib);
+    let mut clip = Clip::of(scene, &[path.to_vec()], refs, lib);
+    // (A root of a level in several files: the copies are of its file.)
+    if let (None, Some(e)) = (parent, scene.get(path)) {
+        clip.entities.iter_mut().for_each(|copy| copy.part = e.part);
+    }
     let mut out = Vec::new();
     for i in 1..=count {
         let mut copy = clip.clone();

@@ -81,7 +81,7 @@ pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, 
 pub use replace::Replaced;
 pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
-    resolve_part,
+    resolve_part, resolve_without_into,
 };
 
 use serde::{Deserialize, Serialize};
@@ -2097,7 +2097,7 @@ impl Scene {
     }
 
     /// What this scene's own file has.
-    fn own(&self) -> std::borrow::Cow<'_, Scene> {
+    pub(crate) fn own(&self) -> std::borrow::Cow<'_, Scene> {
         if !self.entities.iter().any(level::marked) {
             return std::borrow::Cow::Borrowed(self);
         }

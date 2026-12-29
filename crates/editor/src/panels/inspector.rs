@@ -3402,6 +3402,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
         .and_then(|p| p.as_ref().ok())
         .cloned();
     let census = app.census();
+    let all = app.doc.groups_with(&census.groups);
     let scene = &mut app.doc.scene;
     let open_memory = theme::component(
         ui,
@@ -3439,7 +3440,7 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
                         .color(c::WARN),
                 );
             }
-            let refs: Vec<&str> = census.groups.iter().map(String::as_str).collect();
+            let refs: Vec<&str> = all.iter().map(String::as_str).collect();
             if let Some(plans) = &plans {
                 ui.horizontal_wrapped(|ui| {
                     // Rows as tall as the text when the tiers wrap.

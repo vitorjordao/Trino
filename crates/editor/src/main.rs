@@ -64,7 +64,10 @@ mod later;
 mod launcher;
 #[cfg(test)]
 mod layout_audit;
+#[cfg(test)]
+mod level_dice;
 mod level_editor;
+mod level_files;
 mod localization;
 mod log;
 mod multi;
@@ -109,6 +112,8 @@ mod ui_tests_kept;
 mod ui_tests_large;
 #[cfg(test)]
 mod ui_tests_level;
+#[cfg(test)]
+mod ui_tests_level_files;
 #[cfg(test)]
 mod ui_tests_materials;
 #[cfg(test)]

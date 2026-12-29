@@ -37,11 +37,13 @@ impl RowDrag {
 }
 
 /// Where dropped rows go: before number `at` of the children of `parent`
-/// (`None`: the root), or after the last.
+/// (`None`: the root), or after the last. Among the roots of a level in
+/// several files, in which of them.
 #[derive(Clone, Debug, PartialEq)]
 struct Place {
     parent: Option<Vec<usize>>,
     at: usize,
+    file: Option<usize>,
 }
 
 struct Row {
@@ -57,6 +59,22 @@ struct Row {
     part: Option<State>,
     /// Shown for what is under it, not found by the search.
     above: bool,
+    /// One of the level's files (issue #337), over its roots: 0 is its own,
+    /// `i` its part `i - 1`.
+    file: Option<usize>,
+}
+
+/// What `App::collapsed` calls the row of one of the level's files. (No
+/// entity has such an index, and [`PARTS`] is the step into an instance.)
+pub fn file_row(whose: usize) -> Vec<usize> {
+    vec![PARTS - 1 - whose]
+}
+
+/// The file whose row `path` is: what [`file_row`] undoes.
+fn row_file(path: &[usize]) -> Option<usize> {
+    let [at] = path else { return None };
+    let whose = (PARTS - 1).checked_sub(*at)?;
+    (whose <= usize::from(u16::MAX)).then_some(whose)
 }
 
 pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
@@ -100,11 +118,18 @@ struct Rows {
 #[derive(Default)]
 pub struct Outline {
     of: Option<Of>,
-    /// In the order of the tree: by path, an instance's parts after it.
+    /// In the order of the tree: by path, an instance's parts after it. In a
+    /// level in several files, the roots of each under its row.
     lines: Vec<Line>,
+    /// The lines of each of those files, its row first; none in one file.
+    files: Vec<std::ops::Range<usize>>,
     /// The entities the search finds, in the order of the tree; none without a
     /// search.
     found: Vec<Vec<usize>>,
+    /// How many more it matches that are in files put away, and so not found.
+    away: usize,
+    /// Which of the level's files have roots.
+    rooted: Vec<bool>,
     /// What is wrong with the search.
     wrong: Option<String>,
     folds: Folds,
@@ -121,8 +146,9 @@ struct Folds {
 }
 
 /// What an [`Outline`] was made from: the revisions of the tree, the library,
-/// the groups closed and the instances opened, and the search.
-type Of = ([u64; 4], String);
+/// the groups closed and the instances opened, the search, and the files put
+/// away.
+type Of = ([u64; 4], String, Vec<u16>);
 
 struct Line {
     /// The entity's, or the part's ([`crate::parts`]).
@@ -131,6 +157,8 @@ struct Line {
     part: Option<Part>,
     /// Shown for what is under it, not found by the search.
     above: bool,
+    /// The row of one of the level's files: its path is [`file_row`].
+    file: Option<usize>,
 }
 
 /// A row that is no entity of the document: a part of a prefab instance.
@@ -177,14 +205,18 @@ impl Outline {
                 app.expanded.rev(),
             ]
         };
-        let same = |(r, f): &Of| *r == revs(app) && *f == app.hierarchy_filter;
+        let same =
+            |(r, f, a): &Of| *r == revs(app) && *f == app.hierarchy_filter && *a == app.doc.away();
         if self.of.as_ref().is_some_and(same) {
             return;
         }
         self.folds.follow(app);
-        self.of = Some((revs(app), app.hierarchy_filter.clone()));
+        self.of = Some((revs(app), app.hierarchy_filter.clone(), app.doc.away()));
         self.lines.clear();
+        self.files.clear();
         self.found.clear();
+        self.away = 0;
+        self.rooted.clear();
         self.wrong = None;
         let query = match Query::parse(&app.hierarchy_filter) {
             Ok(query) => query,
@@ -197,14 +229,53 @@ impl Outline {
             let mut search = Search::new(&query, &app.lib);
             app.doc.scene.walk(|path, e| {
                 if search.finds(e) {
-                    self.found.push(path.to_vec());
+                    match app.doc.is_away(path) {
+                        true => self.away += 1,
+                        false => self.found.push(path.to_vec()),
+                    }
                 }
             });
             if self.found.is_empty() {
                 return;
             }
         }
-        self.list(app, &app.doc.scene.entities, &mut Vec::new());
+        let scene = &app.doc.scene;
+        if scene.parts.is_empty() {
+            self.list(app, &scene.entities, &mut Vec::new());
+            return;
+        }
+        // The level's files, each over its roots.
+        let mut files = vec![Vec::new(); scene.parts.len() + 1];
+        for (i, e) in scene.entities.iter().enumerate() {
+            if let Some(roots) = files.get_mut(usize::from(e.part)) {
+                roots.push((i, e));
+            }
+        }
+        self.rooted = files.iter().map(|roots| !roots.is_empty()).collect();
+        let put_away = app.doc.away();
+        let searching = !self.found.is_empty();
+        for (whose, roots) in files.into_iter().enumerate() {
+            if searching && !roots.iter().any(|(i, _)| self.finds(&[*i]).1) {
+                continue;
+            }
+            let row = file_row(whose);
+            let away = put_away.contains(&(whose as u16));
+            let open = !away && (searching || !app.collapsed.contains(&row));
+            let start = self.lines.len();
+            self.lines.push(Line {
+                path: row,
+                depth: 0,
+                part: None,
+                above: false,
+                file: Some(whose),
+            });
+            if open {
+                for (i, e) in roots {
+                    self.one(app, i, e, &mut Vec::new());
+                }
+            }
+            self.files.push(start..self.lines.len());
+        }
     }
 
     /// What the search finds, or what is wrong with it.
@@ -213,6 +284,11 @@ impl Outline {
             Some(wrong) => Err(wrong),
             None => Ok(&self.found),
         }
+    }
+
+    /// How many the search matches in files put away.
+    pub fn found_away(&self) -> usize {
+        self.away
     }
 
     /// Does the search find the entity at `path`, or something under it?
@@ -225,37 +301,45 @@ impl Outline {
 
     /// Add the rows of `list`, under `path`.
     fn list(&mut self, app: &App, list: &[Entity], path: &mut Vec<usize>) {
-        let searching = !self.found.is_empty();
         for (i, e) in list.iter().enumerate() {
-            trino_scene::tally::visit();
-            path.push(i);
-            let (it, under) = self.finds(path);
-            if !searching || under {
-                self.lines.push(Line {
-                    path: path.clone(),
-                    depth: path.len() - 1,
-                    part: None,
-                    above: searching && !it,
-                });
-                // Prefab instances start collapsed.
-                let open = if e.prefab.is_some() {
-                    app.expanded.contains(path)
-                } else {
-                    !app.collapsed.contains(path) || searching
-                };
-                if open {
-                    if let Some(inst) = &e.prefab
-                        && let Ok((root, _)) = app.lib.expand(inst)
-                    {
-                        path.push(PARTS);
-                        self.part(app, &Says::new(inst), &root, path, Some(String::new()));
-                        path.pop();
-                    }
-                    self.list(app, &e.children, path);
-                }
-            }
-            path.pop();
+            self.one(app, i, e, path);
         }
+    }
+
+    /// Add the rows of `e`, number `i` under `path`.
+    fn one(&mut self, app: &App, i: usize, e: &Entity, path: &mut Vec<usize>) {
+        let searching = !self.found.is_empty();
+        // (Under the row of its file, everything is a level to the right.)
+        let shift = usize::from(!app.doc.scene.parts.is_empty());
+        trino_scene::tally::visit();
+        path.push(i);
+        let (it, under) = self.finds(path);
+        if !searching || under {
+            self.lines.push(Line {
+                path: path.clone(),
+                depth: path.len() - 1 + shift,
+                part: None,
+                above: searching && !it,
+                file: None,
+            });
+            // Prefab instances start collapsed.
+            let open = if e.prefab.is_some() {
+                app.expanded.contains(path)
+            } else {
+                !app.collapsed.contains(path) || searching
+            };
+            if open {
+                if let Some(inst) = &e.prefab
+                    && let Ok((root, _)) = app.lib.expand(inst)
+                {
+                    path.push(PARTS);
+                    self.part(app, &Says::new(inst), &root, path, Some(String::new()));
+                    path.pop();
+                }
+                self.list(app, &e.children, path);
+            }
+        }
+        path.pop();
     }
 
     /// Add the row of the part `e`, which is at `path`, and those under it.
@@ -269,6 +353,7 @@ impl Outline {
         path: &mut Vec<usize>,
         target: Option<String>,
     ) {
+        let shift = usize::from(!app.doc.scene.parts.is_empty());
         let said = target.as_ref().and_then(|t| says.of.get(t.as_str()));
         let state = match (&target, said) {
             (None, _) => State::Added,
@@ -277,7 +362,7 @@ impl Outline {
         };
         self.lines.push(Line {
             path: path.clone(),
-            depth: path.len() - 1,
+            depth: path.len() - 1 + shift,
             part: Some(Part {
                 name: e.name.clone(),
                 glyph: entity_glyph(e).0,
@@ -287,6 +372,7 @@ impl Outline {
                 state,
             }),
             above: false,
+            file: None,
         });
         if app.collapsed.contains(path) {
             return;
@@ -311,7 +397,7 @@ impl Outline {
             // (Where no part is.)
             let path = [&path[..], &[e.children.len() + i]].concat();
             self.lines.push(Line {
-                depth: path.len() - 1,
+                depth: path.len() - 1 + shift,
                 path,
                 part: Some(Part {
                     name: name.to_string(),
@@ -322,30 +408,62 @@ impl Outline {
                     state: State::Gone,
                 }),
                 above: false,
+                file: None,
             });
         }
     }
 
     /// Which row is the entity's, or the part's, at `path`.
     fn row_of(&self, path: &[usize]) -> Option<usize> {
-        let at = self.lines.partition_point(|l| before(&l.path, path));
-        self.lines.get(at).filter(|l| l.path == path).map(|_| at)
+        let in_order = |lines: std::ops::Range<usize>| {
+            let at =
+                lines.start + self.lines[lines.clone()].partition_point(|l| before(&l.path, path));
+            (lines.contains(&at) && self.lines[at].path == path).then_some(at)
+        };
+        if self.files.is_empty() {
+            return in_order(0..self.lines.len());
+        }
+        // (The order is that of the tree within a file, not across them.)
+        self.files.iter().find_map(|f| {
+            let row = (self.lines[f.start].path == path).then_some(f.start);
+            row.or_else(|| in_order(f.start + 1..f.end))
+        })
     }
 
     /// Where rows dropped on the edge over line `at` go. The groups that end
     /// there leave a choice of levels: `level` is the one the pointer is at,
-    /// and `top` the highest there may be. The level it is, too.
+    /// and `top` the highest there may be. The level of the row it is, too.
     fn edge(&self, at: usize, level: usize, top: usize) -> Option<(Place, usize)> {
-        let below = self.lines.get(at);
+        // (A file's row ends the rows of the one before, and is no entity.)
+        let entity = |l: &&Line| l.file.is_none();
+        let below = self.lines.get(at).filter(entity);
         let above = at.checked_sub(1).and_then(|i| self.lines.get(i));
+        let shift = usize::from(!self.files.is_empty());
+        let file = at.checked_sub(1).and_then(|i| {
+            let section = self.files.iter().find(|f| f.contains(&i))?;
+            self.lines[section.start].file
+        });
+        if !self.files.is_empty() && file.is_none() {
+            return None;
+        }
+        let above = above.filter(entity);
         let high = above.map_or(0, |l| l.path.len() - 1);
-        let low = below.map_or(0, |l| l.depth).max(top);
-        let level = level.min(high).max(low);
+        let low = below.map_or(0, |l| l.depth - shift).max(top);
+        let level = level.saturating_sub(shift).min(high).max(low);
         // After the one above at that level, or before the one below. (After the
         // parts of an instance come its own children, from the first on.)
         let (path, after) = match above {
-            Some(l) if high >= level => (&l.path[..=level], 1),
-            _ => (&below?.path[..], 0),
+            Some(l) if high >= level => (Some(&l.path[..=level]), 1),
+            _ => (below.map(|l| &l.path[..]), 0),
+        };
+        let Some(path) = path else {
+            // A file with no row under it: among its roots, the last.
+            let place = Place {
+                parent: None,
+                at: usize::MAX,
+                file,
+            };
+            return (!self.files.is_empty()).then_some((place, shift));
         };
         let (last, parent) = path.split_last().filter(|(_, p)| p.len() == level)?;
         // (Nothing goes between an instance and its parts.)
@@ -358,8 +476,9 @@ impl Outline {
                 PARTS => 0,
                 last => last + after,
             },
+            file: file.filter(|_| parent.is_empty()),
         };
-        Some((place, level))
+        Some((place, level + shift))
     }
 
     /// The entities of the rows from the one at `a` to the one at `b`, first
@@ -371,7 +490,8 @@ impl Outline {
         let one = |at: usize| {
             let l = &self.lines[at];
             let gone = l.part.as_ref().is_some_and(|p| p.state == State::Gone);
-            (!gone && (!l.above || at == a || at == b)).then_some(&l.path)
+            let entity = l.file.is_none() && !gone;
+            (entity && (!l.above || at == a || at == b)).then_some(&l.path)
         };
         let rows: Vec<_> = (a.min(b)..=a.max(b)).filter_map(one).collect();
         let entities: HashSet<&[usize]> = rows.iter().map(|p| p.as_slice()).collect();
@@ -396,6 +516,25 @@ impl Outline {
         let row = |at: usize| {
             let line = &self.lines[at];
             let path = line.path.clone();
+            if let Some(whose) = line.file {
+                let scene = &app.doc.scene;
+                let part = whose.checked_sub(1).and_then(|i| scene.parts.get(i));
+                let away = app.doc.away().contains(&(whose as u16));
+                let has_roots = self.rooted.get(whose) == Some(&true);
+                return Some(Row {
+                    path,
+                    depth: 0,
+                    name: part.unwrap_or(&scene.name).clone(),
+                    glyph: icon::FILE,
+                    color: c::TEXT_WEAK,
+                    has_children: has_roots && !away,
+                    visible: !away,
+                    prefab: None,
+                    part: None,
+                    above: false,
+                    file: Some(whose),
+                });
+            }
             if let Some(part) = &line.part {
                 return Some(Row {
                     path,
@@ -412,6 +551,7 @@ impl Outline {
                     prefab: part.prefab.clone(),
                     part: Some(part.state),
                     above: false,
+                    file: None,
                 });
             }
             let e = app.doc.scene.get(&path)?;
@@ -427,6 +567,7 @@ impl Outline {
                 prefab: e.prefab.as_ref().map(|p| p.path.clone()),
                 part: None,
                 above: line.above,
+                file: None,
             })
         };
         let laid = lay.into_iter().filter_map(|at| Some((at, row(at)?)));
@@ -474,7 +615,13 @@ impl Folds {
     fn follow(&mut self, app: &mut App) {
         let of = (app.doc.id(), app.doc.entities());
         let scene = &app.doc.scene;
-        let gone = |(p, name): &&(Vec<usize>, String)| scene.draw_name(p).as_ref() != Some(name);
+        // (A file's row goes by the file's name, the level's own by none.)
+        let called = |p: &[usize]| match row_file(p) {
+            Some(0) => Some(String::new()),
+            Some(whose) => scene.parts.get(whose - 1).cloned(),
+            None => scene.draw_name(p),
+        };
+        let gone = |(p, name): &&(Vec<usize>, String)| called(p).as_ref() != Some(name);
         if self.of.0 == of.0 && self.named.iter().any(|f| gone(&f)) {
             // By its path of names, or by its name when only one has it.
             let mut now: HashMap<String, Option<Vec<usize>>> = HashMap::new();
@@ -487,6 +634,11 @@ impl Folds {
             });
             let mut moves = Vec::new();
             for (p, name) in self.named.iter().filter(gone) {
+                if row_file(p).is_some() {
+                    let now = scene.parts.iter().position(|part| part == name);
+                    moves.push((p.clone(), now.map(|i| file_row(i + 1))));
+                    continue;
+                }
                 let last = &name[name.rfind('/').map_or(0, |i| i + 1)..];
                 let to = now.get(name).or_else(|| now.get(&format!("/{last}")));
                 // (With as many entities as before, it has another name.)
@@ -506,7 +658,7 @@ impl Folds {
             }
         }
         let all = app.collapsed.iter().chain(app.expanded.iter());
-        let named = all.filter_map(|p| Some((p.clone(), app.doc.scene.draw_name(p)?)));
+        let named = all.filter_map(|p| Some((p.clone(), called(p)?)));
         (self.of, self.named) = (of, named.collect());
     }
 }
@@ -565,12 +717,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut outline = std::mem::take(&mut app.outline);
     outline.follow(app);
     let searching = !app.hierarchy_filter.trim().is_empty();
-    if !outline.found.is_empty() {
+    if !outline.found.is_empty() || outline.away > 0 {
         ui.horizontal(|ui| {
             let n = outline.found.len();
-            let found = format!("{n} found");
+            let found = match outline.away {
+                0 => format!("{n} found"),
+                away => format!("{n} found, {away} in files put away"),
+            };
             ui.label(RichText::new(found).size(12.0).color(c::TEXT_WEAK));
-            if ui.small_button("Select All Matching").clicked() {
+            if n > 0 && ui.small_button("Select All Matching").clicked() {
                 app.cmds.push(Cmd::SelectMatching);
             }
         });
@@ -644,6 +799,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         } else {
             let (title, why) = match &app.outline.wrong {
                 Some(e) => ("Not a search", e.as_str()),
+                None if app.outline.away > 0 => ("No matches", "Only in files put away"),
                 None => ("No matches", "Try another name"),
             };
             theme::empty_state(ui, icon::MAGNIFYING_GLASS, title, why);
@@ -690,6 +846,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             Vec2::new(ui.available_width(), row_h),
             Sense::click_and_drag(),
         );
+        if let Some(whose) = row.file {
+            file_header(app, ui, row, whose, rect);
+            continue;
+        }
         let gone = row.part == Some(State::Gone);
         let is_sel = selected.as_ref() == Some(&row.path) || extra.contains(row.path.as_slice());
         if reveal.as_ref() == Some(&row.path) {
@@ -748,8 +908,12 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 }
                 None if gone => None,
                 None => {
-                    let (parent, at) = (Some(row.path.clone()), usize::MAX);
-                    Some((Place { parent, at }, None))
+                    let place = Place {
+                        parent: Some(row.path.clone()),
+                        at: usize::MAX,
+                        file: None,
+                    };
+                    Some((place, None))
                 }
             };
             place = to.map(|(to, line)| (drag.fits(&to), to, line));
@@ -982,10 +1146,18 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             && let Some((_, to, _)) = place
             && to.parent.as_ref() != Some(&drag.row)
         {
-            app.cmds.push(Cmd::Move {
-                paths: drag.paths.clone(),
-                to: to.parent,
-                at: to.at,
+            let paths = drag.paths.clone();
+            app.cmds.push(match to.file {
+                Some(whose) => Cmd::MoveInFile {
+                    paths,
+                    at: to.at,
+                    whose,
+                },
+                None => Cmd::Move {
+                    paths,
+                    to: to.parent,
+                    at: to.at,
+                },
             });
         }
         if resp.clicked() {
@@ -1203,6 +1375,18 @@ fn context_menu(
             to: None,
         });
     }
+    if !app.doc.scene.parts.is_empty() {
+        ui.menu_button(format!("{}  Move to file", icon::FILE), |ui| {
+            let here = app.doc.whose(path);
+            for whose in 0..=app.doc.scene.parts.len() {
+                let name = file_name(app, whose);
+                let other = whose != here || path.len() > 1;
+                if ui.add_enabled(other, egui::Button::new(name)).clicked() {
+                    app.cmds.push(Cmd::MoveToFile(moved_with(app, path), whose));
+                }
+            }
+        });
+    }
     ui.separator();
     if ui
         .button(RichText::new(format!("{}  Delete", icon::TRASH)).color(c::ERROR))
@@ -1213,6 +1397,170 @@ fn context_menu(
             false => Cmd::Delete(path.to_vec()),
         });
     }
+}
+
+/// What a level's file is called in it.
+fn file_name(app: &App, whose: usize) -> String {
+    let scene = &app.doc.scene;
+    let part = whose.checked_sub(1).and_then(|i| scene.parts.get(i));
+    part.unwrap_or(&scene.name).clone()
+}
+
+/// What goes along when the row at `path` goes to a file: the selection it is
+/// in, or it alone.
+fn moved_with(app: &App, path: &[usize]) -> Vec<Vec<usize>> {
+    match app.doc.sel.iter().any(|p| p == path) {
+        true => top_level(&app.doc.selection()),
+        false => vec![path.to_vec()],
+    }
+}
+
+/// The row of one of the level's files (issue #337).
+fn file_header(app: &mut App, ui: &mut egui::Ui, row: &Row, whose: usize, rect: Rect) {
+    let part = whose.checked_sub(1);
+    let active = usize::from(app.doc.active_part()) == whose;
+    let broken = part.and_then(|i| app.doc.part_out(i));
+    // (Beside its eye, which is a button of its own.)
+    let eye = part.filter(|_| broken.is_none());
+    let mut head = rect;
+    head.max.x -= if eye.is_some() { 26.0 } else { 0.0 };
+    let id = ui.id().with(("file", whose));
+    let resp = ui.interact(head, id, Sense::click_and_drag());
+    let label = format!("File {}", row.name);
+    resp.widget_info(|| {
+        let kind = egui::WidgetType::SelectableLabel;
+        egui::WidgetInfo::selected(kind, true, active, &label)
+    });
+    let painter = ui.painter().clone();
+    let bg = if resp.hovered() { c::BG3 } else { c::BG2 };
+    painter.rect_filled(rect, CornerRadius::same(5), bg);
+    let over = resp.dnd_hover_payload::<RowDrag>().is_some();
+    if over {
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(5),
+            Stroke::new(1.5, c::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let cy = rect.center().y;
+    let text = |x: f32, s: &str, size: f32, color| {
+        let font = egui::FontId::proportional(size);
+        painter.text(Pos2::new(x, cy), egui::Align2::LEFT_CENTER, s, font, color)
+    };
+    let x0 = rect.min.x + 6.0;
+    if row.has_children {
+        let caret = Rect::from_center_size(Pos2::new(x0 + 6.0, cy), Vec2::splat(16.0));
+        let r = ui.interact(caret, id.with("caret"), Sense::click());
+        let open = !app.collapsed.contains(&row.path) || !app.hierarchy_filter.is_empty();
+        let glyph = if open {
+            icon::CARET_DOWN
+        } else {
+            icon::CARET_RIGHT
+        };
+        text(x0, glyph, 11.0, c::TEXT_FAINT);
+        if r.clicked() && !app.collapsed.remove(&row.path) {
+            app.collapsed.insert(row.path.clone());
+        }
+    }
+    let (glyph, color) = match (&broken, active) {
+        (Some(_), _) => (icon::WARNING, c::ERROR),
+        (None, true) => (icon::FILE_PLUS, c::ACCENT),
+        (None, false) => (icon::FILE, c::TEXT_WEAK),
+    };
+    text(x0 + 20.0, glyph, 14.0, color);
+    let color = match row.visible {
+        true if active => Color32::WHITE,
+        true => c::TEXT,
+        false => c::TEXT_FAINT,
+    };
+    let clip = Rect::from_min_max(rect.min, Pos2::new(rect.max.x - 30.0, rect.max.y));
+    let font = egui::FontId::new(13.5, theme::bold());
+    painter.with_clip_rect(clip).text(
+        Pos2::new(x0 + 40.0, cy),
+        egui::Align2::LEFT_CENTER,
+        &row.name,
+        font,
+        color,
+    );
+    if let Some(i) = eye {
+        let eye = Rect::from_center_size(Pos2::new(rect.max.x - 14.0, cy), Vec2::splat(18.0));
+        let r = ui.interact(eye, id.with("eye"), Sense::click());
+        let (glyph, verb) = match row.visible {
+            true => (icon::EYE, "Put away"),
+            false => (icon::EYE_SLASH, "Bring back"),
+        };
+        r.widget_info(|| {
+            let name = format!("{verb} {}", row.name);
+            egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name)
+        });
+        let color = if r.hovered() {
+            Color32::WHITE
+        } else {
+            c::TEXT_FAINT
+        };
+        text(eye.min.x + 2.0, glyph, 13.0, color);
+        if r.clicked() {
+            app.cmds.push(Cmd::PutAway(i, row.visible));
+        }
+        r.on_hover_text(
+            "Hides it while you work on another part. It stays in memory, and is saved, played \
+             and exported with the others",
+        );
+    }
+    if let Some(drag) = theme::dropped::<RowDrag>(&resp) {
+        app.cmds.push(Cmd::MoveToFile(drag.paths.clone(), whose));
+    }
+    if resp.clicked() && broken.is_none() && row.visible {
+        app.cmds.push(Cmd::ActiveFile(whose));
+    }
+    let file = match part {
+        Some(i) => app.doc.part_file(i),
+        None => Some(app.doc.path.clone()),
+    };
+    let file = file.unwrap_or_default();
+    resp.context_menu(|ui| {
+        ui.set_min_width(220.0);
+        let mut item = |on: bool, glyph: &str, text: &str, cmd: Cmd| {
+            let button = egui::Button::new(format!("{glyph}  {text}"));
+            if ui.add_enabled(on, button).clicked() {
+                app.cmds.push(cmd);
+            }
+        };
+        let add = Cmd::Open(Dialog::new_part());
+        let here = !active && broken.is_none() && row.visible;
+        item(
+            here,
+            icon::FILE_PLUS,
+            "New entities go here",
+            Cmd::ActiveFile(whose),
+        );
+        if let Some(i) = part {
+            let (glyph, text) = match row.visible {
+                true => (icon::EYE_SLASH, "Put away"),
+                false => (icon::EYE, "Bring back"),
+            };
+            item(broken.is_none(), glyph, text, Cmd::PutAway(i, row.visible));
+            // (Once it has been saved.)
+            item(
+                file.is_file(),
+                icon::FOLDER_OPEN,
+                "Open by itself",
+                Cmd::OpenScene(file.clone()),
+            );
+        }
+        item(true, icon::PLUS, "Add a file to the level…", add);
+        if let Some(i) = part {
+            let text = "Remove from the level (its file stays)";
+            item(true, icon::LINK_BREAK, text, Cmd::RemovePart(i));
+        }
+    });
+    let hover = match &broken {
+        Some(why) => why.clone(),
+        None if active => format!("{}\nNew entities go in this file", file.display()),
+        None => format!("{}\nClick: new entities go in this file", file.display()),
+    };
+    resp.clone().on_hover_text(hover);
 }
 
 /// Palette of pleasant placeholder colors, cycled per new fake object.
@@ -1406,6 +1754,13 @@ pub fn create_menu(app: &mut App, ui: &mut egui::Ui, parent: Option<Vec<usize>>)
     if ui.button(format!("{}  Material…", icon::PALETTE)).clicked() {
         app.cmds.push(Cmd::Open(Dialog::new_material("")));
     }
+    if parent.is_none() && !app.doc.is_prefab() {
+        let r = ui.button(format!("{}  Another file of the level…", icon::FILE_PLUS));
+        let r = r.on_hover_text("A level can be several scene files, edited together");
+        if r.clicked() {
+            app.cmds.push(Cmd::Open(Dialog::new_part()));
+        }
+    }
 }
 
 fn at(app: &App) -> [f32; 3] {
@@ -1473,6 +1828,7 @@ mod tests {
                 depth: path.len() - 1,
                 part: None,
                 above: false,
+                file: None,
             });
             // (An instance of `p`, which has a `q`.)
             let parts: &[(&str, &[usize])] = &[("p", &[PARTS]), ("q", &[PARTS, 0])];
@@ -1489,6 +1845,7 @@ mod tests {
                         state: State::Same,
                     }),
                     above: false,
+                    file: None,
                 });
             }
         });

@@ -6,7 +6,7 @@ use std::ops::Range;
 
 use trino_core::AnimRef;
 use trino_scene::{
-    DrawItem, Library, Resolved, Target, resolve_environment, resolve_into, resolve_part,
+    DrawItem, Library, Resolved, Target, resolve_environment, resolve_part, resolve_without_into,
 };
 
 use crate::doc::Doc;
@@ -70,8 +70,8 @@ impl Kept {
         self.of.map_or((0, 0, 0), |of| of.0)
     }
 
-    /// Make `out` what `resolve_for(doc.scene, lib, time, target)` gives,
-    /// resolving what changed since the last time.
+    /// Make `out` what `resolve_for(doc.scene, lib, time, target)` gives, less
+    /// the parts put away, resolving what changed since the last time.
     pub fn refresh(
         &mut self,
         out: &mut Resolved,
@@ -88,7 +88,8 @@ impl Kept {
         }
         #[cfg(test)]
         if doc.entities() <= CHECKED {
-            let all = trino_scene::resolve_for(&doc.scene, lib, time, target);
+            let mut all = Resolved::default();
+            resolve_without_into(&mut all, &doc.scene, lib, time, target, &doc.away());
             assert!(*out == all, "stale after {work:?}: {out:#?}, not {all:#?}");
         }
         work
@@ -116,12 +117,14 @@ impl Kept {
             && let Some(paths) = places.entities()
             // (Many at once, each on its own, take longer than all together.)
             && paths.len() <= doc.entities() / 4
+            // (One that went to a part put away is not to be drawn.)
+            && !paths.iter().any(|p| doc.is_away(p))
             && (!places.head() || resolve_environment(out, &doc.scene))
             && let Some(parts) = self.parts(out, &paths, (doc, lib), target)
         {
             return Work::Parts(parts);
         }
-        resolve_into(out, &doc.scene, lib, 1.0, target);
+        resolve_without_into(out, &doc.scene, lib, 1.0, target, &doc.away());
         self.playing = plays(out, 0..out.items.len());
         Work::All
     }
@@ -166,6 +169,51 @@ impl Kept {
         for (n, _) in &self.playing {
             to.items[*n].params.anim = from.items[*n].params.anim;
         }
+    }
+}
+
+/// What is wrong with the parts put away, which the views' [`Resolved`] does
+/// not have: their problems are not gone.
+#[derive(Default)]
+pub struct Away {
+    of: Option<(Content, Vec<u16>, bool)>,
+    /// Whose each is, and what.
+    pub said: Vec<(Option<Vec<usize>>, String)>,
+}
+
+impl Away {
+    /// Resolve those parts alone, when something of them may have changed. (An
+    /// edit of the ones in sight changes nothing of theirs.)
+    pub fn refresh(&mut self, content: Content, (doc, lib): (&Doc, &Library)) {
+        let away = doc.away();
+        if away.is_empty() {
+            *self = Away::default();
+            return;
+        }
+        let linear = doc.scene.environment.linear_light.is_some();
+        let theirs = |p: &[usize]| doc.is_away(p) || self.whose().any(|w| w.starts_with(p));
+        if let Some(((rev, lib_rev, generation), was, light)) = &self.of
+            && (*lib_rev, *generation, *light) == (content.1, content.2, linear)
+            && *was == away
+            && let Some(places) = doc.since(*rev)
+            && let Some(paths) = places.entities()
+            && !paths.into_iter().any(theirs)
+        {
+            self.of = Some((content, away, linear));
+            return;
+        }
+        let files = 0..=doc.scene.parts.len() as u16;
+        let others: Vec<u16> = files.filter(|f| !away.contains(f)).collect();
+        let mut out = Resolved::default();
+        resolve_without_into(&mut out, &doc.scene, lib, 1.0, Target::Pc, &others);
+        let whose = |i| out.warned(i).map(<[usize]>::to_vec);
+        let said = out.warnings.iter().enumerate();
+        self.said = said.map(|(i, m)| (whose(i), m.clone())).collect();
+        self.of = Some((content, away, linear));
+    }
+
+    fn whose(&self) -> impl Iterator<Item = &Vec<usize>> {
+        self.said.iter().filter_map(|(whose, _)| whose.as_ref())
     }
 }
 
@@ -242,7 +290,7 @@ mod tests {
             let mut w = world();
             let mut lib_rev = new_rev();
             let first = w.scene.clone();
-            let file = dir.path().join("a.scene.ron");
+            let file = dir.path().join(format!("{seed}.scene.ron"));
             let mut doc = Doc::scene(file, first.clone(), String::new());
             let mut old = Copies {
                 scene: first.clone(),
@@ -295,6 +343,7 @@ mod tests {
                         22 => {
                             let mut disk = old.saved.clone();
                             w.arrange(&mut disk, &mut dice);
+                            std::fs::write(&doc.path, disk.to_ron()).unwrap();
                             doc.reload_from(disk.clone(), disk.to_ron());
                             old.reload(disk);
                         }

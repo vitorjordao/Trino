@@ -386,6 +386,8 @@ impl Cmd {
                 all.extend(to.clone());
                 all
             }
+            // (These go to the root: nothing is over what moves.)
+            Cmd::MoveInFile { paths, .. } | Cmd::MoveToFile(paths, _) => top_level(paths),
             Cmd::Reparent { from, to } => [Some(from.clone()), to.clone()]
                 .into_iter()
                 .flatten()
@@ -456,7 +458,10 @@ impl Cmd {
             Cmd::PutMaterial(target, _) => f(&mut target.path),
             Cmd::SelectMany(all)
             | Cmd::RevertOverrides(all)
-            | Cmd::ReplaceWith { paths: all, .. } => all.iter_mut().for_each(f),
+            | Cmd::ReplaceWith { paths: all, .. }
+            // (The `at` among the roots is the same with instances open.)
+            | Cmd::MoveInFile { paths: all, .. }
+            | Cmd::MoveToFile(all, _) => all.iter_mut().for_each(f),
             Cmd::Reparent { from, to } => {
                 f(from);
                 to.iter_mut().for_each(f);

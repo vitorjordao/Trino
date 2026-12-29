@@ -329,6 +329,12 @@ impl Parts {
         }
     }
 
+    /// The names of the parts selected in document `doc` are of another time:
+    /// an undo or a redo brought its own selection with the scene.
+    pub fn forget_names(&mut self, doc: u64) {
+        self.known.remove(&doc);
+    }
+
     fn forget(&mut self) {
         self.slots.clear();
         self.labels = Default::default();
@@ -347,24 +353,27 @@ impl Cmd {
     /// names and those selected: an instance with a part among them is opened
     /// for it. `None` for a command of another kind.
     fn works_on(&mut self, doc: &crate::doc::Doc) -> Option<Vec<Path>> {
+        let active = || doc.sel.active().cloned().into_iter().collect::<Vec<_>>();
         Some(match self {
             // What is done to an entity is done to what is under it: with a
-            // part and its instance selected the command is of the instance.
+            // part and its instance selected these are of the instance.
             Cmd::DeleteSelection
             | Cmd::DuplicateSelection
             | Cmd::DuplicateInPlace
             | Cmd::CopySelection
-            | Cmd::CopyValues(_)
             | Cmd::SelectChildren
             | Cmd::Align(..)
             | Cmd::Distribute(_)
+            | Cmd::DropToSurface => top_level(&doc.selection()),
+            // These are of the active one, whatever else is selected. (Create
+            // Empty is not here: it asks for a `Create`, which opens its own.)
+            Cmd::CopyValues(_)
             | Cmd::ArrayCopies { .. }
-            | Cmd::DropToSurface
             | Cmd::PasteEntities(_)
-            | Cmd::CreateEmpty(_)
-            | Cmd::MoveToView
             | Cmd::AlignWithView
-            | Cmd::AlignViewToSelected => top_level(&doc.selection()),
+            | Cmd::AlignViewToSelected => active(),
+            // (Where the active one is says where the others go.)
+            Cmd::MoveToView => [top_level(&doc.selection()), active()].concat(),
             // (The destination holds nothing that moves: a part under it goes
             // out of its instance, into it.)
             Cmd::Move { paths, to, .. } => {
@@ -702,6 +711,12 @@ impl App {
     pub fn open_instances(&self) -> Vec<Path> {
         let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
         slots.map(|s| s.at.clone()).collect()
+    }
+
+    /// The path the entity at `path` of the closed scene has as the scene is
+    /// now: another one behind the parts of an instance that is open.
+    pub fn as_open(&self, path: &[usize]) -> Path {
+        to_open(path, &self.open_instances())
     }
 
     /// `paths` of the scene as it is now, with each part for its instance,

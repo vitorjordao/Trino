@@ -835,6 +835,9 @@ pub struct App {
     pub update: crate::update::Updater,
     /// Why the dialog's command failed: shown in it, which stays open.
     pub dialog_error: Option<String>,
+    /// The content the open dialog was first shown on: the entities it names
+    /// are those of then.
+    pub dialog_of: Option<(u64, u64)>,
     parked_cam: Option<crate::gizmo::OrbitCam>,
     pub asset_sel: Option<AssetSel>,
     /// The scene as the PC sees it (Scene view, picking, inspector).
@@ -1397,6 +1400,7 @@ impl App {
             // scripted one (hooks, tests) never touches the network.
             update: crate::update::Updater::new(crate::scenes::interactive()),
             dialog_error: None,
+            dialog_of: None,
             asset_sel: None,
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
@@ -2046,10 +2050,14 @@ impl App {
     /// The step just undone or redone wrote a prefab too: its file has the
     /// text from before again, if nothing else was written there since.
     fn turn_prefab(&mut self) {
+        // (The step brought its own selection: the parts it names are those at
+        // its paths.)
+        self.parts.forget_names(self.doc.id());
         let Some(beside) = self.doc.take_asked() else {
             return;
         };
         let logical = beside.logical;
+        let file = beside.file.clone();
         let there = std::fs::read_to_string(&beside.file).ok();
         let done = if there != beside.now {
             Err("it changed since".to_string())
@@ -2067,6 +2075,7 @@ impl App {
         };
         match done {
             Ok(was) => {
+                self.after_save.saved(&file);
                 if let Some(was) = was {
                     self.lib.insert_prefab(logical, was);
                 }
@@ -2120,7 +2129,7 @@ impl App {
             }
         };
         let file = Library::prefab_file(Path::new(""), &logical);
-        if let Err(e) = self.write_echo(file, prefab.to_ron()) {
+        if let Err(e) = self.write_echo(file.clone(), prefab.to_ron()) {
             self.lib.prefabs.remove(&logical);
             self.lib.derive_variants();
             if let Some((path, was)) = undo
@@ -2130,6 +2139,7 @@ impl App {
             }
             return Err(e);
         }
+        self.after_save.saved(&file);
         let base = prefab.base.as_ref().map_or("", |b| &b.path);
         let said = format!("{} created {logical}, a variant of {base}", icon::PACKAGE);
         self.log.toast(Level::Ok, said);
@@ -3022,6 +3032,7 @@ impl App {
             }
             Cmd::Open(d) => {
                 self.dialog_error = None;
+                self.dialog_of = None;
                 self.dialog = Some(d);
             }
             // On an entity, a material is its model's.
@@ -3494,7 +3505,8 @@ impl App {
                 let through = self.scene_view.through().filter(|t| !t.left(&cam));
                 // (The view's own has no roll; the camera's may.)
                 let (eye, rotation) = match through {
-                    Some(t) if t.path == path => {
+                    // (Both of the scene with the parts open, or without.)
+                    Some(t) if self.as_open(&t.path) == path => {
                         let name = t.name();
                         self.log.info(format!("the view is through {name} already"));
                         return Ok(());
@@ -6869,6 +6881,8 @@ impl eframe::App for App {
                 crate::dialogs::Outcome::Run(cmd) => match self.run(*cmd, &ctx) {
                     Ok(()) => self.dialog_error = None,
                     Err(e) => {
+                        // (What it changed and put back is none of another's.)
+                        self.dialog_of = None;
                         self.dialog_error = Some(e);
                         self.dialog = Some(d);
                     }

@@ -49,8 +49,6 @@ pub enum Dialog {
         keep: bool,
         /// What would come of it, as of these choices.
         report: Option<Report>,
-        /// The document and its content as the entities were chosen in it.
-        of: Option<(u64, u64)>,
     },
     NewScene {
         name: String,
@@ -197,7 +195,6 @@ impl Dialog {
             to: String::new(),
             keep: true,
             report: None,
-            of: None,
         }
     }
 
@@ -255,9 +252,32 @@ impl Dialog {
         }
     }
 
+    /// Does it act on entities chosen when it was opened?
+    fn names_entities(&self) -> bool {
+        matches!(
+            self,
+            Dialog::MakePrefab { .. }
+                | Dialog::MakeVariant {
+                    of: VariantOf::Instance(_),
+                    ..
+                }
+                | Dialog::ReplaceWith { .. }
+        )
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> Outcome {
         let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
         let mut outcome = Outcome::Keep;
+        // (The document changed under it, by another program say: its paths
+        // may be other entities now.)
+        let now = (app.doc.id(), app.doc.rev());
+        let stale = self.names_entities() && *app.dialog_of.get_or_insert(now) != now;
+        if stale {
+            app.log.toast(
+                Level::Warn,
+                "Nothing was done: the document changed. Choose the entities again",
+            );
+        }
         let title = self.title();
         let modal = egui::Modal::new(egui::Id::new("trino-dialog")).show(ctx, |ui| {
             ui.set_width(420.0);
@@ -352,14 +372,7 @@ impl Dialog {
                     ui.label(RichText::new(format!("prefabs/{name}.prefab.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)
                 }
-                Dialog::ReplaceWith { paths, to, keep, report, of } => {
-                    // (Changed under it, by another program say: these paths
-                    // may be other entities now.)
-                    let now = (app.doc.id(), app.doc.rev());
-                    if *of.get_or_insert(now) != now {
-                        app.log.toast(Level::Warn, "Nothing was replaced: the document changed. Choose the entities again");
-                        outcome = Outcome::Close;
-                    }
+                Dialog::ReplaceWith { paths, to, keep, report } => {
                     let n = paths.len();
                     let what = match n {
                         1 => "The entity becomes a linked instance of the prefab, where it is and with its name.".to_string(),
@@ -393,7 +406,7 @@ impl Dialog {
                         }
                         Some((_, Ok(all))) => {
                             replaced(ui, all, *keep);
-                            matches!(outcome, Outcome::Keep)
+                            true
                         }
                     }
                 }
@@ -432,6 +445,7 @@ impl Dialog {
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{}  {e}", icon::WARNING)).color(c::ERROR));
             }
+            let confirm = confirm && !stale;
             ui.add_space(10.0);
             let verb = match self {
                 Dialog::SaveSceneAs { .. } => "Save",
@@ -452,7 +466,7 @@ impl Dialog {
                 });
             });
         });
-        if modal.should_close() && matches!(outcome, Outcome::Keep) {
+        if (modal.should_close() || stale) && matches!(outcome, Outcome::Keep) {
             outcome = Outcome::Close;
         }
         outcome

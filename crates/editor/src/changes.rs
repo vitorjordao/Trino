@@ -1114,16 +1114,14 @@ mod tests {
             s.entities.pop();
             s.entities[1].children.push(Entity::new("z"))
         });
-        go(
-            "under another, and one beside that edited",
-            &[3],
-            None,
-            |s| {
-                let e = s.entities.pop().unwrap();
-                s.entities[1].children.push(e);
-                s.entities[2].name = "x".into()
-            },
-        );
+        // (This one is: what came has the place that only it had.)
+        let edited = |s: &mut Scene| {
+            let e = s.entities.pop().unwrap();
+            s.entities[1].children.push(e);
+            s.entities[2].name = "x".into()
+        };
+        let what = "under another, and one beside that edited";
+        go(what, &[3], Some(&[1, 2]), edited);
         // Two of one name side by side: in another order each keeps its own,
         // and the one left is not the one deleted.
         let mut twins = Scene::new("t");

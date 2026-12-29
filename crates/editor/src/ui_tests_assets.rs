@@ -42,13 +42,23 @@ fn grid(h: &Harness<'static, App>) -> Rect {
     h.state().assets_listing.area.expect("the grid was drawn")
 }
 
-/// Where the picture of the card that says `name` is, when it is in view.
+/// Where the picture of the card that says `name` is, when it is in view. (The
+/// bottom panel is shorter than a card here: the picture is what a hand takes.)
 fn seen(h: &Harness<'static, App>, name: &str) -> Option<Pos2> {
-    let grid = grid(h);
-    let label = h.query_by_label(name)?.rect();
+    let grid = grid(h).shrink(4.0);
     // (The picture is 44 above the middle of its 88, and the name under it.)
-    let picture = Pos2::new(label.center().x, label.min.y - 48.0);
-    (grid.contains_rect(label) && grid.contains(picture)).then_some(picture)
+    h.query_all_by_label(name)
+        .map(|n| n.rect())
+        .map(|label| Pos2::new(label.center().x, label.min.y - 48.0))
+        .find(|picture| grid.contains(*picture))
+}
+
+/// Whether a card says `name`, in view or not. (The Inspector, right of the
+/// tab, says the name of the asset selected.)
+fn laid(h: &Harness<'static, App>, name: &str) -> bool {
+    let right = grid(h).right();
+    h.query_all_by_label(name)
+        .any(|n| n.rect().center().x < right)
 }
 
 /// Turn the wheel over the grid, `by` points down.
@@ -72,7 +82,7 @@ fn scroll_to(h: &mut Harness<'static, App>, name: &str) -> Pos2 {
             h.run_steps(2);
             return at;
         }
-        wheel(h, 100.0);
+        wheel(h, 80.0);
     }
     panic!("no card `{name}` however far the grid goes");
 }
@@ -138,12 +148,8 @@ fn a_frame_lays_out_the_cards_in_view_and_keeps_the_list() {
         h.step();
         let tally = h.state().tally;
         assert_eq!((tally.listed, tally.filtered), (0, 0), "{models}");
-        // (Two rows in view and one on each side, fifteen to a row.)
-        assert!(
-            (15..=90).contains(&tally.cards),
-            "{models}: {}",
-            tally.cards
-        );
+        // (Two rows in view and one on each side, seven to a row.)
+        assert!((7..=49).contains(&tally.cards), "{models}: {}", tally.cards);
         cards.push(tally.cards);
         // A search chooses again, once; the list stays.
         h.state_mut().assets_filter = "box-00".into();
@@ -193,7 +199,7 @@ fn a_card_out_of_view_is_found_by_search_folder_and_group() {
         .click();
     h.run_steps(3);
     assert!(seen(&h, "box-0500").is_some(), "the folder's first");
-    assert!(h.query_by_label("box-0577").is_none());
+    assert!(!laid(&h, "box-0577"));
     scroll_to(&mut h, "box-0577");
 
     // A group: one model in ten.
@@ -203,7 +209,7 @@ fn a_card_out_of_view_is_found_by_search_folder_and_group() {
     click_at(&mut h, chip, egui::PointerButton::Primary);
     assert_eq!(h.state().groups.filter.as_deref(), Some("level"));
     scroll_to(&mut h, "set-05/box-0579");
-    assert!(h.query_by_label("set-05/box-0577").is_none());
+    assert!(!laid(&h, "set-05/box-0577"));
     drop(h);
     leave();
 }
@@ -235,7 +241,15 @@ fn a_card_scrolled_to_takes_the_mouse() {
     // The card goes out of view under the menu, which stays.
     wheel(&mut h, -600.0);
     assert!(seen(&h, FAR).is_none());
-    h.get_by_label_contains("Add to scene").click();
+    // (The Inspector has a button of the same name: the menu's is where the
+    // card was.)
+    h.query_all_by_label_contains("Add to scene")
+        .min_by(|a, b| {
+            let from = |r: Rect| r.center().distance(at);
+            from(a.rect()).total_cmp(&from(b.rect()))
+        })
+        .expect("the menu's")
+        .click();
     h.run_steps(3);
     assert_eq!(entities_of(&h, FAR_MODEL), had + 1);
     drop(h);
@@ -244,7 +258,7 @@ fn a_card_scrolled_to_takes_the_mouse() {
 
 /// A card scrolled to is carried out of the tab: to the Scene view, to a group
 /// chip, and a material to the Inspector. Its label follows the pointer even
-/// when the card is no longer in view.
+/// when the card is no longer there.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_card_scrolled_to_is_dragged_out_of_the_tab() {
@@ -254,13 +268,15 @@ fn a_card_scrolled_to_is_dragged_out_of_the_tab() {
     let from = scroll_to(&mut h, FAR);
     let to = scene_view(&h).center();
     carry(&mut h, from, to);
-    let carried = format!("{} {FAR_MODEL}", crate::theme::icon::CUBE);
+    // (The generated models are fake objects.)
+    let carried = format!("{} {FAR_MODEL}", crate::theme::icon::GHOST);
     h.get_by_label(&carried);
     let_go(&mut h, to);
     assert_eq!(entities_of(&h, FAR_MODEL), 1);
     assert!(h.query_by_label(&carried).is_none());
 
-    // The wheel turns while it is carried: the card goes, the drag does not.
+    // The list changes under the drag: the card goes, the drag does not. (The
+    // wheel does not turn the grid while something is carried.)
     let from = scroll_to(&mut h, FAR);
     h.hover_at(from);
     h.run_steps(1);
@@ -268,8 +284,9 @@ fn a_card_scrolled_to_is_dragged_out_of_the_tab() {
     h.run_steps(1);
     h.hover_at(from + egui::vec2(30.0, 0.0));
     h.run_steps(2);
-    wheel(&mut h, -900.0);
-    assert!(seen(&h, FAR).is_none());
+    h.state_mut().assets_filter = "box-00".into();
+    h.run_steps(2);
+    assert!(!laid(&h, FAR));
     h.get_by_label(&carried);
     for i in 1..=6 {
         h.hover_at(from + (to - from) * (i as f32 / 6.0));
@@ -277,6 +294,8 @@ fn a_card_scrolled_to_is_dragged_out_of_the_tab() {
     }
     let_go(&mut h, to);
     assert_eq!(entities_of(&h, FAR_MODEL), 2);
+    h.state_mut().assets_filter.clear();
+    h.run_steps(3);
 
     // A group's chip.
     let from = scroll_to(&mut h, FAR);
@@ -286,7 +305,9 @@ fn a_card_scrolled_to_is_dragged_out_of_the_tab() {
     assert_eq!(h.state().groups.of(FAR_MODEL), ["level"]);
     assert!(h.query_by_label("level 61").is_some(), "the chip counts it");
     let manifest = std::fs::read_to_string(dir.path().join("assets/manifest.toml")).unwrap();
-    assert!(manifest.contains("groups = [\"level\"]"));
+    let own =
+        "[models.\"set-05/box-0577\"]\nfile = \"models/shape-1.prim.ron\"\ngroups = [\"level\"]";
+    assert!(manifest.contains(own));
 
     // A material, onto the Inspector's list of the entity's.
     let part = h.state().doc.scene.entities[0].clone();
@@ -400,8 +421,8 @@ fn pictures_are_made_for_the_cards_in_view_and_kept() {
     };
     settle(&mut h);
     let shown = models_with_pictures(&h);
-    // (Two rows of fifteen in view, and the edge of a third.)
-    assert!((15..=45).contains(&shown), "{shown} of 600 models");
+    // (A row of seven in view, and the edge of the next.)
+    assert!((7..=21).contains(&shown), "{shown} of 600 models");
     assert_eq!(model_picture(&h, FAR_MODEL), None);
     let first = model_picture(&h, &large_project::model(0));
     assert!(first.is_some());
@@ -423,7 +444,7 @@ fn pictures_are_made_for_the_cards_in_view_and_kept() {
     ] {
         h.state_mut().assets_tab = tab;
         let made = settle(&mut h);
-        assert!(made >= 15 && made < all.min(60), "{tab:?}: {made} of {all}");
+        assert!((7..=21).contains(&made), "{tab:?}: {made} of {all}");
     }
     drop(h);
     leave();

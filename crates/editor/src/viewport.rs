@@ -168,6 +168,8 @@ pub struct ViewInput<'a> {
     pub props_schema: Option<&'a trino_scene::schema::PropsSchema>,
     /// `scene` is a prefab's: it has no sun of its own.
     pub prefab: bool,
+    /// And one that is a variant: a click takes its parts at once.
+    pub variant: bool,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
     /// The project's particle effects, and whether the entities' play
@@ -1939,7 +1941,7 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let pick = |pos: Pos2| -> Option<Vec<usize>> {
+        let pick = |pos: Pos2| -> Option<usize> {
             let models = |id| input.project.bounds_of(id);
             let items = &input.resolved.items;
             input.index.pick(&proj, items, &models, look, &gone, pos)
@@ -1948,7 +1950,8 @@ impl Viewport {
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
         self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
-            mouse.and_then(pick)
+            let owner = |i: usize| input.resolved.items[i].owner.clone();
+            mouse.and_then(pick).map(owner)
         } else {
             None
         };
@@ -1960,9 +1963,22 @@ impl Viewport {
         {
             let hit = response.interact_pointer_pos().and_then(pick);
             let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
+            // One click takes an instance, and the next one, with it selected,
+            // the part under the pointer. (Of an instance with a part selected
+            // the parts are entities, each with its own.)
+            let owner = |i: usize| input.resolved.items[i].owner.clone();
+            let part = |i: usize| {
+                let its = input.selected == Some(&input.resolved.items[i].owner[..]);
+                let its = its && input.extra.is_empty() || input.variant;
+                let of = || crate::parts::of_item(input.scene, input.lib, input.resolved, i);
+                its.then(of).flatten()
+            };
             match hit {
-                Some(path) if additive => actions.push(ViewAction::ToggleSelect(path)),
-                hit => actions.push(ViewAction::Select(hit)),
+                Some(i) if additive => actions.push(ViewAction::ToggleSelect(owner(i))),
+                hit => {
+                    let path = hit.map(|i| part(i).unwrap_or_else(|| owner(i)));
+                    actions.push(ViewAction::Select(path));
+                }
             }
         }
 
@@ -4275,7 +4291,7 @@ fn picture_card(
             .max_rect(bar.shrink2(Vec2::new(6.0, 0.0)))
             .layout(egui::Layout::right_to_left(egui::Align::Center)),
     );
-    let look = theme::icon_button(&mut bar, icon::EYE, "Look through this camera");
+    let look = theme::named_icon_button(&mut bar, icon::EYE, "Look through this camera");
     let name = item.name.rsplit('/').next().unwrap_or(&item.name);
     let name = RichText::new(format!("{}  {name}", icon::VIDEO_CAMERA)).size(12.0);
     bar.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {

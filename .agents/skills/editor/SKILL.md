@@ -567,6 +567,9 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `play_game.rs` | what the Play button runs and where the game starts, the link with a running game (Pause, Step) |
 | `after_save.rs` | `[editor] after_save`: the project's command after a save, and the person's Allow |
 | `carried.rs` | the scene's effects in the views, the view through a camera, the selected camera's picture and lines |
+| `parts.rs` | the parts of a prefab instance as entities: their paths, the instance opened around a panel or a command, whose a part is (see "Parts of a prefab instance") |
+| `panels/overrides.rs` | Inspector › Overrides: what an instance changes, part by part, with Apply and Revert |
+| `ui_tests_overrides.rs` | parts edited in place, the list, variants, Replace with prefab |
 | `dress.rs` | what a dropped material is written on (`Target`: an entity or a prefab's part, a submesh or all), why it takes none (`check`) and the ray against a mesh's triangles as drawn, pure, unit-tested |
 | `ops.rs` | arrange operations (align, distribute, array, drop to surface, group delete) — pure, unit-tested |
 | `palette.rs` | command-palette matcher (the app builds the item list from its menus) |
@@ -595,6 +598,48 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `ui_screens.rs`, `panels/ui_screens.rs` | the UI tab (issue #58): edits `ui/*.ui.ron` live — tree (add/duplicate/delete/drag), inspector, preview through the real renderer profile per target (3DS: both screens) and language, focus-order/selection/overflow overlays, issues from `validate` + `audit`; saves when the pointer and keyboard are idle, keeping the leading comments; outside edits reload. Tests: `ui_tests.rs::ui_tab_edits_screens_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
 | `profiler.rs`, `panels/profiler.rs`, `panels/profiler_reports.rs` | the Profiler tab (issues #62, #79): traces A/B from `target/traces/` through `trino-trace`, timeline, frame flame graph, zone and diff tables, live reload, the budget's measured N64 line; the Reports view (live PC frame, `target/perf/` reports) and the A/B view (see "Profiler tab") |
 | `localization.rs`, `panels/localization.rs` | the Localization tab (issue #59): keys × languages from `assets/i18n/*.ron` (default first, pseudo-locales last), cells marked own / fallback (amber) / missing (red), edits written through `write_echo` (comments are not kept), add or remove keys and languages, a pseudo-locale, CSV at `assets/i18n/strings.csv`, `check()` issues with click-to-select, glyph coverage and N64 TMEM per checked font and language measured on a worker; the preview language is editor-wide (UI tab, Play's `TRINO_LANG`). Wide tables page sideways (‹ ›) so the layout audit stays clean. Tests: `ui_tests.rs::localization_tab_edits_the_tables_and_follows_their_files` (GPU, `--ignored --test-threads=1`) |
+
+## Parts of a prefab instance (issue #334, ADR 0103 §6)
+
+- **A part's path** is `[the instance.., parts::PARTS, i, j..]`. `Scene::get` finds nothing there, on purpose.
+  `parts::split` takes it apart, `App::part(path)` says whose it is (`Whose::Prefab(target)` or `Added`) and its name.
+- **A panel or a command that edits entities needs no case for a part.** `App::with_parts` around a panel and
+  `App::run` around a command open the instances concerned (`Library::open_instance`), turn the paths into the
+  opened scene's, and close them after. A new `Cmd` with a path in it goes in `Cmd::each_path` and, when it
+  works on what is there, in `Cmd::works_on` (`parts.rs`), or it finds nothing at a part. One that no override
+  can hold is refused first, by `only_in_prefab`.
+- **`works_on` says which parts are opened**, so give it what the command really works on: the whole
+  selection without what is under another of it (`top_level`), the active entity alone, or the paths it moves
+  and, apart, where to. A destination counted with what moves took the part under it for one of its own, and
+  nothing was opened (a crash in a drag). One that only asks for another command (Create Empty asks for a
+  `Create`) is not in it: opened around the first, the second gets paths of the closed scene.
+- **Outside of that the scene is closed**: never save, resolve or compare inside, never keep a path of the
+  opened scene. A refused close drops the edit; the reason is in `App::part_refused` and in a toast, once.
+- **While an instance is open a path is another entity's**: its parts are under its first child, and its own
+  children come after. Items' owners are the opened paths, so what takes entities only (a box) goes through
+  `App::whole`, and what keeps something by path is keyed with `App::open_instances` too (`Index::select`).
+- **Put no prefab in a document without asking `no_circle`** (drop, paste of entities or of values, the
+  Inspector's Source and Add component, replace, apply).
+- **A prefab's file is not written over unread**: `prefab_text` before an apply and a save. What writes a
+  prefab's file outside of a document's save goes through `write_echo`, which replaces the file whole
+  (`replace_file`; in place where no new file can be put), as materials and most panels' text files do. Not
+  `Doc::save`, particle effects, animation graphs, placeholder models or the manifest. Whatever writes a scene
+  or a prefab calls `AfterSave::saved`.
+- **A dialog that acts on entities chosen when it was opened** goes in `Dialog::names_entities`: it closes when
+  the document changes under it.
+- **An undo or a redo forgets the names of the selected parts** (`Parts::forget_names`): the step brings its
+  selection. `settle_parts` does nothing while the content and the selection are the ones it saw.
+- **An idle frame with a part selected opens nothing** (`Parts::unpacked` counts; `a_selected_part_changes_nothing_by_itself`).
+- **What an instance can not change** is greyed by `theme::lock` with a reason: a new Inspector section of
+  something an `Override` has no field for goes in `inspector::NOT_OF_A_PART`.
+- **An apply is one undo step over two documents**: `Doc::commit_with(Beside)` keeps the prefab file's text before
+  and after; `App::turn_prefab` writes it back, but not over a text that is neither.
+- **A variant** is `DocKind::Prefab { variant: true }`: its scene holds one instance of its base. `Doc::root()` is
+  the root of its parts, `Doc::refs()` how its references are written, `Doc::prefab_in()` what is saved. Ask
+  `is_root(path)`, never `path == [0]`.
+- In tests: an instance starts folded (`app.expanded.insert(path)`), a row's label says what it is (`"cap, a part"`,
+  `"cap, a part changed here"`, `"x, added here"`, `"x, removed here"`), and the second click on an instance in the
+  view takes the part.
 
 ## Large scenes (issue #329, ADR 0099)
 

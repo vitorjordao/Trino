@@ -133,9 +133,13 @@ fn number(text: &str) -> u64 {
 /// All of `text` or none of it: a reader never sees half a file, nor the
 /// next start an empty one after a power cut (it is on the disk before it has
 /// its name, and before anything that names it).
-fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
     let new = path.with_extension("new");
     let wrote = File::create(&new).and_then(|mut f| {
+        // (Who may read and write the old one may the new one.)
+        if let Ok(old) = std::fs::metadata(path) {
+            f.set_permissions(old.permissions())?;
+        }
         f.write_all(text.as_bytes())?;
         f.sync_all()
     });
@@ -480,7 +484,7 @@ impl Keeper {
             let entry = Entry {
                 path: doc.path.clone(),
                 prefab: match doc.kind {
-                    DocKind::Prefab { logical } => Some(logical),
+                    DocKind::Prefab { logical, .. } => Some(logical),
                     DocKind::Scene => None,
                 },
                 file: format!("{}.ron", self.files),
@@ -791,9 +795,18 @@ fn deal(app: &mut App, ctx: &egui::Context, mut left: Vec<Left>, recover: bool) 
 
 fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String> {
     let kind = match &l.prefab {
-        Some(logical) => DocKind::Prefab {
-            logical: logical.clone(),
-        },
+        Some(logical) => {
+            let kept = trino_scene::Prefab::from_ron(&l.text)?;
+            let variant = kept.base.is_some();
+            // (Before anything is opened.)
+            if let Some(there) = app.lib.prefabs.get(logical) {
+                crate::doc::same_sort(logical, variant, there)?;
+            }
+            DocKind::Prefab {
+                logical: logical.clone(),
+                variant,
+            }
+        }
         None => DocKind::Scene,
     };
     let scene = crate::app::parse_doc(&kind, &l.text)?;

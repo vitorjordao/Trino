@@ -73,7 +73,12 @@ fn selected(h: &Harness<'static, App>) -> String {
 }
 
 fn query_row(h: &Harness<'static, App>, name: &str) -> Option<Rect> {
-    let mut all = h.query_all_by_label(name).map(|n| n.rect());
+    // (A part of a prefab's instance says that it is one.)
+    let part = format!("{name}, a part");
+    let all = h
+        .query_all_by_label(name)
+        .chain(h.query_all_by_label(&part));
+    let mut all = all.map(|n| n.rect());
     all.find(|r| r.max.x < 420.0 && r.min.y > 100.0 && r.height() > 20.0)
 }
 
@@ -270,7 +275,16 @@ fn a_prefabs_rows_stay_under_its_root() {
         above(&h, "arm", 1),
         above(&h, "base", 1),
     ] {
+        // Among the parts there is no place for it: it is the instance's own,
+        // after the prefab's.
         drag(&mut h, "one", to);
+        assert_eq!(names(&h), "two lamp here");
+        let lamp = &h.state().doc.scene.entities[1];
+        let says = &lamp.prefab.as_ref().unwrap().overrides;
+        assert_eq!((says.len(), &*says[0].added[0].name), (1, "one"));
+        let rows = ["base", "arm", "bulb"].map(|part| row(&h, part).min.y);
+        assert!(rows.is_sorted(), "{rows:?}");
+        undo(&mut h);
         assert_eq!(names(&h), was);
     }
     // After the last part is after the instance.
@@ -730,7 +744,7 @@ fn a_search_over_ten_thousand_is_made_once() {
 }
 
 /// The text the editor puts on the clipboard.
-fn copied(h: &mut Harness<'static, App>, event: egui::Event) -> String {
+pub fn copied(h: &mut Harness<'static, App>, event: egui::Event) -> String {
     h.event(event);
     for _ in 0..6 {
         h.step();
@@ -1469,7 +1483,8 @@ fn play_asks_the_scene_behind_a_prefab() {
 }
 
 /// A prefab whose file is a variant since a moment ago, which the library has
-/// not heard of: it is not opened, and no whole prefab is written over it.
+/// not heard of: it is opened as what the file is, and no whole prefab is
+/// written over it.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_file_that_has_become_a_variant_is_not_edited_over() {
@@ -1482,16 +1497,27 @@ fn a_file_that_has_become_a_variant_is_not_edited_over() {
     let file = tmp.path().join("prefabs/rows.prefab.ron");
     let variant = Prefab::variant(PrefabInstance::new("prefabs/other")).to_ron();
     let logical = || "prefabs/rows".to_string();
-    for edit in [Cmd::EditPrefab(logical()), Cmd::SavePrefab(logical())] {
+    for open in [true, false] {
+        let edit = match open {
+            true => Cmd::EditPrefab(logical()),
+            false => Cmd::SavePrefab(logical()),
+        };
         std::fs::write(&file, &variant).unwrap();
         h.state_mut().cmds.push(edit);
         let library = &h.state().lib.prefabs[&logical()];
         assert!(library.base.is_none(), "not heard of yet");
         h.run_steps(1);
-        assert!(!h.state().doc.is_prefab());
-        let said = last_error(&h);
-        assert!(said.contains("is a variant of `prefabs/other`"), "{said}");
+        if open {
+            assert!(h.state().doc.is_variant() && !h.state().doc.dirty());
+        } else {
+            assert!(!h.state().doc.is_prefab());
+            let said = last_error(&h);
+            assert!(said.contains("is a variant of `prefabs/other`"), "{said}");
+        }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), variant);
+        if open {
+            command(&mut h, Cmd::ExitPrefab);
+        }
         let whole = Prefab::new(with("rows", new(&["leg"]))).to_ron();
         written(&mut h, &file, &whole);
     }

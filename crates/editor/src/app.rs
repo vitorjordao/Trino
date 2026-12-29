@@ -12,10 +12,10 @@ use eframe::egui::{self, CornerRadius, Margin, RichText, Stroke, Vec2};
 use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
-use trino_scene::clip::{Clip, top_level};
+use trino_scene::clip::{Clip, Refs, top_level};
 use trino_scene::{
-    Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Resolved, Scene,
-    SpriteComponent, resolve,
+    Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Replaced,
+    Resolved, Scene, SpriteComponent, resolve,
 };
 
 use crate::census::Census;
@@ -32,6 +32,16 @@ use crate::theme::{self, c, icon};
 use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
+
+/// What a new variant is of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VariantOf {
+    /// Of the prefab, with what the instance at this path changes in it; the
+    /// instance is the variant's then.
+    Instance(Vec<usize>),
+    /// Of this prefab, with nothing changed yet.
+    Prefab(String),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
@@ -164,7 +174,23 @@ pub enum Cmd {
         at: usize,
     },
     MakePrefab(Vec<usize>, String),
+    /// Instances of a prefab in the place of these entities; `keep`, with what
+    /// is different in each as its overrides.
+    ReplaceWith {
+        paths: Vec<Vec<usize>>,
+        logical: String,
+        keep: bool,
+    },
+    /// A new prefab of this name (without `prefabs/`) that is a variant.
+    MakeVariant(VariantOf, String),
     Unpack(Vec<usize>),
+    /// The part `name` that `instance` does without is in it again, below the
+    /// one at `under` in its tree.
+    PutBack {
+        instance: Vec<usize>,
+        under: Vec<usize>,
+        name: String,
+    },
     EditPrefab(String),
     ExitPrefab,
     Focus(Vec<usize>),
@@ -297,6 +323,12 @@ pub enum Cmd {
     DropToSurface,
     /// Push an instance's overrides into its prefab.
     ApplyOverrides(Vec<usize>),
+    /// Of what the instance changes in its prefab, one thing: written into the
+    /// prefab, or the prefab's own again.
+    ApplyChange(Vec<usize>, trino_scene::Change),
+    RevertChange(Vec<usize>, trino_scene::Change),
+    /// All that these instances change is the prefabs' own again.
+    RevertOverrides(Vec<Vec<usize>>),
     /// The in-memory library prefab changed (in-place editing): write it.
     SavePrefab(String),
     PlayHere,
@@ -523,6 +555,53 @@ fn unused_scene_path(root: &Path, stem: &str) -> PathBuf {
     path
 }
 
+/// Can these be in the document of `kind`? A prefab is in none of its own
+/// parts, however many prefabs down.
+pub(crate) fn no_circle(lib: &Library, kind: &DocKind, entities: &[Entity]) -> Result<(), String> {
+    fn find<'a>(lib: &Library, e: &'a Entity, logical: &str) -> Option<&'a str> {
+        let inst = e.prefab.as_ref();
+        if let Some(i) = inst.filter(|i| lib.contains(&i.path, logical)) {
+            return Some(&i.path);
+        }
+        let says = inst.into_iter().flat_map(|i| &i.overrides);
+        let mut under = says.flat_map(|o| &o.added).chain(&e.children);
+        under.find_map(|e| find(lib, e, logical))
+    }
+    let DocKind::Prefab { logical, .. } = kind else {
+        return Ok(());
+    };
+    match entities.iter().find_map(|e| find(lib, e, logical)) {
+        None => Ok(()),
+        Some(it) if it == logical => Err("a prefab cannot contain itself".into()),
+        Some(it) => Err(format!(
+            "`{it}` has `{logical}` in it, or comes from it: a prefab cannot contain itself"
+        )),
+    }
+}
+
+/// `text` in the place of what `path` has, all of it or none: written beside
+/// and renamed, as autosave does. A link goes on naming the file it did, and a
+/// file that is kept from being written stays. Where no new file can be put
+/// (a folder that only reads, a link to a file that is not there) the text is
+/// written where it is.
+fn replace_file(path: &Path, text: &str) -> std::io::Result<()> {
+    let to = match std::fs::canonicalize(path) {
+        Ok(to) => to,
+        // (Writing through such a link makes the file it names.)
+        Err(_) if std::fs::read_link(path).is_ok() => return std::fs::write(path, text),
+        Err(_) => path.to_path_buf(),
+    };
+    if to.exists() {
+        std::fs::OpenOptions::new().write(true).open(&to)?;
+    }
+    match crate::autosave::write_whole(&to, text) {
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && to.is_file() => {
+            std::fs::write(&to, text)
+        }
+        done => done,
+    }
+}
+
 /// The text of a prefab's file, to open it or to write over it. Not when it can not
 /// be read (the marks of a merge, say): the library still has the one before it.
 pub(crate) fn prefab_text(file: &Path) -> Result<String, String> {
@@ -548,12 +627,11 @@ pub(crate) fn prefab_text(file: &Path) -> Result<String, String> {
 pub(crate) fn parse_doc(kind: &DocKind, text: &str) -> Result<Scene, String> {
     match kind {
         DocKind::Scene => Scene::from_ron(text),
-        DocKind::Prefab { logical } => {
+        DocKind::Prefab { logical, variant } => {
             let prefab = Prefab::from_ron(text)?;
-            crate::doc::not_a_variant(logical, &prefab)?;
-            let mut s = Scene::new(logical.clone());
-            s.entities.push(prefab.root);
-            Ok(s)
+            crate::doc::same_sort(logical, *variant, &prefab)
+                .map_err(|e| format!("{e}: go back to the scene and open it again"))?;
+            Ok(crate::doc::scene_of(logical, &prefab))
         }
     }
 }
@@ -769,6 +847,9 @@ pub struct App {
     pub update: crate::update::Updater,
     /// Why the dialog's command failed: shown in it, which stays open.
     pub dialog_error: Option<String>,
+    /// The content the open dialog was first shown on: the entities it names
+    /// are those of then.
+    pub dialog_of: Option<(u64, u64)>,
     parked_cam: Option<crate::gizmo::OrbitCam>,
     pub asset_sel: Option<AssetSel>,
     /// The scene as the PC sees it (Scene view, picking, inspector).
@@ -800,6 +881,8 @@ pub struct App {
     /// What the panels show of the whole scene, and the tree it is of.
     census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
+    /// The parts of instances that are selected or edited.
+    pub parts: crate::parts::Parts,
     pub hierarchy_filter: String,
     /// The document the Hierarchy's search was typed in (it is cleared
     /// when another scene or a prefab comes to the front).
@@ -823,17 +906,17 @@ pub struct App {
     scene_rev: u64,
     /// The content the views were last told of: (document, library).
     seen: (u64, u64),
-    kept: Kept,
+    pub(crate) kept: Kept,
     kept_game: Kept,
     /// What the Inspector's reference pickers offer.
     pub names: crate::panels::props::Names,
     /// `resolved_game` is a copy of `resolved`.
-    game_is_pc: bool,
+    pub(crate) game_is_pc: bool,
     /// It is of a frame before, when the Game view was last seen.
-    game_behind: bool,
+    pub(crate) game_behind: bool,
     /// What the views look up in `resolved`, and in `resolved_game` when it
     /// is not a copy.
-    index: Index,
+    pub(crate) index: Index,
     index_game: Index,
     /// What the frame did that can grow with the scene.
     #[cfg(test)]
@@ -1329,6 +1412,7 @@ impl App {
             // scripted one (hooks, tests) never touches the network.
             update: crate::update::Updater::new(crate::scenes::interactive()),
             dialog_error: None,
+            dialog_of: None,
             asset_sel: None,
             resolved: Resolved::default(),
             resolved_game: Resolved::default(),
@@ -1348,6 +1432,7 @@ impl App {
             outline: Default::default(),
             census: Default::default(),
             renaming: None,
+            parts: Default::default(),
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
             hierarchy_revealed: None,
@@ -1560,6 +1645,7 @@ impl App {
             physics_cells: self.physics_cells,
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
+            variant: self.doc.is_variant(),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -1655,7 +1741,7 @@ impl App {
 
     /// Bring `resolved` up to the scene as it is, edits of this frame
     /// included.
-    fn resolve_now(&mut self) {
+    pub(crate) fn resolve_now(&mut self) {
         let work = self.resolve_kept();
         if self.game_is_pc && !self.game_behind {
             let to = &mut self.resolved_game;
@@ -1664,6 +1750,10 @@ impl App {
     }
 
     fn resolve_kept(&mut self) -> Work {
+        // (With instances open it is as they were opened, and named for it.)
+        if self.doc.scene.is_open() {
+            return Work::Clocks;
+        }
         self.doc.sync();
         let (content, time) = (self.content(), self.time());
         let from = (&self.doc, &*self.lib);
@@ -1858,8 +1948,7 @@ impl App {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        std::fs::write(&path, &text)
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        replace_file(&path, &text).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
         self.written.insert(path, text);
         Ok(())
     }
@@ -1886,16 +1975,247 @@ impl App {
     /// changed.
     fn save_prefab_file(&mut self, file: PathBuf, prefab: &Prefab) -> Result<(), String> {
         let disk = prefab_text(&file)?;
-        if prefab.base.is_none()
-            && let Ok(there) = Prefab::from_ron(&disk)
-        {
-            crate::doc::not_a_variant(&file.display().to_string(), &there)?;
+        if let Ok(there) = Prefab::from_ron(&disk) {
+            let name = file.display().to_string();
+            crate::doc::same_sort(&name, prefab.base.is_some(), &there)?;
         }
         let text = prefab.to_ron_over(&disk);
         self.write_echo(file.clone(), text.clone())?;
         self.after_save.saved(&file);
         self.warn_lost(&file, &trino_scene::lost_comments(&disk, &text));
         Ok(())
+    }
+
+    /// Give the prefab of the instance at `path` what the instance changes in
+    /// it: `change`, or all. The prefab's file is written, every instance
+    /// follows, and the two are one undo step (ADR 0103).
+    fn apply_to_prefab(&mut self, path: &[usize], change: Option<&Change>) -> Result<(), String> {
+        // (What was edited before it is a step of its own.)
+        self.doc.commit(true);
+        let entity = self.doc.scene.get(path).cloned();
+        let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
+        let of = instance.ok_or("not a prefab instance")?.path.clone();
+        // (Asked first: once applied, the instance has none left.)
+        let file = Library::prefab_file(Path::new(""), &of);
+        let text = prefab_text(&file)?;
+        // (The watcher may not have said so yet: the undo takes away the file
+        // that this makes again.)
+        let was = file.exists().then_some(text);
+        let known = self.lib.prefabs.get(&of).cloned();
+        let refs = self.doc.refs();
+        let (lib, scene) = (&mut *self.lib, &mut self.doc.scene);
+        let mut give = |scene: &mut Scene| match change {
+            Some(change) => lib.apply_change_to_prefab(scene, path, change),
+            None => lib.apply_overrides_to_prefab(scene, path),
+        };
+        let given = match refs {
+            Refs::Prefab => trino_scene::prefab_as_scene(scene, give)?,
+            Refs::Scene => give(scene)?,
+        };
+        let logical = given.prefab;
+        let file = Library::prefab_file(Path::new(""), &logical);
+        if let Err(e) = self.save_prefab_file(file.clone(), &given.content) {
+            // The file does not have them: the instance does, still.
+            if let (Some(was), Some(e)) = (entity, self.doc.scene.get_mut(path)) {
+                *e = was;
+            }
+            if let Some(known) = known {
+                self.lib.insert_prefab(logical, known);
+            }
+            return Err(e);
+        }
+        if was.is_none() {
+            let gone = format!("{} was gone, and is written again", file.display());
+            self.log.warn(gone);
+        }
+        let now = std::fs::read_to_string(&file).ok();
+        self.doc.commit_with(crate::doc::Beside {
+            logical: logical.clone(),
+            file,
+            was,
+            now,
+            known: known.map(Box::new),
+        });
+        for s in given.stale {
+            self.log.warn(format!("dropped stale override `{s}`"));
+        }
+        for s in given.unfit {
+            self.log.warn(format!("changed nothing in the prefab: {s}"));
+        }
+        for s in &given.kept {
+            self.log.warn(format!("stays on the instance: {s}"));
+        }
+        for s in given.breaks {
+            self.log
+                .warn(format!("wrong from now on, by this change: {s}"));
+        }
+        let what = change.map_or("overrides".to_string(), Change::to_string);
+        let mut said = format!("{} {what} applied to {logical}", icon::PACKAGE);
+        said.push_str(match given.kept.is_empty() {
+            false => ": what it has no place for stays on the instance",
+            true => " — every instance follows",
+        });
+        self.log.toast(Level::Ok, said);
+        Ok(())
+    }
+
+    /// The step just undone or redone wrote a prefab too: its file has the
+    /// text from before again, if nothing else was written there since.
+    fn turn_prefab(&mut self) {
+        // (The step brought its own selection: the parts it names are those at
+        // its paths.)
+        self.parts.forget_names(self.doc.id());
+        let Some(beside) = self.doc.take_asked() else {
+            return;
+        };
+        let logical = beside.logical;
+        let file = beside.file.clone();
+        let removes = beside.was.is_none();
+        let there = std::fs::read_to_string(&beside.file).ok();
+        let done = if there != beside.now {
+            Err("it changed since".to_string())
+        } else {
+            // The text goes back as it was, whether it opens or not, and a
+            // file that was not there goes.
+            let was = beside.was.as_deref();
+            let was = was.and_then(|t| Prefab::from_ron(t).ok());
+            let done = match beside.was {
+                Some(text) => self.write_echo(beside.file, text),
+                None => std::fs::remove_file(&beside.file)
+                    .map_err(|e| format!("cannot remove {}: {e}", beside.file.display())),
+            };
+            done.map(|()| was.or(beside.known.map(|p| *p)))
+        };
+        match done {
+            Ok(was) => {
+                // (The command is given no file that is not there.)
+                if !removes {
+                    self.after_save.saved(&file);
+                }
+                if let Some(was) = was {
+                    self.lib.insert_prefab(logical, was);
+                }
+            }
+            Err(why) => self.log.toast(
+                Level::Warn,
+                format!("{logical} stays as it is, only the scene changed: {why}"),
+            ),
+        }
+    }
+
+    /// The logical path of a new prefab called `name`.
+    fn new_prefab(&self, name: &str) -> Result<String, String> {
+        if Named::of(name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
+            return Err(format!("`{name}` is not a valid prefab name"));
+        }
+        let logical = format!("prefabs/{name}");
+        let file = Library::prefab_file(Path::new(""), &logical);
+        if self.lib.prefabs.contains_key(&logical) || file.exists() {
+            return Err(format!("{logical} already exists"));
+        }
+        Ok(logical)
+    }
+
+    fn make_variant(&mut self, of: VariantOf, name: &str) -> Result<(), String> {
+        let logical = self.new_prefab(name)?;
+        let mut undo = None;
+        let (prefab, notes) = match of {
+            VariantOf::Prefab(base) => {
+                if let Some(why) = self.lib.broken(&base) {
+                    return Err(format!("prefab `{base}`: {why}"));
+                }
+                (Prefab::variant(PrefabInstance::new(base)), Vec::new())
+            }
+            VariantOf::Instance(path) => {
+                let refs = self.doc.refs();
+                let (lib, scene) = (&mut *self.lib, &mut self.doc.scene);
+                undo = scene.get(&path).cloned().map(|e| (path.clone(), e));
+                let mut make = |scene: &mut Scene| lib.make_variant(scene, &path, &logical);
+                let given = match refs {
+                    Refs::Prefab => trino_scene::prefab_as_scene(scene, make)?,
+                    Refs::Scene => make(scene)?,
+                };
+                let breaks = given.breaks.iter();
+                let breaks = breaks.map(|b| format!("wrong from now on, by this change: {b}"));
+                let missed = [given.stale, given.unfit, given.kept].concat();
+                let missed = missed
+                    .into_iter()
+                    .map(|m| format!("not in the variant: {m}"));
+                (given.content, missed.chain(breaks).collect())
+            }
+        };
+        let file = Library::prefab_file(Path::new(""), &logical);
+        if let Err(e) = self.write_echo(file.clone(), prefab.to_ron()) {
+            self.lib.prefabs.remove(&logical);
+            self.lib.derive_variants();
+            if let Some((path, was)) = undo
+                && let Some(e) = self.doc.scene.get_mut(&path)
+            {
+                *e = was;
+            }
+            return Err(e);
+        }
+        self.after_save.saved(&file);
+        let base = prefab.base.as_ref().map_or("", |b| &b.path);
+        let said = format!("{} created {logical}, a variant of {base}", icon::PACKAGE);
+        self.log.toast(Level::Ok, said);
+        for note in notes {
+            self.log.warn(note);
+        }
+        self.lib.insert_prefab(logical.clone(), prefab);
+        // (Made from Assets, it is what the Inspector shows.)
+        if undo.is_none() {
+            self.asset_sel = Some(AssetSel::Prefab(logical));
+            self.doc.select_only(None);
+        }
+        Ok(())
+    }
+
+    /// Put instances of `logical` in `scene`, the document's or a copy of it.
+    fn replace(
+        &self,
+        scene: &mut Scene,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<Vec<Replaced>, String> {
+        if paths.is_empty() {
+            return Err("nothing selected".into());
+        }
+        if paths.iter().any(|p| self.doc.is_root(p)) {
+            return Err("the prefab root cannot be replaced".into());
+        }
+        let mut one = Entity::new("");
+        one.prefab = Some(PrefabInstance::new(logical));
+        self.no_circle(&[one])?;
+        let put = |s: &mut Scene| self.lib.replace_with(s, paths, logical, keep);
+        match self.doc.refs() {
+            Refs::Prefab => trino_scene::prefab_as_scene(scene, put),
+            Refs::Scene => put(scene),
+        }
+    }
+
+    /// What [`Cmd::ReplaceWith`] would do, or why it can not.
+    pub fn replace_report(
+        &mut self,
+        paths: &[Vec<usize>],
+        logical: &str,
+        keep: bool,
+    ) -> Result<Vec<Replaced>, String> {
+        // (What is under another one goes with it: as the command does.)
+        let paths = &top_level(paths);
+        for path in paths {
+            self.only_in_prefab(path, "replace it")?;
+        }
+        self.look_with_parts(paths, |app, paths| {
+            let mut copy = app.doc.scene.clone();
+            app.replace(&mut copy, paths, logical, keep)
+        })
+    }
+
+    /// [`no_circle`] for the open document.
+    fn no_circle(&self, entities: &[Entity]) -> Result<(), String> {
+        no_circle(&self.lib, &self.doc.kind, entities)
     }
 
     /// Say which comments of a file a save could not keep.
@@ -2327,7 +2647,8 @@ impl App {
         }
     }
 
-    pub(crate) fn run(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
+    /// `cmd`, by [`run`](Self::run): the paths in it are the scene's as it is.
+    pub(crate) fn run_one(&mut self, cmd: Cmd, ctx: &egui::Context) -> Result<(), String> {
         match cmd {
             Cmd::Select(path) => {
                 // Selecting an entity or nothing leaves the asset shown in
@@ -2344,7 +2665,10 @@ impl App {
                 self.doc.toggle(path);
                 self.asset_sel = None;
             }
-            Cmd::SelectMany(paths) => {
+            Cmd::SelectMany(mut paths) => {
+                // (A box around an instance has its parts in it.)
+                let whole: HashSet<Vec<usize>> = paths.iter().cloned().collect();
+                paths.retain(|p| crate::parts::split(p).is_none_or(|(i, _)| !whole.contains(i)));
                 let n = paths.len();
                 self.doc.select_many(paths);
                 if n > 0 {
@@ -2361,9 +2685,7 @@ impl App {
             }
             Cmd::DeleteSelection => {
                 let mut sel = self.doc.selection();
-                if self.doc.is_prefab() {
-                    sel.retain(|p| p != &[0]);
-                }
+                sel.retain(|p| !self.doc.is_root(p));
                 if sel.is_empty() {
                     return Err("the prefab root cannot be deleted".into());
                 }
@@ -2461,50 +2783,28 @@ impl App {
                     crate::ops::drop_to_surface(&mut self.doc.scene, &path, own, &others);
                 }
             }
-            Cmd::ApplyOverrides(path) => {
-                let entity = self.doc.scene.get(&path).cloned();
-                let instance = entity.as_ref().and_then(|e| e.prefab.as_ref());
-                // (Asked first: once applied, the instance has none left.)
-                if let Some(inst) = instance {
-                    prefab_text(&Library::prefab_file(Path::new(""), &inst.path))?;
-                }
-                let known = instance.and_then(|i| self.lib.prefabs.get(&i.path));
-                let known = known.cloned();
-                let given = self
-                    .lib
-                    .apply_overrides_to_prefab(&mut self.doc.scene, &path)?;
-                let logical = given.prefab;
-                let file = Library::prefab_file(Path::new(""), &logical);
-                if let Err(e) = self.save_prefab_file(file, &given.content) {
-                    // The file does not have them: the instance does, still.
-                    if let (Some(was), Some(e)) = (entity, self.doc.scene.get_mut(&path)) {
-                        *e = was;
+            Cmd::ApplyOverrides(path) => self.apply_to_prefab(&path, None)?,
+            Cmd::ApplyChange(path, change) => self.apply_to_prefab(&path, Some(&change))?,
+            Cmd::RevertChange(path, change) => {
+                let mut e = self.doc.scene.own(&path);
+                let inst = e.as_mut().and_then(|e| e.prefab.as_mut());
+                let taken = inst.and_then(|i| i.take(&change));
+                taken.ok_or("the instance does not change that any more")?;
+            }
+            Cmd::RevertOverrides(paths) => {
+                let mut n = 0;
+                for path in &paths {
+                    let mut e = self.doc.scene.own(path);
+                    if let Some(inst) = e.as_mut().and_then(|e| e.prefab.as_mut()) {
+                        n += usize::from(!inst.overrides.is_empty());
+                        inst.overrides.clear();
                     }
-                    if let Some(known) = known {
-                        self.lib.insert_prefab(logical, known);
-                    }
-                    return Err(e);
                 }
-                for s in given.stale {
-                    self.log.warn(format!("dropped stale override `{s}`"));
+                if n == 0 {
+                    return Err("nothing selected changes its prefab".into());
                 }
-                for s in given.unfit {
-                    self.log.warn(format!("changed nothing in the prefab: {s}"));
-                }
-                for s in given.kept {
-                    self.log.warn(format!("stays on the instance: {s}"));
-                }
-                for s in given.breaks {
-                    self.log
-                        .warn(format!("wrong from now on, by this change: {s}"));
-                }
-                self.log.toast(
-                    Level::Ok,
-                    format!(
-                        "{} overrides applied to {logical} — every instance follows",
-                        icon::PACKAGE
-                    ),
-                );
+                let of = if n == 1 { "instance" } else { "instances" };
+                self.log.info(format!("{n} {of} as the prefab again"));
             }
             Cmd::SavePrefab(logical) => {
                 let prefab = self
@@ -2566,11 +2866,8 @@ impl App {
             Cmd::Create { parent, entity } => {
                 let mut entity = *entity;
                 // Prefab documents have exactly one root.
-                let parent = if self.doc.is_prefab() && parent.is_none() {
-                    Some(vec![0])
-                } else {
-                    parent
-                };
+                let parent = parent.or(self.doc.is_prefab().then(|| self.doc.root()));
+                self.no_circle(std::slice::from_ref(&entity))?;
                 entity.name = self.doc.scene.unique_name(&entity.name);
                 let path = self
                     .doc
@@ -2584,7 +2881,7 @@ impl App {
                 self.asset_sel = None;
             }
             Cmd::Delete(path) => {
-                if self.doc.is_prefab() && path == [0] {
+                if self.doc.is_root(&path) {
                     return Err("the prefab root cannot be deleted".into());
                 }
                 let e = self.doc.scene.remove(&path).ok_or("nothing to delete")?;
@@ -2595,41 +2892,80 @@ impl App {
             Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
             Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MakePrefab(path, name) => {
-                if Named::of(&name, "prefabs", self.lib.prefabs.keys()) != Named::Good {
-                    return Err(format!("`{name}` is not a valid prefab name"));
-                }
-                let logical = format!("prefabs/{name}");
-                // (A file that can not be read is not in the library.)
-                let file = Library::prefab_file(Path::new(""), &logical);
-                if self.lib.prefabs.contains_key(&logical) || file.exists() {
-                    return Err(format!("{logical} already exists"));
-                }
+                let logical = self.new_prefab(&name)?;
                 let prefab = self.lib.make_prefab(&mut self.doc.scene, &path, &logical)?;
+                let file = Library::prefab_file(Path::new(""), &logical);
                 self.write_echo(file.clone(), prefab.to_ron())?;
                 self.after_save.saved(&file);
                 self.log
                     .toast(Level::Ok, format!("{} created {logical}", icon::PACKAGE));
             }
+            Cmd::MakeVariant(of, name) => self.make_variant(of, &name)?,
+            Cmd::ReplaceWith {
+                paths,
+                logical,
+                keep,
+            } => {
+                let mut scene = std::mem::replace(&mut *self.doc.scene, Scene::new(""));
+                let done = self.replace(&mut scene, &paths, &logical, keep);
+                *self.doc.scene = scene;
+                let done = done?;
+                for r in &done {
+                    for lost in &r.lost {
+                        self.log.warn(format!("{}: {lost}", r.entity));
+                    }
+                }
+                let n = done.len();
+                let are = if n == 1 {
+                    "entity is an instance"
+                } else {
+                    "entities are instances"
+                };
+                let said = format!("{} {n} {are} of {logical}", icon::PACKAGE);
+                self.log.toast(Level::Ok, said);
+            }
             Cmd::Unpack(path) => {
                 let unpack = |s: &mut Scene| self.lib.unpack(s, &path);
-                if self.doc.is_prefab() {
-                    trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?;
-                } else {
-                    unpack(&mut self.doc.scene)?;
-                }
+                match self.doc.refs() {
+                    Refs::Prefab => trino_scene::prefab_as_scene(&mut self.doc.scene, unpack)?,
+                    Refs::Scene => unpack(&mut self.doc.scene)?,
+                };
                 self.collapsed.remove(&path);
                 self.log
                     .toast(Level::Ok, "prefab unpacked (instance made real)");
             }
+            Cmd::PutBack {
+                instance,
+                under,
+                name,
+            } => {
+                let tree = self.part_tree(&instance).ok_or("the instance is gone")?;
+                let mut at = tree;
+                let mut target = String::new();
+                for i in under {
+                    at = at.children.get(i).ok_or("the part is gone")?;
+                    target = format!("{target}{}/", at.name);
+                }
+                target.push_str(&name);
+                let mut e = self.doc.scene.own(&instance);
+                let inst = e.as_mut().and_then(|e| e.prefab.as_mut());
+                let all = &mut inst.ok_or("the instance is gone")?.overrides;
+                let was = all.len();
+                all.retain(|o| !(o.removed && o.target.trim_matches('/') == target));
+                if all.len() == was {
+                    return Err(format!("`{target}` is not out of the instance"));
+                }
+            }
             Cmd::EditPrefab(logical) => {
-                let known = self.lib.prefabs.get(&logical);
-                crate::doc::not_a_variant(&logical, known.ok_or("unknown prefab")?)?;
+                if !self.lib.prefabs.contains_key(&logical) {
+                    return Err(format!("unknown prefab `{logical}`"));
+                }
+                if let Some(why) = self.lib.broken(&logical) {
+                    return Err(format!("`{logical}` can not be opened: {why}"));
+                }
                 let path = Library::prefab_file(Path::new(""), &logical);
                 // (Asked before anything moves.)
-                if let Ok(there) = Prefab::from_ron(&prefab_text(&path)?) {
-                    // (It may be one that the library has not read yet.)
-                    crate::doc::not_a_variant(&logical, &there)?;
-                }
+                prefab_text(&path)?;
                 if self.doc.is_prefab() {
                     self.run(Cmd::ExitPrefab, ctx)?;
                 }
@@ -2643,6 +2979,9 @@ impl App {
                 self.scene_view.look_through(None);
                 self.parked_cam = Some(self.scene_view.cam);
                 self.asset_sel = None;
+                if self.doc.is_variant() {
+                    self.expanded.insert(vec![0]);
+                }
                 // Frame the prefab once it has been resolved this frame.
                 self.cmds.push(Cmd::Focus(vec![0]));
                 self.log.info(format!(
@@ -2679,9 +3018,11 @@ impl App {
                 let mut parent = self.doc.sel.active().cloned();
                 parent.as_mut().map(Vec::pop);
                 let mut parent = parent.filter(|p| !p.is_empty());
-                if self.doc.is_prefab() && parent.is_none() {
-                    parent = Some(vec![0]);
+                if self.doc.is_prefab() {
+                    let root = self.doc.root();
+                    parent = parent.filter(|p| p.starts_with(&root)).or(Some(root));
                 }
+                self.no_circle(&clip.entities)?;
                 let refs = self.doc.refs();
                 let scene = &mut self.doc.scene;
                 let new = clip.paste(scene, parent.as_deref(), usize::MAX, refs, &self.lib);
@@ -2709,6 +3050,7 @@ impl App {
             }
             Cmd::Open(d) => {
                 self.dialog_error = None;
+                self.dialog_of = None;
                 self.dialog = Some(d);
             }
             // On an entity, a material is its model's.
@@ -2764,12 +3106,7 @@ impl App {
                         return Err(format!("{l} is a material: drop it on a model"));
                     }
                 };
-                if let (AssetPayload::Prefab(l), DocKind::Prefab { logical }) =
-                    (&payload, &self.doc.kind)
-                    && l == logical
-                {
-                    return Err("a prefab cannot contain itself".into());
-                }
+                self.no_circle(std::slice::from_ref(&entity))?;
                 self.cmds.push(Cmd::Create {
                     parent: None,
                     entity: Box::new(entity),
@@ -3186,7 +3523,8 @@ impl App {
                 let through = self.scene_view.through().filter(|t| !t.left(&cam));
                 // (The view's own has no roll; the camera's may.)
                 let (eye, rotation) = match through {
-                    Some(t) if t.path == path => {
+                    // (Both of the scene with the parts open, or without.)
+                    Some(t) if self.as_open(&t.path) == path => {
                         let name = t.name();
                         self.log.info(format!("the view is through {name} already"));
                         return Ok(());
@@ -3263,16 +3601,10 @@ impl App {
             }
             Cmd::Rename => {
                 if let Some(sel) = self.doc.sel.active().cloned() {
-                    let name = self
-                        .doc
-                        .scene
-                        .get(&sel)
-                        .map(|e| e.name.clone())
-                        .unwrap_or_default();
                     // Its row must be drawn to hold the field: open the
                     // groups above it.
                     self.open_ancestors(&sel);
-                    self.renaming = Some((sel, name));
+                    self.start_rename(&sel);
                     self.focus_tab = Some(Tab::Hierarchy);
                 }
             }
@@ -3298,11 +3630,13 @@ impl App {
             Cmd::Undo => {
                 if self.doc.undo() {
                     self.log.info("undo");
+                    self.turn_prefab();
                 }
             }
             Cmd::Redo => {
                 if self.doc.redo() {
                     self.log.info("redo");
+                    self.turn_prefab();
                 }
             }
         }
@@ -3502,12 +3836,11 @@ impl App {
         self.written
             .insert(path.to_path_buf(), doc.disk_text.to_string());
         self.after_save.saved(path);
-        if let DocKind::Prefab { logical } = &doc.kind
-            && let Some(root) = doc.scene.entities.first()
+        if let DocKind::Prefab { logical, .. } = &doc.kind
+            && let Some(prefab) = doc.prefab_in()
         {
             // (With the variants that come from it.)
-            self.lib
-                .insert_prefab(logical.clone(), Prefab::new(root.clone()));
+            self.lib.insert_prefab(logical.clone(), prefab);
         }
         self.warn_lost(path, &lost);
         Ok(())
@@ -3558,7 +3891,7 @@ impl App {
     /// Copies of entities, each beside its own and `dx` along X from it.
     fn duplicate(&mut self, mut paths: Vec<Vec<usize>>, dx: f32) -> Result<(), String> {
         if self.doc.is_prefab() {
-            paths.retain(|p| p != &[0]);
+            paths.retain(|p| !self.doc.is_root(p));
             if paths.is_empty() {
                 return Err("duplicate the prefab's children, not its root".into());
             }
@@ -3580,7 +3913,7 @@ impl App {
         to: Option<Vec<usize>>,
         at: usize,
     ) -> Result<(), String> {
-        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| p == &[0])) {
+        if self.doc.is_prefab() && (to.is_none() || paths.iter().any(|p| self.doc.is_root(p))) {
             return Err("a prefab has a single root".into());
         }
         // The active entity stays the active one.
@@ -3588,7 +3921,10 @@ impl App {
         let active = top_level(&paths).iter().position(|p| p == active);
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
-        if let Some(active) = active {
+        if new.is_empty() {
+            return Err("nothing to move: it is not there any more".into());
+        }
+        if let Some(active) = active.filter(|a| *a < new.len()) {
             new[..=active].rotate_right(1);
         }
         self.doc.select_many(new);
@@ -3633,7 +3969,8 @@ impl App {
         if let Some(text) = pasted {
             if let Some((PasteTo::Values(part, selection), _)) = self.pasting.take() {
                 if selection == self.doc.sel.rev() {
-                    self.paste_values(&part, &text);
+                    let frame = ctx.cumulative_frame_nr();
+                    self.with_parts(frame, false, |app| app.paste_values(&part, &text));
                 } else {
                     let says = "nothing was pasted: the selection is another one now";
                     self.log.toast(Level::Warn, says);
@@ -3652,9 +3989,26 @@ impl App {
 
     /// The clipboard's `text` onto `part` of the entities selected.
     fn paste_values(&mut self, part: &crate::multi::clip::Part, text: &str) {
-        let schema = self.lib.props_schema.as_ref();
         let paths = self.doc.selection();
+        let at = |e: &Vec<usize>| Some((e.clone(), self.doc.scene.get(e)?.clone()));
+        let was: Vec<_> = match self.doc.is_prefab() {
+            true => paths.iter().filter_map(at).collect(),
+            false => Vec::new(),
+        };
+        let schema = self.lib.props_schema.as_ref();
         let pasted = crate::multi::clip::paste(&mut self.doc.scene, &paths, part, text, schema);
+        // (A prefab pasted may be one the document is in.)
+        let now = was
+            .iter()
+            .filter_map(|(p, _)| self.doc.scene.get(p).cloned());
+        if let Err(why) = self.no_circle(&now.collect::<Vec<_>>()) {
+            for (path, was) in was {
+                if let Some(e) = self.doc.scene.get_mut(&path) {
+                    *e = was;
+                }
+            }
+            return self.log.toast(Level::Error, why);
+        }
         let (level, says) = match pasted {
             Ok(p) => (
                 if p.refused.is_empty() {
@@ -4006,6 +4360,11 @@ impl App {
                 ) {
                     self.cmds.push(Cmd::MoveToView);
                 }
+                let replace = "Replace With Prefab…";
+                if item(ui, sel.is_some(), icon::SWAP, replace, "") {
+                    let dialog = Dialog::replace_with(self.doc.selection());
+                    self.cmds.push(Cmd::Open(dialog));
+                }
                 if item(
                     ui,
                     sel.is_some(),
@@ -4340,7 +4699,7 @@ impl App {
                     ui.label(RichText::new(icon::CUBE_TRANSPARENT).color(c::TEXT_WEAK));
                     ui.label(RichText::new(&self.doc.scene.name).family(theme::bold()));
                 }
-                DocKind::Prefab { logical } => {
+                DocKind::Prefab { logical, .. } => {
                     let parked = self
                         .parked
                         .as_ref()
@@ -4363,6 +4722,11 @@ impl App {
                         c::PREFAB,
                         c::PREFAB.gamma_multiply(0.15),
                     );
+                    let base = self.doc.prefab_in().and_then(|p| p.base);
+                    if let Some(base) = base {
+                        let of = format!("a variant of {}", base.path);
+                        ui.label(RichText::new(of).size(12.0).color(c::TEXT_FAINT));
+                    }
                 }
             }
             let dirty = self.doc.dirty();
@@ -4754,6 +5118,9 @@ impl App {
             Cmd::DuplicateInPlace,
         );
         add("Delete selection".into(), "Del", Cmd::DeleteSelection);
+        let replace = Dialog::replace_with(self.doc.selection());
+        let label = "Replace selection with prefab…";
+        add(label.into(), "GameObject", Cmd::Open(replace));
         add("Drop to surface".into(), "End", Cmd::DropToSurface);
         add("Array…".into(), "Arrange", Cmd::Open(Dialog::array()));
         for (axis, name) in [(0, "X"), (1, "Y"), (2, "Z")] {
@@ -6395,6 +6762,7 @@ impl eframe::App for App {
             self.tally = Tally::default();
         }
         let work = self.resolve_kept();
+        self.settle_parts();
         let content = self.content();
         // The Scene view goes with the camera it looks through, wherever the
         // edits took it.
@@ -6531,6 +6899,8 @@ impl eframe::App for App {
                 crate::dialogs::Outcome::Run(cmd) => match self.run(*cmd, &ctx) {
                     Ok(()) => self.dialog_error = None,
                     Err(e) => {
+                        // (What it left changed is none of another's doing.)
+                        self.dialog_of = None;
                         self.dialog_error = Some(e);
                         self.dialog = Some(d);
                     }
@@ -6757,125 +7127,15 @@ impl egui_dock::TabViewer for TabView<'_> {
                 } else {
                     ViewKind::Game
                 };
-                if kind == ViewKind::Game {
-                    // The HUD's audio line: the totals' worker runs while
-                    // the Game view shows.
-                    let key =
-                        crate::audio::key(&app.project.manifest_path(), app.project.generation);
-                    app.audio.totals(ui.ctx(), &app.project.assets_dir(), key);
-                    // And its assets RAM line (issue #56): the memory plans.
-                    let _ = app.groups.plans(
-                        ui.ctx(),
-                        &app.project.assets_dir(),
-                        app.project.generation,
-                    );
-                    app.census();
-                }
                 if kind == ViewKind::Game && app.game_behind {
                     app.follow_game(Work::All);
                 }
-                let (resolved, index) = match kind {
-                    ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
-                    ViewKind::Game => (&app.resolved_game, &mut app.index_game),
-                    ViewKind::Scene => (&app.resolved, &mut app.index),
-                };
-                index.select(
-                    resolved,
-                    app.doc.sel.active().map(Vec::as_slice),
-                    app.doc.sel.others(),
-                );
-                let (index, kept) = match kind {
-                    ViewKind::Game if !app.game_is_pc => (&app.index_game, &app.kept_game),
-                    _ => (&app.index, &app.kept),
-                };
-                let input = ViewInput {
-                    scene: &app.doc.scene,
-                    resolved,
-                    project: &app.project,
-                    selected: app.doc.sel.active().map(Vec::as_slice),
-                    extra: app.doc.sel.others(),
-                    index,
-                    rev: app.rev,
-                    scene_rev: app.scene_rev,
-                    content: kept.content(),
-                    animate: app.animate,
-                    lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
-                    budgets: app.budgets.as_ref().map(|b| &b.1),
-                    tmem: Some(&app.project.tmem),
-                    water: (app.water_time(), app.ripples.as_slice()),
-                    audio: app.audio.totals.as_ref().map(|(_, t)| t),
-                    quality: Some(&app.quality.table),
-                    memory: (app.groups.ready_plans()).map(|p| (p, &app.census.1.groups[..])),
-                    stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
-                    ships: app.ships,
-                    scene_path: &app.doc.path,
-                    physics_cells: app.physics_cells,
-                    props_schema: app.lib.props_schema.as_ref(),
-                    prefab: app.doc.is_prefab(),
-                    lib: &app.lib,
-                    particles: &app.particles,
-                    effects: app.effects,
-                    access: app.access.view(),
-                    captions: Some((
-                        &app.access.caption,
-                        &app.localization.langs,
-                        app.localization.preview.as_deref(),
-                    )),
-                };
-                if kind == ViewKind::Game {
-                    // The previewed preset, as the Quality tab defines it.
-                    let q = app.quality.get(app.game_view.quality);
-                    app.game_view.preview_quality(q);
-                }
-                let view = if kind == ViewKind::Scene {
-                    &mut app.scene_view
+                let frame = ui.ctx().cumulative_frame_nr();
+                // (A Game view of a console has a scene of its own.)
+                if kind == ViewKind::Scene || app.game_is_pc {
+                    app.with_parts(frame, true, |app| view_tab(app, ui, kind));
                 } else {
-                    &mut app.game_view
-                };
-                let actions = view.show(ui, &input);
-                for a in actions {
-                    match a {
-                        ViewAction::Select(p) => app.cmds.push(Cmd::Select(p)),
-                        ViewAction::ToggleSelect(p) => app.cmds.push(Cmd::ToggleSelect(p)),
-                        ViewAction::SelectMany(mut ps, add) => {
-                            // Shift or Ctrl: the box joins the selection,
-                            // which keeps its active entity.
-                            if add {
-                                let mut all = app.doc.selection();
-                                let had: std::collections::HashSet<Vec<usize>> =
-                                    all.iter().cloned().collect();
-                                all.extend(ps.into_iter().filter(|p| !had.contains(p)));
-                                ps = all;
-                            }
-                            app.cmds.push(Cmd::SelectMany(ps));
-                        }
-                        ViewAction::SetTransforms(edits) => {
-                            for (path, t) in edits {
-                                if let Some(mut e) = app.doc.scene.own(&path) {
-                                    e.transform = t;
-                                }
-                            }
-                        }
-                        ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
-                        ViewAction::SaveSnapSteps => app.save_snap_steps(),
-                        ViewAction::Drop(payload, at) => {
-                            app.cmds.push(Cmd::AddAsset(payload, Some(at)))
-                        }
-                        ViewAction::PutMaterial(target, material) => {
-                            app.cmds.push(Cmd::PutMaterial(target, material))
-                        }
-                        ViewAction::Refused(why) => app.log.toast(Level::Error, why),
-                        ViewAction::ToggleAnimate => app.animate = !app.animate,
-                        ViewAction::ToggleEffects => app.effects = !app.effects,
-                        ViewAction::LookThrough(to) => app.cmds.push(Cmd::LookThrough(to)),
-                        ViewAction::OpenBudget => {
-                            app.cmds.push(Cmd::Select(None));
-                            app.scroll_to_budget = true;
-                        }
-                        ViewAction::RecordPlay => app.record_play_here(),
-                        ViewAction::SaveRecording(bytes) => app.save_recording(&bytes),
-                        ViewAction::ReplayFile(path) => app.replay_here(&path),
-                    }
+                    view_tab(app, ui, kind);
                 }
             }
             Tab::Level => {
@@ -6889,7 +7149,10 @@ impl egui_dock::TabViewer for TabView<'_> {
                 crate::anim_panel::ui(app, ui)
             }
             Tab::Hierarchy => crate::panels::hierarchy::ui(app, ui),
-            Tab::Inspector => crate::panels::inspector::ui(app, ui),
+            Tab::Inspector => {
+                let frame = ui.ctx().cumulative_frame_nr();
+                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui))
+            }
             Tab::Assets => crate::panels::assets::ui(app, ui),
             Tab::Mixer => crate::panels::mixer::ui(app, ui),
             Tab::Quality => crate::panels::quality::ui(app, ui),
@@ -6903,6 +7166,125 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Profiler => crate::panels::profiler::ui(app, ui),
             Tab::Net => crate::panels::net::ui(app, ui),
             Tab::Saves => crate::panels::saves::ui(app, ui),
+        }
+    }
+}
+
+/// The Scene or the Game view, and what is done in it.
+fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
+    if kind == ViewKind::Game {
+        // The HUD's audio line: the totals' worker runs while
+        // the Game view shows.
+        let key = crate::audio::key(&app.project.manifest_path(), app.project.generation);
+        app.audio.totals(ui.ctx(), &app.project.assets_dir(), key);
+        // And its assets RAM line (issue #56): the memory plans.
+        let _ = app
+            .groups
+            .plans(ui.ctx(), &app.project.assets_dir(), app.project.generation);
+        app.census();
+    }
+    let open = app.open_instances();
+    let (resolved, index) = match kind {
+        ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
+        ViewKind::Game => (&app.resolved_game, &mut app.index_game),
+        ViewKind::Scene => (&app.resolved, &mut app.index),
+    };
+    index.select(
+        resolved,
+        &open,
+        app.doc.sel.active().map(Vec::as_slice),
+        app.doc.sel.others(),
+    );
+    let (index, kept) = match kind {
+        ViewKind::Game if !app.game_is_pc => (&app.index_game, &app.kept_game),
+        _ => (&app.index, &app.kept),
+    };
+    let input = ViewInput {
+        scene: &app.doc.scene,
+        resolved,
+        project: &app.project,
+        selected: app.doc.sel.active().map(Vec::as_slice),
+        extra: app.doc.sel.others(),
+        index,
+        rev: app.rev,
+        scene_rev: app.scene_rev,
+        content: kept.content(),
+        animate: app.animate,
+        lod_preview: app.lod_preview.as_ref().map(|(p, d)| (p.as_slice(), *d)),
+        budgets: app.budgets.as_ref().map(|b| &b.1),
+        tmem: Some(&app.project.tmem),
+        water: (app.water_time(), app.ripples.as_slice()),
+        audio: app.audio.totals.as_ref().map(|(_, t)| t),
+        quality: Some(&app.quality.table),
+        memory: (app.groups.ready_plans()).map(|p| (p, &app.census.1.groups[..])),
+        stereo_preview: app.game_view.stereo_view != trino_platform_pc::StereoView::Off,
+        ships: app.ships,
+        scene_path: &app.doc.path,
+        physics_cells: app.physics_cells,
+        props_schema: app.lib.props_schema.as_ref(),
+        prefab: app.doc.is_prefab(),
+        variant: app.doc.is_variant(),
+        lib: &app.lib,
+        particles: &app.particles,
+        effects: app.effects,
+        access: app.access.view(),
+        captions: Some((
+            &app.access.caption,
+            &app.localization.langs,
+            app.localization.preview.as_deref(),
+        )),
+    };
+    if kind == ViewKind::Game {
+        // The previewed preset, as the Quality tab defines it.
+        let q = app.quality.get(app.game_view.quality);
+        app.game_view.preview_quality(q);
+    }
+    let view = if kind == ViewKind::Scene {
+        &mut app.scene_view
+    } else {
+        &mut app.game_view
+    };
+    let actions = view.show(ui, &input);
+    for a in actions {
+        match a {
+            ViewAction::Select(p) => app.cmds.push(Cmd::Select(p)),
+            ViewAction::ToggleSelect(p) => app.cmds.push(Cmd::ToggleSelect(p)),
+            ViewAction::SelectMany(ps, add) => {
+                let mut ps = app.whole(ps);
+                // Shift or Ctrl: the box joins the selection,
+                // which keeps its active entity.
+                if add {
+                    let mut all = app.doc.selection();
+                    let had: std::collections::HashSet<Vec<usize>> = all.iter().cloned().collect();
+                    all.extend(ps.into_iter().filter(|p| !had.contains(p)));
+                    ps = all;
+                }
+                app.cmds.push(Cmd::SelectMany(ps));
+            }
+            ViewAction::SetTransforms(edits) => {
+                for (path, t) in edits {
+                    if let Some(mut e) = app.doc.scene.own(&path) {
+                        e.transform = t;
+                    }
+                }
+            }
+            ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
+            ViewAction::SaveSnapSteps => app.save_snap_steps(),
+            ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
+            ViewAction::PutMaterial(target, material) => {
+                app.cmds.push(Cmd::PutMaterial(target, material))
+            }
+            ViewAction::Refused(why) => app.log.toast(Level::Error, why),
+            ViewAction::ToggleAnimate => app.animate = !app.animate,
+            ViewAction::ToggleEffects => app.effects = !app.effects,
+            ViewAction::LookThrough(to) => app.cmds.push(Cmd::LookThrough(to)),
+            ViewAction::OpenBudget => {
+                app.cmds.push(Cmd::Select(None));
+                app.scroll_to_budget = true;
+            }
+            ViewAction::RecordPlay => app.record_play_here(),
+            ViewAction::SaveRecording(bytes) => app.save_recording(&bytes),
+            ViewAction::ReplayFile(path) => app.replay_here(&path),
         }
     }
 }
@@ -7227,5 +7609,75 @@ mod tests {
             relative_to(&canon.join("prefabs/gone.prefab.ron"), &root, &canon),
             PathBuf::from("prefabs/gone.prefab.ron")
         );
+    }
+
+    #[test]
+    fn a_file_is_made_and_written_over() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.prefab.ron");
+        for text in ["first", "second"] {
+            replace_file(&file, text).unwrap();
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    // (Links, and who may write what, as Unix has them.)
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_replaced_whole_or_not_at_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.prefab.ron");
+        let kept = dir.path().join("kept");
+        let read = |p: &Path| std::fs::read_to_string(p).unwrap();
+        replace_file(&file, "first").unwrap();
+        std::fs::hard_link(&file, &kept).unwrap();
+        replace_file(&file, "second").unwrap();
+        assert_eq!((&*read(&file), &*read(&kept)), ("second", "first"));
+
+        let lock = |on: bool| {
+            let mut may = std::fs::metadata(&file).unwrap().permissions();
+            may.set_readonly(on);
+            std::fs::set_permissions(&file, may).unwrap();
+        };
+        lock(true);
+        assert!(replace_file(&file, "third").is_err());
+        assert_eq!(read(&file), "second");
+        lock(false);
+
+        {
+            let link = dir.path().join("link.prefab.ron");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            replace_file(&link, "fourth").unwrap();
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(read(&file), "fourth");
+
+            // A link to no file yet: the file it names is made.
+            let (named, to_none) = (dir.path().join("named"), dir.path().join("to-none"));
+            std::os::unix::fs::symlink("named", &to_none).unwrap();
+            replace_file(&to_none, "made").unwrap();
+            assert!(std::fs::symlink_metadata(&to_none).unwrap().is_symlink());
+            assert_eq!(read(&named), "made");
+
+            // Who may read and write the old file may the new one.
+            use std::os::unix::fs::PermissionsExt;
+            let may = |p: &Path, mode: u32| {
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap();
+            };
+            may(&file, 0o600);
+            replace_file(&file, "fifth").unwrap();
+            let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+
+            // A folder that takes no new file: written where it is.
+            let locked = dir.path().join("locked");
+            std::fs::create_dir(&locked).unwrap();
+            let inside = locked.join("b.prefab.ron");
+            std::fs::write(&inside, "old").unwrap();
+            may(&locked, 0o500);
+            let done = replace_file(&inside, "new");
+            may(&locked, 0o700);
+            done.unwrap();
+            assert_eq!(read(&inside), "new");
+        }
     }
 }

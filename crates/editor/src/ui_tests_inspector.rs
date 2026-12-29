@@ -185,11 +185,11 @@ fn a_prefab_document_has_no_environment_cards() {
     leave_temp_project(&repo);
 }
 
-/// A variant's file is what it changes: until the editor can open one it is
-/// text, and nothing the editor does puts a whole prefab in its place.
+/// A variant's file is what it changes: nothing the editor does puts a whole
+/// prefab in its place, nor one in the place of a whole prefab.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_variant_is_not_opened_and_its_file_stays() {
+fn a_variants_file_stays_one() {
     use crate::app::Cmd;
     use crate::doc::DocKind;
     const RED: &str = "prefabs/red-lamp.prefab.ron";
@@ -212,20 +212,15 @@ fn a_variant_is_not_opened_and_its_file_stays() {
         said.map(|l| l.text.clone()).collect()
     }
     let refused = |said: &[String]| {
-        let it = |l: &String| l.contains("is a variant of `prefabs/lamp`") && l.contains("as text");
+        let it = |l: &String| l.contains("is a variant") || l.contains("and a variant here");
         assert!(said.iter().any(it), "{said:?}");
     };
     let read = |file: &str| std::fs::read_to_string(file).unwrap();
-    // From the scene, and from another prefab, which stays open.
-    refused(&run(&mut h, Cmd::EditPrefab("prefabs/red-lamp".into())));
-    assert!(!h.state().doc.is_prefab());
-    run(&mut h, Cmd::EditPrefab("prefabs/tree".into()));
-    refused(&run(&mut h, Cmd::EditPrefab("prefabs/red-lamp".into())));
-    assert_eq!(h.state().doc.title(), "prefabs/tree");
-    run(&mut h, Cmd::ExitPrefab);
-    // Its edits kept by an older editor, as the file and as a whole prefab.
+    // Its edits kept by an editor that died, as a whole prefab and as what
+    // they are.
     let whole = read(LAMP);
-    for text in [TEXT, &whole] {
+    let shown = TEXT.replace("Some(false)", "Some(true)");
+    for text in [&whole, &shown] {
         h.state_mut().left = vec![crate::autosave::Left {
             path: RED.into(),
             prefab: Some("prefabs/red-lamp".into()),
@@ -240,9 +235,15 @@ fn a_variant_is_not_opened_and_its_file_stays() {
         h.run_steps(4);
         let said = h.state().log.entries.iter().skip(from);
         let said: Vec<_> = said.map(|l| l.text.clone()).collect();
-        refused(&said);
-        assert!(!h.state().doc.is_prefab());
+        if *text == whole {
+            refused(&said);
+            assert!(!h.state().doc.is_prefab());
+        }
     }
+    assert!(h.state().doc.is_variant() && h.state().doc.dirty());
+    assert_eq!(h.state().doc.to_text(), shown, "with its comments");
+    run(&mut h, Cmd::Undo);
+    run(&mut h, Cmd::ExitPrefab);
     assert_eq!(read(RED), TEXT);
 
     // One that becomes a variant while it is open: what the editor shows is
@@ -268,7 +269,13 @@ fn a_variant_is_not_opened_and_its_file_stays() {
         assert!(h.state().doc.is_prefab());
     }
     let logical = "prefabs/lamp".to_string();
-    assert!(crate::app::parse_doc(&DocKind::Prefab { logical }, &variant).is_err());
+    let kind = |variant| DocKind::Prefab {
+        logical: logical.clone(),
+        variant,
+    };
+    assert!(crate::app::parse_doc(&kind(false), &variant).is_err());
+    assert!(crate::app::parse_doc(&kind(true), &variant).is_ok());
+    assert!(crate::app::parse_doc(&kind(true), &whole).is_err());
     run(&mut h, Cmd::Undo);
     run(&mut h, Cmd::ExitPrefab);
     assert!(!h.state().doc.is_prefab());

@@ -5,12 +5,17 @@ use std::path::PathBuf;
 
 use eframe::egui::{self, RichText, Vec2};
 use trino_asset_pipeline::Primitive;
-use trino_scene::MaterialDef;
+use trino_scene::{MaterialDef, Replaced};
 
-use crate::app::{App, Cmd};
+use crate::app::{App, Cmd, VariantOf};
+use crate::log::Level;
 use crate::panels::hierarchy::PROXY_COLORS;
 use crate::project::Project;
 use crate::theme::{self, c, icon};
+
+/// What a replacement would do, or why it can not, for a prefab, whether what
+/// is different is kept and the number of the library's content.
+type Report = ((String, bool, u64), Result<Vec<Replaced>, String>);
 
 pub enum Dialog {
     FakeObject {
@@ -29,6 +34,21 @@ pub enum Dialog {
     MakePrefab {
         path: Vec<usize>,
         name: String,
+    },
+    MakeVariant {
+        of: VariantOf,
+        /// The prefab it will be a variant of.
+        base: String,
+        name: String,
+    },
+    /// The entities at these paths, instances of the prefab `to` (`""`: not
+    /// picked yet).
+    ReplaceWith {
+        paths: Vec<Vec<usize>>,
+        to: String,
+        keep: bool,
+        /// What would come of it, as of these choices.
+        report: Option<Report>,
     },
     NewScene {
         name: String,
@@ -130,6 +150,20 @@ impl Dialog {
         }
     }
 
+    /// Every path of an entity in it.
+    pub fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
+        match self {
+            Dialog::NewMaterial { assign: path, .. } => path.iter_mut().for_each(f),
+            Dialog::MakePrefab { path, .. }
+            | Dialog::MakeVariant {
+                of: VariantOf::Instance(path),
+                ..
+            } => f(path),
+            Dialog::ReplaceWith { paths, .. } => paths.iter_mut().for_each(f),
+            _ => {}
+        }
+    }
+
     pub fn make_prefab(path: Vec<usize>, entity_name: &str) -> Self {
         let name: String = entity_name
             .to_lowercase()
@@ -143,6 +177,25 @@ impl Dialog {
             })
             .collect();
         Dialog::MakePrefab { path, name }
+    }
+
+    /// A variant of `base`, called after it until somebody says otherwise.
+    pub fn make_variant(of: VariantOf, base: &str) -> Self {
+        let name = base.strip_prefix("prefabs/").unwrap_or(base);
+        Dialog::MakeVariant {
+            of,
+            base: base.to_string(),
+            name: format!("{name}-variant"),
+        }
+    }
+
+    pub fn replace_with(paths: Vec<Vec<usize>>) -> Self {
+        Dialog::ReplaceWith {
+            paths,
+            to: String::new(),
+            keep: true,
+            report: None,
+        }
     }
 
     pub fn array() -> Self {
@@ -190,6 +243,8 @@ impl Dialog {
             Dialog::FakeObject { .. } => format!("{}  New fake object", icon::GHOST),
             Dialog::NewMaterial { .. } => format!("{}  New material", icon::PALETTE),
             Dialog::MakePrefab { .. } => format!("{}  Create prefab", icon::PACKAGE),
+            Dialog::MakeVariant { .. } => format!("{}  Create variant", icon::GIT_BRANCH),
+            Dialog::ReplaceWith { .. } => format!("{}  Replace with prefab", icon::SWAP),
             Dialog::NewScene { .. } => format!("{}  New scene", icon::FILE_PLUS),
             Dialog::SaveSceneAs { .. } => format!("{}  Save scene as", icon::FLOPPY_DISK_BACK),
             Dialog::Export { .. } => format!("{}  Export scene to game code", icon::CODE),
@@ -197,9 +252,36 @@ impl Dialog {
         }
     }
 
+    /// Does it act on entities chosen when it was opened?
+    fn names_entities(&self) -> bool {
+        matches!(
+            self,
+            Dialog::MakePrefab { .. }
+                | Dialog::MakeVariant {
+                    of: VariantOf::Instance(_),
+                    ..
+                }
+                | Dialog::ReplaceWith { .. }
+                | Dialog::NewMaterial {
+                    assign: Some(_),
+                    ..
+                }
+        )
+    }
+
     pub fn show(&mut self, ctx: &egui::Context, app: &mut App) -> Outcome {
         let sprite_names: Vec<String> = app.project.sprites.keys().cloned().collect();
         let mut outcome = Outcome::Keep;
+        // (The document changed under it, by another program say: its paths
+        // may be other entities now.)
+        let now = (app.doc.id(), app.doc.rev());
+        let stale = self.names_entities() && *app.dialog_of.get_or_insert(now) != now;
+        if stale {
+            app.log.toast(
+                Level::Warn,
+                "Nothing was done: the document changed. Choose the entities again",
+            );
+        }
         let title = self.title();
         let modal = egui::Modal::new(egui::Id::new("trino-dialog")).show(ctx, |ui| {
             ui.set_width(420.0);
@@ -208,7 +290,7 @@ impl Dialog {
             // A material's or a prefab's file may be in folders.
             let folders = match self {
                 Dialog::NewMaterial { .. } => Some("materials"),
-                Dialog::MakePrefab { .. } => Some("prefabs"),
+                Dialog::MakePrefab { .. } | Dialog::MakeVariant { .. } => Some("prefabs"),
                 _ => None,
             };
             let lib = &app.lib;
@@ -283,6 +365,55 @@ impl Dialog {
                     ui.label(RichText::new(format!("prefabs/{name}.prefab.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
                     valid(name)
                 }
+                Dialog::MakeVariant { of, base, name } => {
+                    let what = match of {
+                        VariantOf::Instance(_) => "What this instance changes is the variant's, and the instance is one of it.",
+                        VariantOf::Prefab(_) => "Open it to change something in it.",
+                    };
+                    let what = format!("A prefab that is {base} but for what it changes, and follows it in the rest. {what}");
+                    ui.label(RichText::new(what).size(12.0).color(c::TEXT_WEAK));
+                    name_field(ui, name, "tree-variant");
+                    ui.label(RichText::new(format!("prefabs/{name}.prefab.ron")).monospace().size(11.0).color(c::TEXT_FAINT));
+                    valid(name)
+                }
+                Dialog::ReplaceWith { paths, to, keep, report } => {
+                    let n = paths.len();
+                    let what = match n {
+                        1 => "The entity becomes a linked instance of the prefab, where it is and with its name.".to_string(),
+                        _ => format!("The {n} entities become linked instances of the prefab, where they are and with their names."),
+                    };
+                    ui.label(RichText::new(what).size(12.0).color(c::TEXT_WEAK));
+                    theme::prop(ui, "Prefab", |ui| {
+                        let now = if to.is_empty() { "Choose…" } else { to.as_str() };
+                        let combo = egui::ComboBox::from_id_salt("replace-with").selected_text(now).width(ui.available_width() - 8.0);
+                        let mut pick = to.clone();
+                        let r = combo.show_ui(ui, |ui| {
+                            for name in app.lib.prefabs.keys() {
+                                ui.selectable_value(&mut pick, name.clone(), name);
+                            }
+                        });
+                        r.response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::ComboBox, true, "Prefab to put"));
+                        *to = pick;
+                    });
+                    ui.checkbox(keep, "Keep what is different").on_hover_text("As what each instance changes in the prefab. Without it they are the prefab as it is.");
+                    if to.is_empty() {
+                        *report = None;
+                    } else if report.as_ref().is_none_or(|((l, k, r), _)| l != to || k != keep || *r != app.lib.rev()) {
+                        let would = app.replace_report(paths, to, *keep);
+                        *report = Some(((to.clone(), *keep, app.lib.rev()), would));
+                    }
+                    match report {
+                        None => false,
+                        Some((_, Err(why))) => {
+                            crate::panels::props::warn(ui, why);
+                            false
+                        }
+                        Some((_, Ok(all))) => {
+                            replaced(ui, all, *keep);
+                            true
+                        }
+                    }
+                }
                 Dialog::NewScene { name } => {
                     ui.label(RichText::new("A new scene in its own tab; the one open stays open.").size(12.0).color(c::TEXT_WEAK));
                     name_field(ui, name, "level-2");
@@ -318,9 +449,11 @@ impl Dialog {
                 ui.add_space(4.0);
                 ui.label(RichText::new(format!("{}  {e}", icon::WARNING)).color(c::ERROR));
             }
+            let confirm = confirm && !stale;
             ui.add_space(10.0);
             let verb = match self {
                 Dialog::SaveSceneAs { .. } => "Save",
+                Dialog::ReplaceWith { .. } => "Replace",
                 _ => "Create",
             };
             ui.horizontal(|ui| {
@@ -337,7 +470,7 @@ impl Dialog {
                 });
             });
         });
-        if modal.should_close() && matches!(outcome, Outcome::Keep) {
+        if (modal.should_close() || stale) && matches!(outcome, Outcome::Keep) {
             outcome = Outcome::Close;
         }
         outcome
@@ -352,6 +485,14 @@ impl Dialog {
                 Cmd::NewMaterial(name.clone(), def.clone(), assign.clone())
             }
             Dialog::MakePrefab { path, name } => Cmd::MakePrefab(path.clone(), name.clone()),
+            Dialog::MakeVariant { of, name, .. } => Cmd::MakeVariant(of.clone(), name.clone()),
+            Dialog::ReplaceWith {
+                paths, to, keep, ..
+            } => Cmd::ReplaceWith {
+                paths: paths.clone(),
+                logical: to.clone(),
+                keep: *keep,
+            },
             Dialog::NewScene { name } => Cmd::NewScene(name.clone()),
             Dialog::SaveSceneAs { name } => Cmd::SaveSceneAs(name.clone()),
             Dialog::Export { out } => Cmd::Export(PathBuf::from(out.trim())),
@@ -361,6 +502,52 @@ impl Dialog {
             },
         }
     }
+}
+
+/// What a replacement would do, entity by entity: what each instance would
+/// change in the prefab, or not have any more.
+fn replaced(ui: &mut egui::Ui, all: &[Replaced], keep: bool) {
+    ui.add_space(6.0);
+    let same = all
+        .iter()
+        .filter(|r| r.changes.is_empty() && r.lost.is_empty());
+    let same = same.count();
+    let line = |ui: &mut egui::Ui, text: String, color| {
+        ui.label(RichText::new(text).size(12.0).color(color));
+    };
+    if same > 0 {
+        let of = if same == 1 { "is" } else { "are" };
+        line(
+            ui,
+            format!("{same} {of} what the prefab is already"),
+            c::TEXT_WEAK,
+        );
+    }
+    egui::ScrollArea::vertical()
+        .max_height(220.0)
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            for r in all {
+                if r.changes.is_empty() && r.lost.is_empty() {
+                    continue;
+                }
+                ui.label(RichText::new(&r.entity).color(c::TEXT));
+                if !r.changes.is_empty() {
+                    let what: Vec<String> = r.changes.iter().map(|c| c.to_string()).collect();
+                    let (does, color) = match keep {
+                        true => ("keeps", c::TEXT_WEAK),
+                        false => ("loses", c::WARN),
+                    };
+                    line(ui, format!("  {does} {}", what.join(", ")), color);
+                }
+                if !r.lost.is_empty() {
+                    line(ui, "  can not have any more".into(), c::WARN);
+                }
+                for lost in &r.lost {
+                    line(ui, format!("  {} {lost}", icon::WARNING), c::WARN);
+                }
+            }
+        });
 }
 
 #[cfg(test)]

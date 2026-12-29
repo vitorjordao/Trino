@@ -318,7 +318,10 @@ impl Edit {
         } else {
             doc.end_move();
         }
-        let from = doc.before_edit(&path).filter(|_| moves).map(places);
+        // (Without it, of parts, each frame's move is from where the frame began.)
+        let began = doc.before_edit(&path).filter(|_| moves).map(places);
+        let kept_since = began.is_some();
+        let from = began.or_else(|| moves.then(|| places(was)));
         // (Its overrides as the others' are compared; the entity stays as the
         // panels left it.)
         let mut was = was.clone();
@@ -331,7 +334,7 @@ impl Edit {
         }
         let others = doc.sel.others().to_vec();
         for p in &others {
-            let began = doc.before_edit(p).map(places);
+            let began = doc.before_edit(p).filter(|_| kept_since).map(places);
             let Some(mut own) = doc.scene.own(p) else {
                 continue;
             };

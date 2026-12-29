@@ -87,7 +87,11 @@ pub const SECTIONS: &[Section] = &[
             ),
             (
                 "Prefab / variant",
-                "prefabs/<name>.prefab.ron with per-instance overrides",
+                "prefabs/<name>.prefab.ron; Create variant… on an instance or a prefab",
+            ),
+            (
+                "Overrides (Apply, Revert)",
+                "Inspector › Overrides of an instance: one at a time or all",
             ),
             (
                 "Material + shader",

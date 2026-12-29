@@ -231,6 +231,25 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   prefab is saved, with its output and its failure in the Console. The first time it asks: nothing runs until
   Allow is pressed there. Play waits for it, and does not start when it fails.
 - **Pause and Step in Play here**, with the same keys.
+- **The parts of a prefab instance, its overrides and prefab variants in the editor** (GitHub #334,
+  [ADR 0103](docs/adr/0103-prefab-changes-and-variants.md)):
+  - a part selected in the Hierarchy, or by a second click in the Scene view, is edited with the ordinary
+    controls and tools, and what changes is that instance. It was only in a fold of the instance's Inspector;
+  - Delete takes a part out of the instance, and so does dragging it out of it; what is created, dropped or
+    pasted under one is the instance's own. The Hierarchy shows both, and puts a part back;
+  - Inspector › Overrides lists what the instance changes, part by part, to apply to the prefab or revert one
+    at a time or all together. An undo of an apply takes the prefab's file back too, unless it was edited since;
+  - Create variant…, on an instance or a prefab. A variant opens like any prefab, and what is changed there
+    is what it changes in its base;
+  - Replace With Prefab… (GameObject menu, Hierarchy, Ctrl+K) puts instances in the place of the selected
+    entities, and says before it does what each would keep as an override and what it would lose;
+  - a prefab dropped or pasted into one it is made of is refused with the name of the prefab in between;
+  - a prefab's file that does not open is not written over by an apply or a save. The prefab an apply, Create
+    Prefab or Create variant writes, materials and the text files of the panels (mixer, accessibility, packaging,
+    quality, UI, translations) now go through a copy that is renamed, so a write that fails leaves the old file.
+    In a folder that takes no new file they are written where they are. A save of a scene or of a prefab opened
+    as a document, particle effects, animation graphs, placeholder models and the asset manifest are still
+    written in place.
 - **Order, ranges, search and several copies in the editor's Hierarchy** (GitHub #333,
   [ADR 0110](docs/adr/0110-hierarchy-clipboard-and-search.md)):
   - rows dropped between two others go there, at the level the line shows, and a row of the selection takes
@@ -418,8 +437,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   removed and added. A prefab file with a `base` in the place of its `root` is that prefab with its own
   changes, and follows it. For tools, `trino_scene` lists an instance's changes one at a time, gives one to
   the prefab and leaves the others, and puts instances in the place of entities, saying what is different.
-  Unpacking an instance keeps the references between its parts: they led nowhere. The editor does not open
-  a variant yet: its file is edited as text.
+  Unpacking an instance keeps the references between its parts: they led nowhere.
   Apply overrides leaves them on the instance when the prefab's file can not be written: they were gone. It
   also says what it breaks elsewhere: another part that names one hidden or taken out.
   Baked scenes are what they were, and what baked still bakes. `scene check` finds more: it warns of a material

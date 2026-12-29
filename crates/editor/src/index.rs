@@ -128,6 +128,9 @@ pub struct Index {
     cells: BTreeMap<u8, [usize; 3]>,
     /// The selected entities, the active one first, and each one's items.
     selection: Vec<Vec<usize>>,
+    /// The instances that had their parts open: with them, a path is another
+    /// entity's.
+    open: Vec<Vec<usize>>,
     parts: Vec<Range<usize>>,
     /// The items of them that show more for being selected: [`TOLD`], each
     /// once, in the scene's order.
@@ -156,6 +159,7 @@ impl Index {
                 self.entries.clear();
                 self.entries.extend(items.iter().map(entry));
                 self.selection.clear();
+                self.open.clear();
                 self.parts.clear();
                 self.told.clear();
             }
@@ -172,11 +176,18 @@ impl Index {
     }
 
     /// The selection is `active` and `extra`.
-    pub fn select(&mut self, resolved: &Resolved, active: Option<&[usize]>, extra: &[Vec<usize>]) {
+    pub fn select(
+        &mut self,
+        resolved: &Resolved,
+        open: &[Vec<usize>],
+        active: Option<&[usize]>,
+        extra: &[Vec<usize>],
+    ) {
         let now = active.into_iter().chain(extra.iter().map(|p| p.as_slice()));
-        if self.selection.iter().map(|p| p.as_slice()).eq(now.clone()) {
+        if self.open == open && self.selection.iter().map(|p| p.as_slice()).eq(now.clone()) {
             return;
         }
+        self.open = open.to_vec();
         self.selection = now.map(|p| p.to_vec()).collect();
         // One after the other in the order of the tree: thousands of searches
         // from the start would each go all over the memory.
@@ -241,7 +252,7 @@ impl Index {
         &self.cells
     }
 
-    /// What a click at `pos` selects: the nearest model or pin under it, or
+    /// The item a click at `pos` is on: the nearest model or pin under it, or
     /// where only the colliders show, collider or pin. The model of an item
     /// `gone` from the picture is not there.
     pub fn pick(
@@ -252,7 +263,7 @@ impl Index {
         look: Look,
         gone: &dyn Fn(usize) -> bool,
         pos: Pos2,
-    ) -> Option<Vec<usize>> {
+    ) -> Option<usize> {
         if !proj.rect.contains(pos) {
             return None;
         }
@@ -282,7 +293,7 @@ impl Index {
                 best = Some((t, i));
             }
         }
-        best.map(|(_, i)| items[i].owner.clone())
+        best.map(|(_, i)| i)
     }
 
     /// The entities a box select takes: those whose origin shows inside
@@ -384,7 +395,7 @@ mod tests {
                 let found = index.pick(&proj, items, &models, look, &|_| false, at);
                 let depth = pick(&proj, items, look, |i| index.is(i, PIN), at);
                 assert_eq!(found.is_some(), depth.is_some());
-                let part = found.map_or(0..0, |f| resolved.under(&f));
+                let part = found.map_or(0..0, |i| resolved.under(&items[i].owner));
                 hits += usize::from(depth.is_some());
                 solid += usize::from(depth.is_some() && look == Look::Colliders);
                 // The one found is as near as any.
@@ -413,7 +424,7 @@ mod tests {
             assert_eq!(inside, all);
 
             let active = dice.path(&scene);
-            index.select(&resolved, Some(&active), &extra);
+            index.select(&resolved, &[], Some(&active), &extra);
             let under = |p: &[usize], i: usize| items[i].owner.starts_with(p);
             for (path, part) in std::iter::once(&active).chain(&extra).zip(index.parts()) {
                 assert!((0..items.len()).all(|i| under(path, i) == part.contains(&i)));

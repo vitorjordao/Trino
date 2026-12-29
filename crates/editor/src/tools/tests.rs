@@ -167,6 +167,7 @@ impl World {
             particles: &NO_EFFECTS,
             effects: false,
             prefab: false,
+            variant: false,
             access: (&self.palettes, Default::default()),
             captions: None,
         }

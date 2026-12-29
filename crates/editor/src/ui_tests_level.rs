@@ -226,8 +226,7 @@ fn a_level_of_ten_thousand_is_made_edited_saved_and_played() {
     assert_eq!(checker.report.scenes.len(), 1);
 
     // 7. Played in the Game view, whose sample runtime has a fixed size: it says
-    // what it leaves out. (`trino-app-pc` tests that the scene player, which
-    // Play starts in a window of its own, has all of a level this large.)
+    // what it leaves out.
     h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
     h.run_steps(8);
     let play = h.state().game_view.play.as_ref().expect("a play session");
@@ -239,6 +238,55 @@ fn a_level_of_ten_thousand_is_made_edited_saved_and_played() {
         h.state().log.entries.iter().any(|t| t.text.contains(&told)),
         "{told}"
     );
+    h.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::P);
+    h.run_steps(4);
+    assert!(h.state().game_view.play.is_none());
+
+    // 8. Played whole, in the scene player's own window.
+    #[cfg(unix)]
+    played_by_the_scene_player(&mut h, tmp.path(), &saved);
     drop(h);
     leave_temp_project(&repo);
+}
+
+/// Play › Play this scene: the scene player is started on the file of what is
+/// open, which it reads whole. (A script stands in for cargo. `trino-app-pc`
+/// tests what the player shows of a level of this size and shape.)
+#[cfg(unix)]
+fn played_by_the_scene_player(h: &mut H, project: &std::path::Path, made: &Scene) {
+    use std::os::unix::fs::PermissionsExt;
+    let script = project.join("fake-cargo.sh");
+    let text = "#!/bin/sh\n\
+                echo \"$*\" > call.txt\n\
+                echo \"$TRINO_SCENE\" >> call.txt\n\
+                echo '     Running `target/debug/player`' >&2\n\
+                exec sleep 600\n";
+    std::fs::write(&script, text).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let cargo = std::env::var_os("CARGO");
+    // SAFETY: --ignored --test-threads=1 only.
+    unsafe { std::env::set_var("CARGO", &script) };
+    click(h, crate::theme::icon::CARET_DOWN);
+    h.run_steps(3);
+    // (With its icon: Play here's notice names it too.)
+    let item = format!("{}  Play this scene", crate::theme::icon::CUBE_TRANSPARENT);
+    click(h, &item);
+    // SAFETY: as above.
+    unsafe {
+        match cargo {
+            Some(c) => std::env::set_var("CARGO", c),
+            None => std::env::remove_var("CARGO"),
+        }
+    }
+    wait_for(h, "the scene player", |a| {
+        a.play.as_ref().is_some_and(|p| !p.building)
+    });
+    let call = std::fs::read_to_string(project.join("call.txt")).unwrap();
+    let (args, scene) = call.trim_end().split_once('\n').unwrap();
+    assert!(args.contains("-p trino-app-pc"), "{args}");
+    let read = Scene::load(&project.join(scene)).unwrap();
+    assert!(read == *made, "the player reads what was made: {scene}");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::P);
+    h.run_steps(4);
+    assert!(h.state().play.is_none(), "Ctrl+P ends it");
 }

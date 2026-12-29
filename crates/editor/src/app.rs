@@ -2693,10 +2693,16 @@ impl App {
                 let mut outline = std::mem::take(&mut self.outline);
                 outline.follow(self);
                 let found = outline.found().map(<[_]>::to_vec).map_err(str::to_string);
+                let away = outline.found_away();
                 self.outline = outline;
                 let found = found?;
                 if found.is_empty() {
-                    return Err("the Hierarchy's search finds nothing".into());
+                    return Err(match away {
+                        0 => "the Hierarchy's search finds nothing".into(),
+                        n => format!(
+                            "the Hierarchy's search finds nothing to select: {n} in files put away"
+                        ),
+                    });
                 }
                 self.log.info(format!("selected {} entities", found.len()));
                 self.doc.select_many(found);
@@ -3856,19 +3862,21 @@ impl App {
     /// does not hold back the others; the error is the last one's.
     pub fn save_all(&mut self) -> Result<(), String> {
         let unsaved = self.docs().filter(|d| d.dirty());
-        let unsaved = unsaved.map(|d| {
-            let files = d.unsaved();
-            let files = files.iter().map(|f| trino_scene::level::real_file(f));
-            (d.path.clone(), files.collect::<Vec<_>>())
-        });
-        let unsaved: Vec<_> = unsaved.collect();
+        let unsaved: Vec<PathBuf> = unsaved.map(|d| d.path.clone()).collect();
         let mut saved = Vec::new();
         let mut failed = None;
         // A file with edits in two documents is written by one of them: the
         // other would go over what this save has just written, and what it
-        // is told of then is no answer.
+        // is told of then is no answer. (One that wrote nothing holds back
+        // no other.)
         let mut of: HashMap<PathBuf, PathBuf> = HashMap::new();
-        for (path, files) in unsaved {
+        for path in unsaved {
+            // (Asked at its turn: what was written just now may have left it
+            // nothing to write there.)
+            let files = self.docs().find(|d| d.path == path).map(Doc::unsaved);
+            let files = files.unwrap_or_default();
+            let files = files.iter().map(|f| trino_scene::level::real_file(f));
+            let files: Vec<PathBuf> = files.collect();
             let twice = files.iter().find_map(|f| Some((f, of.get(f)?)));
             let twice = twice.map(|(file, first)| {
                 format!(
@@ -3882,11 +3890,14 @@ impl App {
             let did = match twice {
                 Some(why) => Err(why),
                 None => {
-                    of.extend(files.into_iter().map(|f| (f, path.clone())));
-                    match self.doc.path == path {
-                        true => self.save_doc(Saving::Asked),
-                        false => self.save_open(&path, Saving::Asked).map(|_| ()),
-                    }
+                    let mut wrote = Vec::new();
+                    let did = match self.doc.path == path {
+                        true => self.save_front(Saving::Asked, &mut wrote),
+                        false => self.save_open(&path, Saving::Asked, &mut wrote),
+                    };
+                    let wrote = wrote.iter().map(|f| trino_scene::level::real_file(f));
+                    of.extend(wrote.map(|f| (f, path.clone())));
+                    did
                 }
             };
             match did {
@@ -3919,13 +3930,28 @@ impl App {
     }
 
     /// Save the open document at `path`, in front or not, with all that goes
-    /// with it wherever it is. Returns the files written.
-    fn save_open(&mut self, path: &Path, by: Saving) -> Result<Vec<PathBuf>, String> {
+    /// with it wherever it is. The files written go in `wrote`, those of a
+    /// save that ended in the middle too.
+    fn save_open(
+        &mut self,
+        path: &Path,
+        by: Saving,
+        wrote: &mut Vec<PathBuf>,
+    ) -> Result<(), String> {
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         let mut open = std::iter::once(&mut self.doc).chain(others);
         let doc = open.find(|d| d.path == path);
         let doc = doc.ok_or_else(|| format!("{} is not open", path.display()))?;
-        let written = doc.save(by)?;
+        let written = match doc.save(by) {
+            Ok(written) => written,
+            Err(e) => {
+                // (What is on disk is heard of as after any save.)
+                let half = std::mem::take(&mut doc.half);
+                wrote.extend(half.iter().map(|w| w.file.clone()));
+                self.note_written(half);
+                return Err(e);
+            }
+        };
         let never = doc.never_saved();
         if let DocKind::Prefab { logical, .. } = &doc.kind
             && let Some(prefab) = doc.prefab_in()
@@ -3936,16 +3962,21 @@ impl App {
         for why in never {
             self.log.toast(Level::Warn, format!("not saved: {why}"));
         }
-        let files = written.iter().map(|w| w.file.clone()).collect();
+        wrote.extend(written.iter().map(|w| w.file.clone()));
         self.note_written(written);
-        Ok(files)
+        Ok(())
     }
 
     /// Save the document in front.
     pub fn save_doc(&mut self, by: Saving) -> Result<(), String> {
+        self.save_front(by, &mut Vec::new())
+    }
+
+    /// [`save_doc`](Self::save_doc), the files written going in `wrote`.
+    fn save_front(&mut self, by: Saving, wrote: &mut Vec<PathBuf>) -> Result<(), String> {
         let path = self.doc.path.clone();
-        let files = self.save_open(&path, by)?;
-        let files: Vec<String> = files.iter().map(|f| f.display().to_string()).collect();
+        self.save_open(&path, by, wrote)?;
+        let files: Vec<String> = wrote.iter().map(|f| f.display().to_string()).collect();
         self.log.toast(
             Level::Ok,
             match files.is_empty() {
@@ -5491,6 +5522,22 @@ impl App {
                         icon::PLAY
                     ),
                 );
+                // (A part that did not open has no entities to play.)
+                let parts = 0..self.doc.scene.parts.len();
+                let out = parts.filter(|i| self.doc.part_out(*i).is_some());
+                let out = out.filter_map(|i| self.doc.part_file(i));
+                let out: Vec<String> = out.map(|f| f.display().to_string()).collect();
+                if !out.is_empty() {
+                    self.log.toast(
+                        Level::Warn,
+                        format!(
+                            "{} Play here is without what {} would add: not in the level (its \
+                             row in the Hierarchy says why)",
+                            icon::WARNING,
+                            out.join(", ")
+                        ),
+                    );
+                }
                 if left_out > 0 {
                     self.log.toast(
                         Level::Warn,
@@ -5793,7 +5840,7 @@ impl App {
             let (path, dirty) = (d.path.clone(), d.dirty());
             let ready = d.may_write(Saving::OnTheWay);
             let ready = ready.and_then(|()| match dirty {
-                true => self.save_open(&path, Saving::OnTheWay).map(|_| ()),
+                true => self.save_open(&path, Saving::OnTheWay, &mut Vec::new()),
                 false => Ok(()),
             });
             if let Err(e) = ready {
@@ -6052,7 +6099,7 @@ impl App {
         let save = |app: &mut App| match (to, tab) {
             (Leave::Tab, Some(i)) => {
                 let path = app.open_docs[i].path.clone();
-                app.save_open(&path, Saving::Asked).map(|_| ())
+                app.save_open(&path, Saving::Asked, &mut Vec::new())
             }
             (Leave::Tab, None) => Ok(()),
             _ => app.save_all(),
@@ -6893,7 +6940,10 @@ impl eframe::App for App {
         // The Scene view goes with the camera it looks through, wherever the
         // edits took it.
         let (path, scene) = (self.doc.followed(), &self.doc.scene);
-        let kept = self.scene_view.keep_looking(path, scene, &self.resolved);
+        let away = path.is_some_and(|p| self.doc.is_away(p));
+        let kept = self
+            .scene_view
+            .keep_looking(path, scene, &self.resolved, away);
         if let Err(why) = kept {
             self.log.info(why);
         }

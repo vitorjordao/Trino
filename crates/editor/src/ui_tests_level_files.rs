@@ -1030,6 +1030,191 @@ fn save_all_does_not_write_one_tab_over_another() {
     leave_temp_project(&repo);
 }
 
+/// A document that is refused holds back no other: the tab that has one of
+/// its files writes it, and Save All says what stopped the level.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_writes_the_tab_when_the_level_is_refused() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    nudge(&mut h, "bell");
+    nudge(&mut h, "gate");
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    nudge(&mut h, "bell");
+    nudge(&mut h, "bell");
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    std::fs::write(ISLE, "<<<<<<< ours").unwrap();
+    h.run_steps(3);
+    let why = h.state_mut().save_all().unwrap_err();
+    assert!(why.contains("until it is corrected"), "{why}");
+    assert!(!why.contains("has edits in it"), "{why}");
+    let text = std::fs::read_to_string(NORTH).unwrap();
+    let north = Scene::from_ron(&text).unwrap();
+    assert_eq!(north.entities[0].children[0].transform.pos[1], 2.0);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A file deleted outside, open in a level and by itself with no edit: Save
+/// All makes it again, once, and there is no error.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn save_all_makes_a_deleted_file_again_with_no_error() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene(NORTH.into()));
+    std::fs::remove_file(NORTH).unwrap();
+    wait_for(&mut h, "the news", |a| {
+        let mut lines = a.log.entries.iter();
+        lines.any(|l| l.text.contains("is not on disk any more"))
+    });
+    h.run_steps(3);
+    h.state_mut().save_all().unwrap();
+    assert_eq!(std::fs::read_to_string(NORTH).unwrap(), FILES[1].1);
+    assert!(!h.state().any_dirty());
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A save that ends in the middle says what it did write lost, and tells the
+/// project's command of it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_that_stops_half_way_says_what_it_wrote() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let tower = at(&h, "tower");
+    run(&mut h, Cmd::Select(Some(tower)));
+    run(&mut h, Cmd::DeleteSelection);
+    nudge(&mut h, "boat");
+    let read_only = |on: bool| {
+        let mut may = std::fs::metadata(SOUTH).unwrap().permissions();
+        may.set_readonly(on);
+        std::fs::set_permissions(SOUTH, may).unwrap();
+    };
+    read_only(true);
+    if std::fs::OpenOptions::new().write(true).open(SOUTH).is_err() {
+        h.state_mut().log.entries.clear();
+        let why = h.state_mut().save_doc(crate::doc::Saving::Asked);
+        let why = why.unwrap_err();
+        assert!(why.contains("saved: north"), "{why}");
+        assert!(said(&h, "comment not kept: // The tower."));
+        assert_eq!(h.state().after_save.waiting(), [NORTH]);
+    }
+    read_only(false);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The search does not find what is put away, and says how much that is, so
+/// that nothing out of sight is selected and deleted.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_search_does_not_find_what_is_put_away() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    press(&mut h, Role::Button, "Put away north");
+    // `o`: rope, boat and the tower, which is put away.
+    h.state_mut().hierarchy_filter = "o".into();
+    h.run_steps(3);
+    assert!(row(&h, "2 found, 1 in files put away"));
+    run(&mut h, Cmd::SelectMatching);
+    let selected = h.state().doc.selection();
+    let mut selected: Vec<_> = selected
+        .iter()
+        .map(|p| h.state().doc.scene.get(p).unwrap().name.clone())
+        .collect();
+    selected.sort();
+    assert_eq!(selected, ["boat", "rope"]);
+    h.state_mut().hierarchy_filter = "tower".into();
+    run(&mut h, Cmd::Select(None));
+    assert!(row(&h, "0 found, 1 in files put away"));
+    assert!(row(&h, "Only in files put away"));
+    assert!(!row(&h, "Select All Matching"));
+    run(&mut h, Cmd::SelectMatching);
+    assert!(h.state().doc.selection().is_empty());
+    assert!(said(&h, "1 in files put away"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A file taken off the list leaves the others' rows closed or open as they
+/// were.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_closed_file_stays_closed_when_one_before_it_leaves() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let south = crate::panels::hierarchy::file_row(2);
+    h.state_mut().collapsed.insert(south);
+    h.run_steps(3);
+    assert!(row(&h, "tower") && !row(&h, "pier"));
+    run(&mut h, Cmd::RemovePart(0));
+    assert!(!row(&h, "File north"));
+    assert!(
+        row(&h, "File isle/south") && !row(&h, "pier"),
+        "still closed"
+    );
+    assert!(row(&h, "gate"));
+    undo(&mut h);
+    assert!(row(&h, "tower") && !row(&h, "pier"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The view through a camera whose file is put away lets go of it, and says
+/// that this is why.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_camera_put_away_is_said_to_be_put_away() {
+    let Some((mut h, _tmp, repo)) = isle(WIDE) else {
+        return;
+    };
+    let tower = at(&h, "tower");
+    let e = h.state_mut().doc.scene.get_mut(&tower).unwrap();
+    e.camera = Some(trino_scene::CameraComponent::default());
+    h.run_steps(3);
+    run(&mut h, Cmd::LookThrough(Some((tower, 0))));
+    assert!(h.state().scene_view.through().is_some());
+    press(&mut h, Role::Button, "Put away north");
+    h.run_steps(3);
+    assert!(h.state().scene_view.through().is_none());
+    assert!(said(&h, "through tower: its file is put away"));
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Play here goes without a part that did not open, and says which file that
+/// is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn play_here_says_what_it_goes_without() {
+    // (Opening it says an error, so not by `isle_with`.)
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(WIDE, |_, project| {
+        write_isle(project);
+        std::fs::write(project.join(NORTH), "<<<<<<< ours").unwrap();
+        std::fs::write(
+            project.join(SOUTH),
+            r#"(version: 11, name: "south", entities: [])"#,
+        )
+        .unwrap();
+    }) else {
+        return;
+    };
+    run(&mut h, Cmd::OpenScene(ISLE.into()));
+    run(&mut h, Cmd::PlayHere);
+    assert!(h.state().game_view.play.is_some());
+    assert!(said(&h, "Play here is without what scenes/north.scene.ron"));
+    run(&mut h, Cmd::StopPlayHere);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// What is made of a part's root is of that part (the copies of Array), and
 /// what is pasted at the root goes in the file picked.
 #[test]

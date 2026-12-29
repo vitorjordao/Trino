@@ -476,7 +476,13 @@ impl Keeper {
     fn edited(&self, doc: &Unsaved) -> Vec<Edited> {
         let scene = &self.scenes[&doc.path];
         let files = changed(&doc.kind, &doc.path, scene, &doc.disk_text, &doc.files);
-        let edited = files.into_iter().map(|c| Edited {
+        // A file with nothing of the person's is offered to nobody: a document
+        // is unsaved for another program's text too, with their edits undone.
+        // (But for one a save of it left half written.)
+        let theirs = files
+            .into_iter()
+            .filter(|c| doc.files.left_half(c.part) || !doc.files.as_read(&doc.kind, c));
+        let edited = theirs.map(|c| Edited {
             of: (c.file, c.part.map(|_| doc.path.clone())),
             prefab: match &doc.kind {
                 DocKind::Prefab { logical, .. } => Some(logical.clone()),
@@ -918,6 +924,7 @@ fn bring_back(app: &mut App, ctx: &egui::Context, l: &Left) -> Result<(), String
 mod tests {
     use super::*;
     use crate::doc::text_of;
+    use crate::level_files::Outside;
     use trino_scene::Entity;
 
     fn doc(root: &Path, file: &str, x: f32) -> Doc {
@@ -995,6 +1002,31 @@ mod tests {
         // Written after all: nothing to offer, and the folder goes.
         std::fs::write(root.join("scenes/a.scene.ron"), &left[0].text).unwrap();
         gone(root, &left[0].session);
+    }
+
+    /// A document that is unsaved for another program's text alone, its own
+    /// edit undone, is offered to nobody; with the edit, it is.
+    #[test]
+    fn an_edit_taken_back_is_not_offered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let mut d = doc(root, "scenes/a.scene.ron", 0.0);
+        d.path = root.join("scenes/a.scene.ron");
+        d.commit(true);
+        d.scene.entities[0].transform.pos[0] = 2.0;
+        d.commit(true);
+        let theirs = Scene::new("theirs").to_ron();
+        std::fs::write(&d.path, theirs).unwrap();
+        let path = d.path.clone();
+        assert!(matches!(d.outside(&path), Outside::Left(_)));
+        let mut a = keep(root, std::slice::from_ref(&d));
+        assert!(files(&a).contains(&"1.ron".into()), "with the edit");
+        assert!(d.undo());
+        assert!(d.dirty());
+        a.look(std::iter::once(&d));
+        a.wait();
+        drop(a);
+        left_by_the_dead(root, 0);
     }
 
     #[test]

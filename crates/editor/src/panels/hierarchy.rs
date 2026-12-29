@@ -70,6 +70,13 @@ pub fn file_row(whose: usize) -> Vec<usize> {
     vec![PARTS - 1 - whose]
 }
 
+/// The file whose row `path` is: what [`file_row`] undoes.
+fn row_file(path: &[usize]) -> Option<usize> {
+    let [at] = path else { return None };
+    let whose = (PARTS - 1).checked_sub(*at)?;
+    (whose <= usize::from(u16::MAX)).then_some(whose)
+}
+
 pub fn entity_glyph(e: &Entity) -> (&'static str, Color32) {
     if e.prefab.is_some() {
         (icon::PACKAGE, c::PREFAB)
@@ -119,6 +126,10 @@ pub struct Outline {
     /// The entities the search finds, in the order of the tree; none without a
     /// search.
     found: Vec<Vec<usize>>,
+    /// How many more it matches that are in files put away, and so not found.
+    away: usize,
+    /// Which of the level's files have roots.
+    rooted: Vec<bool>,
     /// What is wrong with the search.
     wrong: Option<String>,
     folds: Folds,
@@ -204,6 +215,8 @@ impl Outline {
         self.lines.clear();
         self.files.clear();
         self.found.clear();
+        self.away = 0;
+        self.rooted.clear();
         self.wrong = None;
         let query = match Query::parse(&app.hierarchy_filter) {
             Ok(query) => query,
@@ -216,7 +229,10 @@ impl Outline {
             let mut search = Search::new(&query, &app.lib);
             app.doc.scene.walk(|path, e| {
                 if search.finds(e) {
-                    self.found.push(path.to_vec());
+                    match app.doc.is_away(path) {
+                        true => self.away += 1,
+                        false => self.found.push(path.to_vec()),
+                    }
                 }
             });
             if self.found.is_empty() {
@@ -235,6 +251,7 @@ impl Outline {
                 roots.push((i, e));
             }
         }
+        self.rooted = files.iter().map(|roots| !roots.is_empty()).collect();
         let put_away = app.doc.away();
         let searching = !self.found.is_empty();
         for (whose, roots) in files.into_iter().enumerate() {
@@ -267,6 +284,11 @@ impl Outline {
             Some(wrong) => Err(wrong),
             None => Ok(&self.found),
         }
+    }
+
+    /// How many the search matches in files put away.
+    pub fn found_away(&self) -> usize {
+        self.away
     }
 
     /// Does the search find the entity at `path`, or something under it?
@@ -498,7 +520,7 @@ impl Outline {
                 let scene = &app.doc.scene;
                 let part = whose.checked_sub(1).and_then(|i| scene.parts.get(i));
                 let away = app.doc.away().contains(&(whose as u16));
-                let has_roots = scene.entities.iter().any(|e| usize::from(e.part) == whose);
+                let has_roots = self.rooted.get(whose) == Some(&true);
                 return Some(Row {
                     path,
                     depth: 0,
@@ -593,7 +615,13 @@ impl Folds {
     fn follow(&mut self, app: &mut App) {
         let of = (app.doc.id(), app.doc.entities());
         let scene = &app.doc.scene;
-        let gone = |(p, name): &&(Vec<usize>, String)| scene.draw_name(p).as_ref() != Some(name);
+        // (A file's row goes by the file's name, the level's own by none.)
+        let called = |p: &[usize]| match row_file(p) {
+            Some(0) => Some(String::new()),
+            Some(whose) => scene.parts.get(whose - 1).cloned(),
+            None => scene.draw_name(p),
+        };
+        let gone = |(p, name): &&(Vec<usize>, String)| called(p).as_ref() != Some(name);
         if self.of.0 == of.0 && self.named.iter().any(|f| gone(&f)) {
             // By its path of names, or by its name when only one has it.
             let mut now: HashMap<String, Option<Vec<usize>>> = HashMap::new();
@@ -606,6 +634,11 @@ impl Folds {
             });
             let mut moves = Vec::new();
             for (p, name) in self.named.iter().filter(gone) {
+                if row_file(p).is_some() {
+                    let now = scene.parts.iter().position(|part| part == name);
+                    moves.push((p.clone(), now.map(|i| file_row(i + 1))));
+                    continue;
+                }
                 let last = &name[name.rfind('/').map_or(0, |i| i + 1)..];
                 let to = now.get(name).or_else(|| now.get(&format!("/{last}")));
                 // (With as many entities as before, it has another name.)
@@ -625,7 +658,7 @@ impl Folds {
             }
         }
         let all = app.collapsed.iter().chain(app.expanded.iter());
-        let named = all.filter_map(|p| Some((p.clone(), app.doc.scene.draw_name(p)?)));
+        let named = all.filter_map(|p| Some((p.clone(), called(p)?)));
         (self.of, self.named) = (of, named.collect());
     }
 }
@@ -684,12 +717,15 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     let mut outline = std::mem::take(&mut app.outline);
     outline.follow(app);
     let searching = !app.hierarchy_filter.trim().is_empty();
-    if !outline.found.is_empty() {
+    if !outline.found.is_empty() || outline.away > 0 {
         ui.horizontal(|ui| {
             let n = outline.found.len();
-            let found = format!("{n} found");
+            let found = match outline.away {
+                0 => format!("{n} found"),
+                away => format!("{n} found, {away} in files put away"),
+            };
             ui.label(RichText::new(found).size(12.0).color(c::TEXT_WEAK));
-            if ui.small_button("Select All Matching").clicked() {
+            if n > 0 && ui.small_button("Select All Matching").clicked() {
                 app.cmds.push(Cmd::SelectMatching);
             }
         });
@@ -763,6 +799,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         } else {
             let (title, why) = match &app.outline.wrong {
                 Some(e) => ("Not a search", e.as_str()),
+                None if app.outline.away > 0 => ("No matches", "Only in files put away"),
                 None => ("No matches", "Try another name"),
             };
             theme::empty_state(ui, icon::MAGNIFYING_GLASS, title, why);

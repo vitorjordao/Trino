@@ -243,6 +243,12 @@ impl AfterSave {
         self.held = false;
     }
 
+    /// The files a run is still to be told of.
+    #[cfg(test)]
+    pub(crate) fn waiting(&self) -> &[String] {
+        &self.waiting
+    }
+
     /// A run is going.
     pub fn busy(&self) -> bool {
         self.run.is_some()

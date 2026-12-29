@@ -21,7 +21,7 @@ use trino_scene::clip::Refs;
 use trino_scene::{Entity, Prefab, Scene};
 
 use crate::changes::{Difference, Patch, Places, Tracked, carry, diff, new_rev, same_head};
-use crate::level_files::{Files, Parts, in_the_order_of, same_parts, same_roots};
+use crate::level_files::{Files, Parts, Written, in_the_order_of, same_parts, same_roots};
 use crate::selection::Selection;
 
 const MAX_UNDO: usize = 200;
@@ -188,6 +188,8 @@ pub struct Doc {
     disk_rev: u64,
     /// What a person has to be told of the files, not said yet.
     pub news: Vec<String>,
+    /// What a save that ended in the middle did write, for whoever asked.
+    pub half: Vec<Written>,
     /// The names of the parts put away: neither drawn nor listed.
     pub away: BTreeSet<String>,
     /// The part new roots go in, by name; empty for the document's own file.
@@ -237,6 +239,7 @@ impl Doc {
             files,
             disk_rev: new_rev(),
             news: Vec::new(),
+            half: Vec::new(),
             away: BTreeSet::new(),
             active: String::new(),
             undo: Vec::new(),
@@ -1117,6 +1120,94 @@ mod tests {
         assert!(why.contains("cannot write"), "{why}");
         std::fs::remove_dir(&d.path).unwrap();
         d.save(OnTheWay).unwrap();
+    }
+
+    /// The prefab `lamp` open from a file of its own, `x` the height there.
+    fn lamp(dir: &std::path::Path) -> (Doc, impl Fn(f32) -> String) {
+        let text = |x| Prefab::new(Entity::new("lamp").at([0.0, x, 0.0])).to_ron();
+        let path = dir.join("lamp.prefab.ron");
+        std::fs::write(&path, text(0.0)).unwrap();
+        let prefab = Prefab::from_ron(&text(0.0)).unwrap();
+        let doc = Doc::prefab("prefabs/lamp".into(), path, &prefab, text(0.0));
+        (doc, text)
+    }
+
+    fn raise(d: &mut Doc) {
+        d.scene.entities[0].transform.pos[1] += 1.0;
+        d.commit(true);
+    }
+
+    /// A prefab whose file is a variant by now is a good file: what is said of
+    /// it is that, and how to leave it.
+    #[test]
+    fn a_prefab_that_became_a_variant_is_not_called_broken() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, _) = lamp(dir.path());
+        let base = trino_scene::PrefabInstance::new("prefabs/other");
+        let variant = Prefab::variant(base).to_ron();
+        raise(&mut d);
+        std::fs::write(&d.path, &variant).unwrap();
+        let why = d.save(Saving::Asked).unwrap_err();
+        assert!(why.contains("is a variant of `prefabs/other`"), "{why}");
+        assert!(why.contains("Undo the edits here"), "{why}");
+        assert!(!why.contains("broken") && !why.contains("delete"), "{why}");
+        assert!(d.undo());
+        assert!(d.save(Saving::Asked).unwrap().is_empty());
+        let never = d.never_saved().join("; ");
+        assert!(never.contains("is left as it is"), "{never}");
+        assert!(
+            !never.contains("broken") && !never.contains("delete"),
+            "{never}"
+        );
+        assert_eq!(std::fs::read_to_string(&d.path).unwrap(), variant);
+    }
+
+    /// Recover replaces what the file has, as its question says: the save
+    /// after it does not ask again.
+    #[test]
+    fn a_recovered_prefab_goes_over_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, text) = lamp(dir.path());
+        std::fs::write(&d.path, text(5.0)).unwrap();
+        let mut kept = d.scene.clone();
+        kept.entities[0].transform.pos[1] = 2.0;
+        d.recover(kept);
+        d.save(Saving::Asked).unwrap();
+        assert_eq!(std::fs::read_to_string(&d.path).unwrap(), text(2.0));
+    }
+
+    /// What another program wrote over a prefab's edits is let go of with them,
+    /// as of a scene: said, and taken when it is written again.
+    #[test]
+    fn a_prefab_lets_go_of_a_refused_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, text) = lamp(dir.path());
+        raise(&mut d);
+        std::fs::write(&d.path, text(5.0)).unwrap();
+        let path = d.path.clone();
+        assert!(matches!(d.outside(&path), Outside::Left(_)));
+        assert!(!d.takes_now(&path));
+        assert!(d.undo());
+        assert_eq!(d.news.len(), 1, "{:?}", d.news);
+        assert!(d.takes_now(&path));
+    }
+
+    /// A document that moved is unsaved: nothing is where it is, and when it
+    /// goes back, the file it had may be gone.
+    #[test]
+    fn a_document_that_moved_to_no_file_is_unsaved() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, _) = lamp(dir.path());
+        assert!(!d.dirty());
+        let old = d.path.clone();
+        d.is_at(dir.path().join("new.prefab.ron"));
+        assert!(d.dirty());
+        d.is_at(old.clone());
+        assert!(!d.dirty());
+        d.is_at(dir.path().join("new.prefab.ron"));
+        std::fs::remove_file(&old).unwrap();
+        d.is_at(old);
+        assert!(d.dirty());
     }
 
     #[test]

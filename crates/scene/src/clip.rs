@@ -349,17 +349,19 @@ fn plain(r: &str, name: &str) -> String {
 }
 
 /// A cell, for a portal to name: it does by the end of its path.
-struct Room {
+pub(crate) struct Room {
     /// The entity of the document it is, or the instance it is in.
-    at: Vec<usize>,
+    pub at: Vec<usize>,
     /// Its path of names, down into the prefabs.
-    name: String,
+    pub name: String,
+    /// The last of the names in it that is of something not visible.
+    pub hidden: Option<usize>,
 }
 
 impl Room {
     /// Every cell in `entities`, in the order a portal takes the first of two:
     /// that of the tree, what is not visible after the rest.
-    fn all(entities: &[Entity], lib: &Library) -> Vec<Room> {
+    pub(crate) fn all(entities: &[Entity], lib: &Library) -> Vec<Room> {
         struct Walk<'a> {
             lib: &'a Library,
             /// The prefabs met, and whether there is a cell in them.
@@ -375,7 +377,7 @@ impl Room {
                 e: &Entity,
                 at: &[usize],
                 above: &str,
-                mut shown: bool,
+                mut hidden: Option<usize>,
                 part: bool,
                 around: &mut Around,
             ) {
@@ -386,27 +388,29 @@ impl Room {
                 if !is_cell && inst.is_none() && e.children.is_empty() {
                     return;
                 }
-                shown &= e.visible;
+                if !e.visible {
+                    hidden = Some(above.matches('/').count());
+                }
                 let name = format!("{above}{}", e.name);
                 let below = format!("{name}/");
                 if is_cell {
                     let at = at.to_vec();
-                    let rooms = match shown {
-                        true => &mut self.shown,
-                        false => &mut self.hidden,
+                    let rooms = match hidden {
+                        None => &mut self.shown,
+                        Some(_) => &mut self.hidden,
                     };
-                    rooms.push(Room { at, name });
+                    rooms.push(Room { at, name, hidden });
                 }
                 if let Some(inst) = inst {
                     self.lib.inside(inst, around, |root, around| {
-                        self.visit(root, at, &below, shown, true, around);
+                        self.visit(root, at, &below, hidden, true, around);
                     });
                 }
                 for (i, c) in e.children.iter().enumerate() {
                     let own = (!part).then(|| [at, &[i]].concat());
                     let at = own.as_deref().unwrap_or(at);
                     let out = around.go(around.file_of(c));
-                    self.visit(c, at, &below, shown, part, around);
+                    self.visit(c, at, &below, hidden, part, around);
                     around.back(out);
                 }
             }
@@ -442,7 +446,7 @@ impl Room {
             hidden: Vec::new(),
         };
         for (i, e) in entities.iter().enumerate() {
-            walk.visit(e, &[i], "", true, false, &mut Around::default());
+            walk.visit(e, &[i], "", None, false, &mut Around::default());
         }
         walk.shown.append(&mut walk.hidden);
         walk.shown
@@ -470,7 +474,7 @@ fn has_cells(path: &str, lib: &Library) -> bool {
     any
 }
 
-fn has_portals(entities: &[Entity]) -> bool {
+pub(crate) fn has_portals(entities: &[Entity]) -> bool {
     let mut any = false;
     each_held(entities, &mut |e| {
         any |= matches!(e.vis, Some(VisComponent::Portal { .. }));

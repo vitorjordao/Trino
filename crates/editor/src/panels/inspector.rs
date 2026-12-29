@@ -219,16 +219,20 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
 
     // Header: icon, name, visibility.
+    let mut typed = None;
     card().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyph).size(22.0).color(color));
             let width = ui.available_width() - 34.0;
-            ui.add_enabled(
+            let name = ui.add_enabled(
                 !fixed,
                 egui::TextEdit::singleline(&mut e.name)
                     .font(egui::TextStyle::Heading)
                     .desired_width(width),
             );
+            if name.changed() {
+                typed = Some(name.id);
+            }
             let visible = marks.row("visible");
             let (eye, says) = match e.visible {
                 _ if visible.is_mixed() => (icon::EYE_CLOSED, "Visible (some are): show all"),
@@ -1296,6 +1300,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         });
 
     // What was edited is everybody's who is selected, in the one undo step.
+    let typed = typed.map(|field| (field, was.name.clone()));
     cmds.extend(prop_choices.asked.into_inner());
     let asked = marks.asked();
     let done = multi::Edit {
@@ -1312,6 +1317,17 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         log.toast(crate::log::Level::Info, says);
     }
     cmds.extend(asked.cmds);
+    // The references follow once the typing ends.
+    if let Some((field, was)) = typed
+        && app.naming.is_none()
+    {
+        app.naming = Some(crate::follow::Naming {
+            doc: app.doc.id(),
+            field,
+            path: Vec::new(),
+            was,
+        });
+    }
 }
 
 /// With others selected: how many, and what they have that the one shown has

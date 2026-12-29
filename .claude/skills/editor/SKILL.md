@@ -395,6 +395,11 @@ Keys worth knowing (F1 lists all):
 - **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
+- **Renames and moves take the references along** (ADR 0112): `trino_scene::follow::plan` is asked
+  *before* the edit and `follow.rs` writes it in the same undo step. A new way to give an entity another
+  name or place goes through `App::rename` or calls `App::follow` first; a new type of reference goes in
+  `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order. The Inspector's name field
+  writes each letter and follows once, when the typing ends (`App::naming`).
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
   (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
   `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the

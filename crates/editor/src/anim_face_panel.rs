@@ -528,8 +528,8 @@ fn controls(app: &mut App, ui: &mut egui::Ui) {
                 }
             });
             ui.horizontal(|ui| {
-                ui.weak("Console:");
-                for (p, label) in [(SimProfile::N64, "N64"), (SimProfile::N3ds, "3DS")] {
+                ui.weak("Drawings:");
+                for (p, label) in [(SimProfile::N64, "On N64"), (SimProfile::N3ds, "On 3DS")] {
                     if ui
                         .selectable_label(fp.console_profile == p, label)
                         .clicked()

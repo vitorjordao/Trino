@@ -734,6 +734,7 @@ pub fn log_precompile(platform: &mut dyn Platform, r: &PrecompileReport) {
 /// presence kept as text, then the overlay's list and popup probed by
 /// pixel. The platform's state is put back at the end. `Ok(false)` where
 /// `read_pixel` is unsupported (after the non-pixel checks).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn services(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -915,6 +916,7 @@ pub const DETAIL: SpriteId = SpriteId::from_path("sprites/selftest_detail");
 /// RDP's 3-point on the N64, whose texel centers sit half a texel off). Then the detail layer: the right half of the
 /// card (gray detail) at half the color, the left half (white) at full.
 /// `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn texture_detail(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -2781,6 +2783,7 @@ const BLOCK: ModelId = ModelId::from_path("models/c64_block_stone");
 /// and N64 z-buffers pass trivially; the check exists so no backend can
 /// regress to per-triangle depth. `Ok(false)` where `read_pixel` is
 /// unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn occlusion(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -3027,6 +3030,7 @@ pub const UI_SCREEN: BlobId = BlobId::from_path("ui/selftest");
 /// there is one screen) taps the `touch` button. `Ok(false)` where
 /// `read_pixel` is unsupported (the logic still ran).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn ui_layout(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -4529,6 +4533,7 @@ pub fn instancing_scene() -> ([Instance; INSTANCES], [Palette; 2], ModelParams) 
 /// them). Then the first card must show its own tint. `Ok(false)` where
 /// `read_pixel` is unsupported (the counters are still compared).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn instancing(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -6286,6 +6291,7 @@ pub const POST_GRADED: Color = Color::rgb(60, 20, 200);
 ///
 /// `Ok(false)` where `read_pixel` is unsupported (after drawing both).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn post(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     use trino_core::{Bloom, Glow, PostSettings, PostTier};
     let caps = *renderer.caps();
@@ -6755,6 +6761,7 @@ pub const WATER_DETAIL: SpriteId = SpriteId::from_path("sprites/tex_ripples");
 /// Each is two frames that must differ at probes over the sheet (or, for
 /// the blend, one in between the two colors). `Ok(false)` where
 /// `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn water(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     use trino_core::{Ripple, Water};
     let caps = *renderer.caps();
@@ -8955,6 +8962,7 @@ impl trino_core::Audio for CountingAudio {
 /// damps a shake, hold-to-toggle latches. `Ok(false)`
 /// after the non-pixel checks where `read_pixel` is unsupported.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn accessibility(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,

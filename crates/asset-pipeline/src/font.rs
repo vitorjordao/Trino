@@ -75,6 +75,10 @@ pub struct FontDecl {
     /// `chars` came from `"auto"` ([`crate::i18n::resolve`]).
     #[serde(skip)]
     pub auto_resolved: bool,
+    /// Where this font came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 fn default_first() -> u32 {
@@ -131,6 +135,7 @@ impl FontDecl {
             groups: self.groups.clone(),
             cvd_icon: None,
             grading: None,
+            origin: crate::origin::OriginField::default(),
         }
     }
 }

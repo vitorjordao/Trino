@@ -512,6 +512,28 @@ A compiler error that names a `.tuning.ron` line means the export is missing, no
 wrong. Never edit the generated file. A field renamed under a running game is refused
 (`TRINO_TUNING:`) until the game is built again.
 
+## Origin of anything not made here
+
+Write it in the same edit that declares the asset, while you still know it:
+
+```toml
+[models.lantern.origin]
+kind = "downloaded"        # original | generated | downloaded
+author = "Kay Lousberg"
+source = "https://www.kaylousberg.com"
+license = "CC0-1.0"        # SPDX; must be in [assets] licenses
+# generated: tool, date, plan, prompt, inputs = ["ref.png, drawn by Ana"]
+```
+
+- Any kind takes it (sprites, sounds, music, fonts, models...). It bakes nothing.
+- Read the license in the download itself, not in a search result. Not stated: don't add it.
+- For a generated one, `license` is what the tool's terms gave that plan on that day.
+- `cargo xtask assets check` fails on a missing `license` or `source` and on a license off the
+  list, and warns about a file that names an author without an `origin`. No warning doesn't prove
+  that an asset is ours: a PNG without tags says nothing.
+- `cargo xtask assets credits` prints the credits; `package pc` ships them.
+- This repository takes original or CC0 art only. A generated mesh enters only if the owner says so.
+
 ## Verify
 
 1. `cargo xtask assets pc` (bakes what changed; `--full` bakes everything) (and `cargo xtask build n64|3ds` when toolchains exist) — format

@@ -27,6 +27,7 @@ use trino_scene::{Entity, Library, Scene};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask assets report [--platform n64|3ds|pc|web] \
                      [--tier base|expanded] [--json]\n  cargo xtask assets check [--json]\n  \
+                     cargo xtask assets credits [--out CREDITS.md] [--json]\n  \
                      cargo xtask assets group <sprites/x|models/x|..> <group[,group..]|boot> [--json]";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -35,6 +36,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     let result = match rest.as_slice() {
         ["report", opts @ ..] => report(root, opts, json),
         ["check"] => check(root, json),
+        ["credits", opts @ ..] => credits(root, opts, json),
         ["group", logical, groups] => group(root, logical, groups, json),
         _ => Err(USAGE.to_string()),
     };
@@ -504,6 +506,16 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
         }
         problems += p.len();
     }
+    let origin = trino_asset_pipeline::origin::check_origins(root, &manifest);
+    if !json {
+        for e in &origin.errors {
+            eprintln!("error: {}", e.message);
+        }
+        for w in &origin.warnings {
+            eprintln!("warning: {}", w.message);
+        }
+    }
+    problems += origin.errors.len();
     let ok = problems == 0;
     if json {
         println!(
@@ -512,18 +524,83 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
                 "ok": ok,
                 "groups": manifest.group_names(),
                 "scenes": rows,
+                "origin_errors": origin.errors,
+                "origin_warnings": origin.warnings,
             }))
             .unwrap()
         );
-    } else {
+    } else if origin.warnings.is_empty() {
         println!(
             "{} scene(s), {} group(s), {} problem(s)",
             scenes.len(),
             manifest.group_names().len(),
             problems
         );
+    } else {
+        println!(
+            "{} scene(s), {} group(s), {} problem(s), {} warning(s)",
+            scenes.len(),
+            manifest.group_names().len(),
+            problems,
+            origin.warnings.len()
+        );
     }
     Ok(ok)
+}
+
+fn credits(root: &Path, opts: &[&str], json: bool) -> Result<bool, String> {
+    let mut out_path: Option<PathBuf> = None;
+    let mut it = opts.iter();
+    while let Some(a) = it.next() {
+        match *a {
+            "--out" => {
+                let p = it.next().ok_or("--out needs a path")?;
+                let path = PathBuf::from(p);
+                out_path = Some(if path.is_absolute() {
+                    path
+                } else {
+                    root.join(path)
+                });
+            }
+            other => return Err(format!("unknown argument `{other}`\n{USAGE}")),
+        }
+    }
+    let manifest = Manifest::load(&root.join("assets/manifest.toml"))?;
+    let credits = trino_asset_pipeline::origin::Credits::from_manifest(&manifest);
+    let md = credits.markdown();
+    let written = if let Some(path) = out_path {
+        if let Some(parent) = path.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(&path, &md).map_err(|e| format!("{}: {e}", path.display()))?;
+        Some(path.display().to_string())
+    } else {
+        None
+    };
+    if json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "ok": true,
+                "written": written,
+                "asset_count": credits.asset_count,
+                "groups": credits.groups,
+                "markdown": md,
+            }))
+            .unwrap()
+        );
+    } else if let Some(w) = written {
+        println!(
+            "wrote {w} ({} asset(s), {} group(s))",
+            credits.asset_count,
+            credits.groups.len()
+        );
+    } else {
+        print!("{md}");
+    }
+    Ok(true)
 }
 
 fn group(root: &Path, logical: &str, groups: &str, json: bool) -> Result<bool, String> {

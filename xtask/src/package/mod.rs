@@ -647,6 +647,12 @@ fn pc(
         marker(project, &plan, assets_rel),
     )?;
     write(&game_dir.join("icon.png"), icon.resized(256).png())?;
+    let manifest =
+        trino_asset_pipeline::Manifest::load(&project.root.join("assets/manifest.toml"))?;
+    let credits = trino_asset_pipeline::origin::Credits::from_manifest(&manifest);
+    if !credits.is_empty() {
+        write(&game_dir.join("CREDITS.md"), credits.markdown())?;
+    }
     if steam {
         copy_steam_lib(&krate, &plan, &exe_dir)?;
     }

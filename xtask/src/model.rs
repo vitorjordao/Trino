@@ -14,11 +14,15 @@ use trino_core::perf::FRAME_30FPS_US;
 const USAGE: &str = "xtask: usage:
   cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--json]
     (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes)
-  cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>";
+  cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>
+  cargo xtask model intake <file.glb|.gltf> [--as prop|character] [--height <metres>] [--json]";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let ["pose", model, rest @ ..] = args {
         return pose(root, model, rest);
+    }
+    if let ["intake", rest @ ..] = args {
+        return crate::intake::run(root, rest);
     }
     let ["inspect", file, rest @ ..] = args else {
         eprintln!("{USAGE}");

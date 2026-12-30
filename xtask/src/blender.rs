@@ -10,10 +10,11 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
-//! `cargo xtask blender smoke [--no-render]` — run `tools/blender/smoke_test.py`
-//! headless: builds a static prop and a rigid-part character with the
-//! toolkit, exports them and gates them with the engine's own bake (see the
-//! `blender-asset` skill). Skips cleanly (exit 0) when Blender is absent, so
+//! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
+//! headless: `smoke_test.py` builds a static prop and a rigid-part character,
+//! exports them and gates them with the engine's own bake (see the
+//! `blender-asset` skill), `smoke_mesh.py` repairs a damaged file until `model
+//! intake` calls it ready. Skips cleanly (exit 0) when Blender is absent, so
 //! it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -77,6 +78,8 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
 }
 
+const SMOKE_SCRIPTS: &[&str] = &["smoke_test.py", "smoke_mesh.py"];
+
 fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     let Some(blender) = find_blender() else {
         println!(
@@ -86,11 +89,21 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     };
     let out = root.join("target/blender_smoke");
     println!("[blender] {} -> {}", blender.display(), out.display());
-    let output = Command::new(&blender)
+    let mut code = ExitCode::SUCCESS;
+    for script in SMOKE_SCRIPTS {
+        if !smoke_script(root, &blender, script, &out, rest) {
+            code = ExitCode::FAILURE;
+        }
+    }
+    code
+}
+
+fn smoke_script(root: &Path, blender: &Path, script: &str, out: &Path, rest: &[&str]) -> bool {
+    let output = Command::new(blender)
         .args(["--background", "--factory-startup", "--python"])
-        .arg(root.join("tools/blender/smoke_test.py"))
+        .arg(root.join("tools/blender").join(script))
         .arg("--")
-        .arg(&out)
+        .arg(out)
         .args(rest)
         .current_dir(root)
         .output();
@@ -98,7 +111,7 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
         Ok(o) => o,
         Err(e) => {
             eprintln!("[blender] failed to run {}: {e}", blender.display());
-            return ExitCode::FAILURE;
+            return false;
         }
     };
     let stdout = String::from_utf8_lossy(&output.stdout);
@@ -107,17 +120,17 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
         .find_map(|l| l.strip_prefix("TRINO_BLENDER_SMOKE "))
     else {
         eprintln!(
-            "[blender] no report — Blender output:\n{}\n{}",
+            "[blender] {script}: no report — Blender output:\n{}\n{}",
             stdout,
             String::from_utf8_lossy(&output.stderr)
         );
-        return ExitCode::FAILURE;
+        return false;
     };
     let report: serde_json::Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => {
-            eprintln!("[blender] bad report ({e}): {line}");
-            return ExitCode::FAILURE;
+            eprintln!("[blender] {script}: bad report ({e}): {line}");
+            return false;
         }
     };
     if let Some(gates) = report["gates"].as_object() {
@@ -132,17 +145,17 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     }
     if report["ok"].as_bool() == Some(true) {
         println!(
-            "[blender] PASS (Blender {}) — renders in {}",
+            "[blender] {script} PASS (Blender {}) — renders in {}",
             report["blender"].as_str().unwrap_or("?"),
             out.display()
         );
-        ExitCode::SUCCESS
+        true
     } else {
-        eprintln!("[blender] FAIL: {}", report["failed"]);
+        eprintln!("[blender] {script} FAIL: {}", report["failed"]);
         if let Some(e) = report["error"].as_str() {
             eprintln!("{e}");
         }
-        ExitCode::FAILURE
+        false
     }
 }
 

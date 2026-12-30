@@ -188,6 +188,10 @@ pub struct Manifest {
     /// languages, glyph subsetting, per-language font atlases.
     #[serde(default)]
     pub i18n: Option<crate::i18n::I18nDecl>,
+    /// Project-wide asset policy (`[assets]`): allowed SPDX licenses for
+    /// outside assets (`crate::origin`, issue #403).
+    #[serde(default)]
+    pub assets: Option<crate::origin::AssetsPolicy>,
     /// What a package's content profile left out (`crate::profile`); empty
     /// without one.
     #[serde(skip)]
@@ -208,6 +212,10 @@ pub struct BlobDecl {
     /// #64), the mood a PC or Web build gets from the post stack.
     #[serde(default)]
     pub bake_grading: bool,
+    /// Where this asset came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -314,6 +322,10 @@ pub struct ModelDecl {
     /// they bake as markers (`MRKR`) whenever the file has any.
     #[serde(default)]
     pub joint_bounds: bool,
+    /// Where this model came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -427,6 +439,10 @@ pub struct SpriteDecl {
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// Where this sprite came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -488,6 +504,10 @@ pub struct SoundDecl {
     /// How long the caption stays, seconds (default 3).
     #[serde(default)]
     pub caption_seconds: Option<f32>,
+    /// Where this audio asset came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 /// One value for every platform, or a table by platform key (`pc`, `n64`,
@@ -563,6 +583,7 @@ impl Manifest {
     pub fn parse(path: &Path, text: &str) -> Result<Self, String> {
         let mut manifest: Manifest =
             toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::origin::validate_parsed(&manifest, path)?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {

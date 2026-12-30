@@ -24,6 +24,7 @@ mod hwtier;
 mod i18n;
 mod impostor;
 mod install;
+mod intake;
 mod model;
 mod n3ds;
 mod n3ds_cia;
@@ -183,7 +184,11 @@ commands:
                        when one does not fit, like strict mode)
   assets check [--json]
                        scenes' `requires` and cell groups are declared, what
-                       they draw is in boot or one of them, and they fit
+                       they draw is in boot or one of them, and they fit;
+                       checks outside-asset origins and `[assets] licenses`
+  assets credits [--out CREDITS.md] [--json]
+                       list every outside asset grouped by author, source and
+                       license (deterministic Markdown or JSON)
   assets group <sprites/x|models/x|..> <group[,group..]|boot> [--json]
                        put an asset in groups (declaring new ones)
   watch <pc|n64>       live-reload session (pc: dylib hot swap; n64: rebuild
@@ -316,6 +321,11 @@ commands:
   model inspect <file> [--fps N] [--once a,b] [--anim] [--json]
                        bake a .glb/.gltf/.prim.ron like the engine and report
                        tris, joints, clips, bounds, N64 budget (art gate)
+  model intake <file.glb> [--as prop|character] [--height <metres>] [--json]
+                       what a generated or downloaded model is good for:
+                       size, topology, textures, skeleton, cost per target and
+                       one verdict (ready, far, clean, shape, no); changes
+                       nothing
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
@@ -667,8 +677,12 @@ fn main() -> ExitCode {
             Target::N3ds => n3ds::test(&project, !no_build, bless, accurate, hw.new3ds_tests()),
             Target::Web => web::test(&project, &web_test),
         }),
-        (Some("assets"), Some("report" | "check" | "group")) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+        (Some("assets"), Some("report" | "check" | "group" | "credits")) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             assets_cmd::run(&project.root, &rest)
         }
         (Some("assets"), Some("n64")) => assets_for(&project, Target::N64, full_bake),

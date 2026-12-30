@@ -29,6 +29,10 @@ pub struct TuningDecl {
     /// Also bake a blob for the PC, which `trino_core::tuning::Live` follows.
     #[serde(default)]
     pub live: bool,
+    /// Where this tuning table came from (`crate::origin`, issue #403). Read
+    /// by tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 /// A table's file, read.

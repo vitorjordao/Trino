@@ -331,7 +331,9 @@ def _clip_hips_path(clip, u, leg):
         x = h["sway"] * math.cos(2 * math.pi * (u - h["sway_at"]))
     else:
         x = h["sway"] * math.sin(math.pi * u) ** 2
-    return Vector((x * leg, 0.0, z))
+    # A clip that isn't on its feet all along: how far back and down, in legs.
+    y, down = (clip_curve(h.get(k, 0.0), u, clip["loop"]) for k in ("back", "down"))
+    return Vector((x * leg, y * leg, z - down * leg))
 
 
 def _clip_write(arm, name, frames, fps):

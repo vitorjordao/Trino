@@ -254,10 +254,46 @@ def dressed(tier="full"):
     return t, o, arm, tail
 
 
-def clips(t, arm, tail, names=("idle", "walk", "run", "wave")):
+CLIPS = {
+    # Up to a lamp: the arm starts bent, so that its first frame shows the elbow.
+    "reach": {
+        "frames": 40, "loop": False, "apart": 0.0,
+        "hips": {"bob": 0.0, "low_at": 0.0, "sway": 0.010, "sink": 0.008},
+        "pose": {
+            "hips": (1, [(0, 0), (0.45, 5), (1, 0)], 0),
+            "spine": ([(0, 2), (0.45, -3), (1, 2)], [(0, 0), (0.45, 4), (1, 0)], 0),
+            "chest": ([(0, 2), (0.45, -5), (1, 2)], [(0, 0), (0.45, 7), (1, 0)], [(0, 0), (0.45, -3), (1, 0)]),
+            "head": ([(0, -4), (0.45, -16), (1, -4)], [(0, 4), (0.45, 8), (1, 4)], 0),
+            "Shoulder": (0, 0, -3), "UpperArm": (0, 0, -36), "LowerArm": (14, 6, 0),
+            **HAND_RELAXED,
+            "rightShoulder": (0, 0, [(0, 0), (0.45, 12), (1, 0)]),
+            "rightUpperArm": ([(0, 34), (0.45, 96), (1, 34)], 0, [(0, -34), (0.45, -12), (1, -34)]),
+            "rightLowerArm": ([(0, 92), (0.45, 22), (1, 92)], 0, 0),
+        },
+    },
+    # Down on a seat of 45 cm behind the heels, and there it stays.
+    "sit": {
+        "frames": 40, "loop": False, "apart": 0.0,
+        "hips": {"bob": 0.0, "low_at": 0.0, "sway": 0.0, "sink": 0.008, "back": [(0, 0), (0.75, 0.44), (1, 0.44)], "down": [(0, 0), (0.15, 0.03), (0.80, 0.46), (1, 0.46)]},
+        "pose": {
+            "hips": ([(0, 0), (0.4, 24), (0.85, -4), (1, -4)], 0, 0),
+            "spine": ([(0, 1), (0.4, 12), (1, 4)], 0, 0), "chest": ([(0, 1), (0.4, 8), (1, 4)], 0, 0),
+            "head": ([(0, -1), (0.4, -20), (1, -4)], 0, 0),
+            "Shoulder": (0, 0, -3),
+            "UpperArm": ([(0, 0), (0.4, 34), (1, 24)], 0, -38), "LowerArm": ([(0, 14), (1, 52)], 6, 0),
+            **HAND_RELAXED,
+        },
+    },
+}
+NAMES = ("idle", "walk", "run", "reach", "sit")
+
+
+def clips(t, arm, tail, names=NAMES):
+    HUMANOID_CLIPS.update(CLIPS)
     acts = build_clips(arm, names)
-    for a in acts.values():
-        tail_follow(arm, a, tail, t)
+    if tail:
+        for a in acts.values():
+            tail_follow(arm, a, tail, t)
     return acts
 
 
@@ -464,3 +500,24 @@ def dressed_parts(far=False, t=None):
 
 def P_joints(t):
     return body_quads(t, "low")[1]
+
+
+MAKE = {"pc": ("lamplighter", dressed), "3ds": ("lamplighter_3ds", dressed_low), "n64": ("lamplighter_n64", dressed_parts),
+        "far": ("lamplighter_n64_far", lambda: dressed_parts(True))}
+
+
+def main(tiers, out):
+    for tier in tiers:
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        name, make = MAKE[tier]
+        t, o, arm, tail = make()
+        o.name = o.data.name = name
+        acts = clips(t, arm, tail, NAMES if tier != "far" else ("idle", "walk", "run"))
+        stash_armature_clips(arm, acts)
+        got = export_glb([arm.name], os.path.join(out, name + ".glb"))
+        print(f"lamplighter: {name}.glb  {sum(len(p.vertices) - 2 for p in o.data.polygons)} triangles, {len(arm.data.bones)} joints, {len(acts)} clips", got["skipped_options"] or "")
+
+
+if __name__ == "__main__" and "--" in sys.argv:
+    _a = sys.argv[sys.argv.index("--") + 1:]
+    main([x for x in _a if x in MAKE] or list(MAKE), os.path.join(ROOT, "assets", "shared", "models", "lamplighter"))

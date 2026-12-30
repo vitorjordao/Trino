@@ -4424,6 +4424,7 @@ dependencies = [
  "png",
  "ron",
  "serde",
+ "serde_json",
  "tempfile",
  "texpresso",
  "toml",

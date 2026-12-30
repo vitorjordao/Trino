@@ -12,6 +12,8 @@
 //!   the runtime itself and writes the state timeline, transitions, events,
 //!   root motion and pose samples (what an agent reads instead of watching).
 //! - `anim new <name> --model models/x`: a starter graph, one state per clip.
+//! - `anim fit <clip> --from <a> --to <b>`: a clip of one standard humanoid on
+//!   another's proportions, written into a `.glb` ([`crate::anim_fit`]).
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -28,6 +30,7 @@ const USAGE: &str = "xtask: usage:
   cargo xtask anim new <name> --model models/x
   cargo xtask anim export <name> --out <file.tang> [--platform p]   # the baked blob, for a game that embeds it
   cargo xtask anim export <name> --rust <file.rs> [--static NAME] [--platform p]   # its decoded tables as static Rust (no parser linked)
+  cargo xtask anim fit <clip> --from <models/a|file.glb> --to <models/b|file.glb> [--out x.glb] [--fps N] [--json]   # a clip on another humanoid's proportions
   (every command takes --dir <project> for another project's assets/)";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -41,6 +44,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     let mut static_name = None;
     let mut model = None;
     let mut sample = 6usize;
+    let (mut from, mut to, mut fps) = (None, None, 30.0f32);
     let mut it = args.iter().skip(1);
     while let Some(a) = it.next() {
         match *a {
@@ -55,6 +59,12 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             "--rust" => rust = it.next().map(|s| s.to_string()),
             "--static" => static_name = it.next().map(|s| s.to_string()),
             "--model" => model = it.next().map(|s| s.to_string()),
+            "--from" => from = it.next().map(|s| s.to_string()),
+            "--to" => to = it.next().map(|s| s.to_string()),
+            "--fps" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(n) if (1.0..=120.0).contains(&n) => fps = n,
+                _ => return fail("--fps needs a number from 1 to 120", json),
+            },
             "--sample" => match it.next().and_then(|v| v.parse().ok()) {
                 Some(n) => sample = n,
                 None => return fail("--sample needs a number of updates", json),
@@ -126,6 +136,26 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
                 platform.unwrap_or(Platform::Pc),
                 json,
             )
+        }
+        Some("fit") => {
+            let (Some(clip), Some(from), Some(to)) = (names.first(), from, to) else {
+                return fail(
+                    &format!("fit needs <clip> --from <model> --to <model>\n{USAGE}"),
+                    json,
+                );
+            };
+            let out = out.map(std::path::PathBuf::from);
+            match crate::anim_fit::run(root, &manifest, clip, &from, &to, out, fps) {
+                Ok(report) => {
+                    if json {
+                        println!("{}", report.json());
+                    } else {
+                        print!("{}", report.text());
+                    }
+                    ExitCode::SUCCESS
+                }
+                Err(e) => fail(&e, json),
+            }
         }
         Some("new") => {
             let (Some(name), Some(model)) = (names.first(), model) else {

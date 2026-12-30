@@ -1708,6 +1708,8 @@ impl App {
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
             variant: self.doc.is_variant(),
+            open_at: self.opened_at(),
+            sel_rev: self.doc.sel.rev(),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -3919,14 +3921,16 @@ impl App {
         }
     }
 
-    /// Look at all the scene holds, from the side its game camera is on. An
-    /// empty one is left as the game camera sees it.
+    /// Look at all the level holds, from the side its game camera is on. One
+    /// with nothing of it in the world, or too wide to be seen whole, is left
+    /// as the game camera sees it.
     fn frame_first_view(&mut self) {
         if !std::mem::take(&mut self.frame_scene) {
             return;
         }
-        let input = self.view_input();
-        if let Some((center, radius)) = crate::viewport::selection_sphere(&input, &[]) {
+        let held = crate::viewport::level_sphere(&self.view_input());
+        let cam = &self.scene_view.cam;
+        if let Some((center, radius)) = held.filter(|(_, r)| cam.fits(*r)) {
             self.scene_view.cam.focus(center, radius);
             self.scene_view.cam = self.scene_view.cam.settled();
         }
@@ -7434,6 +7438,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         app.census();
     }
     let open = app.open_instances();
+    let open_at = app.opened_at();
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7474,6 +7479,8 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         props_schema: app.lib.props_schema.as_ref(),
         prefab: app.doc.is_prefab(),
         variant: app.doc.is_variant(),
+        open_at,
+        sel_rev: app.doc.sel.rev(),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

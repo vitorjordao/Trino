@@ -103,7 +103,7 @@ The keys and buttons are Unity's.
   empty space box-selects: what has its origin inside the box, seen or not.
 - Unity's Scene lighting toggle is **Level lights** (L) on the view's bar: off, a plain light follows
   the camera. **Pins** (I) hides the icons of empty entities but the selected ones. A scene opens
-  framed on what it holds.
+  framed on its level.
 - Esc or Shift+D deselects, and the Inspector shows the scene's settings.
 - **GameObject** has Unity's entries: Create Empty (Ctrl+Shift+N), Create Empty Child
   (Alt+Shift+N), Move To View (Ctrl+Alt+F), Align With View (Ctrl+Shift+F), Align View

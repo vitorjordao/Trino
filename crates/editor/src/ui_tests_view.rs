@@ -7,7 +7,7 @@
 use eframe::egui::{self, Pos2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use trino_core::Vec3;
-use trino_scene::{Entity, ModelComponent, Scene};
+use trino_scene::{Entity, ModelComponent, Scene, SpriteComponent};
 
 use crate::app::{App, Cmd};
 use crate::large_scene::{LARGE, editor as large, settle};
@@ -147,6 +147,75 @@ fn opened(entities: Vec<Entity>) -> Option<Window> {
     opened.0.run_steps(4);
     assert_eq!(opened.0.state().doc.scene.name, "kept");
     Some(opened)
+}
+
+/// Whether the Scene view is where the game camera of the scene is.
+fn as_the_game_camera(h: &Harness<'static, App>) -> bool {
+    let of_game = h.state().doc.scene.environment.core_camera();
+    let cam = h.state().scene_view.cam.camera();
+    let near = |a: Vec3, b: Vec3| (a - b).dot(a - b) < 1e-2;
+    near(cam.eye, of_game.eye) && near(cam.target, of_game.target)
+}
+
+/// The first view is of the level: not of where a sprite is on the screen, of a
+/// sky around it, or of what was left far away; with none of it to see, or too
+/// much, it is the game camera's.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_first_view_is_of_the_level_alone() {
+    let level = || {
+        vec![
+            cube("a", [20.0, 0.0, 20.0]),
+            cube("b", [24.0, 0.0, 20.0]),
+            cube("c", [20.0, 0.0, 24.0]),
+        ]
+    };
+    let hud = || {
+        let mut hud = Entity::new("hud").at([144.0, 104.0, 0.0]);
+        hud.sprite = Some(SpriteComponent::new("sprites/player"));
+        hud
+    };
+    let mut sky = cube("sky", [0.0; 3]);
+    sky.transform.scale = [600.0; 3];
+    let lost = Entity::new("lost").at([5000.0, 0.0, 0.0]);
+    for (what, extra) in [("HUD", hud()), ("dome", sky), ("left far", lost)] {
+        let mut entities = level();
+        entities.push(extra);
+        let Some((h, _tmp, repo)) = opened(entities) else {
+            return;
+        };
+        let cam = h.state().scene_view.cam;
+        let off = cam.target - Vec3::new(22.0, 0.0, 22.0);
+        assert!(off.dot(off) < 1.0, "{what}: at {:?}", cam.target);
+        assert!(cam.dist < 30.0, "{what}: from {}", cam.dist);
+        drop(h);
+        leave_temp_project(&repo);
+    }
+    let wide = vec![cube("here", [0.0; 3]), cube("there", [3000.0, 0.0, 0.0])];
+    for (what, entities) in [
+        ("empty", vec![]),
+        ("HUD alone", vec![hud()]),
+        ("wide", wide),
+    ] {
+        let Some((h, _tmp, repo)) = opened(entities) else {
+            return;
+        };
+        assert!(as_the_game_camera(&h), "{what}");
+        drop(h);
+        leave_temp_project(&repo);
+    }
+    // The sample of a sprite.
+    let Some((mut h, _tmp, repo)) = opened(vec![]) else {
+        return;
+    };
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/main.scene.ron".into()));
+    h.run_steps(4);
+    assert_eq!(h.state().doc.scene.name, "main");
+    assert!(as_the_game_camera(&h), "main");
+    drop(h);
+    leave_temp_project(&repo);
 }
 
 /// A level far from the origin opens framed, and the view a scene had is kept

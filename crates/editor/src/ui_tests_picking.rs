@@ -8,10 +8,11 @@ use std::sync::Arc;
 use eframe::egui::{self, Pos2};
 use egui_kittest::Harness;
 use trino_core::{Color, DynVertex, DynamicMesh, Vec3};
-use trino_scene::{Entity, MaterialDef, ModelComponent};
+use trino_scene::{Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
 
-use crate::app::{App, Cmd};
+use crate::app::{App, Cmd, Tab};
 use crate::large_scene::{LARGE, at_the_probe, busy, editor as large, settle};
+use crate::parts::PARTS;
 use crate::ui_tests::leave_temp_project;
 use crate::ui_tests_kept::editor;
 use crate::ui_tests_shell::scene_proj;
@@ -220,6 +221,92 @@ fn a_click_again_takes_the_next_thing_behind() {
         fresh_click(&mut h, [2.0, -0.5, 3.0]).as_deref(),
         Some("mark")
     );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// An instance is taken whole, then by the part under the pointer, though its
+/// gizmo is there, then what is behind it, and round again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_again_goes_into_an_instance_and_behind_it() {
+    // In a line from the eye, (0, 1.5, -9).
+    let behind = model("behind", "models/cube", [0.0, -0.5, 3.0], 1.2);
+    let Some((mut h, _tmp, repo)) = editor(vec![behind]) else {
+        return;
+    };
+    let mut root = Entity::new("Chest");
+    let lid = model("lid", "models/cube", [0.0; 3], 0.8);
+    root.children.push(lid);
+    let app = h.state_mut();
+    let prefab = Prefab::new(root);
+    app.lib.prefabs.insert("prefabs/chest".into(), prefab);
+    let mut chest = Entity::new("chest");
+    chest.prefab = Some(PrefabInstance::new("prefabs/chest"));
+    app.doc.scene.entities.push(chest);
+    app.cmds.push(Cmd::Select(None));
+    h.run_steps(8);
+    let pos = on_screen(&h, [0.0; 3]);
+    let part = vec![1, PARTS, 0];
+    for path in [vec![1], part.clone(), vec![0], vec![1], part] {
+        h.run_steps(30);
+        click_at(&mut h, pos);
+        assert_eq!(h.state().doc.sel.active(), Some(&path));
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// The triangles under a pointer at rest are gone through once, and those of
+/// the game running not at all.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_pointer_at_rest_asks_no_triangles_again() {
+    let cube = model("cube", "models/cube", [0.0; 3], 2.0);
+    let Some((mut h, _tmp, repo)) = editor(vec![cube]) else {
+        return;
+    };
+    let pos = on_screen(&h, [0.0; 3]);
+    crate::dress::WALKED.set(0);
+    h.hover_at(pos);
+    h.run_steps(3);
+    assert_eq!(h.state().scene_view.hovered(), Some(&[0][..]));
+    assert_eq!(crate::dress::WALKED.get(), 1);
+    h.run_steps(30);
+    assert_eq!(crate::dress::WALKED.get(), 1, "the pointer is at rest");
+    assert_eq!(h.state().scene_view.hovered(), Some(&[0][..]));
+    // The camera moves: nothing is asked until it is still.
+    h.state_mut()
+        .scene_view
+        .cam
+        .focus(Vec3::new(0.2, 0.0, 0.0), 2.0);
+    h.run_steps(2);
+    assert_eq!(crate::dress::WALKED.get(), 1, "the view is moving");
+    // The same of the Game view, and of the game run in it.
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Game));
+    h.run_steps(8);
+    let mut over = (1..40).flat_map(|x| (1..25).map(move |y| (x, y)));
+    let found = over.find_map(|(x, y)| {
+        let at = Pos2::new(x as f32 * 40.0, y as f32 * 40.0);
+        h.hover_at(at);
+        h.run_steps(2);
+        h.state().game_view.hovered().map(|_| at)
+    });
+    let at = found.expect("the cube in the Game view");
+    crate::dress::WALKED.set(0);
+    h.run_steps(30);
+    assert_eq!(crate::dress::WALKED.get(), 0, "the pointer is at rest");
+    h.state_mut().cmds.push(Cmd::PlayHere);
+    h.run_steps(8);
+    assert!(h.state().game_view.play.is_some());
+    crate::dress::WALKED.set(0);
+    for step in 0..30 {
+        h.hover_at(at + egui::vec2((step % 3) as f32, 0.0));
+        h.run_steps(1);
+    }
+    assert_eq!(crate::dress::WALKED.get(), 0, "the game is running");
+    h.state_mut().cmds.push(Cmd::StopPlayHere);
+    h.run_steps(3);
     drop(h);
     leave_temp_project(&repo);
 }

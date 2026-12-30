@@ -168,6 +168,8 @@ impl World {
             effects: false,
             prefab: false,
             variant: false,
+            open_at: Vec::new(),
+            sel_rev: 0,
             access: (&self.palettes, Default::default()),
             captions: None,
         }

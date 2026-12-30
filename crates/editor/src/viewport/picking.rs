@@ -151,12 +151,14 @@ pub fn in_order(
 }
 
 /// The click before: where it was, the ray it was along (another view has
-/// another), the thing it was on and what it selected there.
+/// another), the thing it was on and what it selected there. Its paths are of
+/// the scene as it is now: instances opened and closed move them
+/// ([`Taken::each_path`]).
 #[derive(Clone, Debug)]
 pub struct Taken {
     pub at: Pos2,
     pub ray: (Vec3, Vec3),
-    pub owner: Vec<usize>,
+    pub thing: Vec<usize>,
     pub path: Vec<usize>,
 }
 
@@ -170,37 +172,54 @@ impl Taken {
             && near(self.ray.1, ray.1)
             && selected == Some(&self.path[..])
     }
+
+    /// The paths kept, for what moves them.
+    pub fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
+        f(&mut self.thing);
+        f(&mut self.path);
+    }
 }
 
-/// What a click selects: the owner of what is hit and the path selected, of
-/// the items `hits` gives nearest first. `part` is the part of an instance a
-/// click on an item takes (none for what is not the selected instance), and
-/// `again` the click before, when this one is at the same place: it goes on to
-/// the next thing behind, and after the last to the first.
+/// What a click selects, of the items `hits` gives nearest first: the thing it
+/// is on and the path selected. `thing` is what an item counts as going behind
+/// (an entity, or an instance with its parts open), `owner` what selects it,
+/// `part` the part of an instance a click on it takes (none for what is not the
+/// selected instance), and `again` the click before, when this one is at the
+/// same place: it goes on to the next thing behind, and after the last to the
+/// first.
 pub fn take(
     hits: impl Iterator<Item = usize>,
+    thing: impl Fn(usize) -> Vec<usize>,
     owner: impl Fn(usize) -> Vec<usize>,
     part: impl Fn(usize) -> Option<Vec<usize>>,
     again: Option<&Taken>,
 ) -> Option<(Vec<usize>, Vec<usize>)> {
-    let select = |i: usize| (owner(i), part(i).unwrap_or_else(|| owner(i)));
+    let select = |i: usize| (thing(i), part(i).unwrap_or_else(|| owner(i)));
     let mut hits = hits.peekable();
     let first = *hits.peek()?;
     let Some(before) = again else {
         return Some(select(first));
     };
+    // A thing counts where it is first met: one that is met again behind
+    // another would send the cycle back to it.
+    let mut met: Vec<Vec<usize>> = Vec::new();
     let mut passed = false;
     for i in hits {
-        let its = owner(i);
-        if its == before.owner {
+        let its = thing(i);
+        if met.contains(&its) {
+            continue;
+        }
+        if passed {
+            return Some(select(i));
+        }
+        if its == before.thing {
             // The part of an instance comes before what is behind it.
-            if !passed && before.path == before.owner && part(i).is_some() {
+            if before.path == before.thing && part(i).is_some() {
                 return Some(select(i));
             }
             passed = true;
-        } else if passed {
-            return Some(select(i));
         }
+        met.push(its);
     }
     Some(select(first))
 }
@@ -236,16 +255,16 @@ mod tests {
     #[test]
     fn a_click_again_goes_behind_and_round() {
         let owner = |i: usize| vec![i / 10];
-        // The hits: two items of instance 1, then 2, then 3.
+        // The hits: two items of the entity 1, then 2, then 3.
         let hits = || [10, 11, 20, 30].into_iter();
         let none = |_| None;
-        let taken = |owner: usize, path: &[usize]| Taken {
+        let taken = |thing: usize, path: &[usize]| Taken {
             at: Pos2::ZERO,
             ray: (Vec3::ZERO, Vec3::ZERO),
-            owner: vec![owner],
+            thing: vec![thing],
             path: path.to_vec(),
         };
-        let click = |before: Option<&Taken>| take(hits(), owner, none, before).unwrap().1;
+        let click = |before: Option<&Taken>| take(hits(), owner, owner, none, before).unwrap().1;
         assert_eq!(click(None), [1]);
         assert_eq!(click(Some(&taken(1, &[1]))), [2]);
         assert_eq!(click(Some(&taken(2, &[2]))), [3]);
@@ -254,8 +273,28 @@ mod tests {
         assert_eq!(click(Some(&taken(8, &[8]))), [1]);
         // An instance that is selected gives its part first.
         let part = |i: usize| (i < 20).then(|| vec![1, 0]);
-        let click = |before: &Taken| take(hits(), owner, part, Some(before)).unwrap().1;
+        let click = |before: &Taken| take(hits(), owner, owner, part, Some(before)).unwrap().1;
         assert_eq!(click(&taken(1, &[1])), [1, 0]);
         assert_eq!(click(&taken(1, &[1, 0])), [2]);
+    }
+
+    #[test]
+    fn a_thing_counts_where_it_is_first_met() {
+        let owner = |i: usize| vec![i / 10];
+        // The entity 1, then 2, then 1 again, and 3 behind it all.
+        let hits = || [10, 20, 11, 30].into_iter();
+        let mut before: Option<Taken> = None;
+        let mut taken = Vec::new();
+        for _ in 0..4 {
+            let (thing, path) = take(hits(), owner, owner, |_| None, before.as_ref()).unwrap();
+            taken.push(path[0]);
+            before = Some(Taken {
+                at: Pos2::ZERO,
+                ray: (Vec3::ZERO, Vec3::ZERO),
+                thing,
+                path,
+            });
+        }
+        assert_eq!(taken, [1, 2, 3, 1]);
     }
 }

@@ -107,11 +107,15 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **The Scene view can be read on any level** (#415): a switch on its bar (L) draws it under a plain
   light at the camera in place of the level's lights, shadows, fog and post-processing, and another (I)
   hides the pins of empty entities, the selected ones aside. Both are kept per project, in no scene
-  file. A scene that has no view yet opens framed on what it holds.
+  file. A scene that has no view yet opens framed on its level: sprites, a sky around it and what was
+  left far away don't widen the view, and with nothing to hold (or too much) it opens as the game
+  camera sees it.
 - **A click in the Scene view takes what is drawn under the pointer** (#414), not the nearest box: a
   long model across the view, or a room around the camera, used to take the click meant for something
-  inside its box. A click again at the same place takes the next thing behind. A pin or an icon still
-  wins inside its own circle, and box select is as it was.
+  inside its box. A click again at the same place takes the next thing behind (an instance, then its
+  part, then what is behind it). A pin or an icon still wins inside its own circle, and box select is
+  as it was. The thing under a pointer at rest is found once, not every frame, and none is looked for
+  while the view moves or the game runs in it.
 - **A project of many asset groups shows its Assets grid**: a few dozen group chips wrapped into rows
   that pushed every card off the tab. They scroll now, and leave a row of cards.
 - **An asset in a folder is found in the manifest**: its table is `[models."set/rock"]`, quoted, and

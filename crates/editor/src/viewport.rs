@@ -44,6 +44,7 @@ use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
 mod choice;
+mod framing;
 mod picking;
 
 pub use choice::ViewChoice;
@@ -179,6 +180,10 @@ pub struct ViewInput<'a> {
     pub prefab: bool,
     /// And one that is a variant: a click takes its parts at once.
     pub variant: bool,
+    /// Where the instances with their parts open are, in the scene as it is.
+    pub open_at: Vec<Vec<usize>>,
+    /// The revision of the selection.
+    pub sel_rev: u64,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
     /// The project's particle effects, and whether the entities' play
@@ -384,6 +389,10 @@ pub struct Viewport {
     /// The click before this one, for a click again at its place to go on to
     /// what is behind.
     taken: Option<picking::Taken>,
+    /// The item last found under the pointer, and what it was found by.
+    hovered_by: Option<(HoverKey, Option<usize>)>,
+    /// The camera of the frame before.
+    camera_was: Option<trino_core::Camera3>,
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
@@ -651,6 +660,8 @@ impl Viewport {
             },
             hover: None,
             taken: None,
+            hovered_by: None,
+            camera_was: None,
             box_start: None,
             drawn: 0,
             deleting: false,
@@ -926,6 +937,12 @@ impl Viewport {
     pub fn flashing(&self) -> bool {
         let glow = |(_, since): &(_, Instant)| since.elapsed().as_secs_f32() < 0.6;
         self.flash.as_ref().is_some_and(glow)
+    }
+
+    /// The paths the view keeps, for what moves them: instances opened and
+    /// closed.
+    pub(crate) fn each_path(&mut self, f: &mut dyn FnMut(&mut Vec<usize>)) {
+        self.taken.iter_mut().for_each(|t| t.each_path(f));
     }
 
     /// Look through this camera of the scene; `None`: no longer, the view is
@@ -1706,7 +1723,9 @@ impl Viewport {
             Color32::WHITE,
         );
 
-        let proj = Proj::new(&self.camera(input), internal, image_rect);
+        let camera = self.camera(input);
+        let still = self.camera_was.replace(camera) == Some(camera);
+        let proj = Proj::new(&camera, internal, image_rect);
         let painter = ui.painter_at(image_rect.intersect(avail));
         let mouse = response.hover_pos();
 
@@ -2014,10 +2033,33 @@ impl Viewport {
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
         let owner = |i: usize| input.resolved.items[i].owner.clone();
         let under = |view: &Self, pos| view.under(&proj, input, look, &gone, pos);
-        self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
-            mouse.and_then(|at| under(self, at).next()).map(owner)
-        } else {
-            None
+        // (Nothing is picked of the game running, nor while the view moves:
+        // the triangles under the pointer are not gone through each frame.)
+        let over = !self.tools.dragging() && hot_handle.is_none() && !on_dot;
+        let at = mouse.filter(|_| over && self.play.is_none());
+        self.hover = match at {
+            Some(at) if still => {
+                let key = HoverKey {
+                    at,
+                    rect: proj.rect,
+                    camera,
+                    look,
+                    profile: self.profile,
+                    content: (input.content, input.resolved.items.len()),
+                    chosen: (!self.choice.pins).then_some(input.sel_rev),
+                };
+                let found = match self.hovered_by {
+                    Some((by, found)) if by == key => found,
+                    _ => under(self, at).next(),
+                };
+                self.hovered_by = Some((key, found));
+                found.map(owner)
+            }
+            Some(_) => {
+                ui.ctx().request_repaint();
+                None
+            }
+            None => None,
         };
         if response.clicked_by(egui::PointerButton::Primary)
             && !on_dot
@@ -2049,12 +2091,23 @@ impl Viewport {
                     });
                     self.taken = None;
                 } else {
-                    let took = picking::take(under(self, at), owner, part, again);
+                    // What a click again goes behind: an instance with its
+                    // parts open is one thing, but a variant is its parts.
+                    let thing = |i: usize| {
+                        let its = owner(i);
+                        if input.variant {
+                            return part(i).unwrap_or(its);
+                        }
+                        let of =
+                            |o: &&Vec<usize>| its.starts_with(o) && its.get(o.len()) == Some(&0);
+                        input.open_at.iter().find(of).cloned().unwrap_or(its)
+                    };
+                    let took = picking::take(under(self, at), thing, owner, part, again);
                     let path = took.as_ref().map(|(_, path)| path.clone());
-                    let taken = |(owner, path)| picking::Taken {
+                    let taken = |(thing, path)| picking::Taken {
                         at,
                         ray,
-                        owner,
+                        thing,
                         path,
                     };
                     self.taken = took.map(taken);
@@ -4457,46 +4510,65 @@ fn through_banner(ui: &mut egui::Ui, view: Rect, name: &str) -> bool {
         .inner
 }
 
-/// Bounding sphere of an entity subtree (focus / frame selection).
-pub fn selection_sphere(input: &ViewInput, path: &[usize]) -> Option<(Vec3, f32)> {
-    let mut lo = [f32::MAX; 3];
-    let mut hi = [f32::MIN; 3];
-    let mut any = false;
-    for item in &input.resolved.items[input.resolved.under(path)] {
-        let mut add = |p: Vec3| {
-            any = true;
-            for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
-                lo[k] = lo[k].min(v);
-                hi[k] = hi[k].max(v);
+/// All that the item under the pointer is found by.
+#[derive(Clone, Copy, PartialEq)]
+struct HoverKey {
+    at: Pos2,
+    rect: Rect,
+    camera: trino_core::Camera3,
+    look: Look,
+    profile: SimProfile,
+    content: (crate::kept::Content, usize),
+    /// With the pins off, those of the selection show.
+    chosen: Option<u64>,
+}
+
+/// The box of what `item` draws of a model, or else where it is, and whether
+/// it is the former.
+fn item_box(input: &ViewInput, item: &trino_scene::DrawItem) -> (framing::Aabb, bool) {
+    let model = item.model.as_ref();
+    let Some(m) = model.and_then(|(id, _)| input.project.model_by_id(*id)) else {
+        return (
+            framing::Aabb::point(gizmo::translation(&item.matrix)),
+            false,
+        );
+    };
+    let corner = |i: usize| {
+        let of = |k: usize| {
+            if i & (1 << k) == 0 {
+                m.min[k]
+            } else {
+                m.max[k]
             }
         };
-        match item
-            .model
-            .as_ref()
-            .and_then(|(id, _)| input.project.model_by_id(*id))
-        {
-            Some(m) => {
-                for i in 0..8 {
-                    let corner = Vec3::new(
-                        if i & 1 == 0 { m.min[0] } else { m.max[0] },
-                        if i & 2 == 0 { m.min[1] } else { m.max[1] },
-                        if i & 4 == 0 { m.min[2] } else { m.max[2] },
-                    );
-                    add(item.matrix.transform_point(corner));
-                }
-            }
-            None => add(gizmo::translation(&item.matrix)),
+        item.matrix.transform_point(Vec3::new(of(0), of(1), of(2)))
+    };
+    let mut around = framing::Aabb::point(corner(0));
+    (1..8).for_each(|i| around.add(corner(i)));
+    (around, true)
+}
+
+/// Bounding sphere of an entity subtree (focus / frame selection).
+pub fn selection_sphere(input: &ViewInput, path: &[usize]) -> Option<(Vec3, f32)> {
+    let items = &input.resolved.items[input.resolved.under(path)];
+    let all = framing::Aabb::of(items.iter().map(|item| item_box(input, item).0));
+    all.map(|all| all.sphere())
+}
+
+/// The sphere the first view of a scene holds. A sprite is not in it: its
+/// position is on the screen, not in the world.
+pub fn level_sphere(input: &ViewInput) -> Option<(Vec3, f32)> {
+    let (mut drawn, mut points) = (Vec::new(), Vec::new());
+    for item in &input.resolved.items {
+        if item.sprite.is_some() && item.model.is_none() {
+            continue;
+        }
+        match item_box(input, item) {
+            (around, true) => drawn.push(around),
+            (_, false) => points.push(gizmo::translation(&item.matrix)),
         }
     }
-    any.then(|| {
-        let c = Vec3::new(
-            (lo[0] + hi[0]) * 0.5,
-            (lo[1] + hi[1]) * 0.5,
-            (lo[2] + hi[2]) * 0.5,
-        );
-        let d = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
-        (c, (d.dot(d).sqrt() * 0.5).max(0.5))
-    })
+    framing::level(drawn, points).map(|all| all.sphere())
 }
 
 /// Ground grid: 1 m lines, brighter every 5 m, colored X (red) / Z (blue)

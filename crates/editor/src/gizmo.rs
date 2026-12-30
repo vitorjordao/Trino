@@ -10,6 +10,9 @@ use trino_core::{Camera3, Mat34, Vec3};
 
 // --------------------------------------------------------------- camera --
 
+/// The farthest a sphere is framed from.
+const FARTHEST: f32 = 400.0;
+
 /// Editor orbit camera with critically-damped smoothing (every move eases).
 #[derive(Clone, Copy, Debug)]
 pub struct OrbitCam {
@@ -450,7 +453,17 @@ impl OrbitCam {
     /// so the next orbit turns around the framed object.
     pub fn focus(&mut self, center: Vec3, radius: f32) {
         self.goal_target = center;
-        self.goal_dist = (radius.max(0.25) / (self.fov * 0.5).sin() * 1.3).clamp(0.6, 400.0);
+        self.goal_dist = self.distance_for(radius).clamp(0.6, FARTHEST);
+    }
+
+    fn distance_for(&self, radius: f32) -> f32 {
+        radius.max(0.25) / (self.fov * 0.5).sin() * 1.3
+    }
+
+    /// Whether [`focus`](Self::focus) can get far enough back to see a sphere of
+    /// this radius whole.
+    pub fn fits(&self, radius: f32) -> bool {
+        self.distance_for(radius) <= FARTHEST
     }
 
     /// Ease to a canonical view (Blender numpad style).

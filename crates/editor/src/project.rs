@@ -549,7 +549,7 @@ impl Project {
             ("models", name),
             |t| edit::add_model(t, name, &rel),
             &self.assets_dir().join("shared").join(&rel),
-            |file| std::fs::write(file, prim.to_ron()),
+            prim.to_ron().as_bytes(),
         )?;
         Ok(format!("models/{name}"))
     }
@@ -581,6 +581,8 @@ impl Project {
             }
         };
         let rel = format!("{kind}/imported/{name}.{ext}");
+        // (Read before anything is written: it may be the file it becomes.)
+        let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
         self.declare(
             (kind, &name),
             |t| match kind {
@@ -589,31 +591,48 @@ impl Project {
                 _ => edit::add_sprite(t, &name, &rel, "CI8"),
             },
             &self.assets_dir().join("shared").join(&rel),
-            |file| std::fs::copy(source, file).map(drop),
+            &bytes,
         )?;
         Ok((format!("{kind}/{name}"), rel))
     }
 
-    /// Declare an asset (`add` edits the manifest) and `put` its file at
-    /// `file`. The edit is asked about first: refused, nothing is left behind.
+    /// Declare an asset (`add` edits the manifest) and put `bytes` at `file`.
+    /// The edit is asked about first: refused, nothing is left behind. A file
+    /// already there is never written over: the same bytes are declared as
+    /// they are, others refuse.
     fn declare(
         &self,
         asked: (&str, &str),
         add: impl FnOnce(&str) -> Result<String, String>,
         file: &Path,
-        put: impl FnOnce(&Path) -> std::io::Result<()>,
+        bytes: &[u8],
     ) -> Result<(), String> {
         let manifest = self.manifest_path();
         let text = std::fs::read_to_string(&manifest)
             .map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
         let new = add(&text)?;
         edit::check(&manifest, &text, &new, &[asked])?;
-        let had = file.exists();
-        let done = (file.parent().map_or(Ok(()), std::fs::create_dir_all))
-            .and_then(|()| put(file))
-            .map_err(|e| format!("{}: {e}", file.display()))
+        let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+        let ours = match std::fs::read(file) {
+            Ok(there) if there == bytes => false,
+            Ok(_) => {
+                return Err(format!(
+                    "{}: a file the manifest does not declare is there already; move it, or \
+                     rename what you add",
+                    file.display()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(failed(e)),
+        };
+        let put = || {
+            file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+            std::fs::write(file, bytes)
+        };
+        let done = (if ours { put().map_err(failed) } else { Ok(()) })
             .and_then(|()| edit::write(&manifest, &text, &new, &[asked]).map(drop));
-        if done.is_err() && !had {
+        // (Only what was put here just now is taken back.)
+        if done.is_err() && ours {
             let _ = std::fs::remove_file(file);
         }
         done
@@ -1243,6 +1262,81 @@ mod tests {
         assert!(copied.exists());
         let m = Manifest::load(&manifest).unwrap();
         assert_eq!(m.models["rock"].file, rel);
+    }
+
+    /// A project of an empty manifest, and the file an import of `rock.glb`
+    /// makes, holding `there`.
+    fn with_a_file_there(there: &[u8]) -> (tempfile::TempDir, Project, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let file = root.join("assets/shared/models/imported/rock.glb");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, there).unwrap();
+        std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+        (dir, Project::new(root), file)
+    }
+
+    /// The file dropped on the window may be the one the import would make.
+    #[test]
+    fn a_file_dropped_from_where_it_belongs_keeps_its_bytes() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        project.import(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine");
+        let manifest = dir.path().join("assets/manifest.toml");
+        let m = Manifest::load(&manifest).unwrap();
+        assert_eq!(m.models["rock"].file, "models/imported/rock.glb");
+        // (The placeholder too: the same bytes are declared as they are.)
+        let proxy = dir
+            .path()
+            .join("assets/shared/models/proxies/crate.prim.ron");
+        std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+        std::fs::write(&proxy, Primitive::default().to_ron()).unwrap();
+        project
+            .create_proxy("crate", &Primitive::default())
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&proxy).unwrap(),
+            Primitive::default().to_ron()
+        );
+    }
+
+    #[test]
+    fn another_file_of_a_name_that_is_taken_is_not_written_over() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        let other = dir.path().join("rock.glb");
+        std::fs::write(&other, b"glTF theirs").unwrap();
+        let manifest = dir.path().join("assets/manifest.toml");
+        let said = project.import(&other).expect_err("a file is there");
+        assert!(said.contains("does not declare"), "{said}");
+        assert!(said.contains("rock.glb"), "{said}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine");
+        let proxy = dir
+            .path()
+            .join("assets/shared/models/proxies/crate.prim.ron");
+        std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+        std::fs::write(&proxy, "mine").unwrap();
+        let said = project.create_proxy("crate", &Primitive::default());
+        assert!(said.expect_err("a file").contains("does not declare"));
+        assert_eq!(std::fs::read_to_string(&proxy).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "version = 1\n");
+    }
+
+    /// (A manifest that is a link to a file of the longest name there is: it
+    /// reads and checks, and nothing can be written beside it.)
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_cannot_be_written_takes_back_only_what_the_import_put() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        let manifest = dir.path().join("assets/manifest.toml");
+        let long = dir.path().join("m".repeat(255));
+        std::fs::rename(&manifest, &long).unwrap();
+        std::os::unix::fs::symlink(&long, &manifest).unwrap();
+        project.import(&file).expect_err("no write");
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine", "it was there");
+        let other = dir.path().join("moss.glb");
+        std::fs::write(&other, b"glTF").unwrap();
+        project.import(&other).expect_err("no write");
+        assert!(!file.with_file_name("moss.glb").exists(), "it was not");
     }
 
     /// An edit the bake could not read back is refused with what is wrong, and

@@ -112,7 +112,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **An edit never leaves a manifest that would not load** (the editor, dropping a file to import it and
   new placeholders included, `cargo xtask assets group` and `unity import`): the result is read before it
   is written, and refused with what is wrong when it would not load or would change another entry; a
-  refused import leaves no copied file. A manifest that is not TOML is refused at once with the line; one
+  refused import leaves no copied file, and no import writes over a file already there: the same bytes
+  are declared as they are, others are refused. A manifest that is not TOML is refused at once with the line; one
   that already did not load can be mended an edit at a time. A header with a comment after it and a value
   written over several lines are read as such, and a manifest that is a symbolic link stays one.
 - **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to

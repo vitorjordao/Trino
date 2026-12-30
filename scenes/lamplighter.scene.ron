@@ -1,0 +1,106 @@
+// The lamplighter, one copy of it per picture (12 m apart, so no camera sees
+// another's): `cargo xtask scene shot scenes/lamplighter.scene.ron --camera
+// cam_face --platform pc|3ds|n64`. A shot draws every clip at its first
+// frame, so `reach` opens with its elbow bent. Models, clips and colors come
+// from tools/blender/lamplighter.py.
+(
+    version: 17,
+    name: "lamplighter",
+    requires: ["boot", "lamplighter"],
+    environment: (
+        clear: (196, 204, 210),
+        camera: (eye: (0.0, 1.3, 3.4), target: (0.0, 0.9, 0.0), fov: 40.0),
+        light: (dir: (0.45, -0.55, -0.70), color: (255, 244, 228), ambient: 0.70, ambient_color: (206, 216, 232)),
+    ),
+    entities: [
+        (
+            name: "ground",
+            transform: (pos: (30.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (6.0, 1.0, 4.0)),
+            model: Some((path: "models/ground", tint: Some((255, 214, 255, 255)))),
+        ),
+        (
+            name: "body_whole",
+            transform: (pos: (0.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_whole",
+            transform: (pos: (-0.900, 1.150, 3.300), rot: (4.18, 164.74, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 34.0, near: 0.05)),
+        ),
+        (
+            name: "body_face",
+            transform: (pos: (12.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_face",
+            transform: (pos: (11.860, 1.620, 0.600), rot: (1.65, 164.36, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 32.0, near: 0.05)),
+        ),
+        (
+            name: "body_hand",
+            transform: (pos: (24.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_hand",
+            transform: (pos: (23.380, 0.950, 0.620), rot: (12.64, 148.45, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 30.0, near: 0.05)),
+        ),
+        (
+            name: "body_elbow",
+            transform: (pos: (36.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "reach")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_elbow",
+            transform: (pos: (35.220, 1.380, 1.000), rot: (9.99, 149.42, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 32.0, near: 0.05)),
+        ),
+        (
+            name: "body_back",
+            transform: (pos: (48.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_back",
+            transform: (pos: (48.900, 1.250, -3.300), rot: (5.84, -15.26, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 34.0, near: 0.05)),
+        ),
+        (
+            name: "body_game",
+            transform: (pos: (60.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            platforms: (
+                n64: Some((model: Some("models/lamplighter_n64"))),
+                n3ds: Some((model: Some("models/lamplighter_3ds"))),
+            ),
+        ),
+        (
+            name: "cam_game",
+            transform: (pos: (58.400, 2.200, 5.600), rot: (13.05, 164.05, 0.0), scale: (1.0, 1.0, 1.0)),
+            camera: Some((fov: 40.0, near: 0.05)),
+        ),
+    ],
+)

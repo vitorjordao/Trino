@@ -73,6 +73,8 @@ What a project costs to open beyond its cards is left as it is, since none of it
   baked.
 - **The first frame lays out the panels** and resolves the scene, as for any project.
 
+Heavier projects than the one measured still pass the budget to open; issue #420 follows it.
+
 ## Consequences
 
 - A screen reader has the names of the cards in view, not of all of them, as with the rows of a long

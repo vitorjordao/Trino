@@ -404,10 +404,16 @@ impl Listing {
     /// Make the tab's list and folders again if what they are made from
     /// changed.
     fn refresh(&mut self, app: &mut App) {
+        // (Only these two tabs list what the library has: a color dragged in
+        // a material does not make the others' again.)
+        let lib = match app.assets_tab {
+            AssetTab::Prefabs | AssetTab::Materials => app.lib.rev(),
+            _ => 0,
+        };
         let of = (
             app.assets_tab,
             app.project.generation,
-            app.lib.rev(),
+            lib,
             app.particles.rev(),
         );
         if self.of == Some(of) {

@@ -524,6 +524,31 @@ fn a_picture_is_made_again_when_the_file_changes() {
     leave();
 }
 
+/// A prefab's picture is made again once the prefab is saved.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_prefab_picture_is_made_again_when_the_prefab_is_saved() {
+    let Some((mut h, _dir)) = project(SIZES) else {
+        return;
+    };
+    h.state_mut().assets_tab = AssetTab::Prefabs;
+    settle(&mut h);
+    let name = "prefabs/set-00/thing-0000";
+    let id = |h: &Harness<'static, App>| h.state().prefab_thumbs[name].1.id();
+    let before = id(&h);
+    h.state_mut().cmds.push(Cmd::EditPrefab(name.into()));
+    h.run_steps(3);
+    let root = h.state_mut().doc.scene.get_mut(&[0]).unwrap();
+    root.model.as_mut().unwrap().path = large_project::model(1);
+    h.run_steps(3);
+    h.state_mut().cmds.push(Cmd::ExitPrefab);
+    h.run_steps(3);
+    settle(&mut h);
+    assert_ne!(id(&h), before);
+    drop(h);
+    leave();
+}
+
 /// The graphics card holds the meshes the views draw, not the project's.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]

@@ -896,9 +896,9 @@ pub struct App {
     /// The pictures the panels showed this frame, to be made at its end.
     pub wanted: Wanted,
     pub material_thumbs: std::collections::HashMap<String, (MaterialDef, egui::TextureHandle)>,
-    /// Prefab previews keyed by logical path, with the library revision and
-    /// asset generation they were rendered at.
-    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64), egui::TextureHandle)>,
+    /// Prefab previews keyed by logical path, with the settled content, the
+    /// asset generation and the library revision they were rendered at.
+    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64, u64), egui::TextureHandle)>,
     /// Edits waiting for the user to finish interacting before they hit the
     /// disk (dragging a color must not write a file — and rebake — per frame).
     pending_materials: HashSet<String>,
@@ -6593,7 +6593,7 @@ impl App {
     fn make_pictures(&mut self, ctx: &egui::Context) {
         let mut left = PER_FRAME;
         let (mut made, mut more) = (0, false);
-        let stamp = (self.thumb_rev, self.project.generation);
+        let stamp = (self.thumb_rev, self.project.generation, self.lib.rev());
         // (One may be shown twice: the second finds it made.)
         for picture in self.wanted.take() {
             match picture {

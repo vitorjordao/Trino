@@ -51,7 +51,7 @@ def table(eyes=1.36):
     keep = ("skull_top", "chin", "neck", "shoulder_l", "elbow_l", "wrist_l", "waist", "knee_l")
     t = proportions_from({k: lm[k] for k in keep})
     t["eye_radius"] *= eyes
-    t["eye_open"] = 1.12
+    t["eye_open"], t["lips"] = 0.98, 0.58
     for r in t["head"]:  # a narrower jaw
         r[1] *= 1 - 0.13 * max(0.0, 1 - r[0] / 0.40)
     return t
@@ -71,15 +71,14 @@ def color(o, rule):
 
 def _strap_path(t):
     """Over the right shoulder, across the chest to the left hip and up the back."""
-    path = [(-62, 1.415), (-44, 1.375), (-26, 1.310), (-6, 1.235), (18, 1.150), (45, 1.065), (72, 1.000), (90, 0.985),
-            (112, 1.010), (140, 1.090), (168, 1.195), (196, 1.290), (222, 1.365), (246, 1.415), (272, 1.445)]
-    A = np.unwrap(np.radians([a for a, _ in path] + [298]))
-    Z = np.array([z for _, z in path] + [1.415])
-    u = np.linspace(0, 1, 40, endpoint=False)
-    k = np.linspace(0, 1, len(A))
+    path = [(68, 1.010), (45, 1.065), (18, 1.150), (-6, 1.235), (-26, 1.310), (-44, 1.375), (-62, 1.415), (-88, 1.445),
+            (-114, 1.415), (-138, 1.365), (-164, 1.290), (-192, 1.195), (-220, 1.090), (-248, 1.010)]
+    A, Z = np.radians([a for a, _ in path]), np.array([z for _, z in path])
+    k, u = np.linspace(0, 1, len(A)), np.linspace(0, 1, 38)
     a, z = np.interp(u, k, A), np.interp(u, k, Z)
     rx = np.interp(z, [0.9, 1.07, 1.25, 1.40, 1.45], [0.25, 0.20, 0.23, 0.20, 0.13])
-    return [(math.sin(x) * r, -math.cos(x) * r * 0.75, h) for x, r, h in zip(a, rx, z)]
+    P = [(math.sin(x) * r, -math.cos(x) * r * 0.75, h) for x, r, h in zip(a, rx, z)]
+    return [(0.224, -0.030, 0.990)] + P + [(0.224, 0.074, 0.990)]  # both ends go into the pouch
 
 
 def bag(t):
@@ -114,15 +113,15 @@ def geometry(tier="full", t=None):
     top = 0.385
     P["boots"] = garment(P["body"], ["shin", "ankle", "heel", "foot", "ball", "toes"], lambda p: 0.012 + 0.012 * min(1.0, max(0.0, (p[2] - 0.12) / 0.25)),
                          name="boots", cut=lambda p: p[:, 2].min() > top)
-    P["coat"] = coat(P["body"], t, length=0.60, collar=0.042, open_front=2, flare=0.12, folds=5, depth=0.014, seed=3)
-    P["cuffs"] = garment(P["body"], ["upper_arm"], 0.026, thick=0.012, name="cuffs", cut=_not_cuff(t))
+    P["coat"] = coat(P["body"], t, length=0.60, collar=0.042, open_front=2, flare=0.10, folds=6, depth=0.017, seed=3)
+    P["cuffs"] = garment(P["body"], ["upper_arm", "elbow"], 0.026, thick=0.012, name="cuffs", cut=_not_cuff(t))
     P["scarf"] = scarf(P["body"], t)
     P["hair"] = hair(P["body"], t, HAIR_STYLE, tier)
     P["trim_l"] = trim(P["coat"], "front_l", 0.013, name="trim")
     P["trim_r"] = trim(P["coat"], "front_r", 0.013, name="trim")
-    P["belt"] = strap([(math.sin(a) * 0.2, -math.cos(a) * 0.2, t["landmarks"]["waist"][2] - 0.030) for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)],
-                      [P["shirt"], P["trousers"]], width=0.036, thick=0.004, lift=0.002, name="belt")
-    P["strap"] = strap(_strap_path(t), [P["coat"], P["shirt"]], width=0.040, thick=0.006, lift=0.003, name="strap", taut=60)
+    P["belt"] = strap([(math.sin(a) * 0.2, -math.cos(a) * 0.2, t["landmarks"]["waist"][2] - 0.030) for a in np.linspace(-0.62, 0.62, 9)],
+                      [P["shirt"], P["trousers"]], width=0.036, thick=0.004, lift=0.002, name="belt", closed=False)
+    P["strap"] = strap(_strap_path(t), [P["coat"], P["shirt"]], width=0.040, thick=0.006, lift=0.003, name="strap", taut=60, closed=False)
     P["bag"], P["clasp"] = bag(t)
     front = json.loads(P["coat"]["trino_lines"])["front_l"]
     co, _, _, nrm = _read(P["coat"])
@@ -135,7 +134,7 @@ def geometry(tier="full", t=None):
     c, n, _, _ = BVHTree.FromObject(P["belt"], bpy.context.evaluated_depsgraph_get()).find_nearest(Vector((0, -0.3, t["landmarks"]["waist"][2] - 0.030)))
     P["buckle"] = button(c, n, 0.022, 0.004, 4)
     if full:
-        P["brows"], P["lashes"], P["irises"] = eyebrows(t, thick=1.25), lashes(t, 1.3), irises(t, size=0.60)
+        P["brows"], P["lashes"], P["irises"] = eyebrows(t, thick=1.25), lashes(t, 1.3), irises(t, size=0.64)
     paint_all(P, t)
     return t, P
 
@@ -146,7 +145,7 @@ def _not_cuff(t):
     def cut(p):
         q = np.abs(p) * [1, 0, 0] + p * [0, 1, 1]
         u = ((q - sh) @ (el - sh)) / ((el - sh) @ (el - sh))
-        return u.mean() < 0.74
+        return not 0.72 < u.mean() < 0.98
     return cut
 
 
@@ -194,7 +193,7 @@ def paint_all(P, t):
         if r == "mouth_bag":
             return MOUTH
         if r == "lips":
-            return LIP if abs(c[2] - lm["mouth"][2]) < 0.0055 else SKIN
+            return LIP
         return SKIN
 
     def cloak(r, c, n):

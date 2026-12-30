@@ -742,6 +742,16 @@ since #122.
   portal may name a cell inside an instance. `trino_scene::search` is the
   Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
   an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
+- **What a click in the Scene view takes, and its switches (2026-12-30, issues #414, #415):** no format changes.
+  Boxes choose the candidates (`crates/editor/src/index.rs`) and triangles decide
+  (`crates/editor/src/viewport/picking.rs`), pins first and the box where there are no triangles to ask; a click
+  at the same place goes on behind, an instance giving its part first, each thing once. What is kept between
+  clicks holds paths: it is moved with the others (`Viewport::each_path`, from `App::each_other_path` in
+  `parts.rs`) when an instance opens or closes. What is under the pointer is kept by a key (`HoverKey` in
+  `viewport.rs`): what changes the picture without changing the document (a pose, the LOD, the tier) goes in
+  it; none is looked for while the camera moves or the game plays in the view. The switches of the level's
+  lights and of the pins are the project's (`target/editor/view.txt`), never the scene's. The first view of a
+  level is issue #426.
 - **Projects of thousands of assets in the editor (2026-12-29, ADR 0111, issue #412):** no format changes.
   The Assets tab lays out the cards in view and keeps its list (`panels/assets.rs`); a picture is made
   when something shows it, a few per frame (`pictures.rs`); a mesh goes to the graphics card when a view first

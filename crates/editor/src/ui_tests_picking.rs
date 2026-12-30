@@ -14,7 +14,7 @@ use crate::app::{App, Cmd, Tab};
 use crate::large_scene::{LARGE, at_the_probe, busy, editor as large, settle};
 use crate::parts::PARTS;
 use crate::ui_tests::leave_temp_project;
-use crate::ui_tests_kept::editor;
+use crate::ui_tests_kept::{Window, editor};
 use crate::ui_tests_shell::scene_proj;
 use crate::ui_tests_tools::{gizmo, hold_up};
 
@@ -226,19 +226,15 @@ fn a_click_again_takes_the_next_thing_behind() {
     leave_temp_project(&repo);
 }
 
-/// An instance is taken whole, then by the part under the pointer, though its
-/// gizmo is there, then what is behind it, and round again.
-#[test]
-#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_click_again_goes_into_an_instance_and_behind_it() {
-    // In a line from the eye, (0, 1.5, -9).
-    let behind = model("behind", "models/cube", [0.0, -0.5, 3.0], 1.2);
-    let Some((mut h, _tmp, repo)) = editor(vec![behind]) else {
-        return;
-    };
+/// The editor on a cube, `behind` it, and an instance of a prefab of one cube
+/// this wide at the origin, nothing selected: the scene's entities 0 and 1.
+fn a_chest_before_a_cube(lid: f32, behind: [f32; 3], wide: f32) -> Option<Window> {
+    let behind = model("behind", "models/cube", behind, wide);
+    let mut opened = editor(vec![behind])?;
+    let h = &mut opened.0;
     let mut root = Entity::new("Chest");
-    let lid = model("lid", "models/cube", [0.0; 3], 0.8);
-    root.children.push(lid);
+    root.children
+        .push(model("lid", "models/cube", [0.0; 3], lid));
     let app = h.state_mut();
     let prefab = Prefab::new(root);
     app.lib.prefabs.insert("prefabs/chest".into(), prefab);
@@ -247,6 +243,41 @@ fn a_click_again_goes_into_an_instance_and_behind_it() {
     app.doc.scene.entities.push(chest);
     app.cmds.push(Cmd::Select(None));
     h.run_steps(8);
+    Some(opened)
+}
+
+/// A click again goes on where an arrow of the gizmo, first the instance's and
+/// then the part's, comes up under the pointer.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_again_goes_on_under_an_arrow_of_the_gizmo() {
+    let Some((mut h, _tmp, repo)) = a_chest_before_a_cube(3.0, [0.0, 0.0, 5.0], 4.0) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(Some(vec![1])));
+    h.run_steps(30);
+    let (g, proj) = (gizmo(&mut h), scene_proj(&h));
+    let up = Vec3::new(0.0, g.len * 0.8, 0.0);
+    let arrow = proj.project(g.origin + up).unwrap();
+    h.state_mut().cmds.push(Cmd::Select(None));
+    for path in [vec![1], vec![1, PARTS, 0], vec![0]] {
+        h.run_steps(30);
+        click_at(&mut h, arrow);
+        assert_eq!(h.state().doc.sel.active(), Some(&path));
+    }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// An instance is taken whole, then by the part under the pointer, then what is
+/// behind it, and round again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_again_goes_into_an_instance_and_behind_it() {
+    // In a line from the eye, (0, 1.5, -9).
+    let Some((mut h, _tmp, repo)) = a_chest_before_a_cube(0.8, [0.0, -0.5, 3.0], 1.2) else {
+        return;
+    };
     let pos = on_screen(&h, [0.0; 3]);
     let part = vec![1, PARTS, 0];
     for path in [vec![1], part.clone(), vec![0], vec![1], part.clone()] {

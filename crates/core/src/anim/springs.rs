@@ -699,7 +699,7 @@ impl Body<'_> {
                     if chain.follow > 0.0 {
                         // (Its drag is then against the character that carries
                         // it, not against the still air.)
-                        free = free + went * (chain.drag * chain.follow);
+                        free += went * (chain.drag * chain.follow);
                     }
                     head + unit_or(free - head, rest) * len
                 };

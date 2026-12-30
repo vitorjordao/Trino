@@ -6748,6 +6748,7 @@ fn animation_helpers_and_springs_controls_and_layout() {
                 gravity: 0.3,
                 drag: 0.4,
                 radius: 0.02,
+                follow: 0.0,
                 joints: vec![
                     (4, Vec3::new(0.0, -1.0, 0.0), 0.2),
                     (5, Vec3::new(0.0, -1.0, 0.0), 0.2),

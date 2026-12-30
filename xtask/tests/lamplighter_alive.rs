@@ -115,7 +115,7 @@ fn coat_in_legs(clip: &str, period: f32, speed: f32, springs_on: bool) -> (f32, 
             let mut q = Vec3::ZERO;
             for (j, w) in mesh.influences(i) {
                 if w > 0.0 {
-                    q = q + now[j].transform_point(back(&rest[j], p)) * w;
+                    q += now[j].transform_point(back(&rest[j], p)) * w;
                 }
             }
             for (k, &(a, b)) in bones.iter().enumerate() {

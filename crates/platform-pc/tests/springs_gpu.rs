@@ -91,6 +91,7 @@ fn build_spring_model() -> Vec<u8> {
             gravity: 0.2,
             drag: 0.25,
             radius: 0.02,
+            follow: 0.0,
             joints: vec![
                 (a, Vec3::new(0.0, -1.0, 0.0), 0.3),
                 (b, Vec3::new(0.0, -1.0, 0.0), 0.3),

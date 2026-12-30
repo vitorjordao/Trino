@@ -35,8 +35,10 @@
 //! (`shaders_tnl_water.wgsl`) and shaded by the CPU path's own per-pixel
 //! water (`water.wgsl`), last in the batch.
 
+use super::family::{self, Family};
 use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::OnceLock;
 
 use trino_core::render3d::{Mesh, TnlContext};
 use trino_core::{Color, DynamicMesh, Mat34, ModelParams, Shading, Vec3};
@@ -716,11 +718,11 @@ pub struct GpuTnl {
     bgl: wgpu::BindGroupLayout,
     /// The opaque, translucent, water and additive pipelines ([`pipe_index`]);
     /// single- and (built on demand) multisampled ([`pipelines`]).
-    pipelines: [wgpu::RenderPipeline; MESH_PIPES],
-    ms_pipelines: Option<[wgpu::RenderPipeline; MESH_PIPES]>,
+    pipelines: Family<MESH_PIPES>,
+    ms_pipelines: Option<Family<MESH_PIPES>>,
     /// The same into the post stack's HDR target (issue #64): single
     /// sampled, then multisampled; built when post first runs.
-    hdr_pipelines: [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2],
+    hdr_pipelines: [Option<Family<MESH_PIPES>>; 2],
     meshes: HashMap<u64, GpuMesh>,
     /// The sum of their [`GpuMesh::held`].
     kept_bytes: u64,
@@ -1010,8 +1012,31 @@ impl GpuTnl {
     }
 
     /// Multisampled pipelines a precompile job built (kept if already set).
-    pub fn install_ms(&mut self, pipes: [wgpu::RenderPipeline; MESH_PIPES]) {
-        self.ms_pipelines.get_or_insert(pipes);
+    pub fn install_ms(&mut self, pipes: Family<MESH_PIPES>) {
+        family::keep(&mut self.ms_pipelines, pipes);
+    }
+
+    /// Take over what a precompile job built into a path of its own.
+    pub fn install(&mut self, built: GpuTnl) {
+        self.pipelines.adopt(&built.pipelines);
+        if let Some(p) = built.ms_pipelines {
+            self.install_ms(p);
+        }
+    }
+
+    /// The single-sampled pipelines (`ms`: the multisampled ones, once
+    /// asked for), for a warm-up.
+    pub fn family(&self, ms: bool) -> Option<&Family<MESH_PIPES>> {
+        if ms {
+            self.ms_pipelines.as_ref()
+        } else {
+            Some(&self.pipelines)
+        }
+    }
+
+    /// The HDR pipelines (`ms`: multisampled), once asked for.
+    pub fn hdr_family(&self, ms: bool) -> Option<&Family<MESH_PIPES>> {
+        self.hdr_pipelines[ms as usize].as_ref()
     }
 
     /// Whether the HDR pipelines (`ms`: multisampled) exist.
@@ -1020,13 +1045,13 @@ impl GpuTnl {
     }
 
     /// Swap the HDR pipelines with `parked` ones, of the other precision.
-    pub fn swap_hdr(&mut self, parked: &mut [Option<[wgpu::RenderPipeline; MESH_PIPES]>; 2]) {
+    pub fn swap_hdr(&mut self, parked: &mut [Option<Family<MESH_PIPES>>; 2]) {
         std::mem::swap(&mut self.hdr_pipelines, parked);
     }
 
     /// HDR pipelines (kept if already set).
-    pub fn install_hdr(&mut self, ms: bool, pipes: [wgpu::RenderPipeline; MESH_PIPES]) {
-        self.hdr_pipelines[ms as usize].get_or_insert(pipes);
+    pub fn install_hdr(&mut self, ms: bool, pipes: Family<MESH_PIPES>) {
+        family::keep(&mut self.hdr_pipelines[ms as usize], pipes);
     }
 
     /// Upload (or replace) the resident vertex stream of mesh `model`.
@@ -1750,7 +1775,7 @@ impl GpuTnl {
         texture: &dyn Fn(Option<TexKey>) -> &'a wgpu::BindGroup,
         lights: &wgpu::BindGroup,
         water: &wgpu::BindGroup,
-        linear: Option<(&[wgpu::RenderPipeline; LINEAR_MESH_PIPES], &wgpu::BindGroup)>,
+        linear: Option<(&Family<LINEAR_MESH_PIPES>, &wgpu::BindGroup)>,
         blend: Option<&BlendPipes>,
     ) -> u32 {
         let pipes = match (
@@ -1773,18 +1798,18 @@ impl GpuTnl {
                 let Some((pipes, sets)) = linear else {
                     continue;
                 };
-                pass.set_pipeline(&pipes[linear_slot(b.pipe as usize)]);
+                pass.set_pipeline(pipes.get(linear_slot(b.pipe as usize)));
                 pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
             } else if let Some(twins) = blend {
                 // On the sRGB view and in a copy a run holds only
                 // translucent, additive and water draws; in a linear scene,
                 // all of them.
-                let Some(p) = &twins[b.pipe as usize] else {
+                if !twins.has(b.pipe as usize) {
                     continue;
-                };
-                pass.set_pipeline(p);
+                }
+                pass.set_pipeline(twins.get(b.pipe as usize));
             } else {
-                pass.set_pipeline(&pipes[b.pipe as usize]);
+                pass.set_pipeline(pipes.get(b.pipe as usize));
             }
             if b.linear.is_some() {
                 // Bound above.
@@ -1944,20 +1969,25 @@ fn bind_group(
 /// written: front or back faces, plain or lit), additive (`Blend::Add`:
 /// the same with `dst + src·a`, culled or double-sided) and water (`vs_mesh_water`
 /// over the water sets and the scene's depth copy, blended, never written).
+/// Each is built at its first use.
 pub(super) fn pipelines(
     device: &wgpu::Device,
     src: &MeshSource,
     samples: u32,
     format: wgpu::TextureFormat,
-) -> [wgpu::RenderPipeline; MESH_PIPES] {
-    let water = WaterSource::new(device, src, samples, |s| s);
-    core::array::from_fn(|i| indexed_pipeline(device, i, src, &src.shader, &water, samples, format))
+) -> Family<MESH_PIPES> {
+    let (device, src) = (device.clone(), src.clone());
+    let water = OnceLock::new();
+    Family::new(move |i| {
+        let water = water.get_or_init(|| WaterSource::new(&device, &src, samples, |s| s));
+        indexed_pipeline(&device, i, &src, &src.shader, water, samples, format)
+    })
 }
 
 /// The pipelines a linear blend draws with (`blend.rs`), by [`pipe_index`],
 /// returning linear color. The opaque ones exist only for a scene that holds
 /// linear light (`opaque`): elsewhere those draws keep the encoded target.
-pub(super) type BlendPipes = [Option<wgpu::RenderPipeline>; MESH_PIPES];
+pub(super) type BlendPipes = Family<MESH_PIPES>;
 
 pub(super) fn blend_pipelines(
     device: &wgpu::Device,
@@ -1966,16 +1996,18 @@ pub(super) fn blend_pipelines(
     format: wgpu::TextureFormat,
     opaque: bool,
 ) -> BlendPipes {
-    let twin = |s: String| super::blend::twin(&s);
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("trino-tnl (linear blend)"),
-        source: wgpu::ShaderSource::Wgsl(twin(MESH_WGSL.to_string()).into()),
+        source: wgpu::ShaderSource::Wgsl(super::blend::twin(MESH_WGSL).into()),
     });
-    let water = WaterSource::new(device, src, samples, twin);
-    core::array::from_fn(|i| {
-        (opaque || pipe_kind(i).0 != MeshPass::Opaque)
-            .then(|| indexed_pipeline(device, i, src, &shader, &water, samples, format))
+    let (device, src) = (device.clone(), src.clone());
+    let water = OnceLock::new();
+    Family::new(move |i| {
+        let water = water
+            .get_or_init(|| WaterSource::new(&device, &src, samples, |s| super::blend::twin(&s)));
+        indexed_pipeline(&device, i, &src, &shader, water, samples, format)
     })
+    .only(|i| opaque || pipe_kind(i).0 != MeshPass::Opaque)
 }
 
 /// The water's module and layout for a sample count.
@@ -2058,15 +2090,18 @@ pub(super) fn linear_slot(pipe: usize) -> usize {
     LINEAR_PIPES.iter().position(|p| *p == pipe).unwrap_or(0)
 }
 
-/// The linear tier's pipelines (`linear.rs`), in [`linear_slot`] order.
+/// The linear tier's pipelines (`linear.rs`), in [`linear_slot`] order,
+/// each built at its first use.
 pub(super) fn linear_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     shader: &wgpu::ShaderModule,
     samples: u32,
     format: wgpu::TextureFormat,
-) -> [wgpu::RenderPipeline; LINEAR_MESH_PIPES] {
-    LINEAR_PIPES.map(|i| {
+) -> Family<LINEAR_MESH_PIPES> {
+    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    Family::new(move |slot| {
+        let i = LINEAR_PIPES[slot];
         let (pass, _, _, cut) = pipe_kind(i);
         let fs = if pass == MeshPass::Multiply {
             "fs_linear_mul"
@@ -2076,9 +2111,9 @@ pub(super) fn linear_pipelines(
             "fs_linear"
         };
         mesh_pipeline(
-            device,
+            &device,
             i,
-            (shader, layout, "vs_mesh_linear", fs),
+            (&shader, &layout, "vs_mesh_linear", fs),
             samples,
             format,
         )

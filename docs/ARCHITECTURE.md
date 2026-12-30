@@ -569,8 +569,10 @@ instruction counts. The editor's Profiler tab reads the same reports.
 
 Nothing compiles at run time on the consoles: the RSP overlays and the PICA200 shaders are
 assembled by the build. On the PC and the Web, `Renderer::precompile` builds the
-renderer's lazily created passes ahead of need (on worker threads, or one pass a frame in
-the browser) behind a loading bar, through a persistent pipeline cache. One thread budget
+renderer's lazily created passes ahead of need (on worker threads; in the browser, one
+pipeline after a frame, once the last one is compiled) behind a loading bar, through a
+persistent pipeline cache. The families of pipelines (scene, GPU T&L, linear light, their
+twins) are built one pipeline at a time, at the first draw that binds it (ADR 0113). One thread budget
 (`auto` = all CPUs but one; `--threads`, `TRINO_THREADS`, `trino.toml [threads]`) drives
 the parallel bakes, bundle decoding, the PC start's sound decoding and the console builds.
 

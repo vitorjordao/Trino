@@ -32,7 +32,7 @@ use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
-use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
+use crate::viewport::{AssetPayload, ViewAction, ViewChoice, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
 
@@ -445,13 +445,20 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
                 "Move tool: drag the middle over surfaces",
             ),
             (
+                "Click",
+                "Take what is drawn under the pointer; a pin in its circle wins",
+            ),
+            ("Click again", "Take the next thing behind, and round"),
+            (
                 "Left drag on empty space",
-                "Box select (Shift or Ctrl adds)",
+                "Box select: what has its origin inside, seen or not (Shift or Ctrl adds)",
             ),
             ("Ctrl/Shift + click", "Add to / remove from the selection"),
             ("1 / 3 / 7 (+Ctrl)", "Front / right / top view (opposite)"),
             ("5", "Perspective / orthographic"),
             ("G", "Toggle the grid"),
+            ("L", "Level lights, or a plain light at the camera"),
+            ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
         ],
     ),
@@ -858,6 +865,8 @@ pub struct App {
     /// The Scene view each open scene was left with (by file), so a tab
     /// comes back the way it was framed.
     scene_cams: std::collections::HashMap<PathBuf, crate::gizmo::OrbitCam>,
+    /// The Scene view's switches as the project keeps them.
+    kept_choice: ViewChoice,
     /// File › Open Project asked for the launcher (`main`'s shell takes
     /// it, once nothing unsaved is left behind).
     pub close_project: bool,
@@ -947,6 +956,9 @@ pub struct App {
     /// The entities' particle effects play in the views, with the animations.
     pub effects: bool,
     pub anim_start: Instant,
+    /// The clips' clock where a test puts it: a pose is then of a chosen time.
+    #[cfg(test)]
+    pub(crate) clip_time: Option<f32>,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
@@ -1351,6 +1363,8 @@ impl App {
         }) {
             scene_view.cam.look_from(eye, cam.target);
         }
+        let kept_choice = ViewChoice::load(&project.root);
+        scene_view.choice = kept_choice;
         let thumbs = Thumbnailer::new(
             wgpu::Device::clone(&render_state.device),
             wgpu::Queue::clone(&render_state.queue),
@@ -1451,6 +1465,7 @@ impl App {
             demo: None,
             scene_picker: None,
             scene_cams: Default::default(),
+            kept_choice,
             close_project: false,
             closing: None,
             leaving: Default::default(),
@@ -1501,6 +1516,8 @@ impl App {
             animate: true,
             effects: true,
             anim_start: Instant::now(),
+            #[cfg(test)]
+            clip_time: None,
             rev: 0,
             scene_rev: 0,
             seen: (0, 0),
@@ -1674,6 +1691,10 @@ impl App {
     }
 
     pub fn time(&self) -> f32 {
+        #[cfg(test)]
+        if let Some(at) = self.clip_time {
+            return at;
+        }
         self.anim_start.elapsed().as_secs_f32()
     }
 
@@ -1704,6 +1725,9 @@ impl App {
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
             variant: self.doc.is_variant(),
+            open_at: self.opened_at(),
+            sel_rev: self.doc.sel.rev(),
+            posed: self.kept.plays(&self.resolved),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -4654,6 +4678,11 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
+                ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(
+                    &mut self.scene_view.choice.pins,
+                    "Pins of empty entities (I)",
+                );
                 ui.checkbox(&mut self.animate, "Preview animations");
                 ui.add_enabled(
                     self.animate,
@@ -7178,6 +7207,10 @@ impl eframe::App for App {
         crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        if self.kept_choice != self.scene_view.choice {
+            self.kept_choice = self.scene_view.choice;
+            self.kept_choice.remember(&self.project.root);
+        }
         self.doc.sync();
         self.make_pictures(&ctx);
         self.say_news();
@@ -7456,6 +7489,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         app.census();
     }
     let open = app.open_instances();
+    let open_at = app.opened_at();
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7496,6 +7530,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         props_schema: app.lib.props_schema.as_ref(),
         prefab: app.doc.is_prefab(),
         variant: app.doc.is_variant(),
+        open_at,
+        sel_rev: app.doc.sel.rev(),
+        posed: kept.plays(resolved),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

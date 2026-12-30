@@ -99,7 +99,7 @@ pub(crate) fn proj(h: &Harness<'static, App>) -> Proj {
 }
 
 /// The gizmo the view draws now.
-fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
+pub(crate) fn gizmo(h: &mut Harness<'static, App>) -> Gizmo {
     let proj = proj(h);
     let doc = &h.state().doc;
     let sel = doc.sel.active().cloned().unwrap();

@@ -649,7 +649,9 @@ pub struct PrecompileReport {
 /// `precompile(EVERYTHING)` finishes while frames keep coming (a loading
 /// screen), and a second request finds nothing left. The N64 and the 3DS
 /// assemble their shaders at build time: 0 passes, done at once. The PC
-/// builds its lazily created passes on worker threads, the Web one a frame.
+/// builds its lazily created passes on worker threads. A browser says what
+/// it has compiled only between tasks and this step runs within one, so
+/// there the request is a `Blocking` one.
 /// The wait is bounded by the platform's clock, never a frame count: a
 /// software adapter (CI's WARP) compiles for seconds while empty frames
 /// take microseconds.
@@ -658,7 +660,12 @@ pub fn shader_precompile(
     platform: &mut dyn Platform,
 ) -> Result<PrecompileReport, &'static str> {
     const LIMIT_US: u64 = 300_000_000;
-    let start = renderer.precompile(&PrecompileRequest::EVERYTHING);
+    let request = if cfg!(target_arch = "wasm32") {
+        PrecompileRequest::EVERYTHING.blocking()
+    } else {
+        PrecompileRequest::EVERYTHING
+    };
+    let start = renderer.precompile(&request);
     let t0 = platform.now_micros();
     let mut frames = 0;
     while !renderer.precompile_status().is_done() {

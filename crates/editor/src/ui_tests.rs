@@ -97,6 +97,22 @@ fn hierarchy_select_palette_duplicate_and_undo() {
     assert_eq!(disk, original);
 }
 
+/// The editor as a person starts it, for as long as this lives.
+pub(crate) struct Person;
+
+impl Person {
+    pub(crate) fn is_there() -> Person {
+        crate::scenes::set_interactive(true);
+        Person
+    }
+}
+
+impl Drop for Person {
+    fn drop(&mut self) {
+        crate::scenes::set_interactive(false);
+    }
+}
+
 /// Copy the engine's authored content into `dst` (a throwaway project root).
 pub(crate) fn copy_tree(src: &std::path::Path, dst: &std::path::Path) {
     std::fs::create_dir_all(dst).unwrap();

@@ -100,11 +100,15 @@ pub struct WebConfig {
     /// default: they go once the group is up, and come again from the
     /// browser's cache or the server.
     pub keep_bundles: bool,
-    /// The pipelines the page builds ahead, one pass a frame from the first
-    /// one: `EVERYTHING` by default, the post stack's for a 64-bit scene. A
-    /// game under `PostSettings::precision: Bits32` says so here
-    /// (`EVERYTHING.with_precision(ScenePrecision::Bits32)`), or its first
+    /// The pipelines the page builds ahead, asked for before the game's
+    /// first frame (after the quality calibration, if any) and built from
+    /// then on, one each time the browser is through the last (ADR 0113):
+    /// `CURRENT` by default, what the settings then on draw with. A game
+    /// under `PostSettings::precision: Bits32` says so here
+    /// (`CURRENT.with_precision(ScenePrecision::Bits32)`), or its first
     /// frames build theirs at once; its linear tier too (`with_linear`).
+    /// `EVERYTHING` (every preset, MSAA on and off, every color-vision view)
+    /// is hundreds of pipelines, most of them never drawn with.
     /// `None`: only what the game asks for (`Renderer::precompile`).
     pub precompile: Option<trino_core::PrecompileRequest>,
 }
@@ -153,7 +157,7 @@ impl WebConfig {
             release_meshes: query.get("release_meshes").is_some_and(|v| v != "0"),
             idle_targets: None,
             keep_bundles: false,
-            precompile: Some(trino_core::PrecompileRequest::EVERYTHING),
+            precompile: Some(trino_core::PrecompileRequest::CURRENT),
         }
     }
 }
@@ -313,6 +317,8 @@ pub struct WebHost {
     services_key: String,
     /// The quality presets (#55): start, calibration, cap, requests.
     quality: crate::quality::WebQuality,
+    /// [`WebConfig::precompile`], until the first game frame is due.
+    boot_precompile: Option<trino_core::PrecompileRequest>,
     /// The boot warm-up (#101) is still to be reported.
     warm_pending: bool,
     _observer: Option<Observer>,
@@ -390,11 +396,6 @@ impl WebHost {
         CONTEXT.with_borrow_mut(|gl| *gl = webgl2(&canvas));
         let losses = listen_for_losses(&canvas);
         set_up(&mut renderer, &config);
-        // The lazily built pipelines, one per frame from the first one
-        // (issue #101: no threads here, a WebGL2 link stalls the page).
-        if let Some(request) = &config.precompile {
-            renderer.precompile(request);
-        }
         crate::js::trino_info("adapter", &renderer.adapter_info());
         crate::js::log(&format!(
             "TRINO_WEB: adapter=\"{}\" profile={:?} canvas={}x{} dpr={dpr} msaa={}",
@@ -487,6 +488,7 @@ impl WebHost {
             input,
             platform,
             meter: FrameMeter::new(config.profile),
+            boot_precompile: config.precompile,
             warm_pending: true,
             canvas,
             config,
@@ -864,8 +866,16 @@ impl WebHost {
     /// An animation frame at `now` (ms) runs the game (else it draws the
     /// calibration, or the frame cap skips it).
     pub fn frame_due(&mut self, now: f64) -> bool {
-        self.quality
-            .tick(&mut self.renderer, &mut self.platform, now)
+        let due = self
+            .quality
+            .tick(&mut self.renderer, &mut self.platform, now);
+        // The settings are the run's now (the preset's MSAA, the
+        // calibration's pick): what `CURRENT` means is known.
+        if due && let Some(request) = self.boot_precompile.take() {
+            // (A game may have asked for passes of its own before `run`.)
+            self.renderer.precompile_default(&request);
+        }
+        due
     }
 
     /// `TRINO_FRAME:` for `scene`, with the quality.
@@ -1285,9 +1295,9 @@ impl WebHost {
             self.renderer.frame_times().post_passes,
             self.renderer.frame_times().bloom_levels,
         );
-        // The boot warm-up, one pass a frame: say once what it built.
+        // The boot warm-up: say once what it built.
         let warm = self.renderer.precompile_status();
-        if self.warm_pending && warm.is_done() {
+        if self.warm_pending && self.boot_precompile.is_none() && warm.is_done() {
             self.warm_pending = false;
             crate::js::log(&format!(
                 "TRINO_PRECOMPILE: {} passes by frame {} ({} ms)",

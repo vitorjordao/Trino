@@ -1,21 +1,31 @@
 //! Pipeline warm-up (issue #101, ADR 0031): the passes the renderer
 //! otherwise builds the first time a frame needs them, built ahead on a
-//! pool of worker threads (one job per frame on the Web, which has none).
+//! pool of worker threads.
 //!
 //! A job builds one pass's pipelines from cloned handles ([`Inputs`]) and
 //! sends the result back; the render thread installs it
 //! (`PcRenderer::warm_install`) where the lazy code would have built it, so
-//! drawing never depends on whether a warm-up ran. A frame that needs a
-//! pass still in flight waits for that job ([`Warmup::wait_for`]); one
-//! still queued is taken off the queue and built inline, as before.
+//! drawing never depends on whether a warm-up ran. Most passes are families
+//! ([`super::family`], issue #417): the job fills every slot, those of the
+//! family frames already draw with where there is one. A frame that needs a
+//! pass still in flight waits for that job ([`Warmup::wait_for`]); a queued
+//! one-pipeline-set pass is taken off the queue and built inline, while a
+//! queued family stays, as the frame builds only what it draws.
+//!
+//! Without threads (the Web) the warm-up is paced (ADR 0113): after a frame
+//! is submitted it hands over one pipeline, or one pass that is no family,
+//! and the next only once the GPU process is through it. So a frame waits for
+//! one of them at most, and [`Warmup::status`] counts what was compiled.
 
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use trino_core::CvdMode;
 
 use super::cvd::CvdKind;
-use super::{MSAA_SAMPLES, WaterGpu, scene_pipelines, upscale};
+use super::family::{Family, Filler};
+use super::{MSAA_SAMPLES, SCENE_PIPES, WATER_PIPES, WaterGpu, scene_pipelines, upscale};
 use super::{
     OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cvd, depth_blit, gpu_tnl,
     lamp_map, linear, post, shadow, shadow_map, stereo,
@@ -25,6 +35,9 @@ use web_time::Instant;
 /// One lazily built pass.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum JobKind {
+    /// The single-sampled scene and water pipelines: families the renderer
+    /// is made with, their pipelines still to build.
+    Scene,
     /// The four scene pipelines at 4× MSAA.
     MsScene,
     /// The blob/planar shadow pipelines at this many samples.
@@ -86,7 +99,8 @@ impl JobKind {
             JobKind::Atmosphere(hdr, _) | JobKind::Blend(_, hdr, _) => hdr,
             JobKind::Linear(v) => v.hdr,
             // (Named one by one: a new kind has to say.)
-            JobKind::MsScene
+            JobKind::Scene
+            | JobKind::MsScene
             | JobKind::ShadowPipes(_)
             | JobKind::Ao(_)
             | JobKind::ShadowMap(_)
@@ -98,6 +112,33 @@ impl JobKind {
             | JobKind::GpuTnlMs
             | JobKind::WaterMs
             | JobKind::LampMap => false,
+        }
+    }
+
+    /// Its pass is made of families, filled one pipeline at a time.
+    pub fn families(self) -> bool {
+        match self {
+            JobKind::Scene
+            | JobKind::MsScene
+            | JobKind::ShadowPipes(_)
+            | JobKind::Hdr(_)
+            | JobKind::HdrGpu(_)
+            | JobKind::GpuTnl
+            | JobKind::GpuTnlMs
+            | JobKind::WaterMs
+            | JobKind::Linear(_) => true,
+            JobKind::Blend(part, ..) => part != blend::Part::Copies,
+            // (Named one by one: a new kind has to say.)
+            JobKind::Ao(_)
+            | JobKind::ShadowMap(_)
+            | JobKind::Atmosphere(..)
+            | JobKind::Upscale
+            | JobKind::DepthBlit
+            | JobKind::Cvd(..)
+            | JobKind::Post
+            | JobKind::Stereo(_)
+            | JobKind::LampMap
+            | JobKind::Over(..) => false,
         }
     }
 }
@@ -116,7 +157,7 @@ pub(crate) struct Asked {
 
 /// What a job built.
 pub(crate) enum Built {
-    MsScene(Box<[wgpu::RenderPipeline; super::SCENE_PIPES]>),
+    MsScene(Family<SCENE_PIPES>),
     ShadowPipes(u32, Box<shadow::ShadowPipes>),
     Ao(bool, Box<ao::AoPass>),
     ShadowMap(bool, Box<shadow_map::MapPass>),
@@ -125,12 +166,12 @@ pub(crate) enum Built {
     DepthBlit(Box<depth_blit::DepthBlit>),
     Cvd(CvdMode, CvdKind, wgpu::RenderPipeline),
     Hdr(bool, Box<post::HdrSet>),
-    HdrGpu(bool, [wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]),
+    HdrGpu(bool, Family<{ gpu_tnl::MESH_PIPES }>),
     Post(Box<post::PostPass>),
     Stereo(StereoView, wgpu::RenderPipeline),
     GpuTnl(Box<gpu_tnl::GpuTnl>),
-    GpuTnlMs([wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]),
-    WaterMs(wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
+    GpuTnlMs(Family<{ gpu_tnl::MESH_PIPES }>),
+    WaterMs(wgpu::BindGroupLayout, Family<WATER_PIPES>),
     Linear(linear::Variant, Box<linear::LinearPipes>),
     LampMap(Box<lamp_map::LampPass>),
     Blend(bool, bool, blend::BuiltPart),
@@ -139,10 +180,32 @@ pub(crate) enum Built {
     OverAtmosphere(bool, Box<blend::Over>),
 }
 
+impl Built {
+    /// The families in it, empty as built (the workers fill them).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn families(&self) -> Vec<Filler> {
+        match self {
+            Built::MsScene(p) => vec![p.filler()],
+            Built::ShadowPipes(_, p) => vec![p.0.filler()],
+            Built::Hdr(_, set) => set.families().into(),
+            Built::HdrGpu(_, p) | Built::GpuTnlMs(p) => vec![p.filler()],
+            Built::GpuTnl(g) => [false, true]
+                .into_iter()
+                .filter_map(|ms| g.family(ms).map(Family::filler))
+                .collect(),
+            Built::WaterMs(_, p) => vec![p.filler()],
+            Built::Linear(_, p) => p.families().into(),
+            Built::Blend(_, _, part) => part.families(),
+            _ => Vec::new(),
+        }
+    }
+}
+
 /// The handles every job builds from, cloned once per request (wgpu
 /// handles are reference-counted and `Send + Sync` off the Web).
 pub(crate) struct Inputs {
     /// The renderer's cache and counters (the jobs' [`super::pipes`] scope).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub entry: Arc<super::pipes::DeviceEntry>,
     /// Tests only: jobs wait here, already running, until it opens (no
     /// workers on the Web).
@@ -173,6 +236,10 @@ pub(crate) struct Inputs {
     pub linear: Option<linear::LinearSource>,
     /// The linear blend's, where the request asks for it.
     pub blend: Option<blend::BlendSource>,
+    /// The families the renderer has for a job: it fills those and builds
+    /// none. Read by the workers; a paced warm-up asks the renderer.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub existing: Vec<(JobKind, Vec<Filler>)>,
 }
 
 impl Inputs {
@@ -184,16 +251,30 @@ impl Inputs {
     }
 }
 
-/// Build one pass. Runs on a worker (native) or the render thread (Web).
+/// Run one job on a worker: fill the families there are, or build the pass
+/// and fill it.
+#[cfg(not(target_arch = "wasm32"))]
+fn run(kind: JobKind, i: &Inputs) -> Option<Built> {
+    if let Some((_, families)) = i.existing.iter().find(|(k, _)| *k == kind) {
+        super::family::fill(families);
+        return None;
+    }
+    let built = build(kind, i);
+    super::family::fill(&built.families());
+    Some(built)
+}
+
+/// Build one pass, its families empty.
 pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
     let d = &i.device;
     match kind {
-        JobKind::MsScene => Built::MsScene(Box::new(scene_pipelines(
+        JobKind::Scene => unreachable!("the renderer is made with these families"),
+        JobKind::MsScene => Built::MsScene(scene_pipelines(
             d,
             &i.sources,
             MSAA_SAMPLES,
             OFFSCREEN_FORMAT,
-        ))),
+        )),
         JobKind::ShadowPipes(n) => Built::ShadowPipes(
             n,
             Box::new(shadow::ShadowPipes::new(d, &i.sources, n, OFFSCREEN_FORMAT)),
@@ -311,6 +392,11 @@ impl Hold {
         self.release();
     }
 
+    /// Whether [`release`](Self::release) was called.
+    pub fn is_open(&self) -> bool {
+        *self.open.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     /// Let every held job go on.
     pub fn release(&self) {
         *self.open.lock().unwrap_or_else(|e| e.into_inner()) = true;
@@ -343,7 +429,7 @@ pub(crate) struct Warmup {
     jobs: Vec<JobKind>,
     inputs: Option<Arc<Inputs>>,
     #[cfg(not(target_arch = "wasm32"))]
-    rx: Option<std::sync::mpsc::Receiver<(JobKind, Built)>>,
+    rx: Option<std::sync::mpsc::Receiver<(JobKind, Option<Built>)>>,
     #[cfg(not(target_arch = "wasm32"))]
     workers: Vec<std::thread::JoinHandle<()>>,
     total: u32,
@@ -354,6 +440,20 @@ pub(crate) struct Warmup {
     began: Option<Instant>,
     running: bool,
     elapsed_us: u32,
+    /// No workers: the renderer hands over a step after each frame.
+    paced: Option<Paced>,
+}
+
+/// Where a paced warm-up is.
+#[derive(Default)]
+struct Paced {
+    /// What was handed to the GPU process and it isn't through: the flag it
+    /// raises then, and the jobs that ends.
+    fence: Option<(Arc<AtomicBool>, u32)>,
+    /// Jobs ended on this side since the last fence.
+    owed: u32,
+    /// The job being filled, and its families.
+    hand: Option<(JobKind, Vec<Filler>)>,
 }
 
 fn lock(q: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
@@ -361,9 +461,26 @@ fn lock(q: &Mutex<Queue>) -> std::sync::MutexGuard<'_, Queue> {
 }
 
 impl Warmup {
-    /// Jobs a worker holds right now.
+    /// A warm-up with workers, or (`paced`) without: always on the Web.
+    #[allow(clippy::field_reassign_with_default)]
+    pub fn new(paced: bool) -> Warmup {
+        // (It joins its workers when dropped, so no struct update.)
+        let mut warm = Warmup::default();
+        warm.paced = paced.then(Paced::default);
+        warm
+    }
+
+    pub fn paced(&self) -> bool {
+        self.paced.is_some()
+    }
+
+    /// Jobs a worker holds right now (paced: 1 while something is in hand or
+    /// on its way).
     pub fn running(&self) -> u32 {
-        lock(&self.queue).running.len() as u32
+        match &self.paced {
+            Some(p) => u32::from(p.hand.is_some() || p.fence.is_some()),
+            None => lock(&self.queue).running.len() as u32,
+        }
     }
 
     /// The request still going asked for `kind`: installed, or a
@@ -390,9 +507,8 @@ impl Warmup {
         }
     }
 
-    /// Start `jobs` on up to `threads` workers (the Web runs them in
-    /// [`poll`](Self::poll), one per call). The jobs before must be over;
-    /// these count behind them.
+    /// Start `jobs` on up to `threads` workers (a paced warm-up only queues
+    /// them). The jobs before must be over; these count behind them.
     // One thread on the Web, whose wgpu handles are not `Send`.
     #[cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
     pub fn start(&mut self, jobs: Vec<JobKind>, inputs: Inputs, threads: u32) {
@@ -405,28 +521,31 @@ impl Warmup {
         self.jobs.clone_from(&jobs);
         lock(&self.queue).pending = jobs.into();
         self.inputs = Some(inputs.clone());
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = threads;
+        if self.paced.is_some() {
             self.threads = (count > 0) as u32;
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let n = threads.max(1).min(count);
-            self.threads = n;
-            let (tx, rx) = std::sync::mpsc::channel();
-            self.rx = Some(rx);
-            self.workers = (0..n)
-                .map(|w| {
-                    let (queue, inputs, tx) = (self.queue.clone(), inputs.clone(), tx.clone());
-                    std::thread::Builder::new()
-                        .name(format!("trino-precompile-{w}"))
-                        .spawn(move || worker(&queue, &inputs, &tx))
-                        .expect("spawn a precompile worker")
-                })
-                .collect();
+        } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            self.spawn(inputs, threads.max(1).min(count));
+            #[cfg(target_arch = "wasm32")]
+            let _ = (inputs, threads);
         }
         self.settle();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn spawn(&mut self, inputs: Arc<Inputs>, n: u32) {
+        self.threads = n;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.rx = Some(rx);
+        self.workers = (0..n)
+            .map(|w| {
+                let (queue, inputs, tx) = (self.queue.clone(), inputs.clone(), tx.clone());
+                std::thread::Builder::new()
+                    .name(format!("trino-precompile-{w}"))
+                    .spawn(move || worker(&queue, &inputs, &tx))
+                    .expect("spawn a precompile worker")
+            })
+            .collect();
     }
 
     /// Frames and requests moved to the float format `float`: the queued
@@ -443,27 +562,25 @@ impl Warmup {
             self.jobs.retain(|k| !k.over_float());
             self.total -= (before - q.pending.len()) as u32;
         }
+        if let Some(p) = &mut self.paced
+            && p.hand.as_ref().is_some_and(|(k, _)| k.over_float())
+        {
+            p.hand = None;
+            self.total -= 1;
+        }
         self.settle();
     }
 
-    /// Finished results so far (the Web builds one queued job first).
+    /// Finished results so far (a paced warm-up has none here).
     pub fn poll(&mut self) -> Vec<Built> {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut out = Vec::new();
-        #[cfg(target_arch = "wasm32")]
-        if let Some(inputs) = self.inputs.clone() {
-            let next = lock(&self.queue).pending.pop_front();
-            if let Some(kind) = next {
-                let _scope = super::pipes::warm_scope(&inputs.entry);
-                out.push(build(kind, &inputs));
-                self.done += 1;
-            }
-        }
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(rx) = &self.rx {
             let end = loop {
                 match rx.try_recv() {
                     Ok((_, b)) => {
-                        out.push(b);
+                        out.extend(b);
                         self.done += 1;
                     }
                     Err(end) => break end,
@@ -480,18 +597,100 @@ impl Warmup {
         out
     }
 
-    /// The render thread is about to build `kind` itself: a queued job
-    /// leaves the queue (counted done: the frame builds it), a running one
-    /// is waited for. Returns every result received meanwhile.
+    /// Paced: whether the GPU process is through what was handed over, so
+    /// that the next step may be; the jobs that ends are done.
+    pub fn open(&mut self, device: &wgpu::Device) -> bool {
+        let held = (self.inputs.as_ref())
+            .and_then(|i| i.hold.as_ref())
+            .is_some_and(|h| !h.is_open());
+        let Some(p) = &mut self.paced else {
+            return false;
+        };
+        let Some((through, jobs)) = &p.fence else {
+            return true;
+        };
+        if !through.load(Ordering::Acquire) {
+            // (Runs the callbacks where the page has no event for them:
+            // WebGL2.)
+            let _ = device.poll(wgpu::PollType::Poll);
+        }
+        if held || !through.load(Ordering::Acquire) {
+            return false;
+        }
+        self.done += *jobs;
+        p.fence = None;
+        self.settle();
+        true
+    }
+
+    /// Paced: build one pipeline of the job in hand, if there is one.
+    pub fn build_one(&mut self) -> bool {
+        let Some(p) = &mut self.paced else {
+            return false;
+        };
+        let Some((_, families)) = &p.hand else {
+            return false;
+        };
+        let built = families.iter().any(|f| f.build_one());
+        if families.iter().all(|f| f.complete()) {
+            p.hand = None;
+            p.owed += 1;
+        }
+        built
+    }
+
+    /// Paced: the next queued job, to be given to [`hold_job`](Self::hold_job).
+    pub fn next_job(&mut self) -> Option<(JobKind, Arc<Inputs>)> {
+        let inputs = self.inputs.clone()?;
+        let kind = lock(&self.queue).pending.pop_front()?;
+        Some((kind, inputs))
+    }
+
+    /// Paced: the pass of `kind` is there; `families`: what to fill of it.
+    pub fn hold_job(&mut self, kind: JobKind, families: Vec<Filler>) {
+        let Some(p) = &mut self.paced else {
+            return;
+        };
+        if families.iter().all(|f| f.complete()) {
+            p.owed += 1;
+        } else {
+            p.hand = Some((kind, families));
+        }
+    }
+
+    /// Paced: a step was taken (`made`: it created pipelines). What it ended
+    /// counts once the GPU process is through everything submitted so far.
+    pub fn arm(&mut self, queue: &wgpu::Queue, made: bool) {
+        let Some(p) = &mut self.paced else {
+            return;
+        };
+        if !made && p.owed == 0 {
+            return;
+        }
+        let through = Arc::new(AtomicBool::new(false));
+        let raise = through.clone();
+        queue.on_submitted_work_done(move || raise.store(true, Ordering::Release));
+        p.fence = Some((through, std::mem::take(&mut p.owed)));
+    }
+
+    /// The render thread is about to build `kind` itself: a running job is
+    /// waited for. A queued one leaves the queue (counted done: the frame
+    /// builds it), unless it fills families: the frame builds only what it
+    /// draws of them, and the job the rest. Returns every result received
+    /// meanwhile.
     pub fn wait_for(&mut self, kind: JobKind) -> Vec<Built> {
         if self.is_idle() {
             return Vec::new();
         }
-        {
+        if !kind.families() {
             let mut q = lock(&self.queue);
             if let Some(at) = q.pending.iter().position(|k| *k == kind) {
                 q.pending.remove(at);
-                self.done += 1;
+                match &mut self.paced {
+                    // (Done once the frame that builds it is through.)
+                    Some(p) => p.owed += 1,
+                    None => self.done += 1,
+                }
             }
         }
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
@@ -502,7 +701,7 @@ impl Warmup {
             // the result is on its way (one that panicked leaves without).
             while lock(&self.queue).running.contains(&kind) {
                 if let Ok((k, b)) = rx.recv_timeout(std::time::Duration::from_millis(20)) {
-                    out.push(b);
+                    out.extend(b);
                     self.done += 1;
                     if k == kind {
                         break;
@@ -510,7 +709,7 @@ impl Warmup {
                 }
             }
             while let Ok((_, b)) = rx.try_recv() {
-                out.push(b);
+                out.extend(b);
                 self.done += 1;
             }
         }
@@ -519,34 +718,29 @@ impl Warmup {
     }
 
     /// Run every remaining job to the end (blocking requests, drop) and
-    /// return the results.
+    /// return the results. A paced warm-up gives its queue up: the renderer
+    /// hands it over first, where it wants it built.
     pub fn finish(&mut self) -> Vec<Built> {
+        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut out = Vec::new();
-        #[cfg(target_arch = "wasm32")]
-        while !self.is_idle() {
-            let before = self.done;
-            out.extend(self.poll());
-            if self.done == before {
-                break;
-            }
-        }
         #[cfg(not(target_arch = "wasm32"))]
-        {
-            if let Some(rx) = &self.rx {
-                while self.done < self.total {
-                    match rx.recv() {
-                        Ok((_, b)) => {
-                            out.push(b);
-                            self.done += 1;
-                        }
-                        // Every worker gone (one panicked): stop waiting.
-                        Err(_) => break,
+        if let Some(rx) = &self.rx {
+            while self.done < self.total {
+                match rx.recv() {
+                    Ok((_, b)) => {
+                        out.extend(b);
+                        self.done += 1;
                     }
+                    // Every worker gone (one panicked): stop waiting.
+                    Err(_) => break,
                 }
             }
-            self.done = self.total;
-            self.settle();
         }
+        if let Some(p) = &mut self.paced {
+            *p = Paced::default();
+        }
+        self.done = self.total;
+        self.settle();
         out
     }
 
@@ -589,7 +783,11 @@ impl Drop for Held<'_> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn worker(queue: &Mutex<Queue>, inputs: &Inputs, tx: &std::sync::mpsc::Sender<(JobKind, Built)>) {
+fn worker(
+    queue: &Mutex<Queue>,
+    inputs: &Inputs,
+    tx: &std::sync::mpsc::Sender<(JobKind, Option<Built>)>,
+) {
     let _scope = super::pipes::warm_scope(&inputs.entry);
     loop {
         let kind = {
@@ -604,7 +802,6 @@ fn worker(queue: &Mutex<Queue>, inputs: &Inputs, tx: &std::sync::mpsc::Sender<(J
         if let Some(h) = &inputs.hold {
             h.wait();
         }
-        let built = build(kind, inputs);
-        let _ = tx.send((kind, built));
+        let _ = tx.send((kind, run(kind, inputs)));
     }
 }

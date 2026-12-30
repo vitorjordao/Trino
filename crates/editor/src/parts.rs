@@ -616,6 +616,8 @@ impl App {
     fn each_other_path(&mut self, f: &mut dyn FnMut(&mut Path)) {
         self.lod_preview.iter_mut().for_each(|(p, _)| f(p));
         self.renaming.iter_mut().for_each(|(p, _)| f(p));
+        self.scene_view.each_path(f);
+        self.game_view.each_path(f);
         for cmd in &mut self.cmds[self.parts.cmds..] {
             cmd.each_path(f);
         }
@@ -733,6 +735,13 @@ impl App {
     pub fn open_instances(&self) -> Vec<Path> {
         let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
         slots.map(|s| s.at.clone()).collect()
+    }
+
+    /// [`open_instances`](Self::open_instances), where they are in the scene
+    /// as it is now.
+    pub fn opened_at(&self) -> Vec<Path> {
+        let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
+        slots.map(|s| s.open_at.clone()).collect()
     }
 
     /// The path the entity at `path` of the closed scene has as the scene is

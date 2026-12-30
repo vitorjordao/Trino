@@ -354,14 +354,26 @@ fn a_watched_folder_that_is_a_link_keeps_the_name_it_was_given() {
         eprintln!("skipping: file watching unavailable here");
         return;
     };
+    // The system can tell late of the manifest written before the watcher,
+    // and of one save in two batches. Nothing else is told: never a file by
+    // the path the link leads to.
+    let mut before = None;
     for (written, named) in [
         (elsewhere.join("one.bin"), "levels/one.bin"),
         (root.join("data/maps/two.bin"), "maps/two.bin"),
     ] {
         std::fs::write(written, "x").unwrap();
-        let told = rx.recv_timeout(Duration::from_secs(20));
-        let told = told.unwrap_or_else(|_| panic!("never told of {named}"));
-        assert_eq!(told.files, [named]);
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let mut told = Vec::new();
+        while !told.iter().any(|f| f == named) {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let batch = rx.recv_timeout(left);
+            let batch = batch.unwrap_or_else(|_| panic!("never told of {named}: {told:?}"));
+            told.extend(batch.files);
+            let expected = |f: &str| f == named || f == "assets/manifest.toml" || before == Some(f);
+            assert!(told.iter().all(|f| expected(f)), "{named}: {told:?}");
+        }
+        before = Some(named);
     }
 }
 

@@ -174,6 +174,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0110](adr/0110-hierarchy-clipboard-and-search.md) | Copies, moves and searches in the Hierarchy: what a reference in a copy names, where a dropped row goes, the grammar of the search |
 | [0111](adr/0111-projects-of-thousands-of-assets.md) | The editor on projects of thousands of assets: the Assets tab lays out the cards in view and keeps its list, pictures are made when shown, and meshes go to the graphics card when a view draws them |
 | [0112](adr/0112-references-follow-renames-and-moves.md) | A rename or a move takes the references along, in one undo step; what is ambiguous is refused; other files are named, not written |
+| [0113](adr/0113-pipelines-at-first-use.md) | A pipeline is built by the first draw that binds it, not with its whole family; the Web's warm-up hands over one step after a frame and waits for the browser; the Web asks for what the current settings draw |
 
 ## Plans and history
 

@@ -742,13 +742,23 @@ since #122.
   portal may name a cell inside an instance. `trino_scene::search` is the
   Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
   an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
+- **What a click in the Scene view takes, and its switches (2026-12-30, issues #414, #415):** no format changes.
+  Boxes choose the candidates (`crates/editor/src/index.rs`) and triangles decide
+  (`crates/editor/src/viewport/picking.rs`), pins first and the box where there are no triangles to ask; a click
+  at the same place goes on behind, an instance giving its part first, each thing once. What is kept between
+  clicks holds paths: it is moved with the others (`Viewport::each_path`, from `App::each_other_path` in
+  `parts.rs`) when an instance opens or closes. What is under the pointer is kept by a key (`HoverKey` in
+  `viewport.rs`): what changes the picture without changing the document (a pose, the LOD, the tier) goes in
+  it; none is looked for while the camera moves or the game plays in the view. The switches of the level's
+  lights and of the pins are the project's (`target/editor/view.txt`), never the scene's. The first view of a
+  level is issue #426.
 - **References follow a rename and a move (2026-12-29, ADR 0112, issue #357):** no format changes.
   `trino_scene::follow::plan` is asked before the edit; `crates/editor/src/follow.rs` writes what it gives in the
   same undo step, or refuses the edit and says who refers. It judges the scene as it will be, on every platform.
   - A new way to give an entity another name or place goes through `App::rename` or calls `App::follow` first.
     Make Prefab, Unpack and Replace With Prefab do not yet (issue #418).
   - A new type of reference goes in `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order.
-  - What reads the document's files again calls `App::finish_naming` first.
+  - What reads the document's files, or a prefab's, again calls `App::end_typing` first.
   - Tests: `crates/scene/tests/{follow,follow_random}.rs`, `crates/editor/src/ui_tests_follow.rs`.
 - **Projects of thousands of assets in the editor (2026-12-29, ADR 0111, issue #412):** no format changes.
   The Assets tab lays out the cards in view and keeps its list (`panels/assets.rs`); a picture is made
@@ -1999,7 +2009,10 @@ since #122.
   (picasso). On the PC and the Web, `Renderer::precompile(&PrecompileRequest::EVERYTHING)`
   builds the renderer's lazily built passes ahead, and `precompile_status()` draws a
   loading bar:
-  - **Where it runs:** on worker threads, or one pass a frame on the Web.
+  - **Where it runs:** on worker threads. On the Web, one step after a frame, the next once the browser's GPU
+    process is through the last (ADR 0113, #417): a loop on `precompile_status()` inside one task never ends there.
+  - **The Web asks for `CURRENT`**, when the first game frame is due: after the preset and the calibration.
+  - **A pipeline is built at its first use** (`renderer/family.rs`), so a pass that is there may not be built whole.
   - **Frames during it:** a frame waits only for a pass in flight.
   - **Who starts it:** the runner at boot (`RunConfig::precompile`,
     `TRINO_PRECOMPILE=background|blocking|off`), or a game where it decides.
@@ -2867,7 +2880,8 @@ cargo test --workspace
   (`.git/info/exclude`) or add paths by name.
 
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
-  through `renderer::pipes::render`, give a lazy pass a `precompile::JobKind` (plan,
+  through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
+  array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,
   install, `warm_wait`), and extend `precompile.rs`'s `toggle_everything`. Never warm
   in `PcRenderer::new` (RADV, #94). Benchmark shader compiles with
   `MESA_SHADER_CACHE_DISABLE=true`, or you measure Mesa's disk cache.

@@ -31,6 +31,7 @@
 
 use trino_core::post::{Lut, PostSettings, SpeedBlur};
 
+use super::family::{Family, Filler};
 use super::upscale::SceneTargets;
 use super::{
     MSAA_SAMPLES, SceneSources, ao, once, scene_pipelines, shadow, shadow_map, water_bgl,
@@ -112,13 +113,30 @@ impl PostView {
 /// blob/planar shadows, the SSAO and the shadow map's composite. (The GPU
 /// T&L's twin lives in `GpuTnl`, next to its own.)
 pub(super) struct HdrSet {
-    pub scene: [wgpu::RenderPipeline; super::SCENE_PIPES],
-    pub water: [wgpu::RenderPipeline; 2],
+    pub scene: Family<{ super::SCENE_PIPES }>,
+    pub water: Family<{ super::WATER_PIPES }>,
     pub shadow: shadow::ShadowPipes,
     pub ao: ao::AoPass,
     pub map: shadow_map::MapPass,
     /// Over [`PACKED_FORMAT`] only.
     pub layer: Option<once::LayerPipes>,
+}
+
+impl HdrSet {
+    /// Take the pipelines `built` has into the ones still missing here.
+    pub fn adopt(&self, built: &HdrSet) {
+        self.scene.adopt(&built.scene);
+        self.water.adopt(&built.water);
+        self.shadow.0.adopt(&built.shadow.0);
+    }
+
+    pub fn families(&self) -> [Filler; 3] {
+        [
+            self.scene.filler(),
+            self.water.filler(),
+            self.shadow.0.filler(),
+        ]
+    }
 }
 
 /// Build an [`HdrSet`] (`ms`: at [`MSAA_SAMPLES`]). `water` is groups 0..2

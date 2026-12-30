@@ -17,10 +17,10 @@ use crate::app::{App, Cmd, Tab};
 use crate::large_scene::settle;
 use crate::ui_tests::{click, leave_temp_project, temp_project_app_timed};
 
-type Window = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
+pub(crate) type Window = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
 
 /// The editor on a scene of these entities, looking at the origin.
-fn editor(entities: Vec<Entity>) -> Option<Window> {
+pub(crate) fn editor(entities: Vec<Entity>) -> Option<Window> {
     let mut scene = Scene::new("kept");
     scene.entities = entities;
     let size = egui::vec2(1600.0, 1000.0);
@@ -344,7 +344,7 @@ fn the_rows_of_an_instance_follow_its_prefab() {
     leave_temp_project(&repo);
 }
 
-/// A model baked again with another box is picked by that box.
+/// A model baked again with another shape is picked by that shape.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn picking_follows_a_model_baked_again() {
@@ -358,11 +358,11 @@ fn picking_follows_a_model_baked_again() {
     h.hover_at(at);
     h.run_steps(2);
     assert_eq!(h.state().scene_view.hovered(), None);
-    let project = &mut h.state_mut().project;
-    let asset = project.models.get_mut("models/crate").unwrap();
-    assert!(asset.max[1] < 2.0);
-    asset.max[1] = 3.0;
-    project.generation += 1;
+    assert!(h.state().project.models["models/crate"].max[1] < 2.0);
+    let v = |x: f32, y: f32| trino_core::Vec3::new(x, y, 0.0);
+    let tall =
+        crate::ui_tests_picking::quad(v(-0.5, -0.5), v(0.5, -0.5), v(0.5, 3.0), v(-0.5, 3.0));
+    crate::ui_tests_picking::shape(h.state_mut(), "models/crate", &tall);
     h.run_steps(2);
     assert_eq!(h.state().scene_view.hovered(), Some(&[0][..]));
     drop(h);

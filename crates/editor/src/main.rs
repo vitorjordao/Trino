@@ -131,6 +131,8 @@ mod ui_tests_overrides;
 #[cfg(test)]
 mod ui_tests_paths;
 #[cfg(test)]
+mod ui_tests_picking;
+#[cfg(test)]
 mod ui_tests_play;
 #[cfg(test)]
 mod ui_tests_problems;
@@ -140,6 +142,8 @@ mod ui_tests_props;
 mod ui_tests_shell;
 #[cfg(test)]
 mod ui_tests_tools;
+#[cfg(test)]
+mod ui_tests_view;
 mod unity;
 mod update;
 mod viewport;

@@ -8,6 +8,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **A loop that waits for the warm-up hangs a browser** (Web,
+  [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
+  moves only between the browser's tasks. A game that waits for it inside one frame, drawing or
+  not, never gets out:
+
+  ```rust
+  // Never ends on the Web:
+  while !r.precompile_status().is_done() { r.begin_frame(Color::BLACK); r.end_frame(); }
+  ```
+
+  Look at it once a frame instead, or ask with `request.blocking()` where the wait is wanted.
+  The PC and the consoles are as before.
 - **Mirrored models: triangles inside out, winding, negative scale** (PC and Web,
   [ADR 0081](docs/adr/0081-any-scale-and-mirror.md)). A draw whose matrix has a negative
   determinant (a scale negative on one axis, or on all three) is now rewound by the engine where
@@ -72,6 +84,27 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A pipeline is built at its first use, not with its whole family** (PC and Web,
+  [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
+  renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
+  PC host with `TRINO_PRECOMPILE=off` builds each variant in the first frame that draws it.
+  `set_msaa` no longer builds the multisampled twins as it switches: each comes with its first
+  draw, or with the warm-up.
+- **A warm-up follows what the frames use** (PC and Web, same ADR). What a request couldn't name
+  (the post stack turned on later, linear light, linear blending, a 32-bit scene) compiles the
+  pipelines the first frame binds, and the rest of those families in the background.
+  `precompile_status()` can show new work after it was done. A game that wants none of it in a
+  frame still asks ahead (`with_linear`, `with_linear_blend`, `with_precision`).
+- **The Web's warm-up waits for the browser** (same ADR). After a frame it hands over one pipeline,
+  or one pass that is no family, and the next once that one is compiled, so a frame no longer waits
+  behind the whole queue. `precompile_status().done` counts what was compiled (see Has to change).
+  However fast the browser compiles, that is one a frame at most: `EVERYTHING`, 239 pipelines in
+  castle64, takes about 4 s at 60 Hz. Ask for `CURRENT` there.
+- **`WebConfig::precompile` is `CURRENT` now, not `EVERYTHING`**, and it is asked for when the
+  first game frame is due, after the quality calibration (a host of its own that never calls
+  `WebHost::frame_due` gets no boot warm-up). What the game asked for before `run` stands. A
+  preset changed in a menu is followed (above); a loading screen for it calls
+  `Renderer::precompile`. For the old request: `config.precompile = Some(PrecompileRequest::EVERYTHING)`.
 - **Play in the editor asks the project's game to open the open scene**
   ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
   the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from
@@ -104,6 +137,16 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   tab open a frame used to lay out every card, and opening the project drew a picture of every model
   for minutes. Now the tab lays out the cards in view, their pictures are made when they are shown, and
   a mesh goes to the graphics card when a view draws it. The tab does what it did.
+- **The Scene view can be read on any level** (#415): a switch on its bar (L) draws it under a plain
+  light at the camera in place of the level's lights, shadows, fog and post-processing, and another (I)
+  hides the pins of empty entities, the selected ones aside. Both are kept per project, in no scene
+  file.
+- **A click in the Scene view takes what is drawn under the pointer** (#414), not the nearest box: a
+  long model across the view, or a room around the camera, used to take the click meant for something
+  inside its box. A click again at the same place takes the next thing behind (an instance, then its
+  part, then what is behind it). A pin or an icon still wins inside its own circle, and box select is
+  as it was. The thing under a pointer at rest is found once, not every frame, and none is looked for
+  while the view moves or the game runs in it.
 - **A project of many asset groups shows its Assets grid**: a few dozen group chips wrapped into rows
   that pushed every card off the tab. They scroll now, and leave a row of cards.
 - **An asset in a folder is found in the manifest**: its table is `[models."set/rock"]`, quoted, and

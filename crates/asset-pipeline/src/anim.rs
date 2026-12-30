@@ -446,9 +446,8 @@ pub fn export_pose(
     let manifest_changed = if crate::manifest::edit::has_table(&text, "models", name) {
         false
     } else {
-        let text = crate::manifest::edit::add_model(&text, name, &rel)?;
-        std::fs::write(&manifest_path, text)
-            .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
+        let added = crate::manifest::edit::add_model(&text, name, &rel)?;
+        crate::manifest::edit::write(&manifest_path, &text, &added, &[("models", name)])?;
         true
     };
     let (tris, verts) = (data.indices.len() / 3, data.positions.len());

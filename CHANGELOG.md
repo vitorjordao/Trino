@@ -109,6 +109,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **An asset in a folder is found in the manifest**: its table is `[models."set/rock"]`, quoted, and
   an edit of it (a drop on a group chip, a setting in an inspector) used to answer `model `set/rock`
   not found in the manifest`. A table of `[models.set/rock]` never was TOML.
+- **An edit never leaves a manifest that would not load** (the editor, `cargo xtask assets group`): the
+  result is read before it is written, and refused with what is wrong when it would not load or would
+  change another entry. A list written over several lines (`groups`) is replaced whole, and the events
+  table of a model in a folder is recognised.
 - **The editor works on scenes of ten thousand entities** (ADR 0099): one used to take over a minute to
   open, three and a half to save and a fifth of a second for each frame of a drag; now it opens in a
   tenth of a second, saves in a third, and a frame of a drag of one entity takes 4 ms (20 to 38 ms when

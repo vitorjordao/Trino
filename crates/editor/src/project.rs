@@ -571,20 +571,16 @@ impl Project {
                 "`{file}` not found under assets/shared/ (or a platform override)"
             ));
         }
-        let manifest = self.manifest_path();
-        let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-        let new = edit::set_model_file(&text, name, file)?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())
+        self.edit_manifest(&[("models", name)], |t| edit::set_model_file(t, name, file))
     }
 
     /// Bake ambient occlusion into a model's vertex colors (`Some`) or
     /// stop (`None`): its manifest `ao` line (live: the watcher rebakes).
     pub fn set_model_ao(&self, name: &str, ao: Option<&pipeline::AoBake>) -> Result<(), String> {
-        let manifest = self.manifest_path();
-        let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
         let value = ao.map(|a| a.to_toml());
-        let new = edit::set_model_ao(&text, name, value.as_deref())?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_ao(t, name, value.as_deref())
+        })
     }
 
     /// A clip's timeline events (Animation tab): its manifest
@@ -596,13 +592,17 @@ impl Project {
         events: &[(f32, String)],
     ) -> Result<(), String> {
         let name = model.trim_start_matches("models/");
-        self.edit_manifest(|t| edit::set_model_events(t, name, clip, events))
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_events(t, name, clip, events)
+        })
     }
 
     /// The clips whose root motion the bake extracts (`root_motion`).
     pub fn set_root_motion(&self, model: &str, clips: &[String]) -> Result<(), String> {
         let name = model.trim_start_matches("models/");
-        self.edit_manifest(|t| edit::set_model_root_motion(t, name, clips))
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_root_motion(t, name, clips)
+        })
     }
 
     /// Set (`Some`, `"auto"` included) or remove (`None`: the platform's
@@ -615,7 +615,9 @@ impl Project {
         format: Option<&str>,
     ) -> Result<(), String> {
         let (kind, name) = crate::textures::table(logical)?;
-        self.edit_manifest(|t| edit::set_texture_format(t, kind, name, platform.key(), format))?;
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_texture_format(t, kind, name, platform.key(), format)
+        })?;
         // The budget's TMEM map follows the manifest at once (a format with
         // the same bytes rebakes nothing, and the watcher reports nothing).
         let manifest = Manifest::load(&self.manifest_path()).ok();
@@ -634,7 +636,9 @@ impl Project {
         value: Option<&str>,
     ) -> Result<(), String> {
         let (kind, name) = crate::textures::table(logical)?;
-        self.edit_manifest(|t| edit::set_texture_key(t, kind, name, key, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_texture_key(t, kind, name, key, value)
+        })
     }
 
     /// Set a sprite's mipmap chain (`mipmaps` and `mip_alpha` together).
@@ -647,7 +651,9 @@ impl Project {
         let name = logical
             .strip_prefix("sprites/")
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
-        self.edit_manifest(|t| edit::set_sprite_mipmaps(t, name, chain))
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_mipmaps(t, name, chain)
+        })
     }
 
     /// Set or remove a sprite's color-vision icon (`cvd_icon`, issue #96).
@@ -655,7 +661,9 @@ impl Project {
         let name = logical
             .strip_prefix("sprites/")
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
-        self.edit_manifest(|t| edit::set_sprite_icon(t, name, icon))
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_icon(t, name, icon)
+        })
     }
 
     /// Set or remove a sound's `quality`, `stream`, `loop` or `bus`
@@ -668,7 +676,9 @@ impl Project {
     ) -> Result<(), String> {
         let (music, name) = crate::audio::split(logical)?;
         let kind = if music { "music" } else { "sounds" };
-        self.edit_manifest(|t| edit::set_audio_key(t, kind, name, key, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_audio_key(t, kind, name, key, value)
+        })
     }
 
     /// Set (`Some`, `"auto"` included) or remove (`None`: the default) one
@@ -682,24 +692,33 @@ impl Project {
     ) -> Result<(), String> {
         let (music, name) = crate::audio::split(logical)?;
         let kind = if music { "music" } else { "sounds" };
-        self.edit_manifest(|t| edit::set_audio_platform(t, kind, name, key, platform, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_audio_platform(t, kind, name, key, platform, value)
+        })
     }
 
     /// Put `logical` in `groups` (issue #56): its manifest `groups` line,
     /// new groups declared. Live: the watcher rebakes.
     pub fn set_groups(&self, logical: &str, groups: &[String]) -> Result<(), String> {
-        self.edit_manifest(|t| edit::set_groups(t, logical, groups))
+        let asked = logical.split_once('/').unwrap_or_default();
+        self.edit_manifest(&[asked], |t| edit::set_groups(t, logical, groups))
     }
 
     /// Declare `[groups.<name>]`.
     pub fn add_group(&self, name: &str) -> Result<(), String> {
-        self.edit_manifest(|t| edit::add_group(t, name))
+        self.edit_manifest(&[("groups", name)], |t| edit::add_group(t, name))
     }
 
-    fn edit_manifest(&self, f: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    /// Write the manifest as `f` edits its tables `asked`, unless that would
+    /// not load or would change more ([`edit::write`]).
+    fn edit_manifest(
+        &self,
+        asked: &[(&str, &str)],
+        f: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<(), String> {
         let manifest = self.manifest_path();
         let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-        std::fs::write(&manifest, f(&text)?).map_err(|e| e.to_string())
+        edit::write(&manifest, &text, &f(&text)?, asked).map(drop)
     }
 
     /// Any free `base`, `base-2`, ... model name.
@@ -1119,5 +1138,22 @@ mod tests {
         project.retarget_model("crate", "models/crate.glb").unwrap();
         let m = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
         assert_eq!(m.models["crate"].file, "models/crate.glb");
+    }
+
+    /// An edit the bake could not read back is refused with what is wrong, and
+    /// the manifest keeps its bytes.
+    #[test]
+    fn an_edit_that_would_not_load_leaves_the_manifest_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let text = "version = 1\n\n[sprites.hud]\nfile = \"sprites/hud.png\"\n";
+        let manifest = root.join("assets/manifest.toml");
+        std::fs::write(&manifest, text).unwrap();
+        let project = Project::new(root);
+        let said = project.set_sprite_icon("sprites/hud", Some("sprites/nowhere"));
+        let said = said.expect_err("no such sprite");
+        assert!(said.contains("would not load"), "{said}");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
     }
 }

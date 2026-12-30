@@ -7,6 +7,7 @@
 mod access;
 mod agents;
 mod anim;
+mod art;
 mod assets_cmd;
 mod audio;
 mod blender;
@@ -316,6 +317,9 @@ commands:
   model inspect <file> [--fps N] [--once a,b] [--anim] [--json]
                        bake a .glb/.gltf/.prim.ron like the engine and report
                        tris, joints, clips, bounds, N64 budget (art gate)
+  art status|check|review|approve|reopen <name> [part] [--json]
+                       model art plans under art/<name>/plan.ron: status,
+                       gates, review notes and human approvals (issue #389)
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
@@ -697,6 +701,10 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             // `model pose` writes into the selected project's assets.
             model::run(&project.root, &rest)
+        }
+        (Some("art"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            art::run(&project.root, &rest)
         }
         (Some("scene"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

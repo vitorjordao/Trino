@@ -33,6 +33,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [TESTING.md](TESTING.md) | The kinds of tests, coverage, and the feature-to-test matrix that a guard test keeps current |
 | [BACKLOG.md](BACKLOG.md) | The ranked roadmap and the record of what each pass delivered |
 | [SOLID_ELEVEN.md](SOLID_ELEVEN.md) | Solid Eleven, the football demo and `football` project template: playing it, its rules, AI and career, its art pipeline, performance on each console, tests, and customizing it |
+| [art/lamplighter](art/lamplighter/README.md) | The reference character of the model art work (issue #405): the same person built again as the tools change, with numbers, pictures on each platform and the list of what is wrong |
 
 ## Skills (step-by-step workflows)
 
@@ -175,6 +176,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0111](adr/0111-projects-of-thousands-of-assets.md) | The editor on projects of thousands of assets: the Assets tab lays out the cards in view and keeps its list, pictures are made when shown, and meshes go to the graphics card when a view draws them |
 | [0112](adr/0112-references-follow-renames-and-moves.md) | A rename or a move takes the references along, in one undo step; what is ambiguous is refused; other files are named, not written |
 | [0113](adr/0113-pipelines-at-first-use.md) | A pipeline is built by the first draw that binds it, not with its whole family; the Web's warm-up hands over one step after a frame and waits for the browser; the Web asks for what the current settings draw |
+| [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 
 ## Plans and history
 

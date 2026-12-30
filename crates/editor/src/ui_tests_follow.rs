@@ -440,12 +440,9 @@ fn paths(h: &Harness<'static, App>) -> Vec<String> {
     all
 }
 
-/// A part read again while a name is typed moves the roots after it: the name
-/// is done first, of the entity it was typed for, and the typing does not go
-/// on into another one.
-#[test]
-#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_part_read_again_while_a_name_is_typed() {
+/// A level of two parts, `rocks` with one root before those of `sheds`: its
+/// lever names the shed and its door.
+fn two_parts() -> (Scene, Scene, Scene) {
     let mut level = Scene::new("yard");
     level.parts = vec!["rocks".into(), "sheds".into()];
     level.entities = vec![naming("lever", &["shed", "shed/door"])];
@@ -454,21 +451,41 @@ fn a_part_read_again_while_a_name_is_typed() {
     let mut sheds = Scene::new("sheds");
     let shed = with("shed", vec![Entity::new("door")]);
     sheds.entities = vec![shed, Entity::new("bin")];
-    let files = [
-        ("scenes/rocks.scene.ron", rocks.to_ron()),
-        ("scenes/sheds.scene.ron", sheds.to_ron()),
-    ];
+    (level, rocks, sheds)
+}
+
+const ROCKS: &str = "scenes/rocks.scene.ron";
+const SHEDS: &str = "scenes/sheds.scene.ron";
+
+/// `rocks` with `name` before the rest, written by another program.
+fn one_more(h: &mut Harness<'static, App>, rocks: &mut Scene, name: &str) {
+    rocks.entities.insert(0, Entity::new(name));
+    written(h, ROCKS, &rocks.to_ron());
+}
+
+/// Type into whatever has the keyboard.
+fn type_on(h: &mut Harness<'static, App>) {
+    h.event(egui::Event::Text("zz".into()));
+    h.run_steps(3);
+}
+
+/// A part read again while a name is typed moves the roots after it: the name
+/// is done first, of the entity it was typed for, and the typing does not go
+/// on into another one.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_read_again_while_a_name_is_typed() {
+    let (level, mut rocks, sheds) = two_parts();
+    let files = [(ROCKS, rocks.to_ron()), (SHEDS, sheds.to_ron())];
     let Some((mut h, _tmp, repo)) = editor(&level, &files) else {
         return;
     };
     let before = paths(&h);
     click_row(&mut h, "shed");
     type_in_name(&mut h, "shed", "-a");
-    rocks.entities.insert(0, Entity::new("pebble"));
-    written(&mut h, "scenes/rocks.scene.ron", &rocks.to_ron());
+    one_more(&mut h, &mut rocks, "pebble");
     // (The field is left: what is typed now is nobody's.)
-    h.event(egui::Event::Text("zz".into()));
-    h.run_steps(3);
+    type_on(&mut h);
     let then = ["lever", "pebble", "rock", "shed-a", "shed-a/door", "bin"];
     assert_eq!(paths(&h), then);
     assert_eq!(refs(&h, "lever"), ["shed-a", "shed-a/door"]);
@@ -542,5 +559,200 @@ fn a_reference_that_gains_a_target_is_said() {
     assert_eq!(h.state().doc.scene.entities[0].children[0].name, "hatch");
     assert_eq!(refs(&h, "lever"), ["yard/gate"]);
     assert!(said(&h, "has a target now: `yard/gate` of `lever`"));
+    leave_temp_project(&repo);
+}
+
+/// Does the Inspector's name field have the keyboard?
+fn in_name(h: &Harness<'static, App>) -> bool {
+    let field = h.state().name_field.expect("a name field drawn");
+    h.ctx.memory(|m| m.has_focus(field))
+}
+
+/// The same with nothing typed yet, and after a save: the field gives the
+/// keyboard up all the same. A rename in a row of the Hierarchy is done first.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_read_again_takes_the_keyboard_from_a_name() {
+    let (level, mut rocks, sheds) = two_parts();
+    let files = [(ROCKS, rocks.to_ron()), (SHEDS, sheds.to_ron())];
+    let Some((mut h, _tmp, repo)) = editor(&level, &files) else {
+        return;
+    };
+    click_row(&mut h, "shed");
+    focus_name(&mut h, "shed");
+    assert!(in_name(&h));
+    one_more(&mut h, &mut rocks, "pebble");
+    type_on(&mut h);
+    let then = ["lever", "pebble", "rock", "shed", "shed/door", "bin"];
+    assert_eq!(paths(&h), then);
+
+    click_row(&mut h, "shed");
+    type_in_name(&mut h, "shed", "-a");
+    save(&mut h);
+    assert!(h.state().naming.is_none(), "the save ends the typing");
+    assert!(in_name(&h), "and leaves the caret");
+    one_more(&mut h, &mut rocks, "moss");
+    type_on(&mut h);
+    let then = ["lever", "moss", "pebble", "rock", "shed-a", "shed-a/door"];
+    assert_eq!(paths(&h)[..6], then);
+    assert_eq!(refs(&h, "lever"), ["shed-a", "shed-a/door"]);
+
+    click_row(&mut h, "shed-a");
+    h.state_mut().cmds.push(Cmd::Rename);
+    h.run_steps(3);
+    h.event(egui::Event::Text("shed-b".into()));
+    h.run_steps(2);
+    one_more(&mut h, &mut rocks, "fern");
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    let then = ["lever", "fern", "moss", "pebble", "rock", "shed-b"];
+    assert_eq!(paths(&h)[..6], then);
+    assert_eq!(refs(&h, "lever"), ["shed-b", "shed-b/door"]);
+    leave_temp_project(&repo);
+}
+
+/// So does the field when what reads a part of the level in front is a save of
+/// another tab.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_save_of_another_tab_takes_the_keyboard_from_a_name() {
+    let (mut level, _, sheds) = two_parts();
+    level.parts = vec!["sheds".into()];
+    let files = [(SHEDS, sheds.to_ron())];
+    let Some((mut h, _tmp, repo)) = editor(&level, &files) else {
+        return;
+    };
+    open(&mut h, SHEDS);
+    let cart = Entity::new("cart");
+    h.state_mut().doc.scene.entities.insert(0, cart);
+    h.run_steps(3);
+    open(&mut h, FILE);
+    click_row(&mut h, "shed");
+    focus_name(&mut h, "shed");
+    assert!(in_name(&h));
+    h.state_mut().cmds.push(Cmd::SaveAll);
+    h.run_steps(4);
+    type_on(&mut h);
+    let then = ["lever", "cart", "shed", "shed/door", "bin"];
+    assert_eq!(paths(&h), then);
+    leave_temp_project(&repo);
+}
+
+/// `stand`, an instance of the prefab `of` with two parts added, `yours` and
+/// `mine`, and a lever that names `mine`.
+fn stand_with_parts(of: &str) -> Scene {
+    let mut inst = PrefabInstance::new(of);
+    inst.overrides = vec![Override {
+        added: vec![Entity::new("yours"), Entity::new("mine")],
+        ..Default::default()
+    }];
+    let mut stand = Entity::new("stand");
+    stand.prefab = Some(inst);
+    let mut scene = Scene::new("yard");
+    scene.entities = vec![stand, naming("lever", &["stand/stand/mine"])];
+    scene
+}
+
+/// Where `mine` is in [`stand_with_parts`].
+const MINE: [usize; 3] = [0, PARTS, 1];
+
+/// The names of the three parts there are once the prefab has one.
+fn three_parts(h: &mut Harness<'static, App>) -> Vec<String> {
+    let app = h.state_mut();
+    (0..3).filter_map(|i| app.name_at(&[0, PARTS, i])).collect()
+}
+
+/// The prefab of the stand with one part, as another program writes it.
+fn with_a_post() -> Prefab {
+    Prefab::new(with("stand", vec![Entity::new("post")]))
+}
+
+/// `mine` is being named, in the Inspector and then in its row, when the file
+/// its instance's parts come from is saved with one part more: the path it had
+/// is `yours` from then on.
+fn a_part_is_named_while_its_prefab_is_read_again(of: &str) {
+    let plain = Prefab::new(Entity::new("stand")).to_ron();
+    let mut tall = Prefab::new(Entity::new("stand"));
+    tall.base = Some(PrefabInstance::new("prefabs/stand"));
+    let files = [
+        ("prefabs/stand.prefab.ron", plain.clone()),
+        ("prefabs/tall.prefab.ron", tall.to_ron()),
+    ];
+    let scene = stand_with_parts(of);
+    let Some((mut h, _tmp, repo)) = editor(&scene, &files) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(Some(MINE.to_vec())));
+    h.run_steps(3);
+    type_in_name(&mut h, "mine", "2");
+    let more = with_a_post().to_ron();
+    written(&mut h, "prefabs/stand.prefab.ron", &more);
+    assert_eq!(h.state_mut().name_at(&MINE).as_deref(), Some("yours"));
+    assert!(!in_name(&h), "the field lets go");
+    type_on(&mut h);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_ne!(refs(&h, "lever"), ["stand/stand/yours"], "another part's");
+    assert_eq!(refs(&h, "lever"), ["stand/stand/mine2"]);
+    assert_eq!(three_parts(&mut h), ["post", "yours", "mine2"]);
+
+    // In the row, with the prefab read back without the part.
+    let mine = vec![0, PARTS, 2];
+    h.state_mut().cmds.push(Cmd::Select(Some(mine)));
+    h.run_steps(3);
+    h.state_mut().cmds.push(Cmd::Rename);
+    h.run_steps(3);
+    h.event(egui::Event::Text("his".into()));
+    h.run_steps(2);
+    written(&mut h, "prefabs/stand.prefab.ron", &plain);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(refs(&h, "lever"), ["stand/stand/his"]);
+    assert_eq!(three_parts(&mut h), ["yours", "his"]);
+
+    // Nothing typed yet: the field lets go all the same.
+    focus_name(&mut h, "his");
+    assert!(in_name(&h));
+    written(&mut h, "prefabs/stand.prefab.ron", &more);
+    assert!(!in_name(&h), "the field lets go");
+    type_on(&mut h);
+    assert_eq!(three_parts(&mut h), ["post", "yours", "his"]);
+    assert_eq!(refs(&h, "lever"), ["stand/stand/his"]);
+    leave_temp_project(&repo);
+}
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_named_while_its_prefab_is_read_again() {
+    a_part_is_named_while_its_prefab_is_read_again("prefabs/stand");
+}
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_named_while_the_base_of_its_variant_is_read_again() {
+    a_part_is_named_while_its_prefab_is_read_again("prefabs/tall");
+}
+
+/// The second guard, the library changed by another road than the watcher:
+/// the name ends on the path, another part is at it, and nothing follows.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_name_whose_part_moved_is_not_followed() {
+    let plain = Prefab::new(Entity::new("stand")).to_ron();
+    let files = [("prefabs/stand.prefab.ron", plain)];
+    let scene = stand_with_parts("prefabs/stand");
+    let Some((mut h, _tmp, repo)) = editor(&scene, &files) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(Some(MINE.to_vec())));
+    h.run_steps(3);
+    type_in_name(&mut h, "mine", "2");
+    let more = with_a_post();
+    h.state_mut()
+        .lib
+        .insert_prefab("prefabs/stand".to_string(), more);
+    h.run_steps(3);
+    key(&mut h, Modifiers::NONE, Key::Enter);
+    assert_eq!(h.state_mut().name_at(&MINE).as_deref(), Some("yours"));
+    assert_eq!(refs(&h, "lever"), ["stand/stand/mine"]);
+    assert_eq!(three_parts(&mut h), ["post", "yours", "mine2"]);
+    assert!(said(&h, "moved while `mine2` was typed"));
     leave_temp_project(&repo);
 }

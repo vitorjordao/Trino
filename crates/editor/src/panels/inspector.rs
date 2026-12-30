@@ -221,7 +221,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
 
     // Header: icon, name, visibility.
-    let mut typed = None;
+    let (mut field, mut typed) = (None, None);
     card().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyph).size(22.0).color(color));
@@ -232,8 +232,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .font(egui::TextStyle::Heading)
                     .desired_width(width),
             );
+            field = Some(name.id);
             if name.changed() {
-                typed = Some(name.id);
+                typed = Some((name.id, e.name.clone()));
             }
             let visible = marks.row("visible");
             let (eye, says) = match e.visible {
@@ -1305,7 +1306,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         });
 
     // What was edited is everybody's who is selected, in the one undo step.
-    let typed = typed.map(|field| (field, was.name.clone()));
+    let typed = typed.map(|(field, now)| (field, was.name.clone(), now));
     cmds.extend(prop_choices.asked.into_inner());
     let asked = marks.asked();
     let done = multi::Edit {
@@ -1322,16 +1323,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         log.toast(crate::log::Level::Info, says);
     }
     cmds.extend(asked.cmds);
+    app.name_field = field.or(app.name_field);
     // The references follow once the typing ends.
-    if let Some((field, was)) = typed
-        && app.naming.is_none()
-    {
-        app.naming = Some(crate::follow::Naming {
-            doc: app.doc.id(),
-            field,
-            path: Vec::new(),
-            was,
-        });
+    if let Some((field, was, now)) = typed {
+        match &mut app.naming {
+            Some(naming) => naming.now = now,
+            None => {
+                app.naming = Some(crate::follow::Naming {
+                    doc: app.doc.id(),
+                    field,
+                    path: Vec::new(),
+                    was,
+                    now,
+                });
+            }
+        }
     }
 }
 

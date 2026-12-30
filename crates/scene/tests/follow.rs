@@ -391,6 +391,18 @@ fn what_is_one_entity_on_some_platforms_and_another_on_others_goes_together() {
     let split = rename(&mut s, &lib, &[0, 0], "hatch");
     assert!(matches!(split, Err(Clash::Split { .. })), "{split:?}");
     assert_eq!(s, before);
+    // The ways out it says: both of them go, or nothing refers any more.
+    let said = split.unwrap_err().to_string();
+    assert!(
+        said.contains("move both together, or clear the reference first"),
+        "{said}"
+    );
+    let mut together = before.clone();
+    move_to(&mut together, &lib, &[&[0, 0], &[0, 1]], None, 0).unwrap();
+    assert_eq!(refs(&together, &[3]), ["gate"]);
+    let mut cleared = before.clone();
+    cleared.entities[1].set_blocks(vec![block("lever", vec![field("one", to(""))])]);
+    rename(&mut cleared, &lib, &[0, 0], "hatch").unwrap();
     // Under another name, both.
     rename(&mut s, &lib, &[0], "court").unwrap();
     assert_eq!(refs(&s, &[1]), ["court/gate"]);

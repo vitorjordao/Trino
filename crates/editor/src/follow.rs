@@ -17,6 +17,7 @@ use trino_scene::{Entity, Library, Scene};
 use crate::app::App;
 use crate::doc::DocKind;
 use crate::log::Level;
+use crate::parts::split;
 
 /// The name field of the Inspector while it is typed in.
 pub struct Naming {
@@ -27,6 +28,8 @@ pub struct Naming {
     pub path: Vec<usize>,
     /// The name it had when the typing began.
     pub was: String,
+    /// The name last typed: what is at `path` with another is not the one.
+    pub now: String,
 }
 
 impl App {
@@ -199,18 +202,49 @@ impl App {
         let Some(naming) = self.naming.take() else {
             return;
         };
-        if naming.doc != self.doc.id() || naming.path.is_empty() {
+        if naming.doc != self.doc.id() || naming.path.is_empty() || naming.now == naming.was {
             return;
         }
-        let Some(now) = self.name_at(&naming.path) else {
-            return;
-        };
-        if now == naming.was {
+        // (Not one more letter goes into it, and nothing is followed, when the
+        // entity at the path is not the one that was typed for.)
+        if self.name_at(&naming.path).as_ref() != Some(&naming.now) {
+            let (was, now) = (naming.was, naming.now);
+            self.log.toast(
+                Level::Warn,
+                format!(
+                    "`{was}` moved while `{now}` was typed for it: the references to `{was}` \
+                     were not updated"
+                ),
+            );
             return;
         }
         // (Asked as the rename it is: from the name it had.)
         self.edit_at(&naming.path, |e| e.name = naming.was);
-        self.rename(&naming.path, &now);
+        self.rename(&naming.path, &naming.now);
+    }
+
+    /// Is a part of an instance selected or being named? A prefab read again
+    /// may put another one at its path.
+    pub(crate) fn names_a_part(&self) -> bool {
+        let naming = self.naming.as_ref().map(|n| &n.path);
+        let renaming = self.renaming.as_ref().map(|(path, _)| path);
+        let active = self.doc.sel.active();
+        let mut paths = active.into_iter().chain(naming).chain(renaming);
+        paths.any(|p| split(p).is_some())
+    }
+
+    /// End what is being named, in the Inspector or in a row of the Hierarchy,
+    /// and take the keyboard from the field. For what reads files again, before
+    /// it does: a name is of a path, and another may be at it afterwards.
+    pub(crate) fn end_typing(&mut self) {
+        self.finish_naming();
+        if let Some((path, name)) = self.renaming.take() {
+            let name = name.trim();
+            if !name.is_empty() && self.name_at(&path).is_some_and(|was| was != name) {
+                self.rename(&path, name);
+            }
+        }
+        self.leave_name = true;
     }
 }
 

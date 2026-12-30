@@ -134,7 +134,8 @@ impl std::fmt::Display for Clash {
             Clash::Split { name, holder } => write!(
                 f,
                 "`{holder}` refers to `{name}`, which is one entity on some platforms and another \
-                 on others, and only one of them would go: give them different names first"
+                 on others, and only one of them would go: move both together, or clear the \
+                 reference first"
             ),
         }
     }

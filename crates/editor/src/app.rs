@@ -919,9 +919,10 @@ pub struct App {
     pub renaming: Option<(Vec<usize>, String)>,
     /// The Inspector's name field while it is typed in.
     pub(crate) naming: Option<crate::follow::Naming>,
-    /// The field to take the keyboard from: what it is of may be another
-    /// entity now.
-    leave_field: Option<egui::Id>,
+    /// The Inspector's name field, as it was last drawn.
+    pub(crate) name_field: Option<egui::Id>,
+    /// Take the keyboard from it: what it is of may be another entity now.
+    pub(crate) leave_name: bool,
     /// What an edit did with the references, to be said once it is in.
     pub(crate) followed: Option<trino_scene::follow::Follow>,
     /// The parts of instances that are selected or edited.
@@ -1484,7 +1485,8 @@ impl App {
             census: Default::default(),
             renaming: None,
             naming: None,
-            leave_field: None,
+            name_field: None,
+            leave_name: false,
             followed: None,
             parts: Default::default(),
             hierarchy_filter: String::new(),
@@ -2410,6 +2412,17 @@ impl App {
             if s.starts_with("assets/") || s.starts_with("ui/") {
                 self.access.stale();
             }
+            // A file of the document, or one its parts come from, may put
+            // another entity, or part, where the one being named is.
+            let prefab = s.ends_with(".prefab.ron");
+            if prefab && self.names_a_part()
+                || (prefab || s.ends_with(".scene.ron"))
+                    && [&p, &crate::level_files::real(&p)]
+                        .iter()
+                        .any(|f| self.doc.holds(f))
+            {
+                self.end_typing();
+            }
             if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
@@ -2641,27 +2654,23 @@ impl App {
     /// level it is a part of, by this name or a link's) follow.
     fn external_doc_change(&mut self, path: &Path) {
         let real = crate::level_files::real(path);
-        // A name being typed is done first: what is read may put another entity
-        // where the one typed for is.
-        if let Some(field) = self.naming.as_ref().map(|n| n.field)
-            && [path, &real].iter().any(|f| self.doc.holds(f))
-        {
-            self.finish_naming();
-            self.leave_field = Some(field);
-        }
         // (Those in a background tab too: switching back to one must not show,
         // and later save, the old content.)
         let docs = std::iter::once(&mut self.doc)
             .chain(&mut self.parked)
             .chain(&mut self.open_docs);
-        for doc in docs {
+        for (at, doc) in docs.enumerate() {
             let Some(file) = [path, &real].into_iter().find(|f| doc.holds(f)) else {
                 continue;
             };
             let name = path.display();
             let (level, said) = match doc.outside(file) {
                 Outside::Same => continue,
-                Outside::Read => (Level::Ok, format!("{name} reloaded (external change)")),
+                Outside::Read => {
+                    // (A save of another tab reads a part of the one in front.)
+                    self.leave_name |= at == 0;
+                    (Level::Ok, format!("{name} reloaded (external change)"))
+                }
                 Outside::Left(why) => (Level::Warn, why),
                 Outside::Gone => (
                     Level::Warn,
@@ -6954,7 +6963,9 @@ impl eframe::App for App {
 
         let_go_without_focus(&ctx);
         self.sync_files();
-        if let Some(field) = self.leave_field.take() {
+        if std::mem::take(&mut self.leave_name)
+            && let Some(field) = self.name_field
+        {
             ctx.memory_mut(|m| m.surrender_focus(field));
         }
         self.groups.sync(&self.project.manifest_path());

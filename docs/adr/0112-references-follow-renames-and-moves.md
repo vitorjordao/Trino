@@ -26,11 +26,11 @@ below it, and the scene check reported them one by one.
    before it resolves to after, what named nothing on a platform may there name only what the
    reference means, and that entity stays the only one of its path or one that is shown somewhere.
    Otherwise the edit is not done, and the message says which name and who refers. The same when the
-   reference is one entity on some platforms and another on others and only one of the two would go.
-   A name or a place that another entity already has is allowed, as before, when no reference minds.
-   Nothing is renumbered behind the user's back. One exception: an entity that the edit hides (dragged
-   under a hidden one) is named still when nothing else of its path is shown there, as when it is
-   hidden in place.
+   reference is one entity on some platforms and another on others and only one of the two would go:
+   the way out is to move both together, or to clear the reference first. A name or a place that
+   another entity already has is allowed, as before, when no reference minds. Nothing is renumbered
+   behind the user's back. One exception: an entity that the edit hides (dragged under a hidden one)
+   is named still when nothing else of its path is shown there, as when it is hidden in place.
 4. **A portal goes on meaning the same cell.** Its text stays while it still finds that cell first;
    else it becomes an end of the new path, no shorter than what was written.
 5. **In a prefab's own document only `./` references follow:** a whole path there is one of the scene
@@ -43,12 +43,14 @@ below it, and the scene check reported them one by one.
    they are rewritten together.
 7. **The Inspector's name field follows once, when the typing ends** (Enter, another row, a save), not
    at each letter: `gat` on the way to `gate` would otherwise take or lose references. A refused name
-   goes back to the old one. A file of the document read again from disk ends the typing first, and
-   the field lets go of the keyboard: what is read may put another entity at the place typed for.
-   Dropping the typing with a warning was the other choice; ending it loses nothing typed, and the
-   file that is read then meets an edit like any other (one that the rename wrote is kept, and said).
-   The question asked on leaving or closing a tab takes the keyboard from the field, which ends the
-   typing before its Save.
+   goes back to the old one. What is being named, in this field or in a row of the Hierarchy, ends before
+   a file is read again that may put another entity at its place: a file of the document, or, for a
+   part of an instance, a prefab's. The field then lets go of the keyboard, typed in or not: what is
+   typed next would be another's. Dropping the typing with a warning was the other choice; ending it
+   loses nothing typed, and the file that is read then meets an edit like any other (one that the
+   rename wrote is kept, and said). A second guard: the field keeps the name last typed, and when
+   what is at its place has another, nothing is followed and a warning says so. The question asked on
+   leaving or closing a tab takes the keyboard from the field, which ends the typing before its Save.
 
 ## Limits
 

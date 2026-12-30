@@ -399,7 +399,8 @@ Keys worth knowing (F1 lists all):
   *before* the edit and `follow.rs` writes it in the same undo step. A new way to give an entity another
   name or place goes through `App::rename` or calls `App::follow` first; a new type of reference goes in
   `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order. The Inspector's name field
-  writes each letter and follows once, when the typing ends (`App::naming`).
+  writes each letter and follows once, when the typing ends (`App::naming`); what reads the document's
+  files again calls `App::finish_naming` first.
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
   (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
   `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the

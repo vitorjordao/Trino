@@ -78,7 +78,7 @@ Hierarchy, and moves as one.
 
 Rename and regroup freely: the references to what you rename or drag, and to what is under it, follow in the
 same undo step, and the log says how many. In the Inspector's name field they follow when you finish typing.
-A name that would leave a reference naming two entities is refused. A scene that is not open, or a prefab,
+A name or a place that would change what a reference means is refused. A scene that is not open, or a prefab,
 is not changed: a message names the files that still have the old path.
 
 ## 4. Change many at once

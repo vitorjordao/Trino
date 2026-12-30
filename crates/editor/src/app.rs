@@ -908,6 +908,9 @@ pub struct App {
     pub renaming: Option<(Vec<usize>, String)>,
     /// The Inspector's name field while it is typed in.
     pub(crate) naming: Option<crate::follow::Naming>,
+    /// The field to take the keyboard from: what it is of may be another
+    /// entity now.
+    leave_field: Option<egui::Id>,
     /// What an edit did with the references, to be said once it is in.
     pub(crate) followed: Option<trino_scene::follow::Follow>,
     /// The parts of instances that are selected or edited.
@@ -1467,6 +1470,7 @@ impl App {
             census: Default::default(),
             renaming: None,
             naming: None,
+            leave_field: None,
             followed: None,
             parts: Default::default(),
             hierarchy_filter: String::new(),
@@ -2622,6 +2626,14 @@ impl App {
     /// level it is a part of, by this name or a link's) follow.
     fn external_doc_change(&mut self, path: &Path) {
         let real = crate::level_files::real(path);
+        // A name being typed is done first: what is read may put another entity
+        // where the one typed for is.
+        if let Some(field) = self.naming.as_ref().map(|n| n.field)
+            && [path, &real].iter().any(|f| self.doc.holds(f))
+        {
+            self.finish_naming();
+            self.leave_field = Some(field);
+        }
         // (Those in a background tab too: switching back to one must not show,
         // and later save, the old content.)
         let docs = std::iter::once(&mut self.doc)
@@ -6908,6 +6920,9 @@ impl eframe::App for App {
 
         let_go_without_focus(&ctx);
         self.sync_files();
+        if let Some(field) = self.leave_field.take() {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+        }
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).

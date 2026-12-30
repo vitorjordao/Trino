@@ -75,6 +75,18 @@ impl App {
             1 => self.log.info("1 reference follows"),
             n => self.log.info(format!("{n} references follow")),
         }
+        if !follow.gained.is_empty() {
+            let some = follow.gained.iter().take(3);
+            let some: Vec<_> = some.map(|(h, r)| format!("`{r}` of `{h}`")).collect();
+            let more = match follow.gained.len() - some.len() {
+                0 => String::new(),
+                n => format!(" and {n} more"),
+            };
+            self.log.warn(format!(
+                "a reference that named nothing, or two, has a target now: {}{more}",
+                some.join(", ")
+            ));
+        }
         if follow.moved.is_empty() {
             return;
         }

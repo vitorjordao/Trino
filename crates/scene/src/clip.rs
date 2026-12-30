@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::prefab::Around;
 use crate::resolve::name_matches;
-use crate::{Entity, Library, PrefabInstance, Scene, VisComponent, splice};
+use crate::{Entity, Library, PrefabInstance, Scene, Target, Variant, VisComponent, splice};
 
 /// What the first line of a copy starts with.
 const HEAD: &str = "// trino copy from ";
@@ -348,26 +348,62 @@ fn plain(r: &str, name: &str) -> String {
     }
 }
 
+/// A bit for each target ([`Target::EVERY`]).
+pub(crate) const EVERY_TARGET: u8 = (1 << Target::EVERY.len()) - 1;
+
+/// The targets `e` itself is shown on, what is above it apart.
+pub(crate) fn shown_on(e: &Entity) -> u8 {
+    if e.platforms.is_empty() {
+        return if e.visible { EVERY_TARGET } else { 0 };
+    }
+    let bits = Target::EVERY.iter().enumerate();
+    bits.fold(0, |all, (i, target)| {
+        let shown = Variant::shows(e.platforms.get(*target), e.visible);
+        all | u8::from(shown) << i
+    })
+}
+
 /// A cell, for a portal to name: it does by the end of its path.
 pub(crate) struct Room {
     /// The entity of the document it is, or the instance it is in.
     pub at: Vec<usize>,
     /// Its path of names, down into the prefabs.
     pub name: String,
-    /// The last of the names in it that is of something not visible.
-    pub hidden: Option<usize>,
+    /// The targets it is shown on ([`shown_on`]), and those it will be on.
+    pub shown: [u8; 2],
+    /// Is it, or something above it, written as not visible?
+    hidden: bool,
 }
 
 impl Room {
     /// Every cell in `entities`, in the order a portal takes the first of two:
     /// that of the tree, what is not visible after the rest.
     pub(crate) fn all(entities: &[Entity], lib: &Library) -> Vec<Room> {
+        let mut rooms = Room::tree(entities, lib, &|_| None);
+        // (Stable: each kind keeps the order of the tree.)
+        rooms.sort_by_key(|r| r.hidden);
+        rooms
+    }
+
+    /// Every cell in the order of the tree. `into` says, of the path of an
+    /// entity that goes, on which targets what will be above it is shown.
+    pub(crate) fn tree(
+        entities: &[Entity],
+        lib: &Library,
+        into: &dyn Fn(&[usize]) -> Option<u8>,
+    ) -> Vec<Room> {
+        /// What is above the entity of a visit, and it: as [`Room`] says it.
+        #[derive(Clone, Copy)]
+        struct Over {
+            hidden: bool,
+            shown: [u8; 2],
+        }
         struct Walk<'a> {
             lib: &'a Library,
+            into: &'a dyn Fn(&[usize]) -> Option<u8>,
             /// The prefabs met, and whether there is a cell in them.
             cells: HashMap<String, bool>,
-            shown: Vec<Room>,
-            hidden: Vec<Room>,
+            rooms: Vec<Room>,
         }
         impl Walk<'_> {
             /// `at`: where `e`, or the instance it is in (`part`), is. `above`:
@@ -377,7 +413,7 @@ impl Room {
                 e: &Entity,
                 at: &[usize],
                 above: &str,
-                mut hidden: Option<usize>,
+                mut over: Over,
                 part: bool,
                 around: &mut Around,
             ) {
@@ -388,29 +424,33 @@ impl Room {
                 if !is_cell && inst.is_none() && e.children.is_empty() {
                     return;
                 }
-                if !e.visible {
-                    hidden = Some(above.matches('/').count());
+                over.hidden |= !e.visible;
+                if !part && let Some(into) = (self.into)(at) {
+                    over.shown[1] = into;
                 }
+                let own = shown_on(e);
+                over.shown = over.shown.map(|above| above & own);
                 let name = format!("{above}{}", e.name);
                 let below = format!("{name}/");
                 if is_cell {
                     let at = at.to_vec();
-                    let rooms = match hidden {
-                        None => &mut self.shown,
-                        Some(_) => &mut self.hidden,
-                    };
-                    rooms.push(Room { at, name, hidden });
+                    self.rooms.push(Room {
+                        at,
+                        name,
+                        shown: over.shown,
+                        hidden: over.hidden,
+                    });
                 }
                 if let Some(inst) = inst {
                     self.lib.inside(inst, around, |root, around| {
-                        self.visit(root, at, &below, hidden, true, around);
+                        self.visit(root, at, &below, over, true, around);
                     });
                 }
                 for (i, c) in e.children.iter().enumerate() {
                     let own = (!part).then(|| [at, &[i]].concat());
                     let at = own.as_deref().unwrap_or(at);
                     let out = around.go(around.file_of(c));
-                    self.visit(c, at, &below, hidden, part, around);
+                    self.visit(c, at, &below, over, part, around);
                     around.back(out);
                 }
             }
@@ -441,15 +481,19 @@ impl Room {
         }
         let mut walk = Walk {
             lib,
+            into,
             cells: HashMap::new(),
-            shown: Vec::new(),
-            hidden: Vec::new(),
+            rooms: Vec::new(),
         };
         for (i, e) in entities.iter().enumerate() {
-            walk.visit(e, &[i], "", None, false, &mut Around::default());
+            let around = &mut Around::default();
+            let over = Over {
+                hidden: false,
+                shown: [EVERY_TARGET; 2],
+            };
+            walk.visit(e, &[i], "", over, false, around);
         }
-        walk.shown.append(&mut walk.hidden);
-        walk.shown
+        walk.rooms
     }
 }
 

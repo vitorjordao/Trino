@@ -17,15 +17,20 @@ below it, and the scene check reported them one by one.
    how many references changed. It walks what a copy walks: every type that names an entity (`Entity`,
    `Entities`, `Block`, `Blocks`, inside structures and lists of them), what an instance changes in its
    parts or adds to them, and the two cells of a portal.
-2. **A reference follows the one entity it named.** It named one when only one entity has its path, or
-   else only one that is visible (what the resolver takes); a hidden entity alone is named too. One
-   that names nothing, or two, stays as it is written, also when the new paths give it something to
-   name. Parts of instances count. `./x` stays relative while what it names is under the same instance,
-   and is written as a whole path when it no longer is.
-3. **An edit that would make a reference ambiguous is refused.** A name or a place that another entity
-   already has is allowed, as before, when no reference minds. When a reference or a portal would name
-   two, or another, or nothing, the edit is not done and the message says which name and who refers.
-   Nothing is renumbered behind the user's back.
+2. **A reference follows what it named.** It named an entity when, on some platform, only one shown
+   entity has its path (what the resolver takes there), or when only one entity has the path at all,
+   hidden or not. One that names nothing, or two, stays as it is written; when the edit gives it
+   something to name, the log says so. Parts of instances count. `./x` stays relative while what it
+   names is under the same instance, and is written as a whole path when it no longer is.
+3. **The edit is judged by the scene as it will be, on every platform.** What a reference resolved to
+   before it resolves to after, what named nothing on a platform may there name only what the
+   reference means, and that entity stays the only one of its path or one that is shown somewhere.
+   Otherwise the edit is not done, and the message says which name and who refers. The same when the
+   reference is one entity on some platforms and another on others and only one of the two would go.
+   A name or a place that another entity already has is allowed, as before, when no reference minds.
+   Nothing is renumbered behind the user's back. One exception: an entity that the edit hides (dragged
+   under a hidden one) is named still when nothing else of its path is shown there, as when it is
+   hidden in place.
 4. **A portal goes on meaning the same cell.** Its text stays while it still finds that cell first;
    else it becomes an end of the new path, no shorter than what was written.
 5. **In a prefab's own document only `./` references follow:** a whole path there is one of the scene
@@ -38,10 +43,18 @@ below it, and the scene check reported them one by one.
    they are rewritten together.
 7. **The Inspector's name field follows once, when the typing ends** (Enter, another row, a save), not
    at each letter: `gat` on the way to `gate` would otherwise take or lose references. A refused name
-   goes back to the old one.
+   goes back to the old one. A file of the document read again from disk ends the typing first, and
+   the field lets go of the keyboard: what is read may put another entity at the place typed for.
+   Dropping the typing with a warning was the other choice; ending it loses nothing typed, and the
+   file that is read then meets an edit like any other (one that the rename wrote is kept, and said).
+   The question asked on leaving or closing a tab takes the keyboard from the field, which ends the
+   typing before its Save.
 
-What puts an entity at another path without renaming or dragging it (Make Prefab, Unpack, Replace With
-Prefab) is not covered here.
+## Limits
+
+- What puts an entity at another path without renaming or dragging it (Make Prefab, Unpack, Replace
+  With Prefab) does not rewrite references.
+- An edit of what thousands of entities refer to costs much more than a frame (see below).
 
 ## Consequences
 
@@ -50,8 +63,8 @@ Prefab) is not covered here.
 - A scene where nothing refers to what changed is saved with the same bytes as before this decision.
 - A rename or a move reads every entity of the document once. A scene that is not open is found by
   reading the project's scene files when the edit is done.
-- Measured on a scene of 10,000 entities (release, `large_scene_table`). Reading the references takes
-  8 to 9 ms. A rename or a move of an entity that nothing refers to cost 7 to 24 ms more than the same
-  edit without the rewrite, on a loaded machine. One that 5,000 entities refer to costs much more than a
-  frame, some 80 to 220 ms in that run: it is an edit of 5,000 entities, each one resolved again and
-  kept in the undo step.
+- Measured on a scene of 10,000 entities (release, `large_scene_table`). Reading the references and
+  deciding takes 4 to 9 ms. A rename or a move of an entity that nothing refers to cost 7 to 24 ms
+  more than the same edit without the rewrite, on a loaded machine. One that 5,000 entities refer to
+  costs much more than a frame, some 80 to 220 ms in that run: it is an edit of 5,000 entities, each
+  one resolved again and kept in the undo step.

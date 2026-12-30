@@ -9,10 +9,11 @@
 //! - A reference follows what it named before the edit: an entity, or a part of
 //!   an instance, one that is hidden too. One that named nothing, or two
 //!   entities, stays as it was written.
-//! - An edit after which a reference could only name two entities is a
-//!   [`Clash`]: nothing is to be changed then.
-//! - A portal names a cell by the end of its path and means the first that ends
-//!   so. It goes on meaning the same cell, by a longer end where it must.
+//! - It is decided by the scene as it will be, on every target: what a
+//!   reference meant there it means still, or the edit is a [`Clash`] and
+//!   nothing is to be changed.
+//! - A portal names a cell by the end of its path and means the first shown that
+//!   ends so. It goes on meaning the same cell, by a longer end where it must.
 //!
 //! Only the document given is looked at. What another file says of it is for
 //! [`still_names`] and [`still_names_part`].
@@ -20,7 +21,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::changes::{absolute, relative, target_path};
-use crate::clip::{Refs, Room, has_portals, top_level};
+use crate::clip::{EVERY_TARGET, Refs, Room, has_portals, shown_on, top_level};
 use crate::prefab::Around;
 use crate::resolve::name_matches;
 use crate::{Entity, Library, PrefabInstance, Scene, VisComponent};
@@ -49,6 +50,9 @@ pub struct Follow {
     /// The name paths that are others after the edit: before and after. What
     /// is under them follows.
     pub moved: Vec<(String, String)>,
+    /// The references that meant nothing, or two entities, and that the edit
+    /// gives something to mean: who holds each, and what it says.
+    pub gained: Vec<(String, String)>,
 }
 
 /// What one entity's references change to.
@@ -105,6 +109,9 @@ pub enum Clash {
     Cell { cell: String, holder: String },
     /// What `holder` refers to would have no name.
     Unnamed { holder: String },
+    /// `name` is one entity on some platforms and another on others, and only
+    /// one of them would go.
+    Split { name: String, holder: String },
 }
 
 impl std::fmt::Display for Clash {
@@ -124,6 +131,11 @@ impl std::fmt::Display for Clash {
                 f,
                 "`{holder}` refers to it, and it would have no name: give it one"
             ),
+            Clash::Split { name, holder } => write!(
+                f,
+                "`{holder}` refers to `{name}`, which is one entity on some platforms and another \
+                 on others, and only one of them would go: give them different names first"
+            ),
         }
     }
 }
@@ -135,8 +147,8 @@ struct Top {
     new: String,
     /// Where it goes among the others ([`order`]).
     order: Vec<(usize, usize)>,
-    /// Is all above it visible, where it is and where it goes?
-    shown: [bool; 2],
+    /// The targets all above it is shown on, where it is and where it goes.
+    shown: [u8; 2],
 }
 
 /// Its place in the order of the tree, comparable with one that something is
@@ -154,9 +166,10 @@ fn joined(above: &str, name: &str) -> String {
     }
 }
 
-/// Is all of `path` visible?
-fn visible(scene: &Scene, path: &[usize]) -> bool {
-    (1..=path.len()).all(|n| scene.get(&path[..n]).is_some_and(|e| e.visible))
+/// The targets all of `path` is shown on.
+fn shown_at(scene: &Scene, path: &[usize]) -> u8 {
+    let above = (1..=path.len()).map(|n| scene.get(&path[..n]).map_or(0, shown_on));
+    above.fold(EVERY_TARGET, |all, own| all & own)
 }
 
 fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
@@ -166,7 +179,7 @@ fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
                 return Vec::new();
             };
             let new = joined(&scene.draw_name(above).unwrap_or_default(), name);
-            let shown = visible(scene, above);
+            let shown = shown_at(scene, above);
             vec![Top {
                 path: path.to_vec(),
                 old,
@@ -192,7 +205,7 @@ fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
             };
             let (above, into) = (
                 scene.draw_name(parent).unwrap_or_default(),
-                visible(scene, parent),
+                shown_at(scene, parent),
             );
             let at = at.min(len);
             let top = |(k, path): (usize, Vec<usize>)| {
@@ -203,7 +216,7 @@ fn tops(scene: &Scene, edit: Reshape) -> Vec<Top> {
                     old: scene.draw_name(&path)?,
                     new: joined(&above, name),
                     order,
-                    shown: [visible(scene, &path[..path.len() - 1]), into],
+                    shown: [shown_at(scene, &path[..path.len() - 1]), into],
                     path,
                 })
             };
@@ -396,75 +409,59 @@ impl<'a> Collect<'a, '_> {
     }
 }
 
-/// The entities one path names.
-#[derive(Clone, Default)]
-struct Hit {
-    total: usize,
-    visible: usize,
-    /// How many of them go with no [`Top`], and with each.
-    stays: usize,
-    goes: Vec<(usize, usize)>,
-    /// What the first goes with, and the first visible one.
-    first: Option<usize>,
-    first_visible: Option<usize>,
+/// One of the entities a path names.
+#[derive(Clone, Copy)]
+struct Named {
+    /// Which one: the same wherever it is listed.
+    id: u32,
+    /// The [`Top`] it goes with.
+    goes: Option<usize>,
+    /// The targets it is shown on, and those it will be on.
+    shown: [u8; 2],
 }
 
-impl Hit {
-    fn add(&mut self, goes: Option<usize>, shown: bool) {
-        if self.total == 0 {
-            self.first = goes;
-        }
-        self.total += 1;
-        if shown {
-            if self.visible == 0 {
-                self.first_visible = goes;
-            }
-            self.visible += 1;
-        }
-        match goes {
-            None => self.stays += 1,
-            Some(top) => match self.goes.iter_mut().find(|g| g.0 == top) {
-                Some(g) => g.1 += 1,
-                None => self.goes.push((top, 1)),
-            },
-        }
-    }
+/// The only one of `all` shown on the target of `bit`: what a reference means
+/// there. `when` is 0 before the edit and 1 after.
+fn only(all: &[Named], when: usize, bit: u8) -> Option<Named> {
+    let mut shown = all.iter().filter(|e| e.shown[when] & bit != 0);
+    let first = shown.next();
+    first.filter(|_| shown.next().is_none()).copied()
+}
 
-    /// What the one entity that is meant goes with: the only one of that
-    /// path, or else the only visible one. `None` when none is meant.
-    fn meant(&self) -> Option<Option<usize>> {
-        match (self.total, self.visible) {
-            (1, _) => Some(self.first),
-            (_, 1) => Some(self.first_visible),
-            _ => None,
-        }
-    }
+/// The bits of the targets.
+fn targets() -> impl Iterator<Item = u8> {
+    (0..8).map(|i| 1 << i).filter(|bit| bit & EVERY_TARGET != 0)
 }
 
 /// Which entities and parts of instances the paths in `wanted` name.
 struct Index<'a, 'l> {
     lib: &'l Library,
-    tops: &'l HashMap<&'l [usize], usize>,
-    wanted: HashMap<&'a str, Hit>,
+    tops: &'l [Top],
+    by_place: &'l HashMap<&'l [usize], usize>,
+    wanted: HashMap<&'a str, Vec<Named>>,
     /// The paths something wanted is under: no other is gone into.
     above: HashSet<&'a str>,
+    next: u32,
 }
 
 impl Index<'_, '_> {
     fn of<'a, 'l>(
         scene: &Scene,
         lib: &'l Library,
-        tops: &'l HashMap<&'l [usize], usize>,
+        tops: &'l [Top],
+        by_place: &'l HashMap<&'l [usize], usize>,
         wanted: impl Iterator<Item = &'a str>,
-    ) -> HashMap<&'a str, Hit> {
+    ) -> HashMap<&'a str, Vec<Named>> {
         let mut index = Index {
             lib,
             tops,
+            by_place,
             wanted: HashMap::new(),
             above: HashSet::new(),
+            next: 0,
         };
         for path in wanted {
-            index.wanted.insert(path, Hit::default());
+            index.wanted.insert(path, Vec::new());
             let cuts = path.match_indices('/').map(|(at, _)| &path[..at]);
             index.above.extend(cuts);
         }
@@ -474,7 +471,8 @@ impl Index<'_, '_> {
             for (i, e) in scene.entities.iter().enumerate() {
                 path.push(i);
                 name.clone_from(&e.name);
-                index.visit(e, &mut path, &mut name, None, true, &mut around);
+                let shown = [EVERY_TARGET; 2];
+                index.visit(e, &mut path, &mut name, None, shown, &mut around);
                 path.pop();
             }
         }
@@ -486,15 +484,23 @@ impl Index<'_, '_> {
         e: &Entity,
         path: &mut Vec<usize>,
         name: &mut String,
-        goes: Option<usize>,
-        shown: bool,
+        mut goes: Option<usize>,
+        mut shown: [u8; 2],
         around: &mut Around,
     ) {
         crate::tally::visit();
-        let goes = goes.or_else(|| self.tops.get(&path[..]).copied());
-        let shown = shown && e.visible;
-        if let Some(hit) = self.wanted.get_mut(name.as_str()) {
-            hit.add(goes, shown);
+        if goes.is_none()
+            && let Some(&top) = self.by_place.get(&path[..])
+        {
+            goes = Some(top);
+            shown[1] = self.tops[top].shown[1];
+        }
+        let own = shown_on(e);
+        shown = shown.map(|above| above & own);
+        if let Some(named) = self.wanted.get_mut(name.as_str()) {
+            let id = self.next;
+            named.push(Named { id, goes, shown });
+            self.next += 1;
         }
         if !self.above.contains(name.as_str()) {
             return;
@@ -530,6 +536,145 @@ fn under(path: &str, old: &str, new: &str) -> Option<String> {
     (rest.is_empty() || rest.starts_with('/')).then(|| format!("{new}{rest}"))
 }
 
+/// Every end of `path` at a `/`, and `path` itself: the places something
+/// above it, or it, can be.
+fn places(path: &str) -> impl Iterator<Item = usize> {
+    let cuts = path.match_indices('/').map(|(at, _)| at);
+    cuts.chain([path.len()])
+}
+
+/// The paths of what goes, by where each was and where it will be.
+struct Ways<'a> {
+    tops: &'a [Top],
+    old: HashMap<&'a str, Vec<usize>>,
+    new: HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> Ways<'a> {
+    fn new(tops: &'a [Top]) -> Ways<'a> {
+        let (mut old, mut new) = (HashMap::new(), HashMap::new());
+        for (i, t) in tops.iter().enumerate() {
+            old.entry(&t.old[..]).or_insert_with(Vec::new).push(i);
+            new.entry(&t.new[..]).or_insert_with(Vec::new).push(i);
+        }
+        Ways { tops, old, new }
+    }
+
+    /// The paths what is at `path` may be at afterwards: that one, and one for
+    /// each of the things that go it may be with.
+    fn may_be(&self, path: &str) -> Vec<String> {
+        let mut all = vec![path.to_string()];
+        for at in places(path) {
+            for &i in self.old.get(&path[..at]).into_iter().flatten() {
+                all.push(format!("{}{}", self.tops[i].new, &path[at..]));
+            }
+        }
+        all
+    }
+
+    /// What may come to `to`: with which of the things that go, and from where.
+    fn arriving(&self, to: &str) -> Vec<(usize, String)> {
+        let mut all = Vec::new();
+        for at in places(to) {
+            for &i in self.new.get(&to[..at]).into_iter().flatten() {
+                all.push((i, format!("{}{}", self.tops[i].old, &to[at..])));
+            }
+        }
+        all
+    }
+
+    /// The entities at `to` afterwards: those that stay there, and those that
+    /// come.
+    fn there(&self, to: &str, found: &HashMap<&str, Vec<Named>>) -> Vec<Named> {
+        let at = |path: &str| found.get(path).map_or(&[][..], Vec::as_slice);
+        let mut all: Vec<Named> = at(to)
+            .iter()
+            .filter(|e| e.goes.is_none())
+            .copied()
+            .collect();
+        for (top, was) in self.arriving(to) {
+            all.extend(at(&was).iter().filter(|e| e.goes == Some(top)));
+        }
+        all
+    }
+}
+
+/// What becomes of the references that stand for one path.
+enum Verdict {
+    /// They meant nothing, or two: they stay. Do they mean something after?
+    Stays {
+        gains: bool,
+    },
+    /// They name what is at the new path now.
+    To,
+    Refused(Refusal),
+}
+
+#[derive(Clone, Copy)]
+enum Refusal {
+    Two,
+    Split,
+    Unnamed,
+}
+
+fn verdict(path: &str, ways: &Ways, found: &HashMap<&str, Vec<Named>>) -> (Verdict, String) {
+    let was = found.get(path).map_or(&[][..], Vec::as_slice);
+    // What it means: what it is on some target, or else the only one there is
+    // of that path, hidden or not.
+    let mut meant: Vec<Named> = Vec::new();
+    let sole = (was.len() == 1).then(|| was[0]);
+    for one in targets().filter_map(|bit| only(was, 0, bit)).chain(sole) {
+        if !meant.iter().any(|m| m.id == one.id) {
+            meant.push(one);
+        }
+    }
+    let Some(first) = meant.first() else {
+        let there = ways.there(path, found);
+        let gains = targets().any(|bit| only(&there, 1, bit).is_some());
+        return (Verdict::Stays { gains }, path.to_string());
+    };
+    let goes_to = |e: &Named| match e.goes {
+        None => Some(path.to_string()),
+        Some(i) => under(path, &ways.tops[i].old, &ways.tops[i].new),
+    };
+    let to = goes_to(first).unwrap_or_else(|| path.to_string());
+    if meant
+        .iter()
+        .any(|e| goes_to(e).is_some_and(|other| other != to))
+    {
+        return (Verdict::Refused(Refusal::Split), to);
+    }
+    if to.is_empty() {
+        return (Verdict::Refused(Refusal::Unnamed), to);
+    }
+    let there = ways.there(&to, found);
+    let meant_is = |id: u32| meant.iter().any(|m| m.id == id);
+    // On every target it means after what it meant before.
+    let same = targets().all(|bit| {
+        let after = only(&there, 1, bit).map(|e| e.id);
+        match only(was, 0, bit) {
+            // (What the edit hides is named still, if nothing else is shown.)
+            Some(e) => {
+                let e = there.iter().find(|t| t.id == e.id);
+                e.is_some_and(|e| {
+                    let hidden = || there.iter().all(|t| t.shown[1] & bit == 0);
+                    after == Some(e.id) || e.shown[1] & bit == 0 && hidden()
+                })
+            }
+            None => after.is_none_or(meant_is),
+        }
+    });
+    // And what is meant is still the one, or the one shown somewhere.
+    let told = meant.iter().all(|m| {
+        let shown = |bit| only(&there, 1, bit).is_some_and(|e| e.id == m.id);
+        there.len() == 1 && there[0].id == m.id || targets().any(shown)
+    });
+    match same && told {
+        true => (Verdict::To, to),
+        false => (Verdict::Refused(Refusal::Two), to),
+    }
+}
+
 /// What `edit` changes of the references of `scene`, a document whose
 /// references are written as `refs` says. Asked before the edit is done; the
 /// scene is as it was.
@@ -541,8 +686,10 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
         .map(|t| (t.old.clone(), t.new.clone()))
         .collect();
     let portals = has_portals(&scene.entities);
-    // (With every name as it was, only the order of the cells can change.)
-    if tops.is_empty() || moved.is_empty() && !portals {
+    // (With every name as it was, and nothing hidden or shown by it, only the
+    // order of the cells can change.)
+    let hides = tops.iter().any(|t| t.shown[0] != t.shown[1]);
+    if tops.is_empty() || moved.is_empty() && !hides && !portals {
         return Ok(Follow::default());
     }
     let by_path: HashMap<&[usize], usize> = tops
@@ -568,67 +715,52 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
     }
     let Collect { holders, said, .. } = all;
 
-    // Each reference with what it names now, and where that will be.
-    let named = Index::of(
-        scene,
-        lib,
-        &by_path,
-        said.iter().filter(|s| !s.portal).map(Said::path),
-    );
-    let then: Vec<Option<String>> = said
-        .iter()
-        .map(|s| {
-            let hit = named.get(s.path()).filter(|_| !s.portal)?;
-            match hit.meant()? {
-                None => Some(s.path().to_string()),
-                Some(i) => under(s.path(), &tops[i].old, &tops[i].new),
-            }
-        })
-        .collect();
-
-    // How many entities have each of those paths after the edit: those that
-    // stay and have it, and those that come to it.
-    let mut come: HashMap<&str, Vec<usize>> = HashMap::new();
-    for (i, t) in tops.iter().enumerate() {
-        come.entry(&t.new).or_default().push(i);
+    // The entities of every path that is said, will be said, or is on the way
+    // to one of those.
+    let ways = Ways::new(&tops);
+    let paths: HashSet<&str> = said.iter().filter(|s| !s.portal).map(Said::path).collect();
+    let mut wanted: HashSet<String> = HashSet::new();
+    for path in &paths {
+        for to in ways.may_be(path) {
+            wanted.extend(ways.arriving(&to).into_iter().map(|(_, was)| was));
+            wanted.insert(to);
+        }
     }
-    let arriving = |to: &str| {
-        let cuts = to.match_indices('/').map(|(at, _)| at);
-        let mut all = Vec::new();
-        for at in cuts.chain([to.len()]) {
-            for &i in come.get(&to[..at]).into_iter().flatten() {
-                all.push((i, format!("{}{}", tops[i].old, &to[at..])));
-            }
-        }
-        all
-    };
-    let arriving: HashMap<&str, Vec<(usize, String)>> = then
-        .iter()
-        .flatten()
-        .map(|to| (&to[..], arriving(to)))
-        .collect();
-    let was = arriving.values().flatten().map(|(_, was)| &was[..]);
-    let found = Index::of(scene, lib, &by_path, arriving.keys().copied().chain(was));
+    let wanted = wanted.iter().map(String::as_str);
+    let wanted = wanted.chain(paths.iter().copied());
+    let found = Index::of(scene, lib, &tops, &by_path, wanted);
 
+    let mut verdicts: HashMap<&str, (Verdict, String)> = HashMap::new();
     let mut new: Vec<Option<String>> = vec![None; said.len()];
-    for (n, (s, to)) in said.iter().zip(&then).enumerate() {
-        let Some(to) = to else { continue };
+    let mut gained = Vec::new();
+    for (n, s) in said.iter().enumerate().filter(|(_, s)| !s.portal) {
         let holder = &holders[s.holder];
-        if to.is_empty() {
-            return Err(Clash::Unnamed {
-                holder: holder.name.clone(),
-            });
-        }
-        let stays = found.get(&to[..]).map_or(0, |h| h.stays);
-        let comes = arriving[&to[..]].iter().map(|(i, was)| {
-            let goes = found.get(&was[..]).map_or(&[][..], |h| &h.goes);
-            goes.iter().find(|g| g.0 == *i).map_or(0, |g| g.1)
-        });
-        if stays + comes.sum::<usize>() > named[s.path()].total {
-            return Err(Clash::Two {
-                name: to.clone(),
-                holder: holder.name.clone(),
-            });
+        let (verdict, to) = verdicts
+            .entry(s.path())
+            .or_insert_with(|| verdict(s.path(), &ways, &found));
+        let (name, holds) = (to.clone(), holder.name.clone());
+        match verdict {
+            Verdict::Stays { gains } => {
+                // (A `./` that goes with its holder is about what goes too.)
+                if *gains && !(s.scope.is_some() && holder.goes.is_some()) {
+                    gained.push((holds, s.text.to_string()));
+                }
+                continue;
+            }
+            Verdict::Refused(Refusal::Two) => {
+                return Err(Clash::Two {
+                    name,
+                    holder: holds,
+                });
+            }
+            Verdict::Refused(Refusal::Split) => {
+                return Err(Clash::Split {
+                    name,
+                    holder: holds,
+                });
+            }
+            Verdict::Refused(Refusal::Unnamed) => return Err(Clash::Unnamed { holder: holds }),
+            Verdict::To => (),
         }
         let text = match &s.scope {
             // (The instance it is in may be what goes.)
@@ -636,9 +768,9 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
                 let goes = holder.goes.map(|i| &tops[i]);
                 let scope = goes.and_then(|t| under(scope, &t.old, &t.new));
                 let scope = scope.as_deref().or(s.scope.as_deref()).unwrap_or_default();
-                relative(to, scope).unwrap_or_else(|| to.clone())
+                relative(&name, scope).unwrap_or(name)
             }
-            None => to.clone(),
+            None => name,
         };
         if text != s.text {
             new[n] = Some(text);
@@ -646,7 +778,7 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
     }
 
     if portals && said.iter().any(|s| s.portal) {
-        link_portals(scene, lib, &tops, &holders, &said, &mut new)?;
+        link_portals(scene, lib, &tops, &holders, &said, &mut new, &mut gained)?;
     }
 
     let mut writes: Vec<Write> = Vec::new();
@@ -664,11 +796,15 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
         let of = writes.last_mut().expect("just pushed");
         of.new.push((s.nth, new));
     }
-    Ok(Follow { writes, moved })
+    Ok(Follow {
+        writes,
+        moved,
+        gained,
+    })
 }
 
-/// A cell: its name, whether it is hidden, and where in the order it is.
-type Cell = (String, bool, Vec<(usize, usize)>);
+/// A cell as it will be: its name, and where in the order.
+type Cell = (String, Vec<(usize, usize)>);
 
 /// What each portal says after the edit, to go on meaning the cell it means.
 fn link_portals(
@@ -678,50 +814,100 @@ fn link_portals(
     holders: &[Holder],
     said: &[Said],
     new: &mut [Option<String>],
+    gained: &mut Vec<(String, String)>,
 ) -> Result<(), Clash> {
-    let rooms = Room::all(&scene.entities, lib);
-    // Each cell as it will be.
+    let into = |at: &[usize]| tops.iter().find(|t| t.path == at).map(|t| t.shown[1]);
+    let rooms = Room::tree(&scene.entities, lib, &into);
     let after: Vec<Cell> = rooms
         .iter()
         .map(|r| {
             let top = tops.iter().find(|t| r.at.starts_with(&t.path));
             let Some(t) = top else {
-                return (r.name.clone(), r.hidden.is_some(), order(&r.at));
+                return (r.name.clone(), order(&r.at));
             };
             let name = under(&r.name, &t.old, &t.new).unwrap_or_else(|| r.name.clone());
-            // (Hidden by what is above the one that goes, it is left behind.)
-            let depth = t.old.split('/').count() - 1;
-            let own = r.hidden.is_some_and(|d| d >= depth);
             let mut at = t.order.clone();
             at.extend(order(&r.at[t.path.len()..]));
-            (name, own || !t.shown[1], at)
+            (name, at)
         })
         .collect();
     let mut sorted: Vec<usize> = (0..rooms.len()).collect();
-    sorted.sort_by(|&a, &b| (after[a].1, &after[a].2, a).cmp(&(after[b].1, &after[b].2, b)));
-    let first = |name: &str| {
-        let mut all = sorted.iter().copied();
-        all.find(|&i| name_matches(&after[i].0, name))
-    };
-    for (s, new) in said.iter().zip(new).filter(|(s, _)| s.portal) {
-        let Some(meant) = rooms.iter().position(|r| name_matches(&r.name, s.text)) else {
+    sorted.sort_by(|&a, &b| (&after[a].1, a).cmp(&(&after[b].1, b)));
+    let shown = |i: usize, when: usize, bit: u8| rooms[i].shown[when] & bit != 0;
+
+    for (n, s) in said.iter().enumerate().filter(|(_, s)| s.portal) {
+        let holder = &holders[s.holder].name;
+        let was: Vec<usize> = (0..rooms.len())
+            .filter(|&i| name_matches(&rooms[i].name, s.text))
+            .collect();
+        let first_was = |bit: u8| was.iter().copied().find(|&i| shown(i, 0, bit));
+        let ends_so = |name: &str| {
+            let all = sorted.iter().copied();
+            all.filter(|&i| name_matches(&after[i].0, name))
+                .collect::<Vec<_>>()
+        };
+        // The cells it means: the first shown on each target, or, shown on
+        // none, the first there is.
+        let mut meant: Vec<usize> = Vec::new();
+        for i in targets().filter_map(first_was) {
+            if !meant.contains(&i) {
+                meant.push(i);
+            }
+        }
+        let drawn = !meant.is_empty();
+        meant.extend(was.first().filter(|_| !drawn));
+        let Some(&one) = meant.first() else {
+            let found = ends_so(s.text);
+            if targets().any(|bit| found.iter().any(|&i| shown(i, 1, bit))) {
+                gained.push((holder.clone(), s.text.to_string()));
+            }
             continue;
         };
-        let whole = &after[meant].0;
-        let clash = || Clash::Cell {
-            cell: rooms[meant].name.clone(),
-            holder: holders[s.holder].name.clone(),
+        let clash = |cell: usize| Clash::Cell {
+            cell: rooms[cell].name.clone(),
+            holder: holder.clone(),
         };
         // (Two cells of one path are told apart by nothing.)
-        let had = rooms.iter().filter(|r| r.name == rooms[meant].name).count();
-        if after.iter().filter(|r| r.0 == *whole).count() > had {
-            return Err(clash());
+        for &x in &meant {
+            let count = |when: usize, bit: u8| {
+                let name = |i: usize| match when {
+                    0 => &rooms[i].name,
+                    _ => &after[i].0,
+                };
+                let same = (0..rooms.len()).filter(|&i| *name(i) == *name(x));
+                same.filter(|&i| shown(i, when, bit)).count()
+            };
+            let more = targets().any(|bit| count(1, bit) > count(0, bit).max(1));
+            let all = |name: &str, of: &mut dyn Iterator<Item = &String>| {
+                of.filter(|n| *n == name).count()
+            };
+            let hidden = rooms[x].shown[1] == 0
+                && all(&after[x].0, &mut after.iter().map(|c| &c.0))
+                    > all(&rooms[x].name, &mut rooms.iter().map(|r| &r.name));
+            if more || hidden {
+                return Err(clash(x));
+            }
         }
-        if first(s.text) == Some(meant) {
+        // Does `text` say, on every target, what was said before?
+        let says = |text: &str| {
+            let found = ends_so(text);
+            let same = targets().all(|bit| {
+                let now = found.iter().copied().find(|&i| shown(i, 1, bit));
+                match first_was(bit) {
+                    // (What the edit hides is named still.)
+                    Some(x) => now == Some(x) || !shown(x, 1, bit) && now.is_none(),
+                    None => now.is_none_or(|i| meant.contains(&i)),
+                }
+            });
+            let anywhere = meant.iter().any(|&x| rooms[x].shown[1] != 0);
+            same && (drawn && anywhere || found.first() == Some(&one))
+        };
+        if says(s.text) {
             continue;
         }
         // As long an end of the new path as was written, or the next longer
         // one that says it.
+        let whole = &after[one].0;
         let cuts: Vec<usize> = whole.match_indices('/').map(|(at, _)| at + 1).collect();
         let ends: Vec<&str> = std::iter::once(0)
             .chain(cuts)
@@ -729,8 +915,8 @@ fn link_portals(
             .map(|at| &whole[at..])
             .collect();
         let as_long = s.text.split('/').count().min(ends.len()) - 1;
-        let end = ends[as_long..].iter().find(|e| first(e) == Some(meant));
-        *new = Some(end.ok_or_else(clash)?.to_string());
+        let end = ends[as_long..].iter().find(|e| says(e));
+        new[n] = Some(end.ok_or_else(|| clash(one))?.to_string());
     }
     Ok(())
 }

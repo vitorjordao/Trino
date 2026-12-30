@@ -11,13 +11,14 @@ use eframe::egui::{self, Key, Modifiers, Pos2, Rect};
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 use trino_asset_pipeline::scene_check::Checker;
+use trino_scene::clip::Refs;
 use trino_scene::{Entity, Library, Override, Prefab, PrefabInstance};
 use trino_scene::{PropField, PropValue, PropsComponent, Scene};
 
-use crate::app::{App, Cmd};
+use crate::app::{App, Cmd, Leave};
 use crate::large_scene::settle;
 use crate::parts::PARTS;
-use crate::ui_tests::{leave_temp_project, temp_project_app_timed};
+use crate::ui_tests::{click, leave_temp_project, temp_project_app_timed};
 
 type Window = (Harness<'static, App>, tempfile::TempDir, std::path::PathBuf);
 
@@ -226,6 +227,7 @@ fn a_rename_in_the_inspector_takes_its_references_along() {
     let Some((mut h, _tmp, repo)) = editor(&yard(), &[]) else {
         return;
     };
+    let file = save(&mut h);
     let before = h.state().doc.scene.clone();
     let start = ["yard/gate", "yard/gate/hinge", "guard"];
     click_row(&mut h, "gate");
@@ -237,6 +239,10 @@ fn a_rename_in_the_inspector_takes_its_references_along() {
     undo(&mut h);
     assert!(h.state().doc.scene == before);
     assert!(!h.state().doc.can_undo(), "one step");
+    assert_eq!(save(&mut h), file);
+    redo(&mut h);
+    assert_eq!(refs(&h, "lever"), then);
+    undo(&mut h);
 
     // Another row is clicked with the field still typed in.
     type_in_name(&mut h, "gate", "-b");
@@ -254,6 +260,7 @@ fn a_rename_in_the_inspector_takes_its_references_along() {
     key(&mut h, Modifiers::NONE, Key::Enter);
     undo(&mut h);
     assert!(h.state().doc.scene == before);
+    assert_eq!(save(&mut h), file);
 
     // A name that would leave a reference naming two: the old one stays.
     click_row(&mut h, "gate");
@@ -286,6 +293,10 @@ fn a_drag_takes_the_references_along() {
     assert!(h.state().doc.scene == before);
     assert!(!h.state().doc.can_undo(), "one step");
     assert_eq!(save(&mut h), file);
+    redo(&mut h);
+    assert_eq!(refs(&h, "lever"), then);
+    undo(&mut h);
+    assert!(h.state().doc.scene == before);
 
     // To the root: the empty area below the rows.
     let to = row(&h, "guard").center() + egui::vec2(0.0, 80.0);
@@ -327,6 +338,7 @@ fn an_added_part_takes_its_references_along() {
     let Some((mut h, _tmp, repo)) = editor(&scene, &files) else {
         return;
     };
+    let file = save(&mut h);
     let before = h.state().doc.scene.clone();
     let mine = vec![0, PARTS, 0];
     h.state_mut().cmds.push(Cmd::Select(Some(mine)));
@@ -335,12 +347,17 @@ fn an_added_part_takes_its_references_along() {
     assert_eq!(refs(&h, "lever"), ["stand/stand/yours"]);
     undo(&mut h);
     assert!(h.state().doc.scene == before);
+    assert_eq!(save(&mut h), file);
+    redo(&mut h);
+    assert_eq!(refs(&h, "lever"), ["stand/stand/yours"]);
+    undo(&mut h);
 
     type_in_name(&mut h, "mine", "2");
     key(&mut h, Modifiers::NONE, Key::Enter);
     assert_eq!(refs(&h, "lever"), ["stand/stand/mine2"]);
     undo(&mut h);
     assert!(h.state().doc.scene == before);
+    assert_eq!(save(&mut h), file);
     leave_temp_project(&repo);
 }
 
@@ -388,13 +405,142 @@ fn moved_to_another_file_the_references_follow() {
     let Some((mut h, _tmp, repo)) = editor(&level, &files) else {
         return;
     };
+    let part = || std::fs::read_to_string("scenes/sheds.scene.ron").unwrap();
+    let files = (save(&mut h), part());
     let before = h.state().doc.scene.clone();
     h.state_mut()
         .cmds
         .push(Cmd::MoveToFile(vec![vec![0, 0]], 1));
     h.run_steps(3);
     assert_eq!(refs(&h, "lever"), ["gate", "gate/hinge", "guard"]);
+    save(&mut h);
+    assert!(part().contains("hinge"));
     undo(&mut h);
     assert!(h.state().doc.scene == before);
+    assert_eq!((save(&mut h), part()), files);
+    redo(&mut h);
+    assert_eq!(refs(&h, "lever"), ["gate", "gate/hinge", "guard"]);
+    leave_temp_project(&repo);
+}
+
+/// A file that another program writes, seen by the editor.
+fn written(h: &mut Harness<'static, App>, file: &str, text: &str) {
+    std::fs::write(file, text).unwrap();
+    for _ in 0..40 {
+        h.run_steps(1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// `scene`'s entities by name path, in order.
+fn paths(h: &Harness<'static, App>) -> Vec<String> {
+    let scene = &h.state().doc.scene;
+    let mut all = Vec::new();
+    scene.walk(|p, _| all.extend(Refs::Scene.name(scene, p)));
+    all
+}
+
+/// A part read again while a name is typed moves the roots after it: the name
+/// is done first, of the entity it was typed for, and the typing does not go
+/// on into another one.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_part_read_again_while_a_name_is_typed() {
+    let mut level = Scene::new("yard");
+    level.parts = vec!["rocks".into(), "sheds".into()];
+    level.entities = vec![naming("lever", &["shed", "shed/door"])];
+    let mut rocks = Scene::new("rocks");
+    rocks.entities = vec![Entity::new("rock")];
+    let mut sheds = Scene::new("sheds");
+    let shed = with("shed", vec![Entity::new("door")]);
+    sheds.entities = vec![shed, Entity::new("bin")];
+    let files = [
+        ("scenes/rocks.scene.ron", rocks.to_ron()),
+        ("scenes/sheds.scene.ron", sheds.to_ron()),
+    ];
+    let Some((mut h, _tmp, repo)) = editor(&level, &files) else {
+        return;
+    };
+    let before = paths(&h);
+    click_row(&mut h, "shed");
+    type_in_name(&mut h, "shed", "-a");
+    rocks.entities.insert(0, Entity::new("pebble"));
+    written(&mut h, "scenes/rocks.scene.ron", &rocks.to_ron());
+    // (The field is left: what is typed now is nobody's.)
+    h.event(egui::Event::Text("zz".into()));
+    h.run_steps(3);
+    let then = ["lever", "pebble", "rock", "shed-a", "shed-a/door", "bin"];
+    assert_eq!(paths(&h), then);
+    assert_eq!(refs(&h, "lever"), ["shed-a", "shed-a/door"]);
+    // The reload is a step of its own, over the rename.
+    undo(&mut h);
+    let renamed = ["lever", "rock", "shed-a", "shed-a/door", "bin"];
+    assert_eq!(paths(&h), renamed);
+    assert_eq!(refs(&h, "lever"), ["shed-a", "shed-a/door"]);
+    undo(&mut h);
+    assert_eq!(paths(&h), before);
+    assert_eq!(refs(&h, "lever"), ["shed", "shed/door"]);
+    leave_temp_project(&repo);
+}
+
+/// Closing with the name still typed in: what the question's Save writes has
+/// the references, whether a tab is closed or the editor is left.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn closing_while_a_name_is_typed() {
+    let other = Scene::new("other").to_ron();
+    let files = [("scenes/other.scene.ron", other)];
+    let Some((mut h, tmp, repo)) = editor(&yard(), &files) else {
+        return;
+    };
+    let on_disk = || std::fs::read_to_string(tmp.path().join(FILE)).unwrap();
+
+    // The tab: another document is opened over it first.
+    click_row(&mut h, "gate");
+    type_in_name(&mut h, "gate", "-a");
+    h.state_mut()
+        .cmds
+        .push(Cmd::OpenScene("scenes/other.scene.ron".into()));
+    h.run_steps(3);
+    let tabs = &h.state().open_docs;
+    let at = tabs.iter().position(|d| d.path == Path::new(FILE));
+    h.state_mut().cmds.push(Cmd::CloseScene(at.unwrap()));
+    h.run_steps(3);
+    click(&mut h, "Save");
+    h.run_steps(3);
+    let text = on_disk();
+    assert!(text.contains(r#""yard/gate-a/hinge""#), "{text}");
+
+    // The editor, asked to be left by what is no command.
+    open(&mut h, FILE);
+    click_row(&mut h, "gate-a");
+    type_in_name(&mut h, "gate-a", "-b");
+    let ctx = h.ctx.clone();
+    h.state_mut().leave(&ctx, Leave::Launcher);
+    h.run_steps(3);
+    click(&mut h, "Save");
+    h.run_steps(3);
+    assert!(h.state().close_project);
+    let text = on_disk();
+    assert!(text.contains(r#""yard/gate-a-b/hinge""#), "{text}");
+    leave_temp_project(&repo);
+}
+
+/// A reference that named two entities names one after a rename: the log says
+/// so, and nothing is written over it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_reference_that_gains_a_target_is_said() {
+    let twins = vec![Entity::new("gate"), Entity::new("gate")];
+    let mut scene = Scene::new("yard");
+    scene.entities = vec![with("yard", twins), naming("lever", &["yard/gate"])];
+    let Some((mut h, _tmp, repo)) = editor(&scene, &[]) else {
+        return;
+    };
+    click_row(&mut h, "gate");
+    rename_row(&mut h, "hatch");
+    assert_eq!(h.state().doc.scene.entities[0].children[0].name, "hatch");
+    assert_eq!(refs(&h, "lever"), ["yard/gate"]);
+    assert!(said(&h, "has a target now: `yard/gate` of `lever`"));
     leave_temp_project(&repo);
 }

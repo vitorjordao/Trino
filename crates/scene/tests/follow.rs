@@ -5,7 +5,7 @@ use trino_scene::follow::{Clash, Follow, Reshape, plan, still_names, still_names
 use trino_scene::schema::PropsSchema;
 use trino_scene::{
     BlockRef, Entity, Library, Override, Prefab, PrefabInstance, PropField, PropValue,
-    PropsComponent, Scene, VisComponent, resolve,
+    PropsComponent, Scene, Target, Variant, VisComponent, resolve,
 };
 
 const SCHEMA: &str = r#"(version: 1, kinds: [
@@ -282,6 +282,13 @@ fn what_named_two_entities_stays_and_a_hidden_one_is_followed() {
     s.entities[0].children[0].visible = false;
     rename(&mut s, &lib, &[0, 0], "hatch").unwrap();
     assert_eq!(refs(&s, &[0, 1])[0], "yard/hatch");
+
+    // The one that is not visible goes and the reference stays with the other.
+    let mut s = twins();
+    rename(&mut s, &lib, &[0, 1], "spare").unwrap();
+    assert_eq!(refs(&s, &[1]), ["yard/gate"]);
+    rename(&mut s, &lib, &[0, 0], "hatch").unwrap();
+    assert_eq!(refs(&s, &[1]), ["yard/hatch"]);
 }
 
 #[test]
@@ -292,12 +299,16 @@ fn an_edit_that_would_leave_a_reference_naming_two_is_refused() {
     // To the name of a sibling: what names the gate would name the lever too.
     let two = rename(&mut s, &lib, &[0, 0], "lever");
     assert!(matches!(two, Err(Clash::Two { .. })), "{two:?}");
+    assert_eq!(s, before);
+    s.entities[0].children.push(Entity::new("hatch"));
+    let two = rename(&mut s, &lib, &[0, 0], "hatch");
+    // Which name, and who refers to it.
     let said = two.unwrap_err().to_string();
     assert!(
-        said.contains("`yard/lever`") && said.contains("`yard/lever`"),
+        said.contains("`yard/hatch`") && said.contains("`yard/lever`"),
         "{said}"
     );
-    assert_eq!(s, before);
+    let mut s = before;
     // The other way: the name of what is referred to, given to another.
     let two = rename(&mut s, &lib, &[0, 1], "gate");
     assert!(matches!(two, Err(Clash::Two { .. })), "{two:?}");
@@ -315,6 +326,159 @@ fn an_edit_that_would_leave_a_reference_naming_two_is_refused() {
     s.entities[1].set_blocks(vec![block("lever", vec![field("one", to("shed"))])]);
     let none = rename(&mut s, &lib, &[2], "");
     assert!(matches!(none, Err(Clash::Unnamed { .. })), "{none:?}");
+}
+
+/// `yard(gate, gate hidden)` and a lever that names `yard/gate`: the visible one.
+fn twins() -> Scene {
+    let mut shown = gate("gate", vec![]);
+    shown.tags = vec!["meant".into()];
+    let mut hidden = gate("gate", vec![]);
+    hidden.visible = false;
+    let lever = holding(
+        "lever",
+        vec![block("lever", vec![field("one", to("yard/gate"))])],
+    );
+    let mut s = Scene::new("t");
+    s.entities = vec![with("yard", vec![shown, hidden]), lever];
+    s
+}
+
+#[test]
+fn a_name_with_a_slash_in_it_follows_like_any_other() {
+    let lib = lib();
+    let mut s = yard();
+    rename(&mut s, &lib, &[0, 0], "north/gate").unwrap();
+    assert_eq!(
+        refs(&s, &[0, 1]),
+        expected("yard/north/gate", "yard/north/gate/hinge")
+    );
+    assert!(warnings(&s, &lib).is_empty(), "{:?}", warnings(&s, &lib));
+    rename(&mut s, &lib, &[0, 0], "gate").unwrap();
+    assert_eq!(s, yard());
+    // Such a name may spell the path of another entity: that is two.
+    s.entities[0].children.push(with("north", vec![]));
+    s.entities[0].children[2].children.push(Entity::new("gate"));
+    let two = rename(&mut s, &lib, &[0, 0], "north/gate");
+    assert!(matches!(two, Err(Clash::Two { .. })), "{two:?}");
+}
+
+/// `entity`, left out on `target`.
+fn out_on(mut e: Entity, target: Target) -> Entity {
+    let v = Variant {
+        disabled: true,
+        ..Default::default()
+    };
+    match target {
+        Target::Pc => e.platforms.pc = Some(v),
+        _ => e.platforms.n64 = Some(v),
+    }
+    e
+}
+
+#[test]
+fn what_is_one_entity_on_some_platforms_and_another_on_others_goes_together() {
+    let lib = lib();
+    let pc = out_on(gate("gate", vec![]), Target::N64);
+    let console = out_on(gate("gate", vec![]), Target::Pc);
+    let lever = holding(
+        "lever",
+        vec![block("lever", vec![field("one", to("yard/gate"))])],
+    );
+    let mut s = Scene::new("t");
+    s.entities = vec![with("yard", vec![pc, console]), lever];
+    let before = s.clone();
+    // One of the two alone: the reference would mean the other one there.
+    let split = rename(&mut s, &lib, &[0, 0], "hatch");
+    assert!(matches!(split, Err(Clash::Split { .. })), "{split:?}");
+    assert_eq!(s, before);
+    // Under another name, both.
+    rename(&mut s, &lib, &[0], "court").unwrap();
+    assert_eq!(refs(&s, &[1]), ["court/gate"]);
+}
+
+#[test]
+fn a_cell_is_not_moved_into_the_place_of_a_hidden_twin_of_another() {
+    let lib = lib();
+    let mut s = Scene::new("t");
+    let mut hidden = cell("room");
+    hidden.visible = false;
+    let mut empty = with("box", vec![]);
+    empty.visible = false;
+    let mut door = Entity::new("door");
+    door.vis = Some(VisComponent::Portal {
+        size: [1.0; 3],
+        a: "yard/room".into(),
+        b: "other".into(),
+    });
+    s.entities = vec![
+        with("yard", vec![cell("room"), hidden]),
+        empty,
+        with("box", vec![cell("room")]),
+        cell("other"),
+        door,
+    ];
+    let before = s.clone();
+    let lost = move_to(&mut s, &lib, &[&[0, 0]], Some(&[1]), 0);
+    assert!(matches!(lost, Err(Clash::Cell { .. })), "{lost:?}");
+    assert_eq!(s, before);
+}
+
+#[test]
+fn what_named_nothing_or_two_and_names_one_after_the_edit_is_told() {
+    let lib = lib();
+    let lever = holding(
+        "lever",
+        vec![block(
+            "lever",
+            vec![field(
+                "list",
+                PropValue::Entities(vec!["yard/hatch".into(), "yard/gate".into()]),
+            )],
+        )],
+    );
+    let mut s = Scene::new("t");
+    s.entities = vec![
+        with("yard", vec![Entity::new("gate"), Entity::new("gate")]),
+        lever,
+    ];
+    // `yard/hatch` named nothing and `yard/gate` two: each has one now.
+    let follow = rename(&mut s, &lib, &[0, 0], "hatch").unwrap();
+    assert_eq!(follow.count(), 0, "neither is written");
+    let told: Vec<_> = follow
+        .gained
+        .iter()
+        .map(|(h, r)| (&h[..], &r[..]))
+        .collect();
+    assert_eq!(told, [("lever", "yard/hatch"), ("lever", "yard/gate")]);
+    // Nothing gained: nothing told.
+    let follow = rename(&mut s, &lib, &[0, 1], "bolt").unwrap();
+    assert!(follow.gained.is_empty(), "{:?}", follow.gained);
+}
+
+#[test]
+fn a_move_into_the_place_of_a_hidden_twin_of_another_is_refused() {
+    let lib = lib();
+    let mut s = twins();
+    // Two boxes of one name, the second with a gate of its own.
+    let mut empty = with("box", vec![]);
+    empty.visible = false;
+    s.entities.push(empty);
+    s.entities.push(with("box", vec![gate("gate", vec![])]));
+    let before = s.clone();
+    let two = move_to(&mut s, &lib, &[&[0, 0]], Some(&[2]), 0);
+    assert!(matches!(two, Err(Clash::Two { .. })), "{two:?}");
+    assert_eq!(s, before);
+}
+
+#[test]
+fn a_rename_that_is_let_through_by_a_hidden_twin_is_refused() {
+    let lib = lib();
+    let mut s = twins();
+    s.entities[0].children.push(Entity::new("hatch"));
+    let before = s.clone();
+    let two = rename(&mut s, &lib, &[0, 0], "hatch");
+    assert!(matches!(two, Err(Clash::Two { .. })), "{two:?}");
+    assert_eq!(s, before);
 }
 
 fn cell(name: &str) -> Entity {

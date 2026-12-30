@@ -26,14 +26,14 @@ SHIRT, TROUSERS = (232, 220, 192), (92, 74, 66)
 BOOT, BOOT_D = (58, 46, 44), (40, 32, 32)
 STRAP, BRASS = (138, 88, 52), (226, 186, 88)
 WHITE, IRIS, INK = (246, 242, 234), (70, 112, 96), (38, 28, 34)
-LIP, MOUTH = (196, 112, 98), (92, 34, 36)
+LIP, MOUTH = (198, 122, 102), (92, 34, 36)
 
 HAIR_STYLE = {
     "line": 24.0,
     "back": {"roots": [(112, 248, 22, 7), (104, 256, 66, 7)], "len": 0.50, "flow": "down", "width": 0.27, "hang": 0.7, "lift": 0.024},
     "sides": {"roots": [(60, 112, 36, 4), (-112, -60, 36, 4), (48, 108, 68, 3), (-108, -48, 68, 3)], "len": 0.42, "flow": "down", "width": 0.22,
               "hang": 0.8, "lift": 0.018},
-    "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.40, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
+    "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.36, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
     # The two loose locks of the brief: they are what the springs move.
     "loose": [{"root": (8, 82), "through": [(0.08, 0.42, 0.44), (0.21, 0.56, 0.28), (0.27, 0.53, 0.10)], "width": 0.13},
               {"root": (-160, 62), "through": [(-0.36, -0.42, 0.20), (-0.40, -0.52, -0.06), (-0.35, -0.53, -0.26)], "width": 0.13}],
@@ -52,6 +52,8 @@ def table(eyes=1.36):
     t = proportions_from({k: lm[k] for k in keep})
     t["eye_radius"] *= eyes
     t["eye_open"] = 1.12
+    for r in t["head"]:  # a narrower jaw
+        r[1] *= 1 - 0.13 * max(0.0, 1 - r[0] / 0.40)
     return t
 
 
@@ -83,7 +85,7 @@ def _strap_path(t):
 def bag(t):
     """The lamp pouch on the left hip: a rounded box, a flap and its clasp."""
     q = Quads()
-    c, n = np.array([0.232, 0.022]), 12
+    c, n = np.array([0.222, 0.022]), 12
     rows = [(0.872, 0.020, 0.042), (0.880, 0.029, 0.052), (0.915, 0.034, 0.057), (0.955, 0.034, 0.058), (0.957, 0.038, 0.062), (0.995, 0.034, 0.058), (1.012, 0.022, 0.046)]
     rings = []
     for z, rx, ry in rows:
@@ -192,16 +194,14 @@ def paint_all(P, t):
         if r == "mouth_bag":
             return MOUTH
         if r == "lips":
-            return LIP if abs(c[0]) < 0.022 else SKIN
-        if r.startswith("lid") and n[1] > 0.2:
-            return SKIN_D
+            return LIP if abs(c[2] - lm["mouth"][2]) < 0.0055 else SKIN
         return SKIN
 
     def cloak(r, c, n):
         if r.endswith("_lining"):
             return LINING
-        if r == "coat_collar":
-            return COAT
+        if r == "coat_collar_edge":
+            return AMBER
         return COAT_D if r == "hem" and c[2] < 0.6 else COAT
 
     flat = lambda col: (lambda r, c, n: col)

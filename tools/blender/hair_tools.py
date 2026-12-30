@@ -280,6 +280,7 @@ def hair(head, t, style, tier="full", seed=1, kind="locks", name="hair"):
     if isinstance(style, str):
         style = STYLES[style]
     q = scalp(head, t, style.get("line", 24.0), 0.004 if tier == "full" else 0.008)
+    cap_faces = len(q.f)
     curves = guides(head, t, style, seed)
     if tier == "parts":  # one lock where three were
         curves = [{**g, "width": g["width"] * 1.7} for i, g in enumerate(curves) if i % 3 == 1]
@@ -296,7 +297,7 @@ def hair(head, t, style, tier="full", seed=1, kind="locks", name="hair"):
     for i in range(len(q.v)):  # a wide lock's edges may dip where its middle doesn't
         if i not in cap:
             q.v[i] = tuple(float(c) for c in s.push(np.asarray(q.v[i]), 0.0015))
-    o = q.object(name)
+    o = q.object(name, first=cap_faces)
     if loose:
         o["trino_locks"] = json.dumps([_resample(g, 3)["points"].tolist() for g in loose])
     if getattr(q, "uv", None):

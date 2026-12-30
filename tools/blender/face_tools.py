@@ -395,7 +395,7 @@ def face_plates(t, tier="low"):
         for a, b in zip(grid, grid[1:]):
             for i in range(nx):
                 q.face((a[i], a[i + 1], b[i + 1], b[i]), nm)
-        o = q.object(nm)
+        o = q.object(nm, first=len(q.f))
         uv = o.data.uv_layers.new(name="UVMap").data
         for p in o.data.polygons:
             for li, vi in zip(p.loop_indices, p.vertices):

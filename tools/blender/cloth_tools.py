@@ -96,9 +96,10 @@ def garment(body, regions, offset=0.006, thick=0.004, name="cloth", cut=None, gr
     q.add(pts)
     for f, r in zip(faces, reg):
         q.face(f, r)
+    own = len(q.f)
     normals = {k: nrm[i] for k, i in enumerate(used)}
     _hem(q, _rims(q.f), "hem", thick, normals)
-    o = q.object(name)
+    o = q.object(name, first=own)
     o["trino_layer"] = name
     return o
 
@@ -191,6 +192,7 @@ def coat(body, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, offset=
     q.add(pts)
     for f, r in zip(fs, rs):
         q.face(f, r)
+    own = len(q.f)
     normals = {k_: nrm[i] for k_, i in enumerate(used)}
     loops = _rims(q.f)
     low = min(min(q.v[i][2] for f in q.f for i in f), 9)
@@ -225,7 +227,7 @@ def coat(body, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, offset=
             _hem(q, [loop], "hem", thick, normals)
         lines["bottom"] = tail[-1]
     lines = {n: [q.v[i] for i in l] for n, l in lines.items()}
-    o = q.object(name)
+    o = q.object(name, first=own)
     o["trino_layer"] = name
     co = _read(o)[0]
     o["trino_lines"] = json.dumps({n: [int(np.argmin(((co - p) ** 2).sum(1))) for p in l] for n, l in lines.items()})
@@ -313,22 +315,28 @@ def _inside(q, rings, normals, thick, name, lining, closed=False):
             q.face((b[-1], a[-1], c[-1], d[-1]), "hem")
 
 
-def _collar(q, line, normals, height, name, thick):
-    """A collar that stands and falls outward, from the neck's border."""
+def _collar(q, line, normals, height, name, thick, fold=0.0):
+    """A collar from the neck's border: up, over and down inside. `fold` 0 stands;
+    toward 1 its upper half falls outward."""
     P = np.asarray([q.v[i] for i in line])
     mid = P.mean(0)
+    # (up in heights, out in heights, out in thicknesses)
+    rows = [(0.5, 0.03, 1), (1.0, 0.12 + 0.35 * fold, 1)]
+    if fold:
+        rows += [(1.0 - 0.55 * fold, 0.12 + 0.75 * fold, 1.5), (1.0 - 0.50 * fold, 0.10 + 0.55 * fold, 0.5)]
+    rows += [(1.0, 0.12 + 0.25 * fold, 0), (0.5, 0.03, 0), (-0.1, -0.05, 0)]
     prev = line
-    rows = ((0.55, 0.06), (1.0, 0.30), (0.62, 0.62))  # up, up and out, folded down
-    for up, out in rows:
+    for k, (up, out, side) in enumerate(rows):
         pts = []
         for p in P:
             d = p - mid
             d[2] = 0
             d /= np.linalg.norm(d) + 1e-9
-            pts.append(p + d * height * out + np.array([0, 0, height * up]))
+            pts.append(p + d * (height * out + thick * (side - 0.5)) + np.array([0, 0, height * up]))
         cur = q.add(pts)
+        edge = k == (4 if fold else 2)
         for i in range(len(line) - 1):
-            q.face((prev[i], prev[i + 1], cur[i + 1], cur[i]), f"{name}_collar")
+            q.face((prev[i], prev[i + 1], cur[i + 1], cur[i]), f"{name}_collar_edge" if edge else f"{name}_collar")
         for v, p in zip(cur, P):
             normals[v] = (p - mid) / (np.linalg.norm(p - mid) + 1e-9)
         prev = cur
@@ -352,7 +360,11 @@ def strap(points, body, width=0.035, thick=0.006, lift=0.004, name="strap", clos
         d = (Vector(p) - c).dot(nr)
         return p if d >= by else np.array(c) + np.array(nr) * by
 
-    P = [out_of(p, lift) for p in P]
+    def onto(p):
+        c, nr, _, _ = tree.find_nearest(Vector(p))
+        return np.array(c) + np.array(nr) * lift
+
+    P = [out_of(p, lift) if taut else onto(p) for p in P]
     for _ in range(taut):
         for i in range(0 if closed else 1, n if closed else n - 1):
             m = 0.5 * (P[(i - 1) % n] + P[(i + 1) % n])

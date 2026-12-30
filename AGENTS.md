@@ -749,7 +749,9 @@ since #122.
   - says what it shows to `pictures.rs` and never draws a thumbnail itself; what the list depends on goes in its key.
   - A card's id is its asset's, not its place.
   - **An edit of the manifest is written by `manifest::edit::write`** with the tables it was asked for, never by
-    `fs::write`: it is refused, and the file left alone, when the result would not load or changes more.
+    `fs::write`: it is refused, and the file left alone, when it is not TOML, changes more or would stop
+    loading (one that already did not load is mended an edit at a time). What puts a file in place too asks
+    `edit::check` first and never writes over one (`Project::declare`).
   - Tests: `ui_tests_assets.rs` counts the work and not the time; `large_project.rs` measures (`--ignored`).
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)

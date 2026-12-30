@@ -898,7 +898,7 @@ fn an_import_that_would_not_load_writes_nothing() {
         .lines()
         .find(|l| l.starts_with("[scenes."))
         .expect("the fixture has a scene");
-    let second = project("clash");
+    let second = project("clash-scene");
     std::fs::create_dir_all(second.join("assets")).unwrap();
     let mine = format!("version = 1\n\n{scene}\nfile = \"scenes/mine.scene.ron\"\n");
     std::fs::write(second.join("assets/manifest.toml"), mine).unwrap();

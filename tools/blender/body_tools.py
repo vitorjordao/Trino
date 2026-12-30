@@ -69,7 +69,7 @@ ADULT = {
     "head": [[-0.02, 0.046, 0.064, -0.012], [0.07, 0.062, 0.082, -0.012], [0.17, 0.072, 0.092, -0.010], [0.30, 0.080, 0.099, -0.005],
              [0.44, 0.086, 0.102, -0.001], [0.58, 0.089, 0.105, 0.003], [0.74, 0.087, 0.105, 0.008], [0.88, 0.071, 0.087, 0.011],
              [1.00, 0.026, 0.032, 0.012]],
-    "eye_radius": 0.0150, "eye_open": 1.0,
+    "eye_radius": 0.0150, "eye_open": 1.0, "lips": 1.0,
 }
 # Builds: height in meters, how many heads tall, and multipliers.
 BUILDS = {
@@ -870,14 +870,14 @@ def _square(q, ring):
 
 def _mouth(q, loop, t, front):
     m, hs = t["landmarks"]["mouth"], t["head_scale"]
-    w, cz = 0.0245 * hs, m[2]
+    w, cz, full = 0.0245 * hs, m[2], t["lips"]
     y = lambda out: (lambda x, z: front(x, z) - out * hs * max(0.0, 1 - (abs(x) / (w * 1.05)) ** 2) ** 0.5)
     bow = lambda k: (lambda c, sn: hs * k * ((-0.0013 * math.exp(-(c / 0.22) ** 2)) if sn > 0 else 0.0))
     prev = loop
     side = min((q.v[i] for i in loop), key=lambda p: (round(abs(p[2] - cz), 6), -abs(p[0])))[0]
     ring = min(w * 1.22, 0.5 * (abs(side) + w * 1.02))  # inside its border, or the skin folds at the corners
-    for rx, rz, yf, nm, d in ((ring, 0.0145 * hs, y(0.0), "mouth_ring", None), (w * 1.02, 0.0090 * hs, y(0.0008), "lips", bow(1.0)),
-                              (w * 0.97, 0.0050 * hs, y(0.0020), "lips", bow(0.7)), (w * 0.94, 0.0011 * hs, y(0.0008), "lips", None),
+    for rx, rz, yf, nm, d in ((ring, 0.0145 * hs, y(0.0), "mouth_ring", None), (w * 1.02, 0.0090 * hs * full, y(0.0008), "lips", bow(1.0)),
+                              (w * 0.97, 0.0050 * hs * full, y(0.0020 * full), "lips", bow(0.7)), (w * 0.94, 0.0011 * hs, y(0.0008), "lips", None),
                               (w * 0.92, 0.0016 * hs, lambda x, z: front(x, z) + 0.0045 * hs, "lips", None)):
         cur = _around(q, prev, (0.0, cz), rx, rz, yf, 0.0, d)
         q.bridge(prev, cur, nm)

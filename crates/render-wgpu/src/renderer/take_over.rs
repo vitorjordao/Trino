@@ -10,7 +10,7 @@ use super::memory::{KeptMeshes, Memory};
 impl PcRenderer {
     /// Go on for `old`, whose device was lost: everything the game, the host
     /// and the player told it once is this renderer's from here on, and the
-    /// ids it gave (`Renderer::surface_layers`, `Renderer::liquid`) mean the
+    /// ids it gave (`Renderer::surface_layers`, `liquid`, `toon`) mean the
     /// same. Before the first asset of a renderer of the same profile.
     ///
     /// The host loads the textures, the grading LUTs and the assets of its
@@ -72,6 +72,7 @@ impl PcRenderer {
             atmos_passes: _,
             linear_gpu: _,
             blend_gpu: _,
+            toon_gpu: _,
             view_formats: _,
             msaa_sampled: _,
             paced,
@@ -210,6 +211,8 @@ impl PcRenderer {
             liquids,
             liquid_slots,
             liquid_warned,
+            toons,
+            toon_slots,
             mipmaps_on,
             meshes,
             dyn_slots,
@@ -268,6 +271,8 @@ impl PcRenderer {
         self.liquids = take(liquids);
         self.liquid_slots = take(liquid_slots);
         self.liquid_warned = *liquid_warned;
+        self.toons = take(toons);
+        self.toon_slots = take(toon_slots);
         self.camera = *camera;
         self.light = *light;
         self.tnl_ctx = None;

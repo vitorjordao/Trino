@@ -35,12 +35,14 @@ use crate::app::{App, Cmd};
 use crate::preview::Preview;
 use crate::theme::{self, c, icon};
 
-/// Clips (one clip, measured) or Graph (an animation graph, played).
+/// Clips (one clip, measured), Graph (an animation graph, played) or Face
+/// (expressions, gaze and both tiers side by side, issue #397).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum AnimMode {
     #[default]
     Clips,
     Graph,
+    Face,
 }
 
 /// `TRINO_EDITOR_ANIM_GRAPH`: (graph, parameters, selection).
@@ -51,6 +53,8 @@ pub struct AnimPanel {
     pub mode: AnimMode,
     /// The graph open in Graph mode.
     pub graph: Option<crate::anim_graph_panel::GraphEdit>,
+    /// The Face mode state (issue #397).
+    pub face: crate::anim_face_panel::FacePanel,
     pub graph_error: Option<String>,
     /// The graph file that failed to open (it opens once it parses again).
     graph_failed: Option<String>,
@@ -90,6 +94,20 @@ pub struct AnimPanel {
     pub metrics: Vec<ClipMetrics>,
     /// Move the preview by the clip's root track (root motion).
     pub follow_root: bool,
+    /// Evaluate TMDL `HLPR` helper joints in the preview (toggle off to compare,
+    /// issue #396).
+    pub helpers: bool,
+    /// Play TMDL `SPRG` spring chains over the previewed clip/graph (issue #399).
+    pub springs_on: bool,
+    /// Draw spring chains and body colliders in the 3D preview.
+    pub springs_show: bool,
+    /// Live spring state for the previewed model (64 moving joints = 16x4).
+    /// (Boxed: the app moves by value.)
+    pub springs: Box<trino_core::anim::Springs<64>>,
+    /// Remaining duration (seconds) of the preview "Shake" impulse.
+    pub spring_shake: f32,
+    /// Model and generation the preview's `springs` state belongs to.
+    spring_model: Option<(String, u64)>,
     /// Name of the event "Add at playhead" adds.
     pub new_event: String,
     /// Foot IK preview (issue #65): the ground under the model — a slope
@@ -129,6 +147,7 @@ impl Default for AnimPanel {
         AnimPanel {
             mode: AnimMode::Clips,
             graph: None,
+            face: Default::default(),
             graph_error: None,
             graph_failed: None,
             graph_hook: None,
@@ -149,6 +168,12 @@ impl Default for AnimPanel {
             pose_for: None,
             metrics: Vec::new(),
             follow_root: true,
+            helpers: true,
+            springs_on: true,
+            springs_show: true,
+            springs: Box::new(trino_core::anim::Springs::new()),
+            spring_shake: 0.0,
+            spring_model: None,
             new_event: "foot_l".into(),
             ik_ground: false,
             ik_slope: 12.0,
@@ -525,6 +550,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         for (m, label, glyph) in [
             (AnimMode::Clips, "Clips", icon::FILM_STRIP),
             (AnimMode::Graph, "Graph", icon::TREE_STRUCTURE),
+            (AnimMode::Face, "Face", icon::EYE),
         ] {
             if ui
                 .selectable_label(a.mode == m, format!("{glyph} {label}"))
@@ -619,6 +645,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 .color(c::WARN),
             );
         });
+    }
+    if a.mode == AnimMode::Face {
+        crate::anim_face_panel::ui(app, ui, &model, &tmdl, generation, dt);
+        return;
     }
     if a.mode == AnimMode::Graph {
         let project_root = app.project.root.clone();
@@ -798,16 +828,53 @@ fn preview(
         p.uploaded = Some((model.to_string(), generation));
     }
     let id = ModelId(trino_core::asset_id(model));
+    let spring_key = (model.to_string(), generation);
+    if a.spring_model.as_ref() != Some(&spring_key) {
+        a.springs.reset();
+        a.spring_shake = 0.0;
+        a.spring_model = Some(spring_key);
+    }
+    let frame_dt = ui.input(|i| i.stable_dt).clamp(1.0 / 120.0, 0.05);
+    let shake = if a.spring_shake > 0.0 {
+        const TOTAL: f32 = 0.75;
+        let t = TOTAL - a.spring_shake;
+        let decay = (a.spring_shake / TOTAL).clamp(0.0, 1.0);
+        a.spring_shake = (a.spring_shake - frame_dt).max(0.0);
+        trino_core::Vec3::new(
+            0.30 * (t * 28.0).sin() * decay,
+            0.0,
+            0.14 * (t * 19.0).cos() * decay,
+        )
+    } else {
+        trino_core::Vec3::ZERO
+    };
+    let at_shaken = |k: usize| -> Transform3 {
+        let mut t = at(k);
+        if k == 0 {
+            t.position += shake;
+        }
+        t
+    };
     // Foot IK onto the preview's ground, by the previewed platform's tier.
     let ik = (a.ik_ground, a.ik_slope, a.ik_step, a.ik_force);
+    let helpers_on = a.helpers;
+    let springs_on = a.springs_on;
+    let springs_show = a.springs_show;
+    let mut springs = *a.springs;
     let tmdl = app.project.models.get(model).map(|m| m.tmdl.clone());
+    let has_springs = tmdl
+        .as_deref()
+        .and_then(|t| Mesh::from_tmdl(t).ok())
+        .is_some_and(|m| m.spring_rig().is_some());
     let ground = move |q: trino_core::Vec3| {
         // The model's left is +X: the step is under its left foot.
         q.z * ik.1.to_radians().tan() + if q.x > 0.0 { ik.2 } else { 0.0 }
     };
     let mut drawn = trino_core::anim::IkPose::NONE;
-    // Where each joint is drawn (the mask picker in the preview, #136).
+    // Where each joint is drawn (the mask picker and spring overlay in 3D).
     let mut joints_at: Vec<trino_core::Vec3> = Vec::new();
+    let mut joints_w: Vec<trino_core::Mat34> = Vec::new();
+    let mut drawn_world = trino_core::Mat34::IDENTITY;
     let (resp, proj) = p.show(
         ui,
         rect,
@@ -826,7 +893,7 @@ fn preview(
                         let m = w[chains.chain[l.min(chains.legs as usize - 1)][2] as usize];
                         trino_core::Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3])
                     };
-                    let t = at(0);
+                    let t = at_shaken(0);
                     let mm = trino_core::Mat34::from_rotation_scale_translation(
                         t.rotation, t.scale, t.position,
                     );
@@ -875,13 +942,49 @@ fn preview(
                 }
                 (None, a0) => a0,
             };
+            // Helpers toggle (issue #396): when off, pose without `HLPR` and
+            // push via `push_joint_pose` so the user can compare on vs off.
+            let anim = if !helpers_on
+                && let Some(mesh) = tmdl.as_deref().and_then(|t| Mesh::from_tmdl(t).ok())
+                && mesh.helper_count() > 0
+            {
+                let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
+                let n = match (layered, anim) {
+                    (Some(p), a0) => {
+                        let ik = a0.map_or(trino_core::anim::IkPose::NONE, |x| x.ik);
+                        let table = [p.with_ik(ik)];
+                        let slot = AnimRef {
+                            pose: 1,
+                            ..a0.unwrap_or_else(|| AnimRef::new(ClipId(0), 0.0))
+                        };
+                        mesh.without_helpers()
+                            .with_poses(&table)
+                            .pose_world(Some(slot), &mut w)
+                    }
+                    (None, a0) => mesh.without_helpers().pose_world(a0, &mut w),
+                };
+                r.push_joint_pose(id, &w[..n], None).or(anim)
+            } else {
+                anim
+            };
+            let t = at_shaken(0);
+            let m =
+                trino_core::Mat34::from_rotation_scale_translation(t.rotation, t.scale, t.position);
+            drawn_world = m;
+            // Springs (issue #399): step after graph, layers, foot IK and helpers.
+            let anim = if springs_on && has_springs {
+                r.pose_springs(id, anim, &m, &mut springs, frame_dt)
+            } else {
+                springs.reset();
+                anim
+            };
             // Onion skin: earlier frames, fainter the older.
             for k in (1..=ghosts as i32).rev() {
                 let t = ghost_time(time, k as f32 * step * 2.0, clip_len, clip_loops);
                 let alpha = (110.0 * (1.0 - k as f32 / (ghosts as f32 + 1.0))) as u8;
                 r.draw_model(
                     id,
-                    &at(k as usize),
+                    &at_shaken(k as usize),
                     Material::VertexLit,
                     &ModelParams {
                         tint: Color::rgba(160, 190, 255, alpha.max(20)),
@@ -893,7 +996,7 @@ fn preview(
             }
             r.draw_model(
                 id,
-                &at(0),
+                &t,
                 Material::VertexLit,
                 &ModelParams {
                     anim,
@@ -901,22 +1004,31 @@ fn preview(
                     ..ModelParams::DEFAULT
                 },
             );
-            // The joints as this renderer posed them (its table, its IK).
+            // The joints as this renderer posed them (its table, its IK, its springs).
             let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
             let n = match anim {
                 Some(a0) => r.pose_joints(id, &a0, &mut w),
-                None => 0,
+                None => tmdl
+                    .as_deref()
+                    .and_then(|b| Mesh::from_tmdl(b).ok())
+                    .map_or(0, |mesh| mesh.pose_world(None, &mut w)),
             };
-            let t = at(0);
-            let m =
-                trino_core::Mat34::from_rotation_scale_translation(t.rotation, t.scale, t.position);
+            joints_w = w[..n].to_vec();
             joints_at = w[..n]
                 .iter()
                 .map(|j| m.transform_point(trino_core::Vec3::new(j.m[0][3], j.m[1][3], j.m[2][3])))
                 .collect();
         },
     );
+    *app.anim.springs = springs;
     app.anim.ik_drawn = drawn;
+    if springs_show
+        && let Some(mesh) = tmdl.as_deref().and_then(|t| Mesh::from_tmdl(t).ok())
+        && let Some(rig) = mesh.spring_rig()
+        && joints_w.len() >= rig.skel_joints()
+    {
+        springs_overlay(ui, &resp, &proj, &rig, &joints_w, &drawn_world);
+    }
     if graph_mode
         && let Some(g) = app.anim.graph.as_mut()
         && g.mask_in_3d
@@ -924,8 +1036,13 @@ fn preview(
     {
         mask_overlay(ui, &resp, &proj, g, &joints_at);
     }
+    let delay = if (springs_on && has_springs) || app.anim.spring_shake > 0.0 {
+        16
+    } else {
+        250
+    };
     ui.ctx()
-        .request_repaint_after(std::time::Duration::from_millis(250));
+        .request_repaint_after(std::time::Duration::from_millis(delay));
 }
 
 /// The mask picker in the 3D preview (issue #136): a dot on every joint
@@ -996,6 +1113,180 @@ fn mask_overlay(
     {
         g.mask_pick = Some((j, ui.input(|i| i.modifiers.shift)));
     }
+}
+
+/// Draw spring chains and body colliders (spheres and capsules) in the 3D
+/// preview (issue #399).
+fn springs_overlay(
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    proj: &crate::gizmo::Proj,
+    rig: &trino_core::anim::SpringRig<'_>,
+    joints: &[trino_core::Mat34],
+    world: &trino_core::Mat34,
+) {
+    use trino_core::Vec3;
+    use trino_core::anim::springs::SpringCollider;
+
+    let painter = ui.painter_at(resp.rect);
+    // Camera right vector (row 0 of view) for screen-space radius projection.
+    let cam_right = Vec3::new(proj.view.m[0][0], proj.view.m[0][1], proj.view.m[0][2]);
+    let world_scale = {
+        let a = Vec3::new(world.m[0][0], world.m[1][0], world.m[2][0]);
+        a.dot(a).sqrt().max(1e-6)
+    };
+    let screen_radius = |center: Vec3, r: f32| -> Option<(Pos2, f32)> {
+        let p = proj.project(center)?;
+        let edge = proj.project(center + cam_right * r)?;
+        Some((p, (edge - p).length().max(2.0)))
+    };
+
+    // Colliders: green wire circles and capsules.
+    let col_stroke = egui::Stroke::new(1.2, c::COLLIDER);
+    let at_joint =
+        |j: u8, off: Vec3| world.transform_point(joints[j as usize].transform_point(off));
+    for i in 0..rig.collider_count() {
+        match rig.collider(i) {
+            Some(SpringCollider::Sphere {
+                joint,
+                offset,
+                radius,
+            }) => {
+                if let Some((p, r)) = screen_radius(at_joint(joint, offset), radius * world_scale) {
+                    painter.circle_stroke(p, r, col_stroke);
+                }
+            }
+            Some(SpringCollider::Capsule {
+                joint_a,
+                offset_a,
+                joint_b,
+                offset_b,
+                radius,
+            }) => {
+                let a = at_joint(joint_a, offset_a);
+                let b = at_joint(joint_b, offset_b);
+                let r_world = radius * world_scale;
+                if let (Some((pa, ra)), Some((pb, rb))) =
+                    (screen_radius(a, r_world), screen_radius(b, r_world))
+                {
+                    painter.circle_stroke(pa, ra, col_stroke);
+                    painter.circle_stroke(pb, rb, col_stroke);
+                    let dir = pb - pa;
+                    let len = dir.length();
+                    if len > 1.0 {
+                        let perp = Vec2::new(-dir.y / len, dir.x / len);
+                        painter.line_segment([pa + perp * ra, pb + perp * rb], col_stroke);
+                        painter.line_segment([pa - perp * ra, pb - perp * rb], col_stroke);
+                    }
+                    painter.line_segment(
+                        [pa, pb],
+                        egui::Stroke::new(0.8, c::COLLIDER.gamma_multiply(0.5)),
+                    );
+                }
+            }
+            None => {}
+        }
+    }
+
+    // Spring chains: cyan segments root-to-tip plus the final tail segment.
+    let chain_stroke = egui::Stroke::new(1.8, c::ONE_WAY);
+    for chain in rig.chains() {
+        let mut pts: Vec<Pos2> = Vec::with_capacity(chain.joints().len() + 1);
+        for &j in chain.joints() {
+            let m = &joints[j as usize];
+            let p = world.transform_point(Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3]));
+            if let Some(sp) = proj.project(p) {
+                pts.push(sp);
+            }
+        }
+        if let Some(&last_j) = chain.joints().last() {
+            let seg = chain.segment(chain.joints().len() - 1);
+            let m = &joints[last_j as usize];
+            let head = Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
+            let dir = m.transform_dir(seg.axis);
+            let dlen = dir.dot(dir).sqrt().max(1e-6);
+            let tip = world.transform_point(head + dir * (seg.length / dlen));
+            if let Some(sp) = proj.project(tip) {
+                pts.push(sp);
+            }
+        }
+        for w in pts.windows(2) {
+            painter.line_segment([w[0], w[1]], chain_stroke);
+        }
+        for &p in &pts {
+            painter.circle_filled(p, 3.0, c::ONE_WAY);
+        }
+    }
+}
+
+/// Spring chains preview controls (issue #399): play with the clip, draw
+/// chains & colliders, and Shake to test motion.
+fn springs_ui(ui: &mut egui::Ui, a: &mut AnimPanel, chain_count: usize, collider_count: usize) {
+    theme::component(ui, "anim-springs", icon::WIND, c::MODEL, "Springs", |ui| {
+        if chain_count == 0 {
+            ui.label(
+                RichText::new(
+                    "No spring chains: [models.<name>.springs] and [models.<name>.colliders]",
+                )
+                .size(11.0)
+                .color(c::TEXT_FAINT),
+            );
+            return;
+        }
+        ui.checkbox(
+            &mut a.springs_on,
+            format!("Play springs ({chain_count} chains)"),
+        )
+        .on_hover_text("Simulate SPRG chains over the posed clip or graph");
+        ui.checkbox(
+            &mut a.springs_show,
+            format!("Show chains & colliders ({collider_count})"),
+        )
+        .on_hover_text("Draw spring chains and body spheres/capsules in the 3D preview");
+        ui.horizontal(|ui| {
+            if ui
+                .button(format!("{} Shake", icon::WIND))
+                .on_hover_text("Shake the preview model to watch the spring chains react")
+                .clicked()
+            {
+                a.springs_on = true;
+                a.spring_shake = 0.75;
+            }
+            if ui
+                .button(format!("{} Reset", icon::ARROW_COUNTER_CLOCKWISE))
+                .on_hover_text("Reset spring tails back to the rest pose")
+                .clicked()
+            {
+                a.springs.reset();
+                a.spring_shake = 0.0;
+            }
+        });
+    });
+}
+
+/// Helper joints toggle (issue #396): switch `HLPR` on or off to compare.
+fn helpers_ui(ui: &mut egui::Ui, a: &mut AnimPanel, count: usize) {
+    theme::component(
+        ui,
+        "anim-helpers",
+        icon::SLIDERS,
+        c::MODEL,
+        "Helpers",
+        |ui| {
+            if count == 0 {
+                ui.label(
+                    RichText::new(
+                        "No helper rules: [models.<name>.helpers] or humanoid_helpers = true",
+                    )
+                    .size(11.0)
+                    .color(c::TEXT_FAINT),
+                );
+                return;
+            }
+            ui.checkbox(&mut a.helpers, format!("Apply helper joints ({count})"))
+                .on_hover_text("Toggle HLPR twist/bend corrective rules on or off to compare");
+        },
+    );
 }
 
 /// The Foot IK preview's ground and tier (both modes).
@@ -1179,14 +1470,21 @@ fn controls(
         },
     );
 
-    let chains = app
+    let (chains, helper_count, spring_chains, spring_colliders) = app
         .project
         .models
         .get(model)
         .and_then(|m| Mesh::from_tmdl(&m.tmdl).ok())
-        .is_some_and(|m| m.ik_chains().is_some());
+        .map_or((false, 0, 0, 0), |m| {
+            let (sc, col) = m
+                .spring_rig()
+                .map_or((0, 0), |r| (r.chain_count(), r.collider_count()));
+            (m.ik_chains().is_some(), m.helper_count(), sc, col)
+        });
     let a = &mut app.anim;
     ik_ui(ui, a, chains);
+    helpers_ui(ui, a, helper_count);
+    springs_ui(ui, a, spring_chains, spring_colliders);
     theme::component(ui, "anim-view", icon::EYE, c::TEXT, "View", |ui| {
         ui.checkbox(&mut a.grid, "Ground grid");
         theme::prop(ui, "Onion skin", |ui| {
@@ -1522,14 +1820,21 @@ fn graph_mode(
             if let Some(g) = app.anim.graph.as_mut() {
                 changed = gp::controls(ui, g, clips);
             }
-            let chains = app
+            let (chains, helper_count, spring_chains, spring_colliders) = app
                 .project
                 .models
                 .get(model)
                 .and_then(|m| Mesh::from_tmdl(&m.tmdl).ok())
-                .is_some_and(|m| m.ik_chains().is_some());
+                .map_or((false, 0, 0, 0), |m| {
+                    let (sc, col) = m
+                        .spring_rig()
+                        .map_or((0, 0), |r| (r.chain_count(), r.collider_count()));
+                    (m.ik_chains().is_some(), m.helper_count(), sc, col)
+                });
             let a = &mut app.anim;
             ik_ui(ui, a, chains);
+            helpers_ui(ui, a, helper_count);
+            springs_ui(ui, a, spring_chains, spring_colliders);
             theme::component(ui, "graph-play", icon::TIMER, c::TEXT, "Playback", |ui| {
                 ui.horizontal(|ui| {
                     for (p, label) in [

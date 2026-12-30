@@ -17,6 +17,7 @@ mod console_groups;
 mod curve;
 mod deck;
 mod emulators;
+mod face;
 mod fbgolden;
 mod font_assets;
 mod fuzz;
@@ -329,6 +330,12 @@ commands:
   art status|check|review|approve|reopen <name> [part] [--json]
                        model art plans under art/<name>/plan.ron: status,
                        gates, review notes and human approvals (issue #389)
+  face check [name..] [--platform p] [--dir <project>] [--json]
+                       validate assets/art/<name>.face.ron: joints, sprites,
+                       required names, clip events and N64 cell TMEM
+  face shot <name> [--expr joy=1,a=0.5] [--look yaw,pitch] [--platform p]
+      [--size WxH] [--out x.png] [--sheet] [--dir <project>] [--json]
+                       render a face framed on the head joint (--sheet: grid)
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
@@ -728,6 +735,14 @@ fn main() -> ExitCode {
         (Some("art"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             art::run(&project.root, &rest)
+        }
+        (Some("face"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            face::run(&project.root, &rest)
         }
         (Some("scene"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

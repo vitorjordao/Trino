@@ -1132,6 +1132,7 @@ fn a_hand_written_material_keeps_its_detail_scale_and_gloss() {
         emissive_strength: 2.3,
         metal: 99,
         uv_scroll: (0.1, -7.77),
+        alpha_cutoff: Some(0.37),
         ..MaterialDef::default()
     };
     let mut h = Harness::new_ui_state(
@@ -1177,6 +1178,34 @@ fn the_material_editor_sets_a_decal_and_a_clamped_texture() {
     assert_eq!((&h.state().def, h.state().changes), (&want, 2));
     // What the Inspector writes is what the file reads back.
     assert_eq!(MaterialDef::from_ron(&want.to_ron()).unwrap(), want);
+}
+
+#[test]
+fn the_material_editor_sets_and_clears_alpha_cutoff() {
+    let mut h = Harness::new_ui_state(
+        |ui, s: &mut MatState| {
+            if material_editor(ui, &mut s.def, &[]) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: MaterialDef::default(),
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_by_label("Alpha cutoff").click();
+    h.run();
+    assert_eq!(h.state().def.alpha_cutoff, Some(0.5));
+    assert_eq!(h.state().changes, 1);
+    let ron = h.state().def.to_ron();
+    assert!(ron.contains("alpha_cutoff: 0.5"), "{ron}");
+    assert_eq!(MaterialDef::from_ron(&ron).unwrap(), h.state().def);
+
+    h.get_by_label("Alpha cutoff").click();
+    h.run();
+    assert_eq!(h.state().def.alpha_cutoff, None);
+    assert_eq!(h.state().changes, 2);
 }
 
 #[test]

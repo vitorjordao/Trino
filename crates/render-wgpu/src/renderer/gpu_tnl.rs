@@ -489,6 +489,9 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
 /// A resident mesh: its vertex stream on the GPU.
 struct GpuMesh {
     buf: wgpu::Buffer,
+    /// Per-corner toon attributes (`TOON` section, slot 2); `None` for meshes
+    /// without a `TOON` section (those bind `GpuTnl::default_toon_buf`).
+    toon_buf: Option<wgpu::Buffer>,
     /// Corners it draws: vertices of `buf`, or indices of `indices`.
     verts: u32,
     /// A dynamic mesh's stream with each vertex once
@@ -635,6 +638,8 @@ struct GpuDraw {
     texture: Option<TexKey>,
     double_sided: bool,
     lit: bool,
+    toon: bool,
+    outline: bool,
     linear: Option<u8>,
     cutout: bool,
     /// Its triangles are wound the other way (`affine::Shape::mirrored`).
@@ -662,6 +667,8 @@ impl GpuDraw {
             && self.texture == o.texture
             && self.double_sided == o.double_sided
             && self.lit == o.lit
+            && self.toon == o.toon
+            && self.outline == o.outline
             && self.linear == o.linear
             && self.cutout == o.cutout
             && self.mirrored == o.mirrored
@@ -680,6 +687,10 @@ pub struct GpuBatch {
     pipe: u8,
     /// The lit pipelines (the light sets bound).
     pub lit: bool,
+    /// The toon ramp pipelines (`toon.rs`, issue #400).
+    pub toon: bool,
+    /// The toon inverted-hull outline pipeline (`toon.rs`, issue #400).
+    pub outline: bool,
     /// The linear tier's pipelines instead, and this block of its sets
     /// (`linear.rs`).
     pub linear: Option<u8>,
@@ -701,6 +712,10 @@ pub struct DrawKey<'a> {
     pub texture: Option<TexKey>,
     /// Shaded per pixel: every instance carries a [`LitDraw`].
     pub lit: bool,
+    /// Shaded with a toon ramp (`toon.rs`; `lit` is also true).
+    pub toon: bool,
+    /// Drawn as a toon inverted-hull outline (`toon.rs`, back faces only).
+    pub outline: bool,
     /// Shaded by the linear tier (`lit` too: its set is one of this block).
     pub linear: Option<u8>,
     /// The texture's alpha is a mask: cut where the instance says
@@ -744,6 +759,10 @@ pub struct GpuTnl {
     /// The corners of any mesh's stream with every triangle wound the other
     /// way (0 2 1, 3 5 4, ..), for the mirrored draws; made for the first.
     rewound: Option<wgpu::Buffer>,
+    /// Shared fallback slot-2 toon buffer filled with `ToonVertex::DEFAULT`
+    /// for toon draws of meshes without a `TOON` section (or dynamic meshes);
+    /// `None` until first needed.
+    default_toon_buf: Option<wgpu::Buffer>,
     bg: wgpu::BindGroup,
     /// The frame's contexts (deduplicated against the last one), joint
     /// blocks (0 = identity, for static meshes), instances in draw-call
@@ -974,6 +993,7 @@ impl GpuTnl {
             joint_buf,
             inst_buf,
             rewound: None,
+            default_toon_buf: None,
             bg,
             ctxs: Vec::new(),
             last_ctx: None,
@@ -1081,14 +1101,30 @@ impl GpuTnl {
         });
         queue.write_buffer(&buf, 0, bytes);
         self.buffers_created += 1;
+        let (toon_buf, toon_bytes) = if mesh.has_toon() {
+            let tv = super::toon::toon_vertices(mesh);
+            let tb: &[u8] = bytemuck::cast_slice(&tv);
+            let tbuf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("trino-tnl-toon"),
+                size: tb.len() as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&tbuf, 0, tb);
+            self.buffers_created += 1;
+            (Some(tbuf), tb.len() as u64)
+        } else {
+            (None, 0)
+        };
         self.meshes.insert(
             model,
             GpuMesh {
                 buf,
+                toon_buf,
                 verts: verts.len() as u32,
                 indices: None,
                 indexed: false,
-                bytes: bytes.len() as u64,
+                bytes: bytes.len() as u64 + toon_bytes,
                 rev: 0,
                 held: 0,
             },
@@ -1276,6 +1312,7 @@ impl GpuTnl {
         let index_bytes = index_bytes(corners);
         let mut m = GpuMesh {
             buf,
+            toon_buf: None,
             verts: corners as u32,
             indices,
             indexed: shared,
@@ -1437,6 +1474,8 @@ impl GpuTnl {
             texture: key.texture,
             double_sided: key.params.double_sided,
             lit: key.lit,
+            toon: key.toon,
+            outline: key.outline,
             linear: key.linear,
             cutout: key.cutout && key.pass == MeshPass::Opaque,
             mirrored: false,
@@ -1566,6 +1605,8 @@ impl GpuTnl {
             (
                 opaque_rank(d.order, d.cutout, d.depth, bands),
                 d.lit,
+                d.toon,
+                d.outline,
                 d.linear,
                 d.double_sided,
                 d.mirrored,
@@ -1667,6 +1708,8 @@ impl GpuTnl {
                     texture: head.texture,
                     pipe: pipe_index(head.pass, f, head.lit, head.cutout) as u8,
                     lit: head.lit,
+                    toon: head.toon,
+                    outline: head.outline,
                     linear: head.linear,
                     cutout: head.cutout,
                     mirrored: head.mirrored,
@@ -1700,6 +1743,7 @@ impl GpuTnl {
             grown = true;
         }
         self.rewind(device, queue);
+        self.ensure_default_toon(device, queue);
         let joint_bytes: &[u8] = bytemuck::cast_slice(&self.joint_rows);
         // The last block's whole binding window must lie in the buffer,
         // though a narrow pose writes only the start of it.
@@ -1753,12 +1797,68 @@ impl GpuTnl {
         self.rewound = Some(buf);
     }
 
+    /// Room in [`GpuTnl::default_toon_buf`] for the largest mesh without a
+    /// `TOON` section drawn with toon this frame (nothing when none is).
+    fn ensure_default_toon(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let need = self
+            .batches
+            .iter()
+            .filter(|b| b.toon || b.outline)
+            .filter_map(|b| self.meshes.get(&b.model))
+            .filter(|m| m.toon_buf.is_none())
+            .map(|m| {
+                if m.indexed {
+                    (m.buf.size() / MESH_VERTEX_STRIDE) as u32
+                } else {
+                    m.verts
+                }
+            })
+            .max()
+            .unwrap_or(0);
+        if need == 0 {
+            return;
+        }
+        let stride = super::toon::TOON_VERTEX_STRIDE;
+        let have = self.default_toon_buf.as_ref().map_or(0, |b| b.size());
+        if have >= need as u64 * stride {
+            return;
+        }
+        let count = need.next_power_of_two() as usize;
+        let data = vec![super::toon::ToonVertex::DEFAULT; count];
+        let bytes: &[u8] = bytemuck::cast_slice(&data);
+        let buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("trino-tnl-toon-default"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&buf, 0, bytes);
+        self.default_toon_buf = Some(buf);
+    }
+
     /// Whether any draw call of `range` is lit (its pass needs the light
     /// sets written).
     pub fn any_lit(&self, range: Range<u32>) -> bool {
         self.batches(range)
             .iter()
             .any(|b| b.lit && b.linear.is_none())
+    }
+
+    /// Whether any draw call of `range` uses toon ramp or outline pipelines:
+    /// `(any_base_toon, any_linear_toon)`.
+    pub fn any_toon(&self, range: Range<u32>) -> (bool, bool) {
+        let mut base = false;
+        let mut lin = false;
+        for b in self.batches(range) {
+            if b.toon || b.outline {
+                if b.linear.is_some() {
+                    lin = true;
+                } else {
+                    base = true;
+                }
+            }
+        }
+        (base, lin)
     }
 
     /// Record the draw calls `range` into `pass` (`ms`: the multisampled
@@ -1777,6 +1877,8 @@ impl GpuTnl {
         water: &wgpu::BindGroup,
         linear: Option<(&Family<LINEAR_MESH_PIPES>, &wgpu::BindGroup)>,
         blend: Option<&BlendPipes>,
+        toon_base: Option<&super::toon::ToonPipes>,
+        toon_linear: Option<(&super::toon::ToonPipes, &wgpu::BindGroup)>,
     ) -> u32 {
         let pipes = match (
             &self.ms_pipelines,
@@ -1794,7 +1896,39 @@ impl GpuTnl {
             let Some(mesh) = self.meshes.get(&b.model) else {
                 continue;
             };
-            if let Some(block) = b.linear {
+            if b.outline {
+                let Some(tbuf) = mesh.toon_buf.as_ref().or(self.default_toon_buf.as_ref()) else {
+                    continue;
+                };
+                let tp = if b.linear.is_some() {
+                    toon_linear.map(|(tp, _)| tp)
+                } else {
+                    toon_base
+                };
+                let Some(tp) = tp else {
+                    continue;
+                };
+                pass.set_pipeline(tp.outline.get(0));
+                pass.set_vertex_buffer(2, tbuf.slice(..));
+            } else if b.toon {
+                let Some(tbuf) = mesh.toon_buf.as_ref().or(self.default_toon_buf.as_ref()) else {
+                    continue;
+                };
+                if let Some(block) = b.linear {
+                    let Some((tp, sets)) = toon_linear else {
+                        continue;
+                    };
+                    pass.set_pipeline(tp.mesh.get(linear_slot(b.pipe as usize)));
+                    pass.set_bind_group(3, sets, &[linear::block_offset(block)]);
+                } else {
+                    let Some(tp) = toon_base else {
+                        continue;
+                    };
+                    pass.set_pipeline(tp.mesh.get(linear_slot(b.pipe as usize)));
+                    pass.set_bind_group(3, lights, &[]);
+                }
+                pass.set_vertex_buffer(2, tbuf.slice(..));
+            } else if let Some(block) = b.linear {
                 let Some((pipes, sets)) = linear else {
                     continue;
                 };
@@ -1811,8 +1945,8 @@ impl GpuTnl {
             } else {
                 pass.set_pipeline(pipes.get(b.pipe as usize));
             }
-            if b.linear.is_some() {
-                // Bound above.
+            if b.outline || b.toon || b.linear.is_some() {
+                // Bound above (outline uses only groups 0..2).
             } else if b.pass == MeshPass::Water {
                 pass.set_bind_group(3, water, &[]);
             } else if b.lit {
@@ -2120,6 +2254,171 @@ pub(super) fn linear_pipelines(
     })
 }
 
+/// The toon ramp pipelines (`toon.rs`), in [`linear_slot`] order, reading
+/// per-vertex toon attributes from vertex buffer slot 2 (`@location(15)`).
+pub(super) fn toon_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    (vs, fs_entries): (&str, [&str; 3]),
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> Family<LINEAR_MESH_PIPES> {
+    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    let vs = vs.to_string();
+    let fs_entries = fs_entries.map(str::to_string);
+    Family::new(move |slot| {
+        let i = LINEAR_PIPES[slot];
+        let (pass, _, _, cut) = pipe_kind(i);
+        let fs = if pass == MeshPass::Multiply {
+            &fs_entries[2]
+        } else if cut {
+            &fs_entries[1]
+        } else {
+            &fs_entries[0]
+        };
+        mesh_pipeline_impl(
+            &device,
+            i,
+            (&shader, &layout, &vs, fs),
+            samples,
+            format,
+            true,
+        )
+    })
+}
+
+/// The inverted-hull outline pipeline (`toon_outline.wgsl`, issue #400, ADR
+/// 0115): back faces only (`cull_mode: Front`), pushed along skinned smooth
+/// normals from vertex buffer slot 2, opaque depth-tested (`Less`), unlit +
+/// fog. Uses 10 attribute locations (`0..=9`) so WebGL2's 16-attribute limit
+/// holds with room to spare.
+pub(super) fn outline_pipeline(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    shader: &wgpu::ShaderModule,
+    samples: u32,
+    format: wgpu::TextureFormat,
+) -> Family<1> {
+    let (device, layout, shader) = (device.clone(), layout.clone(), shader.clone());
+    Family::new(move |_| {
+        let vertex_attrs = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: std::mem::offset_of!(MeshVertex, pos) as u64,
+                shader_location: 0,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x3,
+                offset: std::mem::offset_of!(MeshVertex, normal) as u64,
+                shader_location: 1,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint8x4,
+                offset: std::mem::offset_of!(MeshVertex, skin) as u64,
+                shader_location: 2,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint8x4,
+                offset: std::mem::offset_of!(MeshVertex, skin2) as u64,
+                shader_location: 3,
+            },
+        ];
+        let instance_attrs = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GpuInstance, model_view) as u64,
+                shader_location: 4,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GpuInstance, model_view) as u64 + 16,
+                shader_location: 5,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Float32x4,
+                offset: std::mem::offset_of!(GpuInstance, model_view) as u64 + 32,
+                shader_location: 6,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint32x4,
+                offset: std::mem::offset_of!(GpuInstance, misc) as u64,
+                shader_location: 7,
+            },
+        ];
+        let toon_attrs = [
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Snorm8x4,
+                offset: std::mem::offset_of!(super::toon::ToonVertex, smooth) as u64,
+                shader_location: 8,
+            },
+            wgpu::VertexAttribute {
+                format: wgpu::VertexFormat::Uint8x4,
+                offset: std::mem::offset_of!(super::toon::ToonVertex, attrs) as u64,
+                shader_location: 9,
+            },
+        ];
+        let buffers = [
+            wgpu::VertexBufferLayout {
+                array_stride: MESH_VERTEX_STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &vertex_attrs,
+            },
+            wgpu::VertexBufferLayout {
+                array_stride: INSTANCE_STRIDE,
+                step_mode: wgpu::VertexStepMode::Instance,
+                attributes: &instance_attrs,
+            },
+            wgpu::VertexBufferLayout {
+                array_stride: super::toon::TOON_VERTEX_STRIDE,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes: &toon_attrs,
+            },
+        ];
+        crate::renderer::pipes::render(
+            &device,
+            wgpu::RenderPipelineDescriptor {
+                label: Some("trino-toon-outline-pipeline"),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some("vs_outline"),
+                    compilation_options: Default::default(),
+                    buffers: &buffers,
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some("fs_outline"),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState {
+                    front_face: wgpu::FrontFace::Cw,
+                    cull_mode: Some(wgpu::Face::Front),
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(true),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
+                },
+                multiview_mask: None,
+                cache: None,
+            },
+        )
+    })
+}
+
 /// The pipeline [`pipe_index`] `i` over the mesh and instance streams with
 /// these shaders.
 pub(super) fn mesh_pipeline(
@@ -2128,6 +2427,17 @@ pub(super) fn mesh_pipeline(
     (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),
     samples: u32,
     format: wgpu::TextureFormat,
+) -> wgpu::RenderPipeline {
+    mesh_pipeline_impl(device, i, (module, layout, vs, fs), samples, format, false)
+}
+
+fn mesh_pipeline_impl(
+    device: &wgpu::Device,
+    i: usize,
+    (module, layout, vs, fs): (&wgpu::ShaderModule, &wgpu::PipelineLayout, &str, &str),
+    samples: u32,
+    format: wgpu::TextureFormat,
+    toon_slot: bool,
 ) -> wgpu::RenderPipeline {
     let (pass, faces, lit, _) = pipe_kind(i);
     let vertex_attrs = wgpu::vertex_attr_array![
@@ -2149,6 +2459,33 @@ pub(super) fn mesh_pipeline(
         13 => Uint32x4,
         14 => Uint32x4,
     ];
+    let toon_attrs = [wgpu::VertexAttribute {
+        format: wgpu::VertexFormat::Uint8x4,
+        offset: 4,
+        shader_location: 15,
+    }];
+    let buffers_2 = [
+        wgpu::VertexBufferLayout {
+            array_stride: MESH_VERTEX_STRIDE,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &vertex_attrs,
+        },
+        wgpu::VertexBufferLayout {
+            array_stride: INSTANCE_STRIDE,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance_attrs,
+        },
+    ];
+    let buffers_3 = [
+        buffers_2[0].clone(),
+        buffers_2[1].clone(),
+        wgpu::VertexBufferLayout {
+            array_stride: super::toon::TOON_VERTEX_STRIDE,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &toon_attrs,
+        },
+    ];
+    let buffers: &[wgpu::VertexBufferLayout<'_>] = if toon_slot { &buffers_3 } else { &buffers_2 };
     crate::renderer::pipes::render(
         device,
         wgpu::RenderPipelineDescriptor {
@@ -2165,18 +2502,7 @@ pub(super) fn mesh_pipeline(
                 module,
                 entry_point: Some(vs),
                 compilation_options: Default::default(),
-                buffers: &[
-                    wgpu::VertexBufferLayout {
-                        array_stride: MESH_VERTEX_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &vertex_attrs,
-                    },
-                    wgpu::VertexBufferLayout {
-                        array_stride: INSTANCE_STRIDE,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: &instance_attrs,
-                    },
-                ],
+                buffers,
             },
             fragment: Some(wgpu::FragmentState {
                 module,

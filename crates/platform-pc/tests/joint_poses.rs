@@ -775,9 +775,10 @@ fn the_outline_follows_the_pose() {
     }
 }
 
-/// The console profiles take no such pose, as their consoles.
+/// The N64 takes no such pose, nor does its profile; the 3DS and its do
+/// (ADR 0114), and draw what the clip draws.
 #[test]
-fn console_profiles_take_no_joint_pose() {
+fn of_the_console_profiles_only_the_3ds_takes_a_joint_pose() {
     let _gpu = gpu();
     for profile in [SimProfile::N64, SimProfile::N3ds] {
         let Some(mut r) = headless(profile) else {
@@ -786,7 +787,13 @@ fn console_profiles_take_no_joint_pose() {
         r.upload_mesh(RIGID, rig(RIGID));
         r.begin_frame(Color::BLACK);
         let pose = joints(&r, RIGID, &sway(0.0));
-        assert_eq!(r.push_joint_pose(RIGID, &pose, None), None, "{profile:?}");
+        let given = r.push_joint_pose(RIGID, &pose, None);
+        assert_eq!(given.is_some(), profile == SimProfile::N3ds, "{profile:?}");
+        if let Some(a) = given {
+            let mut back = [Mat34::IDENTITY; trino_core::POSE_JOINTS];
+            let n = r.pose_joints(RIGID, &a, &mut back);
+            assert_eq!(back[..n], pose[..]);
+        }
         r.end_frame();
     }
 }

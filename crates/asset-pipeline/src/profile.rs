@@ -38,7 +38,8 @@ pub struct LeftOut {
     /// Logical paths (`models/x`), in bake order.
     pub assets: Vec<String>,
     /// What the bake makes from those and the manifest doesn't list: a
-    /// model's collision mesh (`collision/x`) and its graphs (`anim/x`).
+    /// model's collision mesh (`collision/x`), its graphs (`anim/x`) and its
+    /// faces (`face/x`).
     pub derived: Vec<String>,
 }
 
@@ -103,6 +104,13 @@ impl Profile {
                 && assets.contains(&def.model_path())
             {
                 derived.push(trino_scene::anim::blob_path(&name));
+            }
+        }
+        for (name, path) in trino_scene::face::face_files(project) {
+            if let Ok(def) = trino_scene::face::FaceDef::load(&path)
+                && assets.contains(&def.model_path())
+            {
+                derived.push(trino_scene::face::blob_path(&name));
             }
         }
         LeftOut {
@@ -172,6 +180,14 @@ impl Profile {
                     .and_then(|t| crate::particles::ParticlesDef::from_ron(&t));
                 if let Ok(def) = def {
                     needs.push((format!("particles/{name}"), def.sprite));
+                }
+            }
+        }
+        // A face draws these on the consoles, wherever its model is.
+        for (_, path) in trino_scene::face::face_files(project) {
+            if let Ok(def) = trino_scene::face::FaceDef::load(&path) {
+                for sprite in def.sprites() {
+                    needs.push((def.model_path(), sprite.to_string()));
                 }
             }
         }

@@ -386,6 +386,11 @@ pub struct MeshData {
     /// Foot IK chains (`IKCH`): the pelvis joint (or none) and up to two
     /// legs of `[hip, knee, foot]` joints.
     pub ik: Option<(Option<u8>, Vec<[u8; 3]>)>,
+    /// Helper joint rules (`HLPR`, issue #396): twist and bend correctives
+    /// evaluated after clips, layers and foot IK.
+    pub helpers: Vec<HelperRuleData>,
+    /// Spring chains and their colliders (`SPRG`, issue #399).
+    pub springs: Option<crate::springs::SpringData>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[u8; 4]>,
@@ -421,6 +426,13 @@ pub struct MeshData {
     /// Bake a box per joint (`JBND`, the manifest's `joint_bounds`): the
     /// vertices each joint owns, in its own space at the bind pose.
     pub joint_bounds: bool,
+    /// Per-vertex toon attributes (`[ramp_bias, line_width]`, glTF `_RAMP` /
+    /// `_LINE`) -> `TOON` (PC and Web only; written when any vertex differs
+    /// from `[128, 255]` or `toon_normals` is non-empty).
+    pub toon_attrs: Vec<[u8; 2]>,
+    /// Per-vertex welded smooth normals (`[nx, ny, nz]` snorm `i8`) -> `TOON`
+    /// with `TOON_FLAG_NORMALS` (PC and Web only, opt-in `outline_normals`).
+    pub toon_normals: Vec<[i8; 3]>,
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -474,11 +486,24 @@ impl MeshData {
         for n in &mut self.normals {
             n[0] = neg(n[0]);
         }
+        for n in &mut self.toon_normals {
+            n[0] = n[0].saturating_neg();
+        }
         for tri in self.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
         }
         for m in &mut self.markers {
             mirror_rows(&mut m.local);
+        }
+        for h in &mut self.helpers {
+            if let HelperRuleData::Bend { at, .. } = h {
+                for (_, off) in at {
+                    off[0] = neg(off[0]);
+                }
+            }
+        }
+        if let Some(s) = &mut self.springs {
+            s.mirror_x();
         }
         if let Some(skel) = &mut self.skeleton {
             for j in &mut skel.joints {
@@ -564,9 +589,195 @@ impl MeshData {
         permute(&mut self.blend, &order);
         permute(&mut self.wide, &order);
         permute(&mut self.slots, &order);
+        permute(&mut self.toon_attrs, &order);
+        permute(&mut self.toon_normals, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
+    }
+
+    /// Angle-weighted geometric face normals averaged over coincident vertex
+    /// positions (welded at 0.1 mm): smooth across hard edges and UV seams,
+    /// invariant to quad triangulation diagonals, and independent of
+    /// artist-edited shading normals (issue #400, ADR 0115).
+    pub fn welded_smooth_normals(&self) -> Vec<trino_core::Vec3> {
+        use std::collections::HashMap;
+        use trino_core::Vec3;
+        let key = |p: [f32; 3]| -> [i64; 3] {
+            [
+                (p[0] as f64 * 10_000.0).round() as i64,
+                (p[1] as f64 * 10_000.0).round() as i64,
+                (p[2] as f64 * 10_000.0).round() as i64,
+            ]
+        };
+        let mut accum: HashMap<[i64; 3], Vec3> = HashMap::with_capacity(self.positions.len());
+        for tri in self.indices.as_chunks::<3>().0 {
+            let pts = tri.map(|i| {
+                let p = self.positions[i as usize];
+                Vec3::new(p[0], p[1], p[2])
+            });
+            let fnrm = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            let flen2 = fnrm.dot(fnrm);
+            if flen2 <= 1e-12 {
+                continue;
+            }
+            let unit = fnrm * (1.0 / flen2.sqrt());
+            for corner in 0..3 {
+                let e1 = pts[(corner + 1) % 3] - pts[corner];
+                let e2 = pts[(corner + 2) % 3] - pts[corner];
+                let d1 = e1.dot(e1).sqrt();
+                let d2 = e2.dot(e2).sqrt();
+                if d1 <= 1e-8 || d2 <= 1e-8 {
+                    continue;
+                }
+                let cos_a = (e1.dot(e2) / (d1 * d2)).clamp(-1.0, 1.0);
+                let angle = cos_a.acos();
+                let k = key(self.positions[tri[corner] as usize]);
+                let entry = accum.entry(k).or_insert(Vec3::ZERO);
+                *entry += unit * angle;
+            }
+        }
+        self.positions
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let sum = accum.get(&key(p)).copied().unwrap_or(Vec3::ZERO);
+                let len2 = sum.dot(sum);
+                if len2 > 1e-12 {
+                    sum * (1.0 / len2.sqrt())
+                } else {
+                    let n = self.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+                    let v = Vec3::new(n[0], n[1], n[2]);
+                    let l2 = v.dot(v);
+                    if l2 > 1e-12 {
+                        v * (1.0 / l2.sqrt())
+                    } else {
+                        Vec3::new(0.0, 1.0, 0.0)
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Populate [`Self::toon_normals`] with welded smooth normals encoded as
+    /// snorm `[i8; 3]` for TMDL `TOON` (`TOON_FLAG_NORMALS`, PC/Web only).
+    pub fn compute_outline_normals(&mut self) {
+        self.toon_normals = self
+            .welded_smooth_normals()
+            .into_iter()
+            .map(trino_core::toon::encode_smooth_normal)
+            .collect();
+    }
+
+    /// Append a static inverted-hull outline shell as ordinary triangles
+    /// (console tier for `outline_hull`, issue #400, ADR 0115): vertices are
+    /// pushed outward along welded smooth normals by `width_cm * 0.01`
+    /// (modulated by `_LINE` if present), colored solid `hull.color`, keeping
+    /// rigid/smooth joint bindings, with reversed triangle winding so back
+    /// faces draw the outline.
+    pub fn append_outline_hull(&mut self, hull: OutlineHullDecl) -> Result<(), String> {
+        if !(hull.width_cm > 0.0 && hull.width_cm.is_finite()) || self.positions.is_empty() {
+            return Ok(());
+        }
+        let base_v = self.positions.len();
+        if base_v * 2 > u16::MAX as usize {
+            return Err(format!(
+                "outline_hull would double {base_v} vertices past the 65535 TMDL index limit"
+            ));
+        }
+        let smooth = self.welded_smooth_normals();
+        let width_m = hull.width_cm * 0.01;
+        let line_scales: Vec<f32> = (0..base_v)
+            .map(|i| self.toon_attrs.get(i).map_or(1.0, |a| a[1] as f32 / 255.0))
+            .collect();
+        let has_uvs = self.uvs.len() == base_v;
+        let has_blend = self.blend.len() == base_v;
+        let has_wide = self.wide.len() == base_v;
+        let has_slots = self.slots.len() == base_v;
+        let has_toon_attrs = self.toon_attrs.len() == base_v;
+        let has_toon_normals = self.toon_normals.len() == base_v;
+
+        self.positions.reserve(base_v);
+        self.normals.reserve(base_v);
+        self.colors.reserve(base_v);
+        for i in 0..base_v {
+            let p = self.positions[i];
+            let n = smooth[i];
+            let push = width_m * line_scales[i];
+            self.positions
+                .push([p[0] + n.x * push, p[1] + n.y * push, p[2] + n.z * push]);
+            self.normals.push([n.x, n.y, n.z]);
+            self.colors
+                .push([hull.color[0], hull.color[1], hull.color[2], 255]);
+        }
+        if has_uvs {
+            self.uvs.reserve(base_v);
+            for i in 0..base_v {
+                self.uvs.push(self.uvs[i]);
+            }
+        }
+        if has_blend {
+            self.blend.reserve(base_v);
+            for i in 0..base_v {
+                self.blend.push(self.blend[i]);
+            }
+        }
+        if has_wide {
+            self.wide.reserve(base_v);
+            for i in 0..base_v {
+                self.wide.push(self.wide[i]);
+            }
+        }
+        if has_slots {
+            self.slots.reserve(base_v);
+            for _ in 0..base_v {
+                self.slots.push(0);
+            }
+        }
+        if has_toon_attrs {
+            self.toon_attrs.reserve(base_v);
+            for i in 0..base_v {
+                self.toon_attrs.push(self.toon_attrs[i]);
+            }
+        }
+        if has_toon_normals {
+            self.toon_normals.reserve(base_v);
+            for i in 0..base_v {
+                self.toon_normals.push(self.toon_normals[i]);
+            }
+        }
+        if let Some(skel) = &mut self.skeleton {
+            skel.joint_of_vertex.reserve(base_v);
+            for i in 0..base_v {
+                skel.joint_of_vertex.push(skel.joint_of_vertex[i]);
+            }
+        }
+
+        let base_idx = self.indices.len();
+        let off = base_v as u32;
+        let src_tris: Vec<[u32; 3]> = self.indices.as_chunks::<3>().0.to_vec();
+        for [a, b, c] in src_tris {
+            // Skip triangles where every corner has zero `_LINE` width.
+            if line_scales[a as usize] == 0.0
+                && line_scales[b as usize] == 0.0
+                && line_scales[c as usize] == 0.0
+            {
+                continue;
+            }
+            // Inverted winding so back faces draw the outline.
+            self.indices.extend_from_slice(&[a + off, c + off, b + off]);
+        }
+        let added = self.indices.len() - base_idx;
+        if added > 0 && !self.submeshes.is_empty() && self.submeshes.len() < 8 {
+            self.submeshes.push(SubmeshData {
+                first_index: base_idx as u32,
+                index_count: added as u32,
+                texture: None,
+                material: trino_core::render3d::NO_MATERIAL,
+                name: None,
+            });
+        }
+        Ok(())
     }
 
     /// The `MRKR` body: the markers, checked against the format's limits.
@@ -648,6 +859,76 @@ impl MeshData {
         Ok(body)
     }
 
+    /// The `HLPR` body: helper joint rules checked against the format's limits.
+    fn encode_helpers(&self, joints: usize) -> Result<Vec<u8>, String> {
+        use trino_core::anim::helpers::{
+            BEND_FLAG_SCALE, KIND_BEND, KIND_TWIST, MAX_BEND_KEYS, MAX_HELPERS,
+        };
+        if self.helpers.len() > MAX_HELPERS {
+            return Err(format!(
+                "{} helper rules exceed the engine limit of {MAX_HELPERS}",
+                self.helpers.len()
+            ));
+        }
+        let mut body = (self.helpers.len() as u32).to_le_bytes().to_vec();
+        for rule in &self.helpers {
+            match rule {
+                HelperRuleData::Twist {
+                    target,
+                    from,
+                    axis,
+                    share,
+                } => {
+                    body.push(KIND_TWIST);
+                    body.push(*target);
+                    body.push(*from);
+                    body.push(*axis as u8);
+                    put_f32s(&mut body, &[*share]);
+                }
+                HelperRuleData::Bend {
+                    target,
+                    from,
+                    at,
+                    scale,
+                } => {
+                    if at.is_empty() || at.len() > MAX_BEND_KEYS {
+                        return Err(format!(
+                            "bend helper has {} angle keys (expected 1..={MAX_BEND_KEYS})",
+                            at.len()
+                        ));
+                    }
+                    if scale.len() > MAX_BEND_KEYS {
+                        return Err(format!(
+                            "bend helper has {} scale keys (expected 0..={MAX_BEND_KEYS})",
+                            scale.len()
+                        ));
+                    }
+                    let flags = if scale.is_empty() { 0 } else { BEND_FLAG_SCALE };
+                    body.push(KIND_BEND);
+                    body.push(*target);
+                    body.push(*from);
+                    body.push(flags);
+                    body.push(at.len() as u8);
+                    body.push(scale.len() as u8);
+                    for (ang, off) in at {
+                        put_f32s(&mut body, &[*ang, off[0], off[1], off[2]]);
+                    }
+                    for (ang, sc) in scale {
+                        put_f32s(&mut body, &[*ang, sc[0], sc[1], sc[2]]);
+                    }
+                }
+            }
+        }
+        if !trino_core::anim::helpers::check(&body, joints) {
+            return Err(
+                "helpers: invalid rule (out-of-range joint, self-driving, chained helper, \
+                 unsorted angles, or non-finite value)"
+                    .into(),
+            );
+        }
+        Ok(body)
+    }
+
     /// Serialize to TMDL (base arrays + `SKEL`/`ANIM` + `BNDS`).
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         if self.positions.is_empty() {
@@ -698,6 +979,13 @@ impl MeshData {
                     body.extend_from_slice(l);
                 }
                 section(&mut blob, b"IKCH", &body);
+            }
+            if !self.helpers.is_empty() {
+                let body = self.encode_helpers(skel.joints.len())?;
+                section(&mut blob, b"HLPR", &body);
+            }
+            if let Some(springs) = &self.springs {
+                section(&mut blob, b"SPRG", &springs.encode(skel)?);
             }
             if self.wide.iter().any(|r| r[3..].iter().any(|&w| w != 0)) {
                 if self.wide.len() != self.positions.len() {
@@ -829,6 +1117,45 @@ impl MeshData {
         }
         if self.joint_bounds {
             section(&mut blob, b"JBND", &self.encode_joint_bounds()?);
+        }
+        let has_toon_attrs = self.toon_attrs.iter().any(|&a| a != [128, 255]);
+        let has_toon_normals = !self.toon_normals.is_empty();
+        if has_toon_attrs || has_toon_normals {
+            let v = self.positions.len();
+            if !self.toon_attrs.is_empty() && self.toon_attrs.len() != v {
+                return Err(format!(
+                    "{} toon attributes for {v} vertices",
+                    self.toon_attrs.len()
+                ));
+            }
+            if has_toon_normals && self.toon_normals.len() != v {
+                return Err(format!(
+                    "{} toon smooth normals for {v} vertices",
+                    self.toon_normals.len()
+                ));
+            }
+            let flags: u32 = if has_toon_normals {
+                trino_core::toon::TOON_FLAG_NORMALS
+            } else {
+                0
+            };
+            let mut body = Vec::with_capacity(4 + v * 2 + if has_toon_normals { v * 3 } else { 0 });
+            body.extend_from_slice(&flags.to_le_bytes());
+            if self.toon_attrs.is_empty() {
+                for _ in 0..v {
+                    body.extend_from_slice(&[128, 255]);
+                }
+            } else {
+                for a in &self.toon_attrs {
+                    body.extend_from_slice(a);
+                }
+            }
+            if has_toon_normals {
+                for n in &self.toon_normals {
+                    body.extend_from_slice(&[n[0] as u8, n[1] as u8, n[2] as u8]);
+                }
+            }
+            section(&mut blob, b"TOON", &body);
         }
 
         // Bounds over the bind pose and every sampled frame, evaluated by
@@ -1094,6 +1421,21 @@ pub struct ModelOptions {
     pub anim_compression: Option<crate::anim_compress::Bounds>,
     /// Foot IK chains by joint name (`IKCH`).
     pub ik: Option<IkDecl>,
+    /// Explicit helper joint rules by helper joint name (`HLPR`, issue #396).
+    pub helpers: std::collections::BTreeMap<String, HelperDecl>,
+    /// Add ready-made helper rules for standard VRM 1.0 humanoid helper names
+    /// present in the skeleton (`twist_forearm_l/r`, `twist_upperarm_l/r`,
+    /// `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`, `help_shoulder_l/r`).
+    /// Explicit rules in [`helpers`](Self::helpers) override them.
+    pub humanoid_helpers: bool,
+    /// Whether this target bakes `HLPR` (PC and Web: `true`; consoles: `false`).
+    pub bake_helpers: bool,
+    /// Spring chains by name (`SPRG`, issue #399).
+    pub springs: std::collections::BTreeMap<String, crate::springs::SpringDecl>,
+    /// The body's shapes the chains stay out of, by group.
+    pub colliders: std::collections::BTreeMap<String, Vec<crate::springs::ColliderDecl>>,
+    /// Whether this target bakes `SPRG` (all but the N64).
+    pub bake_springs: bool,
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
@@ -1115,6 +1457,25 @@ pub struct ModelOptions {
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
+    /// Write the PC/Web `TOON` section when `_RAMP`/`_LINE` attributes or
+    /// `outline_normals` are present. `false` for console bakes (N64, 3DS).
+    pub write_toon: bool,
+    /// Compute welded smooth normals averaged over coincident positions and
+    /// store them in TMDL `TOON` (`TOON_FLAG_NORMALS`, PC/Web only, issue #400).
+    pub outline_normals: bool,
+    /// Optional baked inverted-hull outline shell appended as ordinary
+    /// triangles on console bakes (N64 / 3DS, issue #400).
+    pub outline_hull: Option<OutlineHullDecl>,
+}
+
+/// Console baked inverted-hull outline (`[models.*] outline_hull`, issue #400).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineHullDecl {
+    /// Outward push along welded smooth normals, in centimeters (e.g. `0.8`).
+    pub width_cm: f32,
+    /// Solid vertex color `[r, g, b]` of the baked hull.
+    pub color: [u8; 3],
 }
 
 impl Default for ModelOptions {
@@ -1132,10 +1493,19 @@ impl Default for ModelOptions {
             events: Default::default(),
             anim_compression: None,
             ik: None,
+            helpers: Default::default(),
+            humanoid_helpers: false,
+            bake_helpers: true,
+            springs: Default::default(),
+            colliders: Default::default(),
+            bake_springs: true,
             mirror_x: false,
             submeshes: false,
             textures: Default::default(),
             joint_bounds: false,
+            write_toon: true,
+            outline_normals: false,
+            outline_hull: None,
         }
     }
 }
@@ -1167,6 +1537,95 @@ pub struct IkDecl {
     pub left: Option<[String; 3]>,
     #[serde(default)]
     pub right: Option<[String; 3]>,
+}
+
+/// One helper joint rule in `[models.<name>.helpers]` (issue #396, ADR 0114).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum HelperDecl {
+    /// Extract a share of `from`'s local twist around `axis` (`"x"|"y"|"z"`).
+    Twist {
+        from: String,
+        axis: String,
+        share: f32,
+    },
+    /// Look up `from`'s bend angle (degrees) for a local translation offset
+    /// (cm) and an optional scale multiplier.
+    Bend {
+        from: String,
+        at: Vec<(f32, [f32; 3])>,
+        #[serde(default)]
+        scale: Vec<(f32, [f32; 3])>,
+    },
+}
+
+impl HelperDecl {
+    pub fn from_joint(&self) -> &str {
+        match self {
+            HelperDecl::Twist { from, .. } | HelperDecl::Bend { from, .. } => from,
+        }
+    }
+}
+
+/// Resolved helper joint rule ready to bake into TMDL `HLPR`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HelperRuleData {
+    Twist {
+        target: u8,
+        from: u8,
+        axis: trino_core::anim::helpers::TwistAxis,
+        share: f32,
+    },
+    Bend {
+        target: u8,
+        from: u8,
+        /// `(angle_rad, offset_m)` strictly ascending by angle.
+        at: Vec<(f32, [f32; 3])>,
+        /// Optional `(angle_rad, scale)` strictly ascending by angle.
+        scale: Vec<(f32, [f32; 3])>,
+    },
+}
+
+/// Ready-made rules for standard VRM 1.0 humanoid helper joints
+/// (`humanoid_helpers = true`), in the standard skeleton's axes: a joint's
+/// `+Y` runs along its bone and a turn about `+X` bends it, toward `+Z`
+/// (elbow and knee alike). A skeleton with other axes writes its own rules.
+///
+/// - Twists read the turn about the bone. The upper arm's is negative: its
+///   helper hangs from the arm that turns, and takes half of it back.
+/// - An elbow and a knee move out of the bend, along the outside of the
+///   angle between the two bones: `y (1 - cos a) - z sin a`.
+/// - A wrist and a shoulder bend to every side, so theirs only go along the
+///   bone, which no side changes.
+pub fn humanoid_helper_rules() -> Vec<(&'static str, HelperDecl)> {
+    let twist = |from: &str, share: f32| HelperDecl::Twist {
+        from: from.into(),
+        axis: "y".into(),
+        share,
+    };
+    let bend = |from: &str, at: [(f32, [f32; 3]); 2]| HelperDecl::Bend {
+        from: from.into(),
+        at: [(0.0, [0.0; 3])].into_iter().chain(at).collect(),
+        scale: Vec::new(),
+    };
+    let elbow = [(90.0, [0.0, 0.6, -0.6]), (150.0, [0.0, 1.7, -0.5])];
+    let knee = [(90.0, [0.0, 0.8, -0.8]), (150.0, [0.0, 2.1, -0.6])];
+    let wrist = [(60.0, [0.0, 0.2, 0.0]), (90.0, [0.0, 0.4, 0.0])];
+    let shoulder = [(90.0, [0.0, 0.8, 0.0]), (150.0, [0.0, 1.4, 0.0])];
+    vec![
+        ("twist_forearm_l", twist("leftHand", 0.5)),
+        ("twist_forearm_r", twist("rightHand", 0.5)),
+        ("twist_upperarm_l", twist("leftUpperArm", -0.5)),
+        ("twist_upperarm_r", twist("rightUpperArm", -0.5)),
+        ("help_elbow_l", bend("leftLowerArm", elbow)),
+        ("help_elbow_r", bend("rightLowerArm", elbow)),
+        ("help_knee_l", bend("leftLowerLeg", knee)),
+        ("help_knee_r", bend("rightLowerLeg", knee)),
+        ("help_wrist_l", bend("leftHand", wrist)),
+        ("help_wrist_r", bend("rightHand", wrist)),
+        ("help_shoulder_l", bend("leftUpperArm", shoulder)),
+        ("help_shoulder_r", bend("rightUpperArm", shoulder)),
+    ]
 }
 
 /// Convert a model master into a TMDL blob with default options.
@@ -1215,6 +1674,16 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     }
     data.anim_compression = opts.anim_compression;
     data.joint_bounds = opts.joint_bounds;
+    if opts.write_toon && opts.outline_normals {
+        data.compute_outline_normals();
+    }
+    if let Some(hull) = opts.outline_hull {
+        data.append_outline_hull(hull).map_err(|e| err(&e))?;
+    }
+    if !opts.write_toon {
+        data.toon_attrs.clear();
+        data.toon_normals.clear();
+    }
     data.encode().map_err(|e| err(&e))
 }
 
@@ -1305,6 +1774,20 @@ pub fn apply_clip_meta(data: &mut MeshData, opts: &ModelOptions) -> Result<(), S
         }
         data.ik = Some((pelvis, legs));
     }
+    if opts.bake_helpers && (!opts.helpers.is_empty() || opts.humanoid_helpers) {
+        resolve_helpers(data, opts)?;
+    }
+    if opts.bake_springs && !opts.springs.is_empty() {
+        let skel = data.skeleton.as_ref().ok_or("springs need a skeleton")?;
+        let (names, mirror) = (&data.joint_names, opts.mirror_x);
+        data.springs = Some(crate::springs::resolve(
+            skel,
+            names,
+            &opts.springs,
+            &opts.colliders,
+            mirror,
+        )?);
+    }
     if opts.root_motion.is_empty() && opts.events.is_empty() {
         return Ok(());
     }
@@ -1358,6 +1841,147 @@ pub fn apply_clip_meta(data: &mut MeshData, opts: &ModelOptions) -> Result<(), S
             clip.root = Some(extract_root_motion(&mut clip.frames, root));
         }
     }
+    Ok(())
+}
+
+/// Resolve `[models.<name>.helpers]` and `humanoid_helpers` into joint-index
+/// rules on `data.helpers`.
+fn resolve_helpers(data: &mut MeshData, opts: &ModelOptions) -> Result<(), String> {
+    use std::collections::{BTreeMap, HashSet};
+    use trino_core::anim::helpers::{MAX_BEND_KEYS, MAX_HELPERS, TwistAxis};
+
+    if data.skeleton.is_none() {
+        return Err(if opts.helpers.is_empty() {
+            "humanoid_helpers needs a skeleton".into()
+        } else {
+            "helpers need a skeleton".into()
+        });
+    }
+    let names = &data.joint_names;
+    let find = |role: &str, n: &str| {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| i as u8)
+            .ok_or_else(|| {
+                format!(
+                    "helpers: {role} joint `{n}` is not in this model (joints: {})",
+                    names.join(", ")
+                )
+            })
+    };
+
+    let mut effective: BTreeMap<String, HelperDecl> = BTreeMap::new();
+    if opts.humanoid_helpers {
+        for (helper_name, decl) in humanoid_helper_rules() {
+            if names.iter().any(|j| j == helper_name)
+                && names.iter().any(|j| j == decl.from_joint())
+            {
+                effective.insert(helper_name.to_string(), decl);
+            }
+        }
+    }
+    for (k, v) in &opts.helpers {
+        effective.insert(k.clone(), v.clone());
+    }
+    if effective.is_empty() {
+        return Ok(());
+    }
+    if effective.len() > MAX_HELPERS {
+        return Err(format!(
+            "helpers: {} rules exceed the engine limit of {MAX_HELPERS}",
+            effective.len()
+        ));
+    }
+
+    let targets: HashSet<&str> = effective.keys().map(String::as_str).collect();
+    let mut rules = Vec::with_capacity(effective.len());
+    for (helper_name, decl) in &effective {
+        let target = find("helper", helper_name)?;
+        let from_name = decl.from_joint();
+        let from = find("source", from_name)?;
+        if target == from {
+            return Err(format!(
+                "helpers: `{helper_name}` cannot drive itself (`from = \"{from_name}\"`)"
+            ));
+        }
+        if targets.contains(from_name) {
+            return Err(format!(
+                "helpers: `{helper_name}` reads from `{from_name}`, which is itself a helper"
+            ));
+        }
+        match decl {
+            HelperDecl::Twist { axis, share, .. } => {
+                let axis = TwistAxis::parse(axis).ok_or_else(|| {
+                    format!(
+                        "helpers: `{helper_name}` has unknown axis `{axis}` (expected \"x\", \"y\" or \"z\")"
+                    )
+                })?;
+                if !share.is_finite() {
+                    return Err(format!("helpers: `{helper_name}` has non-finite share"));
+                }
+                rules.push(HelperRuleData::Twist {
+                    target,
+                    from,
+                    axis,
+                    share: *share,
+                });
+            }
+            HelperDecl::Bend { at, scale, .. } => {
+                if at.is_empty() || at.len() > MAX_BEND_KEYS {
+                    return Err(format!(
+                        "helpers: `{helper_name}` has {} `at` entries (expected 1..={MAX_BEND_KEYS})",
+                        at.len()
+                    ));
+                }
+                if scale.len() > MAX_BEND_KEYS {
+                    return Err(format!(
+                        "helpers: `{helper_name}` has {} `scale` entries (expected 0..={MAX_BEND_KEYS})",
+                        scale.len()
+                    ));
+                }
+                let convert = |table: &[(f32, [f32; 3])],
+                               field: &str,
+                               to_meters: bool|
+                 -> Result<Vec<(f32, [f32; 3])>, String> {
+                    let mut out = Vec::with_capacity(table.len());
+                    let mut prev = -1.0f32;
+                    for (i, &(deg, vals)) in table.iter().enumerate() {
+                        if !deg.is_finite() || !vals.iter().all(|v| v.is_finite()) {
+                            return Err(format!(
+                                "helpers: `{helper_name}`.{field} has a non-finite value"
+                            ));
+                        }
+                        if deg < 0.0 || (i > 0 && deg <= prev) {
+                            return Err(format!(
+                                "helpers: `{helper_name}`.{field} angles must be non-negative and strictly ascending"
+                            ));
+                        }
+                        prev = deg;
+                        let mut v = if to_meters {
+                            [vals[0] * 0.01, vals[1] * 0.01, vals[2] * 0.01]
+                        } else {
+                            vals
+                        };
+                        if to_meters && opts.mirror_x {
+                            v[0] = neg(v[0]);
+                        }
+                        out.push((deg.to_radians(), v));
+                    }
+                    Ok(out)
+                };
+                let at_rad = convert(at, "at", true)?;
+                let scale_rad = convert(scale, "scale", false)?;
+                rules.push(HelperRuleData::Bend {
+                    target,
+                    from,
+                    at: at_rad,
+                    scale: scale_rad,
+                });
+            }
+        }
+    }
+    data.helpers = rules;
     Ok(())
 }
 
@@ -1488,6 +2112,39 @@ pub fn joints(path: &Path, opts: &ModelOptions) -> Result<Vec<trino_scene::anim:
         .collect())
 }
 
+/// The skeleton's joints with their bind matrices (TMDL order): what a face
+/// resolves its joint names and rest axes against (ADR 0117). No joints for
+/// a model without a skeleton or a fake object.
+pub fn face_model(
+    path: &Path,
+    opts: &ModelOptions,
+) -> Result<trino_scene::face::FaceModel, String> {
+    let mut out = trino_scene::face::FaceModel {
+        joints: Vec::new(),
+        mirror_x: opts.mirror_x,
+    };
+    if path.to_string_lossy().ends_with(".prim.ron") {
+        return Ok(out);
+    }
+    let data = load_gltf(path, opts)?;
+    let Some(skel) = data.skeleton.as_ref() else {
+        return Ok(out);
+    };
+    out.joints = data
+        .joint_names
+        .iter()
+        .zip(&skel.joints)
+        .enumerate()
+        .map(|(j, (name, joint))| trino_scene::face::FaceJoint {
+            name: name.clone(),
+            parent: (joint.parent >= 0 && (joint.parent as usize) < j)
+                .then_some(joint.parent as usize),
+            inverse_bind: joint.inverse_bind,
+        })
+        .collect();
+    Ok(out)
+}
+
 /// Interpolation-aware sample of a keyframed channel at time `t`.
 fn sample_channel<const N: usize>(
     times: &[f32],
@@ -1570,6 +2227,56 @@ fn read_slots<'s>(
             }
         })
         .collect()
+}
+
+/// Read a per-vertex `0..=1` float or `0..=255` byte scalar custom attribute
+/// (`_RAMP` or `_LINE`, where the `gltf` crate drops the leading underscore:
+/// `Semantic::Extras("RAMP")`). Returns `default` for every vertex when absent.
+fn read_toon_scalar<'s>(
+    primitive: &gltf::Primitive,
+    extra: &str,
+    default: u8,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Vec<u8>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras(extra.into())) else {
+        return Ok(vec![default; count]);
+    };
+    if acc.dimensions() != Dimensions::Scalar {
+        return Err(format!("`_{extra}` must be a SCALAR attribute"));
+    }
+    if acc.count() != count {
+        return Err(format!(
+            "`_{extra}` has {} values for {count} vertices",
+            acc.count()
+        ));
+    }
+    let normalized = acc.normalized();
+    let out: Option<Vec<u8>> = match acc.data_type() {
+        DataType::F32 => {
+            Iter::<f32>::new(acc, buf).map(|it| it.map(trino_core::Ramp::byte_from_unit).collect())
+        }
+        DataType::U8 => Iter::<u8>::new(acc, buf).map(|it| it.collect()),
+        DataType::U16 => Iter::<u16>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    ((v as f32 / 65535.0) * 255.0 + 0.5) as u8
+                } else {
+                    v.min(255) as u8
+                }
+            })
+            .collect()
+        }),
+        DataType::I8 => Iter::<i8>::new(acc, buf).map(|it| it.map(|v| v.max(0) as u8).collect()),
+        DataType::I16 => {
+            Iter::<i16>::new(acc, buf).map(|it| it.map(|v| v.clamp(0, 255) as u8).collect())
+        }
+        DataType::U32 => {
+            Iter::<u32>::new(acc, buf).map(|it| it.map(|v| v.min(255) as u8).collect())
+        }
+    };
+    out.ok_or_else(|| format!("`_{extra}` accessor has no readable data"))
 }
 
 fn node_trs(node: &gltf::Node) -> Trs {
@@ -1825,6 +2532,10 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 return Err(err(&"attribute counts do not match POSITION count"));
             }
             let prim_slots = read_slots(&primitive, buf, prim_pos.len()).map_err(|e| err(&e))?;
+            let prim_ramp = read_toon_scalar(&primitive, "RAMP", 128, buf, prim_pos.len())
+                .map_err(|e| err(&e))?;
+            let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
+                .map_err(|e| err(&e))?;
 
             // Joint per vertex.
             if rigged {
@@ -1907,6 +2618,8 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .extend(prim_nrm.iter().map(|n| mat_dir(&xform, *n)));
             data.colors.extend(prim_col);
             data.slots.extend(prim_slots);
+            data.toon_attrs
+                .extend(prim_ramp.into_iter().zip(prim_line).map(|(r, l)| [r, l]));
             if prim_uv.len() == prim_pos.len() {
                 data.uvs.extend(prim_uv);
             } else {
@@ -2504,5 +3217,91 @@ mod tests {
         // Involution: mirroring twice returns the original transform.
         mirrored.mirror_x();
         assert_eq!(mirrored, orig);
+    }
+
+    #[test]
+    fn outline_normals_weld_hard_edges_ignoring_edited_shading_normals() {
+        // A hard-edged box (24 vertices, 12 triangles): duplicate vertices at
+        // each of the 8 corners have perpendicular face normals, and we
+        // overwrite shading normals with +Y to mimic edited face normals.
+        let mut data = crate::primitive::Primitive::default().build();
+        let plain_blob = data.encode().unwrap();
+        assert!(!Mesh::from_tmdl(&plain_blob).unwrap().has_toon());
+
+        data.normals.fill([0.0, 1.0, 0.0]);
+        data.compute_outline_normals();
+        let blob = data.encode().unwrap();
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(mesh.has_toon() && mesh.has_toon_normals());
+        // Every corner's welded smooth normal points outward along the corner
+        // diagonal (±1/√3, ±1/√3, ±1/√3), matching sign of position.
+        let inv_sqrt3 = 1.0 / 3.0f32.sqrt();
+        for i in 0..mesh.vertex_count {
+            let p = mesh.position(i);
+            let n = mesh.outline_normal(i);
+            for (pc, nc) in [(p.x, n.x), (p.y, n.y), (p.z, n.z)] {
+                let want = if pc >= 0.0 { inv_sqrt3 } else { -inv_sqrt3 };
+                assert!(
+                    (nc - want).abs() < 0.03,
+                    "v{i}: pos={p:?} smooth={n:?} want={want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn outline_hull_appends_inverted_shell_keeping_joints_and_line_mask() {
+        let mut data = crate::rig::chain(3, 8, 6, 1.0, crate::rig::Binding::Rigid, 4);
+        let base_verts = data.positions.len();
+        let base_tris = data.indices.len() / 3;
+        data.toon_attrs = vec![[128, 255]; base_verts];
+        data.append_outline_hull(OutlineHullDecl {
+            width_cm: 0.8,
+            color: [42, 28, 32],
+        })
+        .unwrap();
+        assert_eq!(data.positions.len(), base_verts * 2);
+        assert_eq!(data.indices.len() / 3, base_tris * 2);
+        let skel = data.skeleton.as_ref().unwrap();
+        assert_eq!(skel.joint_of_vertex.len(), base_verts * 2);
+        for i in 0..base_verts {
+            assert_eq!(
+                skel.joint_of_vertex[base_verts + i],
+                skel.joint_of_vertex[i]
+            );
+            assert_eq!(data.colors[base_verts + i], [42, 28, 32, 255]);
+            // Hull vertex moved outward by ~0.8 cm.
+            let a = data.positions[i];
+            let b = data.positions[base_verts + i];
+            let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+            assert!((d - 0.008).abs() < 1e-4, "v{i}: push={d}");
+        }
+        // Console bake strips TOON while keeping the baked hull triangles.
+        data.toon_attrs.clear();
+        data.toon_normals.clear();
+        let blob = data.encode().unwrap();
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(!mesh.has_toon());
+        assert_eq!(mesh.index_count / 3, base_tris * 2);
+    }
+
+    #[test]
+    fn model_decl_options_split_pc_web_toon_and_console_hull() {
+        let m: crate::manifest::ModelDecl = toml::from_str(
+            r#"
+            file = "models/hero.glb"
+            outline_normals = true
+            outline_hull = { width_cm = 0.8, color = [42, 28, 32] }
+            "#,
+        )
+        .unwrap();
+        let pc = m.options_for(crate::Platform::Pc, "hero");
+        assert!(pc.write_toon && pc.outline_normals && pc.outline_hull.is_none());
+        let web = m.options_for(crate::Platform::Web, "hero");
+        assert!(web.write_toon && web.outline_normals && web.outline_hull.is_none());
+        let n64 = m.options_for(crate::Platform::N64, "hero");
+        assert!(!n64.write_toon && !n64.outline_normals && n64.outline_hull.is_some());
+        let n3ds = m.options_for(crate::Platform::N3ds, "hero");
+        assert!(!n3ds.write_toon && !n3ds.outline_normals && n3ds.outline_hull.is_some());
     }
 }

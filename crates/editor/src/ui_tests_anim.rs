@@ -624,3 +624,96 @@ fn animation_tab_follows_what_is_selected() {
     crate::layout_audit::assert_clean(&mut h, size, true, "Animation tab after following");
     leave_temp_project(&repo);
 }
+
+/// The Animation tab's Face panel (issue #397): sliders per expression,
+/// gaze pad, automatic life on/off, both tiers side by side, and a clean
+/// layout at 960x600.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn animation_face_panel_drives_expressions_gaze_life_and_is_clean_at_960() {
+    let size = egui::vec2(960.0, 600.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app(size) else {
+        return;
+    };
+    std::fs::create_dir_all("assets/art").unwrap();
+    std::fs::write(
+        "assets/art/strider.face.ron",
+        r#"(
+    model: "models/strider",
+    head: "head",
+    poses: {
+        "blink_l": { "arm_l": (turn: (25, 0, 0)) },
+        "blink_r": { "arm_r": (turn: (25, 0, 0)) },
+        "joy": { "head": (turn: (-10, 0, 0)) },
+        "a": { "head": (turn: (12, 0, 0)) },
+    },
+    gaze: (left: "arm_l", right: "arm_r", yaw: 28, pitch: 20),
+    eyes: { "neutral": "sprites/player", "blink": "sprites/hero", "joy": "sprites/coin" },
+    mouth: { "neutral": "sprites/ground", "a": "sprites/brick" },
+)"#,
+    )
+    .unwrap();
+
+    h.state_mut().anim.model = Some("models/strider".into());
+    h.state_mut().anim.mode = AnimMode::Face;
+    h.state_mut().cmds.push(Cmd::FocusTab(Tab::Animation));
+    h.run_steps(8);
+
+    // Loaded face with sliders and no errors.
+    assert_eq!(h.state().anim.face.face_name.as_deref(), Some("strider"));
+    assert!(
+        h.state().anim.face.error.is_none(),
+        "{:?}",
+        h.state().anim.face.error
+    );
+    assert_eq!(h.state().anim.face.weights.len(), 4);
+    assert!(h.query_by_label("Gaze pad").is_some(), "gaze pad present");
+    assert!(
+        h.query_by_label("Automatic life").is_some(),
+        "life toggle present"
+    );
+    assert!(h.query_by_label("Face joy").is_some(), "joy slider present");
+
+    // Layout audit at 960x600.
+    crate::layout_audit::assert_clean(&mut h, size, true, "Animation face at 960x600");
+
+    // Driving a slider updates the runtime Face and the console cell pick.
+    if let Some((_, w)) = h
+        .state_mut()
+        .anim
+        .face
+        .weights
+        .iter_mut()
+        .find(|(n, _)| n == "joy")
+    {
+        *w = 0.9;
+    }
+    h.run_steps(3);
+    assert!(
+        (h.state().anim.face.face.weight(trino_core::Expr::JOY) - 0.9).abs() < 1e-4,
+        "joy weight reaches runtime Face"
+    );
+    let (_, eye_cell, _) = h.state().anim.face.active_cell_names();
+    assert_eq!(eye_cell, "joy", "console tier switches to joy cell");
+
+    // Clicking the life toggle turns automatic life on.
+    click(&mut h, "Automatic life");
+    h.run_steps(3);
+    assert!(h.state().anim.face.life);
+    assert!(h.state().anim.face.face.is_alive());
+
+    // Switching console look to 3DS updates the tier header.
+    click(&mut h, "3DS");
+    h.run_steps(2);
+    assert_eq!(
+        h.state().anim.face.console_profile,
+        trino_platform_pc::SimProfile::N3ds
+    );
+
+    // Clicking Reset zeroes sliders and gaze.
+    click(&mut h, "Reset");
+    h.run_steps(2);
+    assert!(h.state().anim.face.weights.iter().all(|(_, w)| *w == 0.0));
+
+    leave_temp_project(&repo);
+}

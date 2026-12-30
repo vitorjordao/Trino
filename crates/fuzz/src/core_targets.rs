@@ -102,6 +102,56 @@ pub fn tmdl(data: &[u8]) {
     }
     keep((mesh.submesh_draws(), layout.submesh_count()));
     keep(mesh.ik_chains());
+    keep(mesh.helper_count());
+    keep(mesh.without_helpers().helper_count());
+    if let Some(rig) = mesh.spring_rig() {
+        keep((
+            rig.skel_joints(),
+            rig.collider_count(),
+            rig.chain_count(),
+            rig.moving_joints(),
+        ));
+        for i in 0..rig.collider_count() {
+            keep(rig.collider(i));
+        }
+        for c in rig.chains() {
+            keep((
+                c.collider_mask,
+                c.stiffness,
+                c.gravity,
+                c.drag,
+                c.radius,
+                c.joints().len(),
+            ));
+            for k in 0..c.joints().len() {
+                keep(c.segment(k));
+            }
+        }
+        let mut joints = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
+        let n = mesh.pose_world(None, &mut joints);
+        if n == rig.skel_joints() {
+            let mut s = trino_core::anim::Springs::<16>::new();
+            s.update(
+                &rig,
+                &mut joints[..n],
+                &Mat34::IDENTITY,
+                trino_core::Vec3::new(0.2, 0.0, 0.0),
+                1.0 / 60.0,
+            );
+            s.update(
+                &rig,
+                &mut joints[..n],
+                &Mat34::from_trs(
+                    trino_core::Vec3::new(0.1, 0.0, 0.0),
+                    trino_core::Quat::IDENTITY,
+                    trino_core::Vec3::ONE,
+                ),
+                trino_core::Vec3::ZERO,
+                1.0 / 30.0,
+            );
+            keep(joints[0]);
+        }
+    }
     for k in mesh.markers() {
         keep(mesh.marker(k.name));
         keep(mesh.marker_world(k.name, None, &Mat34::IDENTITY));
@@ -986,6 +1036,64 @@ pub fn tang(data: &[u8]) {
         assert_eq!(a.events().as_slice(), b.events().as_slice());
         keep((c.digest(), c.pose(&t).digest()));
     }
+}
+
+/// TFAC (issue #397): parse, read every accessor, run `Face::update`,
+/// `apply` on a joint slice, `cell_eyes`, `cell_mouth` and `clip_event`.
+pub fn tfac(data: &[u8]) {
+    use trino_core::{EventId, Expr, ExprId, Face, FaceRig, Mat34, Vec3, Vowel};
+    let Ok(rig) = FaceRig::parse(data) else {
+        return;
+    };
+    keep((
+        rig.flags(),
+        rig.model(),
+        rig.joint_count(),
+        rig.head_joint(),
+        rig.distance(),
+        rig.life(),
+        rig.gaze_limits(),
+        rig.head_rest(),
+        rig.head_inverse(),
+        rig.head_position(),
+        rig.face_joint_count(),
+    ));
+    for i in 0..rig.face_joint_count() {
+        keep(rig.face_joint(i));
+    }
+    keep((
+        rig.has_pose(Expr::JOY),
+        rig.eye_cell(Expr::JOY),
+        rig.mouth_cell(Vowel::A.expr()),
+        rig.event(EventId::from_name("face:joy:0.7:0.2")),
+    ));
+    let mut face = Face::new(7);
+    face.set(Expr::JOY, 0.7);
+    face.fade(Expr::SURPRISE, 0.5, 0.2);
+    face.speak(Vowel::A, 0.8);
+    face.look_at(Vec3::new(1.0, 1.5, 2.0));
+    let head = Mat34::IDENTITY;
+    for dt in [0.0, 0.016, 0.1, 0.5, f32::NAN] {
+        face.update(&rig, &head, dt);
+    }
+    face.set(Expr::BLINK_L, 1.0);
+    face.set(Expr::BLINK_R, 0.6);
+    face.event("face:anger:0.4:0.1");
+    face.clip_event(&rig, EventId::from_name("face:joy:0.7:0.2"));
+    keep((
+        face.gaze(),
+        face.blinking(),
+        face.closed(Expr::BLINK_L),
+        face.cell_eyes(&rig),
+        face.cell_mouth(&rig),
+        face.weight(ExprId::from_name("joy")),
+    ));
+    let mut joints = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
+    let n = rig.joint_count().min(joints.len());
+    keep(face.apply(&rig, &mut joints[..n]));
+    face.life(false);
+    face.look_ahead();
+    face.update(&rig, &head, 0.05);
 }
 
 /// TLUT: the grade, applied to a few colors.

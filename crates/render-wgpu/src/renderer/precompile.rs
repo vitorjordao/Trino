@@ -28,7 +28,7 @@ use super::family::{Family, Filler};
 use super::{MSAA_SAMPLES, SCENE_PIPES, WATER_PIPES, WaterGpu, scene_pipelines, upscale};
 use super::{
     OFFSCREEN_FORMAT, SceneSources, StereoView, ao, atmosphere, blend, cvd, depth_blit, gpu_tnl,
-    lamp_map, linear, post, shadow, shadow_map, stereo,
+    lamp_map, linear, post, shadow, shadow_map, stereo, toon,
 };
 use web_time::Instant;
 
@@ -80,6 +80,8 @@ pub(crate) enum JobKind {
     /// An effect's composite over a scene of linear light (`true`: over the
     /// multisampled depth).
     Over(Effect, bool),
+    /// Toon shading pipelines (issue #400, ADR 0115).
+    Toon(toon::Variant),
 }
 
 /// A full-screen effect the post stack's scene goes through.
@@ -98,6 +100,7 @@ impl JobKind {
             JobKind::Hdr(_) | JobKind::HdrGpu(_) | JobKind::Post | JobKind::Over(..) => true,
             JobKind::Atmosphere(hdr, _) | JobKind::Blend(_, hdr, _) => hdr,
             JobKind::Linear(v) => v.hdr,
+            JobKind::Toon(v) => v.hdr,
             // (Named one by one: a new kind has to say.)
             JobKind::Scene
             | JobKind::MsScene
@@ -126,7 +129,8 @@ impl JobKind {
             | JobKind::GpuTnl
             | JobKind::GpuTnlMs
             | JobKind::WaterMs
-            | JobKind::Linear(_) => true,
+            | JobKind::Linear(_)
+            | JobKind::Toon(_) => true,
             JobKind::Blend(part, ..) => part != blend::Part::Copies,
             // (Named one by one: a new kind has to say.)
             JobKind::Ao(_)
@@ -178,6 +182,7 @@ pub(crate) enum Built {
     OverAo(bool, Box<ao::OverAo>),
     OverShadowMap(bool, Box<blend::Over>),
     OverAtmosphere(bool, Box<blend::Over>),
+    Toon(toon::Variant, Box<toon::ToonPipes>),
 }
 
 impl Built {
@@ -195,6 +200,7 @@ impl Built {
                 .collect(),
             Built::WaterMs(_, p) => vec![p.filler()],
             Built::Linear(_, p) => p.families().into(),
+            Built::Toon(_, p) => p.families().into(),
             Built::Blend(_, _, part) => part.families(),
             _ => Vec::new(),
         }
@@ -236,6 +242,8 @@ pub(crate) struct Inputs {
     pub linear: Option<linear::LinearSource>,
     /// The linear blend's, where the request asks for it.
     pub blend: Option<blend::BlendSource>,
+    /// The toon shading layouts, where the request asks for it.
+    pub toon: Option<toon::ToonSource>,
     /// The families the renderer has for a job: it fills those and builds
     /// none. Read by the workers; a paced warm-up asks the renderer.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -372,6 +380,11 @@ pub(crate) fn build(kind: JobKind, i: &Inputs) -> Built {
                     Built::OverAtmosphere(ms, Box::new(atmosphere::over(d, ms, webgl2, i.float)))
                 }
             }
+        }
+        JobKind::Toon(v) => {
+            let src = i.toon.as_ref().expect("planned only with toon asked for");
+            let shaders = src.shaders(d, v.linear, v.blend);
+            Built::Toon(v, Box::new(src.build(d, &shaders, v, i.float)))
         }
     }
 }

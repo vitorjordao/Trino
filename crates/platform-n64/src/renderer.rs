@@ -2103,6 +2103,10 @@ impl Renderer for N64Renderer {
         self.charge(t0, |s| &mut s.sprites);
     }
 
+    fn camera_eye(&self) -> Option<trino_core::Vec3> {
+        Some(self.camera.eye)
+    }
+
     fn set_camera(&mut self, camera: &Camera3) {
         self.flush_model_batch();
         // The same camera every frame (most frames of most games) keeps

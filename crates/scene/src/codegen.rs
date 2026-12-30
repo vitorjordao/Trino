@@ -767,16 +767,29 @@ fn node_access(item: &crate::DrawItem, v3: &dyn Fn(trino_core::Vec3) -> String) 
 }
 
 /// A node's `surfaces` field (issue #177): `None`, or its block built by
-/// `node_surfaces` from one surface per submesh.
+/// `node_surfaces` from one surface per submesh, `node_liquid`, or
+/// `node_cutoff` (ADR 0085 §6).
 fn node_surfaces(item: &crate::DrawItem) -> String {
+    if item.model.is_none() {
+        return "None".into();
+    }
     // A stylized liquid (ADR 0073): the block's bytes, as `node_liquid`
     // makes them.
-    if let (Some(l), Some(_)) = (&item.liquid, &item.model) {
+    if let Some(l) = &item.liquid {
         let block = trino_core::scene::node_liquid(l);
         return format!("Some(&{block:?}) /* a liquid: SceneNode::liquid */");
     }
-    if item.surfaces.is_empty() || item.model.is_none() {
-        return "None".into();
+    // A stylized toon surface (ADR 0115): the block's bytes, as `node_toon`
+    // makes them.
+    if let (Some(t), Some(_)) = (&item.toon, &item.model) {
+        let block = trino_core::scene::node_toon(t, item.alpha_cutoff);
+        return format!("Some(&{block:?}) /* a toon surface: SceneNode::toon */");
+    }
+    if item.surfaces.is_empty() {
+        return match item.alpha_cutoff {
+            Some(c) => format!("Some(&trino_core::scene::node_cutoff({c}))"),
+            None => "None".into(),
+        };
     }
     let list: Vec<String> = item
         .surfaces
@@ -810,7 +823,13 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
             )
         })
         .collect();
-    format!("Some(&node_surfaces(&[{}]))", list.join(", "))
+    match item.alpha_cutoff {
+        Some(c) => format!(
+            "Some(&trino_core::scene::node_surfaces_with_cutoff(&[{}], {c}))",
+            list.join(", ")
+        ),
+        None => format!("Some(&node_surfaces(&[{}]))", list.join(", ")),
+    }
 }
 
 #[cfg(test)]

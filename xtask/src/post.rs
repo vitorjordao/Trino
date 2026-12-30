@@ -667,7 +667,13 @@ pub fn shot_scenes(
                     continue;
                 }
                 if let Some(id) = item.model_from(cam.eye) {
+                    if let Some(c) = item.alpha_cutoff {
+                        r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
+                    }
                     r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
+                    if item.alpha_cutoff.is_some() {
+                        r.set_alpha_cutoff(None);
+                    }
                 }
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);

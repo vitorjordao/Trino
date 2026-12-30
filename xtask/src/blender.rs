@@ -95,6 +95,8 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_ref.py",
 ];
 
+const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];
+
 fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     let Some(blender) = find_blender() else {
         println!(
@@ -124,7 +126,22 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
             (script, child)
         })
         .collect();
-    let runs: Vec<_> = std::thread::scope(|scope| {
+    let art_children: Vec<_> = ART_TEST_CASES
+        .iter()
+        .map(|case| {
+            let child = Command::new(&blender)
+                .args(["--background", "--factory-startup", "--python"])
+                .arg(root.join("tools/blender/test_art_tools.py"))
+                .arg("--")
+                .arg(case)
+                .current_dir(root)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            (case, child)
+        })
+        .collect();
+    let (runs, art_runs): (Vec<_>, Vec<_>) = std::thread::scope(|scope| {
         let waits: Vec<_> = children
             .into_iter()
             .map(|(script, child)| {
@@ -134,10 +151,25 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
                 )
             })
             .collect();
-        waits
+        let art_waits: Vec<_> = art_children
             .into_iter()
-            .map(|(script, wait)| (script, wait.join().expect("waiting for Blender")))
-            .collect()
+            .map(|(case, child)| {
+                (
+                    case,
+                    scope.spawn(move || child.and_then(|c| c.wait_with_output())),
+                )
+            })
+            .collect();
+        (
+            waits
+                .into_iter()
+                .map(|(script, wait)| (script, wait.join().expect("waiting for Blender")))
+                .collect(),
+            art_waits
+                .into_iter()
+                .map(|(case, wait)| (case, wait.join().expect("waiting for Blender")))
+                .collect(),
+        )
     });
     for (script, output) in runs {
         let output = match output {
@@ -193,6 +225,40 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
             }
             if let Some(e) = report["error"].as_str() {
                 eprintln!("[blender] {script} error:\n{e}");
+            }
+        }
+    }
+    for (case, output) in art_runs {
+        let output = match output {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!(
+                    "[blender] failed to run {} (test_art_tools.py {case}): {e}",
+                    blender.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let prefix = format!("ART_TEST {case} ");
+        let Some(line) = stdout.lines().find(|l| l.starts_with(&prefix)) else {
+            eprintln!(
+                "[blender] test_art_tools.py {case}: no report — Blender output:\n{}\n{}",
+                stdout,
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return ExitCode::FAILURE;
+        };
+        let ok = line.starts_with(&format!("ART_TEST {case} ok")) && output.status.success();
+        let rest = line.strip_prefix(&prefix).unwrap_or(line);
+        let mark = if ok { "ok  " } else { "FAIL" };
+        println!("[blender] {mark} art_{case}: {rest}");
+        if !ok {
+            all_ok = false;
+            failed.push(format!("test_art_tools.py:{case}"));
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            if !stderr.trim().is_empty() {
+                eprintln!("[blender] test_art_tools.py {case} stderr:\n{stderr}");
             }
         }
     }

@@ -2232,6 +2232,26 @@ since #122.
   - **Base body:** `tools/blender/body_tools.py`: `proportions` (five builds),
     `proportions_from` a sheet's landmarks, `body(t, tier)` in quads with named regions and
     joints, `body_parts` for the N64; the loops of each part drawn in `docs/art/topology/`.
+  - **Hair, clothes, faces (#397, #398):** `hair_tools.py` (locks, cards), `cloth_tools.py`
+    (`garment` from the body's own faces, `coat` with tail joints, `belt`, `strap`, `scarf`,
+    `hide_under`), `face_tools.py`; held by `cargo test -p xtask --test art_tools --
+    --include-ignored`, which also refuses two tools with one top-level name. A material's
+    `alpha_cutoff` reaches scenes, baked scenes (TSCN v20) and exported code (ADR 0085 §6).
+  - **Helper and spring joints (#396, #399, ADR 0114):** `[models.<n>.helpers]` /
+    `humanoid_helpers` (TMDL `HLPR`, PC and Web: twist and bend rules that run after foot IK)
+    and `[models.<n>.springs]` / `colliders` (`SPRG`, every target but the N64):
+    `Renderer::pose_springs` with a `Springs<N>` the game keeps, off the state hash;
+    `Caps::max_spring_chains`. Order: graph, layers, foot IK, helpers, springs. The editor's
+    Animation tab switches both. Self-test step `helpers and springs`.
+  - **Toon look (#400, ADR 0115):** a material's `ramp` (bands of light, per-vertex `_RAMP`)
+    and `outline` (a hull along smooth normals, `_LINE`), `ToonSurface::over`, TSCN v21, PC
+    and Web (`Caps::toon`); consoles opt into a baked shell (`outline_hull`). A cut out
+    material (`alpha_cutoff`) takes no hull.
+  - **Faces (#397, ADR 0117):** `assets/art/<n>.face.ron` baked to `face/<n>` (`TFAC`): face
+    joints on the PC and the Web, eye and mouth cells on the consoles (`Caps::face_tier`), one
+    API (`Face`, `FaceRig`, `Renderer::pose_face`): expressions, vowels, blinks, gaze, clip
+    events `face:<expr>:<weight>:<seconds>`. `cargo xtask face list|check|shot`, the Animation
+    tab's Face panel, the `faces` self-test step.
   - **Model sheets (#390):** `ref_tools.py`: `model_sheet` (views at true scale, cameras,
     landmarks), `sheet_check` (names the view that disagrees), `compare` (overlap and what is
     off in cm), `overlay`, `elevation` for buildings (#371); `cargo xtask blender lamplighter

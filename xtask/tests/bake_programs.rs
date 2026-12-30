@@ -490,7 +490,9 @@ fn published(name: &str) -> PathBuf {
     let host = String::from_utf8(rustc).unwrap();
     let host = host.lines().find_map(|l| l.strip_prefix("host: "));
     let out = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--offline"])
+        // Not `--offline`: it lists libraries no program here builds, which a
+        // machine with an empty cache (CI after the lock file changed) never got.
+        .args(["metadata", "--format-version", "1", "--locked"])
         .args(["--filter-platform", host.unwrap()])
         .current_dir(root())
         .output()

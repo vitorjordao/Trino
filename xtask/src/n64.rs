@@ -607,6 +607,7 @@ fn optional_steps(p: &Project) -> Vec<String> {
     let steps = [
         ("TRINO_N64_ENTITY_LAYOUT", "trino-app-n64/entity-layout"),
         ("TRINO_N64_SCENE_LIGHTS", "trino-app-n64/scene-lights"),
+        ("TRINO_N64_SPRINGS", "trino-app-n64/springs-check"),
     ];
     let on = |name: &str| std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty());
     steps

@@ -571,6 +571,11 @@ MAKE = {"pc": ("lamplighter", dressed), "3ds": ("lamplighter_3ds", dressed_low),
         "far": ("lamplighter_n64_far", lambda: dressed_parts(True))}
 
 
+def face_text(t):
+    """assets/art/lamplighter.face.ron: the full model's expressions and gaze."""
+    face_file(os.path.join(ROOT, "assets", "art", "lamplighter.face.ron"), "models/lamplighter", t, note="tools/blender/lamplighter.py")
+
+
 def main(tiers, out):
     if "n64" in tiers and "far" not in tiers:
         tiers = [*tiers, "far"]
@@ -579,6 +584,8 @@ def main(tiers, out):
         name, make = MAKE[tier]
         t, o, arm, tail = make()
         o.name = o.data.name = name
+        if tier == "pc":
+            face_text(t)
         acts = clips(t, arm, tail, NAMES if tier != "far" else ("idle", "walk", "run"))
         stash_armature_clips(arm, acts)
         got = export_glb([arm.name], os.path.join(out, name + ".glb"))

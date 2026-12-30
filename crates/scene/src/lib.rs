@@ -41,6 +41,7 @@ pub mod clip;
 pub mod codegen;
 pub mod curve;
 mod edit;
+pub mod face;
 pub mod follow;
 pub mod i18n;
 pub mod lamp;
@@ -63,6 +64,7 @@ pub use splice::lost_comments;
 pub mod steam;
 pub mod tags;
 pub mod tally;
+pub mod toon;
 pub mod tuning;
 pub mod ui;
 
@@ -84,6 +86,7 @@ pub use resolve::{
     DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
     resolve_part, resolve_without_into,
 };
+pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};
 use trino_core::SpriteId;

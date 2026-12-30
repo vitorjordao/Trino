@@ -413,7 +413,12 @@ pub fn import(args: &Args) -> Result<Report, String> {
     let manifest = manifest_block(&sh, &scene_files);
     let manifest_path = args.project.join("assets/manifest.toml");
     let old_manifest = std::fs::read_to_string(&manifest_path).unwrap_or_default();
-    match merge_manifest(&old_manifest, &manifest, &sh) {
+    // (The rule of every write of a manifest: none is left that will not load.)
+    let merged = merge_manifest(&old_manifest, &manifest, &sh).and_then(|text| {
+        trino_asset_pipeline::manifest::edit::loads(&manifest_path, &old_manifest, &text)?;
+        Ok(text)
+    });
+    match merged {
         Ok(text) => {
             plan.insert("assets/manifest.toml".to_string(), text.into_bytes());
         }

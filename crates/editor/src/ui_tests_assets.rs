@@ -549,6 +549,31 @@ fn a_prefab_picture_is_made_again_when_the_prefab_is_saved() {
     leave();
 }
 
+/// A color dragged in a material changes the library every frame, and the
+/// list of a tab that shows none of it is not made again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_color_dragged_in_a_material_keeps_the_list_of_the_models() {
+    let Some((mut h, _dir)) = project(SIZES) else {
+        return;
+    };
+    h.state_mut().assets_tab = AssetTab::Models;
+    settle(&mut h);
+    let name = "materials/set-00/paint-0000";
+    let was = h.state().lib.rev();
+    for step in 1..=4 {
+        // (What the Inspector does while the color is dragged.)
+        let app = h.state_mut();
+        app.lib.materials.get_mut(name).unwrap().tint[0] = step * 40;
+        app.cmds.push(Cmd::SaveMaterial(name.into()));
+        h.step();
+        assert_eq!(h.state().tally.listed, 0, "step {step}");
+    }
+    assert_ne!(h.state().lib.rev(), was, "the library did change");
+    drop(h);
+    leave();
+}
+
 /// The graphics card holds the meshes the views draw, not the project's.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]

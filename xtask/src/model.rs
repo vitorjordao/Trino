@@ -7,53 +7,87 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use trino_asset_pipeline::topology::{
+    Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
+    TopologyReport, analyze as analyze_topology,
+};
 use trino_asset_pipeline::{ModelOptions, bake_model, clip_names};
 use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--json]
-    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes)
-  cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>";
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]
+    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes, topology)
+  cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>
+  cargo xtask model shot <file.glb|.gltf|.prim.ron|models/name> [--platform pc|n64|3ds|web] [--view front,side,back,three_quarter,top|az:el] [--camera x,y,z:tx,ty,tz:fov] [--size WxH] [--clip C [--time S]] [--material M] [--background r,g,b] [--out file.png] [--json]";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let ["pose", model, rest @ ..] = args {
         return pose(root, model, rest);
     }
+    if let ["shot", rest @ ..] = args {
+        return shot_cmd(root, rest);
+    }
     let ["inspect", file, rest @ ..] = args else {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
-    // `models/<name>`: the manifest's master and bake options.
-    let declared = declared_model(root, file);
-    let mut opts = declared
-        .as_ref()
-        .map_or_else(ModelOptions::default, |(_, o)| o.clone());
     let mut json = false;
     let mut anim = false;
     let mut compressed = false;
+    let mut show_topology = false;
+    let mut strict = false;
+    let mut cli_profile: Option<TopoProfile> = None;
+    let mut flag_smooth = false;
+    let mut flag_mirror_x = false;
+    let mut flag_submeshes = false;
+    let mut flag_joint_bounds = false;
+    let mut flag_fps: Option<f32> = None;
+    let mut flag_once: Option<Vec<String>> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
             "--json" => json = true,
             "--anim" => anim = true,
             "--compressed" => compressed = true,
-            "--smooth" => opts.smooth = true,
-            "--mirror-x" => opts.mirror_x = true,
-            "--submeshes" => opts.submeshes = true,
-            "--joint-bounds" => opts.joint_bounds = true,
+            "--topology" => show_topology = true,
+            "--strict" => strict = true,
+            "--profile" => match it.next() {
+                Some(v) => match TopoProfile::parse(v) {
+                    Some(p) => cli_profile = Some(p),
+                    None => {
+                        eprintln!(
+                            "xtask: unknown --profile `{v}` (valid: {})",
+                            TopoProfile::valid_list()
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => {
+                    eprintln!(
+                        "xtask: --profile needs a profile ({})",
+                        TopoProfile::valid_list()
+                    );
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--smooth" => flag_smooth = true,
+            "--mirror-x" => flag_mirror_x = true,
+            "--submeshes" => flag_submeshes = true,
+            "--joint-bounds" => flag_joint_bounds = true,
             "--fps" => match it.next().and_then(|v| v.parse().ok()) {
-                Some(v) => opts.anim_fps = v,
+                Some(v) => flag_fps = Some(v),
                 None => {
                     eprintln!("xtask: --fps needs a number");
                     return ExitCode::FAILURE;
                 }
             },
             "--once" => {
-                opts.once = it
-                    .next()
-                    .map(|v| v.split(',').map(String::from).collect())
-                    .unwrap_or_default()
+                flag_once = Some(
+                    it.next()
+                        .map(|v| v.split(',').map(String::from).collect())
+                        .unwrap_or_default(),
+                );
             }
             other => {
                 eprintln!("xtask: unknown flag `{other}`");
@@ -61,16 +95,53 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             }
         }
     }
-    let path = if let Some((p, _)) = &declared {
-        p.clone()
-    } else if Path::new(file).is_absolute() {
-        Path::new(file).to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| root.to_path_buf())
-            .join(file)
+    // `models/<name>`: the manifest's master, bake options and topology rules.
+    let declared = match declared_model(root, file) {
+        Ok(d) => d,
+        Err(e) => {
+            if json {
+                println!("{{\"ok\":false,\"error\":{}}}", quote(&e));
+            } else {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::FAILURE;
+        }
     };
-    match inspect(&path, &opts).map(|mut r| {
+    let (path, mut opts, mut topo_cfg) = match declared {
+        Some((p, o, cfg)) => (p, o, cfg),
+        None => {
+            let p = if Path::new(file).is_absolute() {
+                Path::new(file).to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| root.to_path_buf())
+                    .join(file)
+            };
+            (p, ModelOptions::default(), TopologyConfig::default())
+        }
+    };
+    if flag_smooth {
+        opts.smooth = true;
+    }
+    if flag_mirror_x {
+        opts.mirror_x = true;
+    }
+    if flag_submeshes {
+        opts.submeshes = true;
+    }
+    if flag_joint_bounds {
+        opts.joint_bounds = true;
+    }
+    if let Some(fps) = flag_fps {
+        opts.anim_fps = fps;
+    }
+    if let Some(once) = flag_once {
+        opts.once = once;
+    }
+    if let Some(p) = cli_profile {
+        topo_cfg.profile = Some(p);
+    }
+    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict).map(|mut r| {
         if anim {
             r.add_anim_metrics(&path, &opts);
         }
@@ -102,22 +173,35 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
 }
 
-/// `models/<name>` → its master (PC source) and the manifest's options.
-fn declared_model(root: &Path, file: &str) -> Option<(std::path::PathBuf, ModelOptions)> {
-    let short = file.strip_prefix("models/")?;
+/// `models/<name>` → its master (PC source), manifest bake options and
+/// validated topology config. Returns `Err` when the manifest itself fails to
+/// load/validate (e.g. unknown topology check or missing reason).
+fn declared_model(
+    root: &Path,
+    file: &str,
+) -> Result<Option<(std::path::PathBuf, ModelOptions, TopologyConfig)>, String> {
+    let Some(short) = file.strip_prefix("models/") else {
+        return Ok(None);
+    };
     if Path::new(file).exists() {
-        return None;
+        return Ok(None);
     }
     let assets = root.join("assets");
-    let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")).ok()?;
-    let decl = manifest.models.get(short)?;
+    let manifest_path = assets.join("manifest.toml");
+    if !manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = trino_asset_pipeline::Manifest::load(&manifest_path)?;
+    let Some(decl) = manifest.models.get(short) else {
+        return Ok(None);
+    };
     let source = trino_asset_pipeline::resolve_source(
         &assets,
         trino_asset_pipeline::Platform::Pc,
         &decl.file,
-    )
-    .ok()?;
-    Some((source, decl.options()))
+    )?;
+    let cfg = decl.topology.config(short)?;
+    Ok(Some((source, decl.options(), cfg)))
 }
 
 pub struct Report {
@@ -159,6 +243,12 @@ pub struct Report {
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// Baked-mesh topology analysis (issue #392).
+    pub topology: TopologyReport,
+    /// Print the full topology finding list in text output (`--topology`).
+    pub show_topology: bool,
+    /// Topology errors fail the gate (`--strict`).
+    pub strict: bool,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -373,8 +463,81 @@ impl Report {
                 list(&h.extras_unknown),
             )
         });
+        let topology = {
+            let t = &self.topology;
+            let findings: Vec<String> = t
+                .findings
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{{\"check\":{},\"severity\":{},\"allowed\":{},\"message\":{},\"position\":[{},{},{}],\"joint\":{},\"count\":{}}}",
+                        quote(f.check.as_str()),
+                        quote(f.severity.as_str()),
+                        f.allowed,
+                        quote(&f.message),
+                        f.position[0],
+                        f.position[1],
+                        f.position[2],
+                        f.joint.as_deref().map_or("null".into(), quote),
+                        f.count
+                    )
+                })
+                .collect();
+            let island_details: Vec<String> = t
+                .islands
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{{\"triangles\":{},\"center\":[{},{},{}],\"joint\":{}}}",
+                        i.triangles,
+                        i.center[0],
+                        i.center[1],
+                        i.center[2],
+                        i.joint.as_deref().map_or("null".into(), quote),
+                    )
+                })
+                .collect();
+            let borders: Vec<String> = t
+                .open_borders
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{{\"edges\":{},\"length\":{},\"center\":[{},{},{}],\"joint\":{},\"closed_loop\":{},\"hidden\":{}}}",
+                        b.edges,
+                        b.length,
+                        b.center[0],
+                        b.center[1],
+                        b.center[2],
+                        b.joint.as_deref().map_or("null".into(), quote),
+                        b.closed_loop,
+                        b.hidden,
+                    )
+                })
+                .collect();
+            let allowed: Vec<String> = t.allowed.iter().map(|c| quote(c.as_str())).collect();
+            format!(
+                "{{\"profile\":{},\"ok\":{},\"welded_vertices\":{},\"weld_eps\":{},\"islands\":{},\"island_details\":[{}],\"open_borders\":{},\"hidden_open_borders\":{},\"open_border_loops\":[{}],\"non_manifold_edges\":{},\"slivers\":{},\"doubled_triangles\":{},\"two_sided_triangles\":{},\"inconsistent_orientation\":{},\"allowed\":[{}],\"reason\":{},\"findings\":[{}]}}",
+                quote(t.profile.as_str()),
+                t.passes(),
+                t.welded_vertices,
+                t.weld_eps,
+                t.islands.len(),
+                island_details.join(","),
+                t.visible_open_borders(),
+                t.hidden_open_borders(),
+                borders.join(","),
+                t.non_manifold_edges,
+                t.slivers,
+                t.doubled_triangles,
+                t.two_sided_triangles,
+                t.inconsistent_orientation,
+                allowed.join(","),
+                t.reason.as_deref().map_or("null".into(), quote),
+                findings.join(","),
+            )
+        };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -434,6 +597,34 @@ impl Report {
             us as f32 / 1000.0,
             us as f32 / FRAME_30FPS_US as f32 * 100.0
         );
+        s += &format!(
+            "  topology: {}\n",
+            self.topology.summary_line(!self.show_topology)
+        );
+        if self.show_topology {
+            if let Some(reason) = &self.topology.reason
+                && !self.topology.allowed.is_empty()
+            {
+                let names: Vec<&str> = self.topology.allowed.iter().map(|c| c.as_str()).collect();
+                s += &format!(
+                    "    profile `{}` (allow [{}]: {reason})\n",
+                    self.topology.profile.as_str(),
+                    names.join(", ")
+                );
+            } else {
+                s += &format!("    profile `{}`\n", self.topology.profile.as_str());
+            }
+            for f in &self.topology.findings {
+                let tag = if f.allowed {
+                    "allowed"
+                } else if self.strict && f.severity == TopoSeverity::Error {
+                    "error"
+                } else {
+                    "warning"
+                };
+                s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
         if !self.submeshes.is_empty() {
             s += &format!(
                 "  {} submeshes, one draw each (ModelParams::only_submesh(i); \
@@ -571,7 +762,9 @@ impl Report {
                 }
             );
         }
-        for w in &self.warnings {
+        // `--topology` listed those above, with their severity.
+        let listed = |w: &str| self.show_topology && w.starts_with("topology (");
+        for w in self.warnings.iter().filter(|w| !listed(w)) {
             s += &format!("  warning: {w}\n");
         }
         for e in &self.errors {
@@ -584,7 +777,13 @@ impl Report {
     }
 }
 
-pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
+pub fn inspect_with_topology(
+    path: &Path,
+    opts: &ModelOptions,
+    topo_cfg: &TopologyConfig,
+    show_topology: bool,
+    strict: bool,
+) -> Result<Report, String> {
     let blob = bake_model(path, opts)?;
     let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("baked blob invalid: {e:?}"))?;
     let mut min = [f32::MAX; 3];
@@ -609,7 +808,7 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
     }
     let tris = mesh.index_count / 3;
     let mut warnings = Vec::new();
-    let errors = Vec::new();
+    let mut errors = Vec::new();
     // The N64 budget is CPU time, not a triangle count: the calibrated
     // cost model says what one draw costs (Caps::max_tris_per_frame is the
     // rasterizer's cap, which the T&L never gets near).
@@ -638,7 +837,7 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
     let (_, radius) = mesh.bounds().unwrap_or((trino_core::Vec3::ZERO, 0.0));
     let material_names = trino_asset_pipeline::material_names(path);
     let joint_names = trino_asset_pipeline::joint_names(path, opts).unwrap_or_default();
-    let submeshes = (0..mesh.submesh_count())
+    let submeshes: Vec<SubmeshReport> = (0..mesh.submesh_count())
         .filter_map(|i| mesh.submesh(i))
         .map(|r| SubmeshReport {
             tris: (r.index_count / 3) as usize,
@@ -654,6 +853,42 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
             radius: r.bounds.1,
         })
         .collect();
+    let submesh_names: Vec<String> = submeshes
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            s.material
+                .as_ref()
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| format!("submesh_{i}"))
+        })
+        .collect();
+    let topology = analyze_topology(
+        &mesh,
+        &TopologyOptions {
+            profile: topo_cfg.profile,
+            allow: &topo_cfg.allow,
+            reason: topo_cfg.reason.as_deref(),
+            weld_eps: None,
+            joint_names: &joint_names,
+            submesh_names: &submesh_names,
+        },
+    );
+    // Keep existing callers (e.g. Blender exporter, tests) untouched unless
+    // `--topology` or `--strict` was requested.
+    if show_topology || strict {
+        for f in &topology.findings {
+            if f.allowed {
+                continue;
+            }
+            let line = format!("topology ({}): {}", f.check.as_str(), f.message);
+            if strict && f.severity == TopoSeverity::Error {
+                errors.push(line);
+            } else {
+                warnings.push(line);
+            }
+        }
+    }
     Ok(Report {
         file: path.display().to_string(),
         bytes: blob.len(),
@@ -699,5 +934,562 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
         compression: None,
         anmc: mesh.compressed_clips(),
         submeshes,
+        topology,
+        show_topology,
+        strict,
     })
+}
+
+/// One camera view for `cargo xtask model shot`.
+struct ViewSpec {
+    label: String,
+    camera: trino_scene::CameraDef,
+    distance: f32,
+    meters_per_pixel: f32,
+}
+
+fn parse_view_token(tok: &str) -> Result<(String, f32, f32), String> {
+    match tok {
+        // Models face +Z in Trino: az=0 places the eye on +Z looking at the face.
+        "front" => Ok(("front".into(), 0.0, 0.0)),
+        "back" => Ok(("back".into(), 180.0, 0.0)),
+        "side" | "right" => Ok((tok.into(), 90.0, 0.0)),
+        "left" => Ok(("left".into(), -90.0, 0.0)),
+        "three_quarter" | "three-quarter" | "3/4" => Ok(("three_quarter".into(), 35.0, 20.0)),
+        "top" => Ok(("top".into(), 0.0, 89.0)),
+        "bottom" => Ok(("bottom".into(), 0.0, -89.0)),
+        other => {
+            let (az_s, el_s) = other.split_once(':').ok_or_else(|| {
+                format!(
+                    "--view `{other}`: expected front, side, back, three_quarter, top, left, \
+                     right, bottom or az:el (degrees)"
+                )
+            })?;
+            let az: f32 = az_s
+                .parse()
+                .ok()
+                .filter(|v: &f32| v.is_finite())
+                .ok_or_else(|| format!("--view `{other}`: invalid azimuth `{az_s}`"))?;
+            let el: f32 = el_s
+                .parse()
+                .ok()
+                .filter(|v: &f32| v.is_finite() && (-90.0..=90.0).contains(v))
+                .ok_or_else(|| {
+                    format!("--view `{other}`: invalid elevation `{el_s}` (-90..=90)")
+                })?;
+            Ok((other.into(), az, el))
+        }
+    }
+}
+
+fn parse_vec3(s: &str, label: &str) -> Result<[f32; 3], String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 3 {
+        return Err(format!("{label}: expected x,y,z (got `{s}`)"));
+    }
+    let mut out = [0.0f32; 3];
+    for (i, p) in parts.iter().enumerate() {
+        out[i] = p
+            .parse::<f32>()
+            .ok()
+            .filter(|v| v.is_finite())
+            .ok_or_else(|| format!("{label}: invalid number `{p}`"))?;
+    }
+    Ok(out)
+}
+
+fn parse_camera_spec(s: &str) -> Result<trino_scene::CameraDef, String> {
+    let parts: Vec<&str> = s.split(':').collect();
+    if parts.len() != 3 {
+        return Err(format!(
+            "--camera `{s}`: expected x,y,z:tx,ty,tz:fov (degrees)"
+        ));
+    }
+    let eye = parse_vec3(parts[0], "--camera eye")?;
+    let target = parse_vec3(parts[1], "--camera target")?;
+    let fov: f32 = parts[2]
+        .parse()
+        .ok()
+        .filter(|v: &f32| v.is_finite() && *v > 0.0 && *v < 180.0)
+        .ok_or_else(|| format!("--camera fov `{}`: expected 0..180 degrees", parts[2]))?;
+    Ok(trino_scene::CameraDef { eye, target, fov })
+}
+
+fn parse_rgb(s: &str) -> Result<[u8; 3], String> {
+    let parts: Vec<&str> = s.split(',').collect();
+    if parts.len() != 3 {
+        return Err(format!("--background `{s}`: expected r,g,b (0..=255)"));
+    }
+    let mut out = [0u8; 3];
+    for (i, p) in parts.iter().enumerate() {
+        out[i] = p
+            .parse::<u8>()
+            .map_err(|_| format!("--background `{s}`: invalid channel `{p}` (0..=255)"))?;
+    }
+    Ok(out)
+}
+
+/// Posed bounding box and sphere around its center for framing a model.
+struct PosedBounds {
+    min: [f32; 3],
+    max: [f32; 3],
+    center: [f32; 3],
+    size: [f32; 3],
+    radius: f32,
+}
+
+fn posed_bounds(mesh: &Mesh<'_>, anim: Option<trino_core::AnimRef>) -> PosedBounds {
+    let mut joints = [trino_core::Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
+    let jcount = if anim.is_some() {
+        mesh.pose(anim, &mut joints)
+    } else {
+        0
+    };
+    let mut min = [f32::INFINITY; 3];
+    let mut max = [f32::NEG_INFINITY; 3];
+    let mut pts = Vec::with_capacity(mesh.vertex_count);
+    for i in 0..mesh.vertex_count {
+        let p = if jcount > 0 {
+            mesh.posed_position(i, &joints, jcount)
+        } else {
+            mesh.position(i)
+        };
+        let a = [p.x, p.y, p.z];
+        for k in 0..3 {
+            min[k] = min[k].min(a[k]);
+            max[k] = max[k].max(a[k]);
+        }
+        pts.push(a);
+    }
+    if pts.is_empty() {
+        return PosedBounds {
+            min: [0.0; 3],
+            max: [0.0; 3],
+            center: [0.0; 3],
+            size: [0.0; 3],
+            radius: 0.5,
+        };
+    }
+    let center = [
+        0.5 * (min[0] + max[0]),
+        0.5 * (min[1] + max[1]),
+        0.5 * (min[2] + max[2]),
+    ];
+    let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    let mut r2 = 0.0f32;
+    for p in &pts {
+        let dx = p[0] - center[0];
+        let dy = p[1] - center[1];
+        let dz = p[2] - center[2];
+        r2 = r2.max(dx * dx + dy * dy + dz * dz);
+    }
+    PosedBounds {
+        min,
+        max,
+        center,
+        size,
+        radius: r2.sqrt().max(1e-3),
+    }
+}
+
+fn tile_dims(family: trino_core::Family, size: Option<(u32, u32)>) -> (u32, u32) {
+    match family {
+        trino_core::Family::Pc | trino_core::Family::Web => size.unwrap_or((512, 512)),
+        trino_core::Family::N64 => (320, 240),
+        trino_core::Family::N3ds => (400, 240),
+    }
+}
+
+fn frame_view(
+    label: String,
+    az_deg: f32,
+    el_deg: f32,
+    bounds: &PosedBounds,
+    tile_w: u32,
+    tile_h: u32,
+) -> ViewSpec {
+    let fov_deg = 45.0f32;
+    let aspect = tile_w.max(1) as f32 / tile_h.max(1) as f32;
+    let half_v = (fov_deg * 0.5).to_radians();
+    let half_h = (half_v.tan() * aspect).atan();
+    let half = half_v.min(half_h);
+    let dist = ((bounds.radius / half.sin()) * 1.15).max(bounds.radius + 0.1);
+    let az = az_deg.to_radians();
+    let el = el_deg.clamp(-89.0, 89.0).to_radians();
+    let dir = [el.cos() * az.sin(), el.sin(), el.cos() * az.cos()];
+    let eye = [
+        bounds.center[0] + dir[0] * dist,
+        bounds.center[1] + dir[1] * dist,
+        bounds.center[2] + dir[2] * dist,
+    ];
+    let mpp = (2.0 * dist * half_v.tan()) / tile_h.max(1) as f32;
+    ViewSpec {
+        label,
+        camera: trino_scene::CameraDef {
+            eye,
+            target: bounds.center,
+            fov: fov_deg,
+        },
+        distance: dist,
+        meters_per_pixel: mpp,
+    }
+}
+
+fn stitch_horizontal(tiles: &[(u32, u32, Vec<u8>)]) -> (u32, u32, Vec<u8>) {
+    if tiles.len() == 1 {
+        return tiles[0].clone();
+    }
+    let w = tiles[0].0;
+    let h = tiles[0].1;
+    let total_w = w * tiles.len() as u32;
+    let mut out = vec![0u8; (total_w * h * 4) as usize];
+    let row_bytes = (w * 4) as usize;
+    let dst_stride = (total_w * 4) as usize;
+    for (k, (_, _, rgba)) in tiles.iter().enumerate() {
+        let x_off = k * row_bytes;
+        for y in 0..h as usize {
+            let src = y * row_bytes;
+            let dst = y * dst_stride + x_off;
+            out[dst..dst + row_bytes].copy_from_slice(&rgba[src..src + row_bytes]);
+        }
+    }
+    (total_w, h, out)
+}
+
+fn model_stem(file: &str) -> String {
+    if let Some(short) = file.strip_prefix("models/") {
+        return short.replace(['/', '\\'], "_");
+    }
+    let name = Path::new(file)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("model");
+    for suffix in [".prim.ron", ".glb", ".gltf"] {
+        if let Some(s) = name.strip_suffix(suffix) {
+            return s.to_string();
+        }
+    }
+    name.to_string()
+}
+
+/// `cargo xtask model shot`: render one model alone through `post::shot_scenes`.
+fn shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
+    let mut args: Vec<String> = args.iter().map(|s| s.to_string()).collect();
+    let json = crate::web::take_flag(&mut args, "--json");
+    let result = (|| -> Result<(), String> {
+        let family = match crate::web::take_value(&mut args, "--platform")? {
+            Some(p) => crate::post::family_of(&p)?,
+            None => trino_core::Family::Pc,
+        };
+        let view_arg = crate::web::take_value(&mut args, "--view")?;
+        let cam_arg = crate::web::take_value(&mut args, "--camera")?;
+        if view_arg.is_some() && cam_arg.is_some() {
+            return Err("--camera and --view cannot be used together".into());
+        }
+        let size = match crate::web::take_value(&mut args, "--size")? {
+            None => None,
+            Some(s) => Some(
+                s.split_once('x')
+                    .and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))
+                    .filter(|&(w, h)| w > 0 && h > 0)
+                    .ok_or_else(|| format!("--size {s}: expected WxH"))?,
+            ),
+        };
+        let clip = crate::web::take_value(&mut args, "--clip")?;
+        let time_arg = crate::web::take_value(&mut args, "--time")?;
+        if time_arg.is_some() && clip.is_none() {
+            return Err("--time requires --clip <name>".into());
+        }
+        let time: f32 = match time_arg {
+            None => 0.0,
+            Some(s) => s
+                .parse::<f32>()
+                .ok()
+                .filter(|t| t.is_finite())
+                .ok_or_else(|| format!("--time {s}: needs seconds"))?,
+        };
+        let material = crate::web::take_value(&mut args, "--material")?;
+        let bg = match crate::web::take_value(&mut args, "--background")? {
+            None => trino_scene::Environment::default().clear,
+            Some(s) => parse_rgb(&s)?,
+        };
+        let out_arg = crate::web::take_value(&mut args, "--out")?;
+        let [file] = args.as_slice() else {
+            return Err(USAGE.to_string());
+        };
+
+        let platform = crate::ui_render::pipeline_platform(family);
+        // Resolve declared `models/<name>` vs standalone file path.
+        let (logical, source_path, tmdl, extras) = if let Some(short) = file.strip_prefix("models/")
+            && !Path::new(file).exists()
+        {
+            let assets = root.join("assets");
+            let m = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml"))?;
+            let decl = m
+                .models
+                .get(short)
+                .ok_or_else(|| format!("`{file}` is not a model of the manifest"))?;
+            // A model left out of a platform's bake would draw nothing.
+            if !decl.bakes_for(platform) {
+                return Err(format!(
+                    "`{file}` is not baked for {} (its `platforms` in the manifest)",
+                    family.key()
+                ));
+            }
+            let src = trino_asset_pipeline::resolve_source(&assets, platform, &decl.file)?;
+            let mut opts = decl.options_for(platform, short);
+            opts.grading = m.console_grading(&assets, platform, decl.grading.as_deref())?;
+            let blob = bake_model(&src, &opts)?;
+            (file.clone(), src, blob, Vec::new())
+        } else {
+            let p = if Path::new(file).is_absolute() {
+                Path::new(file).to_path_buf()
+            } else {
+                let cwd_p = std::env::current_dir()
+                    .unwrap_or_else(|_| root.to_path_buf())
+                    .join(file);
+                if cwd_p.exists() {
+                    cwd_p
+                } else {
+                    root.join(file)
+                }
+            };
+            let blob = bake_model(&p, &ModelOptions::default())?;
+            let logical = "models/__model_shot__".to_string();
+            let extra = crate::post::ExtraModel {
+                logical: logical.clone(),
+                tmdl: blob.clone(),
+            };
+            (logical, p, blob, vec![extra])
+        };
+
+        // Validate `--material` against the project's material library.
+        let material = match material {
+            None => None,
+            Some(m) => {
+                let key = if m.starts_with("materials/") {
+                    m
+                } else {
+                    format!("materials/{m}")
+                };
+                let lib = trino_scene::Library::load(root);
+                if !lib.materials.contains_key(&key) {
+                    let avail: Vec<&str> = lib.materials.keys().map(String::as_str).collect();
+                    return Err(format!(
+                        "--material `{key}` not found (available: {})",
+                        if avail.is_empty() {
+                            "none".to_string()
+                        } else {
+                            avail.join(", ")
+                        }
+                    ));
+                }
+                Some(key)
+            }
+        };
+
+        // Parse baked mesh, validate `--clip`, compute (posed) bounds.
+        let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("baked blob invalid: {e:?}"))?;
+        let anim_ref = match &clip {
+            None => None,
+            Some(c) => {
+                let id = trino_core::ClipId::from_name(c);
+                let found = (0..mesh.clip_count())
+                    .filter_map(|i| mesh.clip(i))
+                    .any(|cl| cl.id == id);
+                if !found {
+                    let avail = clip_names(&source_path);
+                    return Err(format!(
+                        "--clip `{c}` not found on `{file}` (available: {})",
+                        if avail.is_empty() {
+                            "none".to_string()
+                        } else {
+                            avail.join(", ")
+                        }
+                    ));
+                }
+                Some(trino_core::AnimRef::new(id, time))
+            }
+        };
+        let bounds = posed_bounds(&mesh, anim_ref);
+        let (tile_w, tile_h) = tile_dims(family, size);
+
+        // Build view specs from `--camera` or `--view`.
+        let views: Vec<ViewSpec> = if let Some(spec) = cam_arg {
+            let cam = parse_camera_spec(&spec)?;
+            let dx = cam.eye[0] - cam.target[0];
+            let dy = cam.eye[1] - cam.target[1];
+            let dz = cam.eye[2] - cam.target[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-4);
+            let half_v = (cam.fov * 0.5).to_radians();
+            let mpp = (2.0 * dist * half_v.tan()) / tile_h.max(1) as f32;
+            vec![ViewSpec {
+                label: "custom".into(),
+                camera: cam,
+                distance: dist,
+                meters_per_pixel: mpp,
+            }]
+        } else {
+            let raw = view_arg.as_deref().unwrap_or("three_quarter");
+            let mut list = Vec::new();
+            for tok in raw.split(',').filter(|t| !t.is_empty()) {
+                let (label, az, el) = parse_view_token(tok.trim())?;
+                list.push(frame_view(label, az, el, &bounds, tile_w, tile_h));
+            }
+            if list.is_empty() {
+                return Err("--view needs at least one view".into());
+            }
+            list
+        };
+
+        // Compose one in-memory `Scene` per view and render through `post::shot_scenes`.
+        let mut scenes = Vec::with_capacity(views.len());
+        for v in &views {
+            let mut scene = trino_scene::Scene::new("model-shot");
+            scene.environment.clear = bg;
+            scene.environment.camera = v.camera;
+            let mut ent = trino_scene::Entity::new("model");
+            ent.model = Some(trino_scene::ModelComponent {
+                path: logical.clone(),
+                material: material.clone(),
+                anim: clip.as_ref().map(|c| trino_scene::AnimComponent {
+                    clip: c.clone(),
+                    speed: 1.0,
+                }),
+                ..Default::default()
+            });
+            scene.entities.push(ent);
+            scenes.push(scene);
+        }
+
+        let render_size = matches!(family, trino_core::Family::Pc | trino_core::Family::Web)
+            .then_some((tile_w, tile_h));
+        let rendered = crate::post::shot_scenes(
+            root,
+            &scenes,
+            family,
+            trino_render_wgpu::PostView::Game,
+            render_size,
+            None,
+            time,
+            &extras,
+            file,
+        )?;
+        let tiles: Vec<(u32, u32, Vec<u8>)> = rendered
+            .into_iter()
+            .map(|(w, h, rgba, _)| (w, h, rgba))
+            .collect();
+        let (out_w, out_h, out_rgba) = stitch_horizontal(&tiles);
+
+        let out = out_arg.map_or_else(
+            || {
+                root.join("target/model-shot")
+                    .join(format!("{}.png", model_stem(file)))
+            },
+            |o| {
+                let p = Path::new(&o);
+                if p.is_absolute() {
+                    p.to_path_buf()
+                } else {
+                    root.join(p)
+                }
+            },
+        );
+        crate::ui_render::write_png(&out, out_w, out_h, &out_rgba)?;
+
+        if json {
+            let first = &views[0];
+            let views_json: Vec<serde_json::Value> = views
+                .iter()
+                .map(|v| {
+                    serde_json::json!({
+                        "view": v.label,
+                        "camera": {
+                            "eye": v.camera.eye,
+                            "target": v.camera.target,
+                            "fov": v.camera.fov,
+                        },
+                        "distance": v.distance,
+                        "meters_per_pixel": v.meters_per_pixel,
+                    })
+                })
+                .collect();
+            println!(
+                "{}",
+                serde_json::json!({
+                    "model": file,
+                    "platform": family.key(),
+                    "out": out.display().to_string(),
+                    "width": out_w,
+                    "height": out_h,
+                    "tile_width": tiles[0].0,
+                    "tile_height": tiles[0].1,
+                    "background": bg,
+                    "clip": clip,
+                    "time": time,
+                    "material": material,
+                    "bounds": {
+                        "min": bounds.min,
+                        "max": bounds.max,
+                        "center": bounds.center,
+                        "size": bounds.size,
+                        "radius": bounds.radius,
+                    },
+                    "camera": {
+                        "eye": first.camera.eye,
+                        "target": first.camera.target,
+                        "fov": first.camera.fov,
+                    },
+                    "scale": first.meters_per_pixel,
+                    "views": views_json,
+                })
+            );
+        } else {
+            println!(
+                "wrote {} ({out_w}x{out_h}, {} view(s) on {})",
+                out.display(),
+                views.len(),
+                family.key()
+            );
+            println!(
+                "  bounds: min ({:.3}, {:.3}, {:.3}) max ({:.3}, {:.3}, {:.3}) size {:.3} x {:.3} x {:.3} m (radius {:.3} m)",
+                bounds.min[0],
+                bounds.min[1],
+                bounds.min[2],
+                bounds.max[0],
+                bounds.max[1],
+                bounds.max[2],
+                bounds.size[0],
+                bounds.size[1],
+                bounds.size[2],
+                bounds.radius,
+            );
+            for v in &views {
+                println!(
+                    "  view `{}`: eye ({:.3}, {:.3}, {:.3}) target ({:.3}, {:.3}, {:.3}) fov {:.1} deg, scale {:.4} m/px",
+                    v.label,
+                    v.camera.eye[0],
+                    v.camera.eye[1],
+                    v.camera.eye[2],
+                    v.camera.target[0],
+                    v.camera.target[1],
+                    v.camera.target[2],
+                    v.camera.fov,
+                    v.meters_per_pixel,
+                );
+            }
+        }
+        Ok(())
+    })();
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            if json {
+                println!("{}", serde_json::json!({ "error": e }));
+            } else {
+                eprintln!("error: {e}");
+            }
+            ExitCode::FAILURE
+        }
+    }
 }

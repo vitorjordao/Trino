@@ -91,7 +91,11 @@
         (
             name: "body_game",
             transform: (pos: (60.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
-            model: Some((path: "models/lamplighter", anim: Some((clip: "idle")))),
+            model: Some((
+                path: "models/lamplighter",
+                anim: Some((clip: "idle")),
+                lod: [(distance: 14.0, path: Some("models/lamplighter_n64_far"), platforms: (pc: Some(Never), web: Some(Never), n3ds: Some(Never)))],
+            )),
             platforms: (
                 n64: Some((model: Some("models/lamplighter_n64"))),
                 n3ds: Some((model: Some("models/lamplighter_3ds"))),

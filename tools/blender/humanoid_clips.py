@@ -337,11 +337,14 @@ def _clip_hips_path(clip, u, leg):
 
 
 def _clip_write(arm, name, frames, fps):
-    """`frames` = [({bone: quaternion}, hips' way)] as an action, linear keys."""
-    old = bpy.data.actions.get(name)
-    if old is not None:
+    """`frames` = [({bone: quaternion}, hips' way)] as an action, linear keys.
+    It replaces the one made before for this armature, never another character's
+    of the same name (Blender then calls this one `walk.001`: the file has the
+    track's name, `stash_armature_clips`)."""
+    for old in [a for a in bpy.data.actions if a.get("trino_clip") == name and a.get("trino_rig") == arm.name]:
         bpy.data.actions.remove(old)
     act = bpy.data.actions.new(name)
+    act["trino_clip"], act["trino_rig"] = name, arm.name
     act.use_fake_user = True
     _set_action(arm, act)
     sc = bpy.context.scene

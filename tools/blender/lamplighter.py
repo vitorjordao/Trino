@@ -113,6 +113,8 @@ def geometry(tier="full", t=None):
     top = 0.385
     P["boots"] = garment(P["body"], ["shin", "ankle", "heel", "foot", "ball", "toes"], lambda p: 0.012 + 0.012 * min(1.0, max(0.0, (p[2] - 0.12) / 0.25)),
                          name="boots", cut=lambda p: p[:, 2].min() > top)
+    for v in P["boots"].data.vertices:  # the sole stands on the ground, not a skin's thickness in it
+        v.co.z = max(v.co.z, 0.0)
     P["coat"] = coat(P["body"], t, length=0.60, collar=0.042, open_front=2, flare=0.10, folds=6, depth=0.017, seed=3)
     P["cuffs"] = garment(P["body"], ["upper_arm", "elbow"], 0.026, thick=0.012, name="cuffs", cut=_not_cuff(t))
     P["scarf"] = scarf(P["body"], t)
@@ -570,6 +572,8 @@ MAKE = {"pc": ("lamplighter", dressed), "3ds": ("lamplighter_3ds", dressed_low),
 
 
 def main(tiers, out):
+    if "n64" in tiers and "far" not in tiers:
+        tiers = [*tiers, "far"]
     for tier in tiers:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         name, make = MAKE[tier]

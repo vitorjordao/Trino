@@ -640,7 +640,8 @@ def _mitten(q, ring, t, s):
     rings = _tube(q, ring, st, f"palm_{L}")
     q.cap(rings[-1], 1, f"fingers_{L}", start=_corner(q, rings[-1]))
     # The thumb grows out of the thumb-side face between the first two rings.
-    want = wr + along * ln * 0.36 - wide * W * 1.4
+    # (a hair toward the palm: halfway between two faces, each hand picked another one)
+    want = wr + along * ln * 0.36 - wide * W * 1.4 - back * T * 0.3
     k = min(range(first, len(q.f)), key=lambda i: (round(float(np.linalg.norm(sum(np.asarray(q.v[j]) for j in q.f[i]) / 4 - want)), 6), i))
     face = q.f.pop(k)
     q.r.pop(k)

@@ -10,17 +10,25 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
-//! `cargo xtask blender smoke [--no-render]` — run `tools/blender/smoke_test.py`
-//! headless: builds a static prop and a rigid-part character with the
-//! toolkit, exports them and gates them with the engine's own bake (see the
-//! `blender-asset` skill). Skips cleanly (exit 0) when Blender is absent, so
+//! `cargo xtask blender lamplighter [pc] [3ds] [n64] [--sheet | --shots]` — the
+//! reference character (issue #387): its models, its sheet or every picture of
+//! its page (`lamplighter.rs`).
+//!
+//! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
+//! headless and print one report: `smoke_test.py` builds a static prop and a
+//! rigid-part character, exports them and gates them with the engine's own bake
+//! (see the `blender-asset` skill), `smoke_measure.py` holds the measures to
+//! known sizes, `smoke_topo.py` the topology check to fixtures of one defect
+//! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels, and
+//! `smoke_body.py` every build of the base body to that check. Skips cleanly
+//! (exit 0) when Blender is absent, so
 //! it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
 //! portable installs under `~/.local/opt/blender*/`.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 
 fn find_blender() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("TRINO_BLENDER") {
@@ -68,14 +76,23 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["smoke", rest @ ..] => smoke(root, rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
+        ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
             );
             ExitCode::FAILURE
         }
     }
 }
+
+const SMOKE_SCRIPTS: &[&str] = &[
+    "smoke_test.py",
+    "smoke_measure.py",
+    "smoke_topo.py",
+    "smoke_pictures.py",
+    "smoke_body.py",
+];
 
 fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     let Some(blender) = find_blender() else {
@@ -86,62 +103,106 @@ fn smoke(root: &Path, rest: &[&str]) -> ExitCode {
     };
     let out = root.join("target/blender_smoke");
     println!("[blender] {} -> {}", blender.display(), out.display());
-    let output = Command::new(&blender)
-        .args(["--background", "--factory-startup", "--python"])
-        .arg(root.join("tools/blender/smoke_test.py"))
-        .arg("--")
-        .arg(&out)
-        .args(rest)
-        .current_dir(root)
-        .output();
-    let output = match output {
-        Ok(o) => o,
-        Err(e) => {
-            eprintln!("[blender] failed to run {}: {e}", blender.display());
+    let mut blender_version = String::from("?");
+    let mut all_ok = true;
+    let mut failed = Vec::new();
+    // Each script is a Blender of its own on files of its own: they run side by side.
+    let children: Vec<_> = SMOKE_SCRIPTS
+        .iter()
+        .map(|script| {
+            let child = Command::new(&blender)
+                .args(["--background", "--factory-startup", "--python"])
+                .arg(root.join("tools/blender").join(script))
+                .arg("--")
+                .arg(&out)
+                .args(rest)
+                .current_dir(root)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn();
+            (script, child)
+        })
+        .collect();
+    let runs: Vec<_> = std::thread::scope(|scope| {
+        let waits: Vec<_> = children
+            .into_iter()
+            .map(|(script, child)| {
+                (
+                    script,
+                    scope.spawn(move || child.and_then(|c| c.wait_with_output())),
+                )
+            })
+            .collect();
+        waits
+            .into_iter()
+            .map(|(script, wait)| (script, wait.join().expect("waiting for Blender")))
+            .collect()
+    });
+    for (script, output) in runs {
+        let output = match output {
+            Ok(o) => o,
+            Err(e) => {
+                eprintln!(
+                    "[blender] failed to run {} ({script}): {e}",
+                    blender.display()
+                );
+                return ExitCode::FAILURE;
+            }
+        };
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let Some(line) = stdout
+            .lines()
+            .find_map(|l| l.strip_prefix("TRINO_BLENDER_SMOKE "))
+        else {
+            eprintln!(
+                "[blender] {script}: no report — Blender output:\n{}\n{}",
+                stdout,
+                String::from_utf8_lossy(&output.stderr)
+            );
             return ExitCode::FAILURE;
+        };
+        let report: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("[blender] {script}: bad report ({e}): {line}");
+                return ExitCode::FAILURE;
+            }
+        };
+        if let Some(v) = report["blender"].as_str() {
+            blender_version = v.to_string();
         }
-    };
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let Some(line) = stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("TRINO_BLENDER_SMOKE "))
-    else {
-        eprintln!(
-            "[blender] no report — Blender output:\n{}\n{}",
-            stdout,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        return ExitCode::FAILURE;
-    };
-    let report: serde_json::Value = match serde_json::from_str(line) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("[blender] bad report ({e}): {line}");
-            return ExitCode::FAILURE;
+        if let Some(gates) = report["gates"].as_object() {
+            for (name, g) in gates {
+                let mark = if g["ok"].as_bool() == Some(true) {
+                    "ok  "
+                } else {
+                    "FAIL"
+                };
+                println!("[blender] {mark} {name}: {}", g["detail"]);
+            }
         }
-    };
-    if let Some(gates) = report["gates"].as_object() {
-        for (name, g) in gates {
-            let mark = if g["ok"].as_bool() == Some(true) {
-                "ok  "
-            } else {
-                "FAIL"
-            };
-            println!("[blender] {mark} {name}: {}", g["detail"]);
+        if report["ok"].as_bool() != Some(true) {
+            all_ok = false;
+            if let Some(arr) = report["failed"].as_array() {
+                for f in arr {
+                    if let Some(s) = f.as_str() {
+                        failed.push(format!("{script}:{s}"));
+                    }
+                }
+            }
+            if let Some(e) = report["error"].as_str() {
+                eprintln!("[blender] {script} error:\n{e}");
+            }
         }
     }
-    if report["ok"].as_bool() == Some(true) {
+    if all_ok {
         println!(
-            "[blender] PASS (Blender {}) — renders in {}",
-            report["blender"].as_str().unwrap_or("?"),
+            "[blender] PASS (Blender {blender_version}) — renders in {}",
             out.display()
         );
         ExitCode::SUCCESS
     } else {
-        eprintln!("[blender] FAIL: {}", report["failed"]);
-        if let Some(e) = report["error"].as_str() {
-            eprintln!("{e}");
-        }
+        eprintln!("[blender] FAIL: {failed:?}");
         ExitCode::FAILURE
     }
 }

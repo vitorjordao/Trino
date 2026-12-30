@@ -24,6 +24,7 @@ pub mod anim;
 pub mod anim_compress;
 pub mod anim_graph;
 pub mod ao;
+pub mod art;
 pub mod audio;
 pub mod bake;
 pub mod collision;

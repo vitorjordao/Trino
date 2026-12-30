@@ -7,6 +7,7 @@
 mod access;
 mod agents;
 mod anim;
+mod art;
 mod assets_cmd;
 mod audio;
 mod blender;
@@ -323,6 +324,9 @@ commands:
       [--material M] [--background r,g,b] [--out file.png] [--json]
                        render one model alone with the engine's renderer
                        (headless PcRenderer), views side by side in one PNG
+  art status|check|review|approve|reopen <name> [part] [--json]
+                       model art plans under art/<name>/plan.ron: status,
+                       gates, review notes and human approvals (issue #389)
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
@@ -709,6 +713,10 @@ fn main() -> ExitCode {
             let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             // `model pose` writes into the selected project's assets.
             model::run(&project.root, &rest)
+        }
+        (Some("art"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            art::run(&project.root, &rest)
         }
         (Some("scene"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

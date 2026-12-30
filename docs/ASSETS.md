@@ -577,6 +577,16 @@ castle64's models
 (`tools/blender/castle64_models.py`) are the reference for budgeted props: only the faces
 a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
 
+## Art plans
+
+Multi-part models built across sessions can track their parts, references, triangle
+budgets, border contracts, quality gates and human approvals in `art/<name>/plan.ron`
+(see [art/README.md](../art/README.md)). Plans live outside `assets/`, so they never
+enter an asset bake or a release package. Blender's `tools/blender/art_tools.py`
+(`part_dump`) writes canonical part dumps under `target/art/<name>/parts/<part>.part.json`
+for fingerprinting, and `cargo xtask art status|check|review|approve|reopen` drives the
+workflow (moving an approved part back to `Review` whenever a vertex changes).
+
 ## Materials, impostors, particles, scenes
 
 - **Materials** (`assets/materials/*.material.ron`, logical path `materials/<name>`):

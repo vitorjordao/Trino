@@ -1038,6 +1038,64 @@ pub fn tang(data: &[u8]) {
     }
 }
 
+/// TFAC (issue #397): parse, read every accessor, run `Face::update`,
+/// `apply` on a joint slice, `cell_eyes`, `cell_mouth` and `clip_event`.
+pub fn tfac(data: &[u8]) {
+    use trino_core::{EventId, Expr, ExprId, Face, FaceRig, Mat34, Vec3, Vowel};
+    let Ok(rig) = FaceRig::parse(data) else {
+        return;
+    };
+    keep((
+        rig.flags(),
+        rig.model(),
+        rig.joint_count(),
+        rig.head_joint(),
+        rig.distance(),
+        rig.life(),
+        rig.gaze_limits(),
+        rig.head_rest(),
+        rig.head_inverse(),
+        rig.head_position(),
+        rig.face_joint_count(),
+    ));
+    for i in 0..rig.face_joint_count() {
+        keep(rig.face_joint(i));
+    }
+    keep((
+        rig.has_pose(Expr::JOY),
+        rig.eye_cell(Expr::JOY),
+        rig.mouth_cell(Vowel::A.expr()),
+        rig.event(EventId::from_name("face:joy:0.7:0.2")),
+    ));
+    let mut face = Face::new(7);
+    face.set(Expr::JOY, 0.7);
+    face.fade(Expr::SURPRISE, 0.5, 0.2);
+    face.speak(Vowel::A, 0.8);
+    face.look_at(Vec3::new(1.0, 1.5, 2.0));
+    let head = Mat34::IDENTITY;
+    for dt in [0.0, 0.016, 0.1, 0.5, f32::NAN] {
+        face.update(&rig, &head, dt);
+    }
+    face.set(Expr::BLINK_L, 1.0);
+    face.set(Expr::BLINK_R, 0.6);
+    face.event("face:anger:0.4:0.1");
+    face.clip_event(&rig, EventId::from_name("face:joy:0.7:0.2"));
+    keep((
+        face.gaze(),
+        face.blinking(),
+        face.closed(Expr::BLINK_L),
+        face.cell_eyes(&rig),
+        face.cell_mouth(&rig),
+        face.weight(ExprId::from_name("joy")),
+    ));
+    let mut joints = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
+    let n = rig.joint_count().min(joints.len());
+    keep(face.apply(&rig, &mut joints[..n]));
+    face.life(false);
+    face.look_ahead();
+    face.update(&rig, &head, 0.05);
+}
+
 /// TLUT: the grade, applied to a few colors.
 pub fn tlut(data: &[u8]) {
     let Ok(lut) = trino_core::post::Lut::parse(data) else {

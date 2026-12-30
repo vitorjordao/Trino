@@ -119,7 +119,7 @@ pub fn leading_comments(text: &str) -> &str {
 }
 
 /// A map written `{ "a": x, "b": y }` that keeps its order.
-mod ordered {
+pub(crate) mod ordered {
     use serde::de::{MapAccess, Visitor};
     use serde::ser::SerializeMap;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};

@@ -35,12 +35,14 @@ use crate::app::{App, Cmd};
 use crate::preview::Preview;
 use crate::theme::{self, c, icon};
 
-/// Clips (one clip, measured) or Graph (an animation graph, played).
+/// Clips (one clip, measured), Graph (an animation graph, played) or Face
+/// (expressions, gaze and both tiers side by side, issue #397).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum AnimMode {
     #[default]
     Clips,
     Graph,
+    Face,
 }
 
 /// `TRINO_EDITOR_ANIM_GRAPH`: (graph, parameters, selection).
@@ -51,6 +53,8 @@ pub struct AnimPanel {
     pub mode: AnimMode,
     /// The graph open in Graph mode.
     pub graph: Option<crate::anim_graph_panel::GraphEdit>,
+    /// The Face mode state (issue #397).
+    pub face: crate::anim_face_panel::FacePanel,
     pub graph_error: Option<String>,
     /// The graph file that failed to open (it opens once it parses again).
     graph_failed: Option<String>,
@@ -98,7 +102,8 @@ pub struct AnimPanel {
     /// Draw spring chains and body colliders in the 3D preview.
     pub springs_show: bool,
     /// Live spring state for the previewed model (64 moving joints = 16x4).
-    pub springs: trino_core::anim::Springs<64>,
+    /// (Boxed: the app moves by value.)
+    pub springs: Box<trino_core::anim::Springs<64>>,
     /// Remaining duration (seconds) of the preview "Shake" impulse.
     pub spring_shake: f32,
     /// Model and generation the preview's `springs` state belongs to.
@@ -142,6 +147,7 @@ impl Default for AnimPanel {
         AnimPanel {
             mode: AnimMode::Clips,
             graph: None,
+            face: Default::default(),
             graph_error: None,
             graph_failed: None,
             graph_hook: None,
@@ -165,7 +171,7 @@ impl Default for AnimPanel {
             helpers: true,
             springs_on: true,
             springs_show: true,
-            springs: trino_core::anim::Springs::new(),
+            springs: Box::new(trino_core::anim::Springs::new()),
             spring_shake: 0.0,
             spring_model: None,
             new_event: "foot_l".into(),
@@ -544,6 +550,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
         for (m, label, glyph) in [
             (AnimMode::Clips, "Clips", icon::FILM_STRIP),
             (AnimMode::Graph, "Graph", icon::TREE_STRUCTURE),
+            (AnimMode::Face, "Face", icon::EYE),
         ] {
             if ui
                 .selectable_label(a.mode == m, format!("{glyph} {label}"))
@@ -638,6 +645,10 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
                 .color(c::WARN),
             );
         });
+    }
+    if a.mode == AnimMode::Face {
+        crate::anim_face_panel::ui(app, ui, &model, &tmdl, generation, dt);
+        return;
     }
     if a.mode == AnimMode::Graph {
         let project_root = app.project.root.clone();
@@ -849,7 +860,7 @@ fn preview(
     let helpers_on = a.helpers;
     let springs_on = a.springs_on;
     let springs_show = a.springs_show;
-    let mut springs = a.springs;
+    let mut springs = *a.springs;
     let tmdl = app.project.models.get(model).map(|m| m.tmdl.clone());
     let has_springs = tmdl
         .as_deref()
@@ -1009,7 +1020,7 @@ fn preview(
                 .collect();
         },
     );
-    app.anim.springs = springs;
+    *app.anim.springs = springs;
     app.anim.ik_drawn = drawn;
     if springs_show
         && let Some(mesh) = tmdl.as_deref().and_then(|t| Mesh::from_tmdl(t).ok())

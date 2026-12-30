@@ -2112,6 +2112,39 @@ pub fn joints(path: &Path, opts: &ModelOptions) -> Result<Vec<trino_scene::anim:
         .collect())
 }
 
+/// The skeleton's joints with their bind matrices (TMDL order): what a face
+/// resolves its joint names and rest axes against (ADR 0117). No joints for
+/// a model without a skeleton or a fake object.
+pub fn face_model(
+    path: &Path,
+    opts: &ModelOptions,
+) -> Result<trino_scene::face::FaceModel, String> {
+    let mut out = trino_scene::face::FaceModel {
+        joints: Vec::new(),
+        mirror_x: opts.mirror_x,
+    };
+    if path.to_string_lossy().ends_with(".prim.ron") {
+        return Ok(out);
+    }
+    let data = load_gltf(path, opts)?;
+    let Some(skel) = data.skeleton.as_ref() else {
+        return Ok(out);
+    };
+    out.joints = data
+        .joint_names
+        .iter()
+        .zip(&skel.joints)
+        .enumerate()
+        .map(|(j, (name, joint))| trino_scene::face::FaceJoint {
+            name: name.clone(),
+            parent: (joint.parent >= 0 && (joint.parent as usize) < j)
+                .then_some(joint.parent as usize),
+            inverse_bind: joint.inverse_bind,
+        })
+        .collect();
+    Ok(out)
+}
+
 /// Interpolation-aware sample of a keyframed channel at time `t`.
 fn sample_channel<const N: usize>(
     times: &[f32],

@@ -404,6 +404,46 @@ renderer.draw_model_matrix(model, &world_mat, Material::VertexLit, &ModelParams 
   stay outside the legs. In the Animation tab, check **Springs › Show chains & colliders** and
   click **Shake** to test reaction and collider clearance live.
 
+## Faces (issue #397, ADR 0117)
+
+One authored file `assets/art/<name>.face.ron` drives expressions, vowels, gaze and
+automatic blinks/glances across every target, baked to `face/<name>` (`TFAC` v1, riding
+`ui::bake`, no manifest entry needed):
+
+- **PC and Web (`Caps::face_tier == FaceTier::Joints`):** face joints posed in rest space
+  (turns in degrees, moves in cm, independent of bone roll, mirrored with `mirror_x`);
+  additive blend, with eyelid closure (`blink_l`/`blink_r` + auto blink) clamped so two
+  closing sources never pass closed and closed lids stay closed.
+- **3DS, N64 and PC console profiles (`FaceTier::Cells`):** one eye sprite and one mouth
+  sprite per drawing on small plates (`<= 32x32` CI4 recommended on N64 TMEM). Blink beats
+  strongest expression beats gaze (`look_l`/`look_r`/`look_u`/`look_d`) beats `neutral`.
+  Console bakes keep only cells (even when the PC model is `platforms = ["pc", "web"]`);
+  Web keeps only poses; PC keeps both for console profiles.
+
+```rust
+let mut blob = FaceBlob::new("hero");                   // in the game struct
+let mut face = Face::new(seed);                         // presentation only: NOT in state_hash!
+if let Some(rig) = blob.get(platform) {
+    face.set(Expr::JOY, 0.7);
+    face.speak(Vowel::A, 0.5);
+    face.look_at(world_point);
+    for e in inst.events().iter() { face.clip_event(&rig, e.id); }  // `face:joy:0.7:0.2`
+    face.update(&rig, &head_world, dt);
+    params.anim = r.pose_face(model, params.anim, &world, &rig, &face);  // joints (no-op past distance / cells)
+    r.draw_face_cells(eyes_plate, mouth_plate, &head_world, &rig, &face, &plate_params); // cells
+}
+```
+
+- **Clip events:** declare `events.<clip> = [{ at = 0.4, name = "face:joy:0.7:0.2" }]` in
+  `assets/manifest.toml`. The bake resolves all `face:` events into `TFAC` so `face.clip_event(&rig, e.id)`
+  needs no strings on consoles.
+- **CLI & Editor:** `cargo xtask face check [name] [--json]` (joints, sprites, required
+  names, N64 TMEM), `cargo xtask face shot <name> [--expr joy=1,a=0.5] [--look yaw,pitch]
+  [--platform pc|n64|3ds] [--sheet]`, and Animation tab › **Face** (sliders, gaze pad,
+  life on/off, PC + console tiers side by side).
+- **Presentation only:** never hash `Face` in `Game::state_hash` or save it; replays must
+  produce identical hashes with faces on or off.
+
 ## Editor
 
 The layer mask is picked on the 2D skeleton or **in the 3D preview**

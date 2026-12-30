@@ -393,6 +393,29 @@ fn the_helpers_and_springs_step_matches_the_pinned_hashes_on_every_profile() {
     }
 }
 
+/// The `faces` step (issue #397) on the PC's profiles: TFAC parses, clip
+/// events, vowels and blinks select cells, and `Caps::face_tier` matches
+/// each profile.
+#[test]
+fn the_faces_step_checks_tfac_cells_and_tiers_on_every_profile() {
+    use castle64::selftest::faces;
+    use trino_core::FaceTier;
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let r = faces(&mut renderer).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        let want = if profile == SimProfile::Native {
+            FaceTier::Joints
+        } else {
+            FaceTier::Cells
+        };
+        assert_eq!(r.tier, want, "{profile:?}");
+        assert!(r.blink_ok && r.event_ok);
+    }
+}
+
 /// The `render target` step (Bongo-Kart #184): the native profile shows
 /// the target's picture through a sprite and a textured quad on both T&L
 /// paths and keeps it a frame it isn't drawn; the console profiles refuse

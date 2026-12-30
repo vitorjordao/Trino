@@ -172,6 +172,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Magic(&[b"TANG"]),
     },
     Target {
+        name: "tfac",
+        formats: &["TFAC"],
+        run: c::tfac,
+        max_len: 1 << 15,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tlut",
         formats: &["TLUT"],
         run: c::tlut,

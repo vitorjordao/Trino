@@ -16,6 +16,7 @@
 
 pub mod anmc;
 mod clip;
+pub mod face;
 pub mod graph;
 pub mod helpers;
 pub mod ik;

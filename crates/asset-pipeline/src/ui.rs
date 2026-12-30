@@ -94,7 +94,7 @@ pub fn bake(root: &Path, manifest: &Manifest, platform: Platform) -> Result<Vec<
 }
 
 /// [`bake`], keeping the animation graphs and collision meshes the bake
-/// record vouches for (both read whole models, issue #224).
+/// record vouches for (they and the faces read whole models, issue #224).
 pub(crate) fn bake_through(
     root: &Path,
     manifest: &Manifest,
@@ -192,6 +192,16 @@ pub(crate) fn bake_through(
             logical,
             bytes,
             follows: Some(model),
+        })),
+        Err(e) => errors.push(e),
+    }
+    // Faces (issue #397): `face/<name>` per face whose model is on this
+    // platform, resident (a few KB, read with `FaceBlob`).
+    match crate::face::bake_through(root, manifest, platform, session) {
+        Ok(faces) => out.extend(faces.into_iter().map(|(logical, bytes)| UiBlob {
+            logical,
+            bytes,
+            follows: None,
         })),
         Err(e) => errors.push(e),
     }

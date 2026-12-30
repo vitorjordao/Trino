@@ -271,6 +271,9 @@ pub fn engine_checks(
         let rb = ribbon(renderer)?;
         log_ribbon(platform, &rb);
     }
+    platform.log("TRINO_STEP:faces\n");
+    let fc = faces(renderer)?;
+    log_faces(platform, &fc);
     #[cfg(any(not(target_os = "none"), feature = "springs-check"))]
     {
         platform.log("TRINO_STEP:helpers and springs\n");
@@ -12480,4 +12483,158 @@ mod helpers_springs_tests {
         assert_eq!(h, HELPERS_HASH, "found HELPERS_HASH={h:#018x}");
         assert_eq!(s, SPRINGS_HASH, "found SPRINGS_HASH={s:#018x}");
     }
+}
+
+// ------------------------------------------------------------------ faces --
+
+/// What the `faces` self-test step (issue #397) verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FacesReport {
+    pub tier: trino_core::FaceTier,
+    pub blink_ok: bool,
+    pub event_ok: bool,
+}
+
+const FACE_E_NEUTRAL: SpriteId = SpriteId::from_path("sprites/st_e_neutral");
+const FACE_E_BLINK: SpriteId = SpriteId::from_path("sprites/st_e_blink");
+const FACE_E_JOY: SpriteId = SpriteId::from_path("sprites/st_e_joy");
+const FACE_M_NEUTRAL: SpriteId = SpriteId::from_path("sprites/st_m_neutral");
+const FACE_M_A: SpriteId = SpriteId::from_path("sprites/st_m_a");
+
+/// A tiny baked `TFAC` blob in `.rodata` (3 eye cells, 2 mouth cells, 1 event):
+/// 200 bytes, zero heap, exercises `FaceRig::parse`, `Face` fades/vowels/blinks/
+/// clip events, `Caps::face_tier` and `Renderer::pose_face` on every target.
+const FACES_BLOB: [u8; 200] = {
+    use trino_core::anim::face::{HAS_CELLS, MAGIC, VERSION};
+    use trino_core::{EventId, Expr, ExprId, Vowel};
+    const fn put_u16(b: &mut [u8; 200], at: usize, v: u16) {
+        let le = v.to_le_bytes();
+        b[at] = le[0];
+        b[at + 1] = le[1];
+    }
+    const fn put_u32(b: &mut [u8; 200], at: usize, v: u32) {
+        let le = v.to_le_bytes();
+        b[at] = le[0];
+        b[at + 1] = le[1];
+        b[at + 2] = le[2];
+        b[at + 3] = le[3];
+    }
+    const fn put_f32(b: &mut [u8; 200], at: usize, v: f32) {
+        put_u32(b, at, v.to_bits());
+    }
+    let mut b = [0u8; 200];
+    b[0] = MAGIC[0];
+    b[1] = MAGIC[1];
+    b[2] = MAGIC[2];
+    b[3] = MAGIC[3];
+    put_u16(&mut b, 4, VERSION);
+    put_u16(&mut b, 6, HAS_CELLS);
+    put_u32(&mut b, 8, ModelId::from_path("models/hero").0);
+    // distance, blink(2..6), close, open, glance(0.8..3), glance_rad, yaw, pitch, lids
+    let floats: [f32; 11] = [14.0, 2.0, 6.0, 0.07, 0.11, 0.8, 3.0, 0.05, 0.48, 0.35, 0.35];
+    let mut i = 0;
+    while i < 11 {
+        put_f32(&mut b, 12 + i * 4, floats[i]);
+        i += 1;
+    }
+    // identity head_inverse (offsets 56..104)
+    put_f32(&mut b, 56, 1.0);
+    put_f32(&mut b, 76, 1.0);
+    put_f32(&mut b, 96, 1.0);
+    // counts: joint_count=0, face_joints=0, exprs=0, entries=0, eyes=3, mouth=2, events=1, head=0
+    put_u16(&mut b, 136, 3);
+    put_u16(&mut b, 138, 2);
+    put_u16(&mut b, 140, 1);
+    // eyes (offset 144, 3 * 8 = 24 bytes)
+    put_u32(&mut b, 144, ExprId::from_name("neutral").0);
+    put_u32(&mut b, 148, FACE_E_NEUTRAL.0);
+    put_u32(&mut b, 152, ExprId::from_name("blink").0);
+    put_u32(&mut b, 156, FACE_E_BLINK.0);
+    put_u32(&mut b, 160, Expr::JOY.0);
+    put_u32(&mut b, 164, FACE_E_JOY.0);
+    // mouth (offset 168, 2 * 8 = 16 bytes)
+    put_u32(&mut b, 168, ExprId::from_name("neutral").0);
+    put_u32(&mut b, 172, FACE_M_NEUTRAL.0);
+    put_u32(&mut b, 176, Vowel::A.expr().0);
+    put_u32(&mut b, 180, FACE_M_A.0);
+    // events (offset 184, 16 bytes): face:joy:0.8:0.2
+    put_u32(&mut b, 184, EventId::from_name("face:joy:0.8:0.2").0);
+    put_u32(&mut b, 188, Expr::JOY.0);
+    put_f32(&mut b, 192, 0.8);
+    put_f32(&mut b, 196, 0.2);
+    b
+};
+
+/// The `faces` self-test step (issue #397): parses a `TFAC` blob, drives a
+/// [`trino_core::Face`] with a clip event, vowel and blink, verifies the
+/// chosen cells and `Caps::face_tier`, and checks `Renderer::pose_face` on
+/// every target.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn faces(renderer: &mut dyn Renderer) -> Result<FacesReport, &'static str> {
+    use trino_core::{EventId, Expr, Face, FaceRig, FaceTier, Mat34, Vowel};
+    let rig = FaceRig::parse(&FACES_BLOB).map_err(|_| "faces: TFAC parse failed")?;
+    let mut face = Face::new(7);
+    face.life(false);
+    if face.cell_eyes(&rig) != Some(FACE_E_NEUTRAL) || face.cell_mouth(&rig) != Some(FACE_M_NEUTRAL)
+    {
+        return Err("faces: neutral cells mismatch");
+    }
+    let event_ok = face.clip_event(&rig, EventId::from_name("face:joy:0.8:0.2"));
+    if !event_ok {
+        return Err("faces: clip event not found");
+    }
+    face.update(&rig, &Mat34::IDENTITY, 0.25);
+    if face.cell_eyes(&rig) != Some(FACE_E_JOY) {
+        return Err("faces: joy eye cell not chosen after clip event");
+    }
+    face.speak(Vowel::A, 0.9);
+    if face.cell_mouth(&rig) != Some(FACE_M_A) {
+        return Err("faces: vowel A mouth cell not chosen");
+    }
+    face.set(Expr::BLINK_L, 1.0);
+    face.set(Expr::BLINK_R, 1.0);
+    let blink_ok = face.cell_eyes(&rig) == Some(FACE_E_BLINK);
+    if !blink_ok {
+        return Err("faces: blink did not override joy cell");
+    }
+    let tier = renderer.caps().face_tier;
+    let want_tier = match renderer.caps().family {
+        trino_core::Family::Pc | trino_core::Family::Web => FaceTier::Joints,
+        trino_core::Family::N64 | trino_core::Family::N3ds => FaceTier::Cells,
+    };
+    if tier != want_tier {
+        return Err("faces: Caps::face_tier does not match platform family");
+    }
+    // Unloaded model / cells tier: pose_face keeps the given anim (None).
+    if renderer
+        .pose_face(ModelId(0), None, &Mat34::IDENTITY, &rig, &face)
+        .is_some()
+    {
+        return Err("faces: pose_face pushed a pose for an unloaded model");
+    }
+    Ok(FacesReport {
+        tier,
+        blink_ok,
+        event_ok,
+    })
+}
+
+/// `TRINO_STEP:faces tier=... ok`.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn log_faces(platform: &dyn Platform, r: &FacesReport) {
+    let tier = match r.tier {
+        trino_core::FaceTier::Joints => "joints",
+        trino_core::FaceTier::Cells => "cells",
+    };
+    let mut line = TextBuf::<64>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:faces tier={} blink={} event={} ok\n",
+            tier, r.blink_ok as u8, r.event_ok as u8
+        ),
+    );
+    platform.log(line.as_str());
 }

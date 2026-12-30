@@ -112,6 +112,7 @@ pub use access::{
     Captions, CvdMode, FlashMonitor, HoldToggle, HostedAccess, Outline, ScreenFlash,
 };
 pub use actions::{ActionBinding, ActionMap, pressed_button, pressed_key};
+pub use anim::face::{Expr, ExprId, Face, FaceBlob, FaceRig, FaceTier, Vowel};
 pub use anim::{AnimEvent, AnimGraph, AnimGraphInstance, EventBuf, EventId, GraphBlob, RootDelta};
 pub use ao::{AmbientOcclusion, AoQuality, AoTier};
 pub use asset::asset_id;

@@ -19,21 +19,6 @@ from mathutils import Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 
-def _read(o):
-    """(vertices, faces, region name of each face, unit normals of the vertices)."""
-    me = o.data
-    co = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    names = json.loads(o.get("trino_regions", '["none"]'))
-    reg = np.zeros(len(me.polygons), int)
-    if "region" in me.attributes:
-        me.attributes["region"].data.foreach_get("value", reg)
-    n = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get("normal", n)
-    return co, [tuple(p.vertices) for p in me.polygons], [names[r] for r in reg], n.reshape(-1, 3)
-
-
 def _stem(name):
     s, _, tail = name.rpartition("_")
     return s if s and tail in ("l", "r") else name

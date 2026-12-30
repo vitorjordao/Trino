@@ -212,6 +212,9 @@ pub struct Report {
     pub joints: usize,
     /// The joints' names, in TMDL order (what a layer mask or `ik` names).
     pub joint_names: Vec<String>,
+    /// The joints against the standard humanoid (issue #395); `None` when
+    /// none has one of its names.
+    pub humanoid: Option<trino_asset_pipeline::humanoid::HumanoidReport>,
     /// Vertices blending two joints (smooth skinning, `--smooth`).
     pub blended: usize,
     /// Vertices per color slot 0..=4 (TMDL `SLOT`, glTF `_SLOT`); `None`
@@ -444,6 +447,22 @@ impl Report {
                     .join(",")
             ),
         };
+        // Only for a model that has some: the others report what they did.
+        let humanoid = self.humanoid.as_ref().map_or(String::new(), |h| {
+            format!(
+                ",\"humanoid\":{{\"ok\":{},\"joints\":[{},{}],\"fingers\":[{},{}],\"face\":[{},{}],\"missing\":[{}],\"missing_optional\":[{}],\"other\":[{}]}}",
+                h.is_humanoid,
+                h.core_present,
+                h.core_total,
+                h.fingers_present,
+                h.fingers_total,
+                h.face_present,
+                h.face_total,
+                list(&h.missing_required),
+                list(&h.missing_optional_core),
+                list(&h.extras_unknown),
+            )
+        });
         let topology = {
             let t = &self.topology;
             let findings: Vec<String> = t
@@ -518,7 +537,7 @@ impl Report {
             )
         };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}],\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -649,6 +668,9 @@ impl Report {
                 .map(|(i, n)| format!("{i} {n}"))
                 .collect();
             s += &format!("  joints (layer masks, ik): {}\n", names.join(", "));
+        }
+        if let Some(h) = &self.humanoid {
+            s += &format!("  {}\n", h.summary());
         }
         for (name, joint, p) in &self.markers {
             let at = joint.map_or("model space".to_string(), |j| {
@@ -873,6 +895,8 @@ pub fn inspect_with_topology(
         verts: mesh.vertex_count,
         tris,
         joints: mesh.joint_count(),
+        humanoid: Some(trino_asset_pipeline::humanoid::check(&joint_names))
+            .filter(|h| h.looks_humanoid),
         joint_names,
         blended: (0..mesh.vertex_count)
             .filter(|&i| mesh.blend_of(i).is_some())

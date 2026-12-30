@@ -526,6 +526,16 @@ skill.
 like the engine and reports triangles, joints, clips, bounds, topology and the estimated N64 cost
 per draw. On the N64 the budget is CPU and RSP time, not a triangle count.
 
+### Clips between characters (issue #395)
+
+Skeletons with the standard humanoid's names
+([`crates/asset-pipeline/src/humanoid.skeleton.ron`](../crates/asset-pipeline/src/humanoid.skeleton.ron), VRM 1.0's; tools read it,
+no target gets it) share clips, graphs and masks. `model inspect` prints
+`humanoid: yes, 22 of 22, fingers 30 of 30`, or the joints missing. `cargo xtask anim fit <clip>
+--from <models/a|file.glb> --to <models/b|file.glb> [--out x.glb]` writes a clip of one into a copy
+of the other, fitted to its proportions, and prints how far the feet still slide
+([ADR 0116](adr/0116-standard-humanoid.md), the `animation` skill).
+
 **Baked topology check:** `model inspect` welds vertices by position (so hard edges and UV seams
 never look like holes) and checks open borders, edges with three or more faces, disconnected
 islands, sliver triangles, doubled triangles (same vs. opposite winding) and inconsistent
@@ -573,6 +583,11 @@ cargo xtask blender castle64     # rebuild castle64's Blender-authored models fr
 ```
 
 `blender smoke` skips cleanly when Blender is not installed; `blender castle64` fails.
+
+A person starts from `body_tools.py` (the body), `rig_tools.py` (`humanoid`, `weights_by_rule`,
+`weights_report`: one skeleton on three tiers) and `humanoid_clips.py` (walk, run, idle and wave for
+any proportions). `cargo test -p xtask --test blender_rig -- --ignored` runs them through the engine.
+
 castle64's models
 (`tools/blender/castle64_models.py`) are the reference for budgeted props: only the faces
 a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.

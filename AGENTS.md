@@ -2238,6 +2238,12 @@ since #122.
   - **In the engine:** `cargo xtask model inspect <m> --topology [--strict] [--profile
     bends|rigid|prop]` (the manifest's `topology`, no baked byte changes) and `cargo xtask
     model shot` (one model alone, the pixels of `scene shot`; both take `--time`).
+  - **Standard humanoid (ADR 0116, #395):** `crates/asset-pipeline/src/humanoid.skeleton.ron` (VRM 1.0's
+    names, axes, limits; baked nowhere). `rig_tools.py`: `humanoid(obj, tier)` for `full`
+    (PC, Web), `low` (3DS) and `parts` (N64), `weights_by_rule` instead of automatic weights,
+    `weights_report`. `humanoid_clips.py`: idle, walk, run and wave from tables of angles,
+    the feet solved by IK. `cargo xtask anim fit <clip> --from <a> --to <b>` writes a clip of
+    one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
 

@@ -28,7 +28,7 @@ export, the console budgets and the manifest; this skill owns the shape.
 | 2. Blockout | Proportion and silhouette with simple volumes | Its silhouette against the sheet |
 | 3. Parts | One at a time: named loops first, surface after | `topo_check`, pictures, **a person approves each** |
 | 4. Join | Borders with the same count; no loose piece | `topo_check` on the whole |
-| 5. Rig | Skeleton, weights, helpers | The bends, looked at in pictures |
+| 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`; the bends, looked at in pictures |
 | 6. Hair, clothes | Built around the body, never through it | `gap` (measure_tools) in every clip |
 | 7. Color | UVs, paint, vertex colors | Pictures beside the sheet |
 | 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology` |

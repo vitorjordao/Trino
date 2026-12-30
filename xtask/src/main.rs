@@ -7,6 +7,7 @@
 mod access;
 mod agents;
 mod anim;
+mod anim_fit;
 mod art;
 mod assets_cmd;
 mod audio;

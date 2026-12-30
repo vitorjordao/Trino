@@ -476,11 +476,31 @@ def _drawn(t):
         x = lambda a, b: sorted((s * a * hs, s * b * hs))
         w, h = 0.0165, 0.0095 * hs
         c = ex / hs
-        on_face(f"eye_{side}", *x(c - w, c + w), (ez - h, ez - h), (ez + h, ez + h), 0.0050)
-        on_face(f"iris_{side}", *x(c - 0.0075, c + 0.0075), (ez - h, ez - h), (ez + h, ez + h), 0.0065)
+        on_face(f"eye_{side}", *x(c - w, c + w), (ez - h, ez - h), (ez + h, ez + h), 0.0100)
+        on_face(f"iris_{side}", *x(c - 0.0075, c + 0.0075), (ez - h, ez - h), (ez + h, ez + h), 0.0130)
         z0, z1 = ez + 0.019 * hs, ez + 0.025 * hs
-        on_face(f"brow_{side}", *x(c - 0.019, c + 0.021), (z0, z0), (z1, z1), 0.0060)
-    on_face("mouth", -0.019 * hs, 0.019 * hs, (mz - 0.003 * hs,) * 2, (mz + 0.003 * hs,) * 2, 0.0050)
+        on_face(f"brow_{side}", *x(c - 0.019, c + 0.021), (z0, z0), (z1, z1), 0.0110)
+    on_face("mouth", -0.019 * hs, 0.019 * hs, (mz - 0.003 * hs,) * 2, (mz + 0.003 * hs,) * 2, 0.0070)
+    # The turned-up sleeves, on the three sides that show.
+    for side, s in (("left", 1.0), ("right", -1.0)):
+        m = np.array([s, 1.0, 1.0])
+        sh, el = np.asarray(lm["shoulder_l"], float) * m, np.asarray(lm["elbow_l"], float) * m
+        a = el - sh
+        d = a / np.linalg.norm(a)
+        up = np.cross(d, (0.0, 1.0, 0.0))
+        up *= np.sign(up[2]) / np.linalg.norm(up)
+        q, r = Quads(), t["elbow"][0] * 1.42
+        ring = [(1, 0.8), (0.75, -1), (-1, -0.8), (-0.75, 1)]  # up (outside, arm down), front
+        rows = [q.add([sh + a * f + up * u * r * w + np.array([0, v * r * w, 0]) for u, v in ring]) for f, w in ((0.68, 1.12), (0.95, 1.0))]
+        for i in (0, 1, 3):
+            j = (i + 1) % 4
+            f = (rows[0][i], rows[0][j], rows[1][j], rows[1][i])
+            pts = np.array([q.v[k] for k in f], float)
+            out_of = pts.mean(0) - (sh + a * 0.815)
+            q.face(f if np.dot(np.cross(pts[1] - pts[0], pts[2] - pts[0]), out_of) > 0 else f[::-1], "cuff")
+        o = q.object(f"cuff_{side}", first=3)
+        o["trino_joint"] = f"{side}UpperArm"
+        out.append(o)
     return out
 
 
@@ -506,11 +526,11 @@ def dressed_parts(far=False, t=None):
                 if n[1] < -0.5 and ax < 0.052:
                     return AMBER if c[2] > 1.38 else SHIRT
                 return COAT
-            drawn = {"eye": WHITE, "iris": IRIS, "brow": HAIR_D, "mouth": LIP}.get(k.split("_")[0])
+            drawn = {"eye": WHITE, "iris": IRIS, "brow": HAIR_D, "mouth": LIP, "cuff": AMBER}.get(k.split("_")[0])
             if drawn is not None:
                 return drawn
             if k.endswith("_upper_arm"):
-                return AMBER if c[2] < lm["elbow_l"][2] + 0.30 * (lm["shoulder_l"][2] - lm["elbow_l"][2]) else COAT
+                return COAT
             if k.endswith("_shin") or k.endswith("_foot"):
                 return BOOT
             if k.startswith("tail"):

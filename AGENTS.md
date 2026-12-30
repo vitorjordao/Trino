@@ -29,6 +29,7 @@ platforms, hardware): `docs/README.md`. Historical plans the engine was first bu
 | `add-asset` | sprites, sounds, music, models, fake objects, materials → manifest, bake, verify |
 | `animation` | animation graphs (`assets/anim/*.anim.ron`: states, blend spaces, transitions), clip events and root motion, keyframe compression (`ANMC`), foot IK by tier; `anim check/simulate`, the Animation tab's Graph mode |
 | `blender-asset` | modeling / coloring / rigging / animating a model in Blender for Trino's real limits; export + `model inspect` gate |
+| `character-art` | making a character, creature or any model with a face or a bending limb: stages with gates and a person's approval (`cargo xtask art`), the base body (`tools/blender/body_tools.py`), planned edge loops per body part, topology checks (`topo_check`, `model inspect --topology`), measures instead of coordinates read off pictures |
 | `scene-authoring` | writing scenes, prefabs, materials as text; `scene check`; exporting scenes to console code |
 | `gameplay-state` | how a game holds what it simulates: the game struct, fixed arrays per kind, `EntityStore<N>`, columns for crowds, services over slices, `state_hash`/snapshots/hot reload; why there is no dynamic ECS (ADR 0049, `docs/ENTITIES.md`) |
 | `accessibility` | color vision through semantic palettes (`assets/palettes.ron`) and icons, captions, text scale and high contrast, motion/flash/hold helpers; `access check/shot`, the editor's Accessibility tab |
@@ -2223,6 +2224,33 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Character art tools (2026-12-30, GitHub #405, the `character-art` skill):** made in
+  Blender by scripts, checked by code, approved by a person.
+  - **Plans:** `art/<name>/plan.ron` (stages, parts, borders, budgets; `art/README.md`) and
+    `cargo xtask art status|check|review|approve|reopen`: approvals keep the fingerprint of
+    what was approved, so a changed part asks again (`asset_pipeline::art`).
+  - **Base body:** `tools/blender/body_tools.py`: `proportions` (five builds),
+    `proportions_from` a sheet's landmarks, `body(t, tier)` in quads with named regions and
+    joints, `body_parts` for the N64; the loops of each part drawn in `docs/art/topology/`.
+  - **Model sheets (#390):** `ref_tools.py`: `model_sheet` (views at true scale, cameras,
+    landmarks), `sheet_check` (names the view that disagrees), `compare` (overlap and what is
+    off in cm), `overlay`, `elevation` for buildings (#371); `cargo xtask blender lamplighter
+    --sheet` draws and checks the reference character's.
+  - **Measures and pictures:** `measure_tools.py` (sections, distances, gaps, symmetry,
+    ground, thickness), `qa_render.py` (angles and a 10 cm bar on the picture, view modes,
+    close-ups), `topo_check.py` (loops per joint, poles, regions).
+  - **In the engine:** `cargo xtask model inspect <m> --topology [--strict] [--profile
+    bends|rigid|prop]` (the manifest's `topology`, no baked byte changes) and `cargo xtask
+    model shot` (one model alone, the pixels of `scene shot`; both take `--time`).
+  - **Standard humanoid (ADR 0116, #395):** `assets/art/humanoid.skeleton.ron` (VRM 1.0's
+    names, axes, limits; baked nowhere). `rig_tools.py`: `humanoid(obj, tier)` for `full`
+    (PC, Web), `low` (3DS) and `parts` (N64), `weights_by_rule` instead of automatic weights,
+    `weights_report`. `humanoid_clips.py`: idle, walk, run and wave from tables of angles,
+    the feet solved by IK. `cargo xtask anim fit <clip> --from <a> --to <b>` writes a clip of
+    one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
+  - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
+    baseline is a measure: never fix it).
+
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
 (see `crates/platform-pc/src/input.rs`). Gamepads (gilrs): A/B/X/Y, L = LB+LT, R = RB+RT,
@@ -2537,6 +2565,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
+  define the same top-level name replace each other silently (`_regions` in the hair and the
+  face tools left a character bald). Prefix private helpers with the tool's name.
+- **Blender's "recalculate outside" turns an open shell inside out** (a coat, an iris, a
+  cap of hair): it has no inside. Orient open surfaces against the first faces you know
+  (`body_tools.Quads.turn_like`) and recalculate closed pieces only.
 - **egui's `DragValue` (a slider's number too) stores its shown text again when the focus leaves**, clamped
   and rounded, with nothing typed; `clamp_existing_to_range(false)` doesn't stop it. The editor uses
   `theme::drag`, `slider` and `view_slider` only (`no_number_box_goes_around_the_theme`), and a test of a

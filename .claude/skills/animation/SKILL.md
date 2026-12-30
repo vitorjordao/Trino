@@ -1,6 +1,6 @@
 ---
 name: animation
-description: Animate Trino characters without hand-written clip logic — animation graphs (state machines, 1D and 2D blend spaces, layers with joint masks — override and additive —, inertialized transitions) as `assets/anim/<name>.anim.ron`, folded per platform by `Caps::anim_layers`, clip events and root motion in the manifest, keyframe compression (`anim_compression`, TMDL `ANMC`) for console RAM, and tiered foot IK (`ik`, `FootIk`, `Caps::anim_ik`) — checked with `cargo xtask anim check`, run headless with `anim simulate`, measured with `model inspect --anim --compressed`, edited in the Animation tab's Graph mode. Use for "state machine", "blend walk/run", "animation graph", "footstep sound/event", "root motion", "foot sliding", "compress animations / save RAM", "feet on slopes / IK", or porting a game's own clip-picking code to a graph.
+description: Animate Trino characters without hand-written clip logic — animation graphs (state machines, 1D and 2D blend spaces, layers with joint masks — override and additive —, inertialized transitions) as `assets/anim/<name>.anim.ron`, folded per platform by `Caps::anim_layers`, clip events and root motion in the manifest, keyframe compression (`anim_compression`, TMDL `ANMC`) for console RAM, and tiered foot IK (`ik`, `FootIk`, `Caps::anim_ik`) — checked with `cargo xtask anim check`, run headless with `anim simulate`, measured with `model inspect --anim --compressed`, edited in the Animation tab's Graph mode. Use for "state machine", "blend walk/run", "animation graph", "footstep sound/event", "root motion", "foot sliding", "compress animations / save RAM", "feet on slopes / IK", "humanoid / share a clip between characters / retarget", or porting a game's own clip-picking code to a graph.
 ---
 
 # animation: graphs, events, root motion, compression, foot IK
@@ -255,6 +255,58 @@ walk's clock. Notes:
   `seek_layer` (#138).
 - `GraphBlob` links the parser where it is called: a console build that never
   has the blob plays `anim export --rust` tables instead (#138).
+
+## The standard humanoid: names, masks, shared clips (issue #395, ADR 0116)
+
+Two characters whose joints have the same names share clips and graphs. The names are VRM 1.0's,
+in `assets/art/humanoid.skeleton.ron` (parents, rest, limits, what each tier swallows):
+
+- **Body:** `hips spine chest upperChest neck head`, and by side `leftShoulder leftUpperArm
+  leftLowerArm leftHand leftUpperLeg leftLowerLeg leftFoot leftToes` (`right…`). Required: all but
+  chest, upperChest, neck, shoulders and toes. Fingers: `leftIndexProximal|Intermediate|Distal`…,
+  the thumb `Metacarpal|Proximal|Distal`.
+- **Extras** take a prefix: `twist_` `help_` `hair_` `cloth_` `face_`.
+- **Axes:** a joint's +Y runs along the bone, +X bends it the way it bends.
+
+```
+cargo xtask model inspect hero.glb                       # "humanoid: yes, 22 of 22, fingers 30 of 30", or what is missing
+cargo xtask anim fit walk --from models/adult --to child.glb --out child_walk.glb   # the clip on other proportions, feet planted
+```
+
+**Masks:** `"chest/*"` is the upper body on every tier (`parts`, the N64's, has no `upperChest`,
+`neck` or shoulders, so don't start a mask there); `"leftUpperArm/*"` an arm, `"head/*"` the head.
+One graph serves several bodies with `models: ["models/child"]`; a game asks `for_model`.
+
+**In Blender** (`rig_tools.py`, `humanoid_clips.py`, over a body of `body_tools.py`):
+
+```python
+body = ns["body"](ns["proportions"]("child"), tier="low"); arm = ns["humanoid"](body, "low")   # full | low | parts
+ns["weights_report"](body)                      # look at it after any hand edit; "ok" must be True
+acts = ns["build_clips"](full_arm)              # walk, run, idle, wave on the full skeleton
+low = {n: ns["transfer_action"](full_arm, a, arm) for n, a in acts.items()}   # the same on a smaller one
+ns["stash_armature_clips"](arm, low); ns["export_glb"]([arm.name], out)
+```
+
+A new clip is a table in `HUMANOID_CLIPS`: degrees by phase, legs left to the gait. Whole check:
+`cargo test -p xtask --test blender_rig -- --ignored` (or `rig_test.py`, which also draws the tiers
+side by side).
+
+**Not humanoids:** nothing standard, and `anim fit` doesn't take them. Keep the trunk's names and
+be regular, so that masks read well and a second animal shares the first one's clips:
+- four legs: `leftFrontUpperLeg leftFrontLowerLeg leftFrontFoot`, `leftHindUpperLeg`…;
+- wings: `leftWing1 leftWing2 leftWing3` from the chest (mask `"leftWing1/*"`);
+- a tail: `tail1 tail2 tail3` from the hips (mask `"tail1/*"`).
+
+Traps:
+- **A fitted clip keeps the source's faults, to scale**: a walk that slides slides on the other body.
+  Read the source's line in `anim fit`'s report before blaming the fit.
+- **`foot_slide` is a frame at a time**: a foot can creep 0.3 cm a frame, always the same way. The
+  whole-step drift that `anim fit` prints (`anim::stance_drift`) sees it.
+- **Measure at the clip's own rate** (`--fps 30`): `model inspect` samples at 15 by default.
+- **The scripts of `tools/blender/` share one namespace**: two with a `_leg` or a `CLIPS` of their own
+  overwrite each other without an error. Prefix private names (`_clip_…`).
+- **Replace what is yours, not what has the name**: building the child's `walk` once removed the
+  adult's from the same `.blend`.
 
 ## Root motion
 

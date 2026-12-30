@@ -135,7 +135,7 @@ const IDENTITY: Mat4 = [
 ];
 
 /// Inverse of a column-major affine matrix (last row 0,0,0,1).
-fn affine_inverse(m: &Mat4) -> Mat4 {
+pub(crate) fn affine_inverse(m: &Mat4) -> Mat4 {
     // a = upper 3x3 (a[r][c] = m[c][r]).
     let a = |r: usize, c: usize| m[c][r];
     let det = a(0, 0) * (a(1, 1) * a(2, 2) - a(1, 2) * a(2, 1))
@@ -223,7 +223,7 @@ impl Trs {
     }
 
     /// Decompose a column-major affine matrix (exact without shear).
-    fn from_matrix(m: &Mat4) -> Trs {
+    pub(crate) fn from_matrix(m: &Mat4) -> Trs {
         let len = |c: usize| (m[c][0] * m[c][0] + m[c][1] * m[c][1] + m[c][2] * m[c][2]).sqrt();
         let s = [len(0), len(1), len(2)];
         let inv = |v: f32| if v > 1e-12 { 1.0 / v } else { 0.0 };
@@ -288,6 +288,23 @@ fn nlerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
         b
     };
     normalize_quat(std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t))
+}
+
+/// The glTF node behind a joint.
+#[derive(Clone, Copy, Debug)]
+pub struct JointNode {
+    /// Index in the file's `nodes`.
+    pub node: usize,
+    /// The nodes that are no joints between it and the joint above it.
+    between: Mat4,
+}
+
+impl JointNode {
+    /// A joint's local transform (what [`JointData::rest`] and
+    /// [`ClipData::frames`] hold) as the node's own.
+    pub fn own(&self, local: &Trs) -> Trs {
+        Trs::from_matrix(&mat_mul(affine_inverse(&self.between), local.matrix()))
+    }
 }
 
 /// One joint of a rigid skeleton.
@@ -363,6 +380,9 @@ pub struct MeshData {
     pub anim_compression: Option<crate::anim_compress::Bounds>,
     /// The skeleton's joint names (glTF node names; tools and `ik`).
     pub joint_names: Vec<String>,
+    /// Each joint's node in the glTF, for a tool that writes a clip back
+    /// (`anim fit`). Not baked.
+    pub joint_nodes: Vec<JointNode>,
     /// Foot IK chains (`IKCH`): the pelvis joint (or none) and up to two
     /// legs of `[hip, knee, foot]` joints.
     pub ik: Option<(Option<u8>, Vec<[u8; 3]>)>,
@@ -1414,6 +1434,15 @@ pub fn material_names(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// A glTF file's buffers, wherever they are (in the `.glb`, inline, beside
+/// it), for a tool that writes the file again.
+pub fn gltf_buffers(path: &Path) -> Result<Vec<Vec<u8>>, String> {
+    let err = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
+    let gltf::Gltf { document, blob } = gltf::Gltf::open(path).map_err(|e| err(&e))?;
+    let buffers = gltf::import_buffers(&document, path.parent(), blob).map_err(|e| err(&e))?;
+    Ok(buffers.into_iter().map(|b| b.0).collect())
+}
+
 /// The skeleton's joint names in TMDL joint order (glTF node names; what a
 /// layer mask or `ik` names). Empty for a model without a skeleton or a
 /// fake object. Tools only: the TMDL keeps no names.
@@ -2109,6 +2138,11 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
         data.blend = blend_of_vertex;
     }
     data.budget = Some(opts.budget.clone());
+    data.joint_nodes = joint_nodes
+        .iter()
+        .zip(&pre)
+        .map(|(&node, &between)| JointNode { node, between })
+        .collect();
     data.joint_names = joint_nodes
         .iter()
         .map(|&n| {

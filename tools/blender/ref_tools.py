@@ -25,7 +25,7 @@ import numpy as np
 import mathutils, mathutils.kdtree
 
 # ---- tiny built-in 5x7 bitmap font (private to ref_tools) ------------------
-_FONT_5X7 = {
+_REF_FONT = {
     " ": (0, 0, 0, 0, 0, 0, 0),
     "0": (0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E),
     "1": (0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E),
@@ -79,7 +79,7 @@ _FONT_5X7 = {
 }
 
 
-def _draw_text(img, x, y, text, color=(255, 255, 255), scale=1, bg=None, pad=2):
+def _ref_text(img, x, y, text, color=(255, 255, 255), scale=1, bg=None, pad=2):
     """Draw uppercase ASCII text onto an (H, W, 3) uint8 image in-place."""
     s = str(text).upper()
     h, w = img.shape[:2]
@@ -99,7 +99,7 @@ def _draw_text(img, x, y, text, color=(255, 255, 255), scale=1, bg=None, pad=2):
     col = np.asarray(color, np.uint8)
     cx = x
     for ch in s:
-        rows = _FONT_5X7.get(ch, _FONT_5X7[" "])
+        rows = _REF_FONT.get(ch, _REF_FONT[" "])
         for r, bits in enumerate(rows):
             if not bits:
                 continue
@@ -560,7 +560,7 @@ def elevation(
     }
 
 
-def sheet(
+def model_sheet(
     path_json_or_image,
     views=None,
     height_m=None,
@@ -1922,11 +1922,11 @@ def overlay(objs, sheet_obj, view_name, path, part=None, exclude=None, result=No
     img[max(0, bar_y - 1):min(h, bar_y + 2), bx0:bx1] = (255, 255, 255)
     img[max(0, bar_y - 4):min(h, bar_y + 4), bx0:min(w, bx0 + 2)] = (255, 255, 255)
     img[max(0, bar_y - 4):min(h, bar_y + 4), max(0, bx1 - 2):bx1] = (255, 255, 255)
-    _draw_text(img, bx0, by0, "10 CM", (255, 255, 255), scale=scale)
+    _ref_text(img, bx0, by0, "10 CM", (255, 255, 255), scale=scale)
 
     band = np.full((3 * lh + 12, w, 3), (20, 22, 26), np.uint8)  # above the picture, never over a head
     for k, (line, color) in enumerate(((line1, (255, 255, 255)), (line2, (235, 240, 245)), (line3, (210, 220, 230)))):
-        _draw_text(band, 8, 8 + k * lh, line, color, scale=scale)
+        _ref_text(band, 8, 8 + k * lh, line, color, scale=scale)
     img = np.concatenate([band, img])
 
     _write_png(path, img)
@@ -1975,7 +1975,7 @@ def write_gate(result, path, pictures=None, fingerprint=None):
 if __name__ == "__main__":
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     if len(argv) >= 2 and argv[0] == "--check":
-        s = sheet(argv[1], planes=False)
+        s = model_sheet(argv[1], planes=False)
         res = sheet_check(s)
         print("TRINO_REF_CHECK " + json.dumps(_to_jsonable(res)))
         sys.exit(0 if res["ok"] else 1)

@@ -69,7 +69,7 @@ ADULT = {
     "head": [[-0.02, 0.046, 0.064, -0.012], [0.07, 0.062, 0.082, -0.012], [0.17, 0.072, 0.092, -0.010], [0.30, 0.080, 0.099, -0.005],
              [0.44, 0.086, 0.102, -0.001], [0.58, 0.089, 0.105, 0.003], [0.74, 0.087, 0.105, 0.008], [0.88, 0.071, 0.087, 0.011],
              [1.00, 0.026, 0.032, 0.012]],
-    "eye_radius": 0.0150, "eye_open": 1.0,
+    "eye_radius": 0.0150, "eye_open": 1.0, "lips": 1.0,
 }
 # Builds: height in meters, how many heads tall, and multipliers.
 BUILDS = {
@@ -243,13 +243,37 @@ class Quads:
         self.f = [tuple(at[i] for i in f) for f in self.f]
         return self
 
-    def object(self, name, joints=None):
+    def turn_like(self, first):
+        """Turns every face that touches the first ones, step by step, the way
+        they look: an open shell has no outside to recalculate one from."""
+        by = {}
+        for k, f in enumerate(self.f):
+            for a, b in zip(f, f[1:] + f[:1]):
+                by.setdefault((min(a, b), max(a, b)), []).append(k)
+        done, todo = set(range(first)), list(range(first))
+        while todo:
+            k = todo.pop()
+            f = self.f[k]
+            for a, b in zip(f, f[1:] + f[:1]):
+                for j in by[(min(a, b), max(a, b))]:
+                    if j not in done:
+                        g = self.f[j]
+                        if (a, b) in zip(g, g[1:] + g[:1]):
+                            self.f[j] = g[::-1]
+                        done.add(j)
+                        todo.append(j)
+        return done
+
+    def object(self, name, joints=None, first=0):
+        """`first`: how many faces already look outward (an open shell); without
+        it the piece is closed and Blender finds the outside."""
         self.tidy()
+        done = self.turn_like(first) if first else ()
         me = bpy.data.meshes.new(name)
         me.from_pydata(self.v, [], self.f)
         bm = bmesh.new()
         bm.from_mesh(me)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f.index not in done])
         bm.to_mesh(me)
         bm.free()
         at = me.attributes.new("region", 'INT', 'FACE')
@@ -346,7 +370,7 @@ def _torso(q, t, tier):
     for k in range(len(rings) - 1):
         z = 0.5 * (rows[k][0] + rows[k + 1][0])
         nm = ("pelvis" if z < lm["waist"][2] - 0.04 * t["body_scale"] else "waist" if z < lm["waist"][2] + 0.05 * t["body_scale"]
-              else "neck" if k == len(rings) - 2 else "chest")
+              else "neck" if k == len(rings) - 2 and tier == "full" else "chest")
         for i in range(n):
             if lo <= k < hi and any((i - h) % n < hc for h in holes.values()):
                 continue
@@ -624,7 +648,8 @@ def _mitten(q, ring, t, s):
     rings = _tube(q, ring, st, f"palm_{L}")
     q.cap(rings[-1], 1, f"fingers_{L}", start=_corner(q, rings[-1]))
     # The thumb grows out of the thumb-side face between the first two rings.
-    want = wr + along * ln * 0.36 - wide * W * 1.4
+    # (a hair toward the palm: halfway between two faces, each hand picked another one)
+    want = wr + along * ln * 0.36 - wide * W * 1.4 - back * T * 0.3
     k = min(range(first, len(q.f)), key=lambda i: (round(float(np.linalg.norm(sum(np.asarray(q.v[j]) for j in q.f[i]) / 4 - want)), 6), i))
     face = q.f.pop(k)
     q.r.pop(k)
@@ -729,6 +754,11 @@ def _head(q, neck, t, tier, joints=None):
     if tier == "full":
         cols = [math.radians(a) for a in HEAD_COLS] + [2 * math.pi - math.radians(a) for a in reversed(HEAD_COLS)]
         rows = HEAD_ROWS
+        big = t["eye_radius"] / (0.0150 * hs)
+        if big > 1.0:  # a drawing's eyes: the rows around them make room
+            half = min(0.106, 0.074 * big)
+            move = {"eye_low": 0.442 - half, "eye_high": 0.442 + half, "brow": max(0.580, 0.442 + half + 0.044)}
+            rows = tuple((nm, move.get(nm, f), rise) for nm, f, rise in rows)
     else:
         half = (10, 34, 62, 92, 122, 158)
         cols = [math.radians(a) for a in half] + [2 * math.pi - math.radians(a) for a in reversed(half)]
@@ -807,8 +837,11 @@ def _eye(q, loop, t, front, s, name, joints):
     # The outer corner a little higher, the upper lid rounder than the lower.
     lid = lambda k: (lambda c, sn: (0.0011 * s * c + (0.0012 * sn if sn > 0 else 0.0004 * -sn)) * hs * k)
     prev = loop
+    P = np.asarray([q.v[i] for i in loop])
+    wide = min(R * 1.36, 0.5 * (min(abs(P[:, 0] - cx).max(), cx * s - abs(P[:, 0]).min()) + R * 1.10))  # inside the border, or the skin folds
+    high = min(R * 1.10, 0.5 * (abs(P[:, 2] - cz).max() + R * 0.88))
     mix = lambda k, w: (lambda x, z: (1 - w) * front(x, z) + w * min(front(x, z) + 0.001 * hs, ball(k)(x, z)))
-    for rx, rz, y, nm, d in ((R * 1.36, R * 1.10, mix(1.10, 0.35), "socket", 0.6), (R * 1.10, R * (0.215 + 0.585 * op), mix(1.10, 0.85), "lid", 1.0),
+    for rx, rz, y, nm, d in ((wide, high, mix(1.10, 0.35), "socket", 0.6), (R * 1.10, R * (0.215 + 0.585 * op), mix(1.10, 0.85), "lid", 1.0),
                              (R * 0.94, R * 0.585 * op, ball(1.085), "lid", 1.0), (R * 0.90, R * 0.53 * op, ball(1.02), "lid", 1.0)):
         cur = _around(q, prev, (cx, cz), rx, rz, y, 0.0, lid(d))
         q.bridge(prev, cur, f"{nm}_{side}")
@@ -846,12 +879,14 @@ def _square(q, ring):
 
 def _mouth(q, loop, t, front):
     m, hs = t["landmarks"]["mouth"], t["head_scale"]
-    w, cz = 0.0245 * hs, m[2]
+    w, cz, full = 0.0245 * hs, m[2], t["lips"]
     y = lambda out: (lambda x, z: front(x, z) - out * hs * max(0.0, 1 - (abs(x) / (w * 1.05)) ** 2) ** 0.5)
     bow = lambda k: (lambda c, sn: hs * k * ((-0.0013 * math.exp(-(c / 0.22) ** 2)) if sn > 0 else 0.0))
     prev = loop
-    for rx, rz, yf, nm, d in ((w * 1.22, 0.0145 * hs, y(0.0), "mouth_ring", None), (w * 1.02, 0.0090 * hs, y(0.0008), "lips", bow(1.0)),
-                              (w * 0.97, 0.0050 * hs, y(0.0020), "lips", bow(0.7)), (w * 0.94, 0.0011 * hs, y(0.0008), "lips", None),
+    side = min((q.v[i] for i in loop), key=lambda p: (round(abs(p[2] - cz), 6), -abs(p[0])))[0]
+    ring = min(w * 1.22, 0.5 * (abs(side) + w * 1.02))  # inside its border, or the skin folds at the corners
+    for rx, rz, yf, nm, d in ((ring, 0.0145 * hs, y(0.0), "mouth_ring", None), (w * 1.02, 0.0090 * hs * full, y(0.0008), "lips", bow(1.0)),
+                              (w * 0.97, 0.0050 * hs * full, y(0.0020 * full), "lips", bow(0.7)), (w * 0.94, 0.0011 * hs, y(0.0008), "lips", None),
                               (w * 0.92, 0.0016 * hs, lambda x, z: front(x, z) + 0.0045 * hs, "lips", None)):
         cur = _around(q, prev, (0.0, cz), rx, rz, yf, 0.0, d)
         q.bridge(prev, cur, nm)
@@ -1016,7 +1051,7 @@ def body_parts(t):
     T = np.asarray(t["torso"])
     at = lambda z: [float(np.interp(z, T[:, 0], T[:, c])) for c in (1, 2, 3)]
     waist, chest, sh, neck = lm["waist"][2], lm["armpit_l"][2], lm["shoulder_l"][2], lm["neck"][2]
-    rows = [(waist - 0.02 * k, 0.96), (chest - 0.02 * k, 1.0), (sh + 0.004 * k, 1.06), (neck + 0.012 * k, 0.94)]
+    rows = [(waist - 0.02 * k, 0.96), (chest - 0.02 * k, 1.0), (sh + 0.004 * k, 1.12), (neck + 0.012 * k, 0.94)]
     trunk = [ell(z, *[v * (m if i < 2 else 1) for i, v in enumerate(at(z))]) for z, m in rows]
     trunk.append(ell(lm["neck_top"][2] + 0.035 * t["head_scale"], *[v * 0.88 for v in at(neck + 0.012 * k)[:2]], lm["neck_top"][1]))
     out.append(_piece(trunk, "torso", "chest"))
@@ -1036,7 +1071,7 @@ def body_parts(t):
         limb = lambda a, b, r0, r1, o0, o1: [sec(a + (b - a) * o0, b - a, r0[0] * g, r0[1] * g, 5), sec(a + (b - a) * o1, b - a, r1[0] * g, r1[1] * g, 5)]
         ua, fa, th, sn = t["upper_arm"], t["forearm"], t["thigh"], t["shin"]
         a = P["elbow_l"] - P["shoulder_l"]
-        top = sec(P["shoulder_l"] + a * 0.05 - np.array([0, 0, 0.012 * k]), _unit(a) + np.array([0.9 * s, 0, 0]), ua[0][1] * g, ua[0][2] * g, 5)
+        top = sec(P["shoulder_l"] - a * 0.10 - np.array([0, 0, 0.020 * k]), _unit(a) + np.array([0.25 * s, 0, 0]), ua[0][1] * g * 0.92, ua[0][2] * g * 1.02, 5)
         out.append(_piece([top, limb(P["shoulder_l"], P["elbow_l"], ua[1][1:], t["elbow"], 0.0, 1.06)[1]], f"{side}_upper_arm", f"{side}UpperArm"))
         out.append(_piece(limb(P["elbow_l"], P["wrist_l"], fa[1][1:], t["wrist"], -0.04, 1.03), f"{side}_forearm", f"{side}LowerArm"))
         wr, along, wide, back = _hand_frame(t, s)

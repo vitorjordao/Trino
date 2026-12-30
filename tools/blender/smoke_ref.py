@@ -73,7 +73,7 @@ def main():
     ns["_write_png"](os.path.join(out, "sheet.png"), strip(pics))
     with open(os.path.join(out, "sheet.json"), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps(described("sheet.png"), indent=2) + "\n")
-    sheet = ns["sheet"](os.path.join(out, "sheet.json"))
+    sheet = ns["model_sheet"](os.path.join(out, "sheet.json"))
 
     # ---- the tool's own error: the model against its own sheet ------------
     own = ns["compare"](body, sheet)
@@ -146,7 +146,7 @@ def main():
 
     # The drawing has hair that the bald body has not: left out by its color, the rest agrees.
     hair = changed("hair", lambda p: p * np.where(p[:, 2:] > 1.70, [[1.7, 1.7, 1.0]], 1.0))
-    haired = ns["sheet"](described(strip({**pics, "front": drawn("front", hair)})), planes=False)
+    haired = ns["model_sheet"](described(strip({**pics, "front": drawn("front", hair)})), planes=False)
     bald = ns["compare"](body, haired, views=["front"], outline_tol_cm=1.0)
     skin = ns["compare"](body, haired, views=["front"], outline_tol_cm=1.0, exclude="hair")
     gate("parts", not bald["ok"] and skin["ok"] and raises(ValueError, lambda: ns["compare"](body, haired, exclude="hiar")),
@@ -160,11 +160,11 @@ def main():
         xs = np.floor(W / 2 + (np.arange(W) + 0.5 - W / 2) / 1.05).astype(int)
         big = pics[scaled][np.clip(ys, 0, H - 1)][:, np.clip(xs, 0, W - 1)]
         image = strip({**pics, scaled: big})
-        bad = ns["sheet"]({**described(image), "part_colors": None}, planes=False)
+        bad = ns["model_sheet"]({**described(image), "part_colors": None}, planes=False)
         c = ns["sheet_check"](bad)
         named[scaled] = {"ok": c["ok"], "bad_views": c["bad_views"], "first": c["findings"][:1]}
         if scaled == "side":  # the same picture with no numbers beside it: each view takes its own scale
-            plain = ns["sheet"](image, height_m=1.76, planes=False,
+            plain = ns["model_sheet"](image, height_m=1.76, planes=False,
                                 views=[{"name": n, "yaw": yaw, "rect": [i * W, 0, W, H]} for i, (n, yaw) in enumerate(VIEWS)])
             named["plain image, side"] = {"ok": ns["sheet_check"](plain)["ok"], "bad_views": ns["sheet_check"](plain)["bad_views"]}
             two = {**bad, "view_order": ["front", "side"]}
@@ -174,7 +174,7 @@ def main():
         not v["ok"] and v["bad_views"] == {"plain image, side": ["side"], "two views": ["front", "side"]}.get(k, [k])
         and (k not in dict(VIEWS) or k in v["first"][0]) for k, v in named.items()), named)
 
-    lamp = ns["sheet"](os.path.join(REPO_ROOT, "art", "lamplighter", "sheet.json"), planes=False)
+    lamp = ns["model_sheet"](os.path.join(REPO_ROOT, "art", "lamplighter", "sheet.json"), planes=False)
     c = ns["sheet_check"](lamp)
     gate("lamplighter_sheet", c["ok"], c["summary"])
 

@@ -125,7 +125,7 @@ def face_weights_at(P, region, t):
     return names, W
 
 
-def _regions(obj):
+def _face_regions(obj):
     """A region name for each vertex; the small parts of a face win over skin."""
     _, faces, reg, _ = _read(obj)
     out = [""] * len(obj.data.vertices)
@@ -139,7 +139,7 @@ def _regions(obj):
 
 def face_weights(obj, t):
     co, _, _, _ = _read(obj)
-    return face_weights_at(co, _regions(obj), t)
+    return face_weights_at(co, _face_regions(obj), t)
 
 
 def face_bind(obj, t):
@@ -270,7 +270,7 @@ def face_pose(obj, t, weights, look=(0.0, 0.0), name=None):
     new.data = obj.data.copy()
     new.name = name or f"{obj.name}_posed"
     bpy.context.scene.collection.objects.link(new)
-    out = _posed(co, _regions(obj), t, face_matrices(t, weights, look))
+    out = _posed(co, _face_regions(obj), t, face_matrices(t, weights, look))
     new.data.vertices.foreach_set("co", out.ravel())
     new.data.update()
     return new
@@ -280,7 +280,7 @@ def lid_check(obj, t, steps=5):
     """Closes both lids in steps. Finds a lid inside the eyeball and, closed, an
     eye still seen from the front and from the side and above."""
     co, faces, reg, _ = _read(obj)
-    rv = _regions(obj)
+    rv = _face_regions(obj)
     R = t["eye_radius"]
     findings, deepest, seen = [], 9.0, 0
     lids = [(f, r) for f, r in zip(faces, reg) if r.startswith("lid")]

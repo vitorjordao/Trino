@@ -371,11 +371,18 @@ def strap(points, body, width=0.035, thick=0.006, lift=0.004, name="strap", clos
             P[i] = out_of(0.5 * P[i] + 0.5 * m, lift)
     q = Quads()
     rings = []
+    up = np.array([np.array(tree.find_nearest(Vector(p))[1]) for p in P])
+    for _ in range(3):  # over an edge of cloth the nearest face turns at once; a band doesn't
+        a, b = np.roll(up, 1, 0), np.roll(up, -1, 0)
+        if not closed:
+            a[0], b[-1] = up[0], up[-1]
+        up = 0.5 * up + 0.25 * (a + b)
+        up /= np.linalg.norm(up, axis=1, keepdims=True) + 1e-9
     for i, p in enumerate(P):
-        c, nr, _, _ = tree.find_nearest(Vector(p))
+        nr = up[i]
         a, b = P[(i - 1) % n] if closed or i else p, P[(i + 1) % n] if closed or i < n - 1 else p
         tan = (b - a) / (np.linalg.norm(b - a) + 1e-9)
-        nr = np.array(nr) - tan * np.dot(np.array(nr), tan)
+        nr = nr - tan * np.dot(nr, tan)
         nr /= np.linalg.norm(nr) + 1e-9
         side = np.cross(tan, nr)
         # Each edge stays out of the body by itself: no strap that cuts a curve.

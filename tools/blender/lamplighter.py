@@ -26,7 +26,7 @@ SHIRT, TROUSERS = (232, 220, 192), (92, 74, 66)
 BOOT, BOOT_D = (58, 46, 44), (40, 32, 32)
 STRAP, BRASS = (138, 88, 52), (226, 186, 88)
 WHITE, IRIS, INK = (246, 242, 234), (70, 112, 96), (38, 28, 34)
-LIP, MOUTH = (198, 122, 102), (92, 34, 36)
+LIP, MOUTH = (204, 138, 110), (92, 34, 36)
 
 HAIR_STYLE = {
     "line": 24.0,
@@ -35,7 +35,7 @@ HAIR_STYLE = {
               "hang": 0.8, "lift": 0.018},
     "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.36, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
     # The two loose locks of the brief: they are what the springs move.
-    "loose": [{"root": (8, 82), "through": [(0.08, 0.42, 0.44), (0.21, 0.56, 0.28), (0.27, 0.53, 0.10)], "width": 0.13},
+    "loose": [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13},
               {"root": (-160, 62), "through": [(-0.36, -0.42, 0.20), (-0.40, -0.52, -0.06), (-0.35, -0.53, -0.26)], "width": 0.13}],
 }
 
@@ -51,7 +51,7 @@ def table(eyes=1.36):
     keep = ("skull_top", "chin", "neck", "shoulder_l", "elbow_l", "wrist_l", "waist", "knee_l")
     t = proportions_from({k: lm[k] for k in keep})
     t["eye_radius"] *= eyes
-    t["eye_open"], t["lips"] = 0.98, 0.58
+    t["eye_open"], t["lips"] = 0.98, 0.46
     for r in t["head"]:  # a narrower jaw
         r[1] *= 1 - 0.13 * max(0.0, 1 - r[0] / 0.40)
     return t

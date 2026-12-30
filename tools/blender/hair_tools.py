@@ -60,7 +60,7 @@ class _Skull:
         self.co = np.empty(len(me.vertices) * 3)
         me.vertices.foreach_get("co", self.co)
         self.co = self.co.reshape(-1, 3)
-        names = _regions(head)
+        names = _region_names(head)
         reg = np.zeros(len(me.polygons), int)
         if "region" in me.attributes:
             me.attributes["region"].data.foreach_get("value", reg)
@@ -102,7 +102,7 @@ class _Skull:
         return p
 
 
-def _regions(o):
+def _region_names(o):
     return json.loads(o.get("trino_regions", '["none"]'))
 
 
@@ -394,7 +394,7 @@ def hair_check(hair_obj, head, t, views=24, clear=0.0):
     me.vertices.foreach_get("co", co)
     co = co.reshape(-1, 3)
     faces = [tuple(p.vertices) for p in me.polygons]
-    names = _regions(hair_obj)
+    names = _region_names(hair_obj)
     reg = [names[me.attributes["region"].data[i].value] for i in range(len(faces))]
     tree = BVHTree.FromPolygons([Vector(c) for c in co], faces)
     # Points of the skull well inside the hair line.

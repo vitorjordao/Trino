@@ -224,8 +224,7 @@ impl FaceDef {
     }
 
     pub fn to_ron(&self) -> String {
-        ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
-            .expect("a face serializes")
+        ron::ser::to_string_pretty(self, crate::pretty_config()).expect("a face serializes")
     }
 
     /// The model's logical path (`models/x`).

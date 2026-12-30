@@ -830,6 +830,8 @@ fn copies_are_the_separate_draws() {
     let Some(mut r) = headless(SimProfile::Native) else {
         return;
     };
+    // (On the GPU path whatever `TRINO_PC_TNL` says: the draws are counted.)
+    r.set_hw_tnl(true);
     upload(&mut r);
     let tints = [
         Color::WHITE,

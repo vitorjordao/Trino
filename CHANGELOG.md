@@ -104,6 +104,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   tab open a frame used to lay out every card, and opening the project drew a picture of every model
   for minutes. Now the tab lays out the cards in view, their pictures are made when they are shown, and
   a mesh goes to the graphics card when a view draws it. The tab does what it did.
+- **A click in the Scene view takes what is drawn under the pointer** (#414), not the nearest box: a
+  long model across the view, or a room around the camera, used to take the click meant for something
+  inside its box. A click again at the same place takes the next thing behind. A pin or an icon still
+  wins inside its own circle, and box select is as it was.
 - **A project of many asset groups shows its Assets grid**: a few dozen group chips wrapped into rows
   that pushed every card off the tab. They scroll now, and leave a row of cards.
 - **An asset in a folder is found in the manifest**: its table is `[models."set/rock"]`, quoted, and

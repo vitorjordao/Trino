@@ -444,8 +444,13 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
                 "Move tool: drag the middle over surfaces",
             ),
             (
+                "Click",
+                "Take what is drawn under the pointer; a pin in its circle wins",
+            ),
+            ("Click again", "Take the next thing behind, and round"),
+            (
                 "Left drag on empty space",
-                "Box select (Shift or Ctrl adds)",
+                "Box select: what has its origin inside, seen or not (Shift or Ctrl adds)",
             ),
             ("Ctrl/Shift + click", "Add to / remove from the selection"),
             ("1 / 3 / 7 (+Ctrl)", "Front / right / top view (opposite)"),

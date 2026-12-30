@@ -43,6 +43,8 @@ use crate::tools::volume;
 use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
+mod picking;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewKind {
     Scene,
@@ -374,6 +376,9 @@ pub struct Viewport {
     #[cfg(test)]
     pub pictures: usize,
     hover: Option<Vec<usize>>,
+    /// The click before this one, for a click again at its place to go on to
+    /// what is behind.
+    taken: Option<picking::Taken>,
     /// Box select in progress (a left drag over empty space of the Scene
     /// view): start point.
     box_start: Option<Pos2>,
@@ -623,6 +628,7 @@ impl Viewport {
                 times: Default::default(),
             },
             hover: None,
+            taken: None,
             box_start: None,
             drawn: 0,
             deleting: false,
@@ -1405,14 +1411,8 @@ impl Viewport {
             };
             let asset = input.project.model_by_id(drawn)?;
             let world = &item.matrix;
-            let t = if asset.joints == 0 {
-                gizmo::ray_obb(o, d, world, asset.min, asset.max)?
-            } else {
-                // (A pose takes the triangles out of the box they rest in.)
-                let (center, radius) = sphere(asset, pose(item))?;
-                let center = world.transform_point(center);
-                gizmo::ray_sphere(o, d, center, radius * world.max_stretch())?
-            };
+            let posed = || sphere(asset, pose(item));
+            let t = picking::enters((o, d), world, asset, posed)?;
             Some((t, item, asset, impostor))
         };
         let mut bounds: Vec<_> = input.resolved.items.iter().filter_map(bound).collect();
@@ -1968,42 +1968,55 @@ impl Viewport {
         }
 
         // ---- picking ------------------------------------------------------
-        let pick = |pos: Pos2| -> Option<usize> {
-            let models = |id| input.project.bounds_of(id);
-            let items = &input.resolved.items;
-            input.index.pick(&proj, items, &models, look, &gone, pos)
-        };
         // (A click on the middle of the Move tool, or on a vertex, is one on
         // what is there: only a drag takes those handles.)
         let handle = hot_handle.filter(|h| !matches!(h, Handle::Free | Handle::Vertex));
+        let owner = |i: usize| input.resolved.items[i].owner.clone();
+        let under = |view: &Self, pos| view.under(&proj, input, look, &gone, pos);
         self.hover = if !self.tools.dragging() && hot_handle.is_none() && !on_dot {
-            let owner = |i: usize| input.resolved.items[i].owner.clone();
-            mouse.and_then(pick).map(owner)
+            mouse.and_then(|at| under(self, at).next()).map(owner)
         } else {
             None
         };
         if response.clicked_by(egui::PointerButton::Primary)
-            && handle.is_none()
             && !on_dot
             && !(self.hand && self.kind == ViewKind::Scene)
             && !ui.input(|i| i.modifiers.alt)
+            && let Some(at) = response.interact_pointer_pos()
         {
-            let hit = response.interact_pointer_pos().and_then(pick);
+            let ray = proj.ray(at);
+            let before = self.taken.as_ref();
+            let again = before.filter(|t| t.again(at, ray, input.selected));
             let additive = ui.input(|i| i.modifiers.shift || i.modifiers.command);
             // One click takes an instance, and the next one, with it selected,
             // the part under the pointer. (Of an instance with a part selected
             // the parts are entities, each with its own.)
-            let owner = |i: usize| input.resolved.items[i].owner.clone();
             let part = |i: usize| {
                 let its = input.selected == Some(&input.resolved.items[i].owner[..]);
                 let its = its && input.extra.is_empty() || input.variant;
                 let of = || crate::parts::of_item(input.scene, input.lib, input.resolved, i);
                 its.then(of).flatten()
             };
-            match hit {
-                Some(i) if additive => actions.push(ViewAction::ToggleSelect(owner(i))),
-                hit => {
-                    let path = hit.map(|i| part(i).unwrap_or_else(|| owner(i)));
+            // (Where the click before was, a handle it put there is gone
+            // through: only a drag takes it.)
+            if handle.is_none() || again.is_some() {
+                if additive {
+                    let hit = under(self, at).next();
+                    actions.push(match hit {
+                        Some(i) => ViewAction::ToggleSelect(owner(i)),
+                        None => ViewAction::Select(None),
+                    });
+                    self.taken = None;
+                } else {
+                    let took = picking::take(under(self, at), owner, part, again);
+                    let path = took.as_ref().map(|(_, path)| path.clone());
+                    let taken = |(owner, path)| picking::Taken {
+                        at,
+                        ray,
+                        owner,
+                        path,
+                    };
+                    self.taken = took.map(taken);
                     actions.push(ViewAction::Select(path));
                 }
             }

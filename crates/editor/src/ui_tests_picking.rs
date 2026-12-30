@@ -1,0 +1,266 @@
+//! What a click in the Scene view takes (#414): what is drawn under the pointer,
+//! and on a click again what is behind it.
+//!
+//! Like the other UI tests here: `--ignored --test-threads=1`.
+
+use std::sync::Arc;
+
+use eframe::egui::{self, Pos2};
+use egui_kittest::Harness;
+use trino_core::{Color, DynVertex, DynamicMesh, Vec3};
+use trino_scene::{Entity, MaterialDef, ModelComponent};
+
+use crate::app::{App, Cmd};
+use crate::large_scene::{LARGE, at_the_probe, busy, editor as large, settle};
+use crate::ui_tests::leave_temp_project;
+use crate::ui_tests_kept::editor;
+use crate::ui_tests_shell::scene_proj;
+
+fn model(name: &str, path: &str, at: [f32; 3], scale: f32) -> Entity {
+    let mut e = Entity::new(name).at(at);
+    e.model = Some(ModelComponent::new(path));
+    e.transform.scale = [scale; 3];
+    e
+}
+
+/// Give the model `logical` these triangles, seen from both sides, and the box
+/// around them.
+pub(crate) fn shape(app: &mut App, logical: &str, triangles: &[[Vec3; 3]]) {
+    let back = |[a, b, c]: &[Vec3; 3]| [*a, *c, *b];
+    let both = triangles.iter().copied().chain(triangles.iter().map(back));
+    let toward = Vec3::new(0.0, 0.0, -1.0);
+    let vertices: Vec<DynVertex> = (both.flatten())
+        .map(|p| DynVertex::new(p, toward, Color::WHITE))
+        .collect();
+    let indices: Vec<u16> = (0..vertices.len() as u16).collect();
+    let mesh = DynamicMesh::new(&vertices, &indices);
+    let mut bytes = vec![0; mesh.tmdl_len().unwrap()];
+    mesh.write_tmdl(&mut bytes).unwrap();
+    let asset = app.project.models.get_mut(logical).unwrap();
+    let each = |i: usize, of: fn(f32, f32) -> f32| {
+        let part = |v: &DynVertex| [v.position.x, v.position.y, v.position.z][i];
+        vertices.iter().map(part).reduce(of).unwrap()
+    };
+    asset.min = [0, 1, 2].map(|i| each(i, f32::min));
+    asset.max = [0, 1, 2].map(|i| each(i, f32::max));
+    asset.tmdl = Arc::new(bytes);
+    app.project.generation += 1;
+}
+
+/// Two triangles from four corners, in order.
+pub(crate) fn quad(a: Vec3, b: Vec3, c: Vec3, d: Vec3) -> [[Vec3; 3]; 2] {
+    [[a, b, c], [a, c, d]]
+}
+
+/// A band along the diagonal of a square four units wide.
+fn diagonal() -> [[Vec3; 3]; 2] {
+    let v = |x: f32, y: f32| Vec3::new(x, y, 0.0);
+    quad(v(-2.0, -1.8), v(-1.8, -2.0), v(2.0, 1.8), v(1.8, 2.0))
+}
+
+fn click_at(h: &mut Harness<'static, App>, pos: Pos2) -> Option<String> {
+    h.hover_at(pos);
+    h.run_steps(2);
+    for pressed in [true, false] {
+        h.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        h.run_steps(1);
+    }
+    h.run_steps(3);
+    selected(h)
+}
+
+fn selected(h: &Harness<'static, App>) -> Option<String> {
+    let doc = &h.state().doc;
+    let path = doc.sel.active()?;
+    doc.scene.get(path).map(|e| e.name.clone())
+}
+
+fn on_screen(h: &Harness<'static, App>, at: [f32; 3]) -> Pos2 {
+    let at = Vec3::new(at[0], at[1], at[2]);
+    scene_proj(h).project(at).expect("in the view")
+}
+
+/// A click, with nothing selected before it, where `at` is in the world.
+fn fresh_click(h: &mut Harness<'static, App>, at: [f32; 3]) -> Option<String> {
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    let pos = on_screen(h, at);
+    click_at(h, pos)
+}
+
+/// A thin model across the view in front of a small one, inside its box: the
+/// click takes the one drawn there.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_takes_what_is_drawn_not_the_nearest_box() {
+    let thin = model("thin", "models/crate", [0.0, 0.0, -2.0], 1.0);
+    let small = model("small", "models/cube", [0.9, -0.9, 0.0], 0.5);
+    let Some((mut h, _tmp, repo)) = editor(vec![thin, small]) else {
+        return;
+    };
+    shape(h.state_mut(), "models/crate", &diagonal());
+    h.run_steps(3);
+    assert_eq!(
+        fresh_click(&mut h, [0.9, -0.9, 0.0]).as_deref(),
+        Some("small")
+    );
+    assert_eq!(
+        fresh_click(&mut h, [1.4, 1.4, -2.0]).as_deref(),
+        Some("thin")
+    );
+    // Inside its box, where it is not drawn and nothing else is.
+    assert_eq!(fresh_click(&mut h, [-1.2, 1.2, -2.0]), None);
+    // The pointer over it says the same before the click.
+    let at = on_screen(&h, [0.9, -0.9, 0.0]);
+    h.hover_at(at);
+    h.run_steps(2);
+    assert_eq!(h.state().scene_view.hovered(), Some(&[1][..]));
+    // A model with no triangles to ask is taken by its box.
+    let asset = (h.state_mut().project.models.get_mut("models/crate")).unwrap();
+    asset.tmdl = Arc::default();
+    assert_eq!(
+        fresh_click(&mut h, [-1.2, 1.2, -2.0]).as_deref(),
+        Some("thin")
+    );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Inside a room the click takes what is in it, and the wall where there is
+/// only wall.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn inside_a_room_a_click_takes_what_is_in_it() {
+    let mut room = model("room", "models/crate", [0.0, 0.0, 0.0], 1.0);
+    room.transform.scale = [6.0, 4.0, 12.0];
+    let thing = model("thing", "models/cube", [0.0, 0.0, 0.0], 0.6);
+    let Some((mut h, _tmp, repo)) = editor(vec![room, thing]) else {
+        return;
+    };
+    let v = |x: f32, y: f32, z: f32| Vec3::new(x, y, z);
+    // The far wall, the floor and the two sides: the eye is in it.
+    let walls = [
+        quad(
+            v(-1.0, -1.0, 1.0),
+            v(1.0, -1.0, 1.0),
+            v(1.0, 1.0, 1.0),
+            v(-1.0, 1.0, 1.0),
+        ),
+        quad(
+            v(-1.0, -1.0, -1.0),
+            v(1.0, -1.0, -1.0),
+            v(1.0, -1.0, 1.0),
+            v(-1.0, -1.0, 1.0),
+        ),
+        quad(
+            v(-1.0, -1.0, -1.0),
+            v(-1.0, -1.0, 1.0),
+            v(-1.0, 1.0, 1.0),
+            v(-1.0, 1.0, -1.0),
+        ),
+        quad(
+            v(1.0, -1.0, -1.0),
+            v(1.0, -1.0, 1.0),
+            v(1.0, 1.0, 1.0),
+            v(1.0, 1.0, -1.0),
+        ),
+    ];
+    let def = MaterialDef {
+        double_sided: true,
+        ..Default::default()
+    };
+    let app = h.state_mut();
+    app.lib.materials.insert("materials/two-sided".into(), def);
+    let room = app.doc.scene.get_mut(&[0]).unwrap();
+    room.model.as_mut().unwrap().material = Some("materials/two-sided".into());
+    shape(app, "models/crate", walls.as_flattened());
+    settle(&mut h);
+    assert_eq!(
+        fresh_click(&mut h, [0.0, 0.0, 0.0]).as_deref(),
+        Some("thing")
+    );
+    assert_eq!(
+        fresh_click(&mut h, [2.5, 1.0, 12.0]).as_deref(),
+        Some("room")
+    );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A click again at the same place takes what is behind, and after the last the
+/// first; anywhere else starts over. A pin wins inside its circle wherever it
+/// is.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_again_takes_the_next_thing_behind() {
+    // In a line from the eye, (0, 1.5, -9).
+    let front = model("front", "models/cube", [0.0, 0.0, 0.0], 0.8);
+    let back = model("back", "models/cube", [0.0, -0.5, 3.0], 1.2);
+    let mark = Entity::new("mark").at([2.0, -0.5, 3.0]);
+    let before = model("before the mark", "models/cube", [1.5, 0.0, 0.0], 0.8);
+    let Some((mut h, _tmp, repo)) = editor(vec![front, back, mark, before]) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(3);
+    let pos = on_screen(&h, [0.0, 0.0, 0.0]);
+    for name in ["front", "back", "front", "back"] {
+        h.run_steps(30);
+        assert_eq!(click_at(&mut h, pos).as_deref(), Some(name));
+    }
+    // Elsewhere, and back: the first again.
+    assert_eq!(fresh_click(&mut h, [-3.0, 0.0, 0.0]), None);
+    assert_eq!(click_at(&mut h, pos).as_deref(), Some("front"));
+    assert_eq!(
+        fresh_click(&mut h, [2.0, -0.5, 3.0]).as_deref(),
+        Some("mark")
+    );
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// Where on screen the middle of the model nearest the middle of the view is.
+fn a_model_near_the_middle(h: &Harness<'static, App>) -> Pos2 {
+    let app = h.state();
+    let proj = scene_proj(h);
+    let shown = app.resolved.items.iter().filter_map(|item| {
+        let asset = app.project.model_by_id(item.model.as_ref()?.0)?;
+        let [a, b] = [asset.min, asset.max].map(|[x, y, z]| Vec3::new(x, y, z));
+        proj.project(item.matrix.transform_point((a + b) * 0.5))
+    });
+    let far = |p: &Pos2| p.distance(proj.rect.center());
+    let near = shown.min_by(|a, b| far(a).total_cmp(&far(b)));
+    near.expect("a model in the level")
+}
+
+/// A click in a scene of ten thousand entities goes through the triangles of the
+/// few the pointer is over, and takes less than a frame.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_click_in_a_large_scene_asks_the_few_under_it() {
+    let Some((mut h, _tmp, repo)) = large(10_000, 1) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    at_the_probe(&mut h);
+    h.state_mut().cmds.push(Cmd::Select(None));
+    settle(&mut h);
+    let mid = a_model_near_the_middle(&h);
+    h.hover_at(mid);
+    h.run_steps(2);
+    crate::dress::WALKED.set(0);
+    let from = busy();
+    let taken = click_at(&mut h, mid);
+    println!("a click and its frames: {:?} of the thread", busy() - from);
+    assert!(taken.is_some(), "that part, or what is before it");
+    let walked = crate::dress::WALKED.get();
+    assert!((1..=24).contains(&walked), "{walked} meshes");
+    drop(h);
+    leave_temp_project(&repo);
+}

@@ -98,7 +98,9 @@ The keys and buttons are Unity's.
 
 ([video](media/tools.mp4))
 
-- Click selects; Ctrl or Shift + click adds; a left drag on empty space box-selects.
+- Click selects what is drawn under the pointer (a pin or an icon wins inside its own circle), and a
+  click again at the same place takes the next thing behind. Ctrl or Shift + click adds. A left drag on
+  empty space box-selects: what has its origin inside the box, seen or not.
 - Esc or Shift+D deselects, and the Inspector shows the scene's settings.
 - **GameObject** has Unity's entries: Create Empty (Ctrl+Shift+N), Create Empty Child
   (Alt+Shift+N), Move To View (Ctrl+Alt+F), Align With View (Ctrl+Shift+F), Align View

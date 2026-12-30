@@ -38,7 +38,9 @@ against them too, and is over (see Measures).
    library is `Noted`: its revision goes up with every write, whoever makes it, so no
    caller has to say it changed.
 4. **Lookups go by an index** (`index.rs`): what kinds of thing each item is, where, and a ball around
-   it. A click is a ray against balls, then against the boxes of the few left. Items are in the order
+   it. A click is a ray against balls, then against the boxes of the few left, then against the
+   triangles of those, nearest box first and no further than the answer needs (`viewport/picking.rs`,
+   issue #414). Items are in the order
    of the tree, so an entity's are a range found by bisection. A tree of volumes was not needed: ten
    thousand balls are 0.1 ms, and there is nothing to rebuild while an entity is dragged. The transform
    tools (ADR 0101) take what is selected by those ranges, on an edit too; only what a drag can land on

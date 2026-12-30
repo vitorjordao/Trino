@@ -386,3 +386,39 @@ fn the_record_keeps_how_many_submeshes_a_model_has() {
     bake().unwrap();
     assert_ne!(baked_scene(&out), first);
 }
+
+/// The graded console bake (`bake_grading`) reads the scene with its own
+/// library, which knows the submeshes too.
+#[test]
+fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let lut = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/luts/selftest.png");
+    let graded = |listed| {
+        project_with_surfaces(dir.path(), 0, listed);
+        std::fs::create_dir_all(assets.join("shared/luts")).unwrap();
+        std::fs::copy(&lut, assets.join("shared/luts/warm.png")).unwrap();
+        let manifest_path = assets.join("manifest.toml");
+        let mut text = std::fs::read_to_string(&manifest_path).unwrap();
+        text.push_str("bake_grading = true\n\n[luts.warm]\nfile = \"luts/warm.png\"\n");
+        std::fs::write(&manifest_path, text).unwrap();
+        let scene_path = dir.path().join("scenes/s.scene.ron");
+        let scene = std::fs::read_to_string(&scene_path).unwrap().replace(
+            "entities:",
+            "environment: (post: Some((grading: Some(\"luts/warm\")))), entities:",
+        );
+        std::fs::write(&scene_path, scene).unwrap();
+        let manifest = Manifest::load(&manifest_path).unwrap();
+        let decl = &manifest.scenes["s"];
+        [Platform::N64, Platform::N3ds].map(|p| {
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p)
+        })
+    };
+    for baked in graded(2) {
+        baked.unwrap();
+    }
+    for baked in graded(3) {
+        let e = baked.unwrap_err();
+        assert!(e.contains("has 2 submeshes"), "{e}");
+    }
+}

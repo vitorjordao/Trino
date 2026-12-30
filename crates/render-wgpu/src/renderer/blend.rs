@@ -25,6 +25,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use super::family::{self, Family, Filler};
 use super::{
     MSAA_SAMPLES, OFFSCREEN_FORMAT, SceneSources, gpu_tnl, linear, post, scene_pipelines, shadow,
     water_bgl, water_pipelines,
@@ -321,9 +322,9 @@ pub(super) const TARGET_IDLE: u32 = 30;
 /// The twins every linear draw may need.
 pub(crate) struct Base {
     /// [`scene_pipelines`]' twins, in its order.
-    pub scene: [wgpu::RenderPipeline; super::SCENE_PIPES],
+    pub scene: Family<{ super::SCENE_PIPES }>,
     /// The CPU path's water (per pixel, per vertex).
-    pub water: [wgpu::RenderPipeline; 2],
+    pub water: Family<{ super::WATER_PIPES }>,
 }
 
 /// The pipelines of one target's linear draws (its format and samples),
@@ -374,6 +375,20 @@ pub(crate) enum BuiltPart {
     Linear(linear::Terms, bool, Box<linear::LinearPipes>),
     Shadow(Box<shadow::ShadowPipes>),
     Copies([wgpu::RenderPipeline; 2]),
+}
+
+impl BuiltPart {
+    /// The families in it (the workers fill them).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn families(&self) -> Vec<Filler> {
+        match self {
+            BuiltPart::Base(b) => vec![b.scene.filler(), b.water.filler()],
+            BuiltPart::Mesh(p) => vec![p.filler()],
+            BuiltPart::Linear(_, _, p) => p.families().into(),
+            BuiltPart::Shadow(p) => vec![p.0.filler()],
+            BuiltPart::Copies(_) => Vec::new(),
+        }
+    }
 }
 
 /// The format of a linear target (`float`: the float scene's).
@@ -508,26 +523,48 @@ impl BlendSet {
         }
     }
 
-    /// Take a built part (one that is there stays).
+    /// The families of `part`, once it is there.
+    pub fn families(&self, part: Part) -> Vec<Filler> {
+        let linear = |of: &Option<linear::LinearPipes>| {
+            of.as_ref().map_or_else(Vec::new, |p| p.families().into())
+        };
+        match part {
+            Part::Base => (self.base.as_ref())
+                .map_or_else(Vec::new, |b| vec![b.scene.filler(), b.water.filler()]),
+            Part::Mesh => self.mesh.iter().map(Family::filler).collect(),
+            Part::Linear(t, false) => linear(&self.linear[t as usize]),
+            Part::Linear(t, true) => linear(&self.lamps[t as usize]),
+            Part::Shadow => self.shadow.iter().map(|s| s.0.filler()).collect(),
+            Part::Copies => Vec::new(),
+        }
+    }
+
+    /// Take a built part (what is there stays, and gains what it misses).
     pub fn install(&mut self, built: BuiltPart) {
         match built {
-            BuiltPart::Base(p) => {
-                self.base.get_or_insert(p);
-            }
-            BuiltPart::Mesh(p) => {
-                self.mesh.get_or_insert(*p);
-            }
+            BuiltPart::Base(p) => match &self.base {
+                Some(b) => {
+                    b.scene.adopt(&p.scene);
+                    b.water.adopt(&p.water);
+                }
+                None => self.base = Some(p),
+            },
+            BuiltPart::Mesh(p) => family::keep(&mut self.mesh, *p),
             BuiltPart::Linear(t, lamps, p) => {
                 let by = if lamps {
                     &mut self.lamps
                 } else {
                     &mut self.linear
                 };
-                by[t as usize].get_or_insert(*p);
+                match &by[t as usize] {
+                    Some(there) => there.adopt(&p),
+                    None => by[t as usize] = Some(*p),
+                }
             }
-            BuiltPart::Shadow(p) => {
-                self.shadow.get_or_insert(*p);
-            }
+            BuiltPart::Shadow(p) => match &self.shadow {
+                Some(there) => there.0.adopt(&p.0),
+                None => self.shadow = Some(*p),
+            },
             BuiltPart::Copies(p) => {
                 self.copies.get_or_insert(p);
             }

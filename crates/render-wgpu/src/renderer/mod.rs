@@ -17,6 +17,7 @@ mod cpu_tnl;
 mod cvd;
 mod depth_blit;
 mod draw_report;
+mod family;
 mod gpu_timer;
 mod gpu_tnl;
 mod gpu_zones;
@@ -48,6 +49,7 @@ pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
 mod water;
 
+use family::{Family, Fill, Filler};
 use std::collections::HashMap;
 use std::sync::Arc;
 use web_time::Instant;
@@ -399,9 +401,18 @@ struct FloatPasses {
     sets: [Option<Box<post::HdrSet>>; 2],
     post: Option<post::PostPass>,
     atmos: [Option<atmosphere::AtmosPass>; 2],
-    mesh: [Option<[wgpu::RenderPipeline; gpu_tnl::MESH_PIPES]>; 2],
+    mesh: [Option<Family<{ gpu_tnl::MESH_PIPES }>>; 2],
     blend: [blend::BlendSet; 2],
     linear: Vec<Option<linear::LinearPipes>>,
+}
+
+/// Keep the post stack's set a warm-up built, or take its pipelines into the
+/// one a frame made meanwhile.
+fn keep_hdr(slot: &mut Option<Box<post::HdrSet>>, built: Box<post::HdrSet>) {
+    match slot {
+        Some(there) => there.adopt(&built),
+        None => *slot = Some(built),
+    }
 }
 
 /// The passes over one float format ([`PcRenderer::passes_over`]).
@@ -411,6 +422,8 @@ struct PassesOver<'a> {
     r: &'a PcRenderer,
     /// Where they are when frames draw in the other.
     parked: Option<&'a FloatPasses>,
+    /// The format they are for.
+    float: wgpu::TextureFormat,
 }
 
 impl PassesOver<'_> {
@@ -598,33 +611,15 @@ pub struct PcRenderer {
     depth_view: wgpu::TextureView,
     /// The depth target itself: copied for the water's depth foam.
     depth_tex: wgpu::Texture,
-    sprite_pipeline: wgpu::RenderPipeline,
-    /// `draw_triangles_2d`'s pipeline, its vertices of the frame being
-    /// recorded and their buffer (made by the first such draw).
-    tri2d_pipeline: wgpu::RenderPipeline,
-    /// The mark and paint passes of fading outlined text
-    /// ([`batch::SpriteMode`]).
-    fade_pipelines: [wgpu::RenderPipeline; 2],
+    /// The single-sampled scene pipelines ([`SCENE_PIPES`]), each built at
+    /// its first use.
+    scene_pipes: Family<SCENE_PIPES>,
+    /// `draw_triangles_2d`'s vertices of the frame being recorded and their
+    /// buffer (made by the first such draw).
     tri2d_verts: Vec<tri2d::Tri2dVertex>,
     tri2d_buf: Option<wgpu::Buffer>,
     /// [`Renderer::set_scissor`]'s rectangle, screen pixels.
     scissor: Option<trino_core::Rect>,
-    tri_pipeline: wgpu::RenderPipeline,
-    /// Same as `tri_pipeline` with clamped 3-point sampling (billboards).
-    tri_clamp_pipeline: wgpu::RenderPipeline,
-    /// Per-pixel lighting (`LightTier::PerPixel`): local lights, specular
-    /// and wetness on top of the vertex color.
-    lit_pipeline: wgpu::RenderPipeline,
-    /// `tri`, `tri clamp` and `lit` again for blended triangles: depth
-    /// tested, never written ([`TriKind::PlainBlend`]).
-    blend_pipelines: [wgpu::RenderPipeline; 3],
-    /// `tri`, `tri clamp` and `lit` for additive triangles
-    /// ([`TriKind::PlainAdd`], `Blend::Add`): `dst + src·a`, depth tested,
-    /// never written.
-    add_pipelines: [wgpu::RenderPipeline; 3],
-    /// Triangles cut by their draw's alpha cutoff, and multiplying ones
-    /// (ADR 0085): plain, lit of each.
-    mode_pipelines: [wgpu::RenderPipeline; 4],
     /// `set_alpha_cutoff`, as the first alpha kept, and `set_back_faces`;
     /// cleared at `begin_frame`.
     alpha_cutoff: Option<u8>,
@@ -637,7 +632,7 @@ pub struct PcRenderer {
     /// ones and the three additive ones. (Building them for every renderer made parallel headless tests
     /// crash RADV.)
     sources: SceneSources,
-    ms_pipelines: Option<[wgpu::RenderPipeline; SCENE_PIPES]>,
+    ms_pipelines: Option<Family<SCENE_PIPES>>,
     /// Samples per pixel of the main screen's scene pass (1 = off), and
     /// its multisampled color and depth (resolved into the offscreen
     /// target at the end of the pass).
@@ -1007,6 +1002,9 @@ pub struct PcRenderer {
     cache_file: Option<std::path::PathBuf>,
     /// The warm-up of the last [`PcRenderer::precompile`].
     warm: precompile::Warmup,
+    /// It hands over one pipeline after each frame, with no workers: the
+    /// Web, which has no threads (and a test of it).
+    paced: bool,
     /// Its threads ([`trino_core::ThreadSetting`], `TRINO_THREADS`).
     precompile_threads: u32,
     /// A warm-up ran since the pipeline cache was last saved.
@@ -1015,8 +1013,8 @@ pub struct PcRenderer {
     /// ([`PcRenderer::hold_precompile`]).
     warm_hold: Option<Arc<precompile::Hold>>,
     /// The render thread's pipeline count at the last `end_frame`: a frame
-    /// counts what was built since (between frames too: `set_msaa`, a
-    /// preset applied in `update`).
+    /// counts what was built since (between frames too: a preset applied
+    /// in `update`).
     pipes_at_begin: u32,
     /// Group 0's layout (the GPU T&L pipelines share it).
     globals_bgl: wgpu::BindGroupLayout,
@@ -1151,10 +1149,8 @@ struct WaterGpu {
     size: (u32, u32),
     /// Frames since the last per-pixel water.
     idle: u32,
-    /// `fs_water`: the per-pixel tier (native).
-    per_pixel: wgpu::RenderPipeline,
-    /// `fs_water_vertex`: the console tiers' combiner (N64 look, 3DS).
-    vertex: wgpu::RenderPipeline,
+    /// [`water_pipelines`].
+    pipes: Family<WATER_PIPES>,
     /// Groups 0..2 of the water layout (globals, texture, light sets), kept
     /// to build the multisampled set.
     groups: [wgpu::BindGroupLayout; 3],
@@ -1169,8 +1165,7 @@ struct WaterMs {
     bgl: wgpu::BindGroupLayout,
     depth_copy: wgpu::Texture,
     bg: wgpu::BindGroup,
-    per_pixel: wgpu::RenderPipeline,
-    vertex: wgpu::RenderPipeline,
+    pipes: Family<WATER_PIPES>,
 }
 
 /// WebGL2's copy of a shader that reads a depth texture. naga's GLSL
@@ -1289,30 +1284,32 @@ fn water_bgl(device: &wgpu::Device, multisampled: bool, webgl2: bool) -> wgpu::B
     })
 }
 
-/// The two water pipelines (`fs_water`, `fs_water_vertex`) for a target
-/// with `samples` samples per pixel. Translucent: depth-tested, never
-/// written.
+/// The two water pipelines for a target with `samples` samples per pixel:
+/// `fs_water` (the per-pixel tier, native) and `fs_water_vertex` (the console
+/// tiers' combiner: N64 look, 3DS). Translucent: depth-tested, never written.
 fn water_pipelines(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     groups: [&wgpu::BindGroupLayout; 4],
     samples: u32,
     format: wgpu::TextureFormat,
-) -> [wgpu::RenderPipeline; 2] {
+) -> Family<WATER_PIPES> {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("trino-water-layout"),
         bind_group_layouts: &groups.map(Some),
         immediate_size: 0,
     });
-    let attrs = lit_attributes();
-    let make = |fragment: &str| {
+    let (device, shader) = (device.clone(), shader.clone());
+    Family::new(move |i| {
+        let fragment = ["fs_water", "fs_water_vertex"][i];
+        let attrs = lit_attributes();
         crate::renderer::pipes::render(
-            device,
+            &device,
             wgpu::RenderPipelineDescriptor {
                 label: Some("trino-water-pipeline"),
                 layout: Some(&layout),
                 vertex: wgpu::VertexState {
-                    module: shader,
+                    module: &shader,
                     entry_point: Some("vs_tri_lit"),
                     compilation_options: Default::default(),
                     buffers: &[wgpu::VertexBufferLayout {
@@ -1322,7 +1319,7 @@ fn water_pipelines(
                     }],
                 },
                 fragment: Some(wgpu::FragmentState {
-                    module: shader,
+                    module: &shader,
                     entry_point: Some(fragment),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
@@ -1347,8 +1344,7 @@ fn water_pipelines(
                 cache: None,
             },
         )
-    };
-    [make("fs_water"), make("fs_water_vertex")]
+    })
 }
 
 impl MsaaTargets {
@@ -1426,7 +1422,7 @@ impl WaterGpu {
     fn ms_pipelines(
         device: &wgpu::Device,
         groups: &[wgpu::BindGroupLayout; 3],
-    ) -> (wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]) {
+    ) -> (wgpu::BindGroupLayout, Family<WATER_PIPES>) {
         let source = SCENE_WGSL.replace("texture_depth_2d", "texture_depth_multisampled_2d");
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("trino-shaders-ms-water"),
@@ -1449,9 +1445,10 @@ impl WaterGpu {
     fn install_ms(
         &mut self,
         device: &wgpu::Device,
-        (bgl, [per_pixel, vertex]): (wgpu::BindGroupLayout, [wgpu::RenderPipeline; 2]),
+        (bgl, pipes): (wgpu::BindGroupLayout, Family<WATER_PIPES>),
     ) {
-        if self.ms.is_some() {
+        if let Some(there) = &self.ms {
+            there.pipes.adopt(&pipes);
             return;
         }
         let depth_copy = Self::depth_copy(device, Self::NONE, MSAA_SAMPLES);
@@ -1460,8 +1457,7 @@ impl WaterGpu {
             bgl,
             depth_copy,
             bg,
-            per_pixel,
-            vertex,
+            pipes,
         });
     }
 
@@ -1718,6 +1714,9 @@ fn create_targets(
     (offscreen_tex, offscreen_view, depth_view, depth_tex)
 }
 
+/// The pipelines of [`water_pipelines`].
+pub(crate) const WATER_PIPES: usize = 2;
+
 /// Samples per pixel when multisampling is on.
 pub const MSAA_SAMPLES: u32 = 4;
 
@@ -1845,8 +1844,6 @@ fn lit_attributes() -> Vec<wgpu::VertexAttribute> {
     a
 }
 
-/// The four scene pipelines for a target with `samples` samples per pixel:
-/// sprite, tri, tri clamp (billboards), lit.
 /// How a batch triangle meets what is behind it (its pipeline family).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Mode {
@@ -2064,12 +2061,26 @@ fn instance_attributes() -> [wgpu::VertexAttribute; 7] {
     ]
 }
 
+/// The scene pipelines ([`SCENE_PIPES`]) of a target with `samples` samples
+/// per pixel, each built at its first use.
 fn scene_pipelines(
     device: &wgpu::Device,
     src: &SceneSources,
     samples: u32,
     format: wgpu::TextureFormat,
-) -> [wgpu::RenderPipeline; SCENE_PIPES] {
+) -> Family<SCENE_PIPES> {
+    let (device, src) = (device.clone(), src.clone());
+    Family::new(move |i| scene_pipeline(&device, &src, samples, format, i))
+}
+
+/// Pipeline `i` of [`scene_pipelines`] ([`SCENE_PIPES`] has the order).
+fn scene_pipeline(
+    device: &wgpu::Device,
+    src: &SceneSources,
+    samples: u32,
+    format: wgpu::TextureFormat,
+    i: usize,
+) -> wgpu::RenderPipeline {
     let SceneSources {
         shader,
         sprite_layout,
@@ -2186,30 +2197,30 @@ fn scene_pipelines(
             blend,
         )
     };
-    [
-        make_sprite_pipeline(samples, "fs_sprite", Some(ALPHA), wgpu::ColorWrites::ALL),
-        make_tri_pipeline("fs_tri", samples, true, ALPHA),
-        make_tri_pipeline("fs_tri_clamp", samples, true, ALPHA),
-        make_lit_pipeline("fs_tri_lit", samples, true, ALPHA),
-        make_tri_pipeline("fs_tri", samples, false, ALPHA),
-        make_tri_pipeline("fs_tri_clamp", samples, false, ALPHA),
-        make_lit_pipeline("fs_tri_lit", samples, false, ALPHA),
-        make_tri_pipeline("fs_tri_add", samples, false, ADDITIVE),
-        make_tri_pipeline("fs_tri_clamp_add", samples, false, ADDITIVE),
-        make_lit_pipeline("fs_tri_lit", samples, false, ADDITIVE),
-        tri2d::pipeline(device, sprite_layout, shader, samples, format),
-        make_sprite_pipeline(samples, "fs_fade_mark", None, wgpu::ColorWrites::ALPHA),
-        make_sprite_pipeline(
-            samples,
-            "fs_fade_paint",
-            Some(FADE_PAINT),
-            wgpu::ColorWrites::ALL,
-        ),
-        make_tri_pipeline("fs_tri_cut", samples, true, ALPHA),
-        make_lit_pipeline("fs_tri_lit_cut", samples, true, ALPHA),
-        make_tri_pipeline("fs_tri_mul", samples, false, MULTIPLY),
-        make_lit_pipeline("fs_tri_lit_mul", samples, false, MULTIPLY),
-    ]
+    let sprite = |fragment: &str, blend, mask| make_sprite_pipeline(samples, fragment, blend, mask);
+    let tri = |fragment: &str, write, blend| make_tri_pipeline(fragment, samples, write, blend);
+    let lit = |fragment: &str, write, blend| make_lit_pipeline(fragment, samples, write, blend);
+    let all = wgpu::ColorWrites::ALL;
+    match i {
+        0 => sprite("fs_sprite", Some(ALPHA), all),
+        1 => tri("fs_tri", true, ALPHA),
+        2 => tri("fs_tri_clamp", true, ALPHA),
+        3 => lit("fs_tri_lit", true, ALPHA),
+        4 => tri("fs_tri", false, ALPHA),
+        5 => tri("fs_tri_clamp", false, ALPHA),
+        6 => lit("fs_tri_lit", false, ALPHA),
+        7 => tri("fs_tri_add", false, ADDITIVE),
+        8 => tri("fs_tri_clamp_add", false, ADDITIVE),
+        9 => lit("fs_tri_lit", false, ADDITIVE),
+        10 => tri2d::pipeline(device, sprite_layout, shader, samples, format),
+        11 => sprite("fs_fade_mark", None, wgpu::ColorWrites::ALPHA),
+        12 => sprite("fs_fade_paint", Some(FADE_PAINT), all),
+        13 => tri("fs_tri_cut", true, ALPHA),
+        14 => lit("fs_tri_lit_cut", true, ALPHA),
+        15 => tri("fs_tri_mul", false, MULTIPLY),
+        16 => lit("fs_tri_lit_mul", false, MULTIPLY),
+        _ => unreachable!("no scene pipeline {i}"),
+    }
 }
 
 /// A pipeline over the lit vertices ([`lit_attributes`]): the lit triangles'
@@ -3060,25 +3071,7 @@ impl PcRenderer {
             tri_layout,
             lit_layout,
         };
-        let [
-            sprite_pipeline,
-            tri_pipeline,
-            tri_clamp_pipeline,
-            lit_pipeline,
-            blend_plain,
-            blend_clamp,
-            blend_lit,
-            add_plain,
-            add_clamp,
-            add_lit,
-            tri2d_pipeline,
-            fade_mark,
-            fade_paint,
-            cut_plain,
-            cut_lit,
-            multiply_plain,
-            multiply_lit,
-        ] = scene_pipelines(&device, &sources, 1, OFFSCREEN_FORMAT);
+        let scene_pipes = scene_pipelines(&device, &sources, 1, OFFSCREEN_FORMAT);
 
         // Water: the lit vertices, groups 0..2 as the lit pipeline (the
         // light sets stay bound) and the water sets + the scene's depth in
@@ -3090,7 +3083,7 @@ impl PcRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let [water_per_pixel, water_vertex] = water_pipelines(
+        let water_pipes = water_pipelines(
             &device,
             &sources.shader,
             [&globals_bgl, &tex3d_bgl, &lights_bgl, &water_bgl],
@@ -3113,8 +3106,7 @@ impl PcRenderer {
             depth_copy: water_depth,
             size: internal_size,
             idle: 0,
-            per_pixel: water_per_pixel,
-            vertex: water_vertex,
+            pipes: water_pipes,
             groups: [globals_bgl.clone(), tex3d_bgl.clone(), lights_bgl.clone()],
             ms: None,
         };
@@ -3294,18 +3286,10 @@ impl PcRenderer {
             offscreen_tex,
             depth_view,
             depth_tex,
-            sprite_pipeline,
-            tri2d_pipeline,
-            fade_pipelines: [fade_mark, fade_paint],
+            scene_pipes,
             scissor: None,
             tri2d_verts: Vec::new(),
             tri2d_buf: None,
-            tri_pipeline,
-            tri_clamp_pipeline,
-            lit_pipeline,
-            blend_pipelines: [blend_plain, blend_clamp, blend_lit],
-            add_pipelines: [add_plain, add_clamp, add_lit],
-            mode_pipelines: [cut_plain, cut_lit, multiply_plain, multiply_lit],
             alpha_cutoff: None,
             back_faces: false,
             translucent_shadows: false,
@@ -3505,6 +3489,7 @@ impl PcRenderer {
             pipe_entry,
             cache_file,
             warm: precompile::Warmup::default(),
+            paced: cfg!(target_arch = "wasm32"),
             precompile_threads: precompile_threads_from_env(),
             pipes_at_begin: pipes_at_start,
             cache_unsaved: false,
@@ -3924,8 +3909,11 @@ impl PcRenderer {
     /// Build ahead the passes this renderer would otherwise compile the
     /// first time a frame needs them (issue #101, ADR 0031). `Background`
     /// runs them on [`precompile_threads`](Self::precompile_threads)
-    /// workers (one per frame on the Web) while frames keep presenting;
-    /// `Blocking` returns when they are built. A request made while another
+    /// workers while frames keep presenting; `Blocking` returns when they
+    /// are built. The Web has no threads: after each frame it hands the
+    /// browser one pipeline, or one pass that is no set of them, once the
+    /// last one is compiled (ADR 0113), and a `Blocking` request hands over
+    /// all of it at once without waiting to see it compiled. A request made while another
     /// runs waits behind it, and no frame builds the rest at once for it.
     /// One that names the scene's precision (`EVERYTHING`, or
     /// `with_precision` of 32 bits) takes the other precision's passes off
@@ -3936,7 +3924,7 @@ impl PcRenderer {
         request: &trino_core::PrecompileRequest,
     ) -> trino_core::PrecompileStatus {
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
-            self.warm = precompile::Warmup::default();
+            self.warm = precompile::Warmup::new(self.paced);
         }
         self.asked.retain(|a| a != request);
         self.asked.push(*request);
@@ -3968,6 +3956,7 @@ impl PcRenderer {
         self.warm_next();
         if request.mode == trino_core::PrecompileMode::Blocking {
             while !self.warm.is_idle() {
+                self.warm_hand_all();
                 for b in self.warm.finish() {
                     self.warm_install(b);
                 }
@@ -3992,8 +3981,11 @@ impl PcRenderer {
             // composites over a linear one, go into passes built here.)
             use precompile::JobKind as J;
             let blends = asked.request.linear_blend.is_some_and(|b| b.scene);
+            // (A path that is there, to be filled, has its twins planned
+            // with it.)
+            let no_path = self.gpu.is_none();
             let first = |k: &J| match k {
-                J::GpuTnl => true,
+                J::GpuTnl => no_path,
                 J::Hdr(_) | J::Atmosphere(true, _) => blends && self.caps.linear_blend,
                 _ => false,
             };
@@ -4003,8 +3995,8 @@ impl PcRenderer {
                     ..asked
                 });
             }
-            let inputs = self.precompile_inputs(&asked.request, float);
             self.warm_float = float;
+            let inputs = self.precompile_inputs(&asked.request, float, &jobs);
             self.warm.start(jobs, inputs, self.precompile_threads);
             self.cache_unsaved = true;
         }
@@ -4054,6 +4046,7 @@ impl PcRenderer {
             post: parked.map_or(&self.post_pass, |p| &p.post),
             r: self,
             parked,
+            float,
         }
     }
 
@@ -4065,6 +4058,15 @@ impl PcRenderer {
         let h = Arc::new(precompile::Hold::default());
         self.warm_hold = Some(h.clone());
         h
+    }
+
+    /// **Test hook:** warm up as the Web does, a pipeline after each frame
+    /// and no workers, from the next idle [`precompile`](Self::precompile).
+    /// The gate of [`hold_precompile`](Self::hold_precompile) then stands
+    /// for a GPU process that has not finished.
+    #[doc(hidden)]
+    pub fn pace_precompile(&mut self) {
+        self.paced = true;
     }
 
     /// **Test hook:** jobs a precompile worker holds right now.
@@ -4137,14 +4139,16 @@ impl PcRenderer {
             .linear_blend
             .filter(|b| self.caps.linear_blend && *b != trino_core::lit::LinearBlend::OFF);
         let want_ms = native && !self.webgl2 && (all || self.msaa > 1);
-        if want_ms && self.ms_pipelines.is_none() {
+        let unfilled = |kind| self.unfilled(kind, float);
+        if want_ms && (self.ms_pipelines.is_none() || unfilled(J::MsScene)) {
             jobs.push(J::MsScene);
         }
-        if self.shadow_pipes.is_none() {
+        if self.shadow_pipes.is_none() || unfilled(J::ShadowPipes(1)) {
             jobs.push(J::ShadowPipes(1));
         }
-        if want_ms && self.shadow_pipes_ms.is_none() {
-            jobs.push(J::ShadowPipes(MSAA_SAMPLES));
+        let four = J::ShadowPipes(MSAA_SAMPLES);
+        if want_ms && (self.shadow_pipes_ms.is_none() || unfilled(four)) {
+            jobs.push(four);
         }
         if self.caps.ao_tier == trino_core::AoTier::ScreenSpace {
             if self.ao_pass.is_none() {
@@ -4198,17 +4202,17 @@ impl PcRenderer {
                 jobs.push(J::Post);
             }
             if self.hdr_ok {
-                if over.sets[0].is_none() {
+                if over.sets[0].is_none() || unfilled(J::Hdr(false)) {
                     jobs.push(J::Hdr(false));
                 }
-                if want_ms && over.sets[1].is_none() {
+                if want_ms && (over.sets[1].is_none() || unfilled(J::Hdr(true))) {
                     jobs.push(J::Hdr(true));
                 }
                 if self.gpu.is_some() && self.gpu_tnl_active() {
-                    if !over.has_mesh(false) {
+                    if !over.has_mesh(false) || unfilled(J::HdrGpu(false)) {
                         jobs.push(J::HdrGpu(false));
                     }
-                    if want_ms && !over.has_mesh(true) {
+                    if want_ms && (!over.has_mesh(true) || unfilled(J::HdrGpu(true))) {
                         jobs.push(J::HdrGpu(true));
                     }
                 }
@@ -4269,11 +4273,17 @@ impl PcRenderer {
         if self.gpu_tnl_active() {
             match &self.gpu {
                 None => jobs.push(J::GpuTnl),
-                Some(g) if want_ms && !g.has_ms() => jobs.push(J::GpuTnlMs),
-                Some(_) => {}
+                Some(g) => {
+                    if g.family(false).is_some_and(|f| !f.complete()) {
+                        jobs.push(J::GpuTnl);
+                    }
+                    if want_ms && (!g.has_ms() || unfilled(J::GpuTnlMs)) {
+                        jobs.push(J::GpuTnlMs);
+                    }
+                }
             }
         }
-        if want_ms && self.water.ms.is_none() {
+        if want_ms && (self.water.ms.is_none() || unfilled(J::WaterMs)) {
             jobs.push(J::WaterMs);
         }
         // The linear tier's, for a game that says it draws under it: its
@@ -4301,7 +4311,7 @@ impl PcRenderer {
                 } else {
                     gpu.is_some_and(|g| g.pipes(v).is_some())
                 };
-                if !built {
+                if !built || unfilled(J::Linear(v)) {
                     jobs.push(J::Linear(v));
                 }
             }
@@ -4313,6 +4323,10 @@ impl PcRenderer {
             let post =
                 full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
             self.plan_blend(request, blend, (want_ms, post), &over, &mut jobs);
+        }
+        // Last: the first frames build from these what they draw.
+        if unfilled(J::Scene) {
+            jobs.push(J::Scene);
         }
         jobs
     }
@@ -4347,8 +4361,9 @@ impl PcRenderer {
                 parts.push((marks, Part::Linear(terms, true)));
             }
             for (wanted, part) in parts {
-                if wanted && !over.has_blend(part, hdr, ms) {
-                    jobs.push(J::Blend(part, hdr, ms));
+                let job = J::Blend(part, hdr, ms);
+                if wanted && (!over.has_blend(part, hdr, ms) || self.unfilled(job, over.float)) {
+                    jobs.push(job);
                 }
             }
             if hdr && blend.scene {
@@ -4386,6 +4401,7 @@ impl PcRenderer {
         &mut self,
         request: &trino_core::PrecompileRequest,
         float: wgpu::TextureFormat,
+        jobs: &[precompile::JobKind],
     ) -> precompile::Inputs {
         let all = request.all_settings;
         let want_ms = self.profile.is_native() && !self.webgl2 && (all || self.msaa > 1);
@@ -4410,7 +4426,12 @@ impl PcRenderer {
         if let Some(g) = &self.gpu {
             let _ = gpu_source.set(g.ms_source());
         }
+        let existing = (jobs.iter())
+            .map(|&kind| (kind, self.families_of(kind, float)))
+            .filter(|(_, families)| !families.is_empty())
+            .collect();
         precompile::Inputs {
+            existing,
             linear,
             blend,
             entry: self.pipe_entry.clone(),
@@ -4445,18 +4466,17 @@ impl PcRenderer {
             (B::Atmosphere(true, ms, p), Some(aside)) => {
                 aside.atmos[ms as usize].get_or_insert(*p);
             }
-            (B::Hdr(ms, set), Some(aside)) => {
-                aside.sets[ms as usize].get_or_insert(set);
-            }
-            (B::HdrGpu(ms, p), Some(aside)) => {
-                aside.mesh[ms as usize].get_or_insert(p);
-            }
+            (B::Hdr(ms, set), Some(aside)) => keep_hdr(&mut aside.sets[ms as usize], set),
+            (B::HdrGpu(ms, p), Some(aside)) => family::keep(&mut aside.mesh[ms as usize], p),
             (B::Post(p), Some(aside)) => {
                 aside.post.get_or_insert(*p);
             }
             (B::Linear(v, p), Some(aside)) if v.hdr => {
                 (aside.linear).resize_with(linear::Variant::COUNT, || None);
-                aside.linear[v.slot()].get_or_insert(*p);
+                match &aside.linear[v.slot()] {
+                    Some(there) => there.adopt(&p),
+                    None => aside.linear[v.slot()] = Some(*p),
+                }
             }
             (B::Blend(true, ms, part), Some(aside)) => aside.blend[ms as usize].install(part),
             (B::OverAo(ms, p), Some(aside)) => {
@@ -4497,14 +4517,17 @@ impl PcRenderer {
                 }
             }
             B::Blend(hdr, ms, part) => self.ensure_blend_gpu().install((hdr, ms), part),
-            B::MsScene(p) => {
-                self.ms_pipelines.get_or_insert(*p);
-            }
-            B::ShadowPipes(1, p) => {
-                self.shadow_pipes.get_or_insert(*p);
-            }
-            B::ShadowPipes(_, p) => {
-                self.shadow_pipes_ms.get_or_insert(*p);
+            B::MsScene(p) => family::keep(&mut self.ms_pipelines, p),
+            B::ShadowPipes(n, p) => {
+                let slot = if n == 1 {
+                    &mut self.shadow_pipes
+                } else {
+                    &mut self.shadow_pipes_ms
+                };
+                match slot {
+                    Some(there) => there.0.adopt(&p.0),
+                    None => *slot = Some(*p),
+                }
             }
             B::Ao(false, p) => {
                 self.ao_pass.get_or_insert(*p);
@@ -4531,9 +4554,7 @@ impl PcRenderer {
                 .cvd
                 .get_or_insert_with(|| cvd::CvdPass::new(&self.device))
                 .install(mode, kind, p),
-            B::Hdr(ms, set) => {
-                self.hdr_sets[ms as usize].get_or_insert(set);
-            }
+            B::Hdr(ms, set) => keep_hdr(&mut self.hdr_sets[ms as usize], set),
             B::HdrGpu(ms, p) => {
                 if let Some(g) = &mut self.gpu {
                     g.install_hdr(ms, p);
@@ -4546,9 +4567,10 @@ impl PcRenderer {
                 .stereo_pass
                 .get_or_insert_with(|| stereo::StereoPass::new(&self.device))
                 .install(view, p),
-            B::GpuTnl(g) => {
-                self.gpu.get_or_insert(*g);
-            }
+            B::GpuTnl(g) => match &mut self.gpu {
+                Some(there) => there.install(*g),
+                None => self.gpu = Some(*g),
+            },
             B::GpuTnlMs(p) => {
                 if let Some(g) = &mut self.gpu {
                     g.install_ms(p);
@@ -4627,6 +4649,115 @@ impl PcRenderer {
         }
     }
 
+    /// The families `kind` fills, as far as their passes are there; `float`:
+    /// the float scene's format it builds for.
+    fn families_of(&self, kind: precompile::JobKind, float: wgpu::TextureFormat) -> Vec<Filler> {
+        use precompile::JobKind as J;
+        let over = self.passes_over(float);
+        let one = |f: Option<&Family<{ gpu_tnl::MESH_PIPES }>>| {
+            f.map(Family::filler).into_iter().collect::<Vec<_>>()
+        };
+        match kind {
+            J::Scene => vec![self.scene_pipes.filler(), self.water.pipes.filler()],
+            J::MsScene => self.ms_pipelines.iter().map(Family::filler).collect(),
+            J::ShadowPipes(n) => {
+                let pipes = if n == 1 {
+                    &self.shadow_pipes
+                } else {
+                    &self.shadow_pipes_ms
+                };
+                pipes.iter().map(|p| p.0.filler()).collect()
+            }
+            J::Hdr(ms) => over.sets[ms as usize]
+                .as_ref()
+                .map_or_else(Vec::new, |h| h.families().into()),
+            J::HdrGpu(ms) => one(match over.parked {
+                Some(p) => p.mesh[ms as usize].as_ref(),
+                None => self.gpu.as_ref().and_then(|g| g.hdr_family(ms)),
+            }),
+            J::GpuTnl => self.gpu.as_ref().map_or_else(Vec::new, |g| {
+                [false, true]
+                    .into_iter()
+                    .filter_map(|ms| g.family(ms).map(Family::filler))
+                    .collect()
+            }),
+            J::GpuTnlMs => one(self.gpu.as_ref().and_then(|g| g.family(true))),
+            J::WaterMs => self.water.ms.iter().map(|w| w.pipes.filler()).collect(),
+            J::Linear(v) => {
+                let pipes = match over.parked {
+                    Some(p) if v.hdr => p.linear.get(v.slot()).and_then(Option::as_ref),
+                    _ => self.linear_gpu.as_ref().and_then(|g| g.pipes(v)),
+                };
+                pipes.map_or_else(Vec::new, |p| p.families().into())
+            }
+            J::Blend(part, hdr, ms) => match over.parked {
+                Some(p) if hdr => p.blend[ms as usize].families(part),
+                _ => (self.blend_gpu.as_ref())
+                    .map_or_else(Vec::new, |g| g.set(hdr, ms).families(part)),
+            },
+            J::Ao(_)
+            | J::ShadowMap(_)
+            | J::Atmosphere(..)
+            | J::Upscale
+            | J::DepthBlit
+            | J::Cvd(..)
+            | J::Post
+            | J::Stereo(_)
+            | J::LampMap
+            | J::Over(..) => Vec::new(),
+        }
+    }
+
+    /// `kind`'s pass is there with pipelines still to build.
+    fn unfilled(&self, kind: precompile::JobKind, float: wgpu::TextureFormat) -> bool {
+        self.families_of(kind, float).iter().any(|f| !f.complete())
+    }
+
+    /// Paced: once the GPU process is through the last step, build the next
+    /// pipeline of the warm-up, or the next pass that is no set of them. After
+    /// a frame's submit, so that a frame waits for one step at most.
+    fn warm_step(&mut self) {
+        if !self.warm.paced() || self.warm.is_idle() || !self.warm.open(&self.device) {
+            return;
+        }
+        let built = |r: &Self| r.pipe_entry.warm.load(std::sync::atomic::Ordering::Relaxed);
+        let before = built(self);
+        let _pipes = pipes::warm_scope(&self.pipe_entry);
+        while built(self) == before && (self.warm.build_one() || self.warm_hand()) {}
+        let made = built(self) != before;
+        self.warm.arm(&self.queue, made);
+    }
+
+    /// Paced: take the next queued job in hand, building its pass if it isn't
+    /// there. `false`: none left.
+    fn warm_hand(&mut self) -> bool {
+        let Some((kind, inputs)) = self.warm.next_job() else {
+            return false;
+        };
+        let mut families = self.families_of(kind, self.warm_float);
+        if families.is_empty() {
+            let built = precompile::build(kind, &inputs);
+            self.warm_install(built);
+            families = self.families_of(kind, self.warm_float);
+        }
+        self.warm.hold_job(kind, families);
+        true
+    }
+
+    /// Paced, for a `Blocking` request: everything queued, at once.
+    fn warm_hand_all(&mut self) {
+        if !self.warm.paced() {
+            return;
+        }
+        let _pipes = pipes::warm_scope(&self.pipe_entry);
+        loop {
+            while self.warm.build_one() {}
+            if !self.warm_hand() {
+                break;
+            }
+        }
+    }
+
     /// The render thread is about to build `kind` lazily: take it from the
     /// warm-up (wait for it when a worker is on it).
     fn warm_wait(&mut self, kind: precompile::JobKind) {
@@ -4639,8 +4770,8 @@ impl PcRenderer {
         }
     }
 
-    /// Install what the warm-up finished (each `begin_frame`; the Web
-    /// builds one job here).
+    /// Install what the warm-up finished (each `begin_frame`; a paced one
+    /// is stepped at the end of the frame, [`warm_step`](Self::warm_step)).
     fn warm_poll(&mut self) {
         if !self.warm.is_idle() {
             let built = self.warm.poll();
@@ -9134,28 +9265,10 @@ impl PcRenderer {
             (None, None) => self.shadow_pipes.as_ref(),
         };
         let pipes = match (hdr_set, ms) {
-            _ if let Some(t) = twins => std::array::from_fn(|i| &t.base().scene[i]),
-            (Some(h), _) => std::array::from_fn(|i| &h.scene[i]),
-            (None, Some((_, p, _))) => std::array::from_fn(|i| &p[i]),
-            (None, None) => [
-                &self.sprite_pipeline,
-                &self.tri_pipeline,
-                &self.tri_clamp_pipeline,
-                &self.lit_pipeline,
-                &self.blend_pipelines[0],
-                &self.blend_pipelines[1],
-                &self.blend_pipelines[2],
-                &self.add_pipelines[0],
-                &self.add_pipelines[1],
-                &self.add_pipelines[2],
-                &self.tri2d_pipeline,
-                &self.fade_pipelines[0],
-                &self.fade_pipelines[1],
-                &self.mode_pipelines[0],
-                &self.mode_pipelines[1],
-                &self.mode_pipelines[2],
-                &self.mode_pipelines[3],
-            ],
+            _ if let Some(t) = twins => &t.base().scene,
+            (Some(h), _) => &h.scene,
+            (None, Some((_, p, _))) => p,
+            (None, None) => &self.scene_pipes,
         };
         let linear = self.linear_gpu.as_ref().and_then(|g| {
             let terms = g.terms;
@@ -9256,13 +9369,11 @@ impl PcRenderer {
                     ..
                 } => {
                     if let Some(entry) = self.sprites.get(sprite) {
-                        pass.set_pipeline(
-                            pipes[match mode {
-                                SpriteMode::Blend => 0,
-                                SpriteMode::FadeMark => 11,
-                                SpriteMode::FadePaint => 12,
-                            }],
-                        );
+                        pass.set_pipeline(pipes.get(match mode {
+                            SpriteMode::Blend => 0,
+                            SpriteMode::FadeMark => 11,
+                            SpriteMode::FadePaint => 12,
+                        }));
                         bind(0);
                         pass.set_vertex_buffer(0, self.instance_buf.slice(..));
                         let group = if *bilinear {
@@ -9289,7 +9400,7 @@ impl PcRenderer {
                     ..
                 } => {
                     if let (Some(entry), Some(buf)) = (self.sprites.get(sprite), &self.tri2d_buf) {
-                        pass.set_pipeline(pipes[10]);
+                        pass.set_pipeline(pipes.get(10));
                         bind(15);
                         pass.set_vertex_buffer(0, buf.slice(..));
                         pass.set_bind_group(1, &entry.bind_group, &[]);
@@ -9306,47 +9417,41 @@ impl PcRenderer {
                     let (pipeline, k) = match kind {
                         TriKind::Water => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            let (bg, mut per_pixel, mut vertex) =
-                                match (&self.water.ms, ms.is_some()) {
-                                    (Some(w), true) => (&w.bg, &w.per_pixel, &w.vertex),
-                                    _ => {
-                                        (&self.water.bg, &self.water.per_pixel, &self.water.vertex)
-                                    }
-                                };
+                            let (bg, mut water) = match (&self.water.ms, ms.is_some()) {
+                                (Some(w), true) => (&w.bg, &w.pipes),
+                                _ => (&self.water.bg, &self.water.pipes),
+                            };
                             if let Some(h) = hdr_set {
-                                (per_pixel, vertex) = (&h.water[0], &h.water[1]);
+                                water = &h.water;
                             }
                             if let Some(t) = twins {
-                                (per_pixel, vertex) = (&t.base().water[0], &t.base().water[1]);
+                                water = &t.base().water;
                             }
                             pass.set_bind_group(3, bg, &[]);
                             // The second screen (3DS profile) is never the
                             // per-pixel tier.
-                            if self.caps.water_tier == WaterTier::PerPixel && !second {
-                                (per_pixel, 4)
-                            } else {
-                                (vertex, 4)
-                            }
+                            let per_pixel = self.caps.water_tier == WaterTier::PerPixel && !second;
+                            (water.get(usize::from(!per_pixel)), 4)
                         }
                         TriKind::Lit => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            (pipes[3], 3)
+                            (pipes.get(3), 3)
                         }
                         TriKind::LitBlend => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            (pipes[6], 11)
+                            (pipes.get(6), 11)
                         }
                         TriKind::LitAdd => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            (pipes[9], 14)
+                            (pipes.get(9), 14)
                         }
                         TriKind::LitCut => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            (pipes[14], 20)
+                            (pipes.get(14), 20)
                         }
                         TriKind::LitMultiply => {
                             pass.set_bind_group(2, &self.lights_bg, &[]);
-                            (pipes[16], 22)
+                            (pipes.get(16), 22)
                         }
                         TriKind::Linear(block)
                         | TriKind::LinearCut(block)
@@ -9359,29 +9464,29 @@ impl PcRenderer {
                             };
                             pass.set_bind_group(2, sets, &[linear::block_offset(*block)]);
                             match kind {
-                                TriKind::Linear(_) => (&p.tri[0], 16),
-                                TriKind::LinearBlend(_) => (&p.tri[1], 17),
-                                TriKind::LinearCut(_) => (&p.tri[3], 23),
-                                TriKind::LinearMultiply(_) => (&p.tri[4], 24),
-                                _ => (&p.tri[2], 18),
+                                TriKind::Linear(_) => (p.tri.get(0), 16),
+                                TriKind::LinearBlend(_) => (p.tri.get(1), 17),
+                                TriKind::LinearCut(_) => (p.tri.get(3), 23),
+                                TriKind::LinearMultiply(_) => (p.tri.get(4), 24),
+                                _ => (p.tri.get(2), 18),
                             }
                         }
                         TriKind::PlainAdd if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) => {
-                            (pipes[8], 13)
+                            (pipes.get(8), 13)
                         }
-                        TriKind::PlainAdd => (pipes[7], 12),
+                        TriKind::PlainAdd => (pipes.get(7), 12),
                         TriKind::Plain if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) => {
-                            (pipes[2], 2)
+                            (pipes.get(2), 2)
                         }
-                        TriKind::Plain => (pipes[1], 1),
+                        TriKind::Plain => (pipes.get(1), 1),
                         TriKind::PlainBlend
                             if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) =>
                         {
-                            (pipes[5], 10)
+                            (pipes.get(5), 10)
                         }
-                        TriKind::PlainBlend => (pipes[4], 9),
-                        TriKind::PlainCut => (pipes[13], 19),
-                        TriKind::PlainMultiply => (pipes[15], 21),
+                        TriKind::PlainBlend => (pipes.get(4), 9),
+                        TriKind::PlainCut => (pipes.get(13), 19),
+                        TriKind::PlainMultiply => (pipes.get(15), 21),
                         TriKind::Shadow | TriKind::ShadowMark | TriKind::ShadowApply => {
                             // Built by `ensure_shadow_pipes` before the
                             // frame's passes.
@@ -9389,9 +9494,9 @@ impl PcRenderer {
                                 continue;
                             };
                             match kind {
-                                TriKind::Shadow => (&sp.blend, 6),
-                                TriKind::ShadowMark => (&sp.mark, 7),
-                                _ => (&sp.apply, 8),
+                                TriKind::Shadow => (sp.blend(), 6),
+                                TriKind::ShadowMark => (sp.mark(), 7),
+                                _ => (sp.apply(), 8),
                             }
                         }
                     };
@@ -11948,6 +12053,7 @@ impl Renderer for PcRenderer {
         self.flush();
         self.free_doomed_textures();
         self.times.submit_us += micros(t0);
+        self.warm_step();
         let built = self
             .pipe_entry
             .render_thread

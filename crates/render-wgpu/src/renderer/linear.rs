@@ -12,6 +12,7 @@ use trino_core::{Color, LightList, LightShadow, MAX_LOCAL_LIGHTS, Vec3};
 
 use super::batch::TexKey;
 use super::blend::module;
+use super::family::{Family, Filler};
 use super::lights::{GpuLight, SetKey};
 use super::{gpu_tnl, lamp_map, shadow_map, sky};
 
@@ -357,9 +358,21 @@ fn sun_map(look: Option<&ShadowLookup>, debug: Option<Color>) -> [f32; 24] {
 /// Pipelines of one target (its format and samples).
 pub(crate) struct LinearPipes {
     /// The CPU path's triangles: opaque, blended, additive, cutout, multiply.
-    pub tri: [wgpu::RenderPipeline; 5],
+    pub tri: Family<5>,
     /// The GPU path's, by [`gpu_tnl::linear_slot`].
-    pub mesh: [wgpu::RenderPipeline; gpu_tnl::LINEAR_MESH_PIPES],
+    pub mesh: Family<{ gpu_tnl::LINEAR_MESH_PIPES }>,
+}
+
+impl LinearPipes {
+    /// Take the pipelines `built` has into the ones still missing here.
+    pub fn adopt(&self, built: &LinearPipes) {
+        self.tri.adopt(&built.tri);
+        self.mesh.adopt(&built.mesh);
+    }
+
+    pub fn families(&self) -> [Filler; 2] {
+        [self.tri.filler(), self.mesh.filler()]
+    }
 }
 
 /// Which pipelines a frame's linear draws take.
@@ -574,26 +587,28 @@ impl LinearSource {
         format: wgpu::TextureFormat,
         samples: u32,
     ) -> LinearPipes {
-        let tri = |fs, write, blend| {
+        let (dev, layout, shader) = (device.clone(), self.tri_layout.clone(), tri_shader.clone());
+        let tri = Family::new(move |i| {
+            let alpha = wgpu::BlendState::ALPHA_BLENDING;
+            let (fs, write, blend) = [
+                ("fs_linear", true, alpha),
+                ("fs_linear", false, alpha),
+                ("fs_linear", false, super::ADDITIVE),
+                ("fs_linear_cut", true, alpha),
+                ("fs_linear_mul", false, super::MULTIPLY),
+            ][i];
             super::lit_tri_pipeline(
-                device,
-                &self.tri_layout,
-                tri_shader,
+                &dev,
+                &layout,
+                &shader,
                 ("vs_tri_linear", fs),
                 (format, samples),
                 write,
                 blend,
             )
-        };
-        let alpha = wgpu::BlendState::ALPHA_BLENDING;
+        });
         LinearPipes {
-            tri: [
-                tri("fs_linear", true, alpha),
-                tri("fs_linear", false, alpha),
-                tri("fs_linear", false, super::ADDITIVE),
-                tri("fs_linear_cut", true, alpha),
-                tri("fs_linear_mul", false, super::MULTIPLY),
-            ],
+            tri,
             mesh: gpu_tnl::linear_pipelines(
                 device,
                 &self.mesh_layout,
@@ -754,10 +769,13 @@ impl LinearGpu {
         self.pipes[v.slot()] = Some(built);
     }
 
-    /// Take pipelines built ahead (`Renderer::precompile`), unless a frame
-    /// was faster.
+    /// Take pipelines built ahead (`Renderer::precompile`); those a frame
+    /// built first stay.
     pub(super) fn install(&mut self, v: Variant, pipes: LinearPipes) {
-        self.pipes[v.slot()].get_or_insert(pipes);
+        match &self.pipes[v.slot()] {
+            Some(there) => there.adopt(&pipes),
+            None => self.pipes[v.slot()] = Some(pipes),
+        }
     }
 
     /// Swap the float scenes' pipelines with `parked` ones, of the other

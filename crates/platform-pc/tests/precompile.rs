@@ -18,7 +18,7 @@ use trino_core::{
     ShadowCast, ShadowPlane, ShadowSettings, SpriteId, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::renderer::RendererOptions;
-use trino_platform_pc::{PcRenderer, SimProfile};
+use trino_platform_pc::{PcRenderer, ShadowView, SimProfile};
 
 const FLOOR: ModelId = ModelId(1);
 const CRATE: ModelId = ModelId(2);
@@ -234,10 +234,13 @@ fn a_full_warm_up_leaves_nothing_to_compile_in_frames() {
     frame(&mut cold, false);
     let before = cold.pipeline_counts().render_thread;
     cold.set_msaa(true);
-    assert!(
-        cold.pipeline_counts().render_thread > before,
-        "set_msaa builds its twins on the render thread, between frames"
+    assert_eq!(
+        cold.pipeline_counts().render_thread,
+        before,
+        "set_msaa builds no twin: each comes with its first draw (ADR 0113)"
     );
+    frame(&mut cold, false);
+    assert!(cold.pipeline_counts().render_thread > before);
     cold.set_msaa(false);
     let cold_steps = toggle_everything(&mut cold);
     let compiled: u32 = cold_steps.iter().map(|s| s.1).sum();
@@ -314,18 +317,23 @@ fn a_background_warm_up_keeps_frames_coming_and_ends() {
 
 /// A frame that needs a pass a worker is compiling waits for that job,
 /// and the render thread builds nothing itself. The N64 profile's
-/// `CURRENT` plan is one job (the blob/planar shadow pipelines), held in
-/// flight by the test gate while the frame that casts a shadow runs.
+/// `CURRENT` plan starts with the blob/planar shadow pipelines, held in
+/// flight by the test gate while the frame that casts a shadow runs; the
+/// other job is the scene's family, what is left of it.
 #[test]
 fn a_frame_waits_for_the_pass_a_worker_is_compiling() {
     let _g = gpu();
     let Some(mut r) = headless_on(SimProfile::N64, &RendererOptions::default()) else {
         return;
     };
+    // What the frame draws besides its shadows is built (at its first use).
+    r.set_shadow_view(ShadowView::Off);
+    frame(&mut r, false);
+    r.set_shadow_view(ShadowView::Game);
     let gate = r.hold_precompile();
     r.set_precompile_threads(1);
     let plan = r.precompile(&PrecompileRequest::CURRENT);
-    assert_eq!(plan.total, 1, "{plan:?}");
+    assert_eq!(plan.total, 2, "{plan:?}");
     let t0 = std::time::Instant::now();
     while r.precompile_in_flight() == 0 {
         assert!(t0.elapsed().as_secs() < 30, "the worker never took its job");
@@ -348,7 +356,7 @@ fn a_frame_waits_for_the_pass_a_worker_is_compiling() {
     let after = r.pipeline_counts();
     assert_eq!(after.render_thread, before.render_thread);
     assert!(after.precompiled > before.precompiled, "{after:?}");
-    assert!(r.precompile_status().is_done());
+    load(&mut r);
     // And the next shadow frame is free.
     assert_eq!(frame(&mut r, false), 0);
 }

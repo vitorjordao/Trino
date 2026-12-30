@@ -16,6 +16,7 @@
 //! Built on the first frame with shadows (most renderers never draw any),
 //! once more for a multisampled target.
 
+use super::family::Family;
 use trino_core::{Color, SpriteId};
 
 use super::{SceneSources, TRI_VERTEX_STRIDE, tri_attributes};
@@ -42,13 +43,24 @@ pub(crate) enum ShadowRun {
 /// can't repeat the encoded sum, which depends on what the receiver shows:
 /// `blend.rs`'s `SHADOWS` picks the share of light that gives the same
 /// shadow on a receiver at 0.7 and stays near it elsewhere.
-pub(crate) struct ShadowPipes {
-    pub blend: wgpu::RenderPipeline,
-    pub mark: wgpu::RenderPipeline,
-    pub apply: wgpu::RenderPipeline,
-}
+///
+/// Each is built at its first use: the blobs' blend, or the planar shadows'
+/// mark and apply.
+pub(crate) struct ShadowPipes(pub Family<3>);
 
 impl ShadowPipes {
+    pub fn blend(&self) -> &wgpu::RenderPipeline {
+        self.0.get(0)
+    }
+
+    pub fn mark(&self) -> &wgpu::RenderPipeline {
+        self.0.get(1)
+    }
+
+    pub fn apply(&self) -> &wgpu::RenderPipeline {
+        self.0.get(2)
+    }
+
     pub fn new(
         device: &wgpu::Device,
         src: &SceneSources,
@@ -81,95 +93,111 @@ impl ShadowPipes {
         src: &SceneSources,
         samples: u32,
         format: wgpu::TextureFormat,
-        [fs_blend, fs_mark, fs_apply]: [&str; 3],
+        fragments: [&'static str; 3],
         blend: wgpu::BlendState,
     ) -> ShadowPipes {
-        let attrs = tri_attributes();
-        let make = |label: &str, fragment: &str, blend: wgpu::BlendState, mask| {
-            crate::renderer::pipes::render(
-                device,
-                wgpu::RenderPipelineDescriptor {
-                    label: Some(label),
-                    layout: Some(&src.tri_layout),
-                    vertex: wgpu::VertexState {
-                        module: &src.shader,
-                        entry_point: Some("vs_tri"),
-                        compilation_options: Default::default(),
-                        buffers: &[wgpu::VertexBufferLayout {
-                            array_stride: TRI_VERTEX_STRIDE,
-                            step_mode: wgpu::VertexStepMode::Vertex,
-                            attributes: &attrs,
-                        }],
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &src.shader,
-                        entry_point: Some(fragment),
-                        compilation_options: Default::default(),
-                        targets: &[Some(wgpu::ColorTargetState {
-                            format,
-                            blend: Some(blend),
-                            write_mask: mask,
-                        })],
-                    }),
-                    primitive: wgpu::PrimitiveState::default(),
-                    // On the receiver, in front of it by the core's depth
-                    // offset: tested, never written.
-                    depth_stencil: Some(wgpu::DepthStencilState {
-                        format: wgpu::TextureFormat::Depth32Float,
-                        depth_write_enabled: Some(false),
-                        depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                        stencil: wgpu::StencilState::default(),
-                        bias: wgpu::DepthBiasState::default(),
-                    }),
-                    multisample: wgpu::MultisampleState {
-                        count: samples,
-                        ..Default::default()
-                    },
-                    multiview_mask: None,
-                    cache: None,
+        let (device, src) = (device.clone(), src.clone());
+        ShadowPipes(Family::new(move |i| {
+            let at = (samples, format);
+            pipeline(&device, &src, at, (i, fragments[i]), blend)
+        }))
+    }
+}
+
+/// Pipeline `i` of a [`ShadowPipes`]: blend, mark, apply. `blend` is the
+/// first one's.
+fn pipeline(
+    device: &wgpu::Device,
+    src: &SceneSources,
+    (samples, format): (u32, wgpu::TextureFormat),
+    (i, fragment): (usize, &str),
+    blend: wgpu::BlendState,
+) -> wgpu::RenderPipeline {
+    let attrs = tri_attributes();
+    let make = |label: &str, fragment: &str, blend: wgpu::BlendState, mask| {
+        crate::renderer::pipes::render(
+            device,
+            wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&src.tri_layout),
+                vertex: wgpu::VertexState {
+                    module: &src.shader,
+                    entry_point: Some("vs_tri"),
+                    compilation_options: Default::default(),
+                    buffers: &[wgpu::VertexBufferLayout {
+                        array_stride: TRI_VERTEX_STRIDE,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes: &attrs,
+                    }],
                 },
-            )
-        };
-        let keep = wgpu::BlendComponent {
-            src_factor: wgpu::BlendFactor::One,
-            dst_factor: wgpu::BlendFactor::Zero,
-            operation: wgpu::BlendOperation::Add,
-        };
-        ShadowPipes {
-            blend: make(
-                "trino-shadow-blend",
-                fs_blend,
-                blend,
-                wgpu::ColorWrites::ALL,
-            ),
-            mark: make(
-                "trino-shadow-mark",
-                fs_mark,
-                wgpu::BlendState {
-                    color: keep,
-                    // Min takes factors of one (WebGPU's rule).
-                    alpha: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::One,
-                        dst_factor: wgpu::BlendFactor::One,
-                        operation: wgpu::BlendOperation::Min,
-                    },
+                fragment: Some(wgpu::FragmentState {
+                    module: &src.shader,
+                    entry_point: Some(fragment),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format,
+                        blend: Some(blend),
+                        write_mask: mask,
+                    })],
+                }),
+                primitive: wgpu::PrimitiveState::default(),
+                // On the receiver, in front of it by the core's depth
+                // offset: tested, never written.
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: Some(false),
+                    depth_compare: Some(wgpu::CompareFunction::LessEqual),
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: samples,
+                    ..Default::default()
                 },
-                wgpu::ColorWrites::ALPHA,
-            ),
-            apply: make(
-                "trino-shadow-apply",
-                fs_apply,
-                wgpu::BlendState {
-                    color: wgpu::BlendComponent {
-                        src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
-                        dst_factor: wgpu::BlendFactor::DstAlpha,
-                        operation: wgpu::BlendOperation::Add,
-                    },
-                    alpha: keep,
+                multiview_mask: None,
+                cache: None,
+            },
+        )
+    };
+    let keep = wgpu::BlendComponent {
+        src_factor: wgpu::BlendFactor::One,
+        dst_factor: wgpu::BlendFactor::Zero,
+        operation: wgpu::BlendOperation::Add,
+    };
+    match i {
+        0 => make(
+            "trino-shadow-blend",
+            fragment,
+            blend,
+            wgpu::ColorWrites::ALL,
+        ),
+        1 => make(
+            "trino-shadow-mark",
+            fragment,
+            wgpu::BlendState {
+                color: keep,
+                // Min takes factors of one (WebGPU's rule).
+                alpha: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Min,
                 },
-                wgpu::ColorWrites::ALL,
-            ),
-        }
+            },
+            wgpu::ColorWrites::ALPHA,
+        ),
+        _ => make(
+            "trino-shadow-apply",
+            fragment,
+            wgpu::BlendState {
+                color: wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::OneMinusDstAlpha,
+                    dst_factor: wgpu::BlendFactor::DstAlpha,
+                    operation: wgpu::BlendOperation::Add,
+                },
+                alpha: keep,
+            },
+            wgpu::ColorWrites::ALL,
+        ),
     }
 }
 

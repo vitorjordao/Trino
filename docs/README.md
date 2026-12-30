@@ -172,6 +172,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0108](adr/0108-paths.md) | Paths through points, straight or a centripetal Catmull-Rom curve: one sampler in `trino-core` that the editor and a game share, by segment and by distance; its points moved, added and deleted in the Scene view |
 | [0109](adr/0109-several-entities-at-once.md) | The Inspector on several entities: the difference of one edit written to all, field by field; mixed values; what a default is; one searchable picker for every reference; lists put in order by dragging; values on the clipboard |
 | [0110](adr/0110-hierarchy-clipboard-and-search.md) | Copies, moves and searches in the Hierarchy: what a reference in a copy names, where a dropped row goes, the grammar of the search |
+| [0113](adr/0113-pipelines-at-first-use.md) | A pipeline is built by the first draw that binds it, not with its whole family; the Web's warm-up hands over one step after a frame and waits for the browser; the Web asks for what the current settings draw |
 
 ## Plans and history
 

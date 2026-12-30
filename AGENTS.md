@@ -1980,7 +1980,10 @@ since #122.
   (picasso). On the PC and the Web, `Renderer::precompile(&PrecompileRequest::EVERYTHING)`
   builds the renderer's lazily built passes ahead, and `precompile_status()` draws a
   loading bar:
-  - **Where it runs:** on worker threads, or one pass a frame on the Web.
+  - **Where it runs:** on worker threads. On the Web, one step after a frame, the next once the browser's GPU
+    process is through the last (ADR 0113, #417): a loop on `precompile_status()` inside one task never ends there.
+  - **The Web asks for `CURRENT`**, when the first game frame is due: after the preset and the calibration.
+  - **A pipeline is built at its first use** (`renderer/family.rs`), so a pass that is there may not be built whole.
   - **Frames during it:** a frame waits only for a pass in flight.
   - **Who starts it:** the runner at boot (`RunConfig::precompile`,
     `TRINO_PRECOMPILE=background|blocking|off`), or a game where it decides.
@@ -2848,7 +2851,8 @@ cargo test --workspace
   (`.git/info/exclude`) or add paths by name.
 
 - **A lazily built render pass hitches the frame that first needs it.** Build pipelines
-  through `renderer::pipes::render`, give a lazy pass a `precompile::JobKind` (plan,
+  through `renderer::pipes::render`, keep a set of one target in a `family::Family` and never in an
+  array (a draw builds the slot it binds), give a lazy pass a `precompile::JobKind` (plan,
   install, `warm_wait`), and extend `precompile.rs`'s `toggle_everything`. Never warm
   in `PcRenderer::new` (RADV, #94). Benchmark shader compiles with
   `MESA_SHADER_CACHE_DISABLE=true`, or you measure Mesa's disk cache.

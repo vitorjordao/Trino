@@ -1,9 +1,13 @@
 ---
 name: blender-asset
-description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid skeleton, 32 joints, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art.
+description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid or smooth skeleton, 32 joints on the consoles and 128 on the PC and the Web, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art.
 ---
 
 # blender-asset: Blender → Trino
+
+Making a person, a creature or anything with a face or a bending limb? Start at the
+`character-art` skill (stages, base body, loops, checks); come back here for the export,
+the budgets and the manifest.
 
 Every rule here comes from the engine's actual bake (`crates/asset-pipeline/src/model.rs`)
 or from production lessons. **Follow the stages in order and do not skip the gates.**
@@ -52,7 +56,8 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 |---|---|
 | `qa_render.py` | `shot`, `sheet`, `turntable`, `clip_sheet`, `orient_mode` (renderable face orientation), `vertex_color_mode` |
 | `color_tools.py` | `Painter` (per-face colors by 3D rules: `fill`, `paint`, `gradient`, `noise`, `ambient_occlusion_floor`, `commit`), `paint_slots` (`_SLOT` color slots), `palette_from_materials`, `report` |
-| `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform` |
+| `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
+| `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
 | `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by

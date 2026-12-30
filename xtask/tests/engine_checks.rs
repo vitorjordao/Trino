@@ -59,8 +59,26 @@ fn pc_target_on(
     for f in assets.fonts {
         renderer.upload_font(trino_core::FontId(f.id), f.table);
     }
-    // The console profiles draw what the consoles' bake grades (issue #64).
+    // The console profiles draw what the consoles' bake grades (issue #64), and
+    // get only the models that bake holds: a PC model of more joints than the
+    // console takes has its variant there (`platforms`, issue #387).
+    let manifest =
+        trino_asset_pipeline::Manifest::load(&root.join("assets/manifest.toml")).unwrap();
+    let console = match profile {
+        SimProfile::N64 => Some(trino_asset_pipeline::Platform::N64),
+        SimProfile::N3ds => Some(trino_asset_pipeline::Platform::N3ds),
+        _ => None,
+    };
+    let baked_there = |logical: &str| {
+        let entry = logical
+            .strip_prefix("models/")
+            .and_then(|n| manifest.models.get(n));
+        console.is_none_or(|c| entry.is_none_or(|e| e.bakes_for(c)))
+    };
     for m in assets.models {
+        if !baked_there(&m.logical) {
+            continue;
+        }
         let tmdl = match (profile, m.graded) {
             (SimProfile::N64 | SimProfile::N3ds, Some(g)) => g,
             _ => m.tmdl,

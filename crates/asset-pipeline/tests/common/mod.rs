@@ -6,6 +6,8 @@
 
 use std::path::Path;
 
+pub mod humanoid;
+
 /// `w`x`h` RGBA PNG whose pixel (x, y) is `px(x, y)`.
 pub fn write_png_with(path: &Path, w: u32, h: u32, px: impl Fn(u32, u32) -> [u8; 4]) {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();

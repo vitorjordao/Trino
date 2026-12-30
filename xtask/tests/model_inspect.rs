@@ -586,3 +586,156 @@ fn markers_and_joint_boxes_are_listed() {
     );
     assert!(t.contains("joint 1 arm box:"), "{t}");
 }
+
+#[test]
+fn topology_summary_flags_and_profiles_work_in_text_and_json() {
+    // Clean closed cube: summary line says closed, 1 island; --strict passes.
+    let cube = "assets/shared/models/cube.glb";
+    let (ok, v) = json(&[cube]);
+    assert!(ok, "{v}");
+    assert_eq!(v["topology"]["ok"], true, "{v}");
+    assert_eq!(v["topology"]["islands"], 1);
+    assert_eq!(v["topology"]["open_borders"], 0);
+    assert!(v["topology"]["findings"].as_array().unwrap().is_empty());
+    let t = String::from_utf8_lossy(&inspect(&[cube]).stdout).to_string();
+    assert!(t.contains("  topology: closed, 1 island\n"), "{t}");
+    assert!(inspect(&[cube, "--strict"]).status.success());
+
+    // Open single-sided plane: default inspect keeps `warnings` empty and hints
+    // `--topology`; `--topology` lists it and warns (exit 0); `--strict` fails (exit 1).
+    let plane = "assets/shared/models/proxies/ground.prim.ron";
+    let (ok, plain) = json(&[plane]);
+    assert!(ok, "{plain}");
+    assert_eq!(plain["topology"]["open_borders"], 1);
+    assert_eq!(plain["topology"]["ok"], false);
+    assert!(
+        plain["warnings"].as_array().unwrap().is_empty(),
+        "default inspect must not pollute warnings: {plain}"
+    );
+    let plain_text = String::from_utf8_lossy(&inspect(&[plane]).stdout).to_string();
+    assert!(
+        plain_text.contains("topology: 1 open border, 1 island (--topology lists them)"),
+        "{plain_text}"
+    );
+
+    let (ok, with_topo) = json(&[plane, "--topology"]);
+    assert!(ok, "--topology alone is warnings only: {with_topo}");
+    assert!(
+        with_topo["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|w| w.as_str().unwrap().contains("open-borders")),
+        "{with_topo}"
+    );
+    let topo_text = String::from_utf8_lossy(&inspect(&[plane, "--topology"]).stdout).to_string();
+    assert!(topo_text.contains("[warning] open-borders:"), "{topo_text}");
+    assert!(!topo_text.contains("--topology lists them"), "{topo_text}");
+
+    let (ok, strict) = json(&[plane, "--strict"]);
+    assert!(!ok, "--strict fails on open border: {strict}");
+    assert_eq!(strict["ok"], false);
+    assert!(
+        strict["errors"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e.as_str().unwrap().contains("open-borders")),
+        "{strict}"
+    );
+
+    // Unknown --profile names valid profiles.
+    let bad = inspect(&[cube, "--profile", "bendy"]);
+    assert!(!bad.status.success());
+    let err = String::from_utf8_lossy(&bad.stderr);
+    assert!(err.contains("bends, rigid, prop"), "{err}");
+}
+
+#[test]
+fn manifest_topology_allow_and_validation_errors_name_the_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    std::fs::create_dir_all(p.join("assets/shared/models")).unwrap();
+    std::fs::write(
+        p.join("assets/shared/models/sheet.prim.ron"),
+        "(shape: Plane(size: (2.0, 2.0)))",
+    )
+    .unwrap();
+    std::fs::write(
+        p.join("trino.toml"),
+        "[project]\nname = \"t\"\ntitle = \"T\"\n\n[n64]\npackage = \"t\"\n\n[3ds]\npackage = \"t\"\nbin = \"t\"\n",
+    )
+    .unwrap();
+    let run_proj = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .args(["--project", p.to_str().unwrap(), "model", "inspect"])
+            .args(args)
+            .current_dir(root())
+            .env_remove("TRINO_PROJECT")
+            .output()
+            .unwrap()
+    };
+
+    // Valid allow + reason -> --strict passes!
+    std::fs::write(
+        p.join("assets/manifest.toml"),
+        "version = 1\n\n[models.sheet]\nfile = \"models/sheet.prim.ron\"\n\
+         topology = { profile = \"prop\", allow = [\"open-borders\"], reason = \"flat card\" }\n",
+    )
+    .unwrap();
+    let o = run_proj(&["models/sheet", "--strict", "--json"]);
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+    let v: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(v["ok"], true);
+    assert_eq!(v["topology"]["ok"], true);
+    assert_eq!(v["topology"]["findings"][0]["allowed"], true);
+
+    // Missing reason when allow is non-empty -> error naming the model.
+    std::fs::write(
+        p.join("assets/manifest.toml"),
+        "version = 1\n\n[models.sheet]\nfile = \"models/sheet.prim.ron\"\n\
+         topology = { allow = [\"open-borders\"] }\n",
+    )
+    .unwrap();
+    let o = run_proj(&["models/sheet", "--strict"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(err.contains("sheet") && err.contains("reason"), "{err}");
+
+    // Unknown check name -> error naming the model and listing valid checks.
+    std::fs::write(
+        p.join("assets/manifest.toml"),
+        "version = 1\n\n[models.sheet]\nfile = \"models/sheet.prim.ron\"\n\
+         topology = { allow = [\"not-a-check\"], reason = \"x\" }\n",
+    )
+    .unwrap();
+    let o = run_proj(&["models/sheet"]);
+    assert!(!o.status.success());
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(
+        err.contains("sheet") && err.contains("not-a-check") && err.contains("open-borders"),
+        "{err}"
+    );
+
+    // A wrong key and a wrong type name the model too.
+    for (table, needle) in [
+        ("{ profil = \"prop\" }", "profil"),
+        ("{ allow = \"open-borders\", reason = \"x\" }", "sequence"),
+    ] {
+        std::fs::write(
+            p.join("assets/manifest.toml"),
+            format!(
+                "version = 1\n\n[models.sheet]\nfile = \"models/sheet.prim.ron\"\n\
+                 topology = {table}\n"
+            ),
+        )
+        .unwrap();
+        let o = run_proj(&["models/sheet"]);
+        assert!(!o.status.success(), "{table}");
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            err.contains("model `sheet`") && err.contains(needle),
+            "{table}: {err}"
+        );
+    }
+}

@@ -501,10 +501,19 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   budget` counts a draw per range. A scene with such an entity bakes to TSCN v12 (below).
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the
   `animation` skill): `events.<clip> = [{ at = 0.25, name = "foot_l" }]` (`sfx:x` carries
-  `sounds/x`), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
+  `sounds/x`; `face:<expr>:<weight>[:<seconds>]` drives facial expressions), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
   track the game moves the entity by), `anim_compression = true` (error-bounded keyframe
   tracks: the strider's clips 42 → 6 KB), `ik = { pelvis = "hips", left = [hip, knee,
   foot], right = [...] }` (joint names, for foot IK).
+- Faces (issue #397, [ADR 0117](adr/0117-faces.md), the `animation` skill): authored as
+  `assets/art/<name>.face.ron` (model, PC/Web rest-space joint `poses`, `gaze` eye/lid
+  joints, console `eyes`/`mouth` sprite maps, automatic `life`, cull `distance`) and baked
+  automatically into `face/<name>` (`TFAC` v1, riding `ui::bake` — no manifest entry
+  needed). The Web bake keeps poses only, the N64 and 3DS bakes keep cells only (targeting
+  `<= 32x32` CI4 per cell on N64 TMEM), and the PC bake keeps both so console simulation
+  profiles and the editor's side-by-side Face panel draw the console cells. Validate with
+  `cargo xtask face check [name] [--json]` and preview with `cargo xtask face shot <name>
+  [--expr joy=1,a=0.5] [--look yaw,pitch] [--sheet]`.
 
 - Collision (issue #66, [ADR 0035](adr/0035-physics-2.md)): `collision = "models/x_col.glb"`
   (a simplified master), `"visual"` (the visual mesh's own triangles) or `"auto-hull"` (its

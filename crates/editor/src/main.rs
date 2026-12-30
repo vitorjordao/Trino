@@ -38,6 +38,7 @@
 
 mod access;
 mod after_save;
+mod anim_face_panel;
 mod anim_graph_panel;
 mod anim_panel;
 mod app;

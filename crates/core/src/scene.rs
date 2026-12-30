@@ -383,7 +383,7 @@ const LIQUID_BLOCK: u8 = 0xFF;
 const TOON_BLOCK: u8 = 0xFE;
 
 const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
-const _: () = assert!(1 + crate::toon::TOON_BYTES <= NODE_SURFACES_BYTES);
+const _: () = assert!(crate::toon::TOON_BYTES < NODE_SURFACES_BYTES);
 
 /// A node's surfaces block from the liquid its model is (`const`: exported
 /// scenes build it in their statics): [`LIQUID_BLOCK`], then

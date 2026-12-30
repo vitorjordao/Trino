@@ -581,6 +581,190 @@ impl MeshData {
         }
     }
 
+    /// Angle-weighted geometric face normals averaged over coincident vertex
+    /// positions (welded at 0.1 mm): smooth across hard edges and UV seams,
+    /// invariant to quad triangulation diagonals, and independent of
+    /// artist-edited shading normals (issue #400, ADR 0115).
+    pub fn welded_smooth_normals(&self) -> Vec<trino_core::Vec3> {
+        use std::collections::HashMap;
+        use trino_core::Vec3;
+        let key = |p: [f32; 3]| -> [i64; 3] {
+            [
+                (p[0] as f64 * 10_000.0).round() as i64,
+                (p[1] as f64 * 10_000.0).round() as i64,
+                (p[2] as f64 * 10_000.0).round() as i64,
+            ]
+        };
+        let mut accum: HashMap<[i64; 3], Vec3> = HashMap::with_capacity(self.positions.len());
+        for tri in self.indices.as_chunks::<3>().0 {
+            let pts = tri.map(|i| {
+                let p = self.positions[i as usize];
+                Vec3::new(p[0], p[1], p[2])
+            });
+            let fnrm = (pts[1] - pts[0]).cross(pts[2] - pts[0]);
+            let flen2 = fnrm.dot(fnrm);
+            if flen2 <= 1e-12 {
+                continue;
+            }
+            let unit = fnrm * (1.0 / flen2.sqrt());
+            for corner in 0..3 {
+                let e1 = pts[(corner + 1) % 3] - pts[corner];
+                let e2 = pts[(corner + 2) % 3] - pts[corner];
+                let d1 = e1.dot(e1).sqrt();
+                let d2 = e2.dot(e2).sqrt();
+                if d1 <= 1e-8 || d2 <= 1e-8 {
+                    continue;
+                }
+                let cos_a = (e1.dot(e2) / (d1 * d2)).clamp(-1.0, 1.0);
+                let angle = cos_a.acos();
+                let k = key(self.positions[tri[corner] as usize]);
+                let entry = accum.entry(k).or_insert(Vec3::ZERO);
+                *entry += unit * angle;
+            }
+        }
+        self.positions
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                let sum = accum.get(&key(p)).copied().unwrap_or(Vec3::ZERO);
+                let len2 = sum.dot(sum);
+                if len2 > 1e-12 {
+                    sum * (1.0 / len2.sqrt())
+                } else {
+                    let n = self.normals.get(i).copied().unwrap_or([0.0, 1.0, 0.0]);
+                    let v = Vec3::new(n[0], n[1], n[2]);
+                    let l2 = v.dot(v);
+                    if l2 > 1e-12 {
+                        v * (1.0 / l2.sqrt())
+                    } else {
+                        Vec3::new(0.0, 1.0, 0.0)
+                    }
+                }
+            })
+            .collect()
+    }
+
+    /// Populate [`Self::toon_normals`] with welded smooth normals encoded as
+    /// snorm `[i8; 3]` for TMDL `TOON` (`TOON_FLAG_NORMALS`, PC/Web only).
+    pub fn compute_outline_normals(&mut self) {
+        self.toon_normals = self
+            .welded_smooth_normals()
+            .into_iter()
+            .map(trino_core::toon::encode_smooth_normal)
+            .collect();
+    }
+
+    /// Append a static inverted-hull outline shell as ordinary triangles
+    /// (console tier for `outline_hull`, issue #400, ADR 0115): vertices are
+    /// pushed outward along welded smooth normals by `width_cm * 0.01`
+    /// (modulated by `_LINE` if present), colored solid `hull.color`, keeping
+    /// rigid/smooth joint bindings, with reversed triangle winding so back
+    /// faces draw the outline.
+    pub fn append_outline_hull(&mut self, hull: OutlineHullDecl) -> Result<(), String> {
+        if !(hull.width_cm > 0.0 && hull.width_cm.is_finite()) || self.positions.is_empty() {
+            return Ok(());
+        }
+        let base_v = self.positions.len();
+        if base_v * 2 > u16::MAX as usize {
+            return Err(format!(
+                "outline_hull would double {base_v} vertices past the 65535 TMDL index limit"
+            ));
+        }
+        let smooth = self.welded_smooth_normals();
+        let width_m = hull.width_cm * 0.01;
+        let line_scales: Vec<f32> = (0..base_v)
+            .map(|i| self.toon_attrs.get(i).map_or(1.0, |a| a[1] as f32 / 255.0))
+            .collect();
+        let has_uvs = self.uvs.len() == base_v;
+        let has_blend = self.blend.len() == base_v;
+        let has_wide = self.wide.len() == base_v;
+        let has_slots = self.slots.len() == base_v;
+        let has_toon_attrs = self.toon_attrs.len() == base_v;
+        let has_toon_normals = self.toon_normals.len() == base_v;
+
+        self.positions.reserve(base_v);
+        self.normals.reserve(base_v);
+        self.colors.reserve(base_v);
+        for i in 0..base_v {
+            let p = self.positions[i];
+            let n = smooth[i];
+            let push = width_m * line_scales[i];
+            self.positions
+                .push([p[0] + n.x * push, p[1] + n.y * push, p[2] + n.z * push]);
+            self.normals.push([n.x, n.y, n.z]);
+            self.colors
+                .push([hull.color[0], hull.color[1], hull.color[2], 255]);
+        }
+        if has_uvs {
+            self.uvs.reserve(base_v);
+            for i in 0..base_v {
+                self.uvs.push(self.uvs[i]);
+            }
+        }
+        if has_blend {
+            self.blend.reserve(base_v);
+            for i in 0..base_v {
+                self.blend.push(self.blend[i]);
+            }
+        }
+        if has_wide {
+            self.wide.reserve(base_v);
+            for i in 0..base_v {
+                self.wide.push(self.wide[i]);
+            }
+        }
+        if has_slots {
+            self.slots.reserve(base_v);
+            for _ in 0..base_v {
+                self.slots.push(0);
+            }
+        }
+        if has_toon_attrs {
+            self.toon_attrs.reserve(base_v);
+            for i in 0..base_v {
+                self.toon_attrs.push(self.toon_attrs[i]);
+            }
+        }
+        if has_toon_normals {
+            self.toon_normals.reserve(base_v);
+            for i in 0..base_v {
+                self.toon_normals.push(self.toon_normals[i]);
+            }
+        }
+        if let Some(skel) = &mut self.skeleton {
+            skel.joint_of_vertex.reserve(base_v);
+            for i in 0..base_v {
+                skel.joint_of_vertex.push(skel.joint_of_vertex[i]);
+            }
+        }
+
+        let base_idx = self.indices.len();
+        let off = base_v as u32;
+        let src_tris: Vec<[u32; 3]> = self.indices.as_chunks::<3>().0.to_vec();
+        for [a, b, c] in src_tris {
+            // Skip triangles where every corner has zero `_LINE` width.
+            if line_scales[a as usize] == 0.0
+                && line_scales[b as usize] == 0.0
+                && line_scales[c as usize] == 0.0
+            {
+                continue;
+            }
+            // Inverted winding so back faces draw the outline.
+            self.indices.extend_from_slice(&[a + off, c + off, b + off]);
+        }
+        let added = self.indices.len() - base_idx;
+        if added > 0 && !self.submeshes.is_empty() && self.submeshes.len() < 8 {
+            self.submeshes.push(SubmeshData {
+                first_index: base_idx as u32,
+                index_count: added as u32,
+                texture: None,
+                material: trino_core::render3d::NO_MATERIAL,
+                name: None,
+            });
+        }
+        Ok(())
+    }
+
     /// The `MRKR` body: the markers, checked against the format's limits.
     fn encode_markers(&self) -> Result<Vec<u8>, String> {
         if self.markers.len() > MAX_MARKERS {
@@ -1169,6 +1353,22 @@ pub struct ModelOptions {
     /// Write the PC/Web `TOON` section when `_RAMP`/`_LINE` attributes or
     /// `outline_normals` are present. `false` for console bakes (N64, 3DS).
     pub write_toon: bool,
+    /// Compute welded smooth normals averaged over coincident positions and
+    /// store them in TMDL `TOON` (`TOON_FLAG_NORMALS`, PC/Web only, issue #400).
+    pub outline_normals: bool,
+    /// Optional baked inverted-hull outline shell appended as ordinary
+    /// triangles on console bakes (N64 / 3DS, issue #400).
+    pub outline_hull: Option<OutlineHullDecl>,
+}
+
+/// Console baked inverted-hull outline (`[models.*] outline_hull`, issue #400).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutlineHullDecl {
+    /// Outward push along welded smooth normals, in centimeters (e.g. `0.8`).
+    pub width_cm: f32,
+    /// Solid vertex color `[r, g, b]` of the baked hull.
+    pub color: [u8; 3],
 }
 
 impl Default for ModelOptions {
@@ -1191,6 +1391,8 @@ impl Default for ModelOptions {
             textures: Default::default(),
             joint_bounds: false,
             write_toon: true,
+            outline_normals: false,
+            outline_hull: None,
         }
     }
 }
@@ -1270,6 +1472,12 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     }
     data.anim_compression = opts.anim_compression;
     data.joint_bounds = opts.joint_bounds;
+    if opts.write_toon && opts.outline_normals {
+        data.compute_outline_normals();
+    }
+    if let Some(hull) = opts.outline_hull {
+        data.append_outline_hull(hull).map_err(|e| err(&e))?;
+    }
     if !opts.write_toon {
         data.toon_attrs.clear();
         data.toon_normals.clear();
@@ -2619,5 +2827,91 @@ mod tests {
         // Involution: mirroring twice returns the original transform.
         mirrored.mirror_x();
         assert_eq!(mirrored, orig);
+    }
+
+    #[test]
+    fn outline_normals_weld_hard_edges_ignoring_edited_shading_normals() {
+        // A hard-edged box (24 vertices, 12 triangles): duplicate vertices at
+        // each of the 8 corners have perpendicular face normals, and we
+        // overwrite shading normals with +Y to mimic edited face normals.
+        let mut data = crate::primitive::Primitive::default().build();
+        let plain_blob = data.encode().unwrap();
+        assert!(!Mesh::from_tmdl(&plain_blob).unwrap().has_toon());
+
+        data.normals.fill([0.0, 1.0, 0.0]);
+        data.compute_outline_normals();
+        let blob = data.encode().unwrap();
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(mesh.has_toon() && mesh.has_toon_normals());
+        // Every corner's welded smooth normal points outward along the corner
+        // diagonal (±1/√3, ±1/√3, ±1/√3), matching sign of position.
+        let inv_sqrt3 = 1.0 / 3.0f32.sqrt();
+        for i in 0..mesh.vertex_count {
+            let p = mesh.position(i);
+            let n = mesh.outline_normal(i);
+            for (pc, nc) in [(p.x, n.x), (p.y, n.y), (p.z, n.z)] {
+                let want = if pc >= 0.0 { inv_sqrt3 } else { -inv_sqrt3 };
+                assert!(
+                    (nc - want).abs() < 0.03,
+                    "v{i}: pos={p:?} smooth={n:?} want={want}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn outline_hull_appends_inverted_shell_keeping_joints_and_line_mask() {
+        let mut data = crate::rig::chain(3, 8, 6, 1.0, crate::rig::Binding::Rigid, 4);
+        let base_verts = data.positions.len();
+        let base_tris = data.indices.len() / 3;
+        data.toon_attrs = vec![[128, 255]; base_verts];
+        data.append_outline_hull(OutlineHullDecl {
+            width_cm: 0.8,
+            color: [42, 28, 32],
+        })
+        .unwrap();
+        assert_eq!(data.positions.len(), base_verts * 2);
+        assert_eq!(data.indices.len() / 3, base_tris * 2);
+        let skel = data.skeleton.as_ref().unwrap();
+        assert_eq!(skel.joint_of_vertex.len(), base_verts * 2);
+        for i in 0..base_verts {
+            assert_eq!(
+                skel.joint_of_vertex[base_verts + i],
+                skel.joint_of_vertex[i]
+            );
+            assert_eq!(data.colors[base_verts + i], [42, 28, 32, 255]);
+            // Hull vertex moved outward by ~0.8 cm.
+            let a = data.positions[i];
+            let b = data.positions[base_verts + i];
+            let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
+            assert!((d - 0.008).abs() < 1e-4, "v{i}: push={d}");
+        }
+        // Console bake strips TOON while keeping the baked hull triangles.
+        data.toon_attrs.clear();
+        data.toon_normals.clear();
+        let blob = data.encode().unwrap();
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        assert!(!mesh.has_toon());
+        assert_eq!(mesh.index_count / 3, base_tris * 2);
+    }
+
+    #[test]
+    fn model_decl_options_split_pc_web_toon_and_console_hull() {
+        let m: crate::manifest::ModelDecl = toml::from_str(
+            r#"
+            file = "models/hero.glb"
+            outline_normals = true
+            outline_hull = { width_cm = 0.8, color = [42, 28, 32] }
+            "#,
+        )
+        .unwrap();
+        let pc = m.options_for(crate::Platform::Pc, "hero");
+        assert!(pc.write_toon && pc.outline_normals && pc.outline_hull.is_none());
+        let web = m.options_for(crate::Platform::Web, "hero");
+        assert!(web.write_toon && web.outline_normals && web.outline_hull.is_none());
+        let n64 = m.options_for(crate::Platform::N64, "hero");
+        assert!(!n64.write_toon && !n64.outline_normals && n64.outline_hull.is_some());
+        let n3ds = m.options_for(crate::Platform::N3ds, "hero");
+        assert!(!n3ds.write_toon && !n3ds.outline_normals && n3ds.outline_hull.is_some());
     }
 }

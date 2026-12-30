@@ -644,6 +644,15 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
   length, period and height), less where the paint is foam. The Inspector's material section
   has all of it. The consoles draw the liquid's mean color with the vertex
   color and the light, so give them a mesh with its own colors where the PC's is painted.
+- **Stylized toon shading** (`ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex)` and
+  `outline: (color: "#2a1c20", px: 1.5, width: Vertex)` in a material,
+  [ADR 0115](adr/0115-toon-ramp-and-hull-outline.md)): per-pixel two-band light (sun shadow and
+  local lamps summed before the cut) and an inverted-hull outline pushed along welded smooth
+  normals on PC and Web (`Caps::toon`). glTF custom attributes `_RAMP` (threshold bias, 0.5 =
+  neutral) and `_LINE` (line width, 0 = none at eyes/mouth) bake into TMDL `TOON` on PC/Web;
+  `outline_normals = true` in `[models.*]` stores angle-weighted welded smooth normals in `TOON`.
+  Consoles omit `TOON` and draw plain shading, with an optional static baked hull via
+  `outline_hull = { width_cm = 0.8, color = [r, g, b] }` in `[models.*]`.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.

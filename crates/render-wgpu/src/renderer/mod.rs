@@ -4885,10 +4885,11 @@ impl PcRenderer {
         let mut tiers = [false; 2];
         for s in segments {
             match s {
-                Segment::Tris { kind, .. } => match kind.toon() {
-                    Some(linear) => tiers[linear as usize] = true,
-                    None => {}
-                },
+                Segment::Tris { kind, .. } => {
+                    if let Some(linear) = kind.toon() {
+                        tiers[linear as usize] = true;
+                    }
+                }
                 Segment::Meshes { first, count, .. } => {
                     if let Some(g) = &self.gpu {
                         let (base, linear) = g.any_toon(*first..first + count);
@@ -8073,12 +8074,12 @@ impl PcRenderer {
                     .map_or(&self.white_view, |e| view_of(e, chains))
             };
             let liquid = liquid_of(&self.liquids, key.layers);
-            let ramp = toon_of(&self.toons, key.layers).and_then(|t| t.ramp);
+            let toon_surf = toon_of(&self.toons, key.layers);
             let uniform;
             let params = match &surface {
-                None if let Some(r) = &ramp => {
+                None if let Some(t) = toon_surf => {
                     let state = self.layer_phases.repeats(key.phase);
-                    let u = layers::LayerUniform::toon(r, layers::LayerPhases::toon_fog(state));
+                    let u = layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(state));
                     uniform = u.buffer(&self.device, &self.queue);
                     if key.phase != 0 {
                         self.scrolled3d.insert(key, (uniform.clone(), u, state));
@@ -8141,7 +8142,7 @@ impl PcRenderer {
             let repeats = self.layer_phases.repeats(key.phase);
             if *at != repeats {
                 *at = repeats;
-                let ramp = toon_of(&self.toons, key.layers).and_then(|t| t.ramp);
+                let toon_surf = toon_of(&self.toons, key.layers);
                 let u = match liquid_of(&self.liquids, key.layers) {
                     // Another moment of the liquid.
                     Some(l) => {
@@ -8149,8 +8150,8 @@ impl PcRenderer {
                         layers::LayerUniform::liquid(l, time, linear)
                     }
                     // Another fog.
-                    None if let Some(r) = &ramp => {
-                        layers::LayerUniform::toon(r, layers::LayerPhases::toon_fog(repeats))
+                    None if let Some(t) = toon_surf => {
+                        layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(repeats))
                     }
                     None => base.scrolled(repeats),
                 };
@@ -9923,8 +9924,8 @@ impl PcRenderer {
                             water_bg,
                             linear.map(|(p, sets)| (&p.mesh, sets)),
                             twins.and_then(|t| t.mesh.as_ref()),
-                            toon_base.map(|p| &p.mesh),
-                            toon_linear.map(|(p, sets)| (&p.mesh, sets)),
+                            toon_base,
+                            toon_linear,
                         );
                     }
                 }
@@ -10031,25 +10032,55 @@ impl PcRenderer {
     }
 
     /// `params` as the paths any draw takes read them: without a toon surface
-    /// that shades nothing here (no ramp, an unlit draw, a water's), and
-    /// whether its bands do.
-    fn banded(&mut self, params: ModelParams) -> (ModelParams, bool) {
-        if params.layers.toon().is_none() {
-            return (params, false);
+    /// that shades nothing here (no ramp, an unlit draw, a water's), whether
+    /// its bands apply, and any active inverted-hull outline `(id, outline)`.
+    fn toon_parts(
+        &mut self,
+        params: ModelParams,
+    ) -> (
+        ModelParams,
+        bool,
+        Option<(trino_core::LayersId, trino_core::HullOutline)>,
+    ) {
+        if params.layers.toon().is_none() || params.water.is_some() || !self.profile.is_native() {
+            let layers = if params.layers.toon().is_some() {
+                trino_core::LayersId::NONE
+            } else {
+                params.layers
+            };
+            return (ModelParams { layers, ..params }, false, None);
         }
-        let ramp = toon_of(&self.toons, params.layers.0).is_some_and(|t| t.ramp.is_some())
-            && params.water.is_none()
+        let surface = toon_of(&self.toons, params.layers.0).copied();
+        let ramp = surface.is_some_and(|t| t.ramp.is_some())
             && params.shading != trino_core::Shading::Unlit
-            && self.profile.is_native()
             && self.caps.light_tier == LightTier::PerPixel;
-        if ramp {
-            // (An untextured one binds it: the ramp's numbers go with the
-            // texture's group.)
+        let outline = surface
+            .and_then(|t| t.outline)
+            .filter(|o| o.px > 0.0 && self.caps.toon)
+            .map(|o| (params.layers, o));
+        if ramp || outline.is_some() {
+            // (An untextured or outline draw binds it: the toon numbers go with
+            // the texture's group.)
             self.ensure_white_sprite();
-            return (params, true);
         }
-        let layers = trino_core::LayersId::NONE;
-        (ModelParams { layers, ..params }, false)
+        if ramp {
+            (params, true, outline)
+        } else {
+            let layers = trino_core::LayersId::NONE;
+            (ModelParams { layers, ..params }, false, outline)
+        }
+    }
+
+    /// Cached `TexKey` carrying the toon surface's `LayerUniform` (and current
+    /// fog color) for an inverted-hull outline draw.
+    fn outline_texkey(&mut self, toon_id: trino_core::LayersId) -> TexKey {
+        let fog = Some(self.light.fog).filter(|f| f.enabled());
+        let phase = self.layer_phases.toon(toon_id, fog.map(|f| f.color));
+        let p = ModelParams {
+            layers: toon_id,
+            ..ModelParams::DEFAULT
+        };
+        toon_key(None, &p, self.tex_filter).scrolled(phase)
     }
 
     /// Whether `params` name a liquid that a lamp reaches in one of its
@@ -10094,6 +10125,7 @@ impl PcRenderer {
         accepted: &[GpuInstanceOf],
         linear: Option<u8>,
         toon: bool,
+        outline_key: Option<TexKey>,
     ) {
         if self.gpu.is_none() && self.gpu_tnl_active() {
             self.warm_wait(precompile::JobKind::GpuTnl);
@@ -10171,6 +10203,7 @@ impl PcRenderer {
                 texture: accepted[0].1,
                 lit: accepted[0].2,
                 toon: toon && accepted[0].2,
+                outline: false,
                 linear,
                 cutout: accepted[0].4,
                 back_faces: self.back_faces,
@@ -10178,6 +10211,32 @@ impl PcRenderer {
             },
             &insts,
         );
+        if let Some(okey) = outline_key {
+            let outline_params = ModelParams {
+                double_sided: false,
+                blend: trino_core::Blend::Alpha,
+                ..*params
+            };
+            gpu.draw(
+                &ctx,
+                gpu_tnl::DrawKey {
+                    model: key,
+                    mesh: &mesh,
+                    params: &outline_params,
+                    texture: Some(okey),
+                    lit: false,
+                    toon: false,
+                    outline: true,
+                    linear: self.linear.is_some().then_some(0),
+                    cutout: false,
+                    back_faces: false,
+                    pass: gpu_tnl::MeshPass::Opaque,
+                },
+                &insts,
+            );
+            self.frame_stats.tnl.pc_gpu_draws += n;
+            self.frame_stats.tnl.pc_gpu_tris += n * (mesh.index_count / 3) as u32;
+        }
     }
 
     /// Triangles the GPU T&L path submitted this frame (every copy's).
@@ -11283,7 +11342,8 @@ impl Renderer for PcRenderer {
             Some((p, l)) => (p, l),
             None => (*params, None),
         };
-        let (own, ramp) = self.banded(own);
+        let (own, ramp, outline) = self.toon_parts(own);
+        let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
         let params = &own;
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             // Unknown or not loaded (its group is not ready): skip, counted.
@@ -11460,6 +11520,7 @@ impl Renderer for PcRenderer {
                         texture: texkey,
                         lit: false,
                         toon: false,
+                        outline: false,
                         linear: None,
                         cutout: false,
                         back_faces: false,
@@ -11645,7 +11706,7 @@ impl Renderer for PcRenderer {
         // other, per vertex.)
         let toon = ramp && lit;
         let texkey = if toon {
-            let fog = Some(self.light.fog).filter(|f| linear.is_none() && f.enabled());
+            let fog = Some(self.light.fog).filter(|f| f.enabled());
             let phase = self.layer_phases.toon(params.layers, fog.map(|f| f.color));
             Some(toon_key(texture, params, self.tex_filter).scrolled(phase))
         } else if ramp {
@@ -11772,6 +11833,7 @@ impl Renderer for PcRenderer {
                         texture: texkey,
                         lit,
                         toon,
+                        outline: false,
                         linear: linear.map(|s| s.block),
                         cutout,
                         back_faces: self.back_faces,
@@ -11779,6 +11841,34 @@ impl Renderer for PcRenderer {
                     },
                     &[inst],
                 );
+                if both.is_none()
+                    && let Some(okey) = outline_key
+                {
+                    let outline_params = ModelParams {
+                        double_sided: false,
+                        blend: trino_core::Blend::Alpha,
+                        ..*params
+                    };
+                    gpu.draw(
+                        &ctx,
+                        gpu_tnl::DrawKey {
+                            model: gpu_key,
+                            mesh: &mesh,
+                            params: &outline_params,
+                            texture: Some(okey),
+                            lit: false,
+                            toon: false,
+                            outline: true,
+                            linear: self.linear.is_some().then_some(0),
+                            cutout: false,
+                            back_faces: false,
+                            pass: gpu_tnl::MeshPass::Opaque,
+                        },
+                        &[inst],
+                    );
+                    self.frame_stats.tnl.pc_gpu_draws += 1;
+                    self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
+                }
                 match &mut both {
                     Some(b) => b.draw = gpu.recorded() - 1,
                     None => {
@@ -11819,6 +11909,36 @@ impl Renderer for PcRenderer {
                 cpu_tnl::JobKind::Plain
             };
             let job_ctx = push_ctx(&mut self.job_ctxs, ctx);
+            let hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
+                kind: cpu_tnl::JobKind::HullOutline {
+                    outline: hull,
+                    linear: self.linear.is_some(),
+                },
+                model: model.0,
+                matrix: *matrix,
+                params: ModelParams {
+                    anim: params.anim,
+                    submesh: params.submesh,
+                    ..ModelParams::DEFAULT
+                },
+                ctx: job_ctx,
+                texture: None,
+                tris: (mesh.index_count / 3) as u32,
+                painted: false,
+                whole: false,
+                swell: None,
+                offset: [0, 0],
+                back_faces: false,
+                cutoff: None,
+            });
+            // Emit the opaque hull before the main job when there is no `both`
+            // record (so front faces win equal-depth ties), or after `both`'s
+            // job index so `both.job` still points at the main draw.
+            if both.is_none()
+                && let Some(hj) = hull_job
+            {
+                self.cpu_jobs.push(hj);
+            }
             self.cpu_jobs.push(cpu_tnl::CpuJob {
                 kind,
                 model: model.0,
@@ -11842,6 +11962,11 @@ impl Renderer for PcRenderer {
                 back_faces: self.back_faces,
                 cutoff,
             });
+            if both.is_some()
+                && let Some(hj) = hull_job
+            {
+                self.cpu_jobs.push(hj);
+            }
             self.both.extend(both);
             return;
         }
@@ -12125,8 +12250,9 @@ impl Renderer for PcRenderer {
         // A liquid's copies, as `draw_model_matrix` makes them.
         let mut liquid_copies = Vec::new();
         // (Every copy has the call's surface.)
-        let (own, ramp) = self.banded(*params);
+        let (own, ramp, outline) = self.toon_parts(*params);
         let layers = own.layers;
+        let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
         if params.layers.liquid().is_some() {
             let lamps = self.lamps_reach(model, params, instances.iter().map(|i| &i.matrix));
             for i in instances {
@@ -12262,8 +12388,7 @@ impl Renderer for PcRenderer {
                     let phase = match liquid {
                         Some(l) => self.layer_phases.liquid(p.layers, time, l.linear),
                         None if toon => {
-                            let fog =
-                                Some(self.light.fog).filter(|f| linear.is_none() && f.enabled());
+                            let fog = Some(self.light.fog).filter(|f| f.enabled());
                             (self.layer_phases).toon(p.layers, fog.map(|f| f.color))
                         }
                         None => self.layer_phases.slot(&p, time),
@@ -12316,6 +12441,7 @@ impl Renderer for PcRenderer {
                     group,
                     linear_slot.flatten().map(|s| s.block),
                     ramp,
+                    outline_key,
                 );
             }
         }
@@ -13357,7 +13483,7 @@ mod webgl2_tests {
             let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name} (linear blend): {e}"));
             assert!(n > 0, "{name}");
         }
-        // The bands' (ADR 0115), and their twins.
+        // The bands' and outline's (ADR 0115), and their twins.
         for (name, source) in [
             ("bands", toon::tri_base_wgsl(true)),
             ("bands, mesh", toon::MESH_BASE_WGSL.to_string()),
@@ -13365,6 +13491,8 @@ mod webgl2_tests {
             ("bands, linear, lamps", toon::tri_linear_wgsl(true, true)),
             ("bands, linear mesh", toon::mesh_linear_wgsl(false)),
             ("bands, linear mesh, lamps", toon::mesh_linear_wgsl(true)),
+            ("outline", toon::outline_wgsl(false)),
+            ("outline, linear", toon::outline_wgsl(true)),
         ] {
             for (twin, source) in [("", source.clone()), (" twin", blend::twin(&source))] {
                 let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name}{twin}: {e}"));

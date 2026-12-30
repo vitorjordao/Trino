@@ -6,7 +6,7 @@
 
 use trino_core::SpriteId;
 use trino_core::layers::{LayersId, MAX_LAYERS, SurfaceLayers};
-use trino_core::{Color, Liquid, Ramp, RampBias};
+use trino_core::{Color, Liquid, RampBias};
 
 /// `LayerParams` in `layers.wgsl`: `head` and the slots' `a` and `b` rows.
 #[repr(C)]
@@ -123,32 +123,46 @@ impl LayerUniform {
         }
     }
 
-    /// The uniform of a toon ramp (issue #400, ADR 0115): `head` stays zero
+    /// The uniform of a toon surface (issue #400, ADR 0115): `head` stays zero
     /// so `layers.wgsl` leaves the base texture and normal untouched; `b[0]`
-    /// carries `(at, soft, vertex_bias, 0)`, `a[0]` the encoded shadow tint,
-    /// `a[1]` the linear shadow tint, and `a[2]` the base-tier fog color
-    /// (`w = 1` when fog is on).
-    pub(super) fn toon(ramp: &Ramp, fog: Option<Color>) -> LayerUniform {
+    /// carries ramp `(at, soft, vertex_bias, 0)`, `a[0]` / `a[1]` the encoded /
+    /// linear shadow tint, `a[2]` the base-tier fog color (`w = 1` when fog is
+    /// on); `b[1]` carries outline `(px, min_px, max_px, vertex_width)`,
+    /// `b[2]` / `liquid[0]` the encoded / linear outline color, and `liquid[1]`
+    /// the linear fog color (`w = 1` when fog is on).
+    pub(super) fn toon(surface: &trino_core::ToonSurface, fog: Option<Color>) -> LayerUniform {
         let srgb = |c: Color| [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0];
-        let enc = srgb(ramp.shade);
-        let lin = trino_core::lit::linear(ramp.shade);
-        let fog_row = match fog {
-            Some(c) => {
-                let f = srgb(c);
-                [f[0], f[1], f[2], 1.0]
-            }
-            None => [0.0; 4],
-        };
         let mut u = LayerUniform::NONE;
-        u.a[0] = [enc[0], enc[1], enc[2], 0.0];
-        u.a[1] = [lin.x, lin.y, lin.z, 0.0];
-        u.a[2] = fog_row;
-        u.b[0] = [
-            ramp.at.clamp(0.0, 1.0),
-            ramp.soft.max(0.0),
-            (ramp.bias == RampBias::Vertex) as u32 as f32,
-            0.0,
-        ];
+        if let Some(ramp) = surface.ramp {
+            let enc = srgb(ramp.shade);
+            let lin = trino_core::lit::linear(ramp.shade);
+            u.a[0] = [enc[0], enc[1], enc[2], 0.0];
+            u.a[1] = [lin.x, lin.y, lin.z, 0.0];
+            u.b[0] = [
+                ramp.at.clamp(0.0, 1.0),
+                ramp.soft.max(0.0),
+                (ramp.bias == RampBias::Vertex) as u32 as f32,
+                0.0,
+            ];
+        }
+        if let Some(outline) = surface.outline {
+            let enc = srgb(outline.color);
+            let lin = trino_core::lit::linear(outline.color);
+            u.b[1] = [
+                outline.px.max(0.0),
+                outline.min_px.max(0.0),
+                outline.max_px.max(outline.min_px.max(0.0)),
+                (outline.width == trino_core::OutlineWidth::Vertex) as u32 as f32,
+            ];
+            u.b[2] = [enc[0], enc[1], enc[2], 0.0];
+            u.liquid[0] = [lin.x, lin.y, lin.z, 0.0];
+        }
+        if let Some(c) = fog {
+            let f = srgb(c);
+            let fl = trino_core::lit::linear(c);
+            u.a[2] = [f[0], f[1], f[2], 1.0];
+            u.liquid[1] = [fl.x, fl.y, fl.z, 1.0];
+        }
         u
     }
 

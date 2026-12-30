@@ -326,7 +326,9 @@ fn the_linear_blend_step_probes_the_native_profile_only() {
 /// profiles, which `engine_checks` runs on, ignore what they draw with.
 #[test]
 fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
-    use castle64::selftest::{any_scale, draw_modes, draw_order, kept_meshes, runtime_textures};
+    use castle64::selftest::{
+        any_scale, draw_modes, draw_order, kept_meshes, runtime_textures, toon,
+    };
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
         let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
@@ -341,6 +343,7 @@ fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
             assert_eq!(draw_modes(&mut renderer), want, "draw modes, {what}");
             assert_eq!(runtime_textures(&mut renderer), want, "textures, {what}");
             assert_eq!(kept_meshes(&mut renderer), want, "kept meshes, {what}");
+            assert_eq!(toon(&mut renderer), want, "toon, {what}");
         }
     }
 }

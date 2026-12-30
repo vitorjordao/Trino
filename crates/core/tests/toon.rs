@@ -26,12 +26,14 @@ fn model_params_and_anim_ref_do_not_grow() {
 
 #[test]
 fn caps_toon_is_pc_and_web_only() {
-    assert!(Caps::PC.toon);
-    assert!(Caps::WEB.toon);
-    assert!(!Caps::N64.toon);
-    assert!(!Caps::N64_EXPANDED.toon);
-    assert!(!Caps::N3DS.toon);
-    assert!(!Caps::N3DS_NEW.toon);
+    const {
+        assert!(Caps::PC.toon);
+        assert!(Caps::WEB.toon);
+        assert!(!Caps::N64.toon);
+        assert!(!Caps::N64_EXPANDED.toon);
+        assert!(!Caps::N3DS.toon);
+        assert!(!Caps::N3DS_NEW.toon);
+    }
 }
 
 #[test]

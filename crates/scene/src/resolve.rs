@@ -84,6 +84,9 @@ pub struct DrawItem {
     /// on the platforms that draw liquids; `params` is its plain form. Then
     /// `surfaces` is empty.
     pub liquid: Option<trino_core::LiquidSurface>,
+    /// The stylized toon surface its model carries (a material's `ramp` and/or
+    /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
+    pub toon: Option<trino_core::ToonSurface>,
 }
 
 impl DrawItem {
@@ -132,7 +135,12 @@ impl DrawItem {
                 .draw_posed(r, camera, model, matrix, material, params.anim);
         }
         let liquid = self.liquid.map(|l| l.over(r, params));
-        let params = liquid.as_ref().unwrap_or(params);
+        let toon = if liquid.is_none() {
+            self.toon.map(|t| t.over(r, params))
+        } else {
+            None
+        };
+        let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
         match &self.model {
             Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
                 model,
@@ -711,6 +719,7 @@ impl DrawItem {
             outline: _,
             surfaces: _,
             liquid: _,
+            toon: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
         // one node more moves the numbers of those after it, the first
@@ -1019,6 +1028,7 @@ fn visit(
     let mut material = None;
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
+    let mut toon = None;
     let mut own_liquid = false;
     let model = model_c.map(|m| {
         params = match &m.material {
@@ -1026,10 +1036,13 @@ fn visit(
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
                     // The consoles' is `params` alone: their scenes store no
-                    // liquid.
+                    // liquid or toon surface.
                     let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
                     if draws && m.materials.is_empty() {
                         liquid = def.liquid_surface(m.tint);
+                        if liquid.is_none() {
+                            toon = def.toon_surface();
+                        }
                     }
                     def.params(m.tint)
                 }
@@ -1076,6 +1089,12 @@ fn visit(
                 ctx.out.warnings.push(format!(
                     "{name}: material `{path}` is a liquid — a liquid is a whole model's, \
                      its mean color is drawn on a submesh"
+                ));
+            }
+            if def.toon_surface().is_some() {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` has toon shading (ramp/outline) — toon is a \
+                     whole model's, ignored on a submesh"
                 ));
             }
             if def.uv_scroll != (0.0, 0.0) {
@@ -1373,6 +1392,7 @@ fn visit(
         more_props: blocks.collect(),
         surfaces,
         liquid,
+        toon,
     });
 
     if let Some(inst) = &e.prefab {

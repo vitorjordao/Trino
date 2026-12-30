@@ -112,6 +112,19 @@ pub(crate) fn tri_linear_wgsl(webgl2: bool, lamps: bool) -> String {
     scene + &linear_toon_shading(2, lamps) + include_str!("linear_tri.wgsl")
 }
 
+/// Inverted-hull outline shader module (`linear`: mix fog in linear light).
+pub(crate) fn outline_wgsl(linear: bool) -> String {
+    let s = include_str!("toon_outline.wgsl");
+    if linear {
+        s.replace(
+            "const OUTLINE_LINEAR: bool = false;",
+            "const OUTLINE_LINEAR: bool = true;",
+        )
+    } else {
+        s.to_string()
+    }
+}
+
 /// Which toon pipeline set a draw needs.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) struct Variant {
@@ -183,16 +196,19 @@ pub(crate) struct ToonPipes {
     pub tri: Family<5>,
     /// GPU T&L meshes, in `gpu_tnl::linear_slot` order (10 pipelines).
     pub mesh: Family<{ gpu_tnl::LINEAR_MESH_PIPES }>,
+    /// GPU T&L inverted-hull outline (back faces only, unlit + fog).
+    pub outline: Family<1>,
 }
 
 impl ToonPipes {
     pub fn adopt(&self, built: &ToonPipes) {
         self.tri.adopt(&built.tri);
         self.mesh.adopt(&built.mesh);
+        self.outline.adopt(&built.outline);
     }
 
-    pub fn families(&self) -> [Filler; 2] {
-        [self.tri.filler(), self.mesh.filler()]
+    pub fn families(&self) -> [Filler; 3] {
+        [self.tri.filler(), self.mesh.filler(), self.outline.filler()]
     }
 }
 
@@ -214,6 +230,7 @@ pub(crate) struct ToonSource {
     webgl2: bool,
     base_tri_layout: wgpu::PipelineLayout,
     base_mesh_layout: wgpu::PipelineLayout,
+    outline_layout: wgpu::PipelineLayout,
     linear_tri_layout: Option<wgpu::PipelineLayout>,
     linear_mesh_layout: Option<wgpu::PipelineLayout>,
 }
@@ -228,10 +245,12 @@ impl ToonSource {
         let tnl = gpu_tnl::tnl_bgl(device);
         let tri = [Some(globals), Some(tex3d), Some(lights)];
         let mesh = [Some(globals), Some(tex3d), Some(&tnl), Some(lights)];
+        let outline = [Some(globals), Some(tex3d), Some(&tnl)];
         ToonSource {
             webgl2,
             base_tri_layout: layout(device, "trino-toon-tri-layout", &tri),
             base_mesh_layout: layout(device, "trino-toon-mesh-layout", &mesh),
+            outline_layout: layout(device, "trino-toon-outline-layout", &outline),
             linear_tri_layout: None,
             linear_mesh_layout: None,
         }
@@ -258,22 +277,31 @@ impl ToonSource {
         device: &wgpu::Device,
         linear: Option<bool>,
         blend: bool,
-    ) -> [wgpu::ShaderModule; 2] {
-        let (tri_src, mesh_src) = match linear {
-            None => (tri_base_wgsl(self.webgl2), MESH_BASE_WGSL.to_string()),
-            Some(lamps) => (tri_linear_wgsl(self.webgl2, lamps), mesh_linear_wgsl(lamps)),
+    ) -> [wgpu::ShaderModule; 3] {
+        let (tri_src, mesh_src, outline_src) = match linear {
+            None => (
+                tri_base_wgsl(self.webgl2),
+                MESH_BASE_WGSL.to_string(),
+                outline_wgsl(false),
+            ),
+            Some(lamps) => (
+                tri_linear_wgsl(self.webgl2, lamps),
+                mesh_linear_wgsl(lamps),
+                outline_wgsl(true),
+            ),
         };
         let wrap = |s: String| if blend { super::blend::twin(&s) } else { s };
         [
             module(device, "toon_tri.wgsl", wrap(tri_src)),
             module(device, "toon_mesh.wgsl", wrap(mesh_src)),
+            module(device, "toon_outline.wgsl", wrap(outline_src)),
         ]
     }
 
     pub(crate) fn build(
         &self,
         device: &wgpu::Device,
-        [tri_shader, mesh_shader]: &[wgpu::ShaderModule; 2],
+        [tri_shader, mesh_shader, outline_shader]: &[wgpu::ShaderModule; 3],
         v: Variant,
         float: wgpu::TextureFormat,
     ) -> ToonPipes {
@@ -331,7 +359,14 @@ impl ToonSource {
             samples,
             format,
         );
-        ToonPipes { tri, mesh }
+        let outline = gpu_tnl::outline_pipeline(
+            device,
+            &self.outline_layout,
+            outline_shader,
+            samples,
+            format,
+        );
+        ToonPipes { tri, mesh, outline }
     }
 }
 
@@ -340,7 +375,7 @@ pub(super) struct ToonGpu {
     source: ToonSource,
     /// Shader modules indexed by `tier * 2 + blend` (`tier`: 0=base,
     /// 1=linear, 2=linear+lamps).
-    shaders: [Option<[wgpu::ShaderModule; 2]>; 6],
+    shaders: [Option<[wgpu::ShaderModule; 3]>; 6],
     pipes: [Option<ToonPipes>; Variant::COUNT],
 }
 

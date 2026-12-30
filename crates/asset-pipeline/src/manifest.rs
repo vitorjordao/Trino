@@ -320,6 +320,17 @@ pub struct ModelDecl {
     /// record (`InspectTopology` has constant `Debug` output).
     #[serde(default)]
     pub topology: crate::topology::InspectTopology,
+    /// Store welded smooth normals (averaged across coincident positions) in
+    /// the PC/Web `TOON` section for inverted-hull outlines (issue #400, ADR
+    /// 0115). Default `false`; console bakes never write `TOON`.
+    #[serde(default)]
+    pub outline_normals: bool,
+    /// Optional baked inverted-hull outline shell for console targets (N64 and
+    /// 3DS, issue #400): `{ width_cm = 0.8, color = [r, g, b] }`. Appends a
+    /// reversed-winding shell pushed along welded smooth normals as ordinary
+    /// triangles (rigid joints kept); ignored on PC and Web.
+    #[serde(default)]
+    pub outline_hull: Option<crate::model::OutlineHullDecl>,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -353,7 +364,10 @@ impl ModelDecl {
     pub fn options_for(&self, platform: Platform, name: &str) -> crate::model::ModelOptions {
         let mut opts = self.options();
         opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
-        opts.write_toon = matches!(platform, Platform::Pc | Platform::Web);
+        let pc_web = matches!(platform, Platform::Pc | Platform::Web);
+        opts.write_toon = pc_web;
+        opts.outline_normals = self.outline_normals && pc_web;
+        opts.outline_hull = self.outline_hull.filter(|_| !pc_web);
         opts
     }
 
@@ -378,6 +392,7 @@ impl ModelDecl {
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
         opts.joint_bounds = self.joint_bounds;
+        opts.outline_normals = self.outline_normals;
         opts.events = self
             .events
             .iter()

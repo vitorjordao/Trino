@@ -80,6 +80,10 @@ pub fn engine_checks(
         if liquid(renderer)? {
             platform.log("TRINO_STEP:liquid probed\n");
         }
+        platform.log("TRINO_STEP:toon\n");
+        if toon(renderer)? {
+            platform.log("TRINO_STEP:toon probed\n");
+        }
         platform.log("TRINO_STEP:any scale\n");
         if any_scale(renderer)? {
             platform.log("TRINO_STEP:any scale probed\n");
@@ -1782,6 +1786,191 @@ pub fn check_runtime_textures(
         if off(got.r, want.r) || off(got.g, want.g) || off(got.b, want.b) {
             return Err(what);
         }
+    }
+    Ok(true)
+}
+
+/// The stylized toon shading step (issue #400, ADR 0115): a turned box drawn
+/// with both two-band light (`Ramp`) and an inverted-hull outline
+/// (`HullOutline`), probing the lit band, the shaded band, and the outline ring
+/// just outside the silhouette. Skips on consoles (`!caps.toon`).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    use trino_core::render3d::{Camera3, Light};
+    use trino_core::{
+        DynVertex, DynamicMesh, HullOutline, Mat34, ModelParams, OutlineWidth, Ramp, RampBias,
+        ToonSurface,
+    };
+
+    let caps = *renderer.caps();
+    let surface = ToonSurface {
+        ramp: Some(Ramp {
+            shade: Color::rgb(120, 80, 100),
+            at: 0.45,
+            soft: 0.0,
+            bias: RampBias::None,
+        }),
+        outline: Some(HullOutline {
+            color: Color::rgb(20, 220, 60),
+            px: 6.0,
+            width: OutlineWidth::Even,
+            min_px: 3.0,
+            max_px: 12.0,
+        }),
+    };
+    if !caps.toon {
+        let none = renderer.toon(&surface).is_none();
+        return if none {
+            Ok(false)
+        } else {
+            Err("toon: handed out an id where caps.toon is false")
+        };
+    }
+
+    // Closed unit cube centered at the origin, rotated 45 deg around Y so the
+    // right front face catches the sun (+X) and the left front face is shaded.
+    let base = Color::rgb(220, 180, 140);
+    let h = 0.6f32;
+    let mut verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, base); 24];
+    let mut idxs = [0u16; 36];
+    let faces: [(Vec3, [Vec3; 4]); 6] = [
+        (
+            Vec3::new(0.0, 0.0, -1.0),
+            [
+                Vec3::new(-h, -h, -h),
+                Vec3::new(-h, h, -h),
+                Vec3::new(h, h, -h),
+                Vec3::new(h, -h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, 0.0, 1.0),
+            [
+                Vec3::new(h, -h, h),
+                Vec3::new(h, h, h),
+                Vec3::new(-h, h, h),
+                Vec3::new(-h, -h, h),
+            ],
+        ),
+        (
+            Vec3::new(1.0, 0.0, 0.0),
+            [
+                Vec3::new(h, -h, -h),
+                Vec3::new(h, h, -h),
+                Vec3::new(h, h, h),
+                Vec3::new(h, -h, h),
+            ],
+        ),
+        (
+            Vec3::new(-1.0, 0.0, 0.0),
+            [
+                Vec3::new(-h, -h, h),
+                Vec3::new(-h, h, h),
+                Vec3::new(-h, h, -h),
+                Vec3::new(-h, -h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, 1.0, 0.0),
+            [
+                Vec3::new(-h, h, -h),
+                Vec3::new(-h, h, h),
+                Vec3::new(h, h, h),
+                Vec3::new(h, h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, -1.0, 0.0),
+            [
+                Vec3::new(-h, -h, h),
+                Vec3::new(-h, -h, -h),
+                Vec3::new(h, -h, -h),
+                Vec3::new(h, -h, h),
+            ],
+        ),
+    ];
+    for (f, (n, corners)) in faces.iter().enumerate() {
+        let v = f * 4;
+        for (k, &p) in corners.iter().enumerate() {
+            verts[v + k] = DynVertex::new(p, *n, base);
+        }
+        let i = f * 6;
+        let b = v as u16;
+        idxs[i..i + 6].copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    let c = core::f32::consts::FRAC_1_SQRT_2;
+    let turned = Mat34 {
+        m: [[c, 0.0, c, 0.0], [0.0, 1.0, 0.0, 0.0], [-c, 0.0, c, 0.0]],
+    };
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 0.0, -3.5),
+        target: Vec3::ZERO,
+        fov_y: 45.0 * core::f32::consts::PI / 180.0,
+        ..Camera3::DEFAULT
+    };
+    let light = Light {
+        dir: Vec3::new(-1.0, 0.0, 0.0),
+        ..trino_core::DEFAULT_LIGHT
+    };
+    let clear = Color::rgb(10, 20, 30);
+    for _ in 0..3 {
+        renderer.begin_frame(clear);
+        renderer.set_camera(&cam);
+        renderer.set_light(&light);
+        let p = surface.over(renderer, &ModelParams::DEFAULT);
+        if p.layers.is_none() {
+            return Err("toon: renderer returned no id on native profile");
+        }
+        renderer.draw_mesh(&DynamicMesh::new(&verts, &idxs), &turned, &p);
+        renderer.end_frame();
+    }
+    let size = renderer.screen_size(renderer.screen()).unwrap_or(Vec2::new(
+        caps.screen_width as f32,
+        caps.screen_height as f32,
+    ));
+    let (w, hh) = (size.x as u32, size.y as u32);
+    let Some(bg) = renderer.read_pixel(2, 2) else {
+        return Ok(false);
+    };
+    let near = |a: Color, b: Color, tol: u8| {
+        a.r.abs_diff(b.r) <= tol && a.g.abs_diff(b.g) <= tol && a.b.abs_diff(b.b) <= tol
+    };
+    if !near(bg, clear, 2) {
+        return Err("toon: corner is not clear");
+    }
+    let ramp = surface.ramp.unwrap();
+    let want_shade = ramp.shade(
+        [
+            base.r as f32 / 255.0,
+            base.g as f32 / 255.0,
+            base.b as f32 / 255.0,
+        ],
+        0.0,
+    );
+    let want_shade = Color::rgb(
+        (want_shade[0] * 255.0 + 0.5) as u8,
+        (want_shade[1] * 255.0 + 0.5) as u8,
+        (want_shade[2] * 255.0 + 0.5) as u8,
+    );
+    let outline_c = surface.outline.unwrap().color;
+    let y = hh / 2;
+    let left = renderer.read_pixel(w / 2 - w / 16, y).ok_or("toon: read")?;
+    let right = renderer.read_pixel(w / 2 + w / 16, y).ok_or("toon: read")?;
+    if !near(right, base, 4) {
+        return Err("toon: lit band wrong color");
+    }
+    if !near(left, want_shade, 4) {
+        return Err("toon: shaded band wrong color");
+    }
+    let mut outline_px = 0u32;
+    for x in (w / 2)..w {
+        let px = renderer.read_pixel(x, y).ok_or("toon: read")?;
+        if near(px, outline_c, 4) {
+            outline_px += 1;
+        }
+    }
+    if outline_px < 2 {
+        return Err("toon: missing inverted-hull outline around silhouette");
     }
     Ok(true)
 }

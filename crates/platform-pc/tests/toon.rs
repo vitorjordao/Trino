@@ -10,16 +10,17 @@
 
 use std::path::PathBuf;
 
-use trino_asset_pipeline::model::MeshData;
+use trino_asset_pipeline::model::{ClipData, JointData, MeshData, SkeletonData, SubmeshData, Trs};
 use trino_asset_pipeline::rig::{Binding, chain};
+use trino_core::access::{Outline, draw_outlined};
 use trino_core::lit::{self, LinearBlend, LinearLight};
 use trino_core::math3d;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
     AnimRef, Blend, ClipId, Color, DEFAULT_LIGHT, DynVertex, DynamicMesh, EmissiveStrength, Fog,
-    Instance, LocalLight, Mat34, Material, ModelId, ModelParams, PostSettings, PrecompileRequest,
-    Ramp, RampBias, Renderer, Shading, ShadowCast, ShadowSettings, SpriteId, ToonSurface,
-    Transform3, Vec2, Vec3,
+    HullOutline, Instance, LocalLight, Mat34, Material, ModelId, ModelParams, OutlineWidth,
+    PostSettings, PrecompileRequest, Ramp, RampBias, Renderer, Shading, ShadowCast, ShadowSettings,
+    SpriteId, SubmeshSurface, ToonSurface, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile, tnl_oracle};
 
@@ -940,4 +941,856 @@ fn a_warmed_renderer_builds_none_in_the_frame() {
     let built = r.pipeline_counts().render_thread;
     assert!(mixed(&mut r, look, Some(SKIN)) == cold);
     assert_eq!(r.pipeline_counts().render_thread, built);
+}
+
+// ============================================================================
+// Part C: inverted-hull outline along smooth normals (issue #400, ADR 0115)
+// and #190 item 2 (skinned model mid-clip outline with per-frame color)
+// ============================================================================
+
+const PERSON: ModelId = ModelId(0x4020);
+const MASKED_BALL: ModelId = ModelId(0x4021);
+const SUB_PAIR: ModelId = ModelId(0x4022);
+
+/// Append a closed UV-capsule between `a` and `b` of radius `r`, bound rigidly
+/// to `joint`, with vertex `color` and optional per-vertex `(ramp_bias, line)`.
+#[allow(clippy::too_many_arguments)]
+fn add_capsule(
+    d: &mut MeshData,
+    joints: &mut Vec<u8>,
+    a: Vec3,
+    b: Vec3,
+    r: f32,
+    joint: u8,
+    color: [u8; 4],
+    attr_fn: impl Fn(Vec3, Vec3) -> [u8; 2],
+) {
+    let axis = b - a;
+    let len = (axis.dot(axis)).sqrt().max(1e-5);
+    let dir = axis * (1.0 / len);
+    let ref_v = if dir.y.abs() < 0.9 {
+        Vec3::new(0.0, 1.0, 0.0)
+    } else {
+        Vec3::new(1.0, 0.0, 0.0)
+    };
+    let u_ax = dir.cross(ref_v).normalized();
+    let v_ax = dir.cross(u_ax).normalized();
+
+    let (hemi, sides) = (5usize, 16usize);
+    let base = d.positions.len() as u32;
+    let rings = hemi * 2 + 2;
+    for ring in 0..rings {
+        let (center, theta) = if ring <= hemi {
+            let t = ring as f32 / hemi as f32;
+            (a, -std::f32::consts::FRAC_PI_2 * (1.0 - t))
+        } else {
+            let t = (ring - hemi - 1) as f32 / hemi as f32;
+            (b, std::f32::consts::FRAC_PI_2 * t)
+        };
+        let (st, ct) = theta.sin_cos();
+        for s in 0..=sides {
+            let phi = std::f32::consts::TAU * s as f32 / sides as f32;
+            let (sp, cp) = phi.sin_cos();
+            let n = u_ax * (ct * cp) + v_ax * (ct * sp) + dir * st;
+            let p = center + n * r;
+            d.positions.push([p.x, p.y, p.z]);
+            d.normals.push([n.x, n.y, n.z]);
+            d.colors.push(color);
+            d.toon_attrs.push(attr_fn(p, n));
+            joints.push(joint);
+        }
+    }
+    let stride = (sides + 1) as u32;
+    for ring in 0..(rings as u32 - 1) {
+        for s in 0..sides as u32 {
+            let q0 = base + ring * stride + s;
+            let q1 = q0 + 1;
+            let q2 = q0 + stride;
+            let q3 = q2 + 1;
+            d.indices.extend([q0, q1, q2, q1, q3, q2]);
+        }
+    }
+}
+
+/// A 6-joint skinned capsule person with outstretched right arm, neck ramp
+/// bias, zero `_LINE` on the face front (eyes/mouth), welded smooth normals,
+/// and a `reach` clip posing arms and legs.
+fn capsule_person() -> MeshData {
+    let mut d = MeshData::default();
+    let mut jv = Vec::new();
+    let skin = [235, 195, 170, 255];
+    let coat = [110, 145, 200, 255];
+    let pants = [85, 95, 125, 255];
+    let plain = |_: Vec3, _: Vec3| [128, 255];
+    // 0: torso
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(0.0, 0.72, 0.0),
+        Vec3::new(0.0, 1.24, 0.0),
+        0.18,
+        0,
+        coat,
+        |p, _| [if p.y > 1.18 { 60 } else { 128 }, 255],
+    );
+    // 1: head (zero line width on front face, shaded under chin)
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(0.0, 1.46, 0.0),
+        Vec3::new(0.0, 1.56, 0.0),
+        0.15,
+        1,
+        skin,
+        |p, n| {
+            let bias = if p.y < 1.38 { 48 } else { 128 };
+            let line = if n.z < -0.55 && p.y > 1.38 && p.y < 1.58 {
+                0
+            } else {
+                255
+            };
+            [bias, line]
+        },
+    );
+    // 2: right arm reaching out along +X
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(0.22, 1.18, 0.0),
+        Vec3::new(0.86, 1.18, 0.0),
+        0.075,
+        2,
+        coat,
+        plain,
+    );
+    // 3: left arm reaching out along -X
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(-0.22, 1.18, 0.0),
+        Vec3::new(-0.72, 1.10, 0.0),
+        0.075,
+        3,
+        coat,
+        plain,
+    );
+    // 4 & 5: legs
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(0.10, 0.10, 0.0),
+        Vec3::new(0.10, 0.72, 0.0),
+        0.085,
+        4,
+        pants,
+        plain,
+    );
+    add_capsule(
+        &mut d,
+        &mut jv,
+        Vec3::new(-0.10, 0.10, 0.0),
+        Vec3::new(-0.10, 0.72, 0.0),
+        0.085,
+        5,
+        pants,
+        plain,
+    );
+
+    // Joint origins in model space.
+    let origins: [(i32, [f32; 3], &str); 6] = [
+        (-1, [0.0, 0.85, 0.0], "hips"),
+        (0, [0.0, 1.35, 0.0], "head"),
+        (0, [0.22, 1.18, 0.0], "arm_r"),
+        (0, [-0.22, 1.18, 0.0], "arm_l"),
+        (0, [0.10, 0.75, 0.0], "leg_r"),
+        (0, [-0.10, 0.75, 0.0], "leg_l"),
+    ];
+    let joint_data: Vec<JointData> = origins
+        .iter()
+        .map(|&(parent, pos, _)| {
+            let p_pos = if parent < 0 {
+                [0.0; 3]
+            } else {
+                origins[parent as usize].1
+            };
+            JointData {
+                parent,
+                inverse_bind: [
+                    [1.0, 0.0, 0.0, -pos[0]],
+                    [0.0, 1.0, 0.0, -pos[1]],
+                    [0.0, 0.0, 1.0, -pos[2]],
+                ],
+                rest: Trs {
+                    t: [pos[0] - p_pos[0], pos[1] - p_pos[1], pos[2] - p_pos[2]],
+                    r: [0.0, 0.0, 0.0, 1.0],
+                    s: [1.0, 1.0, 1.0],
+                },
+            }
+        })
+        .collect();
+
+    let frames = 12usize;
+    let qz = |rad: f32| {
+        let (s, c) = (rad * 0.5).sin_cos();
+        [0.0, 0.0, s, c]
+    };
+    let qx = |rad: f32| {
+        let (s, c) = (rad * 0.5).sin_cos();
+        [s, 0.0, 0.0, c]
+    };
+    let clip_frames: Vec<Vec<Trs>> = (0..frames)
+        .map(|f| {
+            let t = f as f32 / (frames - 1) as f32;
+            let wave = (t * std::f32::consts::TAU).sin();
+            (0..6)
+                .map(|j| {
+                    let r = match j {
+                        1 => qz(0.12 * wave),
+                        2 => qz(0.45 * (0.5 + 0.5 * wave)), // right arm waves up/out
+                        3 => qz(-0.35 * (0.5 + 0.5 * wave)),
+                        4 => qx(0.35 * wave),
+                        5 => qx(-0.35 * wave),
+                        _ => [0.0, 0.0, 0.0, 1.0],
+                    };
+                    Trs {
+                        t: joint_data[j].rest.t,
+                        r,
+                        s: [1.0, 1.0, 1.0],
+                    }
+                })
+                .collect()
+        })
+        .collect();
+
+    d.joint_names = origins.iter().map(|o| o.2.to_string()).collect();
+    d.skeleton = Some(SkeletonData {
+        joint_of_vertex: jv,
+        joints: joint_data,
+        clips: vec![ClipData {
+            name: "reach".into(),
+            fps: 12.0,
+            looping: true,
+            frames: clip_frames,
+            ..ClipData::default()
+        }],
+    });
+    d.compute_outline_normals();
+    d
+}
+
+/// A ball whose right half (`x > 0`) has `_LINE = 0` and left half has `255`.
+fn half_outlined_ball() -> Vec<u8> {
+    let (rows, sides) = (16usize, 24usize);
+    let mut d = MeshData::default();
+    for i in 0..=rows {
+        let a = std::f32::consts::PI * i as f32 / rows as f32;
+        for k in 0..=sides {
+            let b = std::f32::consts::TAU * k as f32 / sides as f32;
+            let n = [a.sin() * b.cos(), a.cos(), a.sin() * b.sin()];
+            d.positions.push(n.map(|c| c * 0.5));
+            d.normals.push(n);
+            d.colors.push([210, 175, 145, 255]);
+            d.toon_attrs.push([128, if n[0] > 0.05 { 0 } else { 255 }]);
+        }
+    }
+    let at = |i: usize, k: usize| (i * (sides + 1) + k) as u32;
+    for i in 0..rows {
+        for k in 0..sides {
+            let q = [at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)];
+            d.indices.extend([q[0], q[1], q[2], q[1], q[3], q[2]]);
+        }
+    }
+    d.compute_outline_normals();
+    d.encode().unwrap()
+}
+
+/// Two balls side-by-side in one `SUBM` model (submeshes 0 and 1).
+fn submesh_pair() -> Vec<u8> {
+    let mut d = MeshData::default();
+    for (sub, cx) in [(0u32, -0.55f32), (1u32, 0.55f32)] {
+        let first_idx = d.indices.len() as u32;
+        let base_v = d.positions.len() as u32;
+        let (rows, sides) = (12usize, 18usize);
+        for i in 0..=rows {
+            let a = std::f32::consts::PI * i as f32 / rows as f32;
+            for k in 0..=sides {
+                let b = std::f32::consts::TAU * k as f32 / sides as f32;
+                let n = [a.sin() * b.cos(), a.cos(), a.sin() * b.sin()];
+                d.positions.push([n[0] * 0.4 + cx, n[1] * 0.4, n[2] * 0.4]);
+                d.normals.push(n);
+                d.colors.push(if sub == 0 {
+                    [230, 170, 140, 255]
+                } else {
+                    [140, 190, 230, 255]
+                });
+            }
+        }
+        let at = |i: usize, k: usize| base_v + (i * (sides + 1) + k) as u32;
+        for i in 0..rows {
+            for k in 0..sides {
+                let q = [at(i, k), at(i, k + 1), at(i + 1, k), at(i + 1, k + 1)];
+                d.indices.extend([q[0], q[1], q[2], q[1], q[3], q[2]]);
+            }
+        }
+        d.submeshes.push(SubmeshData {
+            first_index: first_idx,
+            index_count: d.indices.len() as u32 - first_idx,
+            texture: None,
+            material: sub,
+            name: Some(format!("part{sub}")),
+        });
+    }
+    d.compute_outline_normals();
+    d.encode().unwrap()
+}
+
+/// Inverted-hull outline: GPU vs CPU agreement (oracle), per-vertex `_LINE=0`,
+/// fog, base & linear + HDR + MSAA + linear blend, instancing, submeshes,
+/// off = byte-equal, console draws none, precompile builds none.
+#[test]
+fn outline_gpu_and_cpu_agree_with_pose_fog_mask_instancing_and_submeshes() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    let person_blob = capsule_person().encode().unwrap();
+    r.upload_mesh(PERSON, person_blob);
+    r.upload_mesh(MASKED_BALL, half_outlined_ball());
+    r.upload_mesh(SUB_PAIR, submesh_pair());
+
+    let line_c = Color::rgb(35, 22, 28);
+    let hull = HullOutline {
+        color: line_c,
+        px: 6.0,
+        width: OutlineWidth::Vertex,
+        min_px: 1.5,
+        max_px: 12.0,
+    };
+    let both_surf = ToonSurface {
+        ramp: Some(SKIN),
+        outline: Some(hull),
+    };
+    let outline_only = ToonSurface::with_outline(hull);
+
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 1.0, -3.6),
+        target: Vec3::new(0.0, 0.85, 0.0),
+        ..Camera3::DEFAULT
+    };
+    let draw_scene = |r: &mut PcRenderer, look: Look, surf: Option<ToonSurface>| -> Vec<u8> {
+        let light = Light {
+            dir: Vec3::new(-0.6, -0.7, 0.5),
+            fog: if look.fog {
+                Fog {
+                    color: Color::rgb(120, 145, 185),
+                    near: 2.0,
+                    far: 6.5,
+                }
+            } else {
+                DEFAULT_LIGHT.fog
+            },
+            ..DEFAULT_LIGHT
+        };
+        r.begin_frame(Color::rgb(90, 110, 140));
+        r.set_camera(&cam);
+        r.set_light(&light);
+        if look.linear {
+            r.set_linear_light(Some(&LinearLight::from_light(&light)));
+        }
+        if look.post {
+            r.set_post(Some(&PostSettings::default()));
+        }
+        if look.blend {
+            r.set_linear_blend(Some(&LinearBlend {
+                scene: true,
+                ..LinearBlend::OFF
+            }));
+        }
+        let apply = |r: &mut PcRenderer, base: ModelParams| match surf {
+            Some(s) => s.over(r, &base),
+            None => base,
+        };
+        // Posed skinned capsule person.
+        let p = apply(
+            r,
+            ModelParams {
+                anim: Some(AnimRef::new(ClipId::from_name("reach"), 0.30)),
+                ..ModelParams::DEFAULT
+            },
+        );
+        r.draw_model_matrix(PERSON, &Mat34::IDENTITY, Material::VertexLit, &p);
+        // Submesh pair drawn with `draw_model_submeshes` (left outlined, right plain).
+        let p_sub = apply(r, ModelParams::DEFAULT);
+        let subs = [
+            SubmeshSurface::of(&p_sub),
+            SubmeshSurface::of(&ModelParams::DEFAULT),
+        ];
+        r.draw_model_submeshes(
+            SUB_PAIR,
+            &at(0.0, 0.35, 1.2),
+            Material::VertexLit,
+            &p_sub,
+            &subs,
+        );
+        // Instanced half-masked balls.
+        let copies = [
+            Instance::new(at(-1.35, 0.9, 0.2)),
+            Instance::new(at(1.35, 0.9, 0.2)),
+        ];
+        r.draw_model_instances(MASKED_BALL, &copies, &p_sub);
+        r.end_frame();
+        r.read_offscreen()
+    };
+
+    // 1. Off = byte-equal before and after outline draws; no pipelines until used.
+    let plain_before = draw_scene(&mut r, Look::default(), None);
+    let pipes_before = r.pipeline_counts().render_thread;
+    assert_eq!(draw_scene(&mut r, Look::default(), None), plain_before);
+    assert_eq!(r.pipeline_counts().render_thread, pipes_before);
+
+    // 2. GPU vs CPU oracle across base, fog, linear, post, linear-blend, MSAA.
+    let variants = [
+        ("outline_only", Look::default(), outline_only),
+        ("both_base", Look::default(), both_surf),
+        (
+            "both_fog",
+            Look {
+                fog: true,
+                ..Look::default()
+            },
+            both_surf,
+        ),
+        (
+            "both_linear_fog",
+            Look {
+                linear: true,
+                fog: true,
+                ..Look::default()
+            },
+            both_surf,
+        ),
+        (
+            "both_linear_post_blend",
+            Look {
+                linear: true,
+                fog: true,
+                post: true,
+                blend: true,
+                ..Look::default()
+            },
+            both_surf,
+        ),
+    ];
+    for ms in [false, true] {
+        r.set_msaa(ms);
+        for &(name, look, surf) in &variants {
+            let d = tnl_oracle::compare(&mut r, |r| draw_scene(r, look, Some(surf))).unwrap();
+            println!("outline {name} (msaa {ms}): {d}");
+            assert!(d.gpu_draws >= 4, "{name}: {} gpu draws", d.gpu_draws);
+            assert!(d.passes(), "outline {name} (msaa {ms}): {d}");
+            assert!(
+                d.gpu != draw_scene(&mut r, look, None),
+                "{name}: no outline"
+            );
+        }
+    }
+    r.set_msaa(false);
+    // Off again after outline draws is byte-equal to before.
+    assert_eq!(draw_scene(&mut r, Look::default(), None), plain_before);
+
+    // 3. Per-vertex `_LINE = 0` produces zero outline pixels on the right side
+    //    of `MASKED_BALL` and visible outline pixels on the left side.
+    let bright = Color::rgb(20, 240, 60);
+    let mask_hull = ToonSurface::with_outline(HullOutline {
+        color: bright,
+        px: 12.0,
+        width: OutlineWidth::Vertex,
+        min_px: 4.0,
+        max_px: 20.0,
+    });
+    for on_gpu in [true, false] {
+        r.set_hw_tnl(on_gpu);
+        r.begin_frame(CLEAR);
+        r.set_camera(&Camera3 {
+            eye: Vec3::new(0.0, 0.0, -2.2),
+            target: Vec3::ZERO,
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&sun());
+        let p = mask_hull.over(&mut r, &ModelParams::DEFAULT);
+        r.draw_model_matrix(MASKED_BALL, &Mat34::IDENTITY, Material::VertexLit, &p);
+        r.end_frame();
+        let img = r.read_offscreen();
+        let is_line = |px: &[u8]| {
+            px[0].abs_diff(bright.r) <= 3
+                && px[1].abs_diff(bright.g) <= 3
+                && px[2].abs_diff(bright.b) <= 3
+        };
+        let (mut left_n, mut right_n) = (0u32, 0u32);
+        for y in (H / 3)..(2 * H / 3) {
+            for x in 0..W {
+                let px = &img[((y * W + x) * 4) as usize..][..4];
+                if is_line(px) {
+                    if x < W / 2 {
+                        left_n += 1;
+                    } else {
+                        right_n += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            left_n > 100 && right_n == 0,
+            "gpu={on_gpu}: left_n={left_n} right_n={right_n}"
+        );
+    }
+    r.set_hw_tnl(true);
+
+    // 4. Bless/check goldens `toon_outline` and `toon_character`.
+    let out_img = draw_scene(&mut r, Look::default(), Some(outline_only));
+    golden(&r, &out_img, "toon_outline");
+    let char_img = draw_scene(&mut r, Look::default(), Some(both_surf));
+    golden(&r, &char_img, "toon_character");
+
+    // 5. Warmed renderer builds zero pipelines on first outline + ramp draw.
+    drop(r);
+    let mut r = headless(SimProfile::Native).unwrap();
+    r.upload_mesh(PERSON, capsule_person().encode().unwrap());
+    r.upload_mesh(MASKED_BALL, half_outlined_ball());
+    r.upload_mesh(SUB_PAIR, submesh_pair());
+    r.precompile(&PrecompileRequest::CURRENT.with_toon().blocking());
+    let built = r.pipeline_counts().render_thread;
+    let warmed = draw_scene(&mut r, Look::default(), Some(both_surf));
+    assert_eq!(warmed, char_img);
+    assert_eq!(r.pipeline_counts().render_thread, built);
+}
+
+/// Measure the silhouette outline width (in screen pixels) across a posed
+/// arm-out skinned capsule person from 2 m to 20 m: `HullOutline` stays within
+/// 25 % spread across the whole distance range, compared side-by-side with
+/// `access::Outline` (printed).
+#[test]
+fn outline_width_stays_within_25_percent_from_2m_to_20m_beside_access_outline() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    // 1080-line height so `px` is measured in real 1080p pixels without
+    // sub-pixel quantization noise at 20 m.
+    let (w, h) = (640u32, 1080u32);
+    r.set_internal_size(w, h);
+    r.upload_mesh(PERSON, capsule_person().encode().unwrap());
+
+    let line_c = Color::rgb(255, 0, 220);
+    let hull = HullOutline {
+        color: line_c,
+        px: 4.0,
+        width: OutlineWidth::Even,
+        min_px: 0.75,
+        max_px: 8.0,
+    };
+    let pose = Some(AnimRef::new(ClipId::from_name("reach"), 0.25));
+    let bg = Color::rgb(10, 10, 20);
+    let is_line = |px: &[u8]| {
+        px[0].abs_diff(line_c.r) <= 4
+            && px[1].abs_diff(line_c.g) <= 4
+            && px[2].abs_diff(line_c.b) <= 4
+    };
+    let is_bg = |px: &[u8]| {
+        px[0].abs_diff(bg.r) <= 3 && px[1].abs_diff(bg.g) <= 3 && px[2].abs_diff(bg.b) <= 3
+    };
+
+    // Mean outline pixel thickness across rows that hit the character silhouette
+    // (left and right outer edges of the character).
+    let measure_width = |img: &[u8]| -> (f32, f32, f32) {
+        let mut widths = Vec::new();
+        for y in 0..h {
+            // Find leftmost and rightmost non-bg pixel on this row.
+            let row = |x: u32| &img[((y * w + x) * 4) as usize..][..4];
+            let Some(first) = (0..w).find(|&x| !is_bg(row(x))) else {
+                continue;
+            };
+            let Some(last) = (0..w).rev().find(|&x| !is_bg(row(x))) else {
+                continue;
+            };
+            if last <= first + 4 {
+                continue;
+            }
+            let left_run = (first..=last).take_while(|&x| is_line(row(x))).count();
+            let right_run = (first..=last)
+                .rev()
+                .take_while(|&x| is_line(row(x)))
+                .count();
+            if left_run > 0 && left_run < ((last - first) as usize / 2) {
+                widths.push(left_run as f32);
+            }
+            if right_run > 0 && right_run < ((last - first) as usize / 2) {
+                widths.push(right_run as f32);
+            }
+        }
+        assert!(!widths.is_empty(), "no outline edges measured");
+        widths.sort_by(|a, b| a.total_cmp(b));
+        let median = widths[widths.len() / 2];
+        let min = widths[widths.len() / 10];
+        let max = widths[(widths.len() * 9) / 10];
+        (median, min, max)
+    };
+
+    let distances = [2.0f32, 4.0, 8.0, 14.0, 20.0];
+    let mut hull_medians = Vec::new();
+    println!("dist(m) | HullOutline median (p10..p90) px | access::Outline median (p10..p90) px");
+    for dist in distances {
+        let cam = Camera3 {
+            eye: Vec3::new(0.0, 1.0, -dist),
+            target: Vec3::new(0.0, 1.0, 0.0),
+            fov_y: 45f32.to_radians(),
+            ..Camera3::DEFAULT
+        };
+        // HullOutline
+        r.begin_frame(bg);
+        r.set_camera(&cam);
+        r.set_light(&sun());
+        let p = ToonSurface::with_outline(hull).over(
+            &mut r,
+            &ModelParams {
+                anim: pose,
+                ..ModelParams::DEFAULT
+            },
+        );
+        r.draw_model_matrix(PERSON, &Mat34::IDENTITY, Material::VertexLit, &p);
+        r.end_frame();
+        let hull_img = r.read_offscreen();
+        let hm = measure_width(&hull_img);
+        hull_medians.push(hm.0);
+
+        // access::Outline beside it (scaled about bounding sphere center).
+        let ring = Outline::new(line_c, Vec3::new(0.0, 0.9, 0.0), 0.95).with_pixels(1.0);
+        r.begin_frame(bg);
+        r.set_camera(&cam);
+        r.set_light(&sun());
+        let ap = ModelParams {
+            anim: pose,
+            ..ModelParams::DEFAULT
+        };
+        draw_outlined(
+            &mut r,
+            &cam,
+            PERSON,
+            &Transform3::default(),
+            Material::VertexLit,
+            &ap,
+            Some(&ring),
+        );
+        r.end_frame();
+        let acc_img = r.read_offscreen();
+        let am = measure_width(&acc_img);
+        println!(
+            "{dist:6.1}  | {:5.2} ({:4.1}..{:4.1})               | {:5.2} ({:4.1}..{:4.1})",
+            hm.0, hm.1, hm.2, am.0, am.1, am.2
+        );
+    }
+
+    let lo = hull_medians.iter().copied().fold(f32::INFINITY, f32::min);
+    let hi = hull_medians
+        .iter()
+        .copied()
+        .fold(f32::NEG_INFINITY, f32::max);
+    let spread = (hi - lo) / lo.max(1e-3);
+    println!(
+        "HullOutline 2m..20m medians={hull_medians:?}, spread={:.1}%",
+        spread * 100.0
+    );
+    assert!(
+        spread < 0.25,
+        "HullOutline width spread {:.1}% >= 25%: {hull_medians:?}",
+        spread * 100.0
+    );
+}
+
+/// Issue #190 item 2: outline on a posed skinned model mid-clip with a color
+/// changing per frame — for both `HullOutline` (PC) and `access::draw_outlined`
+/// (PC native and N64 profile, proving the pose is NOT dropped and goldens).
+#[test]
+fn skinned_model_mid_clip_outline_pulses_color_pc_and_n64() {
+    let _gpu = gpu();
+    let person_blob = capsule_person().encode().unwrap();
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 1.0, -3.2),
+        target: Vec3::new(0.0, 0.9, 0.0),
+        ..Camera3::DEFAULT
+    };
+    let mid_clip = Some(AnimRef::new(ClipId::from_name("reach"), 0.35));
+    let colors = [Color::rgb(255, 230, 0), Color::rgb(0, 230, 255)];
+
+    // 1. HullOutline on PC native: mid-clip pose + changing outline color per frame.
+    {
+        let Some(mut r) = headless(SimProfile::Native) else {
+            return;
+        };
+        r.upload_mesh(PERSON, person_blob.clone());
+        let mut draw_hull = |anim: Option<AnimRef>, c: Color| {
+            r.begin_frame(CLEAR);
+            r.set_camera(&cam);
+            r.set_light(&sun());
+            let p = ToonSurface {
+                ramp: Some(SKIN),
+                outline: Some(HullOutline {
+                    color: c,
+                    px: 4.0,
+                    ..HullOutline::DEFAULT
+                }),
+            }
+            .over(
+                &mut r,
+                &ModelParams {
+                    anim,
+                    ..ModelParams::DEFAULT
+                },
+            );
+            r.draw_model_matrix(PERSON, &Mat34::IDENTITY, Material::VertexLit, &p);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let rest = draw_hull(None, colors[0]);
+        let f0 = draw_hull(mid_clip, colors[0]);
+        let f1 = draw_hull(mid_clip, colors[1]);
+        assert!(f0 != rest, "mid-clip pose must differ from rest pose");
+        assert!(f0 != f1, "outline color must change between frames");
+        let count_c = |img: &[u8], c: Color| {
+            img.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| {
+                    px[0].abs_diff(c.r) <= 4 && px[1].abs_diff(c.g) <= 4 && px[2].abs_diff(c.b) <= 4
+                })
+                .count()
+        };
+        assert!(count_c(&f0, colors[0]) > 200 && count_c(&f0, colors[1]) == 0);
+        assert!(count_c(&f1, colors[1]) > 200 && count_c(&f1, colors[0]) == 0);
+    }
+
+    // 2. `access::draw_outlined` on PC native and N64 profile (#190 item 2).
+    for (profile, golden_name) in [
+        (SimProfile::Native, "access_outlined_skinned_pc"),
+        (SimProfile::N64, "access_outlined_skinned_n64"),
+    ] {
+        let Some(mut r) = headless(profile) else {
+            return;
+        };
+        r.upload_mesh(PERSON, person_blob.clone());
+        let mut draw_acc = |anim: Option<AnimRef>, c: Color| {
+            r.begin_frame(CLEAR);
+            r.set_camera(&cam);
+            r.set_light(&sun());
+            let ring = Outline::new(c, Vec3::new(0.0, 0.9, 0.0), 0.95).with_pixels(2.0);
+            let p = ModelParams {
+                anim,
+                ..ModelParams::DEFAULT
+            };
+            draw_outlined(
+                &mut r,
+                &cam,
+                PERSON,
+                &Transform3::default(),
+                Material::VertexLit,
+                &p,
+                Some(&ring),
+            );
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let rest = draw_acc(None, colors[0]);
+        let f0 = draw_acc(mid_clip, colors[0]);
+        let f1 = draw_acc(mid_clip, colors[1]);
+        assert!(f0 != rest, "{profile:?}: draw_outlined dropped the pose");
+        assert!(f0 != f1, "{profile:?}: draw_outlined color did not change");
+        // Verify the outline color pixels actually follow the posed body.
+        let count_c = |img: &[u8], c: Color| {
+            img.as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|px| {
+                    px[0].abs_diff(c.r) <= 16
+                        && px[1].abs_diff(c.g) <= 16
+                        && px[2].abs_diff(c.b) <= 16
+                })
+                .count()
+        };
+        assert!(
+            count_c(&f0, colors[0]) > 150 && count_c(&f1, colors[1]) > 150,
+            "{profile:?}: f0={} f1={}",
+            count_c(&f0, colors[0]),
+            count_c(&f1, colors[1])
+        );
+        golden(&r, &f0, golden_name);
+    }
+}
+
+/// Ignored benchmark: milliseconds per frame for 20 skinned capsule characters
+/// drawn with both `Ramp` and `HullOutline` on the PC GPU path.
+#[test]
+#[ignore]
+fn bench_20_toon_characters() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.set_internal_size(1280, 720);
+    r.upload_mesh(PERSON, capsule_person().encode().unwrap());
+    let cam = Camera3 {
+        eye: Vec3::new(0.0, 2.5, -9.0),
+        target: Vec3::new(0.0, 1.0, 0.0),
+        ..Camera3::DEFAULT
+    };
+    let surf = ToonSurface {
+        ramp: Some(SKIN),
+        outline: Some(HullOutline {
+            width: OutlineWidth::Vertex,
+            ..HullOutline::DEFAULT
+        }),
+    };
+    let mats: Vec<Mat34> = (0..20)
+        .map(|i| at((i % 5) as f32 * 1.6 - 3.2, 0.0, (i / 5) as f32 * 1.8 - 2.0))
+        .collect();
+    let draw_frame = |r: &mut PcRenderer, t: f32, on: bool| {
+        r.begin_frame(CLEAR);
+        r.set_camera(&cam);
+        r.set_light(&sun());
+        for (i, m) in mats.iter().enumerate() {
+            let base = ModelParams {
+                anim: Some(AnimRef::new(
+                    ClipId::from_name("reach"),
+                    t + i as f32 * 0.05,
+                )),
+                ..ModelParams::DEFAULT
+            };
+            let p = if on { surf.over(r, &base) } else { base };
+            r.draw_model_matrix(PERSON, m, Material::VertexLit, &p);
+        }
+        r.end_frame();
+    };
+    // Warm up pipelines and caches.
+    for k in 0..5 {
+        draw_frame(&mut r, k as f32 * 0.05, true);
+        draw_frame(&mut r, k as f32 * 0.05, false);
+    }
+    let _ = r.read_offscreen();
+    let frames = 60u32;
+    let t0 = std::time::Instant::now();
+    for k in 0..frames {
+        draw_frame(&mut r, k as f32 * 0.03, false);
+    }
+    let _ = r.read_offscreen();
+    let plain_ms = t0.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+
+    let t1 = std::time::Instant::now();
+    for k in 0..frames {
+        draw_frame(&mut r, k as f32 * 0.03, true);
+    }
+    let _ = r.read_offscreen();
+    let toon_ms = t1.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+    println!(
+        "20 skinned capsule characters @ 1280x720 ({frames} frames): plain={plain_ms:.2} ms/frame, ramp+outline={toon_ms:.2} ms/frame (delta={:+.2} ms)",
+        toon_ms - plain_ms
+    );
 }

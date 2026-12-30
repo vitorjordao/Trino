@@ -263,8 +263,7 @@ def clips(t, arm, tail, names=("idle", "walk", "run", "wave")):
 
 # ---- the 3DS: one skin, two weights, clothes painted where they lie flat ----
 
-HAIR_LOW = {"line": 24.0, "back": {"roots": [(130, 230, 24, 6)], "len": 0.46, "flow": "down", "width": 0.30, "hang": 0.7, "lift": 0.020},
-            "sides": {"roots": [(62, 100, 40, 4), (-100, -62, 40, 4)], "len": 0.40, "flow": "down", "width": 0.24, "hang": 0.8, "lift": 0.016},
+HAIR_LOW = {"line": 24.0, "sides": {"roots": [(66, 74, 40, 1), (-74, -66, 40, 1)], "len": 0.44, "flow": "down", "width": 0.28, "hang": 0.8, "lift": 0.016},
             "fringe": {"roots": [(-46, 52, 56, 4)], "len": 0.42, "flow": "down", "sweep": 0.35, "width": 0.36, "hang": 0.7, "lift": 0.030},
             "loose": HAIR_STYLE["loose"]}
 
@@ -277,7 +276,7 @@ def dressed_low(t=None):
     P["hair"] = _drop(hair(b, t, HAIR_LOW, "low"), lambda r, c: r == "scalp_cap")
     P["shell"] = _shell(t, 0.012)
     way = _strap_path(t)
-    P["strap"] = strap([way[i] for i in (0, 6, 12, 16, 18, 20, 22, 26, 32, 39)], [P["coat"], b], width=0.040, thick=0.008, lift=0.007, name="strap", taut=12, closed=False)
+    P["strap"] = strap([way[i] for i in (0, 6, 12, 15, 17, 19, 21, 23, 27, 33, 39)], [P["coat"], b], width=0.040, thick=0.008, lift=0.007, name="strap", taut=3, closed=False)
     P["bag"], clasp = bag(t, 4, [(0.872, 0.034, 0.058), (0.955, 0.040, 0.066), (1.012, 0.028, 0.052)])
     bpy.data.objects.remove(clasp)
     P["scarf"] = scarf(b, t, 8, 3)
@@ -318,7 +317,29 @@ def dressed_low(t=None):
     top, skull = lm["neck"][2] - 0.01, lm["chin"][2] + 0.80 * (lm["skull_top"][2] - lm["chin"][2])
     _drop(b, lambda r, c: r.startswith("shoulder") or (r in ("chest", "waist") and (c[1] > 0.0 or abs(c[0]) > 0.075))
           or (r == "pelvis" and c[1] > 0.0 and c[2] > lm["hip_l"][2]) or (r.startswith("upper_arm") and cuff(np.array([c]))) or (r == "scalp" and c[2] > skull))
-    return t, _skinned(P, arm, 2), arm, tail
+    return t, _lighter(_skinned(P, arm, 2), arm, 1490, 2), arm, tail
+
+
+def _lighter(o, arm, limit, weights):
+    """Down to `limit` triangles where nobody looks: the feet and the hands first."""
+    n = sum(len(p.vertices) - 2 for p in o.data.polygons)
+    if n <= limit:
+        return o
+    small = ("Hand", "Foot", "Toes", "LowerLeg")
+    g = o.vertex_groups.new(name="_small")
+    names = {x.index: x.name for x in o.vertex_groups}
+    for v in o.data.vertices:
+        w = sum(e.weight for e in v.groups if names[e.group].endswith(small))
+        if w > 0.5:
+            g.add([v.index], 1.0, 'REPLACE')
+    o.modifiers.clear()
+    m = o.modifiers.new("d", 'DECIMATE')
+    m.ratio, m.vertex_group, m.vertex_group_factor = limit / n, "_small", 6.0
+    m.use_symmetry, m.symmetry_axis = False, 'X'
+    with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
+        bpy.ops.object.modifier_apply(modifier="d")
+    o.vertex_groups.remove(o.vertex_groups["_small"])
+    return _skinned({"all": o}, arm, weights)
 
 
 def _drop(o, test):
@@ -351,7 +372,7 @@ def _panel(t, a0, a1, cols, name, joint, lining=True):
     """A stiff piece of the coat's tail between two angles from the front."""
     q = Quads()
     grid = []
-    for z, r in ((1.075, 0.0), (0.80, 0.045), (0.468, 0.095)):
+    for z, r in ((1.085, -0.014), (0.80, 0.045), (0.468, 0.095)):
         row = []
         for i in range(cols + 1):
             a = math.radians(a0 + (a1 - a0) * i / cols)

@@ -415,7 +415,8 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     a draw builds the slot it binds (`family.get(i)`), nothing else. Don't walk its slots
     to collect references (that builds them all). Give its job `JobKind::families() ==
     true`, an arm in `families_of`, `adopt` where a built one meets a frame's, and add
-    `self.unfilled(job, float)` to the plan: "the pass is there" no longer means "built".
+    `self.unfilled(job, float)` to the plan: "the pass is there" no longer means "built". List
+    its job in `family_jobs`, or a family a frame opens outside the requests is never filled.
   - **Never build it eagerly in `PcRenderer::new`**: eager creation crashed parallel
     headless tests on RADV (#94).
   - **A job builds from cloned handles (`Inputs`)**, and the render thread installs the

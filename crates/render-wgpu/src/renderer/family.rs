@@ -95,6 +95,8 @@ impl<const N: usize> Family<N> {
 pub(crate) trait Fill: wgpu::WasmNotSendSync {
     /// Every pipeline of it is built.
     fn complete(&self) -> bool;
+    /// Something drew from it, or filled it.
+    fn started(&self) -> bool;
     /// Build the next missing one; `false`: none was.
     fn build_one(&self) -> bool;
 }
@@ -105,6 +107,10 @@ pub(crate) type Filler = Box<dyn Fill>;
 impl<const N: usize> Fill for Family<N> {
     fn complete(&self) -> bool {
         (0..N).all(|i| !self.has(i) || self.slots.built[i].get().is_some())
+    }
+
+    fn started(&self) -> bool {
+        self.slots.built.iter().any(|s| s.get().is_some())
     }
 
     fn build_one(&self) -> bool {

@@ -1005,6 +1005,11 @@ pub struct PcRenderer {
     /// It hands over one pipeline after each frame, with no workers: the
     /// Web, which has no threads (and a test of it).
     paced: bool,
+    /// Frames compiled something under a warm-up: how many more times to
+    /// look for what it now covers ([`follow_up`](Self::follow_up)).
+    follow_ups: u8,
+    /// The linear blend some frame drew under, so far.
+    blend_drawn: Option<trino_core::lit::LinearBlend>,
     /// Its threads ([`trino_core::ThreadSetting`], `TRINO_THREADS`).
     precompile_threads: u32,
     /// A warm-up ran since the pipeline cache was last saved.
@@ -3490,6 +3495,8 @@ impl PcRenderer {
             cache_file,
             warm: precompile::Warmup::default(),
             paced: cfg!(target_arch = "wasm32"),
+            follow_ups: 0,
+            blend_drawn: None,
             precompile_threads: precompile_threads_from_env(),
             pipes_at_begin: pipes_at_start,
             cache_unsaved: false,
@@ -3923,20 +3930,63 @@ impl PcRenderer {
         &mut self,
         request: &trino_core::PrecompileRequest,
     ) -> trino_core::PrecompileStatus {
+        self.ask(request, None)
+    }
+
+    /// A host's own request, which a game may have preceded with one of its
+    /// own before the first frame (the Web's `WebConfig::precompile`): what
+    /// the game asked for stands. It counts as asked first, and where the
+    /// game named the scene's precision, that one is kept.
+    #[doc(hidden)]
+    pub fn precompile_default(
+        &mut self,
+        request: &trino_core::PrecompileRequest,
+    ) -> trino_core::PrecompileStatus {
+        if self.asked.is_empty() {
+            return self.precompile(request);
+        }
+        let named = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        self.ask(request, Some(named))
+    }
+
+    /// The float scene's format `request` names, if it names one.
+    fn named_float(&self, request: &trino_core::PrecompileRequest) -> Option<wgpu::TextureFormat> {
+        let packed = request.precision == trino_core::ScenePrecision::Bits32;
+        (request.all_settings || packed).then(|| self.float_for(packed))
+    }
+
+    /// [`precompile`](Self::precompile); `behind`: a default behind what is
+    /// asked already, and the float format that named.
+    fn ask(
+        &mut self,
+        request: &trino_core::PrecompileRequest,
+        behind: Option<Option<wgpu::TextureFormat>>,
+    ) -> trino_core::PrecompileStatus {
         if self.warm.is_idle() && self.warm_waiting.is_empty() {
             self.warm = precompile::Warmup::new(self.paced);
         }
         self.asked.retain(|a| a != request);
-        self.asked.push(*request);
-        // The post stack's passes are for one precision: the one named last.
-        let packed = request.precision == trino_core::ScenePrecision::Bits32;
-        let float = (request.all_settings || packed).then(|| self.float_for(packed));
-        if let Some(f) = float {
-            self.warm.abandon(f);
-            for w in &mut self.warm_waiting {
-                w.float = w.float.map(|_| f);
+        let float = match behind {
+            // (First in the list: replayed after a lost context, it goes
+            // before the game's, and the game's still has the last word.)
+            Some(named) => {
+                self.asked.insert(0, *request);
+                named
             }
-        }
+            None => {
+                self.asked.push(*request);
+                // The post stack's passes are for one precision: the one
+                // named last.
+                let float = self.named_float(request);
+                if let Some(f) = float {
+                    self.warm.abandon(f);
+                    for w in &mut self.warm_waiting {
+                        w.float = w.float.map(|_| f);
+                    }
+                }
+                float
+            }
+        };
         if request.linear.is_some() && self.caps.linear_light {
             // (Its layouts and two small pipelines: here, not in the frame
             // where its turn comes.)
@@ -4000,6 +4050,111 @@ impl PcRenderer {
             self.warm.start(jobs, inputs, self.precompile_threads);
             self.cache_unsaved = true;
         }
+    }
+
+    /// A warm-up covers the settings of the moment it was planned at. Once
+    /// frames have compiled something and nothing is left to do, plan the
+    /// requests again with what is in use now (the post stack, MSAA, the
+    /// linear blend), and fill the families frames opened outside them: in
+    /// the background, without the game asking again (ADR 0113).
+    fn follow_up(&mut self) {
+        let waits = !self.warm.is_idle() || !self.warm_waiting.is_empty();
+        if self.follow_ups == 0 || waits {
+            return;
+        }
+        self.follow_ups -= 1;
+        // (Nobody asked for a warm-up: everything stays at its first use.)
+        let Some(&last) = self.asked.last() else {
+            self.follow_ups = 0;
+            return;
+        };
+        // The float scene's format: what frames draw with, or, before any
+        // post frame, the one a request named last.
+        let named = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        let float = named.filter(|_| !self.post_used).unwrap_or(self.float);
+        let mut all = trino_core::PrecompileRequest {
+            mode: trino_core::PrecompileMode::Background,
+            all_settings: false,
+            linear: None,
+            linear_blend: None,
+            ..last
+        };
+        let mut jobs = Vec::new();
+        let add = |jobs: &mut Vec<precompile::JobKind>, kind| {
+            if !jobs.contains(&kind) {
+                jobs.push(kind);
+            }
+        };
+        for &(mut request) in &self.asked {
+            request.linear_blend = request.linear_blend.or(self.blend_drawn);
+            all.all_settings |= request.all_settings;
+            all.linear = all.linear.or(request.linear);
+            all.linear_blend = all.linear_blend.or(request.linear_blend);
+            for kind in self.precompile_plan(&request, float) {
+                add(&mut jobs, kind);
+            }
+        }
+        for kind in Self::family_jobs() {
+            let families = self.families_of(kind, float);
+            if families.iter().any(|f| f.started() && !f.complete()) {
+                add(&mut jobs, kind);
+            }
+        }
+        if jobs.is_empty() {
+            self.follow_ups = 0;
+            return;
+        }
+        use precompile::JobKind as J;
+        // (The sources a job may build from.)
+        if jobs.iter().any(|j| matches!(j, J::Linear(_))) {
+            all.linear.get_or_insert_default();
+        }
+        if jobs.iter().any(|j| matches!(j, J::Blend(..))) {
+            all.linear_blend
+                .get_or_insert(trino_core::lit::LinearBlend::ALL);
+        }
+        if all.linear_blend.is_some() && self.caps.linear_blend {
+            self.ensure_blend_gpu();
+        }
+        self.warm = precompile::Warmup::new(self.paced);
+        self.warm_float = float;
+        let inputs = self.precompile_inputs(&all, float, &jobs);
+        self.warm.start(jobs, inputs, self.precompile_threads);
+        self.cache_unsaved = true;
+    }
+
+    /// Every job whose pass is made of families.
+    fn family_jobs() -> Vec<precompile::JobKind> {
+        use precompile::JobKind as J;
+        let mut jobs = vec![
+            J::Scene,
+            J::MsScene,
+            J::ShadowPipes(1),
+            J::ShadowPipes(MSAA_SAMPLES),
+            J::GpuTnl,
+            J::GpuTnlMs,
+            J::WaterMs,
+        ];
+        for two in [false, true] {
+            jobs.extend([J::Hdr(two), J::HdrGpu(two)]);
+        }
+        for i in 0..8 {
+            let [lamps, hdr, ms] = [i & 1 != 0, i & 2 != 0, i & 4 != 0];
+            jobs.extend(
+                [blend::Part::Base, blend::Part::Mesh, blend::Part::Shadow]
+                    .map(|part| J::Blend(part, hdr, ms)),
+            );
+            for terms in linear::Terms::ALL {
+                jobs.push(J::Blend(blend::Part::Linear(terms, lamps), hdr, ms));
+                jobs.push(J::Linear(linear::Variant {
+                    terms,
+                    lamps,
+                    hdr,
+                    ms,
+                }));
+            }
+        }
+        jobs
     }
 
     /// Progress of [`precompile`](Self::precompile): of every request since
@@ -4675,12 +4830,7 @@ impl PcRenderer {
                 Some(p) => p.mesh[ms as usize].as_ref(),
                 None => self.gpu.as_ref().and_then(|g| g.hdr_family(ms)),
             }),
-            J::GpuTnl => self.gpu.as_ref().map_or_else(Vec::new, |g| {
-                [false, true]
-                    .into_iter()
-                    .filter_map(|ms| g.family(ms).map(Family::filler))
-                    .collect()
-            }),
+            J::GpuTnl => one(self.gpu.as_ref().and_then(|g| g.family(false))),
             J::GpuTnlMs => one(self.gpu.as_ref().and_then(|g| g.family(true))),
             J::WaterMs => self.water.ms.iter().map(|w| w.pipes.filler()).collect(),
             J::Linear(v) => {
@@ -4763,6 +4913,11 @@ impl PcRenderer {
     fn warm_wait(&mut self, kind: precompile::JobKind) {
         // (A pass for the other precision is no help to it.)
         if self.warm.is_idle() || (kind.over_float() && self.warm_float != self.float) {
+            return;
+        }
+        // A family that is there needs no wait: the frame takes the pipeline
+        // it binds, and waits for that one alone if a worker is on it.
+        if kind.families() && !self.families_of(kind, self.float).is_empty() {
             return;
         }
         for b in self.warm.wait_for(kind) {
@@ -8294,7 +8449,8 @@ impl PcRenderer {
                 ms,
             });
             self.warm_wait(precompile::JobKind::Linear(variant));
-            if variant.lamps {
+            let lamp_pass = self.linear_gpu.as_ref().is_some_and(|g| g.has_lamp_pass());
+            if variant.lamps && !lamp_pass {
                 self.warm_wait(precompile::JobKind::LampMap);
             }
             self.ensure_linear_gpu();
@@ -10505,6 +10661,12 @@ impl Renderer for PcRenderer {
         }
         self.linear_blend = blend;
         self.scene_asked |= blend.scene && self.target.is_none();
+        if blend != trino_core::lit::LinearBlend::OFF {
+            let drawn = self.blend_drawn.get_or_insert(blend);
+            drawn.scene |= blend.scene;
+            drawn.ui |= blend.ui;
+            drawn.text |= blend.text;
+        }
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
@@ -12060,6 +12222,12 @@ impl Renderer for PcRenderer {
             .load(std::sync::atomic::Ordering::Relaxed);
         self.times.pipelines = built.wrapping_sub(self.pipes_at_begin);
         self.pipes_at_begin = built;
+        if self.times.pipelines > 0 {
+            // (Twice: what goes into a pass the first round builds is
+            // planned once that is there.)
+            self.follow_ups = 2;
+        }
+        self.follow_up();
         self.last_times = self.times;
         self.sun_casters.age();
         self.note_memory();

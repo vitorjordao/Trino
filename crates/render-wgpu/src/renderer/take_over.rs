@@ -75,6 +75,9 @@ impl PcRenderer {
             view_formats: _,
             msaa_sampled: _,
             paced,
+            // Looked for again once the new renderer's frames compile.
+            follow_ups: _,
+            blend_drawn,
             shadow_pipes: _,
             shadow_pipes_ms: _,
             blob_softness: _,
@@ -346,6 +349,7 @@ impl PcRenderer {
         // What the game and the host asked to have built, in their order; the
         // frames go on meanwhile.
         self.paced = *paced;
+        self.blend_drawn = *blend_drawn;
         for mut request in take(asked) {
             request.mode = PrecompileMode::Background;
             self.precompile(&request);

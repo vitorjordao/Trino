@@ -63,6 +63,25 @@ warm-up would otherwise skew).
 `EVERYTHING` is not queued behind it: each pipeline of it costs a slow frame on a phone, for
 passes most players never turn on. A menu that changes a preset asks again.
 
+### 4. A request follows what the frames turn out to use
+
+A plan is made from the settings of its moment, and two things are only known later: that a
+game draws with the post stack (the host asks before the first frame), and what no request
+names (`EVERYTHING` can't know of linear light, linear blending or a 32-bit scene). With
+families built at first use, both would compile variant by variant during play, where before
+a whole family came with its first draw.
+
+So once a frame has compiled something, under a warm-up that was asked for, and nothing is
+queued, the renderer plans the requests again with what is in use now (post, MSAA, the linear
+blend, the float scene's precision: the one frames draw with, or before any post frame the one a
+request named last) and fills every family that frames opened and left incomplete: on the
+workers, or paced without them. The game asks nothing again. The frame that opens a family still compiles the
+pipelines it binds. With no request (`TRINO_PRECOMPILE=off`, `precompile: None`), nothing is
+added.
+
+A host's own request made after the game's (the Web's, at its first frame) doesn't undo it:
+it keeps the precision the game named (`precompile_default`).
+
 ## Measurements
 
 Pipelines that exist once `examples/castle64`'s first frame is drawn, headless, with the
@@ -72,7 +91,7 @@ the host does; a warm-up, where there is one, run to its end before the frame):
 | Preset | Warm-up | Before | After |
 |---|---|---|---|
 | Low, Web | none | 88 | 8 |
-| Low, Web | `CURRENT` | 100 | 81 |
+| Low, Web | `CURRENT` | 100 | 59 |
 | Low, Web | `EVERYTHING` | 239 | 239 |
 | High, native | none | 92 | 13 |
 | High, native | `CURRENT` | 114 | 114 |
@@ -85,14 +104,27 @@ with 40 there (the MSAA twins of a setting the preset then turned off), loading 
 44, and the warm-up had begun. A warm renderer holds the same pipelines as before, except where
 MSAA was off for good.
 
+In the frames after, where glass, an additive glow, a cast shadow and water appear once the
+warm-up has drained (`lazy_pipelines.rs`), a frame compiles 0 pipelines. Without section 4 it
+compiled 3 with the post stack under `CURRENT` on the Web, and 2 under linear light after
+`EVERYTHING` on the PC.
+
 ## Consequences
 
 - A game on the PC with the warm-up off compiles each variant in the first frame that draws it,
-  where it compiled a family at the start or at its first use.
+  where it compiled a family at the start or at its first use. With one asked for, the rest of a
+  family opened outside the request follows in the background; a variant drawn before the
+  workers reach it still compiles in its frame.
+- `set_msaa` compiles nothing: each multisampled pipeline comes with its first draw, or with the
+  warm-up.
+- A warm-up's `total` can rise again after it was done, when frames open something new. What
+  measures a steady state (the browser self-test's heap soak) waits for `is_done` again.
 - On the Web a loop that waits for `precompile_status` inside one task never ends, drawing or
   not: the answer comes between tasks. The engine checks' `shader precompile` step, which runs
   within one, makes its request `Blocking` there.
-- A warm-up of `n` pipelines takes at least `n` frames on the Web.
+- A warm-up of `n` pipelines takes at least `n` frames on the Web, however fast the browser
+  compiles: `EVERYTHING` in castle64 (239) is about 4 s at 60 Hz. No time budget per frame was
+  built: how many are safe to hand over at once can't be told without a slow device to measure.
 - A single pass that is no family can still be several pipelines in one step (the post stack's
   HDR set builds its ambient occlusion, shadow map and layer passes with the step that makes it).
 - Not measured: how long a frame takes on a phone, or in any browser with a real GPU process.
@@ -102,6 +134,8 @@ MSAA was off for good.
 ## Tests
 
 `crates/platform-pc/tests/lazy_pipelines.rs` counts: what exists at the first frame at Low, one
-step per frame behind a closed gate with nothing counted done, and a family filled after frames
-drew from it without a pipeline built twice. `precompile.rs` and `precompile_blend.rs` still hold
+step per frame behind a closed gate with nothing counted done, a family filled after frames
+drew from it without a pipeline built twice, `CURRENT` following the frames into the post
+stack, what `EVERYTHING` doesn't name filled behind the frame that opens it, and a host's
+default request leaving the game's precision. `precompile.rs` and `precompile_blend.rs` still hold
 a warmed renderer at 0 pipelines in frames.

@@ -51,7 +51,6 @@ impl Terms {
         }
     }
 
-    #[cfg(test)]
     pub const ALL: [Terms; Terms::COUNT] =
         [Terms::Plain, Terms::Mirrors, Terms::Measured, Terms::Tabled];
 }

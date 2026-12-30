@@ -1308,7 +1308,9 @@ for:
 - A game that draws under `set_linear_light` or in a 32-bit scene says so in the request
   (`CURRENT.with_linear(..)`, `.with_precision(ScenePrecision::Bits32)`), or its frames
   build those one by one as they come.
-- A menu that changes a preset asks again with `Renderer::precompile`.
+- The request follows the settings: once a frame draws with something new (the post stack,
+  MSAA, a linear blend), the rest of it is warmed without asking. A menu that changes a preset
+  asks again with `Renderer::precompile` only to show a loading bar for it.
 - A loading bar reads `Renderer::precompile_status` once a frame: `done` counts what the
   browser has compiled. It moves only between the browser's tasks, so a loop that waits for
   it inside one frame never ends, whether or not it draws.

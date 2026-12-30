@@ -872,7 +872,8 @@ impl WebHost {
         // The settings are the run's now (the preset's MSAA, the
         // calibration's pick): what `CURRENT` means is known.
         if due && let Some(request) = self.boot_precompile.take() {
-            self.renderer.precompile(&request);
+            // (A game may have asked for passes of its own before `run`.)
+            self.renderer.precompile_default(&request);
         }
         due
     }

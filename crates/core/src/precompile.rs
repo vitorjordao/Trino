@@ -19,7 +19,15 @@
 //! ```ignore
 //! // A loading screen (any target; consoles report done at once).
 //! if !self.warm_started {
-//!     r.precompile(&PrecompileRequest::EVERYTHING);
+//!     // A browser builds one pipeline a frame at most: there `EVERYTHING`
+//!     // holds the bar for seconds (239 pipelines in castle64), so ask for
+//!     // what the settings draw with.
+//!     let web = cfg!(target_arch = "wasm32");
+//!     r.precompile(if web {
+//!         &PrecompileRequest::CURRENT
+//!     } else {
+//!         &PrecompileRequest::EVERYTHING
+//!     });
 //!     self.warm_started = true;
 //! }
 //! let p = r.precompile_status();

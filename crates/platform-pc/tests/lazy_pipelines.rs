@@ -6,10 +6,12 @@
 //! goldens.
 
 use trino_asset_pipeline::primitive::{Pivot, Primitive, Shape};
+use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT};
+use trino_core::water::Water;
 use trino_core::{
-    Color, Material, ModelId, ModelParams, PrecompileRequest, QualitySettings, Rect, Renderer,
-    Transform3, Vec3,
+    Blend, Color, Material, ModelId, ModelParams, PostSettings, PrecompileRequest, QualitySettings,
+    Rect, Renderer, ScenePrecision, ShadowCast, ShadowPlane, ShadowSettings, Transform3, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -186,4 +188,162 @@ fn the_warm_up_fills_what_frames_left() {
     scene(&mut r);
     assert_eq!(r.pipeline_counts().render_thread, after);
     assert_eq!(r.read_offscreen(), whole.read_offscreen(), "same picture");
+}
+
+/// What a level shows after its opening: glass, an additive glow, a cast
+/// shadow and water, over the opaque box its first frames drew.
+#[derive(Clone, Copy, Default)]
+struct Look {
+    post: Option<PostSettings>,
+    linear: bool,
+    later: bool,
+}
+
+/// The pipelines the frame compiled on the render thread.
+fn level(r: &mut PcRenderer, look: Look) -> u32 {
+    let before = r.pipeline_counts().render_thread;
+    r.begin_frame(Color::rgb(60, 80, 110));
+    r.set_post(look.post.as_ref());
+    r.set_camera(&Camera3 {
+        eye: Vec3::new(0.0, 3.0, -6.0),
+        target: Vec3::new(0.0, 0.4, 0.0),
+        ..Camera3::DEFAULT
+    });
+    r.set_light(&DEFAULT_LIGHT);
+    if look.linear {
+        r.set_linear_light(Some(&LinearLight::from_light(&DEFAULT_LIGHT)));
+    }
+    r.set_shadows(Some(&ShadowSettings::DEFAULT));
+    r.set_shadow_receivers(&[ShadowPlane::ground(0.0)]);
+    r.set_water(1.0, &[]);
+    let at = |x: f32| Transform3 {
+        position: Vec3::new(x, 0.0, 0.0),
+        ..Transform3::default()
+    };
+    let draw = |r: &mut PcRenderer, x: f32, params: &ModelParams| {
+        r.draw_model(CRATE, &at(x), Material::VertexLit, params);
+    };
+    draw(r, -2.0, &ModelParams::DEFAULT);
+    if look.later {
+        let glass = ModelParams::tinted(Color::rgba(120, 180, 230, 120));
+        draw(r, -0.7, &glass);
+        let glow = ModelParams {
+            blend: Blend::Add,
+            ..ModelParams::DEFAULT
+        };
+        draw(r, 0.7, &glow);
+        let shaded = ModelParams {
+            shadow: ShadowCast::Mesh,
+            ..ModelParams::DEFAULT
+        };
+        draw(r, 2.0, &shaded);
+        let water = ModelParams {
+            water: Some(Water::DEFAULT),
+            ..ModelParams::DEFAULT
+        };
+        draw(r, 3.3, &water);
+    }
+    r.end_frame();
+    r.pipeline_counts().render_thread - before
+}
+
+/// Loading frames until the warm-up, and what it went on to cover, is over.
+fn drain(r: &mut PcRenderer) {
+    let t0 = std::time::Instant::now();
+    loop {
+        while !r.precompile_status().is_done() {
+            r.wait_gpu();
+            blank(r);
+            assert!(t0.elapsed().as_secs() < 300, "{:?}", r.precompile_status());
+        }
+        // (A warm-up that ends may have more to look for.)
+        blank(r);
+        blank(r);
+        if r.precompile_status().is_done() {
+            return;
+        }
+    }
+}
+
+/// The Web's host asks for `CURRENT` before the first frame, when the post
+/// stack is not in use yet. Once a frame draws with it, the same request
+/// covers its passes, with nothing asked again: what comes later compiles
+/// nothing in a frame.
+#[test]
+fn a_current_warm_up_follows_the_frames_into_the_post_stack() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Web) else {
+        return;
+    };
+    r.apply_quality(&QualitySettings::HIGH);
+    r.pace_precompile();
+    r.precompile(&PrecompileRequest::CURRENT);
+    drain(&mut r);
+    let look = Look {
+        post: Some(PostSettings::FILMIC),
+        ..Look::default()
+    };
+    assert!(level(&mut r, look) > 0, "the post stack is new to it");
+    drain(&mut r);
+    let later = Look {
+        later: true,
+        ..look
+    };
+    assert_eq!(level(&mut r, later), 0);
+    assert_eq!(level(&mut r, later), 0);
+}
+
+/// The PC's start asks for `EVERYTHING`, which can't know that a game draws
+/// under linear light or in 32 bits: the first frame that does compiles
+/// what it binds, and the workers the rest of those families.
+#[test]
+fn what_a_frame_opens_outside_the_request_is_filled_behind_it() {
+    let _g = gpu();
+    let filmic = PostSettings {
+        precision: ScenePrecision::Bits32,
+        ..PostSettings::FILMIC
+    };
+    let linear = Look {
+        linear: true,
+        ..Look::default()
+    };
+    let packed = Look {
+        post: Some(filmic),
+        ..Look::default()
+    };
+    for (name, look) in [("linear light", linear), ("32 bits", packed)] {
+        let Some(mut r) = headless(SimProfile::Native) else {
+            return;
+        };
+        r.precompile(&PrecompileRequest::EVERYTHING.blocking());
+        assert!(level(&mut r, look) > 0, "{name}: not asked for");
+        drain(&mut r);
+        let later = Look {
+            later: true,
+            ..look
+        };
+        // (The shadow and the water are other passes of the tier, or none:
+        // only what the first frame's families hold is promised.)
+        let built = level(&mut r, later);
+        assert_eq!(built, 0, "{name}");
+    }
+}
+
+/// A game's request made before the host's own, default one (the Web's
+/// `WebConfig::precompile`) stands: its precision's passes are the ones
+/// built.
+#[test]
+fn a_default_request_does_not_undo_the_games() {
+    let _g = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.pace_precompile();
+    let gate = r.hold_precompile();
+    r.precompile(&PrecompileRequest::EVERYTHING.with_precision(ScenePrecision::Bits32));
+    r.precompile_default(&PrecompileRequest::EVERYTHING);
+    gate.release();
+    drain(&mut r);
+    assert!(!r.float_passes(ScenePrecision::Bits32).is_empty());
+    assert!(r.float_passes(ScenePrecision::Bits64).is_empty());
 }

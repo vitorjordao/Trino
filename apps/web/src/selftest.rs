@@ -314,7 +314,12 @@ fn soak_frame(s: &mut GroupSoak, host: &mut WebHost) -> Result<bool, String> {
     if settling {
         host.platform.unload_group(LEVEL);
         s.settle += 1;
-        if s.settle >= SETTLE_FRAMES && host.platform.group_state(LEVEL) == LoadState::Unloaded {
+        // (A warm-up still handing over pipelines grows the heap once: the
+        // earlier checks' passes, filled behind them.)
+        if s.settle >= SETTLE_FRAMES
+            && host.platform.group_state(LEVEL) == LoadState::Unloaded
+            && host.renderer.precompile_status().is_done()
+        {
             let heap = host.platform.memory().heap_used;
             s.settle = 0;
             match s.baseline {
@@ -754,7 +759,8 @@ impl Run {
                 const SCENES: [ScenePrecision; 2] =
                     [ScenePrecision::Bits64, ScenePrecision::Bits32];
                 if !host.renderer.precompile_status().is_done() {
-                    // (A pass is built as a frame begins: a loading screen's.)
+                    // (A step is handed over after a frame, once the browser
+                    // is through the last: a loading screen's frames.)
                     let r = &mut host.renderer;
                     trino_core::Renderer::begin_frame(r, trino_core::Color::BLACK);
                     trino_core::Renderer::end_frame(r);

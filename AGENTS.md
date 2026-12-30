@@ -752,6 +752,14 @@ since #122.
   it; none is looked for while the camera moves or the game plays in the view. The switches of the level's
   lights and of the pins are the project's (`target/editor/view.txt`), never the scene's. The first view of a
   level is issue #426.
+- **References follow a rename and a move (2026-12-29, ADR 0112, issue #357):** no format changes.
+  `trino_scene::follow::plan` is asked before the edit; `crates/editor/src/follow.rs` writes what it gives in the
+  same undo step, or refuses the edit and says who refers. It judges the scene as it will be, on every platform.
+  - A new way to give an entity another name or place goes through `App::rename` or calls `App::follow` first.
+    Make Prefab, Unpack and Replace With Prefab do not yet (issue #418).
+  - A new type of reference goes in `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order.
+  - What reads the document's files again calls `App::finish_naming` first.
+  - Tests: `crates/scene/tests/{follow,follow_random}.rs`, `crates/editor/src/ui_tests_follow.rs`.
 - **Projects of thousands of assets in the editor (2026-12-29, ADR 0111, issue #412):** no format changes.
   The Assets tab lays out the cards in view and keeps its list (`panels/assets.rs`); a picture is made
   when something shows it, a few per frame (`pictures.rs`); a mesh goes to the graphics card when a view first

@@ -53,6 +53,7 @@ mod dress;
 #[cfg(test)]
 #[path = "../../scene/tests/edits/mod.rs"]
 mod edits;
+mod follow;
 mod game_process;
 mod gizmo;
 mod groups;
@@ -105,6 +106,8 @@ mod ui_tests_assets;
 mod ui_tests_carried;
 #[cfg(test)]
 mod ui_tests_crawl;
+#[cfg(test)]
+mod ui_tests_follow;
 #[cfg(test)]
 mod ui_tests_handles;
 #[cfg(test)]

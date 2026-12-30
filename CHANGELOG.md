@@ -235,6 +235,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **A rename or a move in the editor takes the references with it** (GitHub #357,
+  [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the
+  cells of portals, in one undo step, with the count in the log. An edit that would change what a
+  reference means, on any platform, is refused; the other files that still have the old path are named. In code:
+  `trino_scene::follow`.
 - **`trino-scene` resolves an edit without resolving the scene** (ADR 0099), for a tool that shows one
   while it changes: `resolve_part` puts one entity's items in the place of the old ones, or says that the
   change reaches further; `resolve_environment` takes in the scene's settings; `resolve_into` is

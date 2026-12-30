@@ -174,6 +174,15 @@ fn emulator_and_blender_commands_reject_unknown_subcommands() {
     for args in [&["blender"][..], &["blender", "render"]] {
         assert_fails_with(&xtask(args), "usage: cargo xtask blender smoke");
     }
+    // Neither needs Blender to be refused.
+    assert_fails_with(
+        &xtask(&["blender", "lamplighter", "wii"]),
+        "unknown argument wii; usage: cargo xtask blender lamplighter",
+    );
+    assert_fails_with(
+        &xtask(&["blender", "lamplighter", "--sheet", "--shots"]),
+        "usage: cargo xtask blender lamplighter",
+    );
 }
 
 /// A console command is never reached when the project cannot be selected:

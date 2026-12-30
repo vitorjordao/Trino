@@ -10,6 +10,10 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
+//! `cargo xtask blender lamplighter [pc] [3ds] [n64] [--sheet | --shots]` — the
+//! reference character (issue #387): its models, its sheet or every picture of
+//! its page (`lamplighter.rs`).
+//!
 //! `cargo xtask blender smoke [--no-render]` — run `tools/blender/smoke_test.py`
 //! headless: builds a static prop and a rigid-part character with the
 //! toolkit, exports them and gates them with the engine's own bake (see the
@@ -68,9 +72,10 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["smoke", rest @ ..] => smoke(root, rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
+        ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
             );
             ExitCode::FAILURE
         }

@@ -24,6 +24,7 @@ mod hwtier;
 mod i18n;
 mod impostor;
 mod install;
+mod lamplighter;
 mod model;
 mod n3ds;
 mod n3ds_cia;

@@ -30,6 +30,7 @@ pub mod collision;
 pub mod editor_config;
 pub mod font;
 pub mod groups;
+pub mod humanoid;
 pub mod i18n;
 pub mod impostor;
 pub mod loader;

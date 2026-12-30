@@ -94,6 +94,7 @@ pub mod target;
 pub mod text;
 pub mod threads;
 pub mod tilemap;
+pub mod toon;
 pub mod touch;
 pub mod trace;
 mod trig;
@@ -227,6 +228,7 @@ pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;
 pub use tilemap::{TILE_SIZE, Tilemap, TilemapError};
+pub use toon::{HullOutline, OutlineWidth, Ramp, RampBias, ToonSurface};
 pub use touch::{
     MAX_TOUCHES, PointerSource, TOUCH_CAPACITY, Touch, TouchPhase, TouchPoint, TouchTracker,
 };

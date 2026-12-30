@@ -6,7 +6,7 @@
 
 use trino_core::SpriteId;
 use trino_core::layers::{LayersId, MAX_LAYERS, SurfaceLayers};
-use trino_core::{Color, Liquid};
+use trino_core::{Color, Liquid, Ramp, RampBias};
 
 /// `LayerParams` in `layers.wgsl`: `head` and the slots' `a` and `b` rows.
 #[repr(C)]
@@ -123,6 +123,35 @@ impl LayerUniform {
         }
     }
 
+    /// The uniform of a toon ramp (issue #400, ADR 0115): `head` stays zero
+    /// so `layers.wgsl` leaves the base texture and normal untouched; `b[0]`
+    /// carries `(at, soft, vertex_bias, 0)`, `a[0]` the encoded shadow tint,
+    /// `a[1]` the linear shadow tint, and `a[2]` the base-tier fog color
+    /// (`w = 1` when fog is on).
+    pub(super) fn toon(ramp: &Ramp, fog: Option<Color>) -> LayerUniform {
+        let srgb = |c: Color| [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0];
+        let enc = srgb(ramp.shade);
+        let lin = trino_core::lit::linear(ramp.shade);
+        let fog_row = match fog {
+            Some(c) => {
+                let f = srgb(c);
+                [f[0], f[1], f[2], 1.0]
+            }
+            None => [0.0; 4],
+        };
+        let mut u = LayerUniform::NONE;
+        u.a[0] = [enc[0], enc[1], enc[2], 0.0];
+        u.a[1] = [lin.x, lin.y, lin.z, 0.0];
+        u.a[2] = fog_row;
+        u.b[0] = [
+            ramp.at.clamp(0.0, 1.0),
+            ramp.soft.max(0.0),
+            (ramp.bias == RampBias::Vertex) as u32 as f32,
+            0.0,
+        ];
+        u
+    }
+
     /// The uniform of `layers`; a slot whose sprite isn't `loaded` is
     /// empty (its white view would read as a layer of white).
     pub(super) fn of(layers: &SurfaceLayers, loaded: impl Fn(SpriteId) -> bool) -> LayerUniform {
@@ -233,6 +262,27 @@ impl LayerPhases {
     /// The time and the light of a liquid's slot.
     pub(super) fn liquid_state(state: [i64; 2]) -> (f32, bool) {
         (f32::from_bits(state[0] as u32), state[1] != 0)
+    }
+
+    /// The slot of a base-tier toon draw's fog color (0 when fog is off, so
+    /// unfogged draws share a single cached bind group).
+    pub(super) fn toon(&mut self, id: LayersId, fog: Option<Color>) -> u16 {
+        let Some(c) = fog else {
+            return 0;
+        };
+        let rgb = c.r as i64 | (c.g as i64) << 8 | (c.b as i64) << 16;
+        self.take(id.0, [1, rgb])
+    }
+
+    /// The fog color of a toon phase slot.
+    pub(super) fn toon_fog(state: [i64; 2]) -> Option<Color> {
+        (state[0] != 0).then(|| {
+            Color::rgb(
+                (state[1] & 0xFF) as u8,
+                ((state[1] >> 8) & 0xFF) as u8,
+                ((state[1] >> 16) & 0xFF) as u8,
+            )
+        })
     }
 
     fn take(&mut self, layers: u16, repeats: [i64; 2]) -> u16 {

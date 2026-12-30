@@ -347,6 +347,7 @@ impl ModelDecl {
     pub fn options_for(&self, platform: Platform, name: &str) -> crate::model::ModelOptions {
         let mut opts = self.options();
         opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
+        opts.write_toon = matches!(platform, Platform::Pc | Platform::Web);
         opts
     }
 

@@ -1138,6 +1138,15 @@ pub trait Renderer {
         crate::layers::LayersId::NONE
     }
 
+    /// The id of a stylized toon surface (bands of light and/or inverted-hull
+    /// outline, [`crate::toon`], issue #400, ADR 0115) for
+    /// [`ModelParams::layers`], interned by value. Targets where
+    /// [`Caps::toon`] is false (consoles and console simulation profiles)
+    /// return [`crate::LayersId::NONE`], leaving the draw plain.
+    fn toon(&mut self, _surface: &crate::toon::ToonSurface) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
+
     /// Screen-space ambient occlusion for this frame ([`crate::ao`]): on
     /// the [`crate::AoTier::ScreenSpace`] tier (PC native) the 3D drawn
     /// before the frame's last 3D draw is darkened in creases and where

@@ -401,6 +401,13 @@ pub struct MeshData {
     /// Bake a box per joint (`JBND`, the manifest's `joint_bounds`): the
     /// vertices each joint owns, in its own space at the bind pose.
     pub joint_bounds: bool,
+    /// Per-vertex toon attributes (`[ramp_bias, line_width]`, glTF `_RAMP` /
+    /// `_LINE`) -> `TOON` (PC and Web only; written when any vertex differs
+    /// from `[128, 255]` or `toon_normals` is non-empty).
+    pub toon_attrs: Vec<[u8; 2]>,
+    /// Per-vertex welded smooth normals (`[nx, ny, nz]` snorm `i8`) -> `TOON`
+    /// with `TOON_FLAG_NORMALS` (PC and Web only, opt-in `outline_normals`).
+    pub toon_normals: Vec<[i8; 3]>,
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -453,6 +460,9 @@ impl MeshData {
         }
         for n in &mut self.normals {
             n[0] = neg(n[0]);
+        }
+        for n in &mut self.toon_normals {
+            n[0] = n[0].saturating_neg();
         }
         for tri in self.indices.as_chunks_mut::<3>().0 {
             tri.swap(1, 2);
@@ -544,6 +554,8 @@ impl MeshData {
         permute(&mut self.blend, &order);
         permute(&mut self.wide, &order);
         permute(&mut self.slots, &order);
+        permute(&mut self.toon_attrs, &order);
+        permute(&mut self.toon_normals, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -809,6 +821,45 @@ impl MeshData {
         }
         if self.joint_bounds {
             section(&mut blob, b"JBND", &self.encode_joint_bounds()?);
+        }
+        let has_toon_attrs = self.toon_attrs.iter().any(|&a| a != [128, 255]);
+        let has_toon_normals = !self.toon_normals.is_empty();
+        if has_toon_attrs || has_toon_normals {
+            let v = self.positions.len();
+            if !self.toon_attrs.is_empty() && self.toon_attrs.len() != v {
+                return Err(format!(
+                    "{} toon attributes for {v} vertices",
+                    self.toon_attrs.len()
+                ));
+            }
+            if has_toon_normals && self.toon_normals.len() != v {
+                return Err(format!(
+                    "{} toon smooth normals for {v} vertices",
+                    self.toon_normals.len()
+                ));
+            }
+            let flags: u32 = if has_toon_normals {
+                trino_core::toon::TOON_FLAG_NORMALS
+            } else {
+                0
+            };
+            let mut body = Vec::with_capacity(4 + v * 2 + if has_toon_normals { v * 3 } else { 0 });
+            body.extend_from_slice(&flags.to_le_bytes());
+            if self.toon_attrs.is_empty() {
+                for _ in 0..v {
+                    body.extend_from_slice(&[128, 255]);
+                }
+            } else {
+                for a in &self.toon_attrs {
+                    body.extend_from_slice(a);
+                }
+            }
+            if has_toon_normals {
+                for n in &self.toon_normals {
+                    body.extend_from_slice(&[n[0] as u8, n[1] as u8, n[2] as u8]);
+                }
+            }
+            section(&mut blob, b"TOON", &body);
         }
 
         // Bounds over the bind pose and every sampled frame, evaluated by
@@ -1095,6 +1146,9 @@ pub struct ModelOptions {
     /// Bake a box per joint (`JBND`, issue #180). Default `false`: a model
     /// without it bakes byte for byte as before.
     pub joint_bounds: bool,
+    /// Write the PC/Web `TOON` section when `_RAMP`/`_LINE` attributes or
+    /// `outline_normals` are present. `false` for console bakes (N64, 3DS).
+    pub write_toon: bool,
 }
 
 impl Default for ModelOptions {
@@ -1116,6 +1170,7 @@ impl Default for ModelOptions {
             submeshes: false,
             textures: Default::default(),
             joint_bounds: false,
+            write_toon: true,
         }
     }
 }
@@ -1195,6 +1250,10 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     }
     data.anim_compression = opts.anim_compression;
     data.joint_bounds = opts.joint_bounds;
+    if !opts.write_toon {
+        data.toon_attrs.clear();
+        data.toon_normals.clear();
+    }
     data.encode().map_err(|e| err(&e))
 }
 
@@ -1543,6 +1602,56 @@ fn read_slots<'s>(
         .collect()
 }
 
+/// Read a per-vertex `0..=1` float or `0..=255` byte scalar custom attribute
+/// (`_RAMP` or `_LINE`, where the `gltf` crate drops the leading underscore:
+/// `Semantic::Extras("RAMP")`). Returns `default` for every vertex when absent.
+fn read_toon_scalar<'s>(
+    primitive: &gltf::Primitive,
+    extra: &str,
+    default: u8,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Vec<u8>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras(extra.into())) else {
+        return Ok(vec![default; count]);
+    };
+    if acc.dimensions() != Dimensions::Scalar {
+        return Err(format!("`_{extra}` must be a SCALAR attribute"));
+    }
+    if acc.count() != count {
+        return Err(format!(
+            "`_{extra}` has {} values for {count} vertices",
+            acc.count()
+        ));
+    }
+    let normalized = acc.normalized();
+    let out: Option<Vec<u8>> = match acc.data_type() {
+        DataType::F32 => {
+            Iter::<f32>::new(acc, buf).map(|it| it.map(trino_core::Ramp::byte_from_unit).collect())
+        }
+        DataType::U8 => Iter::<u8>::new(acc, buf).map(|it| it.collect()),
+        DataType::U16 => Iter::<u16>::new(acc, buf).map(|it| {
+            it.map(|v| {
+                if normalized {
+                    ((v as f32 / 65535.0) * 255.0 + 0.5) as u8
+                } else {
+                    v.min(255) as u8
+                }
+            })
+            .collect()
+        }),
+        DataType::I8 => Iter::<i8>::new(acc, buf).map(|it| it.map(|v| v.max(0) as u8).collect()),
+        DataType::I16 => {
+            Iter::<i16>::new(acc, buf).map(|it| it.map(|v| v.clamp(0, 255) as u8).collect())
+        }
+        DataType::U32 => {
+            Iter::<u32>::new(acc, buf).map(|it| it.map(|v| v.min(255) as u8).collect())
+        }
+    };
+    out.ok_or_else(|| format!("`_{extra}` accessor has no readable data"))
+}
+
 fn node_trs(node: &gltf::Node) -> Trs {
     let (t, r, s) = node.transform().decomposed();
     Trs { t, r, s }
@@ -1796,6 +1905,10 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 return Err(err(&"attribute counts do not match POSITION count"));
             }
             let prim_slots = read_slots(&primitive, buf, prim_pos.len()).map_err(|e| err(&e))?;
+            let prim_ramp = read_toon_scalar(&primitive, "RAMP", 128, buf, prim_pos.len())
+                .map_err(|e| err(&e))?;
+            let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
+                .map_err(|e| err(&e))?;
 
             // Joint per vertex.
             if rigged {
@@ -1878,6 +1991,8 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .extend(prim_nrm.iter().map(|n| mat_dir(&xform, *n)));
             data.colors.extend(prim_col);
             data.slots.extend(prim_slots);
+            data.toon_attrs
+                .extend(prim_ramp.into_iter().zip(prim_line).map(|(r, l)| [r, l]));
             if prim_uv.len() == prim_pos.len() {
                 data.uvs.extend(prim_uv);
             } else {

@@ -66,6 +66,9 @@ fn provided_renderer_methods_are_harmless_defaults() {
     // Nor liquids: the draw is in the mean color.
     let liquid = trino_core::Liquid::DEFAULT;
     assert_eq!(dyn_r.liquid(&liquid), trino_core::LayersId::NONE);
+    // Nor toon surfaces: the draw stays plain.
+    let toon = trino_core::ToonSurface::with_ramp(trino_core::Ramp::DEFAULT);
+    assert_eq!(dyn_r.toon(&toon), trino_core::LayersId::NONE);
     dyn_r.set_ambient_occlusion(Some(&trino_core::AmbientOcclusion::DEFAULT));
     dyn_r.set_ambient_occlusion(None);
     dyn_r.set_post(Some(&trino_core::PostSettings::FILMIC));

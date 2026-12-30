@@ -41,6 +41,7 @@ pub enum JobKind {
         mask: u32,
         gloss: f32,
         metal: u8,
+        toon: bool,
         linear: Option<LinearTri>,
     },
     /// A water surface: per pixel (`tessellate_surface`) or per vertex.
@@ -51,6 +52,13 @@ pub enum JobKind {
     },
     /// A billboard's two triangles, already built (kept in order).
     Ready([ScreenTri; 2]),
+}
+
+impl JobKind {
+    /// Shaded in bands (`toon.rs`).
+    pub fn toon(&self) -> bool {
+        matches!(self, JobKind::Lit { toon: true, .. })
+    }
 }
 
 /// One recorded CPU draw.
@@ -97,6 +105,8 @@ pub struct Scratch {
     surf: Box<SurfaceScratch>,
     /// A painted job's vertices, white with their own alpha.
     white: Vec<[u8; 4]>,
+    /// A mesh's ramp biases, as colors (`toon.rs`).
+    bias: Vec<[u8; 4]>,
     /// A swelling job's vertices, lifted.
     lifted: Vec<[u8; 12]>,
     /// A stretched or mirrored job's vertices, in the world.
@@ -109,6 +119,7 @@ impl Scratch {
     pub fn new() -> Scratch {
         Scratch {
             tnl: Box::new(TnlScratch::new()),
+            bias: Vec::new(),
             surf: Box::new(SurfaceScratch::new()),
             white: Vec::new(),
             lifted: Vec::new(),
@@ -397,19 +408,41 @@ fn run_job(
         dimmed = ctx.with_diffuse(surface::diffuse(params.metal));
         ctx = &dimmed;
     }
-    // (Water sets carry their own emissive, a linear draw its strength.)
-    let linear = matches!(
-        job.kind,
-        JobKind::Lit {
-            linear: Some(_),
-            ..
+    // (Water sets carry their own emissive, a linear or toon draw its own.)
+    let (linear, toon) = match job.kind {
+        JobKind::Lit { linear, toon, .. } => (linear.is_some(), toon),
+        _ => (false, false),
+    };
+    if toon {
+        out.paint.resize(out.tris.len(), NO_PAINT);
+        if mesh.has_toon() {
+            let weights = ModelParams {
+                tint: Color::rgba(255, 255, 255, params.tint.a),
+                palette: None,
+                ..params
+            };
+            scratch.bias.clear();
+            scratch.bias.extend(
+                (0..mesh.vertex_count).map(|i| [mesh.ramp_bias_byte(i), 255, 255, mesh.color(i).a]),
+            );
+            let bias_mesh = mesh.with_colors(&scratch.bias).unwrap_or(mesh);
+            let paint = &mut out.paint;
+            tessellate_surface(
+                ctx,
+                &mut scratch.surf,
+                &bias_mesh,
+                &job.matrix,
+                &weights,
+                &mut |_, v| paint.push(v.map(|v| [v.base.r, 0, 0, 255])),
+            );
         }
-    );
-    let glows = glows(&params) && !water && !linear;
+    }
+    let glows = glows(&params) && !water && !linear && !toon;
     if glows {
         push_glow(ctx, &mut scratch.tnl, &mesh, job, out);
         params.emissive = Color::BLACK;
     }
+    let toon_emissive = toon.then(|| surface::glow(params.emissive, params.emissive_strength));
     let ChunkOut { tris, surf, .. } = out;
     let mut surface = |tri: ScreenTri, v: &[trino_core::render3d::SurfaceVert; 3], s: SurfTri| {
         tris.push(tri);
@@ -432,6 +465,7 @@ fn run_job(
             mask,
             gloss,
             metal,
+            toon: _,
             linear,
         } => {
             let s = SurfTri {
@@ -441,6 +475,7 @@ fn run_job(
                 set,
                 mask,
                 water: false,
+                toon: toon_emissive,
                 linear,
             };
             tessellate_surface(
@@ -464,6 +499,7 @@ fn run_job(
                 set,
                 mask: 0,
                 water: true,
+                toon: None,
                 linear: None,
             };
             if per_pixel {
@@ -488,6 +524,30 @@ fn run_job(
         }
         JobKind::Ready(_) => unreachable!(),
     };
+    if toon {
+        let fog = ctx.light().fog;
+        let base_fog = !linear && fog.enabled();
+        let mul = if params.blend == Blend::Multiply {
+            255u8
+        } else {
+            0u8
+        };
+        let end = out.tris.len();
+        if out.paint.len() < end {
+            out.paint.resize(end, [[128, 0, mul, 255]; 3]);
+        }
+        for (tri, p) in out.tris[first..end].iter().zip(&mut out.paint[first..end]) {
+            for (c, &z) in p.iter_mut().zip(&tri.w) {
+                let f = if base_fog {
+                    ((z - fog.near) / (fog.far - fog.near)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                c[1] = (f * 255.0 + 0.5) as u8;
+                c[2] = mul;
+            }
+        }
+    }
     if let Some((fog, _)) = &fades {
         for tri in &mut out.tris[first..] {
             for (c, z) in tri.colors.iter_mut().zip(tri.w) {
@@ -502,16 +562,16 @@ fn run_job(
 /// Does the fog take `job`'s alpha instead of its color
 /// (`trino_core::Blend::Multiply`)?
 fn fades(job: &CpuJob, ctx: &TnlContext) -> bool {
-    let linear = matches!(
+    let skip = matches!(
         job.kind,
         JobKind::Lit {
             linear: Some(_),
             ..
-        }
+        } | JobKind::Lit { toon: true, .. }
     );
     job.params.blend == Blend::Multiply
         && job.params.water.is_none()
-        && !linear
+        && !skip
         && ctx.light().fog.enabled()
 }
 

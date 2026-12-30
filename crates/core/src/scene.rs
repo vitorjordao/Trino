@@ -378,7 +378,12 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
 /// The first byte of a block that holds a liquid: no count of surfaces.
 const LIQUID_BLOCK: u8 = 0xFF;
 
+/// The first byte of a block that holds a toon surface (`ToonSurface`): no
+/// count of surfaces (TSCN v20, ADR 0115).
+const TOON_BLOCK: u8 = 0xFE;
+
 const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
+const _: () = assert!(1 + crate::toon::TOON_BYTES <= NODE_SURFACES_BYTES);
 
 /// A node's surfaces block from the liquid its model is (`const`: exported
 /// scenes build it in their statics): [`LIQUID_BLOCK`], then
@@ -386,6 +391,21 @@ const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_B
 pub const fn node_liquid(surface: &LiquidSurface) -> [u8; NODE_SURFACES_BYTES] {
     let mut b = [0u8; NODE_SURFACES_BYTES];
     b[0] = LIQUID_BLOCK;
+    let packed = surface.pack();
+    let mut i = 0;
+    while i < packed.len() {
+        b[1 + i] = packed[i];
+        i += 1;
+    }
+    b
+}
+
+/// A node's surfaces block from the toon surface its model carries (`const`:
+/// exported scenes build it in their statics): [`TOON_BLOCK`], then
+/// [`ToonSurface::pack`](crate::ToonSurface::pack).
+pub const fn node_toon(surface: &crate::ToonSurface) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    b[0] = TOON_BLOCK;
     let packed = surface.pack();
     let mut i = 0;
     while i < packed.len() {
@@ -644,7 +664,7 @@ impl SceneNode {
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
         self.surfaces
-            .filter(|b| b[0] != LIQUID_BLOCK)
+            .filter(|b| b[0] != LIQUID_BLOCK && b[0] != TOON_BLOCK)
             .map(SubmeshSurfaces::decode)
     }
 
@@ -656,6 +676,15 @@ impl SceneNode {
         let block = self.surfaces.filter(|b| b[0] == LIQUID_BLOCK)?;
         let packed = block[1..].first_chunk()?;
         Some(LiquidSurface::unpack(packed))
+    }
+
+    /// The stylized toon surface its model carries (ADR 0115), `None` for the
+    /// rest: what [`draw_nodes_with`] interns and applies where `Caps::toon`
+    /// is true.
+    pub fn toon(&self) -> Option<crate::ToonSurface> {
+        let block = self.surfaces.filter(|b| b[0] == TOON_BLOCK)?;
+        let packed = block[1..].first_chunk()?;
+        Some(crate::ToonSurface::unpack(packed))
     }
 
     /// World position (the matrix translation).
@@ -887,6 +916,10 @@ pub const TSCN_TYPES_VERSION: u16 = 18;
 /// The version of a scene where some node carries a particle effect or a
 /// camera (see [`TSCN_VERSION`]).
 pub const TSCN_TABLES_VERSION: u16 = 19;
+/// The version of a scene where some node carries a stylized toon surface
+/// (v20, ADR 0115: v19's layout with a [`TOON_BLOCK`] entry in the surfaces
+/// section, PC and Web bakes only).
+pub const TSCN_TOON_VERSION: u16 = 20;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1069,7 +1102,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // with the first nine types, and a v18 one a v19 without the effects
     // section's pointer and the cameras section's.
     let env = match version {
-        TSCN_TABLES_VERSION => TSCN_ENV_V19_BYTES,
+        TSCN_TABLES_VERSION | TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
@@ -1227,7 +1260,10 @@ fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
         }
         last = Some(node);
         let block = &data[4 + count * 4 + k * NODE_SURFACES_BYTES..][..NODE_SURFACES_BYTES];
-        if block[0] != LIQUID_BLOCK && block_len(block.try_into().map_err(|_| bad)?).is_none() {
+        if block[0] != LIQUID_BLOCK
+            && block[0] != TOON_BLOCK
+            && block_len(block.try_into().map_err(|_| bad)?).is_none()
+        {
             return Err(bad);
         }
     }
@@ -1945,11 +1981,13 @@ pub fn draw_nodes_with(
         };
         // (No code for it on the consoles: their scenes hold none.)
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if !matches!(pick, LodPick::Impostor(_))
-            && let Some(liquid) = node.liquid()
-        {
-            // (An impostor reads no liquid: it keeps the plain form.)
-            params = liquid.over(renderer, &params);
+        if !matches!(pick, LodPick::Impostor(_)) {
+            if let Some(liquid) = node.liquid() {
+                // (An impostor reads no liquid: it keeps the plain form.)
+                params = liquid.over(renderer, &params);
+            } else if let Some(toon) = node.toon() {
+                params = toon.over(renderer, &params);
+            }
         }
         if let Some((clip, speed)) = node.anim {
             params.anim = Some(AnimRef::new(clip, time * speed));

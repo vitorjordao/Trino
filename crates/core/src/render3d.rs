@@ -285,6 +285,13 @@ pub struct Mesh<'a> {
     /// `JBND`: the section body, `u32 count` first (empty: none baked),
     /// checked once at parse.
     joint_bounds: &'a [u8],
+    /// `TOON`: per-vertex `[ramp_bias, line_width]` bytes (PC and Web only).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    toon_attrs: Option<&'a [[u8; 2]]>,
+    /// `TOON`: optional welded smooth normals `[nx, ny, nz]` snorm `i8` stored
+    /// as raw bytes (PC and Web only).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    toon_normals: Option<&'a [[u8; 3]]>,
     /// Every vertex color has alpha 255 (checked once, at parse).
     opaque: bool,
     /// Every normal has unit length (checked once, at parse): the
@@ -348,6 +355,10 @@ pub struct MeshLayout {
     // and per memo slot there, and the base N64's heap is tight.
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     wide: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    toon_attrs: Option<Span>,
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    toon_normals: Option<Span>,
     slots: Option<Span>,
     submeshes: Span,
     opaque: bool,
@@ -391,6 +402,10 @@ impl MeshLayout {
             blend: None,
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             wide: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_attrs: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_normals: None,
             slots: None,
             submeshes: none,
             opaque: mesh.vertices.iter().all(|v| v.color.a == 255),
@@ -675,6 +690,10 @@ impl<'a> Mesh<'a> {
             submeshes: &[],
             markers: &[],
             joint_bounds: &[],
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_attrs: None,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_normals: None,
             opaque: true,
             unit_normals: true,
             axis_normals: true,
@@ -851,6 +870,36 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.joint_bounds = body;
                 }
+                b"TOON" => {
+                    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                    {
+                        if len < 4 {
+                            return Err(MeshError::BadSection);
+                        }
+                        let flags = rd_u32(body, 0);
+                        if flags & !crate::toon::TOON_FLAG_NORMALS != 0 {
+                            return Err(MeshError::BadSection);
+                        }
+                        let attrs_bytes = v.checked_mul(2).ok_or(MeshError::BadSection)?;
+                        let attrs_end = 4usize
+                            .checked_add(attrs_bytes)
+                            .ok_or(MeshError::BadSection)?;
+                        if len < attrs_end {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.toon_attrs = Some(body[4..attrs_end].as_chunks().0);
+                        if flags & crate::toon::TOON_FLAG_NORMALS != 0 {
+                            let nrm_bytes = v.checked_mul(3).ok_or(MeshError::BadSection)?;
+                            let nrm_end = attrs_end
+                                .checked_add(nrm_bytes)
+                                .ok_or(MeshError::BadSection)?;
+                            if len < nrm_end {
+                                return Err(MeshError::BadSection);
+                            }
+                            mesh.toon_normals = Some(body[attrs_end..nrm_end].as_chunks().0);
+                        }
+                    }
+                }
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
@@ -887,6 +936,10 @@ impl<'a> Mesh<'a> {
             blend: self.blend.map(span),
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             wide: self.wide.map(span),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_attrs: self.toon_attrs.map(|a| span(a.as_flattened())),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_normals: self.toon_normals.map(|n| span(n.as_flattened())),
             slots: self.slots.map(span),
             submeshes: span(self.submeshes.as_flattened()),
             opaque: self.opaque,
@@ -937,6 +990,10 @@ impl<'a> Mesh<'a> {
             submeshes: l.submeshes.get(blob).as_chunks().0,
             markers: &[],
             joint_bounds: &[],
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_attrs: l.toon_attrs.map(|a| a.get(blob).as_chunks().0),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            toon_normals: l.toon_normals.map(|n| n.get(blob).as_chunks().0),
             opaque: l.opaque,
             unit_normals: l.unit_normals,
             axis_normals: l.axis_normals,
@@ -992,6 +1049,8 @@ impl<'a> Mesh<'a> {
             uvs: self.uvs.map(|_| none),
             blend: self.blend.map(|_| none),
             wide: self.wide.map(|_| none),
+            toon_attrs: self.toon_attrs.map(|_| none),
+            toon_normals: self.toon_normals.map(|_| none),
             slots: self.slots.map(|_| none),
             submeshes,
             skeleton,
@@ -1390,6 +1449,86 @@ impl<'a> Mesh<'a> {
     /// this mesh.
     pub fn has_slots(&self) -> bool {
         self.slots.is_some()
+    }
+
+    /// Per-vertex toon attributes (`TOON` section) present.
+    pub fn has_toon(&self) -> bool {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.toon_attrs.is_some()
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            false
+        }
+    }
+
+    /// Welded smooth outline normals (`TOON` section, `outline_normals = true`)
+    /// present.
+    pub fn has_toon_normals(&self) -> bool {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.toon_normals.is_some()
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            false
+        }
+    }
+
+    /// Per-vertex ramp threshold bias byte (`128` = no shift; `0` = always
+    /// shaded; `255` = always lit). Returns `128` without a `TOON` section.
+    #[inline]
+    pub fn ramp_bias_byte(&self, i: usize) -> u8 {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.toon_attrs.map_or(128, |a| a[i][0])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            128
+        }
+    }
+
+    /// Per-vertex outline width byte (`255` = full width; `0` = none at eyes
+    /// and mouth). Returns `255` without a `TOON` section.
+    #[inline]
+    pub fn line_width_byte(&self, i: usize) -> u8 {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.toon_attrs.map_or(255, |a| a[i][1])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            255
+        }
+    }
+
+    /// Raw snorm `[i8; 3]` smooth normal for vertex `i`, if baked.
+    #[inline]
+    pub fn outline_normal_raw(&self, i: usize) -> Option<[i8; 3]> {
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        {
+            self.toon_normals
+                .map(|n| [n[i][0] as i8, n[i][1] as i8, n[i][2] as i8])
+        }
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = i;
+            None
+        }
+    }
+
+    /// Unit smooth normal for vertex `i` (`TOON` smooth normals when baked,
+    /// falling back to the vertex's own normal).
+    #[inline]
+    pub fn outline_normal(&self, i: usize) -> Vec3 {
+        match self.outline_normal_raw(i) {
+            Some(raw) => crate::toon::decode_smooth_normal(raw, self.normal(i)),
+            None => self.normal(i),
+        }
     }
 
     /// The color slots (1..=[`MAX_SLOT`]) its vertices use, as bits

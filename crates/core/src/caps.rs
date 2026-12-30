@@ -329,6 +329,11 @@ pub struct Caps {
     /// on the consoles (and the PC's console profiles), where the call is a
     /// documented no-op.
     pub cursor_control: bool,
+    /// Do stylized toon light bands and inverted-hull outlines draw
+    /// ([`crate::toon`], issue #400, ADR 0115)? `true` on the PC's native
+    /// profile and the Web; `false` on the consoles and the PC's console
+    /// profiles, where [`crate::Renderer::toon`] returns [`crate::LayersId::NONE`].
+    pub toon: bool,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -478,6 +483,7 @@ impl Caps {
         draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
+        toon: false,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -557,6 +563,7 @@ impl Caps {
         draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
+        toon: false,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -635,6 +642,7 @@ impl Caps {
         draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
+        toon: true,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -703,6 +711,7 @@ impl Caps {
         draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
+        toon: true,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔

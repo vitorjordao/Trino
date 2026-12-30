@@ -25,9 +25,10 @@ use trino_core::BakedScene;
 use trino_core::physics::BakedPhysics;
 use trino_core::scene::SceneError;
 use trino_core::scene::{
-    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION,
-    TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
+    TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION,
+    TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -189,6 +190,19 @@ fn bake_liquid_and_poster(s: &Scene) -> Vec<u8> {
     blob
 }
 
+/// `s` with its last node's model carrying an alpha cutoff (v20).
+fn bake_cutoff(s: &Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let card = trino_scene::MaterialDef {
+        alpha_cutoff: Some(0.5),
+        ..Default::default()
+    };
+    lib.materials.insert("materials/steel".into(), card);
+    let (blob, warnings) = bake::to_tscn(&metal(s.clone()), &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
 fn physics_bytes(blob: &[u8]) -> Vec<u8> {
     let view = TscnView::parse(blob).unwrap();
     let section = view.physics().expect("the scene has colliders");
@@ -209,7 +223,7 @@ fn data_table_len(blob: &[u8]) -> usize {
             TSCN_PROPS_VERSION => 8,
             TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => 16,
             TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => 24,
-            TSCN_TABLES_VERSION => 40,
+            TSCN_TABLES_VERSION..=TSCN_CUTOFF_VERSION => 40,
             _ => 0,
         };
     let nodes = u32::from_le_bytes(blob[8..12].try_into().unwrap()) as usize;
@@ -325,13 +339,18 @@ fn each_version_loads_and_the_next_is_refused() {
             bake(&with_fire(with_types(with_light(turned())))),
             TSCN_TABLES_VERSION,
         ),
+        (bake_cutoff(&turned()), TSCN_CUTOFF_VERSION),
+        (
+            bake_cutoff(&with_fire(with_types(with_light(turned())))),
+            TSCN_CUTOFF_VERSION,
+        ),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_TABLES_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_CUTOFF_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_TABLES_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_CUTOFF_VERSION + 1)
         );
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();

@@ -343,6 +343,21 @@ def write_png(path, a):
                 + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b""))
 
 
+# What each flat color belongs to, so `ref_tools.compare` can leave hair and
+# clothes out of a comparison with the body.
+PART_COLORS = {
+    "hair": (HAIR, HAIR_D),
+    "coat": (COAT, COAT_D, AMBER, AMBER_D, SHIRT, STRAP, BRASS),
+    "legs": (TROUSERS, BOOT, BOOT_D),
+    "skin": (SKIN, SKIN_D, (232, 150, 122), WHITE, IRIS),
+}
+
+
+def tones(colors):
+    """The three tones `render` gives a color: lit, in shadow, turned away."""
+    return sorted({"#%02x%02x%02x" % tuple(int(round(v * k)) for v in c) for c in colors for k in (1.0, 0.74, 0.62)})
+
+
 def main():
     argv = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
     out = os.path.abspath(argv[0]) if argv else os.path.join(REPO_ROOT, "art", "lamplighter")
@@ -355,6 +370,7 @@ def main():
         "image": "sheet.png", "height_m": 1.76, "px_per_m": PX,
         "views": [{"name": n, "azimuth_deg": az, "rect_px": [i * w, 0, w, h],
                    "axis_px": i * w + w / 2, "ground_px": h - GROUND * PX} for i, (n, az) in enumerate(VIEWS)],
+        "part_colors": {k: tones(v) for k, v in PART_COLORS.items()}, "part_ink": tones([INK])[-1:], "part_grow": 12,
         "landmarks": {k: {"point_m": list(v), "loose": k in ("eye_l", "mouth", "coat_hem")} for k, v in LANDMARKS.items()},
     }
     with open(os.path.join(out, "sheet.json"), "w", encoding="utf-8", newline="\n") as f:

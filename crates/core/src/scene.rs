@@ -378,7 +378,36 @@ pub const fn node_surfaces(surfaces: &[SubmeshSurface]) -> [u8; NODE_SURFACES_BY
 /// The first byte of a block that holds a liquid: no count of surfaces.
 const LIQUID_BLOCK: u8 = 0xFF;
 
+/// The first byte of a block that holds a whole-model alpha cutoff (ADR 0085
+/// §6): `b[1]` is the first kept alpha (`0..=255`, [`crate::surface::alpha_cutoff_byte`]),
+/// the rest zero. No count of surfaces; `ModelParams`, `SceneNode` and
+/// `Entity` keep their sizes unchanged on every target.
+const CUTOFF_BLOCK: u8 = 0xFE;
+
 const _: () = assert!(1 + crate::liquid::LIQUID_SURFACE_BYTES == NODE_SURFACES_BYTES);
+
+/// A node's surfaces block for a whole-model alpha cutoff (`const`: exported
+/// scenes build it in their statics, ADR 0085 §6).
+pub const fn node_cutoff(cutoff: u8) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = [0u8; NODE_SURFACES_BYTES];
+    b[0] = CUTOFF_BLOCK;
+    b[1] = cutoff;
+    b
+}
+
+/// [`node_surfaces`] together with a whole-model alpha cutoff (`b[1] = 1`,
+/// `b[2] = cutoff`; ADR 0085 §6).
+pub const fn node_surfaces_with_cutoff(
+    surfaces: &[SubmeshSurface],
+    cutoff: u8,
+) -> [u8; NODE_SURFACES_BYTES] {
+    let mut b = node_surfaces(surfaces);
+    if b[0] != 0 {
+        b[1] = 1;
+        b[2] = cutoff;
+    }
+    b
+}
 
 /// A node's surfaces block from the liquid its model is (`const`: exported
 /// scenes build it in their statics): [`LIQUID_BLOCK`], then
@@ -644,8 +673,28 @@ impl SceneNode {
     /// hands [`Renderer::draw_model_submeshes`].
     pub fn submesh_surfaces(&self) -> Option<SubmeshSurfaces> {
         self.surfaces
-            .filter(|b| b[0] != LIQUID_BLOCK)
+            .filter(|b| b[0] != LIQUID_BLOCK && b[0] != CUTOFF_BLOCK)
             .map(SubmeshSurfaces::decode)
+    }
+
+    /// Its whole-model alpha cutoff as the stored first-kept alpha byte
+    /// (`0..=255`, ADR 0085 §6), `None` when the node's material sets none.
+    pub fn alpha_cutoff_byte(&self) -> Option<u8> {
+        let block = self.surfaces?;
+        if block[0] == CUTOFF_BLOCK {
+            Some(block[1])
+        } else if block_len(block).is_some() && block[1] != 0 {
+            Some(block[2])
+        } else {
+            None
+        }
+    }
+
+    /// Its whole-model alpha cutoff (`0.0..=1.0`) for
+    /// [`Renderer::set_alpha_cutoff`] (ADR 0085 §6).
+    pub fn alpha_cutoff(&self) -> Option<f32> {
+        self.alpha_cutoff_byte()
+            .map(crate::surface::alpha_cutoff_f32)
     }
 
     /// The stylized liquid its model is (ADR 0073), `None` for the rest:
@@ -802,6 +851,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | several blocks of props on a node, or a disabled one (with or without the rest) | v17 ([`TSCN_BLOCKS_VERSION`]) |
 /// | an enumeration, flags, a structure, a reference to a block or a curve in the props (with or without the rest) | v18 ([`TSCN_TYPES_VERSION`]) |
 /// | a particle effect or a camera on some node (with or without the rest) | v19 ([`TSCN_TABLES_VERSION`]) |
+/// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 ///
 /// A v11 file with no turned box has a v9-shaped physics section (reserved
 /// field 0, no turn table): v11 is v10's layout, not a promise of turns.
@@ -856,7 +906,12 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// The nodes do not change. `parse` does not look at them
 /// ([`BakedScene::validate_tables`]).
 ///
-/// Readers take v8 to v19; an older reader refuses what is above its version.
+/// v20 (issue #398, ADR 0085 §6): some node carries a material alpha cutoff
+/// in its surfaces block ([`node_cutoff`] or [`node_surfaces_with_cutoff`]).
+/// v19's layout; a v19 reader would call the `CUTOFF_BLOCK` tag damaged. Only
+/// the PC's and the Web's bakes write it.
+///
+/// Readers take v8 to v20; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -887,6 +942,9 @@ pub const TSCN_TYPES_VERSION: u16 = 18;
 /// The version of a scene where some node carries a particle effect or a
 /// camera (see [`TSCN_VERSION`]).
 pub const TSCN_TABLES_VERSION: u16 = 19;
+/// The version of a scene where some node carries a material alpha cutoff
+/// (see [`TSCN_VERSION`]).
+pub const TSCN_CUTOFF_VERSION: u16 = 20;
 pub const TSCN_HEADER: usize = 12;
 pub const TSCN_ENV_BYTES: usize = TSCN_ENV_V8_BYTES + TSCN_ENV_PHYSICS_BYTES;
 /// The environment of a v11 blob: a v10 one and the props section's pointer.
@@ -1069,7 +1127,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // with the first nine types, and a v18 one a v19 without the effects
     // section's pointer and the cameras section's.
     let env = match version {
-        TSCN_TABLES_VERSION => TSCN_ENV_V19_BYTES,
+        TSCN_TABLES_VERSION..=TSCN_CUTOFF_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
         TSCN_PROPS_VERSION => TSCN_ENV_V11_BYTES,
@@ -1227,8 +1285,22 @@ fn parse_surfaces(data: &[u8], node_count: usize) -> Result<(), SceneError> {
         }
         last = Some(node);
         let block = &data[4 + count * 4 + k * NODE_SURFACES_BYTES..][..NODE_SURFACES_BYTES];
-        if block[0] != LIQUID_BLOCK && block_len(block.try_into().map_err(|_| bad)?).is_none() {
-            return Err(bad);
+        match block[0] {
+            CUTOFF_BLOCK => {
+                if block[2..].iter().any(|&b| b != 0) {
+                    return Err(bad);
+                }
+            }
+            LIQUID_BLOCK => {}
+            _ => {
+                if block_len(block.try_into().map_err(|_| bad)?).is_none()
+                    || block[1] > 1
+                    || (block[1] == 0 && block[2] != 0)
+                    || block[3] != 0
+                {
+                    return Err(bad);
+                }
+            }
         }
     }
     Ok(())
@@ -1969,6 +2041,14 @@ pub fn draw_nodes_with(
                 params.anim,
             );
         }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        let cutoff = (!matches!(pick, LodPick::Impostor(_)))
+            .then(|| node.alpha_cutoff())
+            .flatten();
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if let Some(c) = cutoff {
+            renderer.set_alpha_cutoff(Some(c));
+        }
         match (pick, node.submesh_surfaces()) {
             // The node's own model, drawn under one material per submesh
             // (a LOD level is another model: it draws with `params`).
@@ -1983,6 +2063,10 @@ pub fn draw_nodes_with(
             }
             (LodPick::None, _) => {}
             _ => pick.draw(renderer, &matrix, &params, eye),
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if cutoff.is_some() {
+            renderer.set_alpha_cutoff(None);
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);

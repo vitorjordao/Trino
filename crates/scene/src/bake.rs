@@ -5,12 +5,12 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_ENV_BYTES,
-    TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES,
-    TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION,
-    TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION,
-    TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_liquid,
-    node_surfaces,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION,
+    TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
+    TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC,
+    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
+    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material,
+    node_cutoff, node_liquid, node_surfaces, node_surfaces_with_cutoff,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -91,9 +91,18 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let effects = table_section(&scene_effects(&items), trino_core::SceneEffect::to_bytes);
     let cameras = table_section(&scene_cameras(&items), trino_core::SceneCamera::to_bytes);
     let tables = effects.is_some() || cameras.is_some();
+    // A material alpha cutoff (v20, issue #398, ADR 0085 §6) lives in the
+    // surfaces section; a v19 reader would call the CUTOFF_BLOCK tag damaged.
+    let cutoff = items.iter().any(|it| has_cutoff(it));
     // The last two sit in v12's layout, and v16's holds it.
-    let v12 =
-        surfaces.is_some() || material || texture || lights.is_some() || blocks || types || tables;
+    let v12 = surfaces.is_some()
+        || material
+        || texture
+        || lights.is_some()
+        || blocks
+        || types
+        || tables
+        || cutoff;
     // A liquid (v15, issue #259, ADR 0073) is a block of the surfaces
     // section that an older reader would call damaged.
     let liquid = items.iter().any(|it| has_liquid(it));
@@ -152,11 +161,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    if lights.is_some() || blocks || types || tables {
+    if lights.is_some() || blocks || types || tables || cutoff {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
     }
     let tables_at = out.len();
-    if tables {
+    if tables || cutoff {
         out.extend_from_slice(&[0; TSCN_ENV_TABLES_BYTES]);
     }
 
@@ -462,6 +471,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             out[to + 4..to + 8].copy_from_slice(&(section.len() as u32).to_le_bytes());
         }
     }
+    if cutoff {
+        version = TSCN_CUTOFF_VERSION;
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -476,6 +488,11 @@ fn scroll_of(p: &trino_core::ModelParams) -> Option<[i16; 2]> {
 /// Whether the node is written as a stylized liquid.
 fn has_liquid(it: &crate::DrawItem) -> bool {
     it.model.is_some() && it.liquid.is_some()
+}
+
+/// Whether the node carries a material alpha cutoff (ADR 0085 §6).
+fn has_cutoff(it: &crate::DrawItem) -> bool {
+    it.model.is_some() && it.alpha_cutoff.is_some() && it.liquid.is_none()
 }
 
 /// The lights of the exported `items`, each with its node.
@@ -540,7 +557,9 @@ fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
     let with: Vec<(usize, &crate::DrawItem)> = items
         .iter()
         .enumerate()
-        .filter(|(_, it)| has_liquid(it) || (it.model.is_some() && !it.surfaces.is_empty()))
+        .filter(|(_, it)| {
+            has_liquid(it) || has_cutoff(it) || (it.model.is_some() && !it.surfaces.is_empty())
+        })
         .map(|(i, it)| (i, *it))
         .collect();
     if with.is_empty() {
@@ -552,9 +571,13 @@ fn surfaces_section(items: &[&crate::DrawItem]) -> Option<Vec<u8>> {
         out.extend_from_slice(&(*i as u32).to_le_bytes());
     }
     for (_, it) in &with {
-        out.extend_from_slice(&match &it.liquid {
-            Some(l) => node_liquid(l),
-            None => node_surfaces(&it.surfaces),
+        out.extend_from_slice(&match (&it.liquid, it.alpha_cutoff) {
+            (Some(l), _) => node_liquid(l),
+            (None, Some(c)) if !it.surfaces.is_empty() => {
+                node_surfaces_with_cutoff(&it.surfaces, c)
+            }
+            (None, None) => node_surfaces(&it.surfaces),
+            (None, Some(c)) => node_cutoff(c),
         });
     }
     Some(out)

@@ -4,9 +4,9 @@ Epic [#405](https://github.com/vitorjordao/Trino/issues/405) adds tools, checks 
 for character art. This page is how we know whether they help: one character, built from
 the same sheet every time, seen by the same cameras, with its defects written down.
 
-The **baseline** below was built before any tool of the epic existed (issue
-[#387](https://github.com/vitorjordao/Trino/issues/387)). Don't fix it: later versions are
-added beside it.
+The **baseline** at the end was built before any tool of the epic existed (issue
+[#387](https://github.com/vitorjordao/Trino/issues/387)). Later versions stand
+beside it; its script and models are in the history (commit `a9e3b609`).
 
 - Sheet: [`art/lamplighter/sheet.png`](../../../art/lamplighter/sheet.png), drawn by
   `tools/blender/lamplighter_sheet.py`, with its landmarks in `sheet.json`.
@@ -19,6 +19,59 @@ cargo xtask blender lamplighter              # the models of the three targets (
 cargo xtask blender lamplighter --sheet      # the sheet again
 cargo xtask blender lamplighter --shots      # every picture, into target/lamplighter
 ```
+
+## With the base body, the standard skeleton, hair and cloth tools, 2026-12-30
+
+The models in `assets/` now. Same sheet, same cameras, same clips. Not finished: it has no
+textures, no expressions in the engine, and nobody but its author has looked at it.
+
+| | PC and Web | 3DS | N64 | N64, far |
+|---|---|---|---|---|
+| Budget | 12 000 triangles, 90 joints | 1 500, 32 joints | 500, 12 rigid parts | 250 |
+| Triangles | 11 778 | 1 490 | 498 | 228 |
+| Joints | **101** | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
+| Weights per vertex | 4 | 2 | 1 | 1 |
+| Worst foot slide, walk (baseline) | 0.2 cm (0.9) | 0.2 cm (1.0) | 0.0 cm (2.8) | 0.1 cm |
+| Worst foot slide, run (baseline) | 0.6 cm (0.7) | 0.6 cm (0.3) | 0.3 cm (5.6) | 0.4 cm |
+| Flipped faces (`model inspect --topology`; baseline) | 0 (8 findings) | 0 (10) | 0 (2) | 0 |
+| N64 estimate per draw (baseline) | | | 20.6 ms (22.4) | 9.6 ms |
+
+101 joints is over the budget the issue proposed: 54 of the standard humanoid, 12 helpers,
+21 of the face, 10 of the coat and 4 of the hair. The engine takes 128.
+
+| | PC and Web | 3DS | N64 |
+|---|---|---|---|
+| Whole | ![Whole, PC](tools/pc_whole.png) | ![Whole, 3DS](tools/3ds_whole.png) | ![Whole, N64](tools/n64_whole.png) |
+| Face, half a metre | ![Face, half a metre, PC](tools/pc_face.png) | ![Face, half a metre, 3DS](tools/3ds_face.png) | ![Face, half a metre, N64](tools/n64_face.png) |
+| Hand | ![Hand, PC](tools/pc_hand.png) | ![Hand, 3DS](tools/3ds_hand.png) | ![Hand, N64](tools/n64_hand.png) |
+| Elbow bent | ![Elbow bent, PC](tools/pc_elbow.png) | ![Elbow bent, 3DS](tools/3ds_elbow.png) | ![Elbow bent, N64](tools/n64_elbow.png) |
+| Back | ![Back, PC](tools/pc_back.png) | ![Back, 3DS](tools/3ds_back.png) | ![Back, N64](tools/n64_back.png) |
+| Game size | ![Game size, PC](tools/pc_game.png) | ![Game size, 3DS](tools/3ds_game.png) | ![Game size, N64](tools/n64_game.png) |
+
+Against the sheet (`ref_tools.compare`, the whole figure with hair and clothes; 1 is the same outline):
+
+| | Front | Side | Back | Three-quarter |
+|---|---|---|---|---|
+| PC and Web | 0.90 | 0.88 | 0.90 | 0.90 |
+| 3DS | 0.82 | 0.83 | 0.82 | 0.84 |
+| N64 | 0.85 | 0.83 | 0.85 | 0.86 |
+
+![The drawing in blue, the PC model in red, green where they meet](tools/overlay.png)
+
+The largest differences left on the PC: hair with less volume than drawn (2 cm low, no tuft), a
+collar that stands wider, a coat narrower at the hips.
+
+**Better than the baseline:** the coat follows the legs in walk, run and sit; the N64 one has
+no holes at rest and its feet stay put; hair with locks; the strap lies on the shoulder; the hand
+has separate fingers; the elbow has a bone.
+
+**Still wrong, most visible first**
+- The face at rest is blank: a flat mouth and heavy eyelids. The baseline smiles a little and is
+  the friendlier of the two.
+- The 3DS and the N64 have painted rectangles for eyes and no nose; the hands are mittens.
+- The fringe's locks end in the same point, like scales. The scarf hides behind the collar.
+- The boots have no sole or heel, and no texture gives the cloth any grain.
+- The N64 has no strap and no bag; the baseline has both.
 
 ## Baseline, 2026-12-30
 

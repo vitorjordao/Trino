@@ -56,7 +56,15 @@ fn work(root: &Path, blender: Option<PathBuf>, rest: &[&str]) -> Result<(), Stri
     if sheet {
         let done = script(&blender, root, "lamplighter_sheet.py", &[]).output();
         said(done, "LAMPLIGHTER_SHEET ")?;
-        println!("[lamplighter] art/lamplighter/sheet.png and sheet.json written");
+        // Nothing is modeled on views that disagree: the check names the wrong one.
+        let mut checked = script(
+            &blender,
+            root,
+            "ref_tools.py",
+            &["--check", "art/lamplighter/sheet.json"],
+        );
+        said(checked.output(), "TRINO_REF_CHECK ")?;
+        println!("[lamplighter] art/lamplighter/sheet.png and sheet.json written; the views agree");
         return Ok(());
     }
     // One Blender per target: each builds its own file and none waits.

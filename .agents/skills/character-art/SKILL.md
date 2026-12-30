@@ -24,8 +24,8 @@ export, the console budgets and the manifest; this skill owns the shape.
 | Stage | What it decides | Gate |
 |---|---|---|
 | 0. Brief | Who it is, how near the camera gets, the targets, what it does | The plan: parts, triangles, borders |
-| 1. Sheet | Front, side, back and three-quarter at one scale, neutral pose, landmarks | **A person approves** |
-| 2. Blockout | Proportion and silhouette with simple volumes | Its silhouette against the sheet |
+| 1. Sheet | Front, side, back and three-quarter at one scale, neutral pose, landmarks | `ref_tools.sheet_check` (it names the view that disagrees), then **a person approves** |
+| 2. Blockout | Proportion and silhouette with simple volumes | `ref_tools.compare(objs, sheet)`: the overlap, and what is off in centimetres |
 | 3. Parts | One at a time: named loops first, surface after | `topo_check`, pictures, **a person approves each** |
 | 4. Join | Borders with the same count; no loose piece | `topo_check` on the whole |
 | 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`; the bends, looked at in pictures |
@@ -40,24 +40,130 @@ approve for the person. A wrong proportion let through at stage 2 is paid for in
 stage after it. If nobody can answer, go on only with what doesn't depend on the answer,
 and say what waits.
 
-## Start from the base body
+## Start from the base body (`tools/blender/body_tools.py`)
 
 ```python
 ns = {}
 exec(open(f"{repo}/tools/blender/body_tools.py", encoding="utf-8").read(), ns)
-t = ns["proportions"]("adult", height=1.70, heads=6.5)   # adult, slim, heroic, child, chibi
-o = ns["body"](t, tier="full")                            # "low" for the 3DS
-parts = ns["body_parts"](t)                               # the N64's rigid pieces
+t = ns["proportions"]("adult", height=1.70, heads=6.5)   # BUILDS: adult, slim, heroic, child, chibi
+o = ns["body"](t, tier="full")                            # "full" (PC/Web, 6 036 tris), "low" (3DS, 1 104 tris)
+hand = ns["part"]("hand", t, tier="full", side="l")       # single part with open border: hand, arm, leg, foot, torso, head
+parts = ns["body_parts"](t)                               # N64: 15 closed rigid pieces, 348 tris
+rep = ns["quad_report"](o)                                # verts, quads, faces, tris, open_edges, bad_edges, valences, islands
 ```
 
 - It is **a start, not a style**. Move its vertices, keep its loops. Two characters that
   look like the same doll are a failure: change the table (heights, widths, eye size),
   then the surface, then what they wear.
-- Heights and widths come from the sheet: `proportions_from(landmarks)`.
-- Its faces are named (attribute `region`) and its joints are listed (`trino_joints`):
-  the checks and the rig read them. Give what you add a region too (`set_region`).
-- Borders are a contract (`BORDERS`): a hand made elsewhere fits when its wrist has 12.
+- Heights and widths come from the sheet: `proportions_from(landmarks, build="adult", **over)`.
+  Then ask, don't judge by eye: `compare(objs, model_sheet("art/<name>/sheet.json"), exclude=["hair", "coat"])`
+  answers `shoulders 3.1 cm too wide (front)`; `overlay` draws both outlines. Mark `loose: true`
+  on what the drawing cheats on, or a correct model is "fixed" into a wrong one.
+- References: only our own drawings, or images whose license allows it, enter the repository.
+  Others may be studied; never commit, trace or send them to a generator.
+- Its faces are named (attribute `region`, names in `o["trino_regions"]`) and its joints are
+  listed (`o["trino_joints"]`, from `body_joints(t)`): the checks and the rig read them.
+  Give what you add a region too (`set_region`).
+- Borders are a contract (`BORDERS`): `full` has `neck=24, shoulder=12, wrist=12, hip=16, ankle=16`;
+  `low` has `neck=12, shoulder=6, wrist=6, hip=8, ankle=8`. `body_quads(t, tier="full", hands=True, head=True)`
+  returns `(Quads, joints)` with `q.borders` populated.
 - Not a person? Read `references/other-bodies.md`.
+
+## Hair (`tools/blender/hair_tools.py`)
+
+Load after `body_tools.py` into the same namespace (`ns`). Styles in `STYLES`: `"short"`, `"tied"`, `"long"`.
+
+```python
+for f in ("body_tools.py", "hair_tools.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+t = ns["proportions"]("adult")
+b = ns["body"](t, tier="full")
+h = ns["hair"](b, t, "short", tier="full", seed=1, kind="locks")   # or kind="cards" (full only)
+chk = ns["hair_check"](h, b, t, views=24, clear=0.0)               # {ok, findings, numbers}
+J = ns["lock_joints"](h, links=2, parent="head")                   # spring chains for style["loose"]
+ns["hair_weights"](h, J, parent="head")
+```
+
+- Step-by-step helpers: `scalp(head, t, line=24.0, lift=0.004)` (cap over the skull with rim turned
+  inward), `guides(head, t, style, seed=1, steps=8)` (root-to-tip guide curves), `locks(q, curves,
+  segs=5, thick=0.20, root=0.72, belly=0.35, name="hair")` (closed 4-sided locks), and `cards(q,
+  curves, segs=4, atlas=4, name="hair_card", layers=((1.0, 0.0), (0.72, 0.006)), seed=1)` (layered
+  UV strips; lower layer darkened in vertex attribute `Shade`).
+- Cutout cards use `alpha_cutoff: 0.5` (bare `0..=1`, ADR 0085 §6) in `assets/materials/*.material.ron`
+  so cards write depth and cast cutout shadows on PC and Web without overdraw sorting; consoles
+  ignore `alpha_cutoff` and use solid locks (`kind="locks"`).
+- Measured triangles (adult, `seed=1`):
+
+| Style | `full` locks | `full` cards | `low` locks (`low` body) | `parts` locks (`full` / `low` body) |
+|---|---:|---:|---:|---:|
+| `short` | 1 864 | 1 624 | 536 | 526 / 278 |
+| `tied` | 1 674 | 1 464 | 492 | 512 / 264 |
+| `long` | 1 826 | 1 592 | 536 | 526 / 278 |
+
+## Clothes (`tools/blender/cloth_tools.py`)
+
+Load after `body_tools.py` into the same namespace (`ns`).
+
+```python
+for f in ("body_tools.py", "rig_tools.py", "humanoid_clips.py", "cloth_tools.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+t = ns["proportions"]("adult")
+b = ns["body"](t, tier="full")
+shirt = ns["garment"](b, ["chest", "waist", "shoulder", "upper_arm"], offset=0.006, thick=0.004, name="shirt")
+coat = ns["coat"](b, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, open_front=2, collar=0.04)
+skirt = ns["skirt"](b, t, length=0.45, rows=6, flare=0.10, folds=9, depth=0.014, top=("waist",))
+tr = ns["trim"](coat, "front_l", width=0.012, thick=0.0025)
+belt = ns["strap"](pts, b, width=0.035, thick=0.006, lift=0.004, closed=True, taut=0)
+btn = ns["button"]([0.0, -0.15, 1.2], [0.0, -1.0, 0.0], radius=0.009, thick=0.004, sides=6)
+ns["clearance"](coat, b, below=0.0)                                # {cm, at, inside}
+```
+
+- Weighting and hiding: rig `b` with `humanoid(b, tier)` first, create hanging chains with
+  `J = tail_joints(coat, chains=6, links=3, parent="hips")`, add them via `add_joints(arm, J)`,
+  call `wear(shirt, b)` and `wear(coat, b, J)` (or `copy_weights(o, source, only=None, limit=4)`,
+  `tail_weights(o, J, hold=0.22, parent="hips")`, `rigid(o, joint)`), **then** call
+  `hide_under(body, [shirt, coat], keep=1, reach=0.03)` and merge with `joined(objs, name, limit=4)`.
+- For animated clips, call `tail_follow(arm, action, J, t, margin=0.022, hang=0.55)` after
+  `build_clips` so hanging coat/skirt chains swing clear of the thighs and shins (on `run`, the
+  adult coat's tail stays ≥ +0.88 cm outside the posed legs on every 3rd frame and closes its loop).
+- Note on `low` body: the coarse torso has no `"waist"` band (pelvis meets chest), so pass
+  `top=("pelvis",)` to `skirt` on `low`.
+- Measured triangles (adult):
+
+| Piece | `full` (PC, Web) | `low` (3DS) |
+|---|---:|---:|
+| `garment` (shirt) | 780 | 256 |
+| `coat` (7 rows, `open_front=2` / 3 rows, `open_front=1`) | 1 416 | 406 |
+| `skirt` (6 rows / 3 rows, `top=("pelvis",)`) | 768 | 240 |
+| `strap` (16 pts / 8 pts) | 128 | 64 |
+| `button` (6 sides) | 16 | 16 |
+| `trim` (`front_l`) | 380 | 196 |
+
+## Faces (`tools/blender/face_tools.py`)
+
+Load after `body_tools.py` into the same namespace (`ns`).
+
+```python
+for f in ("body_tools.py", "face_tools.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+t = ns["proportions"]("adult")
+b = ns["body"](t, tier="full")
+J = ns["face_joints"](t)                                           # 21 joints (jaw, lids, brows, cheeks, lips)
+ns["face_bind"](b, t)                                              # splits vertex group "head" (<= 4 weights)
+P = ns["face_poses"](t)                                            # 13 poses: blink_l/r, brow_up/down, joy, anger, sorrow, surprise, a/i/u/e/o
+posed = ns["face_pose"](b, t, {"joy": 1.0}, look=(0.0, 0.0))       # preview copy without armature
+chk = ns["lid_check"](b, t, steps=5)                               # {ok, findings, numbers}
+ns["face_file"]("assets/art/x.face.ron", "models/x", t, cells=None, life=True, distance=14.0)
+```
+
+- Helper meshes (PC/Web): `eyebrows(t, thick=1.0, arch=1.0)` (104 tris), `lashes(t, length=1.0)`
+  (100 tris), `irises(t, size=0.56, pupil=0.45, light=True)` (68 tris).
+- Consoles (3DS/N64): `face_plates(t, tier="low")` builds UV-mapped `face_eyes` and `face_mouth`
+  patches (`low`: 24 + 12 = 36 tris; `parts`: 16 + 8 = 24 tris), and `face_cells(palette,
+  size=(64, 32), mouth_size=(32, 16), over=8)` renders expression sprites (`eyes`: 8 cells,
+  `mouth`: 10 cells).
+- Weight query helpers: `face_weights(obj, t)`, `face_weights_at(P, region, t)`, and
+  `face_matrices(t, weights, look=(0.0, 0.0), poses=None)`.
 
 ## How to work
 
@@ -109,10 +215,10 @@ The pictures are drawn from `body_tools`: after changing it, redraw them with
 
 | | PC, Web | 3DS | N64 |
 |---|---|---|---|
-| Base body | `full`, 6 000 triangles | `low`, 1 100 | `parts`, about 350 |
+| Base body | `full`, 6 036 triangles | `low`, 1 104 | `parts`, 348 (15 pieces) |
 | Joints, weights | up to 128, 4 | up to 32, 2 | rigid, 1 |
 | Rings at a bend | 3 | 2 | the end hides in the neighbor |
-| Fingers, face | modeled | mitten, painted | a box, painted |
+| Fingers, face | modeled (21 face joints) | mitten, `face_plates` (36 tris) | box, `face_plates` (24 tris) or quads |
 
 Each tier is the same description with other counts, **never a decimated copy**:
 decimation cuts exactly the loops that hold the bends.

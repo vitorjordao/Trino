@@ -146,8 +146,9 @@ def proportions(build="adult", **over):
 
 def proportions_from(landmarks, build="adult", **over):
     """The table moved onto landmarks read from a sheet ({name: [x, y, z]} in
-    meters, as `sheet.json` keeps them): heights follow them, and so do the
-    widths where a landmark says one (shoulders, hips, limbs' ends)."""
+    meters, as `sheet.json` keeps them): heights follow them, and so does the
+    trunk's width at the shoulders and hips. A joint does not say how thick a
+    limb is: `ref_tools.compare` does, and `limb=1.1` answers it."""
     known = {k: list(v["point_m"] if isinstance(v, dict) else v) for k, v in landmarks.items()}
     top, chin = known.get("skull_top"), known.get("chin")
     if top and chin:
@@ -163,6 +164,13 @@ def proportions_from(landmarks, build="adult", **over):
     src, dst = [old[k][2] for k in keys], [lm[k][2] for k in keys]
     for r in t["torso"]:
         r[0] = float(np.interp(r[0], src, dst)) if src[0] <= r[0] <= src[-1] else r[0] + (dst[-1] - src[-1] if r[0] > src[-1] else dst[0] - src[0])
+    # The trunk reaches the joints of its limbs: as wide at the shoulders as they
+    # are apart, and over the thighs at the hips.
+    k, chest, sh, th = lm["shoulder_l"][0] / old["shoulder_l"][0], lm["chest"][2], lm["shoulder_l"][2], t["thigh"][0]
+    for r in t["torso"]:
+        r[1] *= 1 + (k - 1) * float(np.interp(r[0], [chest - 0.09, chest, sh, sh + 0.05], [0, 1, 1, 0]))
+        if r[0] <= lm["hip_l"][2] + 0.01 * t["body_scale"]:
+            r[1] = max(r[1], lm["hip_l"][0] + th[1])
     return t
 
 
@@ -1063,7 +1071,7 @@ def body_parts(t):
         limb = lambda a, b, r0, r1, o0, o1: [sec(a + (b - a) * o0, b - a, r0[0] * g, r0[1] * g, 5), sec(a + (b - a) * o1, b - a, r1[0] * g, r1[1] * g, 5)]
         ua, fa, th, sn = t["upper_arm"], t["forearm"], t["thigh"], t["shin"]
         a = P["elbow_l"] - P["shoulder_l"]
-        top = sec(P["shoulder_l"] - a * 0.10 - np.array([0, 0, 0.020 * k]), _unit(a) + np.array([0.9 * s, 0, 0]), ua[0][1] * g * 1.12, ua[0][2] * g * 1.05, 5)
+        top = sec(P["shoulder_l"] - a * 0.10 - np.array([0, 0, 0.020 * k]), _unit(a) + np.array([0.25 * s, 0, 0]), ua[0][1] * g * 0.92, ua[0][2] * g * 1.02, 5)
         out.append(_piece([top, limb(P["shoulder_l"], P["elbow_l"], ua[1][1:], t["elbow"], 0.0, 1.06)[1]], f"{side}_upper_arm", f"{side}UpperArm"))
         out.append(_piece(limb(P["elbow_l"], P["wrist_l"], fa[1][1:], t["wrist"], -0.04, 1.03), f"{side}_forearm", f"{side}LowerArm"))
         wr, along, wide, back = _hand_frame(t, s)
@@ -1079,6 +1087,21 @@ def body_parts(t):
               (toe[0] + w * .8, toe[1] + 0.012 * k, 0.026 * k), (toe[0] - w * .8, toe[1] + 0.012 * k, 0.026 * k)]
         out.append(_piece([lo, hi], f"{side}_foot", f"{side}Foot"))
     return out
+
+
+def _read(o):
+    """(vertices, faces, region name of each face, unit normals of the vertices)."""
+    me = o.data
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    names = json.loads(o.get("trino_regions", '["none"]'))
+    reg = np.zeros(len(me.polygons), int)
+    if "region" in me.attributes:
+        me.attributes["region"].data.foreach_get("value", reg)
+    n = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("normal", n)
+    return co, [tuple(p.vertices) for p in me.polygons], [names[r] for r in reg], n.reshape(-1, 3)
 
 
 def quad_report(o):

@@ -180,6 +180,10 @@ fn emulator_and_blender_commands_reject_unknown_subcommands() {
         "unknown argument wii; usage: cargo xtask blender lamplighter",
     );
     assert_fails_with(
+        &xtask(&["blender", "lamplighter", "--shet"]),
+        "unknown argument --shet; usage: cargo xtask blender lamplighter",
+    );
+    assert_fails_with(
         &xtask(&["blender", "lamplighter", "--sheet", "--out", "x"]),
         "usage: cargo xtask blender lamplighter",
     );

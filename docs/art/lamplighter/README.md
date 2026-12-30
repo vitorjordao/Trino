@@ -48,6 +48,19 @@ textures, no expressions in the engine, and nobody but its author has looked at 
 | Back | ![Back, PC](tools/pc_back.png) | ![Back, 3DS](tools/3ds_back.png) | ![Back, N64](tools/n64_back.png) |
 | Game size | ![Game size, PC](tools/pc_game.png) | ![Game size, 3DS](tools/3ds_game.png) | ![Game size, N64](tools/n64_game.png) |
 
+Against the sheet (`ref_tools.compare`, the whole figure with hair and clothes; 1 is the same outline):
+
+| | Front | Side | Back | Three-quarter |
+|---|---|---|---|---|
+| PC and Web | 0.90 | 0.88 | 0.90 | 0.90 |
+| 3DS | 0.82 | 0.83 | 0.82 | 0.84 |
+| N64 | 0.85 | 0.83 | 0.85 | 0.86 |
+
+![The drawing in blue, the PC model in red, green where they meet](tools/overlay.png)
+
+The largest differences left on the PC: hair with less volume than drawn (2 cm low, no tuft), a
+collar that stands wider, a coat narrower at the hips.
+
 **Better than the baseline:** the coat follows the legs in walk, run and sit; the N64 one has
 no holes at rest and its feet stay put; hair with locks; the strap lies on the shoulder; the hand
 has separate fingers; the elbow has a bone.

@@ -111,11 +111,11 @@ def geometry(tier="full", t=None):
     P["shirt"] = garment(P["body"], ["waist", "chest", "shoulder", "neck_low"], 0.004, name="shirt")
     P["trousers"] = garment(P["body"], ["pelvis", "crotch", "thigh", "knee", "shin"], 0.007, name="trousers", cut=lambda p: p[:, 2].max() < 0.34)
     top = 0.385
-    P["boots"] = garment(P["body"], ["shin", "ankle", "heel", "foot", "ball", "toes"], lambda p: 0.012 + 0.012 * min(1.0, max(0.0, (p[2] - 0.12) / 0.25)),
-                         name="boots", cut=lambda p: p[:, 2].min() > top)
+    P["boots"] = garment(P["body"], ["shin", "ankle", "heel", "foot", "ball", "toes"], lambda p: 0.014 + 0.012 * min(1.0, abs(p[2] - 0.12) / (0.25 if p[2] > 0.12 else 0.10)),
+                         thick=0.022, name="boots", cut=lambda p: p[:, 2].min() > top)  # the rim reaches the trousers: no hole beside the leg
     for v in P["boots"].data.vertices:  # the sole stands on the ground, not a skin's thickness in it
         v.co.z = max(v.co.z, 0.0)
-    P["coat"] = coat(P["body"], t, length=0.60, collar=0.042, open_front=2, flare=0.10, folds=6, depth=0.017, seed=3)
+    P["coat"] = coat(P["body"], t, length=0.565, collar=0.042, open_front=2, flare=0.10, folds=6, depth=0.017, seed=3)
     P["cuffs"] = garment(P["body"], ["upper_arm", "elbow"], 0.026, thick=0.012, name="cuffs", cut=_not_cuff(t))
     P["scarf"] = scarf(P["body"], t)
     P["hair"] = hair(P["body"], t, HAIR_STYLE, tier)
@@ -310,7 +310,7 @@ def dressed_low(t=None):
     t = t or table()
     P = {"body": body(t, "low")}
     b = P["body"]
-    P["coat"] = coat(b, t, length=0.60, rows=2, collar=0.042, open_front=1, flare=0.10, folds=6, depth=0.012, seed=3)
+    P["coat"] = coat(b, t, length=0.565, rows=2, collar=0.042, open_front=1, flare=0.10, folds=6, depth=0.012, seed=3)
     P["hair"] = _drop(hair(b, t, HAIR_LOW, "low"), lambda r, c: r == "scalp_cap")
     P["shell"] = _shell(t, 0.012)
     way = _strap_path(t)

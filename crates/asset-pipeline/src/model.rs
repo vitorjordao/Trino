@@ -369,6 +369,8 @@ pub struct MeshData {
     /// Helper joint rules (`HLPR`, issue #396): twist and bend correctives
     /// evaluated after clips, layers and foot IK.
     pub helpers: Vec<HelperRuleData>,
+    /// Spring chains and their colliders (`SPRG`, issue #399).
+    pub springs: Option<crate::springs::SpringData>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[u8; 4]>,
@@ -469,6 +471,9 @@ impl MeshData {
                     off[0] = neg(off[0]);
                 }
             }
+        }
+        if let Some(s) = &mut self.springs {
+            s.mirror_x();
         }
         if let Some(skel) = &mut self.skeleton {
             for j in &mut skel.joints {
@@ -762,6 +767,9 @@ impl MeshData {
             if !self.helpers.is_empty() {
                 let body = self.encode_helpers(skel.joints.len())?;
                 section(&mut blob, b"HLPR", &body);
+            }
+            if let Some(springs) = &self.springs {
+                section(&mut blob, b"SPRG", &springs.encode(skel)?);
             }
             if self.wide.iter().any(|r| r[3..].iter().any(|&w| w != 0)) {
                 if self.wide.len() != self.positions.len() {
@@ -1167,6 +1175,12 @@ pub struct ModelOptions {
     pub humanoid_helpers: bool,
     /// Whether this target bakes `HLPR` (PC and Web: `true`; consoles: `false`).
     pub bake_helpers: bool,
+    /// Spring chains by name (`SPRG`, issue #399).
+    pub springs: std::collections::BTreeMap<String, crate::springs::SpringDecl>,
+    /// The body's shapes the chains stay out of, by group.
+    pub colliders: std::collections::BTreeMap<String, Vec<crate::springs::ColliderDecl>>,
+    /// Whether this target bakes `SPRG` (all but the N64).
+    pub bake_springs: bool,
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
@@ -1208,6 +1222,9 @@ impl Default for ModelOptions {
             helpers: Default::default(),
             humanoid_helpers: false,
             bake_helpers: true,
+            springs: Default::default(),
+            colliders: Default::default(),
+            bake_springs: true,
             mirror_x: false,
             submeshes: false,
             textures: Default::default(),
@@ -1472,6 +1489,17 @@ pub fn apply_clip_meta(data: &mut MeshData, opts: &ModelOptions) -> Result<(), S
     }
     if opts.bake_helpers && (!opts.helpers.is_empty() || opts.humanoid_helpers) {
         resolve_helpers(data, opts)?;
+    }
+    if opts.bake_springs && !opts.springs.is_empty() {
+        let skel = data.skeleton.as_ref().ok_or("springs need a skeleton")?;
+        let (names, mirror) = (&data.joint_names, opts.mirror_x);
+        data.springs = Some(crate::springs::resolve(
+            skel,
+            names,
+            &opts.springs,
+            &opts.colliders,
+            mirror,
+        )?);
     }
     if opts.root_motion.is_empty() && opts.events.is_empty() {
         return Ok(());

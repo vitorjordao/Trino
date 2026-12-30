@@ -144,6 +144,9 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 /// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
 ///   (twist and bend correctives) evaluated after clips, layers and foot IK.
 ///   Compiled out of N64 (`target_os = "none"`), skipped by older readers.
+/// - `SPRG` (issue #399, ADR 0114, after `SKEL`): spring joint chains and
+///   sphere/capsule body colliders ([`crate::anim::SpringRig`]). Not read by
+///   the T&L; skipped by older readers.
 pub const TMDL_MAGIC: &[u8; 4] = b"TMDL";
 
 /// The body of the first section `tag` of a TMDL blob, if any (sections
@@ -288,6 +291,10 @@ pub struct Mesh<'a> {
     /// `JBND`: the section body, `u32 count` first (empty: none baked),
     /// checked once at parse.
     joint_bounds: &'a [u8],
+    /// `SPRG` (issue #399): spring joint chains and body colliders (empty:
+    /// none baked), checked once at parse. Compiled out of N64.
+    #[cfg(not(target_os = "none"))]
+    springs: &'a [u8],
     /// Every vertex color has alpha 255 (checked once, at parse).
     opaque: bool,
     /// Every normal has unit length (checked once, at parse): the
@@ -329,8 +336,9 @@ struct Skeleton<'a> {
     /// inertial offsets and additive references kept across frames.
     cache: &'a [PoseCacheEntry],
     /// The pose the game gave as matrices ([`Mesh::with_joints`]), which
-    /// wins over any clip. Not in a console build.
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    /// wins over any clip. Compiled in for PC, Web and 3DS (`horizon`); out
+    /// of N64 (`none`).
+    #[cfg(not(target_os = "none"))]
     given: Option<&'a [Mat34]>,
 }
 
@@ -684,6 +692,8 @@ impl<'a> Mesh<'a> {
             submeshes: &[],
             markers: &[],
             joint_bounds: &[],
+            #[cfg(not(target_os = "none"))]
+            springs: &[],
             opaque: true,
             unit_normals: true,
             axis_normals: true,
@@ -872,6 +882,18 @@ impl<'a> Mesh<'a> {
                         skel.helpers = body;
                     }
                 }
+                b"SPRG" => {
+                    #[cfg(not(target_os = "none"))]
+                    {
+                        let Some(skel) = mesh.skeleton else {
+                            return Err(MeshError::BadSection);
+                        };
+                        if crate::anim::SpringRig::parse(body, skel.joint_count).is_none() {
+                            return Err(MeshError::BadSection);
+                        }
+                        mesh.springs = body;
+                    }
+                }
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
@@ -945,7 +967,7 @@ impl<'a> Mesh<'a> {
                 helpers: k.helpers.get(blob),
                 poses: &[],
                 cache: &[],
-                #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+                #[cfg(not(target_os = "none"))]
                 given: None,
             }),
             uvs: l.uvs.map(|u| u.get(blob).as_chunks().0),
@@ -962,6 +984,8 @@ impl<'a> Mesh<'a> {
             submeshes: l.submeshes.get(blob).as_chunks().0,
             markers: &[],
             joint_bounds: &[],
+            #[cfg(not(target_os = "none"))]
+            springs: &[],
             opaque: l.opaque,
             unit_normals: l.unit_normals,
             axis_normals: l.axis_normals,
@@ -1003,7 +1027,11 @@ impl<'a> Mesh<'a> {
         });
         // Where `with_markers` looks for them: after everything else.
         let named = (*self).with_markers(blob);
-        for (tag, body) in [(b"MRKR", named.markers), (b"JBND", named.joint_bounds)] {
+        for (tag, body) in [
+            (b"MRKR", named.markers),
+            (b"JBND", named.joint_bounds),
+            (b"SPRG", named.springs),
+        ] {
             if !body.is_empty() {
                 keep(tag);
                 keep(&(body.len() as u32).to_le_bytes());
@@ -1025,8 +1053,8 @@ impl<'a> Mesh<'a> {
         }
     }
 
-    /// This mesh with its markers and joint boxes (`MRKR`, `JBND`) read
-    /// from `blob`, the bytes it was laid out from. [`MeshLayout`] keeps
+    /// This mesh with its markers, joint boxes and spring chains (`MRKR`,
+    /// `JBND`, `SPRG`) read from `blob`, the bytes it was laid out from. [`MeshLayout`] keeps
     /// no span for them (a layout is held per model and per memo slot on
     /// the consoles, whose heap is tight; #216 took a field out for the
     /// same reason), so [`from_layout`](Self::from_layout) leaves both
@@ -1054,6 +1082,8 @@ impl<'a> Mesh<'a> {
             match &blob[at..at + 4] {
                 b"MRKR" => self.markers = body,
                 b"JBND" => self.joint_bounds = body,
+                #[cfg(not(target_os = "none"))]
+                b"SPRG" => self.springs = body,
                 _ => {}
             }
             at += 8 + len;
@@ -1248,7 +1278,7 @@ impl<'a> Mesh<'a> {
             helpers: &[],
             poses: &[],
             cache: &[],
-            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            #[cfg(not(target_os = "none"))]
             given: None,
         })
     }
@@ -1500,7 +1530,7 @@ impl<'a> Mesh<'a> {
     /// `sphere` as its bounds: the baked ones are another pose's. The mesh as
     /// it was without a skeleton, or when the counts differ. Call it after
     /// [`with_submesh`](Self::with_submesh), whose bounds it replaces.
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[cfg(not(target_os = "none"))]
     pub fn with_joints(mut self, joints: &'a [Mat34], sphere: (Vec3, f32)) -> Mesh<'a> {
         if let Some(s) = &mut self.skeleton
             && s.joint_count == joints.len()
@@ -1515,7 +1545,7 @@ impl<'a> Mesh<'a> {
     /// joint's own space at the bind pose; `None` for a joint that moves
     /// none. [`posed_sphere`] of it bounds the mesh in any pose. Walks every
     /// vertex: once per model.
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[cfg(not(target_os = "none"))]
     pub fn joint_reach(&self, out: &mut [Option<(Vec3, Vec3)>]) -> usize {
         let Some(skel) = self.skeleton else {
             return 0;
@@ -1540,7 +1570,7 @@ impl<'a> Mesh<'a> {
     }
 
     /// Joint `j`'s inverse bind matrix, as baked.
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    #[cfg(not(target_os = "none"))]
     fn inverse_bind(skel: &Skeleton, j: usize) -> Mat34 {
         let at = j * JOINT_BYTES + 4;
         let mut inv = Mat34::IDENTITY;
@@ -1660,7 +1690,7 @@ impl<'a> Mesh<'a> {
             out.len(),
             skel.joint_count
         );
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        #[cfg(not(target_os = "none"))]
         if let Some(given) = skel.given {
             out[..given.len()].copy_from_slice(given);
             return given.len();
@@ -2087,6 +2117,20 @@ impl<'a> Mesh<'a> {
         self
     }
 
+    /// The model's spring chains (`SPRG`, issue #399), `None` without any and
+    /// on the N64. Read by [`from_tmdl`](Self::from_tmdl), and from a layout by
+    /// [`with_markers`](Self::with_markers).
+    pub fn spring_rig(&self) -> Option<crate::anim::SpringRig<'a>> {
+        #[cfg(not(target_os = "none"))]
+        {
+            crate::anim::SpringRig::parse(self.springs, self.skeleton?.joint_count)
+        }
+        #[cfg(target_os = "none")]
+        {
+            None
+        }
+    }
+
     /// Clip byte offset + the two frames around `time` and the blend factor
     /// between them (`None` if the clip is not in this mesh).
     fn locate(skel: &Skeleton, clip: ClipId, time: f32) -> Option<ClipSample> {
@@ -2295,7 +2339,7 @@ impl<'a> Mesh<'a> {
 /// matrix per joint), from its [`Mesh::joint_reach`]: a skinned vertex lies
 /// between where its joints would put it, so around the joints' moved boxes
 /// it is never outside. `None` when no joint moves a vertex.
-#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+#[cfg(not(target_os = "none"))]
 pub fn posed_sphere(reach: &[Option<(Vec3, Vec3)>], joints: &[Mat34]) -> Option<(Vec3, f32)> {
     let mut all: Option<(Vec3, Vec3)> = None;
     for (m, b) in joints.iter().zip(reach) {
@@ -2318,7 +2362,7 @@ pub fn posed_sphere(reach: &[Option<(Vec3, Vec3)>], joints: &[Mat34]) -> Option<
 
 /// The sphere around a box, a hair over (the T&L culls one that only
 /// touches the view).
-#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+#[cfg(not(target_os = "none"))]
 pub fn box_sphere(lo: Vec3, hi: Vec3) -> (Vec3, f32) {
     let h = (hi - lo) * 0.5;
     (

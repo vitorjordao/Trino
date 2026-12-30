@@ -1,6 +1,6 @@
 //! Helper joints (issue #396, ADR 0114): procedural corrective joints
 //! (forearm twist, upper-arm counter-twist, elbow/knee/wrist/shoulder volume)
-//! evaluated in [`trino_core`] after the animation graph, layers and foot IK.
+//! evaluated after the animation graph, layers and foot IK.
 //!
 //! A helper joint is an ordinary joint in the model's `SKEL` that clips leave
 //! at rest. Its rule lives in TMDL `HLPR` and runs from the posed world
@@ -192,58 +192,10 @@ mod imp {
         }
     }
 
-    /// Inverse of an affine 3x4 matrix (identity if singular).
-    #[cfg_attr(target_os = "horizon", optimize(size))]
-    pub(crate) fn mat34_inverse(m: &Mat34) -> Mat34 {
-        let a = &m.m;
-        let c00 = a[1][1] * a[2][2] - a[1][2] * a[2][1];
-        let c01 = a[0][2] * a[2][1] - a[0][1] * a[2][2];
-        let c02 = a[0][1] * a[1][2] - a[0][2] * a[1][1];
-        let c10 = a[1][2] * a[2][0] - a[1][0] * a[2][2];
-        let c11 = a[0][0] * a[2][2] - a[0][2] * a[2][0];
-        let c12 = a[0][2] * a[1][0] - a[0][0] * a[1][2];
-        let c20 = a[1][0] * a[2][1] - a[1][1] * a[2][0];
-        let c21 = a[0][1] * a[2][0] - a[0][0] * a[2][1];
-        let c22 = a[0][0] * a[1][1] - a[0][1] * a[1][0];
-        let det = a[0][0] * c00 + a[0][1] * c10 + a[0][2] * c20;
-        if crate::scalar::abs(det) < 1e-20 {
-            return Mat34::IDENTITY;
-        }
-        let inv = 1.0 / det;
-        let r = [
-            [c00 * inv, c01 * inv, c02 * inv],
-            [c10 * inv, c11 * inv, c12 * inv],
-            [c20 * inv, c21 * inv, c22 * inv],
-        ];
-        let (tx, ty, tz) = (a[0][3], a[1][3], a[2][3]);
-        Mat34 {
-            m: [
-                [
-                    r[0][0],
-                    r[0][1],
-                    r[0][2],
-                    -(r[0][0] * tx + r[0][1] * ty + r[0][2] * tz),
-                ],
-                [
-                    r[1][0],
-                    r[1][1],
-                    r[1][2],
-                    -(r[1][0] * tx + r[1][1] * ty + r[1][2] * tz),
-                ],
-                [
-                    r[2][0],
-                    r[2][1],
-                    r[2][2],
-                    -(r[2][0] * tx + r[2][1] * ty + r[2][2] * tz),
-                ],
-            ],
-        }
-    }
-
     /// Extract the rotation of an affine matrix as a unit quaternion, using
     /// the core's accurate deterministic `trig::sqrt`.
     #[cfg_attr(target_os = "horizon", optimize(size))]
-    pub(crate) fn quat_from_mat34(m: &Mat34) -> Quat {
+    fn quat_from_mat34(m: &Mat34) -> Quat {
         let unit = |c: usize| {
             let v = Vec3::new(m.m[0][c], m.m[1][c], m.m[2][c]);
             let len = crate::trig::sqrt(v.dot(v));
@@ -360,7 +312,7 @@ mod imp {
             // `from`'s local rotation relative to its rest pose, derived from
             // the world matrices so foot IK and layers are both seen.
             let from_parent = parent_of(skel_joints, from).map_or(Mat34::IDENTITY, |p| world[p]);
-            let from_local = mat34_inverse(&from_parent).mul(&world[from]);
+            let from_local = from_parent.inverse().mul(&world[from]);
             let q_local = quat_from_mat34(&from_local);
             let (_, rest_q_from, _) = rd_trs(skel_joints, from);
             let mut q_rel = unit_quat(rest_q_from.conjugate() * q_local);
@@ -422,7 +374,7 @@ mod imp {
 
             // Propagate to any descendants of `target`.
             if ((target + 1)..joint_count).any(|d| parent_of(skel_joints, d) == Some(target)) {
-                let delta = new_world.mul(&mat34_inverse(&old_world));
+                let delta = new_world.mul(&old_world.inverse());
                 let mut inside = [false; POSE_JOINTS];
                 inside[target] = true;
                 for d in (target + 1)..joint_count {
@@ -439,7 +391,6 @@ mod imp {
 }
 
 #[cfg(not(target_os = "none"))]
-pub use imp::{check, count};
+pub(crate) use imp::solve;
 #[cfg(not(target_os = "none"))]
-#[allow(unused_imports)]
-pub(crate) use imp::{mat34_inverse, quat_from_mat34, solve};
+pub use imp::{check, count};

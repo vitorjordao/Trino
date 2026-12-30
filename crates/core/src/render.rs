@@ -1011,8 +1011,8 @@ pub trait Renderer {
     ///
     /// `None`, and nothing drawn or kept, when the model is not loaded or has
     /// no skeleton, `joints` is not one per joint, a number is NaN or
-    /// infinite, or the target takes no such pose: the consoles, where this
-    /// default answers, and the PC's console profiles.
+    /// infinite, or the target takes no such pose: the N64, where this
+    /// default answers, and its profile on the PC.
     fn push_joint_pose(
         &mut self,
         _model: ModelId,
@@ -1020,6 +1020,54 @@ pub trait Renderer {
         _bounds: Option<(crate::math::Vec3, crate::math::Vec3)>,
     ) -> Option<AnimRef> {
         None
+    }
+
+    /// `model`'s pose for a draw with `world`, its spring joints (issue #399,
+    /// ADR 0114) moved by `dt` seconds: the pose `anim` gives (graph, layers,
+    /// foot IK, helper joints), `springs` over it, and the result through
+    /// [`push_joint_pose`](Self::push_joint_pose). Once per character and
+    /// frame, after [`begin_frame`](Self::begin_frame); the answer goes in
+    /// [`ModelParams::anim`].
+    ///
+    /// At most [`Caps::max_spring_chains`] chains move. `anim` itself where
+    /// none does: a console without springs, a weight of 0, a model without a
+    /// `SPRG` section.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn pose_springs(
+        &mut self,
+        model: ModelId,
+        anim: Option<AnimRef>,
+        world: &crate::math3d::Mat34,
+        springs: &mut dyn crate::anim::SpringSim,
+        dt: f32,
+    ) -> Option<AnimRef> {
+        #[cfg(target_os = "none")]
+        let _ = (model, world, springs, dt);
+        #[cfg(not(target_os = "none"))]
+        {
+            let chains = self.caps().max_spring_chains as usize;
+            if chains == 0 {
+                return anim;
+            }
+            let mut joints = [crate::math3d::Mat34::IDENTITY; crate::render3d::POSE_JOINTS];
+            // (A weight of 0 still goes through, to start again after it, but
+            // without a pose.)
+            let n = match springs.weight() > 0.0 {
+                true => posed_joints(self, model, anim, &mut joints),
+                false => 0,
+            };
+            let mut moved = false;
+            self.inspect_model(model, &mut |mesh| {
+                if let Some(rig) = mesh.spring_rig() {
+                    springs.step(&rig, &mut joints[..n], world, dt, chains);
+                    moved = n > 0;
+                }
+            });
+            if moved && let Some(a) = self.push_joint_pose(model, &joints[..n], None) {
+                return Some(a);
+            }
+        }
+        anim
     }
 
     /// The model-space joint matrices this backend draws `model` with for

@@ -51,6 +51,7 @@ pub mod saves;
 pub mod scene_check;
 pub mod services;
 pub mod ship;
+pub mod springs;
 pub mod stamp;
 pub mod texture;
 pub mod tier;

@@ -513,6 +513,41 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   `Mesh("models/<name>")` uses it; `Caps::max_collision_tris` (N64 4096, 3DS 16 384) bounds
   a level's total, and `cargo xtask physics check` holds a scene to it.
 
+### Bending a character
+
+`cargo xtask model bend <models/x|file> [--platform p] [--clip c | --range [file]] [--pair a:b]
+[--sheet out.png] [--json] [--strict]` poses a baked character with the engine's own skinning
+and that platform's weights (four on the PC and the Web, two or one on the consoles), and
+measures what breaks. It changes nothing in the model.
+
+- **What it tries:** a range of motion (`assets/art/humanoid.rom.ron`, by VRM 1.0 joint names,
+  each joint alone in four steps, a fist and an arm twisted whole), every frame of every clip, and the
+  crossfades between every two clips. What it samples or skips, it says. A rig with other names
+  has a file of its own: `bend = { range = "art/x.rom.ron" }`, or `--range file`.
+- **What it measures:** the narrowest cut across a limb against the same cut at rest, triangles
+  turned inside out, squashed or stretched, borders that touch at rest and part, how deep a named part
+  goes into another, and feet under or over the ground.
+- **The floor:** halfway between two joints an angle t apart, linear blending leaves
+  cos(t / 2) of a bent limb's width and cos(t / 2)² of a twisted one's area. It is printed beside
+  each measure. At the floor, more loops do not help: a helper joint or less range does.
+- **`--sheet`** draws the worst pose of each joint from two sides, what broke in red.
+- **`--strict`** exits with 1 when something fails.
+
+A model's own settings are in the manifest. The bake does not read them:
+
+```toml
+[models.lamplighter]
+file = "models/lamplighter.glb"
+bend = { pairs = [["coat", "*Leg"]], airborne = ["jump"], limits = { reason = "the coat's hem is loose", max_penetration = 0.01 } }
+```
+
+A pair names submesh materials (with `submeshes = true`), joints or globs of them: the first
+must not go into the second. `airborne` lists the clips that may leave the ground. `limits`
+needs its `reason`. Poses made by game code (IK, ragdolls, `push_joint_pose`) are not tested.
+
+In Blender, `bend_quads(obj, arm, pose)` (`tools/blender/bend_tools.py`) says what a pose does to
+the quads: how far their corners change, and the share left with one under 30° or over 150°.
+
 ## Animation graphs
 
 `assets/anim/<name>.anim.ron` (no manifest entry) bakes to the blob `anim/<name>` on every

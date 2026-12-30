@@ -24,3 +24,6 @@ hot-reload = []
 [dependencies]
 trino-core = { workspace = true }
 trino-game-api = { workspace = true }
+
+[dev-dependencies]
+trino-asset-pipeline = { workspace = true }

@@ -314,6 +314,11 @@ pub struct ModelDecl {
     /// they bake as markers (`MRKR`) whenever the file has any.
     #[serde(default)]
     pub joint_bounds: bool,
+    /// Deformation check settings (`cargo xtask model bend`, issue #393):
+    /// part pairs, optional ROM file, and limit overrides with a mandatory
+    /// `reason`. Never read by the model bake (changes zero baked bytes).
+    #[serde(default)]
+    pub bend: Option<crate::bend::BendDecl>,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -666,6 +671,10 @@ impl Manifest {
             .and_then(|_| manifest.check_memory())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for (name, m) in &manifest.models {
+            if let Some(bend) = &m.bend {
+                bend.validate()
+                    .map_err(|e| format!("{}: model `{name}`: bend: {e}", path.display()))?;
+            }
             if let Some(k) = m.skinning.as_deref()
                 && !matches!(k, "rigid" | "smooth" | "smooth4")
             {

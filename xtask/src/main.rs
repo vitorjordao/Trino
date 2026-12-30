@@ -25,6 +25,7 @@ mod i18n;
 mod impostor;
 mod install;
 mod model;
+mod model_bend;
 mod n3ds;
 mod n3ds_cia;
 mod n3ds_saves;
@@ -316,6 +317,12 @@ commands:
   model inspect <file> [--fps N] [--once a,b] [--anim] [--json]
                        bake a .glb/.gltf/.prim.ron like the engine and report
                        tris, joints, clips, bounds, N64 budget (art gate)
+  model bend <models/x|file> [--platform p] [--clip c | --range [file]]
+             [--pair a:b] [--sheet out.png] [--json] [--strict]
+                       bend a baked character through a range of motion, its
+                       clips and crossfades: limbs that thin (beside what
+                       linear blending leaves), folds, borders that open,
+                       parts that cross, feet that sink or float
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips

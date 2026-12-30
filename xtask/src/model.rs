@@ -20,8 +20,11 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let ["pose", model, rest @ ..] = args {
         return pose(root, model, rest);
     }
+    if let ["bend", rest @ ..] = args {
+        return crate::model_bend::run(root, rest);
+    }
     let ["inspect", file, rest @ ..] = args else {
-        eprintln!("{USAGE}");
+        eprintln!("{USAGE}\n{}", crate::model_bend::USAGE);
         return ExitCode::FAILURE;
     };
     // `models/<name>`: the manifest's master and bake options.

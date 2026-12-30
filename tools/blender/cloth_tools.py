@@ -180,7 +180,7 @@ def coat(body, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, offset=
 
     # The opening: the columns nearest to the middle of the front.
     co, faces, reg, _ = _read(body)
-    legs = _legs(co, faces, reg)
+    legs, lines = _legs(co, faces, reg), {}
     cols = _columns(body, t) if open_front else {}
 
     pts, fs, rs, used, nrm = _taken(body, regions, offset, None, grow)
@@ -207,16 +207,29 @@ def coat(body, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, offset=
         _inside(q, tail, normals, thick, name, lining)
         for loop in loops[1:]:
             _hem(q, [loop], "hem", thick, normals)
-        for line in _split(rest, set(neck) if collar else set()):
+        parts = _split(rest, set(neck) if collar else set())
+        for line in parts:
             _hem(q, [line], "hem", thick, normals, closed=False)
+        fronts = {}  # from the neck to the hem, for `trim`
+        for end in (0, -1):
+            down = [r[end] for r in tail]
+            up = next((l for l in parts if down[0] in (l[0], l[-1])), [down[0]])
+            up = up if up[-1] == down[0] else up[::-1]
+            fronts["front_l" if q.v[down[-1]][0] > 0 else "front_r"] = up + down[1:]
+        lines = {**fronts, "bottom": tail[-1]}
     else:
         loops.sort(key=lambda l: np.mean([q.v[i][2] for i in l]))
         tail = _tail(q, loops[0], normals, length, rows, flare * k, folds, depth * k, seed, f"{name}_tail", thick, True, legs, offset + thick)
         _inside(q, tail, normals, thick, name, lining, closed=True)
         for loop in loops[1:]:
             _hem(q, [loop], "hem", thick, normals)
+        lines["bottom"] = tail[-1]
+    lines = {n: [q.v[i] for i in l] for n, l in lines.items()}
     o = q.object(name)
     o["trino_layer"] = name
+    co = _read(o)[0]
+    o["trino_lines"] = json.dumps({n: [int(np.argmin(((co - p) ** 2).sum(1))) for p in l] for n, l in lines.items()})
+    o["trino_tail"] = json.dumps({"top": float(max(p[2] for p in (q.v[i] for i in tail[0]))), "length": float(length), "open": bool(open_front)})
     return o
 
 
@@ -432,3 +445,167 @@ def clearance(garment_obj, body, below=0.0):
         if d < worst:
             worst, at = d, [round(x, 4) for x in (eb.matrix_world @ p)]
     return {"cm": round(worst * 100, 2), "at": at, "inside": int(inside)}
+
+
+def trim(o, line, width=0.012, thick=0.0025, inset=0.0, name="trim", outer=None):
+    """A band along one of a coat's lines (`o["trino_lines"]`) or a list of
+    vertices, lying on its outer side: an edging, a placket, a hem in another color."""
+    co, faces, reg, nrm = _read(o)
+    ids = json.loads(o["trino_lines"])[line] if isinstance(line, str) else list(line)
+    P, N, on = co[ids], [], set(ids)
+    tan = np.gradient(P, axis=0)
+    tan /= np.linalg.norm(tan, axis=1, keepdims=True) + 1e-9
+    skip = ("hem", "_lining")
+    inward = []
+    for k, i in enumerate(ids):
+        near = [f for f, r in zip(faces, reg) if i in f and not r.endswith(skip)]
+        n = np.sum([np.cross(co[f[1]] - co[f[0]], co[f[-1]] - co[f[0]]) for f in near], axis=0)
+        n = n / (np.linalg.norm(n) + 1e-12)
+        d = np.mean([co[list(f)].mean(0) for f in near], axis=0) - P[k]
+        d = d - n * np.dot(d, n) - tan[k] * np.dot(d, tan[k])
+        inward.append(d / (np.linalg.norm(d) + 1e-12))
+        N.append(n)
+    tree = BVHTree.FromPolygons([Vector(c) for c in co], [f for f, r in zip(faces, reg) if not r.endswith(skip)])
+    q, rings = Quads(), []
+    for p, n, d in zip(P, N, inward):
+        a, b = p + d * inset, p + d * (inset + width)
+        hit = tree.find_nearest(Vector(b))[0]
+        b = np.array(hit) if hit is not None else b
+        rings.append(q.add([a - n * 0.0005, a + n * thick, b + n * thick, b - n * 0.0005]))
+    for a, b in zip(rings, rings[1:]):
+        q.bridge(a, b, name)
+    q.face(rings[0], name)
+    q.face(rings[-1][::-1], name)
+    out = q.object(name)
+    out["trino_layer"] = name
+    return out
+
+
+# ---- weights and the joints of what hangs -----------------------------------
+def copy_weights(o, source, only=None, limit=4):
+    """Weights from the nearest point of `source`'s surface (a list is fine),
+    mixed from the corners of the face it is on. A garment bends as what is
+    under it does. `only`: the vertices to do."""
+    objs = source if isinstance(source, (list, tuple)) else [source]
+    rows, vs, fs = [], [], []
+    for s in objs:
+        names = [g.name for g in s.vertex_groups]
+        co, f, _, _ = _read(s)
+        fs += [tuple(i + len(vs) for i in p) for p in f]
+        vs += [Vector(c) for c in co]
+        rows += [{names[g.group]: g.weight for g in v.groups if g.weight > 0} for v in s.data.vertices]
+    tree = BVHTree.FromPolygons(vs, fs)
+    co = _read(o)[0]
+    for i in (range(len(co)) if only is None else only):
+        c, _, k, _ = tree.find_nearest(Vector(co[i]))
+        w = np.array([1.0 / ((vs[j] - c).length + 1e-5) ** 2 for j in fs[k]])
+        mix = {}
+        for j, a in zip(fs[k], w / w.sum()):
+            for n, x in rows[j].items():
+                mix[n] = mix.get(n, 0) + a * x
+        _give(o, i, mix, limit)
+
+
+def _give(o, i, mix, limit=4):
+    best = sorted(mix.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
+    total = sum(w for _, w in best) or 1.0
+    for g in list(o.data.vertices[i].groups):
+        o.vertex_groups[g.group].remove([i])
+    for n, w in best:
+        if w / total > 0.004:
+            (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
+
+
+def tail_joints(o, chains=6, links=3, parent="hips"):
+    """Chains of joints down a coat's or a skirt's tail: {name: {head, tail,
+    parent}}, named `cloth_<garment>_<chain>_<link>` from the front's left edge
+    around the back to the right one. A chain is what a spring turns (#399)."""
+    info = json.loads(o["trino_tail"])
+    rows = _tail_rows(o)
+    J, name = {}, o["trino_layer"]
+    for c in range(chains):
+        prev = parent
+        pts = [_along(r, (c / (chains - 1)) if info["open"] else c / chains, not info["open"]) for r in rows]
+        zs = np.linspace(0, len(rows) - 1, links + 1)
+        at = [pts[int(z)] * (1 - z % 1) + pts[min(int(z) + 1, len(rows) - 1)] * (z % 1) for z in zs]
+        for k in range(links):
+            n = f"cloth_{name}_{c}_{k + 1}"
+            J[n] = {"head": at[k].tolist(), "tail": at[k + 1].tolist(), "parent": prev, "kind": "spring"}
+            prev = n
+    return J
+
+
+def _tail_rows(o):
+    """The tail's outer vertices by row, each in order around from the front's left."""
+    co, faces, reg, _ = _read(o)
+    ids = np.array(sorted({i for f, r in zip(faces, reg) if r.endswith("_tail") for i in f}))
+    mid = co[ids].mean(0)
+    top = json.loads(o["trino_tail"])
+    turn = lambda p: math.atan2(p[0] - mid[0], -(p[1] - mid[1])) % (2 * math.pi)
+    n = len({round(turn(co[i]), 3) for i in ids if co[i][2] < co[ids][:, 2].min() + 1e-3})
+    order = ids[np.argsort(-co[ids][:, 2], kind="stable")]
+    rows = len(order) // n
+    # The first row is the waist's own, not level: the last ones are, so count from below.
+    out = [order[len(order) - (k + 1) * n: len(order) - k * n] for k in range(rows)][::-1]
+    return [np.array(sorted((co[i] for i in r), key=turn)) for r in out]
+
+
+def _along(row, u, closed):
+    row = np.vstack([row, row[:1]]) if closed else row
+    k = u * (len(row) - 1)
+    i = min(int(k), len(row) - 2)
+    return row[i] * (1 - (k - i)) + row[i + 1] * (k - i)
+
+
+def tail_weights(o, J, hold=0.22, parent="hips"):
+    """The tail's weights on its chains: the two chains beside a point and the
+    link at its height; the top `hold` of it stays with the hips."""
+    co, faces, reg, _ = _read(o)
+    info, name = json.loads(o["trino_tail"]), o["trino_layer"]
+    ids = sorted({i for f, r in zip(faces, reg) if r.endswith(("_tail", "_lining")) for i in f}
+                 | {i for f, r in zip(faces, reg) if r == "hem" for i in f if co[i][2] < info["top"] - 0.02 * info["length"]})
+    chains = 1 + max(int(n.split("_")[-2]) for n in J if n.startswith(f"cloth_{name}_"))
+    links = 1 + max(int(n.split("_")[-1]) for n in J if n.startswith(f"cloth_{name}_")) - 1
+    lines = [np.array([J[f"cloth_{name}_{c}_{k + 1}"]["head"] for k in range(links)] + [J[f"cloth_{name}_{c}_{links}"]["tail"]]) for c in range(chains)]
+    for i in ids:
+        p = co[i]
+        u = float(np.clip((info["top"] - p[2]) / info["length"], 0, 1))
+        at = [np.array([np.interp(-p[2], -l[:, 2], l[:, a]) for a in range(3)]) for l in lines]
+        ang = [math.atan2(a[0], -a[1]) % (2 * math.pi) for a in at]
+        mine = math.atan2(p[0], -p[1]) % (2 * math.pi)
+        if info["open"]:
+            c = int(np.clip(np.searchsorted(ang, mine) - 1, 0, chains - 2))
+            pair, w = (c, c + 1), float(np.clip((mine - ang[c]) / (ang[c + 1] - ang[c]), 0, 1))
+        else:
+            c = max((k for k in range(chains) if ang[k] <= mine + 1e-6), key=lambda k: ang[k], default=chains - 1)
+            n = (c + 1) % chains
+            span = (ang[n] - ang[c]) % (2 * math.pi)
+            pair, w = (c, n), float(np.clip(((mine - ang[c]) % (2 * math.pi)) / span, 0, 1))
+        w = w * w * (3 - 2 * w)
+        own = float(np.clip((u - 0.04) / hold, 0, 1))
+        own = own * own * (3 - 2 * own)
+        x = float(np.clip(u * links - 0.5, 0, links - 1))  # the middle of a link is all its own
+        k0, f = int(min(x, links - 1)), x - int(min(x, links - 1))
+        f = float(np.clip((f - 0.25) / 0.5, 0, 1))
+        mix = {parent: 1 - own}
+        for ch, cw in zip(pair, (1 - w, w)):
+            mix[f"cloth_{name}_{ch}_{k0 + 1}"] = own * cw * (1 - f)
+            if k0 + 1 < links:
+                mix[f"cloth_{name}_{ch}_{k0 + 2}"] = own * cw * f
+        _give(o, i, mix, 4)
+    return ids
+
+
+def wear(o, body, J=None):
+    """All of a garment's weights: the body's under it, and its own chains
+    where it hangs. Do it before `hide_under` takes the skin away."""
+    copy_weights(o, body)
+    if J:
+        tail_weights(o, J)
+
+
+def rigid(o, joint):
+    """One joint for a whole object: a button, a buckle, a bag."""
+    for g in list(o.vertex_groups):
+        o.vertex_groups.remove(g)
+    o.vertex_groups.new(name=joint).add(range(len(o.data.vertices)), 1.0, 'REPLACE')

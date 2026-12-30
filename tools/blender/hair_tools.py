@@ -285,15 +285,20 @@ def hair(head, t, style, tier="full", seed=1, kind="locks", name="hair"):
         curves = [{**g, "width": g["width"] * 1.7} for i, g in enumerate(curves) if i % 3 == 1]
     elif tier == "low":
         curves = [{**g, "width": g["width"] * 1.3} for i, g in enumerate(curves) if i % 2 == 0]
+    loose = [g for i, l in enumerate(style.get("loose", ())) for g in [_loose(_Skull(head, t), l, i)]]
     if kind == "cards" and tier == "full":
         cards(q, curves, seed=seed)
     else:
         locks(q, curves, segs={"full": 5, "low": 3, "parts": 2}[tier])
+    for i, g in enumerate(loose):
+        locks(q, [g], segs={"full": 7, "low": 4, "parts": 3}[tier], name=f"lock_{i + 1}")
     s, cap = _Skull(head, t), {i for f, r in zip(q.f, q.r) if q.names[r] == "scalp_cap" for i in f}
     for i in range(len(q.v)):  # a wide lock's edges may dip where its middle doesn't
         if i not in cap:
             q.v[i] = tuple(float(c) for c in s.push(np.asarray(q.v[i]), 0.0015))
     o = q.object(name)
+    if loose:
+        o["trino_locks"] = json.dumps([_resample(g, 3)["points"].tolist() for g in loose])
     if getattr(q, "uv", None):
         uv = o.data.uv_layers.new(name="UVMap")
         for p in o.data.polygons:
@@ -305,6 +310,72 @@ def hair(head, t, style, tier="full", seed=1, kind="locks", name="hair"):
             s = q.shade.get(i, 0.62)
             col.data[i].color = (s, s, s, 1)
     return o
+
+
+def _loose(s, l, i):
+    """One lock that stands free: from `root` (azimuth, elevation in degrees)
+    through `through` to the tip, both in heads from the middle (left, front, up)."""
+    p, n = s.surface(s.out(*l["root"]))
+    at = [np.asarray(p, float)] + [s.center + np.array([q[0], -q[1], q[2]]) * s.H for q in l["through"]]
+    k = np.linspace(0, len(at) - 1, 10)
+    pts = []
+    for x in k:  # Catmull-Rom through them
+        j = min(int(x), len(at) - 2)
+        a, b, c, d, w = at[max(0, j - 1)], at[j], at[j + 1], at[min(len(at) - 1, j + 2)], x - j
+        pts.append(0.5 * (2 * b + (c - a) * w + (2 * a - 5 * b + 4 * c - d) * w ** 2 + (3 * b - a - 3 * c + d) * w ** 3))
+    pts = np.array(pts)
+    out = pts - s.center
+    return {"area": f"lock_{i + 1}", "points": pts, "normals": out / np.linalg.norm(out, axis=1, keepdims=True), "width": l.get("width", 0.12) * s.H, "free": True}
+
+
+def lock_joints(o, links=2, parent="head"):
+    """Joints down each loose lock: `hair_lock_<n>_<link>`, for springs (#399)."""
+    J = {}
+    for i, pts in enumerate(json.loads(o.get("trino_locks", "[]"))):
+        P = np.asarray(pts)
+        at = [P[int(k)] * (1 - k % 1) + P[min(int(k) + 1, len(P) - 1)] * (k % 1) for k in np.linspace(0, len(P) - 1, links + 1)]
+        prev = parent
+        for k in range(links):
+            n = f"hair_lock_{i + 1}_{k + 1}"
+            J[n] = {"head": at[k].tolist(), "tail": at[k + 1].tolist(), "parent": prev, "kind": "spring"}
+            prev = n
+    return J
+
+
+def hair_weights(o, J=None, parent="head"):
+    """All of it on the head, and the loose locks on their joints."""
+    names = json.loads(o["trino_regions"])
+    reg = [names[a.value] for a in o.data.attributes["region"].data]
+    for g in list(o.vertex_groups):
+        o.vertex_groups.remove(g)
+    o.vertex_groups.new(name=parent).add(range(len(o.data.vertices)), 1.0, 'REPLACE')
+    J = J or {}
+    locks_ = {}
+    for p in o.data.polygons:
+        if reg[p.index].startswith("lock_"):
+            locks_.setdefault(reg[p.index][5:], set()).update(p.vertices)
+    for l, ids in locks_.items():
+        chain = [n for n in J if n.startswith(f"hair_lock_{l}_")]
+        if not chain:
+            continue
+        P = np.array([J[n]["head"] for n in chain] + [J[chain[-1]]["tail"]])
+        for i in ids:
+            p = np.array(o.data.vertices[i].co)
+            best = (9.0, 0.0)
+            for k in range(len(chain)):
+                d = P[k + 1] - P[k]
+                w = float(np.clip(np.dot(p - P[k], d) / np.dot(d, d), 0, 1))
+                best = min(best, (float(np.linalg.norm(P[k] + d * w - p)), k + w))
+            x = best[1]
+            mix = {parent: max(0.0, 1 - x / 0.35)}
+            for k, n in enumerate(chain):  # a tent about the middle of each link, the last one flat
+                w = max(0.0, 1 - abs(x - (k + .5))) if k + 1 < len(chain) or x < k + .5 else 1.0
+                mix[n] = (1.0 if k == 0 and x < .5 else w) * (1 - mix[parent])
+            total = sum(mix.values())
+            o.vertex_groups[parent].remove([i])
+            for n, w in mix.items():
+                if w / total > 0.004:
+                    (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
 
 
 def _corner_uv(q, p, k, c):

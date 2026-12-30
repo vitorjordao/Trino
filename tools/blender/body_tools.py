@@ -1042,7 +1042,7 @@ def body_parts(t):
     T = np.asarray(t["torso"])
     at = lambda z: [float(np.interp(z, T[:, 0], T[:, c])) for c in (1, 2, 3)]
     waist, chest, sh, neck = lm["waist"][2], lm["armpit_l"][2], lm["shoulder_l"][2], lm["neck"][2]
-    rows = [(waist - 0.02 * k, 0.96), (chest - 0.02 * k, 1.0), (sh + 0.004 * k, 1.06), (neck + 0.012 * k, 0.94)]
+    rows = [(waist - 0.02 * k, 0.96), (chest - 0.02 * k, 1.0), (sh + 0.004 * k, 1.12), (neck + 0.012 * k, 0.94)]
     trunk = [ell(z, *[v * (m if i < 2 else 1) for i, v in enumerate(at(z))]) for z, m in rows]
     trunk.append(ell(lm["neck_top"][2] + 0.035 * t["head_scale"], *[v * 0.88 for v in at(neck + 0.012 * k)[:2]], lm["neck_top"][1]))
     out.append(_piece(trunk, "torso", "chest"))
@@ -1062,7 +1062,7 @@ def body_parts(t):
         limb = lambda a, b, r0, r1, o0, o1: [sec(a + (b - a) * o0, b - a, r0[0] * g, r0[1] * g, 5), sec(a + (b - a) * o1, b - a, r1[0] * g, r1[1] * g, 5)]
         ua, fa, th, sn = t["upper_arm"], t["forearm"], t["thigh"], t["shin"]
         a = P["elbow_l"] - P["shoulder_l"]
-        top = sec(P["shoulder_l"] + a * 0.05 - np.array([0, 0, 0.012 * k]), _unit(a) + np.array([0.9 * s, 0, 0]), ua[0][1] * g, ua[0][2] * g, 5)
+        top = sec(P["shoulder_l"] - a * 0.10 - np.array([0, 0, 0.020 * k]), _unit(a) + np.array([0.9 * s, 0, 0]), ua[0][1] * g * 1.12, ua[0][2] * g * 1.05, 5)
         out.append(_piece([top, limb(P["shoulder_l"], P["elbow_l"], ua[1][1:], t["elbow"], 0.0, 1.06)[1]], f"{side}_upper_arm", f"{side}UpperArm"))
         out.append(_piece(limb(P["elbow_l"], P["wrist_l"], fa[1][1:], t["wrist"], -0.04, 1.03), f"{side}_forearm", f"{side}LowerArm"))
         wr, along, wide, back = _hand_frame(t, s)

@@ -169,6 +169,9 @@ pub struct Caps {
     /// time per draw, `perf::N64_COST.us_per_ik_draw`): a game turns it on
     /// for one character with `FootIk::force`.
     pub anim_ik: bool,
+    /// How a face shows ([`crate::anim::face`], issue #397): joints on the
+    /// PC and the Web, drawings on the consoles.
+    pub face_tier: crate::anim::face::FaceTier,
     /// What one pose may hold (issue #112, [`crate::anim::AnimLayers`]):
     /// layers with joint masks, and clip samples. The base N64 keeps #65's
     /// one layer of three clips; the Expansion Pak and the 3DS take two
@@ -442,6 +445,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Blob,
         stereo: false,
         anim_ik: false,
+        face_tier: crate::anim::face::FaceTier::Cells,
         anim_layers: crate::anim::AnimLayers::AREF,
         post_tier: crate::post::PostTier::Baked,
         max_planar_shadows: 2,
@@ -521,6 +525,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Planar,
         stereo: true,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Cells,
         anim_layers: crate::anim::AnimLayers {
             layers: 2,
             clips: 6,
@@ -601,6 +606,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Map,
         stereo: false,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Joints,
         anim_layers: crate::anim::AnimLayers::MAX,
         post_tier: crate::post::PostTier::Full,
         max_planar_shadows: 255,
@@ -669,6 +675,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Map,
         stereo: false,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Joints,
         anim_layers: crate::anim::AnimLayers::MAX,
         post_tier: crate::post::PostTier::Full,
         max_planar_shadows: 255,

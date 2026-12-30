@@ -1298,6 +1298,19 @@ impl Renderer for N3dsRenderer {
         unsafe { ffi::trino_sprite_blit(entry.ptr, &blit) }
     }
 
+    fn camera_eye(&self) -> Option<trino_core::Vec3> {
+        // (A stereo recording holds the frame's camera in its commands.)
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    StereoCmd::Camera(c) => Some(c.eye),
+                    _ => None,
+                })
+            })
+            .flatten();
+        Some(recorded.unwrap_or(self.camera.eye))
+    }
+
     fn set_camera(&mut self, camera: &Camera3) {
         if let Some(r) = self.recording_state() {
             r.push(StereoCmd::Camera(*camera));

@@ -964,6 +964,59 @@ pub trait Renderer {
     /// Backends without 3D content may keep the default no-op.
     fn set_camera(&mut self, _camera: &crate::render3d::Camera3) {}
 
+    /// The camera's eye in the world (the last [`set_camera`](Self::set_camera)):
+    /// what a face measures its distance from. `None`: the backend keeps
+    /// none to show.
+    fn camera_eye(&self) -> Option<crate::math::Vec3> {
+        None
+    }
+
+    /// The pose for `model` with `face`'s expressions on top of `anim`
+    /// (issue #397, [`crate::anim::face`]), for [`ModelParams::anim`]. It
+    /// turns the face joints of `anim`'s pose and pushes the result
+    /// ([`push_joint_pose`](Self::push_joint_pose)), so ask again every
+    /// frame. `anim` itself where the target shows drawings
+    /// ([`crate::caps::Caps::face_tier`]), the camera is past the face's
+    /// distance from `world`'s head, or the model is not the rig's: then
+    /// nothing is evaluated or kept. `world` is the draw's model matrix.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn pose_face(
+        &mut self,
+        model: ModelId,
+        anim: Option<AnimRef>,
+        world: &crate::math3d::Mat34,
+        rig: &crate::anim::face::FaceRig<'_>,
+        face: &crate::anim::face::Face,
+    ) -> Option<AnimRef> {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = (model, world, rig, face);
+            anim
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        crate::anim::face::pose_face(self, model, anim, world, rig, face)
+    }
+
+    /// Draw `face`'s drawings on the cells tier (the consoles, the PC's
+    /// console profiles): the `eyes` and `mouth` plates, textured with the
+    /// cells the face shows now (the neutral ones past its distance), over
+    /// the model in the ordinary way; `params` for the rest (tint, shading).
+    /// The plates are modeled where they are on the character;
+    /// `head_world` is the head joint's world matrix
+    /// ([`joint_world`](Self::joint_world)). Draws nothing on the joints tier.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn draw_face_cells(
+        &mut self,
+        eyes: ModelId,
+        mouth: ModelId,
+        head_world: &crate::math3d::Mat34,
+        rig: &crate::anim::face::FaceRig<'_>,
+        face: &crate::anim::face::Face,
+        params: &ModelParams,
+    ) {
+        crate::anim::face::draw_face_cells(self, eyes, mouth, head_world, rig, face, params);
+    }
+
     /// Set the light (direction, colors, ambient) and fog used by
     /// subsequent `draw_model` calls. Persists across frames until changed;
     /// starts as [`crate::render3d::DEFAULT_LIGHT`].
@@ -1818,7 +1871,7 @@ pub trait Renderer {
 /// `None`): what [`Renderer::joint_world`] and [`Renderer::marker_world`]
 /// pose from.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn posed_joints<R: Renderer + ?Sized>(
+pub(crate) fn posed_joints<R: Renderer + ?Sized>(
     r: &R,
     model: ModelId,
     anim: Option<AnimRef>,

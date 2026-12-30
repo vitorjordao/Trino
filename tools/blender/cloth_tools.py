@@ -522,11 +522,12 @@ def copy_weights(o, source, only=None, limit=4):
 def _give(o, i, mix, limit=4):
     best = sorted(mix.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
     total = sum(w for _, w in best) or 1.0
+    kept = [(n, w) for n, w in best if w / total > 0.004] or best[:1]
+    total = sum(w for _, w in kept) or 1.0
     for g in list(o.data.vertices[i].groups):
         o.vertex_groups[g.group].remove([i])
-    for n, w in best:
-        if w / total > 0.004:
-            (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
+    for n, w in kept:
+        (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
 
 
 def tail_joints(o, chains=6, links=3, parent="hips"):

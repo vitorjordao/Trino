@@ -148,6 +148,18 @@ pub struct MaterialDef {
     /// poster): drawn over it, never fighting it for the depth buffer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decal: bool,
+    /// Per-draw alpha cutoff for opaque textured draws (hair cards, foliage;
+    /// ADR 0085 §6), 0.0..=1.0, written bare (`alpha_cutoff: 0.5`). Texels
+    /// below the cutoff are discarded, kept ones write depth and cast cutout
+    /// shadows on the PC and the Web; the consoles ignore it. A whole
+    /// model's: ignored on a submesh, water and liquids.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub alpha_cutoff: Option<f32>,
 }
 
 fn is_still(v: &(f32, f32)) -> bool {
@@ -373,6 +385,7 @@ impl Default for MaterialDef {
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
             decal: false,
+            alpha_cutoff: None,
         }
     }
 }
@@ -457,7 +470,27 @@ impl MaterialDef {
                     .into(),
             );
         }
+        if let Some(c) = self.alpha_cutoff {
+            if !(0.0..=1.0).contains(&c) {
+                out.push(format!("alpha_cutoff {c} is outside 0..=1"));
+            }
+            if self.liquid.is_some() {
+                out.push("alpha_cutoff does nothing on a liquid".into());
+            } else if self.water.is_some() {
+                out.push("alpha_cutoff does nothing on a water surface".into());
+            }
+        }
         out
+    }
+
+    /// Quantized alpha cutoff byte (`0..=255`) for `Renderer::set_alpha_cutoff`
+    /// (ADR 0085 §6), `None` when unset or on a water/liquid surface.
+    pub fn alpha_cutoff_byte(&self) -> Option<u8> {
+        if self.liquid.is_some() || self.water.is_some() {
+            return None;
+        }
+        self.alpha_cutoff
+            .map(trino_core::surface::alpha_cutoff_byte)
     }
 
     pub fn to_ron(&self) -> String {

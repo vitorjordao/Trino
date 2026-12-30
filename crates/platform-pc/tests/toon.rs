@@ -1794,3 +1794,46 @@ fn bench_20_toon_characters() {
         toon_ms - plain_ms
     );
 }
+
+/// A cut out draw keeps its bands and takes no hull (ADR 0115 §5): the hull has
+/// no texture, so it would outline a hair card's rectangle.
+#[test]
+fn a_cut_out_draw_takes_no_hull() {
+    let _gpu = gpu();
+    let Some(mut r) = headless(SimProfile::Native) else {
+        return;
+    };
+    r.upload_mesh(SUB_PAIR, submesh_pair());
+    let ramp = ToonSurface {
+        ramp: Some(SKIN),
+        outline: None,
+    };
+    let outlined = ToonSurface {
+        outline: Some(HullOutline {
+            color: Color::rgb(35, 22, 28),
+            px: 6.0,
+            ..HullOutline::DEFAULT
+        }),
+        ..ramp
+    };
+    for gpu_tnl in [true, false] {
+        r.set_hw_tnl(gpu_tnl);
+        let mut frame = |surf: ToonSurface, cutoff: Option<f32>| {
+            r.begin_frame(Color::rgb(90, 110, 140));
+            r.set_camera(&Camera3 {
+                eye: Vec3::new(0.0, 0.0, -3.0),
+                target: Vec3::ZERO,
+                ..Camera3::DEFAULT
+            });
+            r.set_light(&DEFAULT_LIGHT);
+            r.set_alpha_cutoff(cutoff);
+            let p = surf.over(&mut r, &ModelParams::DEFAULT);
+            r.draw_model_matrix(SUB_PAIR, &Mat34::IDENTITY, Material::VertexLit, &p);
+            r.end_frame();
+            r.read_offscreen()
+        };
+        let bands = frame(ramp, Some(0.5));
+        assert_ne!(frame(outlined, None), bands, "the hull draws without one");
+        assert_eq!(frame(outlined, Some(0.5)), bands, "gpu {gpu_tnl}");
+    }
+}

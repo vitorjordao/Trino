@@ -19,21 +19,6 @@ from mathutils import Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 
-def _read(o):
-    """(vertices, faces, region name of each face, unit normals of the vertices)."""
-    me = o.data
-    co = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get("co", co)
-    co = co.reshape(-1, 3)
-    names = json.loads(o.get("trino_regions", '["none"]'))
-    reg = np.zeros(len(me.polygons), int)
-    if "region" in me.attributes:
-        me.attributes["region"].data.foreach_get("value", reg)
-    n = np.empty(len(me.vertices) * 3)
-    me.vertices.foreach_get("normal", n)
-    return co, [tuple(p.vertices) for p in me.polygons], [names[r] for r in reg], n.reshape(-1, 3)
-
-
 def _stem(name):
     s, _, tail = name.rpartition("_")
     return s if s and tail in ("l", "r") else name
@@ -537,11 +522,12 @@ def copy_weights(o, source, only=None, limit=4):
 def _give(o, i, mix, limit=4):
     best = sorted(mix.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
     total = sum(w for _, w in best) or 1.0
+    kept = [(n, w) for n, w in best if w / total > 0.004] or best[:1]
+    total = sum(w for _, w in kept) or 1.0
     for g in list(o.data.vertices[i].groups):
         o.vertex_groups[g.group].remove([i])
-    for n, w in best:
-        if w / total > 0.004:
-            (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
+    for n, w in kept:
+        (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
 
 
 def tail_joints(o, chains=6, links=3, parent="hips"):

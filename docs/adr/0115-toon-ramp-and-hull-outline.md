@@ -1,7 +1,7 @@
 # ADR 0115: Stylized toon shading — bands of light and normal-extruded hull outlines
 
 Status: accepted (December 2026, #400, #190 item 2): core reference, TMDL `TOON`, PC and Web
-per-pixel bands and inverted-hull outlines, `material.ron`, TSCN v20, editor inspector, and
+per-pixel bands and inverted-hull outlines, `material.ron`, TSCN v21, editor inspector, and
 optional console baked hull (`outline_hull`).
 
 ## Context
@@ -78,14 +78,17 @@ the welded smooth normal (or falls back to the mesh normal), transforms it into 
 - The CPU T&L fallback (`cpu_tnl::JobKind::HullOutline`) runs the same math and emits back-face
   `ScreenTri`s before the main draw.
 
-### 5. Authoring, TSCN v20, and console baked hull
+### 5. Authoring, TSCN v21, and console baked hull
 
 - `material.ron` accepts bare `ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex)` and
   `outline: (color: "#2a1c20", px: 1.5, width: Vertex)` (hex `#rrggbb` or `(r, g, b)` triples;
   serialized bare with `serialize_with` so round-trips stay valid).
 - Resolved scenes populate `DrawItem::toon` on PC and Web only; console bakes/exports omit it.
-- Scenes containing a toon surface write `TOON_BLOCK = 0xFE` in the surfaces section and bump TSCN
-  to `TSCN_TOON_VERSION = 20` (v19 layout). Scenes without toon keep their exact previous version
+- Scenes containing a toon surface write `TOON_BLOCK = 0xFD` in the surfaces section and bump TSCN
+  to `TSCN_TOON_VERSION = 21` (v19 layout; v20 is the alpha cutoff's, ADR 0085 §6). The block
+  also holds the material's `alpha_cutoff`, so hair cards can be toon shaded;
+  such a draw takes the bands and no outline (the hull has no texture, so it would draw the card,
+  not the hair). Scenes without toon keep their exact previous version
   and bytes.
 - Consoles can opt into a static baked hull via `[models.*] outline_hull = { width_cm = 0.8,
   color = [r, g, b] }`, which appends a reversed-winding shell pushed along welded smooth normals
@@ -99,7 +102,7 @@ the welded smooth normal (or falls back to the mesh normal), transforms it into 
 - `crates/asset-pipeline/src/model.rs`: welded smooth normals ignoring edited shading normals,
   `outline_hull` shell triangles/joints, PC/Web vs console `options_for`.
 - `crates/scene/tests/toon.rs` & `tscn_ladder.rs`: bare `material.ron` hex round-trip, validation,
-  TSCN v20 ladder, console omission, codegen.
+  TSCN v21 ladder, console omission, codegen.
 - `crates/render-wgpu` `webgl2_shaders_translate_to_glsl_es_300`: every toon ramp and outline
   shader and its `blend::twin` translates to GLSL ES 3.00.
 - `crates/platform-pc/tests/toon.rs`: GPU vs CPU ray-cast reference (`<= 2/255`), one-edge

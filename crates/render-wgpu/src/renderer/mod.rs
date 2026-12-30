@@ -10056,7 +10056,9 @@ impl PcRenderer {
             && self.caps.light_tier == LightTier::PerPixel;
         let outline = surface
             .and_then(|t| t.outline)
-            .filter(|o| o.px > 0.0 && self.caps.toon)
+            // (The hull has no texture: it would draw a cut out card's whole
+            // outline, not its picture's.)
+            .filter(|o| o.px > 0.0 && self.caps.toon && self.alpha_cutoff.is_none())
             .map(|o| (params.layers, o));
         if ramp || outline.is_some() {
             // (An untextured or outline draw binds it: the toon numbers go with

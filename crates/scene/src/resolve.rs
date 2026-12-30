@@ -87,6 +87,9 @@ pub struct DrawItem {
     /// The stylized toon surface its model carries (a material's `ramp` and/or
     /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
     pub toon: Option<trino_core::ToonSurface>,
+    /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
+    /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
+    pub alpha_cutoff: Option<u8>,
 }
 
 impl DrawItem {
@@ -141,6 +144,9 @@ impl DrawItem {
             None
         };
         let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
+        if let Some(c) = self.alpha_cutoff {
+            r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
+        }
         match &self.model {
             Some((own, _)) if *own == model && !self.surfaces.is_empty() => r.draw_model_submeshes(
                 model,
@@ -150,6 +156,9 @@ impl DrawItem {
                 &self.surfaces,
             ),
             _ => r.draw_model_matrix(model, matrix, trino_core::Material::VertexLit, params),
+        }
+        if self.alpha_cutoff.is_some() {
+            r.set_alpha_cutoff(None);
         }
     }
 
@@ -720,6 +729,7 @@ impl DrawItem {
             surfaces: _,
             liquid: _,
             toon: _,
+            alpha_cutoff: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
         // one node more moves the numbers of those after it, the first
@@ -1030,19 +1040,24 @@ fn visit(
     let mut liquid = None;
     let mut toon = None;
     let mut own_liquid = false;
+    let mut alpha_cutoff = None;
     let model = model_c.map(|m| {
         params = match &m.material {
             Some(path) => match ctx.lib.materials.get(path) {
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
                     // The consoles' is `params` alone: their scenes store no
-                    // liquid or toon surface.
+                    // liquid, toon surface or alpha cutoff (`Caps::draw_modes`
+                    // is false).
                     let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
-                    if draws && m.materials.is_empty() {
-                        liquid = def.liquid_surface(m.tint);
-                        if liquid.is_none() {
-                            toon = def.toon_surface();
+                    if draws {
+                        if m.materials.is_empty() {
+                            liquid = def.liquid_surface(m.tint);
+                            if liquid.is_none() {
+                                toon = def.toon_surface();
+                            }
                         }
+                        alpha_cutoff = def.alpha_cutoff_byte();
                     }
                     def.params(m.tint)
                 }
@@ -1100,6 +1115,12 @@ fn visit(
             if def.uv_scroll != (0.0, 0.0) {
                 ctx.out.warnings.push(format!(
                     "{name}: material `{path}` scrolls its texture — a scroll is a whole \
+                     model's, it is ignored on a submesh"
+                ));
+            }
+            if def.alpha_cutoff.is_some() {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` sets alpha_cutoff — alpha_cutoff is a whole \
                      model's, it is ignored on a submesh"
                 ));
             }
@@ -1393,6 +1414,7 @@ fn visit(
         surfaces,
         liquid,
         toon,
+        alpha_cutoff,
     });
 
     if let Some(inst) = &e.prefab {

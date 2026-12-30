@@ -372,11 +372,12 @@ def hair_weights(o, J=None, parent="head"):
             for k, n in enumerate(chain):  # a tent about the middle of each link, the last one flat
                 w = max(0.0, 1 - abs(x - (k + .5))) if k + 1 < len(chain) or x < k + .5 else 1.0
                 mix[n] = (1.0 if k == 0 and x < .5 else w) * (1 - mix[parent])
-            total = sum(mix.values())
+            total = sum(mix.values()) or 1.0
+            kept = [(n, w) for n, w in mix.items() if w / total > 0.004]
+            total = sum(w for _, w in kept) or 1.0
             o.vertex_groups[parent].remove([i])
-            for n, w in mix.items():
-                if w / total > 0.004:
-                    (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
+            for n, w in kept:
+                (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w / total, 'REPLACE')
 
 
 def _corner_uv(q, p, k, c):

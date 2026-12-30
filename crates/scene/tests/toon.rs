@@ -1,4 +1,4 @@
-//! Stylized toon shading in `material.ron`, resolved scenes, TSCN v20 and
+//! Stylized toon shading in `material.ron`, resolved scenes, TSCN v21 and
 //! exported Rust code (issue #400, ADR 0115).
 
 use trino_core::scene::{BakedScene, TSCN_TOON_VERSION};
@@ -105,7 +105,7 @@ fn scene_with_toon() -> (Scene, Library) {
 }
 
 #[test]
-fn pc_and_web_bake_tscn_v20_toon_and_consoles_stay_plain() {
+fn pc_and_web_bake_tscn_v21_toon_and_consoles_stay_plain() {
     let (s, lib) = scene_with_toon();
     let want = ToonSurface {
         ramp: Some(Ramp {
@@ -146,5 +146,38 @@ fn pc_and_web_bake_tscn_v20_toon_and_consoles_stay_plain() {
         assert!(baked.node(0).toon().is_none());
         let (code, _) = codegen::to_rust_for(&s, &lib, target);
         assert!(!code.contains("SceneNode::toon"), "{code}");
+    }
+}
+
+/// Hair cards in a toon look: one material with both (ADR 0085 §6, ADR 0115).
+#[test]
+fn a_toon_material_keeps_its_alpha_cutoff_in_the_bake() {
+    let (s, mut lib) = scene_with_toon();
+    for (cutoff, byte) in [
+        (None, None),
+        (Some(0.0), Some(0)),
+        (Some(0.6), Some(153)),
+        (Some(1.0), Some(255)),
+    ] {
+        lib.materials.get_mut("materials/cel").unwrap().alpha_cutoff = cutoff;
+        let (blob, warns) = bake::to_tscn_for(&s, &lib, Target::Pc);
+        assert!(warns.is_empty(), "{warns:?}");
+        let blob: &'static [u8] = blob.leak();
+        let node = BakedScene::parse(blob).unwrap().node(0);
+        assert!(node.toon().is_some());
+        assert_eq!(node.alpha_cutoff_byte(), byte, "{cutoff:?}");
+        assert!(node.submesh_surfaces().is_none());
+        // A byte after the two is refused: the layout has room for a later field.
+        let toon = trino_core::scene::node_toon(&node.toon().unwrap(), byte);
+        let at = blob
+            .windows(toon.len())
+            .position(|w| w == toon)
+            .expect("the block as `node_toon` writes it");
+        let mut bad = blob.to_vec();
+        bad[at + toon.len() - 1] = 1;
+        let whole = BakedScene::parse(blob).unwrap();
+        assert!(whole.validate_surfaces().is_ok());
+        let bad = BakedScene::parse(bad.leak()).unwrap();
+        assert!(bad.validate_surfaces().is_err());
     }
 }

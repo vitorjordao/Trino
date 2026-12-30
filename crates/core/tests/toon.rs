@@ -271,7 +271,7 @@ fn scene_node_distinguishes_toon_liquid_and_submesh_blocks() {
         ramp: Some(Ramp::DEFAULT),
         outline: Some(HullOutline::DEFAULT),
     };
-    static TOON_BLK: [u8; trino_core::scene::NODE_SURFACES_BYTES] = node_toon(&TOON);
+    static TOON_BLK: [u8; trino_core::scene::NODE_SURFACES_BYTES] = node_toon(&TOON, None);
     static LIQ_BLK: [u8; trino_core::scene::NODE_SURFACES_BYTES] =
         node_liquid(&LiquidSurface::new(Liquid::DEFAULT));
     static SUB_BLK: [u8; trino_core::scene::NODE_SURFACES_BYTES] =

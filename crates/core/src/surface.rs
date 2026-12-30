@@ -100,6 +100,28 @@ pub fn multiply_encoded(dst: Color, src: Color) -> Color {
     Color::rgb(ch(dst.r, src.r), ch(dst.g, src.g), ch(dst.b, src.b))
 }
 
+/// Quantize a material's `alpha_cutoff` (0.0..=1.0) to the first alpha byte
+/// (0..=255) that is kept (ADR 0085): `0.0` → 0 (keep everything), `1.0` → 255
+/// (keep only 255), `NaN` → 128 (one half). Matches `render-wgpu`'s
+/// `first_kept` so a baked cutoff draws identically to `set_alpha_cutoff`.
+pub fn alpha_cutoff_byte(cutoff: f32) -> u8 {
+    if cutoff.is_nan() {
+        return 128;
+    }
+    let scaled = cutoff.clamp(0.0, 1.0) * 255.0 - 1e-3;
+    if scaled <= 0.0 {
+        return 0;
+    }
+    let whole = scaled as u8;
+    whole.saturating_add(((whole as f32) < scaled) as u8)
+}
+
+/// The `f32` passed to [`crate::Renderer::set_alpha_cutoff`] for a byte
+/// stored by [`alpha_cutoff_byte`]: round-trips every `0..=255` exactly.
+pub const fn alpha_cutoff_f32(byte: u8) -> f32 {
+    byte as f32 / 255.0
+}
+
 /// The color of the highlights of a surface of `albedo` (its unlit color
 /// times its texture, 0..1): the light's own (white) without metal, times
 /// the albedo for a full metal.
@@ -431,5 +453,18 @@ mod tests {
         let gold = [1.0, 0.75, 0.25];
         assert_eq!(highlight(gold, 0), [1.0; 3]);
         assert_eq!(highlight(gold, 255), gold);
+    }
+
+    #[test]
+    fn alpha_cutoff_quantizes_and_round_trips_every_byte() {
+        assert_eq!(alpha_cutoff_byte(0.0), 0);
+        assert_eq!(alpha_cutoff_byte(-1.0), 0);
+        assert_eq!(alpha_cutoff_byte(0.5), 128);
+        assert_eq!(alpha_cutoff_byte(f32::NAN), 128);
+        assert_eq!(alpha_cutoff_byte(1.0), 255);
+        assert_eq!(alpha_cutoff_byte(2.0), 255);
+        for b in 0..=u8::MAX {
+            assert_eq!(alpha_cutoff_byte(alpha_cutoff_f32(b)), b, "byte {b}");
+        }
     }
 }

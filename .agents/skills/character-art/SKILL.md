@@ -126,3 +126,10 @@ decimation cuts exactly the loops that hold the bends.
   or it leans to one side.
 - A torso's hole narrower than the arm makes pointed shoulders: raise and widen the torso
   before touching the arm.
+- "Recalculate outside" on an open shell (coat, sleeve, iris) turns it inside out: orient it
+  with `Quads.turn_like` against faces you know.
+- Drawing the character's own eyes larger than the body's without moving the head's rows
+  folds the skin around them: set `t["eye_radius"]` in the table, not on the mesh.
+- The N64's upper arm must start inside the trunk, or the shoulder opens when it lowers.
+- Judge in the engine, not only in Blender: `scene shot` showed a fringe over the brows and
+  a face without features that Blender's light had made look finished.

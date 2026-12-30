@@ -178,6 +178,17 @@ def main():
     c = ns["sheet_check"](lamp)
     gate("lamplighter_sheet", c["ok"], c["summary"])
 
+    # A body made from landmarks: the trunk goes with wider shoulders and hips.
+    far = {k: list(v["point_m"]) for k, v in marks.items()}
+    for k in ("shoulder_l", "elbow_l", "wrist_l"):
+        far[k][0] += 0.034
+    far["hip_l"][0] += 0.020
+    plain, moved = (ns["proportions_from"](m)["torso"] for m in (marks, far))
+    grown = [round(b[1] - a[1], 4) for a, b in zip(plain, moved)]
+    quads = ns["quad_report"](ns["body"](ns["proportions_from"](far), name="far"))
+    gate("body_from_landmarks", grown[0] >= 0.019 and max(grown[8:11]) > 0.030 and max(grown[3:6] + grown[13:]) == 0.0
+         and quads["quads"] == quads["faces"] and quads["bad_edges"] == 0, grown)
+
     # ---- marks in the views -> a point ---------------------------------------
     want = table["landmarks"]["wrist_l"]
     at = {}

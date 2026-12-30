@@ -146,8 +146,9 @@ def proportions(build="adult", **over):
 
 def proportions_from(landmarks, build="adult", **over):
     """The table moved onto landmarks read from a sheet ({name: [x, y, z]} in
-    meters, as `sheet.json` keeps them): heights follow them, and so do the
-    widths where a landmark says one (shoulders, hips, limbs' ends)."""
+    meters, as `sheet.json` keeps them): heights follow them, and so does the
+    trunk's width at the shoulders and hips. A joint does not say how thick a
+    limb is: `ref_tools.compare` does, and `limb=1.1` answers it."""
     known = {k: list(v["point_m"] if isinstance(v, dict) else v) for k, v in landmarks.items()}
     top, chin = known.get("skull_top"), known.get("chin")
     if top and chin:
@@ -163,6 +164,13 @@ def proportions_from(landmarks, build="adult", **over):
     src, dst = [old[k][2] for k in keys], [lm[k][2] for k in keys]
     for r in t["torso"]:
         r[0] = float(np.interp(r[0], src, dst)) if src[0] <= r[0] <= src[-1] else r[0] + (dst[-1] - src[-1] if r[0] > src[-1] else dst[0] - src[0])
+    # The trunk reaches the joints of its limbs: as wide at the shoulders as they
+    # are apart, and over the thighs at the hips.
+    k, chest, sh, th = lm["shoulder_l"][0] / old["shoulder_l"][0], lm["chest"][2], lm["shoulder_l"][2], t["thigh"][0]
+    for r in t["torso"]:
+        r[1] *= 1 + (k - 1) * float(np.interp(r[0], [chest - 0.09, chest, sh, sh + 0.05], [0, 1, 1, 0]))
+        if r[0] <= lm["hip_l"][2] + 0.01 * t["body_scale"]:
+            r[1] = max(r[1], lm["hip_l"][0] + th[1])
     return t
 
 

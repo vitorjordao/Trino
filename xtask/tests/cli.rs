@@ -411,7 +411,13 @@ fn assets_pc_bakes_the_repo_manifest() {
     let declared = |kinds: &[&str]| {
         manifest
             .lines()
-            .filter(|l| kinds.iter().any(|k| l.starts_with(&format!("[{k}."))))
+            // (`[models.<name>.springs]` is part of its model.)
+            .filter(|l| {
+                kinds.iter().any(|k| {
+                    l.strip_prefix(&format!("[{k}."))
+                        .is_some_and(|name| !name.contains('.'))
+                })
+            })
             .count()
     };
     // Models named only for another platform or a console tier (issue #54)

@@ -334,8 +334,9 @@ def _collar(q, line, normals, height, name, thick):
         prev = cur
 
 
-def strap(points, body, width=0.035, thick=0.006, lift=0.004, name="strap", closed=True):
-    """A belt or a strap that lies on `body` (or a list of objects) along points."""
+def strap(points, body, width=0.035, thick=0.006, lift=0.004, name="strap", closed=True, taut=0):
+    """A belt or a strap that lies on `body` (or a list of objects) along points.
+    `taut`: rounds of pulling it straight where it hangs over a hollow or an opening."""
     objs = body if isinstance(body, (list, tuple)) else [body]
     vs, fs = [], []
     for o in objs:
@@ -345,23 +346,29 @@ def strap(points, body, width=0.035, thick=0.006, lift=0.004, name="strap", clos
     tree = BVHTree.FromPolygons(vs, fs)
     P = [np.asarray(p, float) for p in points]
     n = len(P)
+
+    def out_of(p, by):
+        c, nr, _, _ = tree.find_nearest(Vector(p))
+        d = (Vector(p) - c).dot(nr)
+        return p if d >= by else np.array(c) + np.array(nr) * by
+
+    P = [out_of(p, lift) for p in P]
+    for _ in range(taut):
+        for i in range(0 if closed else 1, n if closed else n - 1):
+            m = 0.5 * (P[(i - 1) % n] + P[(i + 1) % n])
+            P[i] = out_of(0.5 * P[i] + 0.5 * m, lift)
     q = Quads()
     rings = []
     for i, p in enumerate(P):
         c, nr, _, _ = tree.find_nearest(Vector(p))
         a, b = P[(i - 1) % n] if closed or i else p, P[(i + 1) % n] if closed or i < n - 1 else p
         tan = (b - a) / (np.linalg.norm(b - a) + 1e-9)
-        nr = np.array(nr)
+        nr = np.array(nr) - tan * np.dot(np.array(nr), tan)
+        nr /= np.linalg.norm(nr) + 1e-9
         side = np.cross(tan, nr)
-        side /= np.linalg.norm(side) + 1e-9
-        c = np.array(c)
-        ring = []
-        for s in (-1, 1):  # each edge lies on the body by itself: no strap that cuts a curve
-            e = c + side * s * width / 2
-            hit = tree.find_nearest(Vector(e))
-            e = np.array(hit[0]) + np.array(hit[1]) * lift if (Vector(e) - hit[0]).dot(hit[1]) < lift else e + nr * lift * 0.5
-            ring.append(e)
-        rings.append(q.add([ring[0], ring[1], ring[1] + nr * thick, ring[0] + nr * thick]))
+        # Each edge stays out of the body by itself: no strap that cuts a curve.
+        e = [out_of(p + side * s * width / 2, lift) for s in (-1, 1)]
+        rings.append(q.add([e[0], e[1], e[1] + nr * thick, e[0] + nr * thick]))
     for i in range(n if closed else n - 1):
         q.bridge(rings[i], rings[(i + 1) % n], name)
     if not closed:

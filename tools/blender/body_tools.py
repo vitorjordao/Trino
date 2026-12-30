@@ -254,20 +254,18 @@ class Quads:
                             self.f[j] = g[::-1]
                         done.add(j)
                         todo.append(j)
-        return len(done) == len(self.f)
+        return done
 
     def object(self, name, joints=None, first=0):
         """`first`: how many faces already look outward (an open shell); without
         it the piece is closed and Blender finds the outside."""
         self.tidy()
-        if first:
-            self.turn_like(first)
+        done = self.turn_like(first) if first else ()
         me = bpy.data.meshes.new(name)
         me.from_pydata(self.v, [], self.f)
         bm = bmesh.new()
         bm.from_mesh(me)
-        if not first:
-            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        bmesh.ops.recalc_face_normals(bm, faces=[f for f in bm.faces if f.index not in done])
         bm.to_mesh(me)
         bm.free()
         at = me.attributes.new("region", 'INT', 'FACE')

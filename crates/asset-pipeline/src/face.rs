@@ -7,7 +7,8 @@
 
 use std::path::Path;
 
-use trino_scene::face::{self, FaceDef, FaceModel, Parts};
+use trino_scene::face;
+pub use trino_scene::face::{FaceDef, FaceJoint, FaceModel, Parts, to_tfac};
 
 use crate::manifest::{Manifest, Platform};
 use crate::record::{Session, model_inputs};
@@ -65,6 +66,21 @@ fn source_of(decl: &crate::manifest::ModelDecl, platform: Platform) -> Platform 
     }
 }
 
+/// Whether a face bakes for `platform`: its model bakes there, or the
+/// platform draws cells, the face defines them, and the PC model supplies
+/// the rest-pose head transform (wide-skeleton characters are
+/// `platforms = ["pc", "web"]` with console variants, ADR 0055).
+fn active_for(
+    decl: &crate::manifest::ModelDecl,
+    platform: Platform,
+    def: &FaceDef,
+) -> bool {
+    decl.bakes_for(platform)
+        || (parts(platform).cells
+            && !(def.eyes.is_empty() && def.mouth.is_empty())
+            && decl.bakes_for(Platform::Pc))
+}
+
 /// The joints of the face's model as `platform` needs them; `None` when the
 /// model is not on that platform. Not in the manifest is an error.
 pub fn model_facts(
@@ -90,7 +106,7 @@ pub fn model_facts(
             face::near(&model, known.iter().map(String::as_str))
         ));
     };
-    if !decl.bakes_for(platform) {
+    if !active_for(decl, platform, def) {
         return Ok(None);
     }
     let from = source_of(decl, platform);
@@ -152,7 +168,7 @@ pub(crate) fn bake_through(
             let decl = manifest.models.get(short);
             let inputs = || {
                 let mut files = vec![format!("art/{name}.face.ron")];
-                if let Some(d) = decl.filter(|d| d.bakes_for(platform)) {
+                if let Some(d) = decl.filter(|d| active_for(d, platform, &def)) {
                     files.extend(model_inputs(&assets, source_of(d, platform), &d.file)?);
                 }
                 Some(files)

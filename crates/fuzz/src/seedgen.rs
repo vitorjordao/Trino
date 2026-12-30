@@ -309,6 +309,58 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
             }
         }
     }
+    // TFAC face rigs (issue #397): PC (poses + cells), Web (poses), console (cells).
+    {
+        use trino_scene::face::{FaceDef, FaceJoint, FaceModel, Parts, to_tfac};
+        let def = FaceDef::from_ron(
+            r#"(
+                model: "models/hero",
+                poses: {
+                    "blink_l": { "face_lid_up_l": (turn: (38, 0, 0)) },
+                    "blink_r": { "face_lid_up_r": (turn: (38, 0, 0)) },
+                    "joy": { "face_lid_up_l": (turn: (18, 0, 0)), "face_jaw": (move: (0, -0.4, 0)) },
+                    "a": { "face_jaw": (turn: (20, 0, 0)) },
+                },
+                gaze: (left: "leftEye", right: "rightEye", yaw: 28, pitch: 20, lids: 0.35, lid_up: ["face_lid_up_l", "face_lid_up_r"]),
+                eyes: { "neutral": "sprites/e_n", "blink": "sprites/e_b", "joy": "sprites/e_j", "look_l": "sprites/e_l" },
+                mouth: { "neutral": "sprites/m_n", "a": "sprites/m_a" },
+                life: (blink: (2.0, 6.0), close: 0.07, open: 0.11, glance: (0.8, 3.0), glance_deg: 3.0),
+                distance: 14.0,
+            )"#,
+        )
+        .unwrap();
+        let id = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, -1.5],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let j = |name: &str, parent: Option<usize>| FaceJoint {
+            name: name.into(),
+            parent,
+            inverse_bind: id,
+        };
+        let model = FaceModel {
+            joints: vec![
+                j("head", None),
+                j("leftEye", Some(0)),
+                j("rightEye", Some(0)),
+                j("face_lid_up_l", Some(0)),
+                j("face_lid_up_r", Some(0)),
+                j("face_jaw", Some(0)),
+            ],
+            mirror_x: false,
+        };
+        let events = vec!["face:joy:0.7:0.2".to_string()];
+        for (name, parts) in [
+            ("pc", Parts { poses: true, cells: true }),
+            ("web", Parts { poses: true, cells: false }),
+            ("console", Parts { poses: false, cells: true }),
+        ] {
+            if let Ok(bytes) = to_tfac(&def, Some(&model), &events, parts) {
+                out.push(("tfac", name.to_string(), bytes));
+            }
+        }
+    }
     use trino_asset_pipeline::audio as a;
     let master = a::Master::new(
         16000,

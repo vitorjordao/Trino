@@ -193,6 +193,7 @@ mod poses {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
     #[derive(Deserialize, Serialize)]
+    #[serde(transparent)]
     struct Joints(#[serde(with = "ordered")] Vec<(String, JointPose)>);
 
     pub fn serialize<S: Serializer>(v: &Poses, s: S) -> Result<S::Ok, S::Error> {
@@ -827,4 +828,140 @@ pub fn to_tfac(
         out.extend_from_slice(&s.to_le_bytes());
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = r#"(
+        model: "models/hero",
+        poses: {
+            "blink_l": { "face_lid_up_l": (turn: (38, 0, 0)), "face_lid_low_l": (turn: (-6, 0, 0)) },
+            "blink_r": { "face_lid_up_r": (turn: (38, 0, 0)) },
+            "joy": { "face_lip_corner_l": (turn: (0, 0, 0), move: (0.3, 0.5, -0.1)) },
+        },
+        gaze: (
+            left: "leftEye",
+            right: "rightEye",
+            yaw: 28,
+            pitch: 20,
+            lids: 0.35,
+            lid_up: ["face_lid_up_l", "face_lid_up_r"],
+        ),
+        eyes: { "neutral": "sprites/hero_eyes", "blink": "sprites/hero_eyes_blink", "joy": "sprites/hero_eyes_joy" },
+        mouth: { "neutral": "sprites/hero_mouth", "joy": "sprites/hero_mouth_joy", "a": "sprites/hero_mouth_a" },
+        life: (blink: (2.0, 6.0), close: 0.07, open: 0.11, glance: (0.8, 3.0), glance_deg: 3.0),
+        distance: 14.0,
+    )"#;
+
+    fn sample_model() -> FaceModel {
+        let id = [
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, -1.5],
+            [0.0, 0.0, 1.0, 0.0],
+        ];
+        let j = |name: &str, parent: Option<usize>| FaceJoint {
+            name: name.into(),
+            parent,
+            inverse_bind: id,
+        };
+        FaceModel {
+            joints: vec![
+                j("head", None),
+                j("leftEye", Some(0)),
+                j("rightEye", Some(0)),
+                j("face_lid_up_l", Some(0)),
+                j("face_lid_low_l", Some(0)),
+                j("face_lid_up_r", Some(0)),
+                j("face_lip_corner_l", Some(0)),
+            ],
+            mirror_x: false,
+        }
+    }
+
+    #[test]
+    fn ron_round_trips_bare_options_and_rejects_unknown_fields() {
+        let def = FaceDef::from_ron(SAMPLE).expect("sample parses");
+        assert_eq!(def.model_path(), "models/hero");
+        assert!(def.gaze.is_some());
+        assert_eq!(def.poses.len(), 3);
+        let text = def.to_ron();
+        assert!(!text.contains("Some("), "optional fields serialize bare:\n{text}");
+        let again = FaceDef::from_ron(&text).expect("round-trips");
+        assert_eq!(def, again);
+
+        let bad = r#"(model: "models/hero", unknown_field: 1)"#;
+        assert!(FaceDef::from_ron(bad).is_err());
+    }
+
+    #[test]
+    fn check_flags_bad_joints_sprites_and_lists_near_candidates() {
+        let mut def = FaceDef::from_ron(SAMPLE).unwrap();
+        def.poses[0].1[0].0 = "face_lid_up_left".into();
+        def.eyes[0].1 = "sprites/hero_eye".into();
+        let m = sample_model();
+        let sprites = vec![
+            "sprites/hero_eyes".into(),
+            "sprites/hero_eyes_blink".into(),
+            "sprites/hero_eyes_joy".into(),
+            "sprites/hero_mouth".into(),
+            "sprites/hero_mouth_joy".into(),
+            "sprites/hero_mouth_a".into(),
+        ];
+        let issues = check(&def, Some(&m), Some(&sprites), &["face:bad".into()]);
+        let errs: Vec<&str> = issues
+            .iter()
+            .filter(|i| i.error)
+            .map(|i| i.text.as_str())
+            .collect();
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("face_lid_up_left") && e.contains("near:") && e.contains("face_lid_up_l")),
+            "{errs:?}"
+        );
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("sprites/hero_eye") && e.contains("near:") && e.contains("sprites/hero_eyes")),
+            "{errs:?}"
+        );
+        assert!(errs.iter().any(|e| e.contains("face:bad")), "{errs:?}");
+    }
+
+    #[test]
+    fn missing_lists_standard_poses_and_fallback_cells() {
+        let def = FaceDef::from_ron(SAMPLE).unwrap();
+        let miss = missing(&def);
+        assert!(miss.iter().any(|m| m.contains("brow_up")));
+        assert!(!miss.iter().any(|m| m.contains("`joy`")));
+        assert!(!miss.iter().any(|m| m.contains("eyes: no")));
+    }
+
+    #[test]
+    fn to_tfac_writes_only_requested_parts_and_parses_cleanly() {
+        let def = FaceDef::from_ron(SAMPLE).unwrap();
+        let m = sample_model();
+        let evs = vec!["face:joy:0.7:0.2".to_string()];
+
+        let pc = to_tfac(&def, Some(&m), &evs, Parts { poses: true, cells: true }).unwrap();
+        let pc_rig = trino_core::FaceRig::parse(&pc).unwrap();
+        assert_eq!(pc_rig.flags(), f::HAS_POSES | f::HAS_CELLS);
+        assert!(pc_rig.has_pose(trino_core::Expr::JOY));
+        assert!(pc_rig.eye_cell(trino_core::Expr::JOY).is_some());
+        assert!(pc_rig.event(trino_core::EventId::from_name("face:joy:0.7:0.2")).is_some());
+
+        let web = to_tfac(&def, Some(&m), &evs, Parts { poses: true, cells: false }).unwrap();
+        let web_rig = trino_core::FaceRig::parse(&web).unwrap();
+        assert_eq!(web_rig.flags(), f::HAS_POSES);
+        assert!(web_rig.has_pose(trino_core::Expr::JOY));
+        assert!(web_rig.eye_cell(trino_core::Expr::JOY).is_none());
+
+        let n64 = to_tfac(&def, Some(&m), &evs, Parts { poses: false, cells: true }).unwrap();
+        let n64_rig = trino_core::FaceRig::parse(&n64).unwrap();
+        assert_eq!(n64_rig.flags(), f::HAS_CELLS);
+        assert_eq!(n64_rig.joint_count(), 0);
+        assert!(!n64_rig.has_pose(trino_core::Expr::JOY));
+        assert!(n64_rig.eye_cell(trino_core::Expr::JOY).is_some());
+        assert!(n64.len() < pc.len());
+    }
 }

@@ -544,16 +544,79 @@ impl Project {
                 "`{name}` is not a valid asset name (use lowercase letters, digits, - and _)"
             ));
         }
+        let rel = format!("{PROXY_DIR}/{name}.prim.ron");
+        self.declare(
+            ("models", name),
+            |t| edit::add_model(t, name, &rel),
+            &self.assets_dir().join("shared").join(&rel),
+            |file| std::fs::write(file, prim.to_ron()),
+        )?;
+        Ok(format!("models/{name}"))
+    }
+
+    /// Import a `.glb`/`.gltf` as a model or a `.png` as a sprite, copied
+    /// under `assets/shared/<kind>/imported/`. The logical path and the file
+    /// under `shared/`.
+    pub fn import(&self, source: &Path) -> Result<(String, String), String> {
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("file has no name")?;
+        let name = edit::name_from_stem(stem);
+        if !edit::valid_name(&name) {
+            return Err(format!("cannot derive an asset name from `{stem}`"));
+        }
+        let kind = match ext.as_str() {
+            "glb" | "gltf" => "models",
+            "png" => "sprites",
+            other => {
+                return Err(format!(
+                    "cannot import `.{other}` (models: .glb/.gltf, sprites: .png)"
+                ));
+            }
+        };
+        let rel = format!("{kind}/imported/{name}.{ext}");
+        self.declare(
+            (kind, &name),
+            |t| match kind {
+                "models" => edit::add_model(t, &name, &rel),
+                // CI8: a safe N64 format for imported art (≤256 colors).
+                _ => edit::add_sprite(t, &name, &rel, "CI8"),
+            },
+            &self.assets_dir().join("shared").join(&rel),
+            |file| std::fs::copy(source, file).map(drop),
+        )?;
+        Ok((format!("{kind}/{name}"), rel))
+    }
+
+    /// Declare an asset (`add` edits the manifest) and `put` its file at
+    /// `file`. The edit is asked about first: refused, nothing is left behind.
+    fn declare(
+        &self,
+        asked: (&str, &str),
+        add: impl FnOnce(&str) -> Result<String, String>,
+        file: &Path,
+        put: impl FnOnce(&Path) -> std::io::Result<()>,
+    ) -> Result<(), String> {
         let manifest = self.manifest_path();
         let text = std::fs::read_to_string(&manifest)
             .map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
-        let rel = format!("{PROXY_DIR}/{name}.prim.ron");
-        let new = edit::add_model(&text, name, &rel)?;
-        let file = self.assets_dir().join("shared").join(&rel);
-        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&file, prim.to_ron()).map_err(|e| e.to_string())?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())?;
-        Ok(format!("models/{name}"))
+        let new = add(&text)?;
+        edit::check(&manifest, &text, &new, &[asked])?;
+        let had = file.exists();
+        let done = (file.parent().map_or(Ok(()), std::fs::create_dir_all))
+            .and_then(|()| put(file))
+            .map_err(|e| format!("{}: {e}", file.display()))
+            .and_then(|()| edit::write(&manifest, &text, &new, &[asked]).map(drop));
+        if done.is_err() && !had {
+            let _ = std::fs::remove_file(file);
+        }
+        done
     }
 
     /// Rewrite a placeholder's parameters (live: the watcher rebakes).
@@ -1138,6 +1201,48 @@ mod tests {
         project.retarget_model("crate", "models/crate.glb").unwrap();
         let m = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
         assert_eq!(m.models["crate"].file, "models/crate.glb");
+    }
+
+    /// A refusal to declare an asset leaves neither its file nor a change.
+    #[test]
+    fn a_refused_import_leaves_no_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let manifest = root.join("assets/manifest.toml");
+        let source = root.join("rock.glb");
+        std::fs::write(&source, b"glTF").unwrap();
+        let project = Project::new(root.clone());
+        let copied = root.join("assets/shared/models/imported/rock.glb");
+        for (text, why) in [
+            // (A header with a comment is a header.)
+            (
+                "version = 1\n\n[models.rock] # mine\nfile = \"a.glb\"\n",
+                "already exists",
+            ),
+            // (A second definition of `models`, which only reading it shows.)
+            ("version = 1\nmodels = {}\n", "would not load"),
+        ] {
+            std::fs::write(&manifest, text).unwrap();
+            let said = project.import(&source).expect_err(why);
+            assert!(said.contains(why), "{said}");
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
+            assert!(!copied.exists(), "{why}: nothing is left of the import");
+            let said = project.create_proxy("rock", &Primitive::default());
+            assert!(said.expect_err(why).contains(why));
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
+            let proxy = root.join("assets/shared/models/proxies/rock.prim.ron");
+            assert!(!proxy.exists(), "{why}: nor of the placeholder");
+        }
+        std::fs::write(&manifest, "version = 1\n").unwrap();
+        let (logical, rel) = project.import(&source).unwrap();
+        assert_eq!(
+            (logical.as_str(), rel.as_str()),
+            ("models/rock", "models/imported/rock.glb")
+        );
+        assert!(copied.exists());
+        let m = Manifest::load(&manifest).unwrap();
+        assert_eq!(m.models["rock"].file, rel);
     }
 
     /// An edit the bake could not read back is refused with what is wrong, and

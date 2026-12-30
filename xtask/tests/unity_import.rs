@@ -885,3 +885,28 @@ fn a_texture_clamped_both_ways_clamps_its_materials() {
     // The engine has one mode for the two axes: one alone tiles.
     assert_eq!(clamped("wrap-one", "repeat").0, 0);
 }
+
+/// A manifest the import would leave unable to load is not written, and then
+/// nothing else is.
+#[test]
+fn an_import_that_would_not_load_writes_nothing() {
+    let first = project("clash-from");
+    let done = import(&fixture(), &first, &[]);
+    assert!(done.status.success(), "{}", out(&done));
+    let manifest = text(&first, "assets/manifest.toml");
+    let scene = manifest
+        .lines()
+        .find(|l| l.starts_with("[scenes."))
+        .expect("the fixture has a scene");
+    let second = project("clash");
+    std::fs::create_dir_all(second.join("assets")).unwrap();
+    let mine = format!("version = 1\n\n{scene}\nfile = \"scenes/mine.scene.ron\"\n");
+    std::fs::write(second.join("assets/manifest.toml"), mine).unwrap();
+    let before = tree(&second);
+    let done = import(&fixture(), &second, &[]);
+    assert!(!done.status.success(), "{}", out(&done));
+    assert!(out(&done).contains("would not load"), "{}", out(&done));
+    assert!(tree(&second) == before, "nothing was written");
+    std::fs::remove_dir_all(first).unwrap();
+    std::fs::remove_dir_all(second).unwrap();
+}

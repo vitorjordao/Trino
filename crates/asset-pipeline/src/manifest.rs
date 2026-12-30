@@ -863,11 +863,43 @@ pub(crate) fn texture_settings(
 /// Text-level manifest edits that keep the file's comments and layout —
 /// what the editor (and scripts) use to add or retarget models.
 pub mod edit {
+    use std::ops::Range;
     use std::path::Path;
+
+    use toml_edit::{Document, Item, Key, Table};
+
+    #[cfg(test)]
+    std::thread_local! {
+        /// How many times a whole manifest was read: an edit's work is in it.
+        static READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// The manifest as TOML. Every edit starts here: a file that does not
+    /// read is left alone, and said where it stops.
+    fn read(text: &str) -> Result<Document<&str>, String> {
+        #[cfg(test)]
+        READS.set(READS.get() + 1);
+        Document::parse(text).map_err(|e| {
+            let at = e.span().map_or(0, |s| s.start.min(text.len()));
+            format!(
+                "the manifest is not valid TOML (line {}): {}; mend it by hand first",
+                line_of(text, at) + 1,
+                e.message()
+            )
+        })
+    }
+
+    /// The line byte `at` is on, from 0.
+    fn line_of(text: &str, at: usize) -> usize {
+        text.as_bytes()[..at]
+            .iter()
+            .filter(|&&b| b == b'\n')
+            .count()
+    }
 
     /// Append `[models.<name>]` with `file`. Errors if the name exists.
     pub fn add_model(text: &str, name: &str, file: &str) -> Result<String, String> {
-        if has_table(text, "models", name) {
+        if declares(&read(text)?, "models", name) {
             return Err(format!("model `{name}` already exists in the manifest"));
         }
         let mut out = text.trim_end().to_string();
@@ -878,7 +910,7 @@ pub mod edit {
     /// Append `[sprites.<name>]` with `file` and an explicit N64 format
     /// (the N64 has no safe default). Errors if the name exists.
     pub fn add_sprite(text: &str, name: &str, file: &str, n64: &str) -> Result<String, String> {
-        if has_table(text, "sprites", name) {
+        if declares(&read(text)?, "sprites", name) {
             return Err(format!("sprite `{name}` already exists in the manifest"));
         }
         let mut out = text.trim_end().to_string();
@@ -890,7 +922,7 @@ pub mod edit {
 
     /// Append `[blobs.<name>]` with `file`. Errors if the name exists.
     pub fn add_blob(text: &str, name: &str, file: &str) -> Result<String, String> {
-        if has_table(text, "blobs", name) {
+        if declares(&read(text)?, "blobs", name) {
             return Err(format!("blob `{name}` already exists in the manifest"));
         }
         let mut out = text.trim_end().to_string();
@@ -913,9 +945,10 @@ pub mod edit {
 
     /// Point `[models.<name>]` at a new `file` (placeholder → real art).
     pub fn set_model_file(text: &str, name: &str, file: &str) -> Result<String, String> {
-        let now = table_value(text, "models", name, "file")
-            .map_err(|_| format!("model `{name}` not found in the manifest"))?;
-        if now.is_none() {
+        let doc = read(text)?;
+        let table = header_table(&doc, "models", name)
+            .ok_or_else(|| format!("model `{name}` not found in the manifest"))?;
+        if entry(table, "file").is_none() {
             return Err(format!("model `{name}` has no `file` line"));
         }
         set_key(text, "models", name, "file", Some(&toml_str(file)))
@@ -940,25 +973,11 @@ pub mod edit {
         // Only the dotted `events.<clip> = [..]` form is edited line by line;
         // an `events = { .. }` inline table or an `[models.<name>.events]`
         // sub-table would get a second, conflicting definition (invalid TOML).
-        let lines: Vec<String> = text.lines().map(String::from).collect();
-        let (start, end) = table_span(&lines, "models", name)
-            .map_err(|_| format!("model `{name}` not found in the manifest"))?;
-        // (Its header may quote the name, and for a folder's has to.)
-        let subs = [name.to_string(), toml_str(name), format!("'{name}'")]
-            .map(|n| format!("models.{n}.events"));
-        let sub = |line: &String| {
-            let head = line.trim().strip_prefix('[');
-            head.is_some_and(|h| {
-                let h = h.trim_start_matches('[').trim_start();
-                subs.iter().any(|s| h.starts_with(s.as_str()))
-            })
-        };
-        let inline = (start + 1..end).any(|i| {
-            let t = lines[i].trim_start();
-            t.strip_prefix("events")
-                .is_some_and(|r| r.trim_start().starts_with('='))
-        });
-        if inline || lines.iter().any(sub) {
+        let doc = read(text)?;
+        let table = header_table(&doc, "models", name)
+            .ok_or_else(|| format!("model `{name}` not found in the manifest"))?;
+        let dotted = |e: &Item| e.as_table().is_some_and(Table::is_dotted);
+        if table.get("events").is_some_and(|e| !dotted(e)) {
             let name = toml_key(name);
             return Err(format!(
                 "`[models.{name}]` declares its events as a table (`events = {{ .. }}` or \
@@ -967,17 +986,6 @@ pub mod edit {
             ));
         }
         let key = format!("events.{}", toml_key(clip));
-        // The same clip spelled the other way (`events."walk"` for `events.walk`).
-        let alt = if toml_key(clip) == clip {
-            format!("events.{}", toml_str(clip))
-        } else {
-            String::new()
-        };
-        let text = &if alt.is_empty() {
-            text.to_string()
-        } else {
-            set_key(text, "models", name, &alt, None)?
-        };
         let value = (!events.is_empty()).then(|| {
             let list: Vec<String> = events
                 .iter()
@@ -1295,7 +1303,7 @@ pub mod edit {
                 "`{name}` is not a group name (lowercase letters, digits, `_`, `-`)"
             ));
         }
-        if name == crate::groups::BOOT || has_table(text, "groups", name) {
+        if declares(&read(text)?, "groups", name) || name == crate::groups::BOOT {
             return Ok(text.to_string());
         }
         let mut out = text.trim_end().to_string();
@@ -1336,54 +1344,38 @@ pub mod edit {
         set_key(&out, kind, name, "groups", value.as_deref())
     }
 
-    /// Whether `line` is the header of `[kind.name]`, the name quoted or not
-    /// (one with a `/`, an asset in a folder, has to be).
-    fn heads(line: &str, kind: &str, name: &str) -> bool {
-        let inner = line.trim().strip_prefix('[');
-        let rest = inner
-            .and_then(|l| l.strip_suffix(']'))
-            .and_then(|l| l.strip_prefix(kind))
-            .and_then(|l| l.strip_prefix('.'));
-        let quoted = |r: &str, q| r.strip_prefix(q)?.strip_suffix(q).map(|n| n == name);
-        rest.is_some_and(|r| r == name || quoted(r, '"').or(quoted(r, '\'')) == Some(true))
+    /// `[kind.name]` written under a header of its own, which is where a key
+    /// is edited line by line.
+    fn header_table<'d>(doc: &'d Document<&str>, kind: &str, name: &str) -> Option<&'d Table> {
+        let kind = doc.as_table().get(kind)?.as_table_like()?;
+        let table = kind.get(name)?.as_table()?;
+        (!table.is_implicit() && !table.is_dotted()).then_some(table)
     }
 
-    /// The lines of `[kind.name]`: (header index, end) with the blank lines
-    /// and comments before the next header left out.
-    fn table_span(lines: &[String], kind: &str, name: &str) -> Result<(usize, usize), String> {
-        let start = lines
-            .iter()
-            .position(|l| heads(l, kind, name))
-            .ok_or_else(|| format!("`{kind}/{name}` not found in the manifest"))?;
-        // (A line of a value that goes on may begin with `[` too.)
-        let mut end = start + 1;
-        while end < lines.len() && !lines[end].trim_start().starts_with('[') {
-            end = value_end(lines, end) + 1;
+    /// Where `key` (`events.walk`, say) of `table` is written: its name and
+    /// its whole value, over as many lines as that takes.
+    fn entry(table: &Table, key: &str) -> Option<(Range<usize>, Range<usize>)> {
+        let parts = Key::parse(key).ok()?;
+        let (last, path) = parts.split_last()?;
+        let mut table = table;
+        for part in path {
+            table = table
+                .get(part.get())?
+                .as_table()
+                .filter(|t| t.is_dotted())?;
         }
-        while end > start + 1 && {
-            let t = lines[end - 1].trim();
-            t.is_empty() || t.starts_with('#')
-        } {
-            end -= 1;
-        }
-        Ok((start, end))
+        let (key, item) = table.get_key_value(last.get())?;
+        Some((key.span()?, item.as_value()?.span()?))
     }
 
-    /// The last line of the value that begins on line `at`: an array may be
-    /// written over several. `at` for a line that begins none.
-    fn value_end(lines: &[String], at: usize) -> usize {
-        let first = lines[at].trim_start();
-        if first.starts_with('#') || !first.contains('=') {
-            return at;
-        }
-        (at..lines.len())
-            .find(|&to| toml::from_str::<toml::Table>(&lines[at..=to].join("\n")).is_ok())
-            .unwrap_or(at)
-    }
-
-    fn is_key(line: &str, key: &str) -> bool {
-        let t = line.trim_start();
-        t.starts_with(key) && t[key.len()..].trim_start().starts_with('=')
+    /// The byte after the last value written under the header of `table`.
+    fn last_value(table: &Table) -> usize {
+        let ends = table.iter().filter_map(|(_, item)| match item {
+            Item::Value(v) => v.span().map(|s| s.end),
+            Item::Table(t) if t.is_dotted() => Some(last_value(t)),
+            _ => None,
+        });
+        ends.max().unwrap_or(0)
     }
 
     /// The raw value text of `key` in `[kind.name]`, if set.
@@ -1393,12 +1385,10 @@ pub mod edit {
         name: &str,
         key: &str,
     ) -> Result<Option<String>, String> {
-        let lines: Vec<String> = text.lines().map(String::from).collect();
-        let (start, end) = table_span(&lines, kind, name)?;
-        Ok((start + 1..end).find(|&i| is_key(&lines[i], key)).map(|i| {
-            let whole = lines[i..=value_end(&lines, i)].join("\n");
-            whole.split_once('=').unwrap().1.trim().to_string()
-        }))
+        let doc = read(text)?;
+        let table = header_table(&doc, kind, name)
+            .ok_or_else(|| format!("`{kind}/{name}` not found in the manifest"))?;
+        Ok(entry(table, key).map(|(_, value)| text[value].to_string()))
     }
 
     /// Set (`Some`, a TOML value) or remove (`None`) `key` in
@@ -1410,22 +1400,25 @@ pub mod edit {
         key: &str,
         value: Option<&str>,
     ) -> Result<String, String> {
-        let mut lines: Vec<String> = text.lines().map(String::from).collect();
-        let (start, end) = table_span(&lines, kind, name).map_err(|_| {
+        let doc = read(text)?;
+        let table = header_table(&doc, kind, name).ok_or_else(|| {
             let what = kind.trim_end_matches('s');
             format!("{what} `{name}` not found in the manifest")
         })?;
-        let at = (start + 1..end).find(|&i| is_key(&lines[i], key));
+        let at = entry(table, key).map(|(k, v)| line_of(text, k.start)..=line_of(text, v.end));
+        let mut lines: Vec<String> = text.lines().map(String::from).collect();
         match (at, value) {
-            (Some(i), Some(v)) => {
-                let to = value_end(&lines, i);
-                lines.splice(i..=to, [format!("{key} = {v}")]);
+            (Some(at), Some(v)) => {
+                lines.splice(at, [format!("{key} = {v}")]);
             }
-            (Some(i), None) => {
-                let to = value_end(&lines, i);
-                lines.drain(i..=to);
+            (Some(at), None) => {
+                lines.drain(at);
             }
-            (None, Some(v)) => lines.insert(end, format!("{key} = {v}")),
+            (None, Some(v)) => {
+                let header = table.span().map_or(0, |s| s.end);
+                let after = line_of(text, header.max(last_value(table))) + 1;
+                lines.insert(after, format!("{key} = {v}"));
+            }
             (None, None) => return Ok(text.to_string()),
         }
         let mut out = lines.join("\n");
@@ -1434,17 +1427,33 @@ pub mod edit {
     }
 
     /// Write `new` over the manifest at `path`, which reads `old`, as an edit
-    /// of the tables `asked` (`("models", "set/rock")`). Refused, and the file
-    /// left as it was, when what it would hold does not load or changes more
-    /// than was asked.
+    /// of the tables `asked` (`("models", "set/rock")`), unless [`check`]
+    /// refuses it: the file is then left as it was. The manifest as it now
+    /// loads, or `None` while what kept the old one from loading is still in
+    /// it.
     pub fn write(
         path: &Path,
         old: &str,
         new: &str,
         asked: &[(&str, &str)],
-    ) -> Result<super::Manifest, String> {
-        let manifest = super::Manifest::parse(path, new)
-            .map_err(|e| format!("not written, the manifest would not load: {e}"))?;
+    ) -> Result<Option<super::Manifest>, String> {
+        let manifest = check(path, old, new, asked)?;
+        // (A link is written through: a file renamed over it would end it.)
+        let file = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        crate::bake::write_if_changed(&file, new.as_bytes())?;
+        Ok(manifest)
+    }
+
+    /// What [`write`] asks of an edit, without writing it: for who has a file
+    /// to put in place first. Refused when it [`loads`] does not take it or
+    /// it changes more than was asked.
+    pub fn check(
+        path: &Path,
+        old: &str,
+        new: &str,
+        asked: &[(&str, &str)],
+    ) -> Result<Option<super::Manifest>, String> {
+        let manifest = loads(path, old, new)?;
         if !only(old, new, asked) {
             return Err(format!(
                 "not written: the edit of {asked:?} would change other entries of {}; \
@@ -1452,17 +1461,29 @@ pub mod edit {
                 path.display()
             ));
         }
-        crate::bake::write_if_changed(path, new.as_bytes())?;
         Ok(manifest)
+    }
+
+    /// Whether `new` may take the place of `old` as the manifest at `path`:
+    /// both are TOML, and `new` loads unless `old` (not an empty one) did not
+    /// either, which is mended an edit at a time.
+    pub fn loads(path: &Path, old: &str, new: &str) -> Result<Option<super::Manifest>, String> {
+        read(old)?;
+        let refused = |e| format!("not written, the manifest would not load: {e}");
+        read(new).map_err(refused)?;
+        match super::Manifest::parse(path, new) {
+            Ok(manifest) => Ok(Some(manifest)),
+            Err(_) if !old.is_empty() && super::Manifest::parse(path, old).is_err() => Ok(None),
+            Err(e) => Err(refused(e)),
+        }
     }
 
     /// `new` differs from `old` in the tables `asked` alone, and in groups it
     /// declares.
     fn only(old: &str, new: &str, asked: &[(&str, &str)]) -> bool {
         let read = |text| toml::from_str::<toml::Table>(text);
-        // (One that did not read says nothing of what was in it.)
         let (Ok(mut old), Ok(mut new)) = (read(old), read(new)) else {
-            return true;
+            return false;
         };
         for side in [&mut old, &mut new] {
             for (kind, name) in asked {
@@ -1481,8 +1502,15 @@ pub mod edit {
         old == new
     }
 
+    /// Whether the manifest declares `kind/name`, however it is written. No
+    /// for one that does not read: the edit that follows says why.
     pub fn has_table(text: &str, kind: &str, name: &str) -> bool {
-        text.lines().any(|l| heads(l, kind, name))
+        read(text).is_ok_and(|doc| declares(&doc, kind, name))
+    }
+
+    fn declares(doc: &Document<&str>, kind: &str, name: &str) -> bool {
+        let kind = doc.as_table().get(kind).and_then(Item::as_table_like);
+        kind.is_some_and(|t| t.contains_key(name))
     }
 
     /// Valid logical name: lowercase ASCII letters, digits, `_` and `-`.
@@ -1635,6 +1663,95 @@ pub mod edit {
             let out = set_model_file(text, "set/rock", "models/rock.glb").unwrap();
             let m: crate::Manifest = toml::from_str(&out).expect(&out);
             assert_eq!(m.models["set/rock"].file, "models/rock.glb");
+        }
+
+        #[test]
+        fn a_manifest_that_is_not_toml_is_refused_at_once_with_its_line() {
+            let mut text =
+                String::from("version = 1\n\n[models.rock]\nfile = \"r.glb\"\nskinning = smooth\n");
+            for i in 0..2000 {
+                text.push_str(&format!("\n[models.m{i}]\nfile = \"m.glb\"\n"));
+            }
+            let refused = |edited: Result<String, String>| {
+                let e = edited.unwrap_err();
+                assert!(e.contains("not valid TOML (line 5)"), "{e}");
+                assert_eq!(READS.replace(0), 1);
+            };
+            READS.set(0);
+            refused(set_model_ao(&text, "rock", Some("true")));
+            refused(set_model_file(&text, "rock", "b.glb"));
+            refused(set_model_events(&text, "rock", "run", &[]));
+            refused(set_groups(&text, "models/rock", &["a".into()]));
+            refused(add_model(&text, "new", "n.glb"));
+            refused(write(Path::new("manifest.toml"), &text, &text, &[]).map(|_| String::new()));
+        }
+
+        #[test]
+        fn a_long_list_does_not_have_the_file_read_again_for_each_of_its_lines() {
+            let list: String = (0..2000).map(|i| format!("  \"g{i}\",\n")).collect();
+            let head = "[sprites.hud]\nfile = \"h.png\"\n";
+            let text = format!("{head}groups = [\n{list}]\nmin_psnr = 1.0\n");
+            READS.set(0);
+            let out = set_groups(&text, "sprites/hud", &[]).unwrap();
+            assert_eq!(out, format!("{head}min_psnr = 1.0\n"));
+            assert_eq!(READS.replace(0), 1);
+            let out = set_texture_key(&text, "sprites", "hud", "quality", Some("low")).unwrap();
+            assert_eq!(out, format!("{text}quality = \"low\"\n"));
+            assert_eq!(READS.get(), 1);
+        }
+
+        #[test]
+        fn a_header_with_a_comment_after_it_is_the_same_table() {
+            let text = "version = 1\n\n[models.rock] # mine\nfile = \"a.glb\"\n";
+            assert!(has_table(text, "models", "rock"));
+            let said = add_model(text, "rock", "b.glb").unwrap_err();
+            assert!(said.contains("already exists"), "{said}");
+            let out = set_model_file(text, "rock", "b.glb").unwrap();
+            assert_eq!(out, text.replace("a.glb", "b.glb"));
+        }
+
+        #[test]
+        fn a_key_inside_a_value_is_not_the_tables_own() {
+            let text = "[models.rock]\nao = {\nfile = \"inner\",\n}\nfile = \"a.glb\"\n";
+            let out = set_model_file(text, "rock", "b.glb").unwrap();
+            assert_eq!(out, text.replace("a.glb", "b.glb"));
+        }
+
+        #[test]
+        fn a_manifest_with_two_defects_is_mended_one_at_a_time() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("manifest.toml");
+            let sprite = |name: &str| {
+                format!("[sprites.{name}]\nfile = \"{name}.png\"\ncvd_icon = \"sprites/gone\"\n")
+            };
+            let old = format!("version = 1\n\n{}\n{}", sprite("a"), sprite("b"));
+            std::fs::write(&path, &old).unwrap();
+            let mend = |name: &str, text: &str| {
+                let new = set_sprite_icon(text, name, None).unwrap();
+                let loaded = write(&path, text, &new, &[("sprites", name)]).unwrap();
+                assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+                (new, loaded.is_some())
+            };
+            let (text, loaded) = mend("a", &old);
+            assert!(!loaded, "the other is still there");
+            assert!(mend("b", &text).1, "and now it loads");
+        }
+
+        #[cfg(unix)]
+        #[test]
+        fn a_manifest_that_is_a_link_stays_one() {
+            let dir = tempfile::tempdir().unwrap();
+            let (real, link) = (
+                dir.path().join("kept.toml"),
+                dir.path().join("manifest.toml"),
+            );
+            let old = "version = 1\n\n[models.a]\nfile = \"a.glb\"\n";
+            std::fs::write(&real, old).unwrap();
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            let new = old.replace("a.glb", "b.glb");
+            write(&link, old, &new, &[("models", "a")]).unwrap();
+            assert!(std::fs::symlink_metadata(&link).unwrap().is_symlink());
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), new);
         }
 
         #[test]

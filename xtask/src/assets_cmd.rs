@@ -537,6 +537,13 @@ fn group(root: &Path, logical: &str, groups: &str, json: bool) -> Result<bool, S
     let edited = trino_asset_pipeline::manifest::edit::set_groups(&text, logical, &list)?;
     let asked = logical.split_once('/').unwrap_or_default();
     let manifest = trino_asset_pipeline::manifest::edit::write(&path, &text, &edited, &[asked])?;
+    // (Written, and something else in it still keeps it from loading.)
+    let Some(manifest) = manifest else {
+        if let Err(e) = Manifest::load(&path) {
+            eprintln!("warning: {logical} is written, and the manifest still does not load: {e}");
+        }
+        return Ok(false);
+    };
     let now = manifest.groups_of(logical);
     if json {
         println!(

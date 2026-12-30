@@ -5456,46 +5456,9 @@ impl App {
     /// `.png` sprites — copied under `assets/shared/<kind>/imported/` and
     /// declared in the manifest; the asset watcher bakes them.
     fn import_file(&mut self, file: &Path) -> Result<String, String> {
-        use pipeline::manifest::edit;
-        let ext = file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let stem = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("file has no name")?;
-        let name = edit::name_from_stem(stem);
-        if !edit::valid_name(&name) {
-            return Err(format!("cannot derive an asset name from `{stem}`"));
-        }
-        let (kind, sub) = match ext.as_str() {
-            "glb" | "gltf" => ("models", "models/imported"),
-            "png" => ("sprites", "sprites/imported"),
-            other => {
-                return Err(format!(
-                    "cannot import `.{other}` (models: .glb/.gltf, sprites: .png)"
-                ));
-            }
-        };
-        let rel = format!("{sub}/{name}.{ext}");
-        let dest = self.project.assets_dir().join("shared").join(&rel);
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::copy(file, &dest).map_err(|e| format!("copy {}: {e}", file.display()))?;
-        let manifest_path = self.project.manifest_path();
-        let text = std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-        let new = if kind == "models" {
-            edit::add_model(&text, &name, &rel)?
-        } else {
-            // CI8: a safe N64 format for imported art (≤256 colors).
-            edit::add_sprite(&text, &name, &rel, "CI8")?
-        };
-        std::fs::write(&manifest_path, new).map_err(|e| e.to_string())?;
+        let (logical, rel) = self.project.import(file)?;
         Ok(format!(
-            "{} imported {kind}/{name} ({rel}) — baking",
+            "{} imported {logical} ({rel}) — baking",
             icon::DOWNLOAD_SIMPLE
         ))
     }

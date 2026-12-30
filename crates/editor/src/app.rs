@@ -947,6 +947,9 @@ pub struct App {
     /// The entities' particle effects play in the views, with the animations.
     pub effects: bool,
     pub anim_start: Instant,
+    /// The clips' clock where a test puts it: a pose is then of a chosen time.
+    #[cfg(test)]
+    pub(crate) clip_time: Option<f32>,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
@@ -1500,6 +1503,8 @@ impl App {
             animate: true,
             effects: true,
             anim_start: Instant::now(),
+            #[cfg(test)]
+            clip_time: None,
             rev: 0,
             scene_rev: 0,
             seen: (0, 0),
@@ -1673,6 +1678,10 @@ impl App {
     }
 
     pub fn time(&self) -> f32 {
+        #[cfg(test)]
+        if let Some(at) = self.clip_time {
+            return at;
+        }
         self.anim_start.elapsed().as_secs_f32()
     }
 

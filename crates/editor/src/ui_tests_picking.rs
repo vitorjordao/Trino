@@ -346,43 +346,48 @@ fn a_pointer_at_rest_loses_what_walks_away_from_it() {
     let Some((mut h, _tmp, repo)) = editor(vec![walker]) else {
         return;
     };
-    let wait = |h: &mut Harness<'static, App>| {
-        std::thread::sleep(std::time::Duration::from_millis(40));
-        h.run_steps(1);
+    // (The clip is put at chosen times: no clock of the machine's.)
+    let pose = |h: &mut Harness<'static, App>, time: f32| {
+        h.state_mut().clip_time = Some(time);
+        h.run_steps(2);
     };
-    // Where the walk takes the model from and brings it back to.
     let proj = scene_proj(&h);
-    let grid: Vec<Pos2> = (0..80)
-        .flat_map(|y| (0..60).map(move |x| (x, y)))
-        .map(|(x, y)| proj.rect.center() + egui::vec2(x as f32 - 30.0, y as f32 - 40.0) * 6.0)
+    let (wide, tall) = (90, 120);
+    let grid: Vec<Pos2> = (0..tall)
+        .flat_map(|y| (0..wide).map(move |x| (x - wide / 2, y - tall / 2)))
+        .map(|(x, y)| proj.rect.center() + egui::vec2(x as f32, y as f32) * 4.0)
         .collect();
-    let mut hits = vec![0; grid.len()];
-    for _ in 0..25 {
-        wait(&mut h);
+    let surfaces = |h: &Harness<'static, App>| -> Vec<bool> {
         let app = h.state();
         let (input, view) = (app.view_input(), &app.scene_view);
-        for (at, hits) in grid.iter().zip(&mut hits) {
-            let hit = view.surface_at(&proj, &input, *at, false);
-            *hits += u32::from(hit.is_some());
-        }
-    }
-    let half = |n: &&(Pos2, u32)| n.1.abs_diff(12);
-    let mut seen: Vec<(Pos2, u32)> = grid.iter().copied().zip(hits).collect();
-    seen.retain(|(_, n)| (1..25).contains(n));
-    let at = seen.iter().min_by_key(half).expect("a limb that moves").0;
+        let hit = |at: &Pos2| view.surface_at(&proj, &input, *at, false).is_some();
+        grid.iter().map(hit).collect()
+    };
+    pose(&mut h, 0.0);
+    let first = surfaces(&h);
+    // Where it is at first and not at a later time, well inside and well
+    // outside: the points beside say the same.
+    let wide = wide as usize;
+    let beside = |i: usize| [i - wide, i - 1, i, i + 1, i + wide];
+    let left = (1..40).find_map(|step| {
+        let time = step as f32 * 0.05;
+        pose(&mut h, time);
+        let now = surfaces(&h);
+        let inner = wide + 1..grid.len() - wide - 1;
+        let mut inner = inner.filter(|i| (1..wide - 1).contains(&(i % wide)));
+        let gone = |i: &usize| beside(*i).iter().all(|n| first[*n] && !now[*n]);
+        inner.find(gone).map(|i| (grid[i], time))
+    });
+    let (at, later) = left.expect("a limb that moves");
+    pose(&mut h, 0.0);
     h.hover_at(at);
-    let (mut over, mut clear) = (false, false);
-    for _ in 0..150 {
-        wait(&mut h);
-        match h.state().scene_view.hovered() {
-            Some(_) => over = true,
-            None => clear = true,
-        }
-        if over && clear {
-            break;
-        }
-    }
-    assert!(over && clear, "over it: {over}, clear of it: {clear}");
+    h.run_steps(3);
+    let over = h.state().scene_view.hovered().map(<[usize]>::to_vec);
+    assert_eq!(over, Some(vec![0]), "over the limb");
+    pose(&mut h, later);
+    assert_eq!(h.state().scene_view.hovered(), None, "the limb is gone");
+    pose(&mut h, 0.0);
+    assert_eq!(h.state().scene_view.hovered(), Some(&[0][..]), "and back");
     drop(h);
     leave_temp_project(&repo);
 }

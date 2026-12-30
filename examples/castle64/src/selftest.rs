@@ -267,6 +267,12 @@ pub fn engine_checks(
         let rb = ribbon(renderer)?;
         log_ribbon(platform, &rb);
     }
+    #[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+    {
+        platform.log("TRINO_STEP:helpers and springs\n");
+        let hs = helpers_and_springs(renderer)?;
+        log_helpers_and_springs(platform, &hs);
+    }
     platform.log("TRINO_STEP:accessibility\n");
     if accessibility(renderer, platform)? {
         platform
@@ -11936,5 +11942,353 @@ mod ribbon_tests {
             Ok((RIBBON_HASH, RIBBON_VERTICES)),
             "found {found:#x?}"
         );
+    }
+}
+
+// =========================================================================
+// Helpers & Springs self-test step (issues #396, #399, ADR 0114)
+// =========================================================================
+
+/// Pinned hash of the helper-joint twist+bend pose sweep (PC, 3DS, Web).
+#[cfg(not(target_os = "none"))]
+pub const HELPERS_HASH: u64 = 0x79ee_6a74_0b64_07ff;
+
+/// Pinned hash of the spring-chain simulation sweep (every target).
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub const SPRINGS_HASH: u64 = 0x9869_2a3c_0f79_f667;
+
+/// Result of [`helpers_and_springs`].
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub struct HelpersSpringsReport {
+    pub helpers: u64,
+    pub springs: u64,
+    pub max_chains: u8,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+struct Buf<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+impl<const N: usize> Buf<N> {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
+
+    fn slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    fn push(&mut self, s: &[u8]) {
+        self.bytes[self.len..self.len + s.len()].copy_from_slice(s);
+        self.len += s.len();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn u16(&mut self, v: u16) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn u32(&mut self, v: u32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn i32(&mut self, v: i32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn f32(&mut self, v: f32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn f32s(&mut self, vals: &[f32]) {
+        for &v in vals {
+            self.f32(v);
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn section(&mut self, tag: &[u8; 4], body: &[u8]) {
+        self.push(tag);
+        self.u32(body.len() as u32);
+        self.push(body);
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn fold_mats(h: &mut trino_core::StateHasher, bad: &mut bool, mats: &[trino_core::Mat34]) {
+    for m in mats {
+        for row in &m.m {
+            for &v in row {
+                // Flush tiny rounding dust only if subnormal, never NaN/Inf.
+                let clean = if v != 0.0 && v > -1e-30 && v < 1e-30 {
+                    0.0f32
+                } else {
+                    v
+                };
+                *bad |= !trino_core::determinism::is_portable(clean);
+                h.u32(clean.to_bits());
+            }
+        }
+    }
+}
+
+/// Deterministic helper-joint sweep (twist + bend + descendants, issue #396).
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(target_os = "horizon", optimize(size))]
+fn helpers_sweep() -> Result<u64, &'static str> {
+    use trino_core::anim::helpers::{BEND_FLAG_SCALE, KIND_BEND, KIND_TWIST, TwistAxis};
+    use trino_core::render3d::Mesh;
+    use trino_core::{AnimRef, ClipId, Mat34, Quat, Vec3};
+
+    // 5 joints: 0=upper, 1=lower (child of 0), 2=hand (child of 1),
+    // 3=twist helper (child of 1), 4=bend helper (child of 0).
+    let mut tmdl = Buf::<1536>::new();
+    tmdl.push(b"TMDL");
+    tmdl.u32(3);
+    tmdl.u32(3);
+    tmdl.f32s(&[0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0]);
+    tmdl.f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    tmdl.push(&[255; 12]);
+    tmdl.u16(0);
+    tmdl.u16(1);
+    tmdl.u16(2);
+
+    let rest_t: [[f32; 3]; 5] = [
+        [0.0, 0.0, 0.0],
+        [0.0, -0.3, 0.0],
+        [0.0, -0.3, 0.0],
+        [0.0, -0.15, 0.0],
+        [0.0, -0.3, 0.0],
+    ];
+    let parents: [i32; 5] = [-1, 0, 1, 1, 0];
+    let mut skel = Buf::<512>::new();
+    skel.push(&[5, 0, 0, 0, 0, 1, 2]);
+    for i in 0..5 {
+        skel.i32(parents[i]);
+        // Identity inverse bind (pose_world does not read inverse bind).
+        skel.f32s(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        skel.f32s(&rest_t[i]);
+        skel.f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    }
+    tmdl.section(b"SKEL", skel.slice());
+
+    // One clip ("act"): 2 frames at 1 fps (0s -> 1s), bending lower 120 deg
+    // about X and twisting hand 90 deg about Y.
+    let clip_id = ClipId::from_name("act");
+    let q_bend = Quat::angle_axis(2.094_395_2, Vec3::new(1.0, 0.0, 0.0));
+    let q_twist = Quat::angle_axis(1.570_796_4, Vec3::new(0.0, 1.0, 0.0));
+    let mut anim = Buf::<512>::new();
+    anim.u32(1);
+    anim.u32(clip_id.0);
+    anim.f32(1.0);
+    anim.u32(2);
+    anim.u32(0); // non-looping so t = 1.0 lands on frame 1
+    // Frame 0: rest
+    for t in &rest_t {
+        anim.f32s(t);
+        anim.f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    }
+    // Frame 1: lower bent, hand twisted
+    for (i, t) in rest_t.iter().enumerate() {
+        anim.f32s(t);
+        let q = match i {
+            1 => q_bend,
+            2 => q_twist,
+            _ => Quat::IDENTITY,
+        };
+        anim.f32s(&[q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0]);
+    }
+    tmdl.section(b"ANIM", anim.slice());
+
+    // HLPR: 2 rules — twist on 3 from 2 (Y, 0.5) and bend on 4 from 1 (offset + scale).
+    let mut hlpr = Buf::<128>::new();
+    hlpr.u32(2);
+    hlpr.push(&[KIND_TWIST, 3, 2, TwistAxis::Y as u8]);
+    hlpr.f32(0.5);
+    hlpr.push(&[KIND_BEND, 4, 1, BEND_FLAG_SCALE, 3, 2]);
+    // pos table: 0 deg -> 0, 90 deg -> (0, -0.008, 0.004), 150 deg -> (0, -0.016, 0.009)
+    hlpr.f32s(&[0.0, 0.0, 0.0, 0.0]);
+    hlpr.f32s(&[1.570_796_4, 0.0, -0.008, 0.004]);
+    hlpr.f32s(&[2.617_993_8, 0.0, -0.016, 0.009]);
+    // scale table: 0 deg -> 1, 150 deg -> (1.1, 1.0, 1.15)
+    hlpr.f32s(&[0.0, 1.0, 1.0, 1.0]);
+    hlpr.f32s(&[2.617_993_8, 1.1, 1.0, 1.15]);
+    tmdl.section(b"HLPR", hlpr.slice());
+
+    let mesh = Mesh::from_tmdl(tmdl.slice()).map_err(|_| "helpers: bad in-memory TMDL")?;
+    if mesh.helper_count() != 2 {
+        return Err("helpers: expected 2 HLPR rules");
+    }
+    let mut with_h = [Mat34::IDENTITY; 5];
+    let mut without_h = [Mat34::IDENTITY; 5];
+    let mut h = trino_core::StateHasher::new();
+    let mut bad = false;
+    for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+        let a = Some(AnimRef::new(clip_id, t));
+        let n = mesh.pose_world(a, &mut with_h);
+        if n != 5 {
+            return Err("helpers: wrong joint count");
+        }
+        fold_mats(&mut h, &mut bad, &with_h);
+    }
+    mesh.without_helpers()
+        .pose_world(Some(AnimRef::new(clip_id, 1.0)), &mut without_h);
+    if with_h[3] == without_h[3] || with_h[4] == without_h[4] {
+        return Err("helpers: twist/bend rules did not move their helper joints");
+    }
+    if bad {
+        return Err("helpers: non-portable float in helper matrices");
+    }
+    Ok(h.value())
+}
+
+/// Deterministic spring-chain sweep (4-joint chain + sphere + capsule + stall
+/// + teleport, issue #399).
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn springs_sweep() -> Result<u64, &'static str> {
+    use trino_core::anim::springs::{COLLIDER_CAPSULE, COLLIDER_SPHERE, NO_JOINT, SPRG_VERSION};
+    use trino_core::anim::{SpringRig, Springs};
+    use trino_core::{Mat34, Quat, Vec3};
+
+    let mut body = Buf::<256>::new();
+    // v1, 5 joints, 2 colliders, 1 chain
+    body.push(&[SPRG_VERSION, 5, 2, 1, NO_JOINT, 0, 1, 2, 3]);
+    // Collider 0: sphere on joint 0
+    body.push(&[COLLIDER_SPHERE, 0, NO_JOINT, 0]);
+    body.f32s(&[0.09, 0.0, -0.25, 0.12, 0.0, 0.0, 0.0]);
+    // Collider 1: capsule on joint 0
+    body.push(&[COLLIDER_CAPSULE, 0, 0, 0]);
+    body.f32s(&[0.07, 0.0, -0.05, -0.10, 0.0, -0.55, -0.10]);
+    // Chain 0: 4 joints [1, 2, 3, 4], mask 0b11
+    body.push(&[4, 0, 0, 0]);
+    body.u32(0b11);
+    body.f32s(&[0.6, 0.3, 0.4, 0.02]);
+    body.push(&[1, 2, 3, 4]);
+    for _ in 0..4 {
+        body.f32s(&[0.0, -1.0, 0.0, 0.15]);
+    }
+
+    let rig = SpringRig::parse(body.slice(), 5).ok_or("springs: bad in-memory SPRG")?;
+    let pose = [
+        Mat34::from_trs(Vec3::new(0.0, 1.5, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.5, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.35, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.20, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.05, 0.0), Quat::IDENTITY, Vec3::ONE),
+    ];
+
+    let mut springs = Springs::<4>::new();
+    let wind = Vec3::new(0.4, 0.0, -0.6);
+    let mut h = trino_core::StateHasher::new();
+    let mut bad = false;
+    let mut swung = false;
+
+    for frame in 0..45u32 {
+        let t = frame as f32 * (1.0 / 60.0);
+        let world = if frame >= 30 {
+            // Teleport 100 m away at frame 30.
+            Mat34::from_trs(Vec3::new(100.0, 0.0, t * 2.0), Quat::IDENTITY, Vec3::ONE)
+        } else {
+            let x = trino_core::math3d::sin(t * 4.0) * 0.35;
+            let z = t * 3.5;
+            let yaw = trino_core::math3d::cos(t * 3.0) * 0.5;
+            Mat34::from_trs(
+                Vec3::new(x, 0.0, z),
+                Quat::angle_axis(yaw, Vec3::new(0.0, 1.0, 0.0)),
+                Vec3::ONE,
+            )
+        };
+        let dt = if frame == 35 { 0.5 } else { 1.0 / 60.0 };
+        let mut joints = pose;
+        springs.update(&rig, &mut joints, &world, wind, dt);
+        if frame == 29 {
+            let dx = joints[4].m[0][3] - pose[4].m[0][3];
+            let dz = joints[4].m[2][3] - pose[4].m[2][3];
+            swung = dx * dx + dz * dz > 0.002;
+        }
+        if matches!(frame, 0 | 10 | 20 | 29 | 30 | 35 | 44) {
+            fold_mats(&mut h, &mut bad, &joints);
+        }
+    }
+    if !swung {
+        return Err("springs: chain did not swing during walk");
+    }
+    if bad {
+        return Err("springs: non-portable float in spring matrices");
+    }
+    Ok(h.value())
+}
+
+/// The `helpers and springs` step (issues #396, #399, ADR 0114): checks the
+/// pinned bit-exact hashes of the helper-joint and spring-chain sweeps and
+/// verifies `Caps::max_spring_chains` on the active renderer.
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn helpers_and_springs(renderer: &dyn Renderer) -> Result<HelpersSpringsReport, &'static str> {
+    #[cfg(not(target_os = "none"))]
+    let helpers = {
+        let h = helpers_sweep()?;
+        if h != HELPERS_HASH {
+            return Err("helpers and springs: helper poses differ from HELPERS_HASH");
+        }
+        h
+    };
+    #[cfg(target_os = "none")]
+    let helpers = 0u64;
+
+    let springs = springs_sweep()?;
+    if springs != SPRINGS_HASH {
+        return Err("helpers and springs: spring poses differ from SPRINGS_HASH");
+    }
+    let max_chains = renderer.caps().max_spring_chains;
+    #[cfg(target_os = "none")]
+    if max_chains != 0 {
+        return Err("helpers and springs: N64 must report 0 max_spring_chains");
+    }
+    Ok(HelpersSpringsReport {
+        helpers,
+        springs,
+        max_chains,
+    })
+}
+
+/// `TRINO_STEP:helpers and springs helpers=... springs=... chains=...`.
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub fn log_helpers_and_springs(platform: &dyn Platform, r: &HelpersSpringsReport) {
+    let mut line = TextBuf::<128>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:helpers and springs helpers={:#018x} springs={:#018x} chains={}\n",
+            r.helpers, r.springs, r.max_chains
+        ),
+    );
+    platform.log(line.as_str());
+}
+
+#[cfg(test)]
+mod helpers_springs_tests {
+    use super::*;
+
+    #[test]
+    fn the_helpers_and_springs_sweep_reproduces_its_pinned_values() {
+        let h = helpers_sweep().expect("helpers sweep");
+        let s = springs_sweep().expect("springs sweep");
+        println!("HELPERS_HASH={h:#018x} SPRINGS_HASH={s:#018x}");
+        assert_eq!(h, HELPERS_HASH, "found HELPERS_HASH={h:#018x}");
+        assert_eq!(s, SPRINGS_HASH, "found SPRINGS_HASH={s:#018x}");
     }
 }

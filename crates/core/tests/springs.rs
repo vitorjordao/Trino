@@ -470,6 +470,101 @@ fn a_damaged_section_is_refused() {
     assert_eq!(good[0], SPRG_VERSION);
 }
 
+/// Presentation only (issue #399, ADR 0114): a small castle64-like simulation
+/// whose `state_hash` excludes its `Springs` produces the exact same hash every
+/// frame with springs active as without them, even while the chains swing.
+#[test]
+fn a_replay_hash_with_and_without_springs_is_equal() {
+    use trino_core::StateHasher;
+
+    struct MiniGame {
+        pos: Vec3,
+        vel: Vec3,
+        yaw: f32,
+        coins: u32,
+        tick: u32,
+        // Presentation only — deliberately left out of `state_hash`.
+        springs: Springs<8>,
+        tip_motion: f32,
+    }
+
+    impl MiniGame {
+        fn new(springs_on: bool) -> Self {
+            let mut springs = Springs::<8>::new();
+            springs.weight = if springs_on { 1.0 } else { 0.0 };
+            MiniGame {
+                pos: ZERO,
+                vel: ZERO,
+                yaw: 0.0,
+                coins: 0,
+                tick: 0,
+                springs,
+                tip_motion: 0.0,
+            }
+        }
+
+        fn step(&mut self, rig: &Rig, dir_x: f32, dir_z: f32, dt: f32) {
+            self.vel.x = self.vel.x * 0.85 + dir_x * 6.0 * dt;
+            self.vel.z = self.vel.z * 0.85 + dir_z * 6.0 * dt;
+            self.pos += self.vel * dt;
+            self.yaw += dir_x * 1.5 * dt;
+            if self.tick % 37 == 0 {
+                self.coins += 1;
+            }
+            self.tick += 1;
+            // Render-side secondary motion: runs from the world transform,
+            // never feeds back into gameplay fields.
+            let world = Mat34::from_trs(
+                self.pos,
+                Quat::angle_axis(self.yaw, v(0.0, 1.0, 0.0)),
+                Vec3::ONE,
+            );
+            let joints = rig.update(&mut self.springs, &world, v(0.8, 0.0, -0.4), dt);
+            self.tip_motion = self
+                .tip_motion
+                .max(len(place(&joints[4]) - place(&rig.pose[4])));
+        }
+
+        fn state_hash(&self) -> u64 {
+            let mut h = StateHasher::new();
+            h.f32(self.pos.x);
+            h.f32(self.pos.y);
+            h.f32(self.pos.z);
+            h.f32(self.vel.x);
+            h.f32(self.vel.y);
+            h.f32(self.vel.z);
+            h.f32(self.yaw);
+            h.u32(self.coins);
+            h.u32(self.tick);
+            h.value()
+        }
+    }
+
+    let r = rig(&[HAIR, HAIR], &[]);
+    let mut with_springs = MiniGame::new(true);
+    let mut without_springs = MiniGame::new(false);
+    for frame in 0..180 {
+        let dir_x = if (frame / 30) % 2 == 0 { 1.0 } else { -1.0 };
+        let dir_z = if frame < 120 { 1.0 } else { 0.0 };
+        with_springs.step(&r, dir_x, dir_z, 1.0 / 60.0);
+        without_springs.step(&r, dir_x, dir_z, 1.0 / 60.0);
+        assert_eq!(
+            with_springs.state_hash(),
+            without_springs.state_hash(),
+            "replay hash diverged at frame {frame}"
+        );
+    }
+    assert!(
+        with_springs.tip_motion > 0.05,
+        "springs should actually move during the run ({} m)",
+        with_springs.tip_motion
+    );
+    assert!(
+        without_springs.tip_motion < 1e-5,
+        "without springs the tip stays at the pose"
+    );
+}
+
 /// The cost of one update by characters, release build:
 /// `cargo test --release -p trino-core --test springs -- --ignored --nocapture`.
 #[test]

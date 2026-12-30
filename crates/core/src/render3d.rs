@@ -2109,6 +2109,7 @@ impl<'a> Mesh<'a> {
 
     /// This mesh with its helper joint rules disabled (for side-by-side
     /// comparison in tools and tests).
+    #[cfg_attr(target_os = "none", allow(unused_mut))]
     pub fn without_helpers(mut self) -> Mesh<'a> {
         #[cfg(not(target_os = "none"))]
         if let Some(s) = &mut self.skeleton {

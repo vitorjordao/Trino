@@ -366,6 +366,30 @@ fn the_ribbon_step_writes_the_same_strands_and_keeps_to_the_profiles_caps() {
     }
 }
 
+/// The `helpers and springs` step (issues #396, #399, ADR 0114) on every PC
+/// profile: every profile reproduces the pinned hashes and reports its tier's
+/// `Caps::max_spring_chains`.
+#[test]
+fn the_helpers_and_springs_step_matches_the_pinned_hashes_on_every_profile() {
+    use castle64::selftest::{HELPERS_HASH, SPRINGS_HASH, helpers_and_springs};
+    let save_dir = tempfile::tempdir().unwrap();
+    for (profile, chains) in [
+        (SimProfile::Native, 16u8),
+        (SimProfile::N3ds, 2),
+        (SimProfile::N64, 0),
+    ] {
+        let Some((renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let r = helpers_and_springs(&renderer).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        assert_eq!(
+            (r.helpers, r.springs, r.max_chains),
+            (HELPERS_HASH, SPRINGS_HASH, chains),
+            "{profile:?}"
+        );
+    }
+}
+
 /// The `render target` step (Bongo-Kart #184): the native profile shows
 /// the target's picture through a sprite and a textured quad on both T&L
 /// paths and keeps it a frame it isn't drawn; the console profiles refuse

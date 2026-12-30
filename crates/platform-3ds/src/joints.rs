@@ -189,5 +189,9 @@ mod tests {
         t.begin_frame();
         t.push(7, &mesh, &moved(5.0), None).unwrap();
         assert_eq!(at(&t, 7, a), 0.0, "kept past its frame");
+        // Forgetting a replaced model drops its cached reach.
+        assert!(t.reach.contains_key(&7));
+        t.forget(7);
+        assert!(!t.reach.contains_key(&7));
     }
 }

@@ -505,6 +505,25 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   track the game moves the entity by), `anim_compression = true` (error-bounded keyframe
   tracks: the strider's clips 42 → 6 KB), `ik = { pelvis = "hips", left = [hip, knee,
   foot], right = [...] }` (joint names, for foot IK).
+- Helper joints and spring joints (issues #396 and #399,
+  [ADR 0114](adr/0114-helper-and-spring-joints.md), the `animation` skill): evaluated in
+  order **graph → layers → foot IK → helpers → springs**.
+  - **Helpers** (`TMDL HLPR`, PC and Web only; consoles omit the section):
+    `[models.<name>.helpers]` maps a helper joint name to either
+    `{ kind = "twist", from = "<joint>", axis = "x|y|z", share = 0.5 }` (swing-twist share
+    about one local axis) or `{ kind = "bend", from = "<joint>", at = [[deg, [cm, cm, cm]],
+    ...], scale = [[deg, [sx, sy, sz]], ...] }` (optional `scale`). `humanoid_helpers = true`
+    populates ready-made rules for any present VRM 1.0 helper joints (`twist_forearm_l/r`,
+    `twist_upperarm_l/r`, `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`,
+    `help_shoulder_l/r`); explicit rules win. `mirror_x` mirrors bend X offsets.
+  - **Springs** (`TMDL SPRG`, every target except the N64): `[models.<name>.springs]` maps a
+    chain name to `{ chain = "cloth_back_*" | ["a", "b"], stiffness = 0.6, gravity = 0.3,
+    drag = 0.4, radius = 3.0, collide = ["legs"] }` (`radius` in cm; `*` matches every
+    non-branching chain), and `[models.<name>.colliders]` maps collider group names to lists
+    of `{ capsule = ["jointA", "jointB"], radius = 8.0 }` or `{ sphere = "head", radius =
+    9.0, offset = [0.0, 2.0, 0.0] }` (radii and offsets in cm). Bad joint or group names fail
+    the bake and list candidates. `Caps::max_spring_chains` caps active chains per character
+    (PC/Web 16, New 3DS 4, 3DS 2, N64 0). Models without these keys bake byte-identically.
 
 - Collision (issue #66, [ADR 0035](adr/0035-physics-2.md)): `collision = "models/x_col.glb"`
   (a simplified master), `"visual"` (the visual mesh's own triangles) or `"auto-hull"` (its

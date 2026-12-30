@@ -235,13 +235,39 @@ class Quads:
         self.f = [tuple(at[i] for i in f) for f in self.f]
         return self
 
-    def object(self, name, joints=None):
+    def turn_like(self, first):
+        """Turns every face that touches the first ones, step by step, the way
+        they look: an open shell has no outside to recalculate one from."""
+        by = {}
+        for k, f in enumerate(self.f):
+            for a, b in zip(f, f[1:] + f[:1]):
+                by.setdefault((min(a, b), max(a, b)), []).append(k)
+        done, todo = set(range(first)), list(range(first))
+        while todo:
+            k = todo.pop()
+            f = self.f[k]
+            for a, b in zip(f, f[1:] + f[:1]):
+                for j in by[(min(a, b), max(a, b))]:
+                    if j not in done:
+                        g = self.f[j]
+                        if (a, b) in zip(g, g[1:] + g[:1]):
+                            self.f[j] = g[::-1]
+                        done.add(j)
+                        todo.append(j)
+        return len(done) == len(self.f)
+
+    def object(self, name, joints=None, first=0):
+        """`first`: how many faces already look outward (an open shell); without
+        it the piece is closed and Blender finds the outside."""
         self.tidy()
+        if first:
+            self.turn_like(first)
         me = bpy.data.meshes.new(name)
         me.from_pydata(self.v, [], self.f)
         bm = bmesh.new()
         bm.from_mesh(me)
-        bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
+        if not first:
+            bmesh.ops.recalc_face_normals(bm, faces=bm.faces)
         bm.to_mesh(me)
         bm.free()
         at = me.attributes.new("region", 'INT', 'FACE')
@@ -721,6 +747,11 @@ def _head(q, neck, t, tier, joints=None):
     if tier == "full":
         cols = [math.radians(a) for a in HEAD_COLS] + [2 * math.pi - math.radians(a) for a in reversed(HEAD_COLS)]
         rows = HEAD_ROWS
+        big = t["eye_radius"] / (0.0150 * hs)
+        if big > 1.0:  # a drawing's eyes: the rows around them make room
+            half = min(0.106, 0.074 * big)
+            move = {"eye_low": 0.442 - half, "eye_high": 0.442 + half, "brow": max(0.580, 0.442 + half + 0.044)}
+            rows = tuple((nm, move.get(nm, f), rise) for nm, f, rise in rows)
     else:
         half = (10, 34, 62, 92, 122, 158)
         cols = [math.radians(a) for a in half] + [2 * math.pi - math.radians(a) for a in reversed(half)]
@@ -799,8 +830,11 @@ def _eye(q, loop, t, front, s, name, joints):
     # The outer corner a little higher, the upper lid rounder than the lower.
     lid = lambda k: (lambda c, sn: (0.0011 * s * c + (0.0012 * sn if sn > 0 else 0.0004 * -sn)) * hs * k)
     prev = loop
+    P = np.asarray([q.v[i] for i in loop])
+    wide = min(R * 1.36, 0.5 * (min(abs(P[:, 0] - cx).max(), cx * s - abs(P[:, 0]).min()) + R * 1.10))  # inside the border, or the skin folds
+    high = min(R * 1.10, 0.5 * (abs(P[:, 2] - cz).max() + R * 0.88))
     mix = lambda k, w: (lambda x, z: (1 - w) * front(x, z) + w * min(front(x, z) + 0.001 * hs, ball(k)(x, z)))
-    for rx, rz, y, nm, d in ((R * 1.36, R * 1.10, mix(1.10, 0.35), "socket", 0.6), (R * 1.10, R * (0.215 + 0.585 * op), mix(1.10, 0.85), "lid", 1.0),
+    for rx, rz, y, nm, d in ((wide, high, mix(1.10, 0.35), "socket", 0.6), (R * 1.10, R * (0.215 + 0.585 * op), mix(1.10, 0.85), "lid", 1.0),
                              (R * 0.94, R * 0.585 * op, ball(1.085), "lid", 1.0), (R * 0.90, R * 0.53 * op, ball(1.02), "lid", 1.0)):
         cur = _around(q, prev, (cx, cz), rx, rz, y, 0.0, lid(d))
         q.bridge(prev, cur, f"{nm}_{side}")

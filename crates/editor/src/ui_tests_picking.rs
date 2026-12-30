@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Pos2};
 use egui_kittest::Harness;
 use trino_core::{Color, DynVertex, DynamicMesh, Vec3};
-use trino_scene::{Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
+use trino_scene::{AnimComponent, Entity, MaterialDef, ModelComponent, Prefab, PrefabInstance};
 
 use crate::app::{App, Cmd, Tab};
 use crate::large_scene::{LARGE, at_the_probe, busy, editor as large, settle};
@@ -16,6 +16,7 @@ use crate::parts::PARTS;
 use crate::ui_tests::leave_temp_project;
 use crate::ui_tests_kept::editor;
 use crate::ui_tests_shell::scene_proj;
+use crate::ui_tests_tools::{gizmo, hold_up};
 
 fn model(name: &str, path: &str, at: [f32; 3], scale: f32) -> Entity {
     let mut e = Entity::new(name).at(at);
@@ -248,11 +249,33 @@ fn a_click_again_goes_into_an_instance_and_behind_it() {
     h.run_steps(8);
     let pos = on_screen(&h, [0.0; 3]);
     let part = vec![1, PARTS, 0];
-    for path in [vec![1], part.clone(), vec![0], vec![1], part] {
+    for path in [vec![1], part.clone(), vec![0], vec![1], part.clone()] {
         h.run_steps(30);
         click_at(&mut h, pos);
         assert_eq!(h.state().doc.sel.active(), Some(&path));
     }
+    // A click on an arrow of the part's gizmo is the gizmo's.
+    h.state_mut().cmds.push(Cmd::Select(Some(vec![1])));
+    h.run_steps(30);
+    let (g, proj) = (gizmo(&mut h), scene_proj(&h));
+    let up = Vec3::new(0.0, g.len * 0.8, 0.0);
+    let arrow = proj.project(g.origin + up).unwrap();
+    h.state_mut().cmds.push(Cmd::Select(Some(part.clone())));
+    h.run_steps(30);
+    click_at(&mut h, arrow);
+    assert_eq!(h.state().doc.sel.active(), Some(&part));
+    // An edit undone between two clicks: the second still goes on.
+    h.state_mut().cmds.push(Cmd::Select(None));
+    h.run_steps(30);
+    click_at(&mut h, pos);
+    let (from, way) = hold_up(&mut h, egui::Modifiers::NONE);
+    h.drop_at(from + way * 55.0);
+    h.run_steps(30);
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(30);
+    assert_eq!(h.state().doc.sel.active(), Some(&vec![1]));
+    click_at(&mut h, pos);
+    assert_eq!(h.state().doc.sel.active(), Some(&part));
     drop(h);
     leave_temp_project(&repo);
 }
@@ -307,6 +330,59 @@ fn a_pointer_at_rest_asks_no_triangles_again() {
     assert_eq!(crate::dress::WALKED.get(), 0, "the game is running");
     h.state_mut().cmds.push(Cmd::StopPlayHere);
     h.run_steps(3);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// A limb that walks out from under a pointer at rest is not under it any more.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_pointer_at_rest_loses_what_walks_away_from_it() {
+    let mut walker = model("walker", "models/robot", [0.0, -1.0, 0.0], 2.0);
+    walker.model.as_mut().unwrap().anim = Some(AnimComponent {
+        clip: "walk".into(),
+        speed: 1.0,
+    });
+    let Some((mut h, _tmp, repo)) = editor(vec![walker]) else {
+        return;
+    };
+    let wait = |h: &mut Harness<'static, App>| {
+        std::thread::sleep(std::time::Duration::from_millis(40));
+        h.run_steps(1);
+    };
+    // Where the walk takes the model from and brings it back to.
+    let proj = scene_proj(&h);
+    let grid: Vec<Pos2> = (0..80)
+        .flat_map(|y| (0..60).map(move |x| (x, y)))
+        .map(|(x, y)| proj.rect.center() + egui::vec2(x as f32 - 30.0, y as f32 - 40.0) * 6.0)
+        .collect();
+    let mut hits = vec![0; grid.len()];
+    for _ in 0..25 {
+        wait(&mut h);
+        let app = h.state();
+        let (input, view) = (app.view_input(), &app.scene_view);
+        for (at, hits) in grid.iter().zip(&mut hits) {
+            let hit = view.surface_at(&proj, &input, *at, false);
+            *hits += u32::from(hit.is_some());
+        }
+    }
+    let half = |n: &&(Pos2, u32)| n.1.abs_diff(12);
+    let mut seen: Vec<(Pos2, u32)> = grid.iter().copied().zip(hits).collect();
+    seen.retain(|(_, n)| (1..25).contains(n));
+    let at = seen.iter().min_by_key(half).expect("a limb that moves").0;
+    h.hover_at(at);
+    let (mut over, mut clear) = (false, false);
+    for _ in 0..150 {
+        wait(&mut h);
+        match h.state().scene_view.hovered() {
+            Some(_) => over = true,
+            None => clear = true,
+        }
+        if over && clear {
+            break;
+        }
+    }
+    assert!(over && clear, "over it: {over}, clear of it: {clear}");
     drop(h);
     leave_temp_project(&repo);
 }

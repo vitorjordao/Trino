@@ -44,7 +44,6 @@ use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
 mod choice;
-mod framing;
 mod picking;
 
 pub use choice::ViewChoice;
@@ -184,6 +183,8 @@ pub struct ViewInput<'a> {
     pub open_at: Vec<Vec<usize>>,
     /// The revision of the selection.
     pub sel_rev: u64,
+    /// Whether something shown is in a pose of an animation.
+    pub posed: bool,
     /// The project's prefabs and materials.
     pub lib: &'a trino_scene::Library,
     /// The project's particle effects, and whether the entities' play
@@ -2045,11 +2046,16 @@ impl Viewport {
                     camera,
                     look,
                     profile: self.profile,
+                    target: self.target(),
                     content: (input.content, input.resolved.items.len()),
                     chosen: (!self.choice.pins).then_some(input.sel_rev),
+                    animate: input.animate,
+                    // (What is posed moves with no edit.)
+                    frame: (input.animate && input.posed).then_some(input.rev),
+                    lod: input.lod_preview.map(|(p, d)| (p.to_vec(), d)),
                 };
-                let found = match self.hovered_by {
-                    Some((by, found)) if by == key => found,
+                let found = match &self.hovered_by {
+                    Some((by, found)) if *by == key => *found,
                     _ => under(self, at).next(),
                 };
                 self.hovered_by = Some((key, found));
@@ -4511,64 +4517,64 @@ fn through_banner(ui: &mut egui::Ui, view: Rect, name: &str) -> bool {
 }
 
 /// All that the item under the pointer is found by.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(PartialEq)]
 struct HoverKey {
     at: Pos2,
     rect: Rect,
     camera: trino_core::Camera3,
     look: Look,
     profile: SimProfile,
+    /// The console's tier, which picks the models drawn.
+    target: trino_scene::Target,
     content: (crate::kept::Content, usize),
     /// With the pins off, those of the selection show.
     chosen: Option<u64>,
-}
-
-/// The box of what `item` draws of a model, or else where it is, and whether
-/// it is the former.
-fn item_box(input: &ViewInput, item: &trino_scene::DrawItem) -> (framing::Aabb, bool) {
-    let model = item.model.as_ref();
-    let Some(m) = model.and_then(|(id, _)| input.project.model_by_id(*id)) else {
-        return (
-            framing::Aabb::point(gizmo::translation(&item.matrix)),
-            false,
-        );
-    };
-    let corner = |i: usize| {
-        let of = |k: usize| {
-            if i & (1 << k) == 0 {
-                m.min[k]
-            } else {
-                m.max[k]
-            }
-        };
-        item.matrix.transform_point(Vec3::new(of(0), of(1), of(2)))
-    };
-    let mut around = framing::Aabb::point(corner(0));
-    (1..8).for_each(|i| around.add(corner(i)));
-    (around, true)
+    animate: bool,
+    /// The frame drawn, while something posed plays.
+    frame: Option<u64>,
+    lod: Option<(Vec<usize>, f32)>,
 }
 
 /// Bounding sphere of an entity subtree (focus / frame selection).
 pub fn selection_sphere(input: &ViewInput, path: &[usize]) -> Option<(Vec3, f32)> {
-    let items = &input.resolved.items[input.resolved.under(path)];
-    let all = framing::Aabb::of(items.iter().map(|item| item_box(input, item).0));
-    all.map(|all| all.sphere())
-}
-
-/// The sphere the first view of a scene holds. A sprite is not in it: its
-/// position is on the screen, not in the world.
-pub fn level_sphere(input: &ViewInput) -> Option<(Vec3, f32)> {
-    let (mut drawn, mut points) = (Vec::new(), Vec::new());
-    for item in &input.resolved.items {
-        if item.sprite.is_some() && item.model.is_none() {
-            continue;
-        }
-        match item_box(input, item) {
-            (around, true) => drawn.push(around),
-            (_, false) => points.push(gizmo::translation(&item.matrix)),
+    let mut lo = [f32::MAX; 3];
+    let mut hi = [f32::MIN; 3];
+    let mut any = false;
+    for item in &input.resolved.items[input.resolved.under(path)] {
+        let mut add = |p: Vec3| {
+            any = true;
+            for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+                lo[k] = lo[k].min(v);
+                hi[k] = hi[k].max(v);
+            }
+        };
+        match item
+            .model
+            .as_ref()
+            .and_then(|(id, _)| input.project.model_by_id(*id))
+        {
+            Some(m) => {
+                for i in 0..8 {
+                    let corner = Vec3::new(
+                        if i & 1 == 0 { m.min[0] } else { m.max[0] },
+                        if i & 2 == 0 { m.min[1] } else { m.max[1] },
+                        if i & 4 == 0 { m.min[2] } else { m.max[2] },
+                    );
+                    add(item.matrix.transform_point(corner));
+                }
+            }
+            None => add(gizmo::translation(&item.matrix)),
         }
     }
-    framing::level(drawn, points).map(|all| all.sphere())
+    any.then(|| {
+        let c = Vec3::new(
+            (lo[0] + hi[0]) * 0.5,
+            (lo[1] + hi[1]) * 0.5,
+            (lo[2] + hi[2]) * 0.5,
+        );
+        let d = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+        (c, (d.dot(d).sqrt() * 0.5).max(0.5))
+    })
 }
 
 /// Ground grid: 1 m lines, brighter every 5 m, colored X (red) / Z (blue)

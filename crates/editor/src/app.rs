@@ -864,9 +864,6 @@ pub struct App {
     /// The Scene view each open scene was left with (by file), so a tab
     /// comes back the way it was framed.
     scene_cams: std::collections::HashMap<PathBuf, crate::gizmo::OrbitCam>,
-    /// The Scene view shows a scene it has no view of yet: it frames what the
-    /// scene holds once that is resolved.
-    frame_scene: bool,
     /// The Scene view's switches as the project keeps them.
     kept_choice: ViewChoice,
     /// File › Open Project asked for the launcher (`main`'s shell takes
@@ -1348,11 +1345,10 @@ impl App {
         // Dev hook: TRINO_EDITOR_SCENE_EYE=x,y,z puts the Scene view's eye
         // there, looking at the game camera's target (screenshots of what
         // sits by the game camera: its convergence plane, issue #63).
-        let eye = std::env::var("TRINO_EDITOR_SCENE_EYE").ok().and_then(|v| {
+        if let Some(eye) = std::env::var("TRINO_EDITOR_SCENE_EYE").ok().and_then(|v| {
             let p: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
             (p.len() == 3).then(|| trino_core::Vec3::new(p[0], p[1], p[2]))
-        });
-        if let Some(eye) = eye {
+        }) {
             scene_view.cam.look_from(eye, cam.target);
         }
         let kept_choice = ViewChoice::load(&project.root);
@@ -1457,7 +1453,6 @@ impl App {
             demo: None,
             scene_picker: None,
             scene_cams: Default::default(),
-            frame_scene: eye.is_none(),
             kept_choice,
             close_project: false,
             closing: None,
@@ -1710,6 +1705,7 @@ impl App {
             variant: self.doc.is_variant(),
             open_at: self.opened_at(),
             sel_rev: self.doc.sel.rev(),
+            posed: self.kept.plays(&self.resolved),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -3095,8 +3091,6 @@ impl App {
                 }
             }
             Cmd::Focus(path) => {
-                // (A view asked for stands over the first one.)
-                self.frame_scene = false;
                 // Resolve now: the document may have just changed (prefab mode).
                 self.resolve_now();
                 let input = self.view_input();
@@ -3696,7 +3690,6 @@ impl App {
                 );
             }
             Cmd::ViewToCamera => {
-                self.frame_scene = false;
                 let cam = self.doc.scene.environment.core_camera();
                 self.scene_view.cam.look_from(cam.eye, cam.target);
             }
@@ -3916,23 +3909,7 @@ impl App {
             None => {
                 let cam = self.doc.scene.environment.core_camera();
                 self.scene_view.cam.look_from(cam.eye, cam.target);
-                self.frame_scene = true;
             }
-        }
-    }
-
-    /// Look at all the level holds, from the side its game camera is on. One
-    /// with nothing of it in the world, or too wide to be seen whole, is left
-    /// as the game camera sees it.
-    fn frame_first_view(&mut self) {
-        if !std::mem::take(&mut self.frame_scene) {
-            return;
-        }
-        let held = crate::viewport::level_sphere(&self.view_input());
-        let cam = &self.scene_view.cam;
-        if let Some((center, radius)) = held.filter(|(_, r)| cam.fits(*r)) {
-            self.scene_view.cam.focus(center, radius);
-            self.scene_view.cam = self.scene_view.cam.settled();
         }
     }
 
@@ -7007,7 +6984,6 @@ impl eframe::App for App {
             self.tally = Tally::default();
         }
         let work = self.resolve_kept();
-        self.frame_first_view();
         self.settle_parts();
         let content = self.content();
         // The Scene view goes with the camera it looks through, wherever the
@@ -7481,6 +7457,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         variant: app.doc.is_variant(),
         open_at,
         sel_rev: app.doc.sel.rev(),
+        posed: kept.plays(resolved),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

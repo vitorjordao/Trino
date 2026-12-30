@@ -1,13 +1,12 @@
-//! The switches of the Scene view and its first view (#415): the level's
-//! lights, the pins of entities that draw nothing, and a scene opened framed on
-//! what it holds.
+//! The switches of the Scene view (#415): the level's lights, and the pins of
+//! entities that draw nothing.
 //!
 //! Like the other UI tests here: `--ignored --test-threads=1`.
 
 use eframe::egui::{self, Pos2};
 use egui_kittest::{Harness, kittest::Queryable as _};
 use trino_core::Vec3;
-use trino_scene::{Entity, ModelComponent, Scene, SpriteComponent};
+use trino_scene::{Entity, ModelComponent, Scene};
 
 use crate::app::{App, Cmd};
 use crate::large_scene::{LARGE, editor as large, settle};
@@ -149,122 +148,6 @@ fn opened(entities: Vec<Entity>) -> Option<Window> {
     Some(opened)
 }
 
-/// Whether the Scene view is where the game camera of the scene is.
-fn as_the_game_camera(h: &Harness<'static, App>) -> bool {
-    let of_game = h.state().doc.scene.environment.core_camera();
-    let cam = h.state().scene_view.cam.camera();
-    let near = |a: Vec3, b: Vec3| (a - b).dot(a - b) < 1e-2;
-    near(cam.eye, of_game.eye) && near(cam.target, of_game.target)
-}
-
-/// The first view is of the level: not of where a sprite is on the screen, of a
-/// sky around it, or of what was left far away; with none of it to see, or too
-/// much, it is the game camera's.
-#[test]
-#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn the_first_view_is_of_the_level_alone() {
-    let level = || {
-        vec![
-            cube("a", [20.0, 0.0, 20.0]),
-            cube("b", [24.0, 0.0, 20.0]),
-            cube("c", [20.0, 0.0, 24.0]),
-        ]
-    };
-    let hud = || {
-        let mut hud = Entity::new("hud").at([144.0, 104.0, 0.0]);
-        hud.sprite = Some(SpriteComponent::new("sprites/player"));
-        hud
-    };
-    let mut sky = cube("sky", [0.0; 3]);
-    sky.transform.scale = [600.0; 3];
-    let lost = Entity::new("lost").at([5000.0, 0.0, 0.0]);
-    for (what, extra) in [("HUD", hud()), ("dome", sky), ("left far", lost)] {
-        let mut entities = level();
-        entities.push(extra);
-        let Some((h, _tmp, repo)) = opened(entities) else {
-            return;
-        };
-        let cam = h.state().scene_view.cam;
-        let off = cam.target - Vec3::new(22.0, 0.0, 22.0);
-        assert!(off.dot(off) < 1.0, "{what}: at {:?}", cam.target);
-        assert!(cam.dist < 30.0, "{what}: from {}", cam.dist);
-        drop(h);
-        leave_temp_project(&repo);
-    }
-    let wide = vec![cube("here", [0.0; 3]), cube("there", [3000.0, 0.0, 0.0])];
-    for (what, entities) in [
-        ("empty", vec![]),
-        ("HUD alone", vec![hud()]),
-        ("wide", wide),
-    ] {
-        let Some((h, _tmp, repo)) = opened(entities) else {
-            return;
-        };
-        assert!(as_the_game_camera(&h), "{what}");
-        drop(h);
-        leave_temp_project(&repo);
-    }
-    // The sample of a sprite.
-    let Some((mut h, _tmp, repo)) = opened(vec![]) else {
-        return;
-    };
-    h.state_mut()
-        .cmds
-        .push(Cmd::OpenScene("scenes/main.scene.ron".into()));
-    h.run_steps(4);
-    assert_eq!(h.state().doc.scene.name, "main");
-    assert!(as_the_game_camera(&h), "main");
-    drop(h);
-    leave_temp_project(&repo);
-}
-
-/// A level far from the origin opens framed, and the view a scene had is kept
-/// when its tab comes back.
-#[test]
-#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_scene_opens_framed_on_what_it_holds() {
-    let far = [
-        cube("near corner", [1000.0, 0.0, 1000.0]),
-        cube("far corner", [1012.0, 0.0, 1006.0]),
-    ];
-    let Some((mut h, _tmp, repo)) = opened(far.into()) else {
-        return;
-    };
-    let file = std::fs::read(FILE).unwrap();
-    let cam = h.state().scene_view.cam;
-    let middle = Vec3::new(1006.0, 0.0, 1003.0);
-    let off = cam.target - middle;
-    assert!(
-        off.dot(off) < 0.01,
-        "looking at the level: {:?}",
-        cam.target
-    );
-    assert!(cam.dist < 60.0, "from near: {}", cam.dist);
-    let view = scene_proj(&h).rect;
-    for at in [[1000.0, 0.0, 1000.0], [1012.0, 0.0, 1006.0]] {
-        assert!(view.contains(on_screen(&h, at)), "{at:?} in the view");
-    }
-    let drawn = color(&h, [1000.0, 0.0, 1000.0]);
-    let empty = color(&h, [1006.0, 3.0, 1003.0]);
-    assert_ne!(drawn, empty, "the cube is in the picture");
-    untouched(&h, &file);
-    // Another scene and back: where it was left.
-    h.state_mut()
-        .scene_view
-        .cam
-        .look_from(Vec3::new(990.0, 5.0, 990.0), Vec3::new(1000.0, 0.0, 1000.0));
-    h.run_steps(40);
-    let left = h.state().scene_view.cam.target;
-    for scene in ["scenes/showcase.scene.ron", FILE] {
-        h.state_mut().cmds.push(Cmd::OpenScene(scene.into()));
-        h.run_steps(4);
-    }
-    let back = h.state().scene_view.cam.target - left;
-    assert!(back.dot(back) < 0.01);
-    drop(h);
-    leave_temp_project(&repo);
-}
-
 /// Both switches are the project's: the editor a person starts has them again.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
@@ -310,11 +193,11 @@ fn differing(a: &[[u8; 4]], b: &[[u8; 4]]) -> usize {
     a.iter().zip(b).filter(|(a, b)| a != b).count()
 }
 
-/// On a generated level of ten thousand entities: the first view holds it from
-/// end to end, and the pins go and come back as they were.
+/// On a generated level of ten thousand entities the pins go, and come back as
+/// they were.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
-fn a_large_level_opens_framed_and_its_pins_go_and_come_back() {
+fn the_pins_of_a_large_level_go_and_come_back() {
     let Some((mut h, _tmp, repo)) = large(10_000, 1) else {
         return;
     };
@@ -322,22 +205,24 @@ fn a_large_level_opens_framed_and_its_pins_go_and_come_back() {
     h.run_steps(4);
     settle(&mut h);
     let file = std::fs::read(LARGE).unwrap();
-    let proj = scene_proj(&h);
+    // The whole level in view, from above one side of it.
     let items = &h.state().resolved.items;
-    let places: Vec<Vec3> = (items.iter())
-        .map(|i| crate::gizmo::translation(&i.matrix))
-        .collect();
-    assert!(places.len() >= 9_000, "{} items", places.len());
-    let ways: [fn(Vec3) -> f32; 4] = [|p| p.x + p.z, |p| -p.x - p.z, |p| p.x - p.z, |p| p.z - p.x];
-    for way in ways {
-        let corner = places.iter().max_by(|a, b| way(**a).total_cmp(&way(**b)));
-        let corner = *corner.unwrap();
-        let on = proj.project(corner);
-        assert!(
-            on.is_some_and(|p| proj.rect.contains(p)),
-            "{corner:?} at {on:?}"
-        );
+    assert!(items.len() >= 9_000, "{} items", items.len());
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for item in items {
+        let p = crate::gizmo::translation(&item.matrix);
+        for (k, v) in [p.x, p.y, p.z].into_iter().enumerate() {
+            lo[k] = lo[k].min(v);
+            hi[k] = hi[k].max(v);
+        }
     }
+    let [x, y, z] = [0, 1, 2].map(|k| (lo[k] + hi[k]) * 0.5);
+    let by = (hi[0] - lo[0]).max(hi[2] - lo[2]);
+    let eye = Vec3::new(x, y + by, z - by);
+    let cam = &mut h.state_mut().scene_view.cam;
+    cam.look_from(eye, Vec3::new(x, y, z));
+    *cam = cam.settled();
+    settle(&mut h);
     let shown = marks(&mut h);
     h.get_by_label("Pins").click();
     h.run_steps(3);

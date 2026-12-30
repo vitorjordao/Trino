@@ -33,6 +33,7 @@ explain the engine by topic and link the detailed material instead of repeating 
 | [TESTING.md](TESTING.md) | The kinds of tests, coverage, and the feature-to-test matrix that a guard test keeps current |
 | [BACKLOG.md](BACKLOG.md) | The ranked roadmap and the record of what each pass delivered |
 | [SOLID_ELEVEN.md](SOLID_ELEVEN.md) | Solid Eleven, the football demo and `football` project template: playing it, its rules, AI and career, its art pipeline, performance on each console, tests, and customizing it |
+| [art/lamplighter](art/lamplighter/README.md) | The reference character of the model art work (issue #405): the same person built again as the tools change, with numbers, pictures on each platform and the list of what is wrong |
 
 ## Skills (step-by-step workflows)
 

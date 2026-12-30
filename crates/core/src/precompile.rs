@@ -19,7 +19,15 @@
 //! ```ignore
 //! // A loading screen (any target; consoles report done at once).
 //! if !self.warm_started {
-//!     r.precompile(&PrecompileRequest::EVERYTHING);
+//!     // A browser builds one pipeline a frame at most: there `EVERYTHING`
+//!     // holds the bar for seconds (239 pipelines in castle64), so ask for
+//!     // what the settings draw with.
+//!     let web = cfg!(target_arch = "wasm32");
+//!     r.precompile(if web {
+//!         &PrecompileRequest::CURRENT
+//!     } else {
+//!         &PrecompileRequest::EVERYTHING
+//!     });
 //!     self.warm_started = true;
 //! }
 //! let p = r.precompile_status();
@@ -32,9 +40,11 @@
 /// When the work runs.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum PrecompileMode {
-    /// On worker threads (one job per frame on the Web, which has none)
-    /// while the game keeps drawing: poll
-    /// [`Renderer::precompile_status`](crate::Renderer::precompile_status).
+    /// On worker threads while the game keeps drawing: poll
+    /// [`Renderer::precompile_status`](crate::Renderer::precompile_status)
+    /// once a frame. The Web has none: after each frame it hands the browser
+    /// one pipeline, or one pass that is no set of them, once the last one is
+    /// compiled (ADR 0113), and hears of it only between its tasks.
     #[default]
     Background,
     /// Before `precompile` returns, on the thread budget's workers.

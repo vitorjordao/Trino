@@ -616,6 +616,8 @@ impl App {
     fn each_other_path(&mut self, f: &mut dyn FnMut(&mut Path)) {
         self.lod_preview.iter_mut().for_each(|(p, _)| f(p));
         self.renaming.iter_mut().for_each(|(p, _)| f(p));
+        self.scene_view.each_path(f);
+        self.game_view.each_path(f);
         for cmd in &mut self.cmds[self.parts.cmds..] {
             cmd.each_path(f);
         }
@@ -733,6 +735,13 @@ impl App {
     pub fn open_instances(&self) -> Vec<Path> {
         let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
         slots.map(|s| s.at.clone()).collect()
+    }
+
+    /// [`open_instances`](Self::open_instances), where they are in the scene
+    /// as it is now.
+    pub fn opened_at(&self) -> Vec<Path> {
+        let slots = self.parts.slots.iter().filter(|_| self.doc.scene.is_open());
+        slots.map(|s| s.open_at.clone()).collect()
     }
 
     /// The path the entity at `path` of the closed scene has as the scene is
@@ -909,6 +918,25 @@ impl App {
 
     /// Change the entity, or the part, at `path`.
     pub fn edit_at(&mut self, path: &[usize], edit: impl FnOnce(&mut Entity)) {
+        let done = self.edit_open(path, |app, at| {
+            if let Some(mut e) = app.doc.scene.own(at) {
+                edit(&mut e);
+            }
+            Ok(())
+        });
+        if let Err(why) = done {
+            self.log.toast(Level::Error, why);
+        }
+    }
+
+    /// `edit` with the entity, or the part, at `path` there to be changed: a
+    /// part's instance is open while it runs, and the path `edit` gets is the
+    /// one there is then.
+    pub(crate) fn edit_open(
+        &mut self,
+        path: &[usize],
+        edit: impl FnOnce(&mut App, &[usize]) -> Result<(), String>,
+    ) -> Result<(), String> {
         let root = self.doc.root();
         let path = match self.doc.is_root(path) {
             true => &root[..],
@@ -919,11 +947,10 @@ impl App {
         if open {
             at = to_open(path, &[split(path).map_or(vec![], |s| s.0.to_vec())]);
         }
-        if let Some(mut e) = self.doc.scene.own(&at) {
-            edit(&mut e);
-        }
-        if open && let Err(why) = self.close_parts() {
-            self.log.toast(Level::Error, why);
+        let done = edit(self, &at);
+        match open {
+            true => self.close_parts().and(done),
+            false => done,
         }
     }
 

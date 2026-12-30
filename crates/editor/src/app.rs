@@ -13,6 +13,7 @@ use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
 use trino_scene::clip::{Clip, Refs, top_level};
+use trino_scene::follow::Reshape;
 use trino_scene::{
     Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Replaced,
     Resolved, Scene, SpriteComponent, resolve,
@@ -31,7 +32,7 @@ use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
-use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
+use crate::viewport::{AssetPayload, ViewAction, ViewChoice, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
 
@@ -444,13 +445,20 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
                 "Move tool: drag the middle over surfaces",
             ),
             (
+                "Click",
+                "Take what is drawn under the pointer; a pin in its circle wins",
+            ),
+            ("Click again", "Take the next thing behind, and round"),
+            (
                 "Left drag on empty space",
-                "Box select (Shift or Ctrl adds)",
+                "Box select: what has its origin inside, seen or not (Shift or Ctrl adds)",
             ),
             ("Ctrl/Shift + click", "Add to / remove from the selection"),
             ("1 / 3 / 7 (+Ctrl)", "Front / right / top view (opposite)"),
             ("5", "Perspective / orthographic"),
             ("G", "Toggle the grid"),
+            ("L", "Level lights, or a plain light at the camera"),
+            ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
         ],
     ),
@@ -857,6 +865,8 @@ pub struct App {
     /// The Scene view each open scene was left with (by file), so a tab
     /// comes back the way it was framed.
     scene_cams: std::collections::HashMap<PathBuf, crate::gizmo::OrbitCam>,
+    /// The Scene view's switches as the project keeps them.
+    kept_choice: ViewChoice,
     /// File › Open Project asked for the launcher (`main`'s shell takes
     /// it, once nothing unsaved is left behind).
     pub close_project: bool,
@@ -916,6 +926,14 @@ pub struct App {
     /// What the panels show of the whole scene, and the tree it is of.
     census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
+    /// The Inspector's name field while it is typed in.
+    pub(crate) naming: Option<crate::follow::Naming>,
+    /// The Inspector's name field, as it was last drawn.
+    pub(crate) name_field: Option<egui::Id>,
+    /// Take the keyboard from it: what it is of may be another entity now.
+    pub(crate) leave_name: bool,
+    /// What an edit did with the references, to be said once it is in.
+    pub(crate) followed: Option<trino_scene::follow::Follow>,
     /// The parts of instances that are selected or edited.
     pub parts: crate::parts::Parts,
     pub hierarchy_filter: String,
@@ -938,6 +956,9 @@ pub struct App {
     /// The entities' particle effects play in the views, with the animations.
     pub effects: bool,
     pub anim_start: Instant,
+    /// The clips' clock where a test puts it: a pose is then of a chosen time.
+    #[cfg(test)]
+    pub(crate) clip_time: Option<f32>,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
@@ -1342,6 +1363,8 @@ impl App {
         }) {
             scene_view.cam.look_from(eye, cam.target);
         }
+        let kept_choice = ViewChoice::load(&project.root);
+        scene_view.choice = kept_choice;
         let thumbs = Thumbnailer::new(
             wgpu::Device::clone(&render_state.device),
             wgpu::Queue::clone(&render_state.queue),
@@ -1442,6 +1465,7 @@ impl App {
             demo: None,
             scene_picker: None,
             scene_cams: Default::default(),
+            kept_choice,
             close_project: false,
             closing: None,
             leaving: Default::default(),
@@ -1475,6 +1499,10 @@ impl App {
             outline: Default::default(),
             census: Default::default(),
             renaming: None,
+            naming: None,
+            name_field: None,
+            leave_name: false,
+            followed: None,
             parts: Default::default(),
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
@@ -1488,6 +1516,8 @@ impl App {
             animate: true,
             effects: true,
             anim_start: Instant::now(),
+            #[cfg(test)]
+            clip_time: None,
             rev: 0,
             scene_rev: 0,
             seen: (0, 0),
@@ -1661,6 +1691,10 @@ impl App {
     }
 
     pub fn time(&self) -> f32 {
+        #[cfg(test)]
+        if let Some(at) = self.clip_time {
+            return at;
+        }
         self.anim_start.elapsed().as_secs_f32()
     }
 
@@ -1691,6 +1725,9 @@ impl App {
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
             variant: self.doc.is_variant(),
+            open_at: self.opened_at(),
+            sel_rev: self.doc.sel.rev(),
+            posed: self.kept.plays(&self.resolved),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -2399,6 +2436,17 @@ impl App {
             if s.starts_with("assets/") || s.starts_with("ui/") {
                 self.access.stale();
             }
+            // A file of the document, or one its parts come from, may put
+            // another entity, or part, where the one being named is.
+            let prefab = s.ends_with(".prefab.ron");
+            if prefab && self.names_a_part()
+                || (prefab || s.ends_with(".scene.ron"))
+                    && [&p, &crate::level_files::real(&p)]
+                        .iter()
+                        .any(|f| self.doc.holds(f))
+            {
+                self.end_typing();
+            }
             if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
@@ -2635,14 +2683,18 @@ impl App {
         let docs = std::iter::once(&mut self.doc)
             .chain(&mut self.parked)
             .chain(&mut self.open_docs);
-        for doc in docs {
+        for (at, doc) in docs.enumerate() {
             let Some(file) = [path, &real].into_iter().find(|f| doc.holds(f)) else {
                 continue;
             };
             let name = path.display();
             let (level, said) = match doc.outside(file) {
                 Outside::Same => continue,
-                Outside::Read => (Level::Ok, format!("{name} reloaded (external change)")),
+                Outside::Read => {
+                    // (A save of another tab reads a part of the one in front.)
+                    self.leave_name |= at == 0;
+                    (Level::Ok, format!("{name} reloaded (external change)"))
+                }
                 Outside::Left(why) => (Level::Warn, why),
                 Outside::Gone => (
                     Level::Warn,
@@ -2661,11 +2713,19 @@ impl App {
 
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
+        // (Save, Undo and another selection are of the name as it is typed.)
+        if !cmds.is_empty() {
+            self.finish_naming();
+        }
         for cmd in cmds {
             // (One edit at a time: of two, what is followed could be another.)
             self.doc.sync();
-            if let Err(e) = self.run(cmd, ctx) {
-                self.log.toast(Level::Error, e);
+            match self.run(cmd, ctx) {
+                Ok(()) => self.say_followed(),
+                Err(e) => {
+                    self.followed = None;
+                    self.log.toast(Level::Error, e);
+                }
             }
         }
     }
@@ -2952,6 +3012,17 @@ impl App {
                 );
             }
             Cmd::MoveToFile(paths, whose) => {
+                // (Asked first: nothing follows a move that is refused.)
+                if let Some(part) = whose.checked_sub(1) {
+                    self.doc.writable(part)?;
+                }
+                // What is under a root goes to the root.
+                let under = top_level(&paths).into_iter().filter(|p| p.len() > 1);
+                self.follow(Reshape::Move {
+                    paths: &under.collect::<Vec<_>>(),
+                    parent: None,
+                    at: usize::MAX,
+                })?;
                 self.doc.move_to_part(&paths, whose)?;
             }
             Cmd::ActiveFile(whose) => {
@@ -4098,6 +4169,11 @@ impl App {
         // The active entity stays the active one.
         let active = self.doc.sel.active().map(Vec::as_slice).unwrap_or_default();
         let active = top_level(&paths).iter().position(|p| p == active);
+        self.follow(Reshape::Move {
+            paths: &paths,
+            parent: to.as_deref(),
+            at,
+        })?;
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
         if new.is_empty() {
@@ -4602,6 +4678,11 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
+                ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(
+                    &mut self.scene_view.choice.pins,
+                    "Pins of empty entities (I)",
+                );
                 ui.checkbox(&mut self.animate, "Preview animations");
                 ui.add_enabled(
                     self.animate,
@@ -6874,6 +6955,11 @@ impl eframe::App for App {
 
         let_go_without_focus(&ctx);
         self.sync_files();
+        if std::mem::take(&mut self.leave_name)
+            && let Some(field) = self.name_field
+        {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+        }
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
@@ -7121,6 +7207,10 @@ impl eframe::App for App {
         crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        if self.kept_choice != self.scene_view.choice {
+            self.kept_choice = self.scene_view.choice;
+            self.kept_choice.remember(&self.project.root);
+        }
         self.doc.sync();
         self.make_pictures(&ctx);
         self.say_news();
@@ -7133,6 +7223,10 @@ impl eframe::App for App {
 
         // Undo + pending file writes: once the user is done interacting.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
+        let naming = self.naming.as_ref();
+        if naming.is_some_and(|n| !ctx.memory(|m| m.has_focus(n.field))) {
+            self.finish_naming();
+        }
         self.doc.commit(settled);
         if settled {
             self.flush_pending();
@@ -7357,7 +7451,12 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Hierarchy => crate::panels::hierarchy::ui(app, ui),
             Tab::Inspector => {
                 let frame = ui.ctx().cumulative_frame_nr();
-                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui))
+                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui));
+                // (Its path as the scene has it closed.)
+                let active = app.doc.sel.active().cloned();
+                if let Some(naming) = app.naming.as_mut().filter(|n| n.path.is_empty()) {
+                    naming.path = active.unwrap_or_default();
+                }
             }
             Tab::Assets => crate::panels::assets::ui(app, ui),
             Tab::Mixer => crate::panels::mixer::ui(app, ui),
@@ -7390,6 +7489,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         app.census();
     }
     let open = app.open_instances();
+    let open_at = app.opened_at();
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7430,6 +7530,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         props_schema: app.lib.props_schema.as_ref(),
         prefab: app.doc.is_prefab(),
         variant: app.doc.is_variant(),
+        open_at,
+        sel_rev: app.doc.sel.rev(),
+        posed: kept.plays(resolved),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

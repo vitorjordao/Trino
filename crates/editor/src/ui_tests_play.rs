@@ -22,7 +22,7 @@ use trino_platform_pc::play_link::{CONTROLS_LINE, Control};
 use crate::app::{App, Cmd, Leave, Tab};
 use crate::log::Level;
 use crate::play_game::{PlayMode, StartAt};
-use crate::ui_tests::{click, leave_temp_project, temp_project_app_with, wait_for};
+use crate::ui_tests::{Person, click, leave_temp_project, temp_project_app_with, wait_for};
 
 const SIZE: egui::Vec2 = egui::vec2(1600.0, 1000.0);
 /// The smallest window the editor opens in.
@@ -176,22 +176,6 @@ impl Drop for Vars {
                 }
             }
         }
-    }
-}
-
-/// The editor as a person starts it, for as long as this lives.
-struct Person;
-
-impl Person {
-    fn is_there() -> Person {
-        crate::scenes::set_interactive(true);
-        Person
-    }
-}
-
-impl Drop for Person {
-    fn drop(&mut self) {
-        crate::scenes::set_interactive(false);
     }
 }
 

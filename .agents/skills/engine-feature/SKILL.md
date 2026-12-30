@@ -411,6 +411,12 @@ A feature is done only when **PC, N64 and 3DS** all run it and an emulator has s
     `self.warm_wait(kind)` before its lazy site. Otherwise
     `precompile.rs::a_full_warm_up_leaves_nothing_to_compile_in_frames` catches the
     hitch: add the new toggle to its `toggle_everything`.
+  - **A set of pipelines of one target is a `family::Family`** (ADR 0113), never an array:
+    a draw builds the slot it binds (`family.get(i)`), nothing else. Don't walk its slots
+    to collect references (that builds them all). Give its job `JobKind::families() ==
+    true`, an arm in `families_of`, `adopt` where a built one meets a frame's, and add
+    `self.unfilled(job, float)` to the plan: "the pass is there" no longer means "built". List
+    its job in `family_jobs`, or a family a frame opens outside the requests is never filled.
   - **Never build it eagerly in `PcRenderer::new`**: eager creation crashed parallel
     headless tests on RADV (#94).
   - **A job builds from cloned handles (`Inputs`)**, and the render thread installs the

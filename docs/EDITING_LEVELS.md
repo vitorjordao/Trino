@@ -76,6 +76,11 @@ Copies refer to one another as the originals do: the lever of the second gate op
 Put what belongs together under one entity. A level whose entities are in groups is found again in the
 Hierarchy, and moves as one.
 
+Rename and regroup freely: the references to what you rename or drag, and to what is under it, follow in the
+same undo step, and the log says how many. In the Inspector's name field they follow when you finish typing.
+A name or a place that would change what a reference means is refused. A scene that is not open, or a prefab,
+is not changed: a message names the files that still have the old path.
+
 ## 4. Change many at once
 
 Select several (Ctrl + click, Shift + click for a range in the Hierarchy, a box in the Scene view), or let the

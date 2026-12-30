@@ -400,6 +400,13 @@ Keys worth knowing (F1 lists all):
 - **Copies** go through `trino_scene::clip`: `Clip::{of, paste}`, `Scene::duplicate`. It is the one place that
   rewrites the references of a copy; a new type of reference goes in `PropValue::each_ref_mut`. Portals name
   cells by the end of a path, not as references do: `Room::all` lists the cells as the resolver finds them.
+- **Renames and moves take the references along** (ADR 0112): `trino_scene::follow::plan` is asked
+  *before* the edit and `follow.rs` writes it in the same undo step. A new way to give an entity another
+  name or place goes through `App::rename` or calls `App::follow` first; a new type of reference goes in
+  `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order. The Inspector's name field
+  writes each letter and follows once, when the typing ends (`App::naming`); what reads the document's
+  files or a prefab's again calls `App::end_typing` first (the Inspector's name, the Hierarchy's
+  rename and the keyboard), since both are of a path.
 - **A file changed from outside over unsaved edits**, or to a text that cannot be read, is refused
   (`Doc::outside`) and said. Once those edits are undone they no longer explain a save (`Doc::let_go`):
   `Doc::save` refuses the first one after, and the next one replaces the file. A write that fails and leaves the
@@ -563,7 +570,9 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `app.rs` | state, `Cmd` queue (panels never mutate structure directly), menus, toolbar, status bar, file sync, shortcuts, undo commit |
 | `doc.rs` | the document (scene or prefab being edited) + undo/redo (auto-coalescing; a step holds what differs) |
 | `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
-| `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, picking, drag-and-drop |
+| `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, drag-and-drop |
+| `viewport/picking.rs` | what a click takes: the index's boxes choose, the triangles decide, a click again goes behind. The paths kept between frames (`Taken`) are moved by `Cmd`'s own path translation as instances open and close (`Parts::each_other_path`): a new one has to be registered there. The pointer's thing is kept while what found it is the same (`HoverKey`) |
+| `viewport/choice.rs` | the Scene view's switches (level lights, pins), kept in `target/editor/view.txt` of the project (a person's start only) |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
 | `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |

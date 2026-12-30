@@ -545,6 +545,58 @@ fn large_scene_table() {
             cost(|| h.state_mut().save_doc(crate::doc::Saving::Asked).unwrap()),
         );
 
+        // A rename and a move, the references following (issue #357): the edit
+        // and the frame that shows it, and what reading the references adds.
+        // `part-00001` is the door of half the scene, `part-00002` nobody's.
+        for (what, one, names) in [
+            ("referred to", vec![0, 0], ["hatch", "part-00001"]),
+            ("not referred to", vec![0, 1], ["spare", "part-00002"]),
+        ] {
+            let each = |i: usize| {
+                cost(|| {
+                    h.state_mut().rename(&one, names[i % 2]);
+                    h.step();
+                })
+            };
+            row(
+                &format!("rename one {what}"),
+                median((0..8).map(each).collect()),
+            );
+            let each = |i: usize| {
+                let (from, to) = [(0, 1), (1, 0)][i % 2];
+                let at = [one[1], 0][i % 2];
+                h.state_mut().cmds.push(Cmd::Move {
+                    paths: vec![vec![from, at]],
+                    to: Some(vec![to]),
+                    at: [0, one[1]][i % 2],
+                });
+                cost(|| h.step())
+            };
+            row(
+                &format!("move one {what}"),
+                median((0..8).map(each).collect()),
+            );
+            let app = h.state();
+            assert_eq!(app.doc.scene.get(&one).unwrap().name, names[1]);
+            let paths = [one.clone()];
+            let edit = trino_scene::follow::Reshape::Move {
+                paths: &paths,
+                parent: Some(&[1]),
+                at: 0,
+            };
+            let each = |_| {
+                cost(|| {
+                    let refs = app.doc.refs();
+                    trino_scene::follow::plan(&app.doc.scene, edit, refs, &app.lib).unwrap();
+                })
+            };
+            row(
+                &format!("plan a move {what}"),
+                median((0..8).map(each).collect()),
+            );
+            h.run_steps(3);
+        }
+
         h.state_mut().cmds.push(Cmd::SelectAll);
         settle(&mut h);
         both("idle, all selected", frames(&mut h, 9, |_, _| ()));

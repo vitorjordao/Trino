@@ -7,13 +7,17 @@
 use std::path::Path;
 use std::process::ExitCode;
 
+use trino_asset_pipeline::topology::{
+    Profile as TopoProfile, Severity as TopoSeverity, TopologyConfig, TopologyOptions,
+    TopologyReport, analyze as analyze_topology,
+};
 use trino_asset_pipeline::{ModelOptions, bake_model, clip_names};
 use trino_core::Mesh;
 use trino_core::perf::FRAME_30FPS_US;
 
 const USAGE: &str = "xtask: usage:
-  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--json]
-    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes)
+  cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]
+    (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes, topology)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -24,36 +28,62 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;
     };
-    // `models/<name>`: the manifest's master and bake options.
-    let declared = declared_model(root, file);
-    let mut opts = declared
-        .as_ref()
-        .map_or_else(ModelOptions::default, |(_, o)| o.clone());
     let mut json = false;
     let mut anim = false;
     let mut compressed = false;
+    let mut show_topology = false;
+    let mut strict = false;
+    let mut cli_profile: Option<TopoProfile> = None;
+    let mut flag_smooth = false;
+    let mut flag_mirror_x = false;
+    let mut flag_submeshes = false;
+    let mut flag_joint_bounds = false;
+    let mut flag_fps: Option<f32> = None;
+    let mut flag_once: Option<Vec<String>> = None;
     let mut it = rest.iter();
     while let Some(a) = it.next() {
         match *a {
             "--json" => json = true,
             "--anim" => anim = true,
             "--compressed" => compressed = true,
-            "--smooth" => opts.smooth = true,
-            "--mirror-x" => opts.mirror_x = true,
-            "--submeshes" => opts.submeshes = true,
-            "--joint-bounds" => opts.joint_bounds = true,
+            "--topology" => show_topology = true,
+            "--strict" => strict = true,
+            "--profile" => match it.next() {
+                Some(v) => match TopoProfile::parse(v) {
+                    Some(p) => cli_profile = Some(p),
+                    None => {
+                        eprintln!(
+                            "xtask: unknown --profile `{v}` (valid: {})",
+                            TopoProfile::valid_list()
+                        );
+                        return ExitCode::FAILURE;
+                    }
+                },
+                None => {
+                    eprintln!(
+                        "xtask: --profile needs a profile ({})",
+                        TopoProfile::valid_list()
+                    );
+                    return ExitCode::FAILURE;
+                }
+            },
+            "--smooth" => flag_smooth = true,
+            "--mirror-x" => flag_mirror_x = true,
+            "--submeshes" => flag_submeshes = true,
+            "--joint-bounds" => flag_joint_bounds = true,
             "--fps" => match it.next().and_then(|v| v.parse().ok()) {
-                Some(v) => opts.anim_fps = v,
+                Some(v) => flag_fps = Some(v),
                 None => {
                     eprintln!("xtask: --fps needs a number");
                     return ExitCode::FAILURE;
                 }
             },
             "--once" => {
-                opts.once = it
-                    .next()
-                    .map(|v| v.split(',').map(String::from).collect())
-                    .unwrap_or_default()
+                flag_once = Some(
+                    it.next()
+                        .map(|v| v.split(',').map(String::from).collect())
+                        .unwrap_or_default(),
+                );
             }
             other => {
                 eprintln!("xtask: unknown flag `{other}`");
@@ -61,16 +91,53 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
             }
         }
     }
-    let path = if let Some((p, _)) = &declared {
-        p.clone()
-    } else if Path::new(file).is_absolute() {
-        Path::new(file).to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_else(|_| root.to_path_buf())
-            .join(file)
+    // `models/<name>`: the manifest's master, bake options and topology rules.
+    let declared = match declared_model(root, file) {
+        Ok(d) => d,
+        Err(e) => {
+            if json {
+                println!("{{\"ok\":false,\"error\":{}}}", quote(&e));
+            } else {
+                eprintln!("error: {e}");
+            }
+            return ExitCode::FAILURE;
+        }
     };
-    match inspect(&path, &opts).map(|mut r| {
+    let (path, mut opts, mut topo_cfg) = match declared {
+        Some((p, o, cfg)) => (p, o, cfg),
+        None => {
+            let p = if Path::new(file).is_absolute() {
+                Path::new(file).to_path_buf()
+            } else {
+                std::env::current_dir()
+                    .unwrap_or_else(|_| root.to_path_buf())
+                    .join(file)
+            };
+            (p, ModelOptions::default(), TopologyConfig::default())
+        }
+    };
+    if flag_smooth {
+        opts.smooth = true;
+    }
+    if flag_mirror_x {
+        opts.mirror_x = true;
+    }
+    if flag_submeshes {
+        opts.submeshes = true;
+    }
+    if flag_joint_bounds {
+        opts.joint_bounds = true;
+    }
+    if let Some(fps) = flag_fps {
+        opts.anim_fps = fps;
+    }
+    if let Some(once) = flag_once {
+        opts.once = once;
+    }
+    if let Some(p) = cli_profile {
+        topo_cfg.profile = Some(p);
+    }
+    match inspect_with_topology(&path, &opts, &topo_cfg, show_topology, strict).map(|mut r| {
         if anim {
             r.add_anim_metrics(&path, &opts);
         }
@@ -102,22 +169,35 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
 }
 
-/// `models/<name>` → its master (PC source) and the manifest's options.
-fn declared_model(root: &Path, file: &str) -> Option<(std::path::PathBuf, ModelOptions)> {
-    let short = file.strip_prefix("models/")?;
+/// `models/<name>` → its master (PC source), manifest bake options and
+/// validated topology config. Returns `Err` when the manifest itself fails to
+/// load/validate (e.g. unknown topology check or missing reason).
+fn declared_model(
+    root: &Path,
+    file: &str,
+) -> Result<Option<(std::path::PathBuf, ModelOptions, TopologyConfig)>, String> {
+    let Some(short) = file.strip_prefix("models/") else {
+        return Ok(None);
+    };
     if Path::new(file).exists() {
-        return None;
+        return Ok(None);
     }
     let assets = root.join("assets");
-    let manifest = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")).ok()?;
-    let decl = manifest.models.get(short)?;
+    let manifest_path = assets.join("manifest.toml");
+    if !manifest_path.exists() {
+        return Ok(None);
+    }
+    let manifest = trino_asset_pipeline::Manifest::load(&manifest_path)?;
+    let Some(decl) = manifest.models.get(short) else {
+        return Ok(None);
+    };
     let source = trino_asset_pipeline::resolve_source(
         &assets,
         trino_asset_pipeline::Platform::Pc,
         &decl.file,
-    )
-    .ok()?;
-    Some((source, decl.options()))
+    )?;
+    let cfg = decl.topology.config(short)?;
+    Ok(Some((source, decl.options(), cfg)))
 }
 
 pub struct Report {
@@ -156,6 +236,12 @@ pub struct Report {
     /// `ModelComponent.materials` and `ModelParams::only_submesh` index.
     /// Empty for a model drawn as one batch.
     pub submeshes: Vec<SubmeshReport>,
+    /// Baked-mesh topology analysis (issue #392).
+    pub topology: TopologyReport,
+    /// Print the full topology finding list in text output (`--topology`).
+    pub show_topology: bool,
+    /// Topology errors fail the gate (`--strict`).
+    pub strict: bool,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -354,8 +440,81 @@ impl Report {
                     .join(",")
             ),
         };
+        let topology = {
+            let t = &self.topology;
+            let findings: Vec<String> = t
+                .findings
+                .iter()
+                .map(|f| {
+                    format!(
+                        "{{\"check\":{},\"severity\":{},\"allowed\":{},\"message\":{},\"position\":[{},{},{}],\"joint\":{},\"count\":{}}}",
+                        quote(f.check.as_str()),
+                        quote(f.severity.as_str()),
+                        f.allowed,
+                        quote(&f.message),
+                        f.position[0],
+                        f.position[1],
+                        f.position[2],
+                        f.joint.as_deref().map_or("null".into(), quote),
+                        f.count
+                    )
+                })
+                .collect();
+            let island_details: Vec<String> = t
+                .islands
+                .iter()
+                .map(|i| {
+                    format!(
+                        "{{\"triangles\":{},\"center\":[{},{},{}],\"joint\":{}}}",
+                        i.triangles,
+                        i.center[0],
+                        i.center[1],
+                        i.center[2],
+                        i.joint.as_deref().map_or("null".into(), quote),
+                    )
+                })
+                .collect();
+            let borders: Vec<String> = t
+                .open_borders
+                .iter()
+                .map(|b| {
+                    format!(
+                        "{{\"edges\":{},\"length\":{},\"center\":[{},{},{}],\"joint\":{},\"closed_loop\":{},\"hidden\":{}}}",
+                        b.edges,
+                        b.length,
+                        b.center[0],
+                        b.center[1],
+                        b.center[2],
+                        b.joint.as_deref().map_or("null".into(), quote),
+                        b.closed_loop,
+                        b.hidden,
+                    )
+                })
+                .collect();
+            let allowed: Vec<String> = t.allowed.iter().map(|c| quote(c.as_str())).collect();
+            format!(
+                "{{\"profile\":{},\"ok\":{},\"welded_vertices\":{},\"weld_eps\":{},\"islands\":{},\"island_details\":[{}],\"open_borders\":{},\"hidden_open_borders\":{},\"open_border_loops\":[{}],\"non_manifold_edges\":{},\"slivers\":{},\"doubled_triangles\":{},\"two_sided_triangles\":{},\"inconsistent_orientation\":{},\"allowed\":[{}],\"reason\":{},\"findings\":[{}]}}",
+                quote(t.profile.as_str()),
+                t.passes(),
+                t.welded_vertices,
+                t.weld_eps,
+                t.islands.len(),
+                island_details.join(","),
+                t.visible_open_borders(),
+                t.hidden_open_borders(),
+                borders.join(","),
+                t.non_manifold_edges,
+                t.slivers,
+                t.doubled_triangles,
+                t.two_sided_triangles,
+                t.inconsistent_orientation,
+                allowed.join(","),
+                t.reason.as_deref().map_or("null".into(), quote),
+                findings.join(","),
+            )
+        };
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}],\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}],\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"submeshes\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -415,6 +574,34 @@ impl Report {
             us as f32 / 1000.0,
             us as f32 / FRAME_30FPS_US as f32 * 100.0
         );
+        s += &format!(
+            "  topology: {}\n",
+            self.topology.summary_line(!self.show_topology)
+        );
+        if self.show_topology {
+            if let Some(reason) = &self.topology.reason
+                && !self.topology.allowed.is_empty()
+            {
+                let names: Vec<&str> = self.topology.allowed.iter().map(|c| c.as_str()).collect();
+                s += &format!(
+                    "    profile `{}` (allow [{}]: {reason})\n",
+                    self.topology.profile.as_str(),
+                    names.join(", ")
+                );
+            } else {
+                s += &format!("    profile `{}`\n", self.topology.profile.as_str());
+            }
+            for f in &self.topology.findings {
+                let tag = if f.allowed {
+                    "allowed"
+                } else if self.strict && f.severity == TopoSeverity::Error {
+                    "error"
+                } else {
+                    "warning"
+                };
+                s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
+            }
+        }
         if !self.submeshes.is_empty() {
             s += &format!(
                 "  {} submeshes, one draw each (ModelParams::only_submesh(i); \
@@ -549,7 +736,9 @@ impl Report {
                 }
             );
         }
-        for w in &self.warnings {
+        // `--topology` listed those above, with their severity.
+        let listed = |w: &str| self.show_topology && w.starts_with("topology (");
+        for w in self.warnings.iter().filter(|w| !listed(w)) {
             s += &format!("  warning: {w}\n");
         }
         for e in &self.errors {
@@ -562,7 +751,13 @@ impl Report {
     }
 }
 
-pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
+pub fn inspect_with_topology(
+    path: &Path,
+    opts: &ModelOptions,
+    topo_cfg: &TopologyConfig,
+    show_topology: bool,
+    strict: bool,
+) -> Result<Report, String> {
     let blob = bake_model(path, opts)?;
     let mesh = Mesh::from_tmdl(&blob).map_err(|e| format!("baked blob invalid: {e:?}"))?;
     let mut min = [f32::MAX; 3];
@@ -587,7 +782,7 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
     }
     let tris = mesh.index_count / 3;
     let mut warnings = Vec::new();
-    let errors = Vec::new();
+    let mut errors = Vec::new();
     // The N64 budget is CPU time, not a triangle count: the calibrated
     // cost model says what one draw costs (Caps::max_tris_per_frame is the
     // rasterizer's cap, which the T&L never gets near).
@@ -615,7 +810,8 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
     }
     let (_, radius) = mesh.bounds().unwrap_or((trino_core::Vec3::ZERO, 0.0));
     let material_names = trino_asset_pipeline::material_names(path);
-    let submeshes = (0..mesh.submesh_count())
+    let joint_names = trino_asset_pipeline::joint_names(path, opts).unwrap_or_default();
+    let submeshes: Vec<SubmeshReport> = (0..mesh.submesh_count())
         .filter_map(|i| mesh.submesh(i))
         .map(|r| SubmeshReport {
             tris: (r.index_count / 3) as usize,
@@ -631,13 +827,49 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
             radius: r.bounds.1,
         })
         .collect();
+    let submesh_names: Vec<String> = submeshes
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            s.material
+                .as_ref()
+                .map(|(_, n)| n.clone())
+                .unwrap_or_else(|| format!("submesh_{i}"))
+        })
+        .collect();
+    let topology = analyze_topology(
+        &mesh,
+        &TopologyOptions {
+            profile: topo_cfg.profile,
+            allow: &topo_cfg.allow,
+            reason: topo_cfg.reason.as_deref(),
+            weld_eps: None,
+            joint_names: &joint_names,
+            submesh_names: &submesh_names,
+        },
+    );
+    // Keep existing callers (e.g. Blender exporter, tests) untouched unless
+    // `--topology` or `--strict` was requested.
+    if show_topology || strict {
+        for f in &topology.findings {
+            if f.allowed {
+                continue;
+            }
+            let line = format!("topology ({}): {}", f.check.as_str(), f.message);
+            if strict && f.severity == TopoSeverity::Error {
+                errors.push(line);
+            } else {
+                warnings.push(line);
+            }
+        }
+    }
     Ok(Report {
         file: path.display().to_string(),
         bytes: blob.len(),
         verts: mesh.vertex_count,
         tris,
         joints: mesh.joint_count(),
-        joint_names: trino_asset_pipeline::joint_names(path, opts).unwrap_or_default(),
+        joint_names,
         blended: (0..mesh.vertex_count)
             .filter(|&i| mesh.blend_of(i).is_some())
             .count(),
@@ -674,5 +906,8 @@ pub fn inspect(path: &Path, opts: &ModelOptions) -> Result<Report, String> {
         compression: None,
         anmc: mesh.compressed_clips(),
         submeshes,
+        topology,
+        show_topology,
+        strict,
     })
 }

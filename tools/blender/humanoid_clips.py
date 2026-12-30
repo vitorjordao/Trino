@@ -12,7 +12,7 @@
 # where the foot's own table says, so the same table fits an adult and a child.
 #
 # - Phase 0 is the left foot's strike; the right side plays half a cycle later.
-# - Angles are about the bone's own axes (assets/art/humanoid.skeleton.ron):
+# - Angles are about the bone's own axes (crates/asset-pipeline/src/humanoid.skeleton.ron):
 #   +X bends (trunk forward, elbow and fingers closed), +Y turns along the bone,
 #   +Z raises an arm. They are written for the LEFT side; the right one takes
 #   Y and Z with the other sign.

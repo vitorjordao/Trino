@@ -310,7 +310,7 @@ impl<'a> Body<'a> {
         let report = humanoid::check(&data.joint_names);
         if !report.is_humanoid {
             return Err(format!(
-                "not a standard humanoid, it has no {} (assets/art/humanoid.skeleton.ron)",
+                "not a standard humanoid, it has no {} (crates/asset-pipeline/src/humanoid.skeleton.ron)",
                 report.missing_required.join(", ")
             ));
         }

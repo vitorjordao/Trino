@@ -40,7 +40,7 @@ def main():
         if not ok:
             failures.append(name)
 
-    # What assets/art/humanoid.skeleton.ron says too: the Rust side compares.
+    # What crates/asset-pipeline/src/humanoid.skeleton.ron says too: the Rust side compares.
     # In a file: a line past 8 KB comes out with Blender's own output inside it.
     skeleton = {
         "parents": ns["HUMANOID_PARENTS"],

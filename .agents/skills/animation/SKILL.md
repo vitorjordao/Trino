@@ -259,7 +259,7 @@ walk's clock. Notes:
 ## The standard humanoid: names, masks, shared clips (issue #395, ADR 0116)
 
 Two characters whose joints have the same names share clips and graphs. The names are VRM 1.0's,
-in `assets/art/humanoid.skeleton.ron` (parents, rest, limits, what each tier swallows):
+in `crates/asset-pipeline/src/humanoid.skeleton.ron` (parents, rest, limits, what each tier swallows):
 
 - **Body:** `hips spine chest upperChest neck head`, and by side `leftShoulder leftUpperArm
   leftLowerArm leftHand leftUpperLeg leftLowerLeg leftFoot leftToes` (`right…`). Required: all but

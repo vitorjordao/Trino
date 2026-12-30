@@ -139,6 +139,8 @@ mod ui_tests_props;
 mod ui_tests_shell;
 #[cfg(test)]
 mod ui_tests_tools;
+#[cfg(test)]
+mod ui_tests_view;
 mod unity;
 mod update;
 mod viewport;

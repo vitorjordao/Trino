@@ -285,6 +285,7 @@ impl Index {
         look: Look,
         gone: &dyn Fn(usize) -> bool,
         posed: &dyn Fn(usize) -> Option<f32>,
+        pinned: &dyn Fn(usize) -> bool,
         pos: Pos2,
     ) -> Under {
         let mut under = Under::default();
@@ -296,6 +297,7 @@ impl Index {
         for (i, e) in self.entries.iter().enumerate() {
             let met = |(lo, hi)| gizmo::ray_obb(o, d, &items[i].matrix, lo, hi);
             if e.kinds & PIN != 0
+                && pinned(i)
                 && let Some(s) = proj.project(e.origin)
                 && (s - pos).length() < 10.0
             {
@@ -420,7 +422,16 @@ mod tests {
             for _ in 0..200 {
                 let at = Pos2::new(10.0 + dice.roll(640) as f32, 20.0 + dice.roll(480) as f32);
                 let none = |_: usize| None;
-                let found = index.under(&proj, items, &models, look, &|_| false, &none, at);
+                let found = index.under(
+                    &proj,
+                    items,
+                    &models,
+                    look,
+                    &|_| false,
+                    &none,
+                    &|_| true,
+                    at,
+                );
                 assert_eq!(found, under(&proj, items, look, |i| index.is(i, PIN), at));
                 let hit = !found.pins.is_empty() || !found.boxes.is_empty();
                 hits += usize::from(hit);

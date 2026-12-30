@@ -180,10 +180,10 @@ impl Drop for Vars {
 }
 
 /// The editor as a person starts it, for as long as this lives.
-struct Person;
+pub(crate) struct Person;
 
 impl Person {
-    fn is_there() -> Person {
+    pub(crate) fn is_there() -> Person {
         crate::scenes::set_interactive(true);
         Person
     }

@@ -58,7 +58,7 @@ fn diagonal() -> [[Vec3; 3]; 2] {
     quad(v(-2.0, -1.8), v(-1.8, -2.0), v(2.0, 1.8), v(1.8, 2.0))
 }
 
-fn click_at(h: &mut Harness<'static, App>, pos: Pos2) -> Option<String> {
+pub(crate) fn click_at(h: &mut Harness<'static, App>, pos: Pos2) -> Option<String> {
     h.hover_at(pos);
     h.run_steps(2);
     for pressed in [true, false] {
@@ -80,7 +80,7 @@ fn selected(h: &Harness<'static, App>) -> Option<String> {
     doc.scene.get(path).map(|e| e.name.clone())
 }
 
-fn on_screen(h: &Harness<'static, App>, at: [f32; 3]) -> Pos2 {
+pub(crate) fn on_screen(h: &Harness<'static, App>, at: [f32; 3]) -> Pos2 {
     let at = Vec3::new(at[0], at[1], at[2]);
     scene_proj(h).project(at).expect("in the view")
 }

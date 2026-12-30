@@ -37,7 +37,13 @@ impl Viewport {
             enters(ray, &item.matrix, asset, sphere)
         };
         let models = |id| input.project.bounds_of(id);
-        let found = (input.index).under(proj, items, &models, look, gone, &posed, pos);
+        // (A pin that does not show takes no click.)
+        let pinned = |i: usize| {
+            let owner = items[i].owner.as_slice();
+            let chosen = input.selected == Some(owner) || input.extra.iter().any(|p| p == owner);
+            self.choice.pins || chosen
+        };
+        let found = (input.index).under(proj, items, &models, look, gone, &posed, &pinned, pos);
         in_order(found.pins, found.boxes, move |i, enters| {
             met(input, &sight, look, any_scale, ray, &items[i], enters)
         })

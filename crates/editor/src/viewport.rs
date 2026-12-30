@@ -43,7 +43,10 @@ use crate::tools::volume;
 use crate::tools::wire::Wire;
 use crate::tools::{Look, Tools};
 
+mod choice;
 mod picking;
+
+pub use choice::ViewChoice;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum ViewKind {
@@ -303,6 +306,8 @@ pub struct Viewport {
     /// Draw collider wireframes (world boxes — exactly what the physics
     /// uses): green = solid, yellow = trigger.
     pub show_colliders: bool,
+    /// Scene view: the level's lights and the pins, or without them (#415).
+    pub choice: ViewChoice,
     collider_marks: Overlay<Body>,
     pin_marks: Overlay<(Vec3, usize)>,
     /// The boxes of the models selected: which, where, and of the active one.
@@ -468,9 +473,23 @@ struct RenderKey {
     access: (u8, bool),
     animate: bool,
     grid: bool,
+    /// The plain light in place of the level's.
+    plain: bool,
     /// The glow of a new selection: as it ends, one picture without it.
     flashing: bool,
     lod_preview: Option<(Vec<usize>, f32)>,
+}
+
+/// A plain white light from where the camera looks, a little from above: what
+/// it looks at is lit, whatever the level does (#415). No fog.
+fn headlight(camera: &trino_core::Camera3) -> Light {
+    let to = camera.target - camera.eye;
+    let ahead = to * (1.0 / to.dot(to).sqrt().max(1e-6));
+    Light {
+        dir: ahead + trino_core::Vec3::new(0.0, -0.3, 0.0),
+        ambient: 0.4,
+        ..Light::DEFAULT
+    }
 }
 
 /// The interior cells `camera` sees, in a picture of `size`.
@@ -491,6 +510,8 @@ struct Shot<'a> {
     look: Look,
     /// The entity that was just selected, and for how long.
     flash: Option<(Vec<usize>, f32)>,
+    /// Without the level's lamps and halos: under the view's plain light.
+    plain: bool,
 }
 
 /// What a [`Shot`] drew.
@@ -571,6 +592,7 @@ impl Viewport {
             quality_applied: None,
             cam: OrbitCam::default(),
             show_grid: true,
+            choice: ViewChoice::default(),
             show_colliders: true,
             collider_marks: Overlay::default(),
             pin_marks: Overlay::default(),
@@ -977,6 +999,12 @@ impl Viewport {
         (through != Some(item)).then_some((item, carried::picture_place(view)?))
     }
 
+    /// The Scene view lights the scene with its own plain light: none of the
+    /// level's (a picture through a camera of the scene is the game's).
+    fn plain_light(&self) -> bool {
+        self.kind == ViewKind::Scene && self.through.is_none() && !self.choice.level_lights
+    }
+
     /// What this view draws of the models: the Game view all of them.
     fn look(&self) -> Look {
         match self.kind {
@@ -1012,7 +1040,11 @@ impl Viewport {
         if let Some((item, (w, h))) = self.picture {
             self.draw_picture(input, env, item, (w, h));
         }
+        let plain = self.plain_light();
         let r = &mut *self.renderer;
+        if plain {
+            r.set_linear_light(None);
+        }
         // Stereo before any draw (the 3DS profile records the top screen
         // and replays it per eye; every other profile ignores it).
         r.set_stereo(stereo.as_ref());
@@ -1034,9 +1066,12 @@ impl Viewport {
             true => scene_view_fog(light.fog, self.cam.dist),
             false => light.fog,
         };
-        let light = Light {
-            fog: rc.fog(fog),
-            ..light
+        let light = match plain {
+            true => headlight(&camera),
+            false => Light {
+                fog: rc.fog(fog),
+                ..light
+            },
         };
 
         if own && self.show_grid {
@@ -1076,7 +1111,7 @@ impl Viewport {
             ViewKind::Scene => self.shadow_view,
             ViewKind::Game => ShadowView::Game,
         });
-        r.set_shadows(env.core_shadows().as_ref());
+        r.set_shadows(env.core_shadows().filter(|_| !plain).as_ref());
         r.set_cvd_view(self.cvd_view);
         r.set_cvd_filter(self.cvd_filter);
         // The post stack (issue #64): the native profile and the Web run it,
@@ -1085,7 +1120,7 @@ impl Viewport {
             ViewKind::Scene => self.post_view,
             ViewKind::Game => PostView::Game,
         });
-        r.set_post(env.core_post().as_ref());
+        r.set_post(env.core_post().filter(|_| !plain).as_ref());
         r.set_shadow_receivers(&input.resolved.receivers());
 
         let flash = self
@@ -1113,6 +1148,7 @@ impl Viewport {
             size: (w, h),
             look,
             flash,
+            plain,
         };
         let drew = self.draw_shot(input, &shot);
         let r = &mut *self.renderer;
@@ -1197,8 +1233,10 @@ impl Viewport {
         let view =
             trino_core::LightView::new(&shot.camera, trino_core::Vec2::new(w as f32, h as f32));
         let mut lamps = trino_core::LightPicker::new();
-        let sources = input.resolved.light_sources(sight.cells);
-        lamps.pick(&view, r.caps(), f32::INFINITY, sources);
+        if !shot.plain {
+            let sources = input.resolved.light_sources(sight.cells);
+            lamps.pick(&view, r.caps(), f32::INFINITY, sources);
+        }
         let (lights, shadows) = rc.lamps(&lamps);
         r.set_local_lights(&lights);
         r.set_light_shadows(&shadows);
@@ -1278,6 +1316,7 @@ impl Viewport {
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {
             if *look == Look::Shaded
+                && !shot.plain
                 && let Some(g) = &item.glow
                 && sight.pick(input, item).is_some()
             {
@@ -1334,6 +1373,7 @@ impl Viewport {
                 // (The game's picture, whatever this view shows.)
                 look: Look::Shaded,
                 flash: None,
+                plain: false,
             },
         );
         self.renderer.end_target();
@@ -1545,6 +1585,7 @@ impl Viewport {
             access: (input.access.1.cvd as u8, input.access.1.high_contrast),
             animate: input.animate,
             grid: self.show_grid,
+            plain: self.plain_light(),
             flashing,
             lod_preview: input.lod_preview.map(|(path, d)| (path.to_vec(), d)),
         };
@@ -2112,7 +2153,19 @@ impl Viewport {
             let to = (&painter, &self.render_state);
             self.outlines.show(to, shown, items, key, draw);
         }
-        if !playing {
+        if !playing && !self.choice.pins {
+            // (Those of what is selected show either way.)
+            for path in input
+                .selected
+                .into_iter()
+                .chain(input.extra.iter().map(Vec::as_slice))
+            {
+                let own = input.resolved.under(path).next();
+                if let Some(i) = own.filter(|i| input.resolved.items[*i].owner == path) {
+                    markers(&painter, &proj, input, i..i + 1, None);
+                }
+            }
+        } else if !playing {
             let frame = Frame::new(&painter, &proj, of);
             let hover = self.hover.as_deref();
             let first = |path: &[usize]| input.resolved.under(path).next();
@@ -2329,7 +2382,7 @@ impl Viewport {
             && !ui.ctx().egui_wants_keyboard_input()
         {
             use egui::Key;
-            let (q, w, e, r, t, f, g, n1, n3, n5, n7, ctrl) = ui.input(|i| {
+            let (q, w, e, r, t, f, g, lamp, pin, n1, n3, n5, n7, ctrl) = ui.input(|i| {
                 (
                     i.key_pressed(Key::Q),
                     i.key_pressed(Key::W),
@@ -2338,6 +2391,8 @@ impl Viewport {
                     i.key_pressed(Key::T),
                     i.key_pressed(Key::F),
                     i.key_pressed(Key::G),
+                    i.key_pressed(Key::L),
+                    i.key_pressed(Key::I),
                     i.key_pressed(Key::Num1),
                     i.key_pressed(Key::Num3),
                     i.key_pressed(Key::Num5),
@@ -2361,6 +2416,12 @@ impl Viewport {
                         self.gizmo = mode;
                         self.hand = false;
                     }
+                }
+                if lamp {
+                    self.choice.level_lights ^= true;
+                }
+                if pin {
+                    self.choice.pins ^= true;
                 }
                 if g {
                     self.show_grid = !self.show_grid;
@@ -2979,6 +3040,31 @@ impl Viewport {
                             .clicked()
                             {
                                 self.show_colliders = !self.show_colliders;
+                            }
+                            // (No room for them in a narrow window: View ›
+                            // Level lights, Pins of empty entities.)
+                            for (on, glyph, name, tip) in [
+                                (
+                                    &mut self.choice.level_lights,
+                                    icon::SUN,
+                                    "Level lights",
+                                    "Level lights (L): off, a plain light at the camera",
+                                ),
+                                (
+                                    &mut self.choice.pins,
+                                    icon::MAP_PIN,
+                                    "Pins",
+                                    "Pins of empty entities (I)",
+                                ),
+                            ] {
+                                if ui.available_width() >= 33.0 {
+                                    let r = theme::toggle_icon(ui, *on, glyph, tip);
+                                    r.widget_info(|| {
+                                        let kind = egui::WidgetType::Checkbox;
+                                        egui::WidgetInfo::selected(kind, true, *on, name)
+                                    });
+                                    *on ^= r.clicked();
+                                }
                             }
                             if theme::toggle_icon(
                                 ui,

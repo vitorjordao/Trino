@@ -31,7 +31,7 @@ use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
-use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
+use crate::viewport::{AssetPayload, ViewAction, ViewChoice, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
 
@@ -456,6 +456,8 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("1 / 3 / 7 (+Ctrl)", "Front / right / top view (opposite)"),
             ("5", "Perspective / orthographic"),
             ("G", "Toggle the grid"),
+            ("L", "Level lights, or a plain light at the camera"),
+            ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
         ],
     ),
@@ -862,6 +864,11 @@ pub struct App {
     /// The Scene view each open scene was left with (by file), so a tab
     /// comes back the way it was framed.
     scene_cams: std::collections::HashMap<PathBuf, crate::gizmo::OrbitCam>,
+    /// The Scene view shows a scene it has no view of yet: it frames what the
+    /// scene holds once that is resolved.
+    frame_scene: bool,
+    /// The Scene view's switches as the project keeps them.
+    kept_choice: ViewChoice,
     /// File › Open Project asked for the launcher (`main`'s shell takes
     /// it, once nothing unsaved is left behind).
     pub close_project: bool,
@@ -1341,12 +1348,15 @@ impl App {
         // Dev hook: TRINO_EDITOR_SCENE_EYE=x,y,z puts the Scene view's eye
         // there, looking at the game camera's target (screenshots of what
         // sits by the game camera: its convergence plane, issue #63).
-        if let Some(eye) = std::env::var("TRINO_EDITOR_SCENE_EYE").ok().and_then(|v| {
+        let eye = std::env::var("TRINO_EDITOR_SCENE_EYE").ok().and_then(|v| {
             let p: Vec<f32> = v.split(',').filter_map(|t| t.trim().parse().ok()).collect();
             (p.len() == 3).then(|| trino_core::Vec3::new(p[0], p[1], p[2]))
-        }) {
+        });
+        if let Some(eye) = eye {
             scene_view.cam.look_from(eye, cam.target);
         }
+        let kept_choice = ViewChoice::load(&project.root);
+        scene_view.choice = kept_choice;
         let thumbs = Thumbnailer::new(
             wgpu::Device::clone(&render_state.device),
             wgpu::Queue::clone(&render_state.queue),
@@ -1447,6 +1457,8 @@ impl App {
             demo: None,
             scene_picker: None,
             scene_cams: Default::default(),
+            frame_scene: eye.is_none(),
+            kept_choice,
             close_project: false,
             closing: None,
             leaving: Default::default(),
@@ -3081,6 +3093,8 @@ impl App {
                 }
             }
             Cmd::Focus(path) => {
+                // (A view asked for stands over the first one.)
+                self.frame_scene = false;
                 // Resolve now: the document may have just changed (prefab mode).
                 self.resolve_now();
                 let input = self.view_input();
@@ -3680,6 +3694,7 @@ impl App {
                 );
             }
             Cmd::ViewToCamera => {
+                self.frame_scene = false;
                 let cam = self.doc.scene.environment.core_camera();
                 self.scene_view.cam.look_from(cam.eye, cam.target);
             }
@@ -3899,7 +3914,21 @@ impl App {
             None => {
                 let cam = self.doc.scene.environment.core_camera();
                 self.scene_view.cam.look_from(cam.eye, cam.target);
+                self.frame_scene = true;
             }
+        }
+    }
+
+    /// Look at all the scene holds, from the side its game camera is on. An
+    /// empty one is left as the game camera sees it.
+    fn frame_first_view(&mut self) {
+        if !std::mem::take(&mut self.frame_scene) {
+            return;
+        }
+        let input = self.view_input();
+        if let Some((center, radius)) = crate::viewport::selection_sphere(&input, &[]) {
+            self.scene_view.cam.focus(center, radius);
+            self.scene_view.cam = self.scene_view.cam.settled();
         }
     }
 
@@ -4607,6 +4636,11 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
+                ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(
+                    &mut self.scene_view.choice.pins,
+                    "Pins of empty entities (I)",
+                );
                 ui.checkbox(&mut self.animate, "Preview animations");
                 ui.add_enabled(
                     self.animate,
@@ -7006,6 +7040,7 @@ impl eframe::App for App {
             self.tally = Tally::default();
         }
         let work = self.resolve_kept();
+        self.frame_first_view();
         self.settle_parts();
         let content = self.content();
         // The Scene view goes with the camera it looks through, wherever the
@@ -7163,6 +7198,10 @@ impl eframe::App for App {
         crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        if self.kept_choice != self.scene_view.choice {
+            self.kept_choice = self.scene_view.choice;
+            self.kept_choice.remember(&self.project.root);
+        }
         self.doc.sync();
         self.make_pictures(&ctx);
         self.say_news();

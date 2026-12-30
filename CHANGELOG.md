@@ -104,6 +104,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   tab open a frame used to lay out every card, and opening the project drew a picture of every model
   for minutes. Now the tab lays out the cards in view, their pictures are made when they are shown, and
   a mesh goes to the graphics card when a view draws it. The tab does what it did.
+- **The Scene view can be read on any level** (#415): a switch on its bar (L) draws it under a plain
+  light at the camera in place of the level's lights, shadows, fog and post-processing, and another (I)
+  hides the pins of empty entities, the selected ones aside. Both are kept per project, in no scene
+  file. A scene that has no view yet opens framed on what it holds.
 - **A click in the Scene view takes what is drawn under the pointer** (#414), not the nearest box: a
   long model across the view, or a room around the camera, used to take the click meant for something
   inside its box. A click again at the same place takes the next thing behind. A pin or an icon still

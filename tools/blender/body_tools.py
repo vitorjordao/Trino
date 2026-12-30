@@ -1089,6 +1089,21 @@ def body_parts(t):
     return out
 
 
+def _read(o):
+    """(vertices, faces, region name of each face, unit normals of the vertices)."""
+    me = o.data
+    co = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("co", co)
+    co = co.reshape(-1, 3)
+    names = json.loads(o.get("trino_regions", '["none"]'))
+    reg = np.zeros(len(me.polygons), int)
+    if "region" in me.attributes:
+        me.attributes["region"].data.foreach_get("value", reg)
+    n = np.empty(len(me.vertices) * 3)
+    me.vertices.foreach_get("normal", n)
+    return co, [tuple(p.vertices) for p in me.polygons], [names[r] for r in reg], n.reshape(-1, 3)
+
+
 def quad_report(o):
     """{verts, quads, tris, borders, valences, islands}: a first look before `topo_check`."""
     bm = bmesh.new()

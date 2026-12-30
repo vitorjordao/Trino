@@ -2232,6 +2232,11 @@ since #122.
   - **Base body:** `tools/blender/body_tools.py`: `proportions` (five builds),
     `proportions_from` a sheet's landmarks, `body(t, tier)` in quads with named regions and
     joints, `body_parts` for the N64; the loops of each part drawn in `docs/art/topology/`.
+  - **Hair, clothes, faces (#397, #398):** `hair_tools.py` (locks, cards), `cloth_tools.py`
+    (`garment` from the body's own faces, `coat` with tail joints, `belt`, `strap`, `scarf`,
+    `hide_under`), `face_tools.py`; held by `cargo test -p xtask --test art_tools --
+    --include-ignored`, which also refuses two tools with one top-level name. A material's
+    `alpha_cutoff` reaches scenes, baked scenes (TSCN v20) and exported code (ADR 0085 §6).
   - **Model sheets (#390):** `ref_tools.py`: `model_sheet` (views at true scale, cameras,
     landmarks), `sheet_check` (names the view that disagrees), `compare` (overlap and what is
     off in cm), `overlay`, `elevation` for buildings (#371); `cargo xtask blender lamplighter

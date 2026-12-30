@@ -127,10 +127,11 @@ fn corrupt_tscn_blobs_are_rejected_up_front() {
         SceneError::BadMagic
     );
     let mut bad = blob.clone();
-    bad[4] = 20;
+    let too_new = trino_core::scene::TSCN_CUTOFF_VERSION + 1;
+    bad[4..6].copy_from_slice(&too_new.to_le_bytes());
     assert_eq!(
         BakedScene::parse(leak(bad)).unwrap_err(),
-        SceneError::UnsupportedVersion(20)
+        SceneError::UnsupportedVersion(too_new)
     );
     assert_eq!(
         BakedScene::parse(leak(blob[..blob.len() / 2].to_vec())).unwrap_err(),

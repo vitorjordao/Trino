@@ -1863,6 +1863,25 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
             )
             .changed();
     });
+    theme::prop(ui, "Cutout", |ui| {
+        let mut on = def.alpha_cutoff.is_some();
+        let tip = "Discard texels below this alpha (0..1) and write depth + cutout shadows \
+                   (hair cards, foliage). PC and Web; the consoles ignore it.";
+        if ui
+            .checkbox(&mut on, "Alpha cutoff")
+            .on_hover_text(tip)
+            .changed()
+        {
+            def.alpha_cutoff = on.then_some(0.5);
+            changed = true;
+        }
+        if let Some(cutoff) = &mut def.alpha_cutoff {
+            changed |= ui
+                .add(theme::slider(cutoff, 0.0..=1.0).step_by(0.01))
+                .on_hover_text(tip)
+                .changed();
+        }
+    });
     theme::prop(ui, "Wrap", |ui| {
         for w in trino_scene::WrapDef::ALL {
             if ui

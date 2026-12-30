@@ -338,7 +338,7 @@ def _torso(q, t, tier):
     for k in range(len(rings) - 1):
         z = 0.5 * (rows[k][0] + rows[k + 1][0])
         nm = ("pelvis" if z < lm["waist"][2] - 0.04 * t["body_scale"] else "waist" if z < lm["waist"][2] + 0.05 * t["body_scale"]
-              else "neck" if k == len(rings) - 2 else "chest")
+              else "neck" if k == len(rings) - 2 and tier == "full" else "chest")
         for i in range(n):
             if lo <= k < hi and any((i - h) % n < hc for h in holes.values()):
                 continue
@@ -426,9 +426,9 @@ def _foot(q, ring, t, tier, s):
     mid = lambda a, b, f: a * (1 - f) + b * f
     st = []
     # The sections turn from level to upright around the instep, through the heel.
-    ins = np.array([an[0], an[1] - 0.043 * k, 0.082 * k])
-    lowheel = np.array([heel[0], heel[1] - 0.004 * k, 0.020 * k])
-    st.append((mid(ins, np.array([heel[0], heel[1] - 0.006 * k, 0.056 * k]), 0.5), (0, -0.33, -1), w * 0.80, 0.0520 * k, f"heel_{L}"))
+    ins = np.array([an[0], an[1] - 0.037 * k, 0.080 * k])
+    lowheel = np.array([heel[0], heel[1] - 0.008 * k, 0.004 * k])
+    st.append((mid(ins, np.array([heel[0], heel[1] - 0.006 * k, 0.056 * k]), 0.5), (0, -0.33, -1), w * 0.80, 0.0455 * k, f"heel_{L}"))
     st.append((mid(ins, lowheel, 0.5), (0, -0.78, -0.72), w * 0.84, np.linalg.norm(ins - lowheel) * 0.52, f"heel_{L}"))
     sole = np.array([an[0], an[1] - 0.004 * k, 0.002 * k])
     st.append((mid(ins + (0, -0.010 * k, -0.004 * k), sole, 0.5), (0, -1, -0.36), w * 0.86, 0.044 * k, f"foot_{L}"))

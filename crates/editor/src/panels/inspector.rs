@@ -21,6 +21,7 @@ use crate::multi::{self, blocks::BlockEdit};
 use crate::panels::marks::{Marks, Row};
 use crate::panels::{overrides, pickers, props};
 use crate::parts::Whose;
+use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -182,6 +183,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         lib,
         cmds,
         material_thumbs,
+        wanted,
         lod_preview,
         watch,
         log,
@@ -219,16 +221,21 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
     }
 
     // Header: icon, name, visibility.
+    let (mut field, mut typed) = (None, None);
     card().show(ui, |ui| {
         ui.horizontal(|ui| {
             ui.label(RichText::new(glyph).size(22.0).color(color));
             let width = ui.available_width() - 34.0;
-            ui.add_enabled(
+            let name = ui.add_enabled(
                 !fixed,
                 egui::TextEdit::singleline(&mut e.name)
                     .font(egui::TextStyle::Heading)
                     .desired_width(width),
             );
+            field = Some(name.id);
+            if name.changed() {
+                typed = Some((name.id, e.name.clone()));
+            }
             let visible = marks.row("visible");
             let (eye, says) = match e.visible {
                 _ if visible.is_mixed() => (icon::EYE_CLOSED, "Visible (some are): show all"),
@@ -430,7 +437,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             slot_colors(ui, m, used, &semantic, &sim_colors, sim.cvd, &marks);
 
             // Material picker + inline editor.
-            let thumb = |n: &str| material_thumbs.get(n).map(|(_, t)| t.id());
+            let thumb = |n: &str| {
+                wanted.want(Picture::Material(n.to_string()));
+                material_thumbs.get(n).map(|(_, t)| t.id())
+            };
             marks.row("model.material").prop(ui, "Material", |ui| {
                 let w = ui.available_width() - 38.0;
                 theme::fixed_width(ui, w, |ui| {
@@ -1296,6 +1306,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         });
 
     // What was edited is everybody's who is selected, in the one undo step.
+    let typed = typed.map(|(field, now)| (field, was.name.clone(), now));
     cmds.extend(prop_choices.asked.into_inner());
     let asked = marks.asked();
     let done = multi::Edit {
@@ -1312,6 +1323,22 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         log.toast(crate::log::Level::Info, says);
     }
     cmds.extend(asked.cmds);
+    app.name_field = field.or(app.name_field);
+    // The references follow once the typing ends.
+    if let Some((field, was, now)) = typed {
+        match &mut app.naming {
+            Some(naming) => naming.now = now,
+            None => {
+                app.naming = Some(crate::follow::Naming {
+                    doc: app.doc.id(),
+                    field,
+                    path: Vec::new(),
+                    was,
+                    now,
+                });
+            }
+        }
+    }
 }
 
 /// With others selected: how many, and what they have that the one shown has
@@ -2273,6 +2300,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
             "Model"
         },
     );
+    app.wanted.want(Picture::Model(logical.to_string()));
     big_thumb(ui, m.thumb.as_ref(), glyph);
     let (name, source, tris, verts, joints, clips) = (
         m.name.clone(),
@@ -2593,6 +2621,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         logical.trim_start_matches("materials/"),
         "Material",
     );
+    app.wanted.want(Picture::Material(logical.to_string()));
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
@@ -2757,6 +2786,7 @@ fn sprite_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         logical.split_once('/').map_or(logical, |(_, n)| n),
         if font { "Font atlas" } else { "Sprite" },
     );
+    app.wanted.want(Picture::Sprite(logical.to_string()));
     big_thumb(ui, s.thumb.as_ref(), icon::IMAGE);
     let size = format!("{} × {} px", s.width, s.height);
     card().show(ui, |ui| {

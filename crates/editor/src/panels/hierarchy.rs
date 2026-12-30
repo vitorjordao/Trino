@@ -1273,7 +1273,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if let Some((p, name)) = rename_commit
         && !name.trim().is_empty()
     {
-        app.edit_at(&p, |e| e.name = name.trim().to_string());
+        app.rename(&p, name.trim());
     }
 }
 

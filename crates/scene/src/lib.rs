@@ -41,6 +41,7 @@ pub mod clip;
 pub mod codegen;
 pub mod curve;
 mod edit;
+pub mod follow;
 pub mod i18n;
 pub mod lamp;
 pub mod level;

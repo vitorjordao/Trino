@@ -387,7 +387,7 @@ pub fn save(assets_root: &std::path::Path, name: &str, def: &ParticlesDef) -> Re
     out.push_str(&format!(
         "\n\n[particles.{name}]\nfile = \"particles/{name}{DEF_EXT}\"\n"
     ));
-    std::fs::write(&mpath, out).map_err(|e| format!("{}: {e}", mpath.display()))?;
+    crate::manifest::edit::write(&mpath, &text, &out, &[("particles", name)])?;
     Ok(true)
 }
 

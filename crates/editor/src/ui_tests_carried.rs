@@ -72,12 +72,17 @@ fn press_at(h: &mut Harness<'static, App>, at: Pos2, times: usize) {
     h.run_steps(4);
 }
 
-/// The Console's last line.
-fn said(h: &Harness<'static, App>) -> String {
-    h.state()
-        .log
-        .last()
-        .map_or_else(String::new, |e| e.text.clone())
+/// How many lines the Console has: where a step's own begin.
+fn lines(h: &Harness<'static, App>) -> usize {
+    h.state().log.entries.len()
+}
+
+/// What the Console got after its first `from` lines. (Not only the last one:
+/// on a slow machine the watcher's news of a file written here comes in the
+/// middle of a later step.)
+fn said_since(h: &Harness<'static, App>, from: usize) -> Vec<String> {
+    let since = h.state().log.entries.iter().skip(from);
+    since.map(|e| e.text.clone()).collect()
 }
 
 /// Where the camera of `name` has `p`, in a picture of this size.
@@ -614,10 +619,11 @@ fn the_view_goes_back_to_what_it_was() {
     // A parent has not its child's camera; a hidden camera says it is hidden.
     for (name, why) in [("parent", "no such camera"), ("hidden", "hidden is hidden")] {
         let path = find(&h.state().doc.scene, name);
+        let from = lines(&h);
         cmd(&mut h, Cmd::LookThrough(Some((path, 0))));
         assert_eq!(through(&h), None, "{name}");
-        let said = said(&h);
-        assert!(said.contains(why), "{name}: {said}");
+        let said = said_since(&h, from);
+        assert!(said.iter().any(|t| t.contains(why)), "{name}: {said:?}");
     }
     assert_eq!(h.state().log.counts().1, 2);
     leave_temp_project(&repo);
@@ -709,20 +715,27 @@ fn the_view_goes_where_its_camera_goes() {
 
     // Deleted, the view stays where it is and the Console says why; the other
     // `eye` is beside it, in its place in the tree.
+    let from = lines(&h);
     cmd(&mut h, Cmd::Delete(vec![1]));
     assert_eq!(through(&h), None);
     assert!(near(x(&h), 0.0), "{}", x(&h));
-    let why = said(&h);
-    assert!(why.contains("looking through eye") && why.contains("no longer in the scene"));
+    let why = said_since(&h, from);
+    assert!(
+        why.iter()
+            .any(|t| t.contains("looking through eye") && t.contains("no longer in the scene")),
+        "{why:?}"
+    );
     undo(&mut h);
     assert_eq!(through(&h), None);
     // Hidden, too, while the Game view is over it.
     look(&mut h, "eye");
     cmd(&mut h, Cmd::FocusTab(Tab::Game));
+    let from = lines(&h);
     h.state_mut().doc.scene.get_mut(&[1]).unwrap().visible = false;
     h.run_steps(3);
     assert_eq!(through(&h), None);
-    assert!(said(&h).contains("eye is hidden"), "{}", said(&h));
+    let why = said_since(&h, from);
+    assert!(why.iter().any(|t| t.contains("eye is hidden")), "{why:?}");
     undo(&mut h);
 
     // Deleted, and another like it made elsewhere in the same frame: two edits.
@@ -742,6 +755,7 @@ fn the_view_goes_where_its_camera_goes() {
     assert_eq!(through(&h), None);
     // One made in this frame can be looked through in it.
     let made = Box::new(camera_at("made", [40.0, 1.0, -4.0], None));
+    let from = lines(&h);
     let app = h.state_mut();
     app.cmds.push(Cmd::Create {
         parent: None,
@@ -749,7 +763,8 @@ fn the_view_goes_where_its_camera_goes() {
     });
     app.cmds.push(Cmd::LookThrough(Some((vec![last], 0))));
     h.run_steps(4);
-    assert_eq!(through(&h), Some(vec![last]), "{}", said(&h));
+    let why = said_since(&h, from);
+    assert_eq!(through(&h), Some(vec![last]), "{why:?}");
     assert!(near(x(&h), 40.0));
     for _ in 0..3 {
         undo(&mut h);
@@ -764,24 +779,28 @@ fn the_view_goes_where_its_camera_goes() {
     look(&mut h, "eye");
     let to = Some(vec![3]);
     let from = vec![1];
+    let said_so = lines(&h);
     cmd(&mut h, Cmd::Reparent { from, to });
     assert_eq!(through(&h), None);
-    let why = said(&h);
-    assert!(why.contains("looking through eye") && why.contains("told from another"));
+    let why = said_since(&h, said_so);
+    assert!(
+        why.iter()
+            .any(|t| t.contains("looking through eye") && t.contains("told from another")),
+        "{why:?}"
+    );
     undo(&mut h);
     undo(&mut h);
 
     // A prefab left while the view is through its camera: the scene has its
     // own view back, and nothing to say of a camera.
     let view = |h: &Harness<'static, App>| h.state().scene_view.cam.goal();
-    let (own, said_so) = (view(&h), h.state().log.entries.len());
+    let (own, said_so) = (view(&h), lines(&h));
     cmd(&mut h, Cmd::EditPrefab("prefabs/rig".into()));
     look(&mut h, "back");
     assert_eq!(through(&h), Some(vec![0, 1]));
     cmd(&mut h, Cmd::ExitPrefab);
     assert_eq!((through(&h), view(&h)), (None, own));
-    let since = h.state().log.entries.iter().skip(said_so);
-    let since: Vec<_> = since.map(|e| e.text.clone()).collect();
+    let since = said_since(&h, said_so);
     assert!(!since.iter().any(|t| t.contains("no longer")), "{since:?}");
 
     // The second camera of the prefab, by its name in the command palette.
@@ -1035,7 +1054,7 @@ fn the_effects_go_by_the_switches_and_the_scene() {
     });
     assert!(between.count() > 5);
     assert_eq!(h.state().scene_view.stats.renders, drawn + 20);
-    h.state_mut().particles = fast;
+    *h.state_mut().particles = fast;
     h.run_steps(16);
 
     // The next scene's waits: at once there is nothing in the air.

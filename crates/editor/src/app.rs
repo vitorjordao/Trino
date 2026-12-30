@@ -13,6 +13,7 @@ use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
 use trino_scene::clip::{Clip, Refs, top_level};
+use trino_scene::follow::Reshape;
 use trino_scene::{
     Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Replaced,
     Resolved, Scene, SpriteComponent, resolve,
@@ -27,10 +28,11 @@ use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::level_files::{Outside, Written};
 use crate::log::{Level, Log};
+use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
-use crate::viewport::{AssetPayload, ViewAction, ViewInput, ViewKind, Viewport};
+use crate::viewport::{AssetPayload, ViewAction, ViewChoice, ViewInput, ViewKind, Viewport};
 
 pub const LEVEL_PATH: &str = "examples/platformer/src/level1.txt";
 
@@ -443,13 +445,20 @@ pub const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
                 "Move tool: drag the middle over surfaces",
             ),
             (
+                "Click",
+                "Take what is drawn under the pointer; a pin in its circle wins",
+            ),
+            ("Click again", "Take the next thing behind, and round"),
+            (
                 "Left drag on empty space",
-                "Box select (Shift or Ctrl adds)",
+                "Box select: what has its origin inside, seen or not (Shift or Ctrl adds)",
             ),
             ("Ctrl/Shift + click", "Add to / remove from the selection"),
             ("1 / 3 / 7 (+Ctrl)", "Front / right / top view (opposite)"),
             ("5", "Perspective / orthographic"),
             ("G", "Toggle the grid"),
+            ("L", "Level lights, or a plain light at the camera"),
+            ("I", "Show or hide the pins of empty entities"),
             ("Axis widget", "Drag: orbit. Click an axis: look along it"),
         ],
     ),
@@ -820,6 +829,14 @@ pub struct Tally {
     pub resolved: usize,
     /// Rows of the Hierarchy laid out.
     pub rows: usize,
+    /// Cards of the Assets grid laid out.
+    pub cards: usize,
+    /// Lists of a tab of the Assets grid made again, and choices of its
+    /// cards.
+    pub listed: usize,
+    pub filtered: usize,
+    /// Pictures of assets made.
+    pub pictures: usize,
 }
 
 pub struct App {
@@ -848,6 +865,8 @@ pub struct App {
     /// The Scene view each open scene was left with (by file), so a tab
     /// comes back the way it was framed.
     scene_cams: std::collections::HashMap<PathBuf, crate::gizmo::OrbitCam>,
+    /// The Scene view's switches as the project keeps them.
+    kept_choice: ViewChoice,
     /// File › Open Project asked for the launcher (`main`'s shell takes
     /// it, once nothing unsaved is left behind).
     pub close_project: bool,
@@ -884,10 +903,12 @@ pub struct App {
     pub scene_view: Viewport,
     pub game_view: Viewport,
     pub thumbs: Thumbnailer,
+    /// The pictures the panels showed this frame, to be made at its end.
+    pub wanted: Wanted,
     pub material_thumbs: std::collections::HashMap<String, (MaterialDef, egui::TextureHandle)>,
-    /// Prefab previews keyed by logical path, with the library revision and
-    /// asset generation they were rendered at.
-    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64), egui::TextureHandle)>,
+    /// Prefab previews keyed by logical path, with the settled content, the
+    /// asset generation and the library revision they were rendered at.
+    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64, u64), egui::TextureHandle)>,
     /// Edits waiting for the user to finish interacting before they hit the
     /// disk (dragging a color must not write a file — and rebake — per frame).
     pending_materials: HashSet<String>,
@@ -905,6 +926,14 @@ pub struct App {
     /// What the panels show of the whole scene, and the tree it is of.
     census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
+    /// The Inspector's name field while it is typed in.
+    pub(crate) naming: Option<crate::follow::Naming>,
+    /// The Inspector's name field, as it was last drawn.
+    pub(crate) name_field: Option<egui::Id>,
+    /// Take the keyboard from it: what it is of may be another entity now.
+    pub(crate) leave_name: bool,
+    /// What an edit did with the references, to be said once it is in.
+    pub(crate) followed: Option<trino_scene::follow::Follow>,
     /// The parts of instances that are selected or edited.
     pub parts: crate::parts::Parts,
     pub hierarchy_filter: String,
@@ -918,6 +947,8 @@ pub struct App {
     pub assets_filter: String,
     /// The folder each tab of Assets shows (none: all of them).
     pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
+    /// What the Assets grid lists, kept between frames.
+    pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
@@ -925,6 +956,9 @@ pub struct App {
     /// The entities' particle effects play in the views, with the animations.
     pub effects: bool,
     pub anim_start: Instant,
+    /// The clips' clock where a test puts it: a pose is then of a chosen time.
+    #[cfg(test)]
+    pub(crate) clip_time: Option<f32>,
     rev: u64,
     /// Raised with `rev` by a change of the scene or of an asset only.
     scene_rev: u64,
@@ -1033,7 +1067,7 @@ pub struct App {
     /// The background tab `Leave::Tab` asks about.
     pub closing_tab: Option<PathBuf>,
     /// Particle effects by name (the manifest's `[particles.*]` files).
-    pub particles: std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>,
+    pub particles: Noted<std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>>,
     /// Effects edited in the inspector, written once the user settles.
     pub pending_particles: HashSet<String>,
     /// The particle inspector's live preview.
@@ -1329,6 +1363,8 @@ impl App {
         }) {
             scene_view.cam.look_from(eye, cam.target);
         }
+        let kept_choice = ViewChoice::load(&project.root);
+        scene_view.choice = kept_choice;
         let thumbs = Thumbnailer::new(
             wgpu::Device::clone(&render_state.device),
             wgpu::Queue::clone(&render_state.queue),
@@ -1429,6 +1465,7 @@ impl App {
             demo: None,
             scene_picker: None,
             scene_cams: Default::default(),
+            kept_choice,
             close_project: false,
             closing: None,
             leaving: Default::default(),
@@ -1448,6 +1485,7 @@ impl App {
             scene_view,
             game_view,
             thumbs,
+            wanted: Default::default(),
             material_thumbs: Default::default(),
             prefab_thumbs: Default::default(),
             pending_materials: HashSet::new(),
@@ -1461,6 +1499,10 @@ impl App {
             outline: Default::default(),
             census: Default::default(),
             renaming: None,
+            naming: None,
+            name_field: None,
+            leave_name: false,
+            followed: None,
             parts: Default::default(),
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
@@ -1468,11 +1510,14 @@ impl App {
             assets_tab,
             assets_filter: String::new(),
             assets_folders: HashMap::new(),
+            assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
             effects: true,
             anim_start: Instant::now(),
+            #[cfg(test)]
+            clip_time: None,
             rev: 0,
             scene_rev: 0,
             seen: (0, 0),
@@ -1585,7 +1630,7 @@ impl App {
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
             budget_job: Default::default(),
-            particles: pipeline::particles::load_all(&root.join("assets")),
+            particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
@@ -1646,6 +1691,10 @@ impl App {
     }
 
     pub fn time(&self) -> f32 {
+        #[cfg(test)]
+        if let Some(at) = self.clip_time {
+            return at;
+        }
         self.anim_start.elapsed().as_secs_f32()
     }
 
@@ -1676,6 +1725,9 @@ impl App {
             props_schema: self.lib.props_schema.as_ref(),
             prefab: self.doc.is_prefab(),
             variant: self.doc.is_variant(),
+            open_at: self.opened_at(),
+            sel_rev: self.doc.sel.rev(),
+            posed: self.kept.plays(&self.resolved),
             lib: &self.lib,
             particles: &self.particles,
             effects: self.effects,
@@ -2384,6 +2436,17 @@ impl App {
             if s.starts_with("assets/") || s.starts_with("ui/") {
                 self.access.stale();
             }
+            // A file of the document, or one its parts come from, may put
+            // another entity, or part, where the one being named is.
+            let prefab = s.ends_with(".prefab.ron");
+            if prefab && self.names_a_part()
+                || (prefab || s.ends_with(".scene.ron"))
+                    && [&p, &crate::level_files::real(&p)]
+                        .iter()
+                        .any(|f| self.doc.holds(f))
+            {
+                self.end_typing();
+            }
             if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
@@ -2559,7 +2622,7 @@ impl App {
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
-                self.particles = pipeline::particles::load_all(&self.project.assets_dir());
+                *self.particles = pipeline::particles::load_all(&self.project.assets_dir());
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -2620,14 +2683,18 @@ impl App {
         let docs = std::iter::once(&mut self.doc)
             .chain(&mut self.parked)
             .chain(&mut self.open_docs);
-        for doc in docs {
+        for (at, doc) in docs.enumerate() {
             let Some(file) = [path, &real].into_iter().find(|f| doc.holds(f)) else {
                 continue;
             };
             let name = path.display();
             let (level, said) = match doc.outside(file) {
                 Outside::Same => continue,
-                Outside::Read => (Level::Ok, format!("{name} reloaded (external change)")),
+                Outside::Read => {
+                    // (A save of another tab reads a part of the one in front.)
+                    self.leave_name |= at == 0;
+                    (Level::Ok, format!("{name} reloaded (external change)"))
+                }
                 Outside::Left(why) => (Level::Warn, why),
                 Outside::Gone => (
                     Level::Warn,
@@ -2646,11 +2713,19 @@ impl App {
 
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
+        // (Save, Undo and another selection are of the name as it is typed.)
+        if !cmds.is_empty() {
+            self.finish_naming();
+        }
         for cmd in cmds {
             // (One edit at a time: of two, what is followed could be another.)
             self.doc.sync();
-            if let Err(e) = self.run(cmd, ctx) {
-                self.log.toast(Level::Error, e);
+            match self.run(cmd, ctx) {
+                Ok(()) => self.say_followed(),
+                Err(e) => {
+                    self.followed = None;
+                    self.log.toast(Level::Error, e);
+                }
             }
         }
     }
@@ -2937,6 +3012,17 @@ impl App {
                 );
             }
             Cmd::MoveToFile(paths, whose) => {
+                // (Asked first: nothing follows a move that is refused.)
+                if let Some(part) = whose.checked_sub(1) {
+                    self.doc.writable(part)?;
+                }
+                // What is under a root goes to the root.
+                let under = top_level(&paths).into_iter().filter(|p| p.len() > 1);
+                self.follow(Reshape::Move {
+                    paths: &under.collect::<Vec<_>>(),
+                    parent: None,
+                    at: usize::MAX,
+                })?;
                 self.doc.move_to_part(&paths, whose)?;
             }
             Cmd::ActiveFile(whose) => {
@@ -4083,6 +4169,11 @@ impl App {
         // The active entity stays the active one.
         let active = self.doc.sel.active().map(Vec::as_slice).unwrap_or_default();
         let active = top_level(&paths).iter().position(|p| p == active);
+        self.follow(Reshape::Move {
+            paths: &paths,
+            parent: to.as_deref(),
+            at,
+        })?;
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
         if new.is_empty() {
@@ -4587,6 +4678,11 @@ impl App {
             });
             ui.menu_button("View", |ui| {
                 ui.checkbox(&mut self.scene_view.show_grid, "Grid");
+                ui.checkbox(&mut self.scene_view.choice.level_lights, "Level lights (L)");
+                ui.checkbox(
+                    &mut self.scene_view.choice.pins,
+                    "Pins of empty entities (I)",
+                );
                 ui.checkbox(&mut self.animate, "Preview animations");
                 ui.add_enabled(
                     self.animate,
@@ -5441,46 +5537,9 @@ impl App {
     /// `.png` sprites — copied under `assets/shared/<kind>/imported/` and
     /// declared in the manifest; the asset watcher bakes them.
     fn import_file(&mut self, file: &Path) -> Result<String, String> {
-        use pipeline::manifest::edit;
-        let ext = file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let stem = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("file has no name")?;
-        let name = edit::name_from_stem(stem);
-        if !edit::valid_name(&name) {
-            return Err(format!("cannot derive an asset name from `{stem}`"));
-        }
-        let (kind, sub) = match ext.as_str() {
-            "glb" | "gltf" => ("models", "models/imported"),
-            "png" => ("sprites", "sprites/imported"),
-            other => {
-                return Err(format!(
-                    "cannot import `.{other}` (models: .glb/.gltf, sprites: .png)"
-                ));
-            }
-        };
-        let rel = format!("{sub}/{name}.{ext}");
-        let dest = self.project.assets_dir().join("shared").join(&rel);
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::copy(file, &dest).map_err(|e| format!("copy {}: {e}", file.display()))?;
-        let manifest_path = self.project.manifest_path();
-        let text = std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-        let new = if kind == "models" {
-            edit::add_model(&text, &name, &rel)?
-        } else {
-            // CI8: a safe N64 format for imported art (≤256 colors).
-            edit::add_sprite(&text, &name, &rel, "CI8")?
-        };
-        std::fs::write(&manifest_path, new).map_err(|e| e.to_string())?;
+        let (logical, rel) = self.project.import(file)?;
         Ok(format!(
-            "{} imported {kind}/{name} ({rel}) — baking",
+            "{} imported {logical} ({rel}) — baking",
             icon::DOWNLOAD_SIMPLE
         ))
     }
@@ -6573,82 +6632,101 @@ impl App {
         self.show_shortcuts = open;
     }
 
-    fn update_thumbnails(&mut self, ctx: &egui::Context) {
-        // A few per frame keeps startup smooth.
-        let mut budget = 3;
-        let missing: Vec<String> = self
-            .project
-            .models
-            .values()
-            .filter(|m| m.thumb.is_none())
-            .map(|m| m.logical.clone())
-            .take(budget)
-            .collect();
-        for l in missing {
-            let img = self.thumbs.model(&self.project.models[&l]);
-            let tex = ctx.load_texture(format!("thumb:{l}"), img, egui::TextureOptions::LINEAR);
-            self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
-            budget -= 1;
+    /// Make some of the pictures this frame showed and did not have, or had
+    /// of what the asset was before.
+    fn make_pictures(&mut self, ctx: &egui::Context) {
+        let mut left = PER_FRAME;
+        let (mut made, mut more) = (0, false);
+        let stamp = (self.thumb_rev, self.project.generation, self.lib.rev());
+        // (One may be shown twice: the second finds it made.)
+        for picture in self.wanted.take() {
+            match picture {
+                Picture::Model(l) => {
+                    let Some(m) = self.project.models.get(&l).filter(|m| m.thumb.is_none()) else {
+                        continue;
+                    };
+                    if left.models == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.models -= 1;
+                    let img = self.thumbs.model(m);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
+                    self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
+                }
+                Picture::Sprite(l) => {
+                    let Some(s) = self
+                        .project
+                        .sprites
+                        .get_mut(&l)
+                        .filter(|s| s.thumb.is_none())
+                    else {
+                        continue;
+                    };
+                    if left.sprites == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.sprites -= 1;
+                    // A thumbnail, not the sprite: the texture inspector
+                    // uploads the texels themselves.
+                    let img = crate::textures::fit(
+                        SPRITE_THUMB.min(crate::textures::max_side(ctx)),
+                        s.width as usize,
+                        s.height as usize,
+                        &s.rgba,
+                    );
+                    let filter = egui::TextureOptions::NEAREST;
+                    s.thumb = Some(ctx.load_texture(format!("sprite:{l}"), img, filter));
+                }
+                Picture::Material(l) => {
+                    let Some(d) = self.lib.materials.get(&l) else {
+                        continue;
+                    };
+                    if (self.material_thumbs.get(&l)).is_some_and(|(old, _)| old == d) {
+                        continue;
+                    }
+                    if left.materials == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.materials -= 1;
+                    let d = d.clone();
+                    let img = self.thumbs.material(&d.params(None));
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("mat:{l}"), img, filter);
+                    self.material_thumbs.insert(l, (d, tex));
+                }
+                Picture::Prefab(l) => {
+                    if !self.lib.prefabs.contains_key(&l)
+                        || (self.prefab_thumbs.get(&l)).is_some_and(|(s, _)| *s == stamp)
+                    {
+                        continue;
+                    }
+                    if left.prefabs == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.prefabs -= 1;
+                    let mut scene = Scene::new("thumb");
+                    let mut e = Entity::new("p");
+                    e.prefab = Some(PrefabInstance::new(l.clone()));
+                    scene.entities.push(e);
+                    let items = resolve(&scene, &self.lib, 0.0).items;
+                    let img = self.thumbs.items(&items, &self.project);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("prefab:{l}"), img, filter);
+                    self.prefab_thumbs.insert(l, (stamp, tex));
+                }
+            }
+            made += 1;
         }
-        for s in self
-            .project
-            .sprites
-            .values_mut()
-            .filter(|s| s.thumb.is_none())
+        #[cfg(test)]
         {
-            // A thumbnail, not the sprite: the texture inspector uploads
-            // the texels themselves.
-            let img = crate::textures::fit(
-                SPRITE_THUMB.min(crate::textures::max_side(ctx)),
-                s.width as usize,
-                s.height as usize,
-                &s.rgba,
-            );
-            s.thumb = Some(ctx.load_texture(
-                format!("sprite:{}", s.logical),
-                img,
-                egui::TextureOptions::NEAREST,
-            ));
+            self.tally.pictures += made;
         }
-        let stale: Vec<(String, MaterialDef)> = self
-            .lib
-            .materials
-            .iter()
-            .filter(|(l, d)| {
-                self.material_thumbs
-                    .get(*l)
-                    .is_none_or(|(old, _)| old != *d)
-            })
-            .map(|(l, d)| (l.clone(), d.clone()))
-            .take(budget.max(1))
-            .collect();
-        for (l, d) in stale {
-            let img = self.thumbs.material(&d.params(None));
-            let tex = ctx.load_texture(format!("mat:{l}"), img, egui::TextureOptions::LINEAR);
-            self.material_thumbs.insert(l, (d, tex));
-        }
-        let stamp = (self.thumb_rev, self.project.generation);
-        let stale: Vec<String> = self
-            .lib
-            .prefabs
-            .keys()
-            .filter(|l| self.prefab_thumbs.get(*l).is_none_or(|(s, _)| *s != stamp))
-            .take(2)
-            .cloned()
-            .collect();
-        for l in stale {
-            let mut scene = Scene::new("thumb");
-            let mut e = Entity::new("p");
-            e.prefab = Some(PrefabInstance::new(l.clone()));
-            scene.entities.push(e);
-            let items = resolve(&scene, &self.lib, 0.0).items;
-            let img = self.thumbs.items(&items, &self.project);
-            let tex = ctx.load_texture(format!("prefab:{l}"), img, egui::TextureOptions::LINEAR);
-            self.prefab_thumbs.insert(l, (stamp, tex));
-        }
-        if self.project.models.values().any(|m| m.thumb.is_none())
-            || self.prefab_thumbs.len() < self.lib.prefabs.len()
-        {
+        if made > 0 || more {
             ctx.request_repaint();
         }
     }
@@ -6877,6 +6955,11 @@ impl eframe::App for App {
 
         let_go_without_focus(&ctx);
         self.sync_files();
+        if std::mem::take(&mut self.leave_name)
+            && let Some(field) = self.name_field
+        {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+        }
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
@@ -6951,7 +7034,6 @@ impl eframe::App for App {
             }
             self.export = None;
         }
-        self.update_thumbnails(&ctx);
 
         // A LOD preview belongs to the entity it was started on.
         if self
@@ -7125,7 +7207,12 @@ impl eframe::App for App {
         crate::autosave::window(self, &ctx);
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
+        if self.kept_choice != self.scene_view.choice {
+            self.kept_choice = self.scene_view.choice;
+            self.kept_choice.remember(&self.project.root);
+        }
         self.doc.sync();
+        self.make_pictures(&ctx);
         self.say_news();
         self.poll_problems(&ctx);
         self.update_title(&ctx);
@@ -7136,6 +7223,10 @@ impl eframe::App for App {
 
         // Undo + pending file writes: once the user is done interacting.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
+        let naming = self.naming.as_ref();
+        if naming.is_some_and(|n| !ctx.memory(|m| m.has_focus(n.field))) {
+            self.finish_naming();
+        }
         self.doc.commit(settled);
         if settled {
             self.flush_pending();
@@ -7360,7 +7451,12 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Hierarchy => crate::panels::hierarchy::ui(app, ui),
             Tab::Inspector => {
                 let frame = ui.ctx().cumulative_frame_nr();
-                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui))
+                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui));
+                // (Its path as the scene has it closed.)
+                let active = app.doc.sel.active().cloned();
+                if let Some(naming) = app.naming.as_mut().filter(|n| n.path.is_empty()) {
+                    naming.path = active.unwrap_or_default();
+                }
             }
             Tab::Assets => crate::panels::assets::ui(app, ui),
             Tab::Mixer => crate::panels::mixer::ui(app, ui),
@@ -7393,6 +7489,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         app.census();
     }
     let open = app.open_instances();
+    let open_at = app.opened_at();
     let (resolved, index) = match kind {
         ViewKind::Game if app.game_is_pc => (&app.resolved_game, &mut app.index),
         ViewKind::Game => (&app.resolved_game, &mut app.index_game),
@@ -7433,6 +7530,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
         props_schema: app.lib.props_schema.as_ref(),
         prefab: app.doc.is_prefab(),
         variant: app.doc.is_variant(),
+        open_at,
+        sel_rev: app.doc.sel.rev(),
+        posed: kept.plays(resolved),
         lib: &app.lib,
         particles: &app.particles,
         effects: app.effects,

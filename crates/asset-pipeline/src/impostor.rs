@@ -691,6 +691,7 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
     let mut text = std::fs::read_to_string(&manifest_path)
         .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
     let entry = format!("impostor-{name}");
+    let was = text.clone();
     let mut manifest_changed = false;
     if !crate::manifest::edit::has_table(&text, "sprites", &entry) {
         text = crate::manifest::edit::add_sprite(
@@ -706,7 +707,8 @@ pub fn bake(assets_root: &Path, name: &str) -> Result<BakeReport, String> {
         manifest_changed = true;
     }
     if manifest_changed {
-        write(&manifest_path, text.as_bytes())?;
+        let asked = [("sprites", entry.as_str()), ("blobs", entry.as_str())];
+        crate::manifest::edit::write(&manifest_path, &was, &text, &asked)?;
     }
     Ok(BakeReport {
         name: name.to_string(),

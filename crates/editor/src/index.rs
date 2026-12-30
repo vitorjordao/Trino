@@ -40,6 +40,8 @@ pub const SCROLLS: Kinds = 1 << 8;
 /// It plays a particle effect.
 pub const EFFECT: Kinds = 1 << 9;
 pub const CAMERA: Kinds = 1 << 10;
+/// A model an animation moves, out of the box it rests in.
+pub const POSED: Kinds = 1 << 11;
 /// What shows more while it is selected: a light's reach, a block's gizmos, what a
 /// camera takes in.
 const TOLD: Kinds = LIGHT | PROPS | CAMERA;
@@ -66,7 +68,12 @@ impl Entry {
             let reach = half.dot(half).sqrt() * item.matrix.max_stretch();
             (item.matrix.transform_point((lo + hi) * 0.5), reach * 1.001)
         };
-        let (center, reach) = model.map_or((origin, 0.0), ball);
+        let posed = item.params.anim.is_some() || item.anim_graph.is_some();
+        let (center, mut reach) = model.map_or((origin, 0.0), ball);
+        // (A limb goes past the ball of the pose it rests in.)
+        if posed {
+            reach *= 2.0;
+        }
         let solid = item.collider.as_ref().map(solid_box);
         let pin = item.model.is_none()
             && item.sprite.is_none()
@@ -89,6 +96,7 @@ impl Entry {
             (SCROLLS, item.params.uv_scroll != Default::default()),
             (EFFECT, item.particles.is_some()),
             (CAMERA, item.camera.is_some()),
+            (POSED, model.is_some() && posed),
         ];
         Entry {
             kinds: bits.iter().filter(|b| b.1).map(|b| b.0).sum(),
@@ -117,6 +125,16 @@ fn solid_box(c: &trino_core::Collider) -> ModelBounds {
     let b = c.local_aabb();
     let v = |p: Vec3| [p.x, p.y, p.z];
     (v(b.min), v(b.max))
+}
+
+/// What a ray meets by the boxes alone: items, each with how far along the
+/// ray it is, nearest first.
+#[derive(Debug, Default, PartialEq)]
+pub struct Under {
+    /// The pins whose circle the pointer is in.
+    pub pins: Vec<(f32, usize)>,
+    /// The items whose model, or collider, has a box the ray enters.
+    pub boxes: Vec<(f32, usize)>,
 }
 
 #[derive(Default)]
@@ -252,48 +270,61 @@ impl Index {
         &self.cells
     }
 
-    /// The item a click at `pos` is on: the nearest model or pin under it, or
-    /// where only the colliders show, collider or pin. The model of an item
-    /// `gone` from the picture is not there.
-    pub fn pick(
+    /// What a click at `pos` may be on: the pins it is in the circle of, and
+    /// the items whose model, or where only the colliders show, collider, has a
+    /// box the ray enters. The model of an item `gone` from the picture is not
+    /// there. `posed` says where the ray enters the bound of a model an
+    /// animation moves ([`POSED`]). What is drawn inside a box decides
+    /// (`viewport/picking.rs`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn under(
         &self,
         proj: &Proj,
         items: &[DrawItem],
         models: Models,
         look: Look,
         gone: &dyn Fn(usize) -> bool,
+        posed: &dyn Fn(usize) -> Option<f32>,
+        pinned: &dyn Fn(usize) -> bool,
         pos: Pos2,
-    ) -> Option<usize> {
+    ) -> Under {
+        let mut under = Under::default();
         if !proj.rect.contains(pos) {
-            return None;
+            return under;
         }
         let (o, d) = proj.ray(pos);
-        let mut best: Option<(f32, usize)> = None;
         let solids = look == Look::Colliders;
         for (i, e) in self.entries.iter().enumerate() {
             let met = |(lo, hi)| gizmo::ray_obb(o, d, &items[i].matrix, lo, hi);
+            if e.kinds & PIN != 0
+                && pinned(i)
+                && let Some(s) = proj.project(e.origin)
+                && (s - pos).length() < 10.0
+            {
+                under.pins.push((proj.depth(e.origin), i));
+                continue;
+            }
             let mut t = None;
             if solids && e.solid.1 >= 0.0 && near(e.solid, o, d) {
                 t = items[i].collider.as_ref().map(solid_box).and_then(met);
             }
             if !solids && e.kinds & MODEL != 0 && near((e.center, e.reach), o, d) {
-                let model = items[i].model.as_ref();
-                t = model.and_then(|(id, _)| models(*id)).and_then(met);
+                t = if e.kinds & POSED != 0 {
+                    posed(i)
+                } else {
+                    let model = items[i].model.as_ref();
+                    model.and_then(|(id, _)| models(*id)).and_then(met)
+                };
                 t = t.filter(|_| !gone(i));
             }
-            if t.is_none() && e.kinds & PIN != 0 {
-                t = proj
-                    .project(e.origin)
-                    .filter(|s| (*s - pos).length() < 10.0)
-                    .map(|_| proj.depth(e.origin));
-            }
-            if let Some(t) = t
-                && best.is_none_or(|(bt, _)| t < bt)
-            {
-                best = Some((t, i));
+            if let Some(t) = t {
+                under.boxes.push((t, i));
             }
         }
-        best.map(|(_, i)| i)
+        // (Stable: of two as far, the first in the scene.)
+        under.pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+        under.boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        under
     }
 
     /// The entities a box select takes: those whose origin shows inside
@@ -335,35 +366,33 @@ mod tests {
         (at("models/crate") || at("models/lamp")).then_some(([-0.5, 0.0, -1.0], [0.5, 0.0, 1.0]))
     }
 
-    /// `Index::pick` as it was, looking at every item.
-    fn pick(
+    /// `Index::under` looking at every item.
+    fn under(
         proj: &Proj,
         items: &[DrawItem],
         look: Look,
         pin: impl Fn(usize) -> bool,
         at: Pos2,
-    ) -> Option<f32> {
+    ) -> Under {
         let (o, d) = proj.ray(at);
-        let shown = |item: &DrawItem| item.collider.filter(|_| look == Look::Colliders);
-        let boxed = |item: &DrawItem| {
-            let (lo, hi) = solid_box(&shown(item)?);
-            gizmo::ray_obb(o, d, &item.matrix, lo, hi)
-        };
-        let hit = |(i, item): (usize, &DrawItem)| match &item.model {
-            _ if boxed(item).is_some() => boxed(item),
-            Some(_) if look == Look::Colliders => None,
-            Some((id, _)) => {
-                models(*id).and_then(|(lo, hi)| gizmo::ray_obb(o, d, &item.matrix, lo, hi))
+        let mut all = Under::default();
+        for (i, item) in items.iter().enumerate() {
+            let p = gizmo::translation(&item.matrix);
+            let circle = |s: Pos2| (s - at).length() < 10.0;
+            if pin(i) && proj.project(p).is_some_and(circle) {
+                all.pins.push((proj.depth(p), i));
+                continue;
             }
-            None if pin(i) => {
-                let p = gizmo::translation(&item.matrix);
-                proj.project(p)
-                    .filter(|s| (*s - at).length() < 10.0)
-                    .map(|_| proj.depth(p))
-            }
-            None => None,
-        };
-        items.iter().enumerate().filter_map(hit).reduce(f32::min)
+            let bounds = match look {
+                Look::Colliders => item.collider.as_ref().map(solid_box),
+                _ => item.model.as_ref().and_then(|(id, _)| models(*id)),
+            };
+            let t = bounds.and_then(|(lo, hi)| gizmo::ray_obb(o, d, &item.matrix, lo, hi));
+            all.boxes.extend(t.map(|t| (t, i)));
+        }
+        all.pins.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all.boxes.sort_by(|a, b| a.0.total_cmp(&b.0));
+        all
     }
 
     /// From many places, onto a scene that is edited all along: a click, a
@@ -392,21 +421,21 @@ mod tests {
             let look = [Look::Shaded, Look::Wireframe, Look::Colliders][round % 3];
             for _ in 0..200 {
                 let at = Pos2::new(10.0 + dice.roll(640) as f32, 20.0 + dice.roll(480) as f32);
-                let found = index.pick(&proj, items, &models, look, &|_| false, at);
-                let depth = pick(&proj, items, look, |i| index.is(i, PIN), at);
-                assert_eq!(found.is_some(), depth.is_some());
-                let part = found.map_or(0..0, |i| resolved.under(&items[i].owner));
-                hits += usize::from(depth.is_some());
-                solid += usize::from(depth.is_some() && look == Look::Colliders);
-                // The one found is as near as any.
-                let nearest = pick(
+                let none = |_: usize| None;
+                let found = index.under(
                     &proj,
-                    &items[part.clone()],
+                    items,
+                    &models,
                     look,
-                    |i| index.is(part.start + i, PIN),
+                    &|_| false,
+                    &none,
+                    &|_| true,
                     at,
                 );
-                assert_eq!(nearest, depth);
+                assert_eq!(found, under(&proj, items, look, |i| index.is(i, PIN), at));
+                let hit = !found.pins.is_empty() || !found.boxes.is_empty();
+                hits += usize::from(hit);
+                solid += usize::from(hit && look == Look::Colliders);
             }
             let corner = Pos2::new(dice.roll(600) as f32, dice.roll(400) as f32);
             let rect = Rect::from_two_pos(corner, Pos2::new(400.0, 300.0));

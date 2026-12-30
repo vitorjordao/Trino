@@ -544,16 +544,98 @@ impl Project {
                 "`{name}` is not a valid asset name (use lowercase letters, digits, - and _)"
             ));
         }
+        let rel = format!("{PROXY_DIR}/{name}.prim.ron");
+        self.declare(
+            ("models", name),
+            |t| edit::add_model(t, name, &rel),
+            &self.assets_dir().join("shared").join(&rel),
+            prim.to_ron().as_bytes(),
+        )?;
+        Ok(format!("models/{name}"))
+    }
+
+    /// Import a `.glb`/`.gltf` as a model or a `.png` as a sprite, copied
+    /// under `assets/shared/<kind>/imported/`. The logical path and the file
+    /// under `shared/`.
+    pub fn import(&self, source: &Path) -> Result<(String, String), String> {
+        let ext = source
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("file has no name")?;
+        let name = edit::name_from_stem(stem);
+        if !edit::valid_name(&name) {
+            return Err(format!("cannot derive an asset name from `{stem}`"));
+        }
+        let kind = match ext.as_str() {
+            "glb" | "gltf" => "models",
+            "png" => "sprites",
+            other => {
+                return Err(format!(
+                    "cannot import `.{other}` (models: .glb/.gltf, sprites: .png)"
+                ));
+            }
+        };
+        let rel = format!("{kind}/imported/{name}.{ext}");
+        // (Read before anything is written: it may be the file it becomes.)
+        let bytes = std::fs::read(source).map_err(|e| format!("{}: {e}", source.display()))?;
+        self.declare(
+            (kind, &name),
+            |t| match kind {
+                "models" => edit::add_model(t, &name, &rel),
+                // CI8: a safe N64 format for imported art (≤256 colors).
+                _ => edit::add_sprite(t, &name, &rel, "CI8"),
+            },
+            &self.assets_dir().join("shared").join(&rel),
+            &bytes,
+        )?;
+        Ok((format!("{kind}/{name}"), rel))
+    }
+
+    /// Declare an asset (`add` edits the manifest) and put `bytes` at `file`.
+    /// The edit is asked about first: refused, nothing is left behind. A file
+    /// already there is never written over: the same bytes are declared as
+    /// they are, others refuse.
+    fn declare(
+        &self,
+        asked: (&str, &str),
+        add: impl FnOnce(&str) -> Result<String, String>,
+        file: &Path,
+        bytes: &[u8],
+    ) -> Result<(), String> {
         let manifest = self.manifest_path();
         let text = std::fs::read_to_string(&manifest)
             .map_err(|e| format!("cannot read {}: {e}", manifest.display()))?;
-        let rel = format!("{PROXY_DIR}/{name}.prim.ron");
-        let new = edit::add_model(&text, name, &rel)?;
-        let file = self.assets_dir().join("shared").join(&rel);
-        std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
-        std::fs::write(&file, prim.to_ron()).map_err(|e| e.to_string())?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())?;
-        Ok(format!("models/{name}"))
+        let new = add(&text)?;
+        edit::check(&manifest, &text, &new, &[asked])?;
+        let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+        let ours = match std::fs::read(file) {
+            Ok(there) if there == bytes => false,
+            Ok(_) => {
+                return Err(format!(
+                    "{}: a file the manifest does not declare is there already; move it, or \
+                     rename what you add",
+                    file.display()
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => true,
+            Err(e) => return Err(failed(e)),
+        };
+        let put = || {
+            file.parent().map_or(Ok(()), std::fs::create_dir_all)?;
+            std::fs::write(file, bytes)
+        };
+        let done = (if ours { put().map_err(failed) } else { Ok(()) })
+            .and_then(|()| edit::write(&manifest, &text, &new, &[asked]).map(drop));
+        // (Only what was put here just now is taken back.)
+        if done.is_err() && ours {
+            let _ = std::fs::remove_file(file);
+        }
+        done
     }
 
     /// Rewrite a placeholder's parameters (live: the watcher rebakes).
@@ -571,20 +653,16 @@ impl Project {
                 "`{file}` not found under assets/shared/ (or a platform override)"
             ));
         }
-        let manifest = self.manifest_path();
-        let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-        let new = edit::set_model_file(&text, name, file)?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())
+        self.edit_manifest(&[("models", name)], |t| edit::set_model_file(t, name, file))
     }
 
     /// Bake ambient occlusion into a model's vertex colors (`Some`) or
     /// stop (`None`): its manifest `ao` line (live: the watcher rebakes).
     pub fn set_model_ao(&self, name: &str, ao: Option<&pipeline::AoBake>) -> Result<(), String> {
-        let manifest = self.manifest_path();
-        let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
         let value = ao.map(|a| a.to_toml());
-        let new = edit::set_model_ao(&text, name, value.as_deref())?;
-        std::fs::write(&manifest, new).map_err(|e| e.to_string())
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_ao(t, name, value.as_deref())
+        })
     }
 
     /// A clip's timeline events (Animation tab): its manifest
@@ -596,13 +674,17 @@ impl Project {
         events: &[(f32, String)],
     ) -> Result<(), String> {
         let name = model.trim_start_matches("models/");
-        self.edit_manifest(|t| edit::set_model_events(t, name, clip, events))
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_events(t, name, clip, events)
+        })
     }
 
     /// The clips whose root motion the bake extracts (`root_motion`).
     pub fn set_root_motion(&self, model: &str, clips: &[String]) -> Result<(), String> {
         let name = model.trim_start_matches("models/");
-        self.edit_manifest(|t| edit::set_model_root_motion(t, name, clips))
+        self.edit_manifest(&[("models", name)], |t| {
+            edit::set_model_root_motion(t, name, clips)
+        })
     }
 
     /// Set (`Some`, `"auto"` included) or remove (`None`: the platform's
@@ -615,7 +697,9 @@ impl Project {
         format: Option<&str>,
     ) -> Result<(), String> {
         let (kind, name) = crate::textures::table(logical)?;
-        self.edit_manifest(|t| edit::set_texture_format(t, kind, name, platform.key(), format))?;
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_texture_format(t, kind, name, platform.key(), format)
+        })?;
         // The budget's TMEM map follows the manifest at once (a format with
         // the same bytes rebakes nothing, and the watcher reports nothing).
         let manifest = Manifest::load(&self.manifest_path()).ok();
@@ -634,7 +718,9 @@ impl Project {
         value: Option<&str>,
     ) -> Result<(), String> {
         let (kind, name) = crate::textures::table(logical)?;
-        self.edit_manifest(|t| edit::set_texture_key(t, kind, name, key, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_texture_key(t, kind, name, key, value)
+        })
     }
 
     /// Set a sprite's mipmap chain (`mipmaps` and `mip_alpha` together).
@@ -647,7 +733,9 @@ impl Project {
         let name = logical
             .strip_prefix("sprites/")
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
-        self.edit_manifest(|t| edit::set_sprite_mipmaps(t, name, chain))
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_mipmaps(t, name, chain)
+        })
     }
 
     /// Set or remove a sprite's color-vision icon (`cvd_icon`, issue #96).
@@ -655,7 +743,9 @@ impl Project {
         let name = logical
             .strip_prefix("sprites/")
             .ok_or_else(|| format!("`{logical}` is not a sprite"))?;
-        self.edit_manifest(|t| edit::set_sprite_icon(t, name, icon))
+        self.edit_manifest(&[("sprites", name)], |t| {
+            edit::set_sprite_icon(t, name, icon)
+        })
     }
 
     /// Set or remove a sound's `quality`, `stream`, `loop` or `bus`
@@ -668,7 +758,9 @@ impl Project {
     ) -> Result<(), String> {
         let (music, name) = crate::audio::split(logical)?;
         let kind = if music { "music" } else { "sounds" };
-        self.edit_manifest(|t| edit::set_audio_key(t, kind, name, key, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_audio_key(t, kind, name, key, value)
+        })
     }
 
     /// Set (`Some`, `"auto"` included) or remove (`None`: the default) one
@@ -682,24 +774,33 @@ impl Project {
     ) -> Result<(), String> {
         let (music, name) = crate::audio::split(logical)?;
         let kind = if music { "music" } else { "sounds" };
-        self.edit_manifest(|t| edit::set_audio_platform(t, kind, name, key, platform, value))
+        self.edit_manifest(&[(kind, name)], |t| {
+            edit::set_audio_platform(t, kind, name, key, platform, value)
+        })
     }
 
     /// Put `logical` in `groups` (issue #56): its manifest `groups` line,
     /// new groups declared. Live: the watcher rebakes.
     pub fn set_groups(&self, logical: &str, groups: &[String]) -> Result<(), String> {
-        self.edit_manifest(|t| edit::set_groups(t, logical, groups))
+        let asked = logical.split_once('/').unwrap_or_default();
+        self.edit_manifest(&[asked], |t| edit::set_groups(t, logical, groups))
     }
 
     /// Declare `[groups.<name>]`.
     pub fn add_group(&self, name: &str) -> Result<(), String> {
-        self.edit_manifest(|t| edit::add_group(t, name))
+        self.edit_manifest(&[("groups", name)], |t| edit::add_group(t, name))
     }
 
-    fn edit_manifest(&self, f: impl FnOnce(&str) -> Result<String, String>) -> Result<(), String> {
+    /// Write the manifest as `f` edits its tables `asked`, unless that would
+    /// not load or would change more ([`edit::write`]).
+    fn edit_manifest(
+        &self,
+        asked: &[(&str, &str)],
+        f: impl FnOnce(&str) -> Result<String, String>,
+    ) -> Result<(), String> {
         let manifest = self.manifest_path();
         let text = std::fs::read_to_string(&manifest).map_err(|e| e.to_string())?;
-        std::fs::write(&manifest, f(&text)?).map_err(|e| e.to_string())
+        edit::write(&manifest, &text, &f(&text)?, asked).map(drop)
     }
 
     /// Any free `base`, `base-2`, ... model name.
@@ -732,7 +833,10 @@ fn n64_tmem(manifest: Option<&Manifest>, logical: &str, width: u32, height: u32)
 /// Renders small model/material previews with the real renderer (offscreen,
 /// read back once per asset change) for the Assets panel.
 pub struct Thumbnailer {
-    renderer: Box<PcRenderer>,
+    gpu: (wgpu::Device, wgpu::Queue),
+    /// Made with the first picture: a renderer makes its pipelines, which
+    /// opening a project would wait for.
+    renderer: Option<Box<PcRenderer>>,
     sphere: ModelId,
 }
 
@@ -740,17 +844,27 @@ pub const THUMB: u32 = 88;
 
 impl Thumbnailer {
     pub fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        let mut renderer = Box::new(PcRenderer::with_device(device, queue, SimProfile::Native));
-        renderer.set_internal_size(THUMB, THUMB);
-        let sphere = ModelId(trino_core::asset_id("__editor/sphere"));
-        let prim = Primitive {
-            shape: pipeline::Shape::Sphere { radius: 1.0 },
-            segments: 28,
-            color: [255, 255, 255, 255],
-            ..Primitive::default()
-        };
-        renderer.upload_mesh(sphere, prim.build().encode().expect("sphere bakes"));
-        Thumbnailer { renderer, sphere }
+        Thumbnailer {
+            gpu: (device, queue),
+            renderer: None,
+            sphere: ModelId(trino_core::asset_id("__editor/sphere")),
+        }
+    }
+
+    fn renderer(&mut self) -> &mut PcRenderer {
+        self.renderer.get_or_insert_with(|| {
+            let (device, queue) = self.gpu.clone();
+            let mut r = Box::new(PcRenderer::with_device(device, queue, SimProfile::Native));
+            r.set_internal_size(THUMB, THUMB);
+            let prim = Primitive {
+                shape: pipeline::Shape::Sphere { radius: 1.0 },
+                segments: 28,
+                color: [255, 255, 255, 255],
+                ..Primitive::default()
+            };
+            r.upload_mesh(self.sphere, prim.build().encode().expect("sphere bakes"));
+            r
+        })
     }
 
     fn render(
@@ -760,7 +874,7 @@ impl Thumbnailer {
         radius: f32,
         params: &ModelParams,
     ) -> egui::ColorImage {
-        let r = &mut *self.renderer;
+        let r = self.renderer();
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;
@@ -779,9 +893,13 @@ impl Thumbnailer {
     }
 
     pub fn model(&mut self, m: &ModelAsset) -> egui::ColorImage {
-        self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
+        let id = ModelId(m.id);
+        self.renderer().upload_mesh(id, m.tmdl.to_vec());
         let c = Vec3::new(m.center[0], m.center[1], m.center[2]);
-        self.render(ModelId(m.id), c, m.radius.max(0.01), &ModelParams::DEFAULT)
+        let picture = self.render(id, c, m.radius.max(0.01), &ModelParams::DEFAULT);
+        // (Kept, the meshes of every model looked at would add up.)
+        self.renderer().remove_mesh(id);
+        picture
     }
 
     /// Live preview of a placeholder being configured (Fake object dialog).
@@ -797,7 +915,7 @@ impl Thumbnailer {
             .ok()
             .and_then(|m| m.bounds())
             .unwrap_or((Vec3::ZERO, 1.0));
-        self.renderer.upload_mesh(id, blob);
+        self.renderer().upload_mesh(id, blob);
         self.render(id, c, r.max(0.01), &ModelParams::DEFAULT)
     }
 
@@ -829,7 +947,7 @@ impl Thumbnailer {
                     hi[k] = hi[k].max(v);
                 }
             }
-            self.renderer.upload_mesh(ModelId(m.id), m.tmdl.to_vec());
+            self.renderer().upload_mesh(ModelId(m.id), m.tmdl.to_vec());
         }
         if lo[0] > hi[0] {
             return egui::ColorImage::new(
@@ -844,7 +962,7 @@ impl Thumbnailer {
         );
         let d = Vec3::new(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
         let radius = (d.dot(d).sqrt() * 0.5).max(0.05);
-        let r = &mut *self.renderer;
+        let r = self.renderer();
         r.begin_frame(Color::rgba(0, 0, 0, 0));
         let fov = 40f32.to_radians();
         let dist = radius / (fov * 0.5).sin() * 1.08;
@@ -864,6 +982,11 @@ impl Thumbnailer {
         }
         r.end_frame();
         let px = r.read_offscreen();
+        for item in items {
+            if let Some((id, _)) = &item.model {
+                r.remove_mesh(*id);
+            }
+        }
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
     }
 
@@ -1097,5 +1220,139 @@ mod tests {
         project.retarget_model("crate", "models/crate.glb").unwrap();
         let m = Manifest::load(&root.join("assets/manifest.toml")).unwrap();
         assert_eq!(m.models["crate"].file, "models/crate.glb");
+    }
+
+    /// A refusal to declare an asset leaves neither its file nor a change.
+    #[test]
+    fn a_refused_import_leaves_no_file_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let manifest = root.join("assets/manifest.toml");
+        let source = root.join("rock.glb");
+        std::fs::write(&source, b"glTF").unwrap();
+        let project = Project::new(root.clone());
+        let copied = root.join("assets/shared/models/imported/rock.glb");
+        for (text, why) in [
+            // (A header with a comment is a header.)
+            (
+                "version = 1\n\n[models.rock] # mine\nfile = \"a.glb\"\n",
+                "already exists",
+            ),
+            // (A second definition of `models`, which only reading it shows.)
+            ("version = 1\nmodels = {}\n", "would not load"),
+        ] {
+            std::fs::write(&manifest, text).unwrap();
+            let said = project.import(&source).expect_err(why);
+            assert!(said.contains(why), "{said}");
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
+            assert!(!copied.exists(), "{why}: nothing is left of the import");
+            let said = project.create_proxy("rock", &Primitive::default());
+            assert!(said.expect_err(why).contains(why));
+            assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
+            let proxy = root.join("assets/shared/models/proxies/rock.prim.ron");
+            assert!(!proxy.exists(), "{why}: nor of the placeholder");
+        }
+        std::fs::write(&manifest, "version = 1\n").unwrap();
+        let (logical, rel) = project.import(&source).unwrap();
+        assert_eq!(
+            (logical.as_str(), rel.as_str()),
+            ("models/rock", "models/imported/rock.glb")
+        );
+        assert!(copied.exists());
+        let m = Manifest::load(&manifest).unwrap();
+        assert_eq!(m.models["rock"].file, rel);
+    }
+
+    /// A project of an empty manifest, and the file an import of `rock.glb`
+    /// makes, holding `there`.
+    fn with_a_file_there(there: &[u8]) -> (tempfile::TempDir, Project, PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        let file = root.join("assets/shared/models/imported/rock.glb");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, there).unwrap();
+        std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+        (dir, Project::new(root), file)
+    }
+
+    /// The file dropped on the window may be the one the import would make.
+    #[test]
+    fn a_file_dropped_from_where_it_belongs_keeps_its_bytes() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        project.import(&file).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine");
+        let manifest = dir.path().join("assets/manifest.toml");
+        let m = Manifest::load(&manifest).unwrap();
+        assert_eq!(m.models["rock"].file, "models/imported/rock.glb");
+        // (The placeholder too: the same bytes are declared as they are.)
+        let proxy = dir
+            .path()
+            .join("assets/shared/models/proxies/crate.prim.ron");
+        std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+        std::fs::write(&proxy, Primitive::default().to_ron()).unwrap();
+        project
+            .create_proxy("crate", &Primitive::default())
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&proxy).unwrap(),
+            Primitive::default().to_ron()
+        );
+    }
+
+    #[test]
+    fn another_file_of_a_name_that_is_taken_is_not_written_over() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        let other = dir.path().join("rock.glb");
+        std::fs::write(&other, b"glTF theirs").unwrap();
+        let manifest = dir.path().join("assets/manifest.toml");
+        let said = project.import(&other).expect_err("a file is there");
+        assert!(said.contains("does not declare"), "{said}");
+        assert!(said.contains("rock.glb"), "{said}");
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine");
+        let proxy = dir
+            .path()
+            .join("assets/shared/models/proxies/crate.prim.ron");
+        std::fs::create_dir_all(proxy.parent().unwrap()).unwrap();
+        std::fs::write(&proxy, "mine").unwrap();
+        let said = project.create_proxy("crate", &Primitive::default());
+        assert!(said.expect_err("a file").contains("does not declare"));
+        assert_eq!(std::fs::read_to_string(&proxy).unwrap(), "mine");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), "version = 1\n");
+    }
+
+    /// (A manifest that is a link to a file of the longest name there is: it
+    /// reads and checks, and nothing can be written beside it.)
+    #[cfg(unix)]
+    #[test]
+    fn a_manifest_that_cannot_be_written_takes_back_only_what_the_import_put() {
+        let (dir, project, file) = with_a_file_there(b"glTF mine");
+        let manifest = dir.path().join("assets/manifest.toml");
+        let long = dir.path().join("m".repeat(255));
+        std::fs::rename(&manifest, &long).unwrap();
+        std::os::unix::fs::symlink(&long, &manifest).unwrap();
+        project.import(&file).expect_err("no write");
+        assert_eq!(std::fs::read(&file).unwrap(), b"glTF mine", "it was there");
+        let other = dir.path().join("moss.glb");
+        std::fs::write(&other, b"glTF").unwrap();
+        project.import(&other).expect_err("no write");
+        assert!(!file.with_file_name("moss.glb").exists(), "it was not");
+    }
+
+    /// An edit the bake could not read back is refused with what is wrong, and
+    /// the manifest keeps its bytes.
+    #[test]
+    fn an_edit_that_would_not_load_leaves_the_manifest_as_it_was() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_path_buf();
+        std::fs::create_dir_all(root.join("assets")).unwrap();
+        let text = "version = 1\n\n[sprites.hud]\nfile = \"sprites/hud.png\"\n";
+        let manifest = root.join("assets/manifest.toml");
+        std::fs::write(&manifest, text).unwrap();
+        let project = Project::new(root);
+        let said = project.set_sprite_icon("sprites/hud", Some("sprites/nowhere"));
+        let said = said.expect_err("no such sprite");
+        assert!(said.contains("would not load"), "{said}");
+        assert_eq!(std::fs::read_to_string(&manifest).unwrap(), text);
     }
 }

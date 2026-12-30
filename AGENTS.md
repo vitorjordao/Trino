@@ -742,6 +742,35 @@ since #122.
   portal may name a cell inside an instance. `trino_scene::search` is the
   Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
   an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
+- **What a click in the Scene view takes, and its switches (2026-12-30, issues #414, #415):** no format changes.
+  Boxes choose the candidates (`crates/editor/src/index.rs`) and triangles decide
+  (`crates/editor/src/viewport/picking.rs`), pins first and the box where there are no triangles to ask; a click
+  at the same place goes on behind, an instance giving its part first, each thing once. What is kept between
+  clicks holds paths: it is moved with the others (`Viewport::each_path`, from `App::each_other_path` in
+  `parts.rs`) when an instance opens or closes. What is under the pointer is kept by a key (`HoverKey` in
+  `viewport.rs`): what changes the picture without changing the document (a pose, the LOD, the tier) goes in
+  it; none is looked for while the camera moves or the game plays in the view. The switches of the level's
+  lights and of the pins are the project's (`target/editor/view.txt`), never the scene's. The first view of a
+  level is issue #426.
+- **References follow a rename and a move (2026-12-29, ADR 0112, issue #357):** no format changes.
+  `trino_scene::follow::plan` is asked before the edit; `crates/editor/src/follow.rs` writes what it gives in the
+  same undo step, or refuses the edit and says who refers. It judges the scene as it will be, on every platform.
+  - A new way to give an entity another name or place goes through `App::rename` or calls `App::follow` first.
+    Make Prefab, Unpack and Replace With Prefab do not yet (issue #418).
+  - A new type of reference goes in `PropValue::each_ref_mut` and `follow::own_refs{,_mut}`, in one order.
+  - What reads the document's files, or a prefab's, again calls `App::end_typing` first.
+  - Tests: `crates/scene/tests/{follow,follow_random}.rs`, `crates/editor/src/ui_tests_follow.rs`.
+- **Projects of thousands of assets in the editor (2026-12-29, ADR 0111, issue #412):** no format changes.
+  The Assets tab lays out the cards in view and keeps its list (`panels/assets.rs`); a picture is made
+  when something shows it, a few per frame (`pictures.rs`); a mesh goes to the graphics card when a view first
+  draws it. A new page or kind of card:
+  - says what it shows to `pictures.rs` and never draws a thumbnail itself; what the list depends on goes in its key.
+  - A card's id is its asset's, not its place.
+  - **An edit of the manifest is written by `manifest::edit::write`** with the tables it was asked for, never by
+    `fs::write`: it is refused, and the file left alone, when it is not TOML, changes more or would stop
+    loading (one that already did not load is mended an edit at a time). What puts a file in place too asks
+    `edit::check` first and never writes over one (`Project::declare`).
+  - Tests: `ui_tests_assets.rs` counts the work and not the time; `large_project.rs` measures (`--ignored`).
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

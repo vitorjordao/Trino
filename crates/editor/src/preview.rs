@@ -29,6 +29,7 @@ impl Preview {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
         let mut renderer = Box::new(PcRenderer::with_device(device, queue, profile));
+        crate::viewport::meshes_when_drawn(&mut renderer);
         renderer.upload_mesh(GRID, crate::viewport::grid_tmdl());
         let texture = render_state.renderer.write().register_native_texture(
             &render_state.device,

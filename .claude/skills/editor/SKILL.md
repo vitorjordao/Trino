@@ -172,6 +172,11 @@ them is `docs/unity/README.md` and **Help › Coming from Unity** shows the same
   Reimport All bakes them all).
   A new file a bake reads outside those folders goes into `stamp::inputs`, or its
   edit while the editor is closed is not seen until the next change.
+- **A project may have thousands of assets** (ADR 0111). The Assets grid lays out the rows in view
+  and keeps its list (`panels/assets.rs::Listing`: give it a revision for anything new it is made
+  from). A picture is made only for what says it is shown (`App::wanted`, `pictures.rs`): a panel that
+  shows a thumbnail asks for it every frame, or it stays a glyph. A renderer of the editor's takes
+  `viewport::meshes_when_drawn` before its first mesh. Nothing that costs per asset belongs in a frame.
 - **The clipboard keys are events, not keys.** The window layer (egui-winit) turns
   Ctrl+C, Ctrl+X and Ctrl+V into `Event::Copy`, `Event::Cut` and `Event::Paste(text)`
   and never sends the key, so `consume_shortcut(COMMAND, Key::C)` only ever matched a
@@ -562,6 +567,8 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
 | `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
 | `panels/{hierarchy,inspector,assets}.rs` | the panels |
+| `pictures.rs` | which pictures of assets a frame showed, and how many of each it makes (ADR 0111) |
+| `large_project.rs`, `ui_tests_assets.rs` | a generated project of thousands of assets and its measure; the Assets tab's budgets and flows |
 | `dialogs.rs` | fake object (live preview), new material/scene, make prefab, export |
 | `project.rs` | asset catalog, thumbnails, fake-object/manifest file operations |
 | `theme.rs` | palette, fonts (Inter, JetBrains Mono, Phosphor icons), shared widgets |

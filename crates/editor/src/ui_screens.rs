@@ -852,7 +852,8 @@ impl UiPreview {
     fn new(render_state: RenderState, profile: SimProfile) -> UiPreview {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
-        let renderer = Box::new(PcRenderer::with_device(device, queue, profile));
+        let mut renderer = Box::new(PcRenderer::with_device(device, queue, profile));
+        crate::viewport::meshes_when_drawn(&mut renderer);
         let textures = register(&render_state, &renderer);
         let size = renderer.internal_size();
         UiPreview {

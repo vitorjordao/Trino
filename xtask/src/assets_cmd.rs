@@ -535,18 +535,15 @@ fn group(root: &Path, logical: &str, groups: &str, json: bool) -> Result<bool, S
         .filter(|g| !g.is_empty())
         .collect();
     let edited = trino_asset_pipeline::manifest::edit::set_groups(&text, logical, &list)?;
-    // What the bake will read: an edit that breaks the manifest is not
-    // written (checked beside it, then moved over it).
-    let tmp = path.with_extension("toml.edit");
-    std::fs::write(&tmp, &edited).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let manifest = match Manifest::load(&tmp) {
-        Ok(m) => m,
-        Err(e) => {
-            let _ = std::fs::remove_file(&tmp);
-            return Err(e);
+    let asked = logical.split_once('/').unwrap_or_default();
+    let manifest = trino_asset_pipeline::manifest::edit::write(&path, &text, &edited, &[asked])?;
+    // (Written, and something else in it still keeps it from loading.)
+    let Some(manifest) = manifest else {
+        if let Err(e) = Manifest::load(&path) {
+            eprintln!("warning: {logical} is written, and the manifest still does not load: {e}");
         }
+        return Ok(false);
     };
-    std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
     let now = manifest.groups_of(logical);
     if json {
         println!(

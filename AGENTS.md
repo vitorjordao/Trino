@@ -742,6 +742,17 @@ since #122.
   portal may name a cell inside an instance. `trino_scene::search` is the
   Hierarchy's search (`tag:`, `kind:`, `has:`, `field:speed>3`, words of the name); nothing in it may ask where
   an entity is. Tests: `crates/scene/tests/clip.rs`, `crates/editor/src/ui_tests_hierarchy.rs`.
+- **Projects of thousands of assets in the editor (2026-12-29, ADR 0111, issue #412):** no format changes.
+  The Assets tab lays out the cards in view and keeps its list (`panels/assets.rs`); a picture is made
+  when something shows it, a few per frame (`pictures.rs`); a mesh goes to the graphics card when a view first
+  draws it. A new page or kind of card:
+  - says what it shows to `pictures.rs` and never draws a thumbnail itself; what the list depends on goes in its key.
+  - A card's id is its asset's, not its place.
+  - **An edit of the manifest is written by `manifest::edit::write`** with the tables it was asked for, never by
+    `fs::write`: it is refused, and the file left alone, when it is not TOML, changes more or would stop
+    loading (one that already did not load is mended an edit at a time). What puts a file in place too asks
+    `edit::check` first and never writes over one (`Project::declare`).
+  - Tests: `ui_tests_assets.rs` counts the work and not the time; `large_project.rs` measures (`--ignored`).
 - **Submeshes (2026-12-21, ADR 0059, issue #177):** several materials per model. Manifest
   `submeshes = true` (+ `textures = { "<material name | #index | #default>" = "sprites/x" }`)
   bakes one TMDL `SUBM` range per glTF material (max 8; default off: the bytes do not change;

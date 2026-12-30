@@ -1035,7 +1035,7 @@ fn the_effects_go_by_the_switches_and_the_scene() {
     });
     assert!(between.count() > 5);
     assert_eq!(h.state().scene_view.stats.renders, drawn + 20);
-    h.state_mut().particles = fast;
+    *h.state_mut().particles = fast;
     h.run_steps(16);
 
     // The next scene's waits: at once there is nothing in the air.

@@ -27,6 +27,7 @@ use crate::kept::{Kept, Work};
 use crate::level_editor::LevelEditor;
 use crate::level_files::{Outside, Written};
 use crate::log::{Level, Log};
+use crate::pictures::{PER_FRAME, Picture, Wanted};
 use crate::play_game::{GameLink, PlayChoice, PlayMode};
 use crate::project::{Project, Thumbnailer};
 use crate::theme::{self, c, icon};
@@ -820,6 +821,14 @@ pub struct Tally {
     pub resolved: usize,
     /// Rows of the Hierarchy laid out.
     pub rows: usize,
+    /// Cards of the Assets grid laid out.
+    pub cards: usize,
+    /// Lists of a tab of the Assets grid made again, and choices of its
+    /// cards.
+    pub listed: usize,
+    pub filtered: usize,
+    /// Pictures of assets made.
+    pub pictures: usize,
 }
 
 pub struct App {
@@ -884,10 +893,12 @@ pub struct App {
     pub scene_view: Viewport,
     pub game_view: Viewport,
     pub thumbs: Thumbnailer,
+    /// The pictures the panels showed this frame, to be made at its end.
+    pub wanted: Wanted,
     pub material_thumbs: std::collections::HashMap<String, (MaterialDef, egui::TextureHandle)>,
-    /// Prefab previews keyed by logical path, with the library revision and
-    /// asset generation they were rendered at.
-    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64), egui::TextureHandle)>,
+    /// Prefab previews keyed by logical path, with the settled content, the
+    /// asset generation and the library revision they were rendered at.
+    pub prefab_thumbs: std::collections::HashMap<String, ((u64, u64, u64), egui::TextureHandle)>,
     /// Edits waiting for the user to finish interacting before they hit the
     /// disk (dragging a color must not write a file — and rebake — per frame).
     pending_materials: HashSet<String>,
@@ -918,6 +929,8 @@ pub struct App {
     pub assets_filter: String,
     /// The folder each tab of Assets shows (none: all of them).
     pub assets_folders: HashMap<crate::panels::assets::AssetTab, String>,
+    /// What the Assets grid lists, kept between frames.
+    pub assets_listing: crate::panels::assets::Listing,
     /// The manifest's asset groups and the Memory tab's plans (issue #56).
     pub groups: crate::groups::Groups,
     pub level: LevelEditor,
@@ -1033,7 +1046,7 @@ pub struct App {
     /// The background tab `Leave::Tab` asks about.
     pub closing_tab: Option<PathBuf>,
     /// Particle effects by name (the manifest's `[particles.*]` files).
-    pub particles: std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>,
+    pub particles: Noted<std::collections::BTreeMap<String, pipeline::particles::ParticlesDef>>,
     /// Effects edited in the inspector, written once the user settles.
     pub pending_particles: HashSet<String>,
     /// The particle inspector's live preview.
@@ -1448,6 +1461,7 @@ impl App {
             scene_view,
             game_view,
             thumbs,
+            wanted: Default::default(),
             material_thumbs: Default::default(),
             prefab_thumbs: Default::default(),
             pending_materials: HashSet::new(),
@@ -1468,6 +1482,7 @@ impl App {
             assets_tab,
             assets_filter: String::new(),
             assets_folders: HashMap::new(),
+            assets_listing: Default::default(),
             groups: crate::groups::Groups::new(asset_group),
             level: LevelEditor::load(PathBuf::from(LEVEL_PATH)),
             animate: true,
@@ -1585,7 +1600,7 @@ impl App {
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
             budget_job: Default::default(),
-            particles: pipeline::particles::load_all(&root.join("assets")),
+            particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),
             pending_particles: HashSet::new(),
             // `TRINO_EDITOR_OPEN=particles:<name>@n64` previews that platform.
             particles_view: crate::panels::particles::ParticlesView {
@@ -2559,7 +2574,7 @@ impl App {
             } else if s.ends_with(pipeline::particles::DEF_EXT) {
                 // An effect changed on disk (an agent, a text editor): the
                 // inspector and its preview follow.
-                self.particles = pipeline::particles::load_all(&self.project.assets_dir());
+                *self.particles = pipeline::particles::load_all(&self.project.assets_dir());
                 self.log.toast(
                     Level::Ok,
                     format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
@@ -5441,46 +5456,9 @@ impl App {
     /// `.png` sprites — copied under `assets/shared/<kind>/imported/` and
     /// declared in the manifest; the asset watcher bakes them.
     fn import_file(&mut self, file: &Path) -> Result<String, String> {
-        use pipeline::manifest::edit;
-        let ext = file
-            .extension()
-            .and_then(|e| e.to_str())
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        let stem = file
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .ok_or("file has no name")?;
-        let name = edit::name_from_stem(stem);
-        if !edit::valid_name(&name) {
-            return Err(format!("cannot derive an asset name from `{stem}`"));
-        }
-        let (kind, sub) = match ext.as_str() {
-            "glb" | "gltf" => ("models", "models/imported"),
-            "png" => ("sprites", "sprites/imported"),
-            other => {
-                return Err(format!(
-                    "cannot import `.{other}` (models: .glb/.gltf, sprites: .png)"
-                ));
-            }
-        };
-        let rel = format!("{sub}/{name}.{ext}");
-        let dest = self.project.assets_dir().join("shared").join(&rel);
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::copy(file, &dest).map_err(|e| format!("copy {}: {e}", file.display()))?;
-        let manifest_path = self.project.manifest_path();
-        let text = std::fs::read_to_string(&manifest_path).map_err(|e| e.to_string())?;
-        let new = if kind == "models" {
-            edit::add_model(&text, &name, &rel)?
-        } else {
-            // CI8: a safe N64 format for imported art (≤256 colors).
-            edit::add_sprite(&text, &name, &rel, "CI8")?
-        };
-        std::fs::write(&manifest_path, new).map_err(|e| e.to_string())?;
+        let (logical, rel) = self.project.import(file)?;
         Ok(format!(
-            "{} imported {kind}/{name} ({rel}) — baking",
+            "{} imported {logical} ({rel}) — baking",
             icon::DOWNLOAD_SIMPLE
         ))
     }
@@ -6573,82 +6551,101 @@ impl App {
         self.show_shortcuts = open;
     }
 
-    fn update_thumbnails(&mut self, ctx: &egui::Context) {
-        // A few per frame keeps startup smooth.
-        let mut budget = 3;
-        let missing: Vec<String> = self
-            .project
-            .models
-            .values()
-            .filter(|m| m.thumb.is_none())
-            .map(|m| m.logical.clone())
-            .take(budget)
-            .collect();
-        for l in missing {
-            let img = self.thumbs.model(&self.project.models[&l]);
-            let tex = ctx.load_texture(format!("thumb:{l}"), img, egui::TextureOptions::LINEAR);
-            self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
-            budget -= 1;
+    /// Make some of the pictures this frame showed and did not have, or had
+    /// of what the asset was before.
+    fn make_pictures(&mut self, ctx: &egui::Context) {
+        let mut left = PER_FRAME;
+        let (mut made, mut more) = (0, false);
+        let stamp = (self.thumb_rev, self.project.generation, self.lib.rev());
+        // (One may be shown twice: the second finds it made.)
+        for picture in self.wanted.take() {
+            match picture {
+                Picture::Model(l) => {
+                    let Some(m) = self.project.models.get(&l).filter(|m| m.thumb.is_none()) else {
+                        continue;
+                    };
+                    if left.models == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.models -= 1;
+                    let img = self.thumbs.model(m);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("thumb:{l}"), img, filter);
+                    self.project.models.get_mut(&l).unwrap().thumb = Some(tex);
+                }
+                Picture::Sprite(l) => {
+                    let Some(s) = self
+                        .project
+                        .sprites
+                        .get_mut(&l)
+                        .filter(|s| s.thumb.is_none())
+                    else {
+                        continue;
+                    };
+                    if left.sprites == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.sprites -= 1;
+                    // A thumbnail, not the sprite: the texture inspector
+                    // uploads the texels themselves.
+                    let img = crate::textures::fit(
+                        SPRITE_THUMB.min(crate::textures::max_side(ctx)),
+                        s.width as usize,
+                        s.height as usize,
+                        &s.rgba,
+                    );
+                    let filter = egui::TextureOptions::NEAREST;
+                    s.thumb = Some(ctx.load_texture(format!("sprite:{l}"), img, filter));
+                }
+                Picture::Material(l) => {
+                    let Some(d) = self.lib.materials.get(&l) else {
+                        continue;
+                    };
+                    if (self.material_thumbs.get(&l)).is_some_and(|(old, _)| old == d) {
+                        continue;
+                    }
+                    if left.materials == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.materials -= 1;
+                    let d = d.clone();
+                    let img = self.thumbs.material(&d.params(None));
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("mat:{l}"), img, filter);
+                    self.material_thumbs.insert(l, (d, tex));
+                }
+                Picture::Prefab(l) => {
+                    if !self.lib.prefabs.contains_key(&l)
+                        || (self.prefab_thumbs.get(&l)).is_some_and(|(s, _)| *s == stamp)
+                    {
+                        continue;
+                    }
+                    if left.prefabs == 0 {
+                        more = true;
+                        continue;
+                    }
+                    left.prefabs -= 1;
+                    let mut scene = Scene::new("thumb");
+                    let mut e = Entity::new("p");
+                    e.prefab = Some(PrefabInstance::new(l.clone()));
+                    scene.entities.push(e);
+                    let items = resolve(&scene, &self.lib, 0.0).items;
+                    let img = self.thumbs.items(&items, &self.project);
+                    let filter = egui::TextureOptions::LINEAR;
+                    let tex = ctx.load_texture(format!("prefab:{l}"), img, filter);
+                    self.prefab_thumbs.insert(l, (stamp, tex));
+                }
+            }
+            made += 1;
         }
-        for s in self
-            .project
-            .sprites
-            .values_mut()
-            .filter(|s| s.thumb.is_none())
+        #[cfg(test)]
         {
-            // A thumbnail, not the sprite: the texture inspector uploads
-            // the texels themselves.
-            let img = crate::textures::fit(
-                SPRITE_THUMB.min(crate::textures::max_side(ctx)),
-                s.width as usize,
-                s.height as usize,
-                &s.rgba,
-            );
-            s.thumb = Some(ctx.load_texture(
-                format!("sprite:{}", s.logical),
-                img,
-                egui::TextureOptions::NEAREST,
-            ));
+            self.tally.pictures += made;
         }
-        let stale: Vec<(String, MaterialDef)> = self
-            .lib
-            .materials
-            .iter()
-            .filter(|(l, d)| {
-                self.material_thumbs
-                    .get(*l)
-                    .is_none_or(|(old, _)| old != *d)
-            })
-            .map(|(l, d)| (l.clone(), d.clone()))
-            .take(budget.max(1))
-            .collect();
-        for (l, d) in stale {
-            let img = self.thumbs.material(&d.params(None));
-            let tex = ctx.load_texture(format!("mat:{l}"), img, egui::TextureOptions::LINEAR);
-            self.material_thumbs.insert(l, (d, tex));
-        }
-        let stamp = (self.thumb_rev, self.project.generation);
-        let stale: Vec<String> = self
-            .lib
-            .prefabs
-            .keys()
-            .filter(|l| self.prefab_thumbs.get(*l).is_none_or(|(s, _)| *s != stamp))
-            .take(2)
-            .cloned()
-            .collect();
-        for l in stale {
-            let mut scene = Scene::new("thumb");
-            let mut e = Entity::new("p");
-            e.prefab = Some(PrefabInstance::new(l.clone()));
-            scene.entities.push(e);
-            let items = resolve(&scene, &self.lib, 0.0).items;
-            let img = self.thumbs.items(&items, &self.project);
-            let tex = ctx.load_texture(format!("prefab:{l}"), img, egui::TextureOptions::LINEAR);
-            self.prefab_thumbs.insert(l, (stamp, tex));
-        }
-        if self.project.models.values().any(|m| m.thumb.is_none())
-            || self.prefab_thumbs.len() < self.lib.prefabs.len()
-        {
+        if made > 0 || more {
             ctx.request_repaint();
         }
     }
@@ -6951,7 +6948,6 @@ impl eframe::App for App {
             }
             self.export = None;
         }
-        self.update_thumbnails(&ctx);
 
         // A LOD preview belongs to the entity it was started on.
         if self
@@ -7126,6 +7122,7 @@ impl eframe::App for App {
         self.shortcuts(&ctx, menu);
         self.run_cmds(&ctx);
         self.doc.sync();
+        self.make_pictures(&ctx);
         self.say_news();
         self.poll_problems(&ctx);
         self.update_title(&ctx);

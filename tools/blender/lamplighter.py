@@ -349,6 +349,11 @@ def dressed_low(t=None):
     rigid(P["bag"], "hips")
     rigid(P["shell"], "head")
     hair_weights(P["hair"], lock)
+    for o in _drawn(t):  # painted on until the face's own texture (`face_plates`) is there
+        if not o.name.startswith("cuff"):
+            rigid(o, "head")
+            color(o, lambda r, c, n, k=DRAWN[o.name.split("_")[0]]: k)
+            P[o.name] = o
     # What the clothes and the hair cover whatever the pose.
     top, skull = lm["neck"][2] - 0.01, lm["chin"][2] + 0.80 * (lm["skull_top"][2] - lm["chin"][2])
     _drop(b, lambda r, c: r.startswith("shoulder") or (r in ("chest", "waist") and (c[1] > 0.0 or abs(c[0]) > 0.075))
@@ -454,6 +459,9 @@ def _shell(t, out=0.020):
     return o
 
 
+DRAWN = {"eye": WHITE, "iris": IRIS, "brow": HAIR_D, "mouth": LIP, "cuff": AMBER}
+
+
 def _drawn(t):
     """What the N64 draws on its flat faces: eyes, brows, a mouth and the strap,
     as a few colored quads just above the surface."""
@@ -526,7 +534,7 @@ def dressed_parts(far=False, t=None):
                 if n[1] < -0.5 and ax < 0.052:
                     return AMBER if c[2] > 1.38 else SHIRT
                 return COAT
-            drawn = {"eye": WHITE, "iris": IRIS, "brow": HAIR_D, "mouth": LIP, "cuff": AMBER}.get(k.split("_")[0])
+            drawn = DRAWN.get(k.split("_")[0])
             if drawn is not None:
                 return drawn
             if k.endswith("_upper_arm"):

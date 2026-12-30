@@ -4,7 +4,7 @@
 // frame, so `reach` opens with its elbow bent. Models, clips and colors come
 // from tools/blender/lamplighter.py.
 (
-    version: 17,
+    version: 15,
     name: "lamplighter",
     requires: ["boot", "lamplighter"],
     environment: (

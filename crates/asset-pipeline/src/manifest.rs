@@ -314,6 +314,12 @@ pub struct ModelDecl {
     /// they bake as markers (`MRKR`) whenever the file has any.
     #[serde(default)]
     pub joint_bounds: bool,
+    /// Inspect-only topology profile and exceptions (issue #392):
+    /// `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`.
+    /// Read only by `model inspect`; never changes baked bytes or the bake
+    /// record (`InspectTopology` has constant `Debug` output).
+    #[serde(default)]
+    pub topology: crate::topology::InspectTopology,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -702,6 +708,9 @@ impl Manifest {
                     ));
                 }
             }
+            m.topology
+                .config(name)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
         }
         if let Some(profile) = crate::profile::selected() {
             profile.apply(&mut manifest, path.parent().unwrap_or(Path::new("")))?;

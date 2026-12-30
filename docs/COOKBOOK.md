@@ -1289,6 +1289,32 @@ the starter's elements, they are checked too: `#loading` shows during the downlo
 gone after, `#failed` shows a failure (another text once the game was running), `#rotate`
 keeps the focus from the game.
 
+### Open fast on a phone's browser
+
+A browser compiles a render pipeline in one process, one after another, and the picture
+waits behind them. On a phone one can take about 80 ms (measured on a recent high-end
+Android phone, in Chromium 159's WebView), and it is the same on the next launch: no
+cache survives there. A desktop browser hides this.
+
+The engine builds a pipeline at its first use, and warms the rest up after the first
+frame, one each time the browser is through the last
+([ADR 0113](adr/0113-pipelines-at-first-use.md)). What is left to a game is what it asks
+for:
+
+- Keep `WebConfig::precompile` at `CURRENT`, its default: what the settings then on draw
+  with. `EVERYTHING` adds every preset, MSAA on and off and every color-vision view,
+  hundreds of pipelines that a phone at Low never draws with, each of them a frame that
+  takes its time.
+- A game that draws under `set_linear_light` or in a 32-bit scene says so in the request
+  (`CURRENT.with_linear(..)`, `.with_precision(ScenePrecision::Bits32)`), or its frames
+  build those one by one as they come.
+- A menu that changes a preset asks again with `Renderer::precompile`.
+- A loading bar reads `Renderer::precompile_status` once a frame: `done` counts what the
+  browser has compiled. It moves only between the browser's tasks, so a loop that waits for
+  it inside one frame never ends, whether or not it draws.
+- A `Blocking` request hands the browser everything at once and can't wait for it: don't
+  make one there.
+
 ### Compare a frame with a committed picture
 
 A game's own test runs it with no window, draws a frame and compares it with a PNG in the

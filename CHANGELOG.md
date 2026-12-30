@@ -8,6 +8,18 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **A loop that waits for the warm-up hangs a browser** (Web,
+  [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
+  moves only between the browser's tasks. A game that waits for it inside one frame, drawing or
+  not, never gets out:
+
+  ```rust
+  // Never ends on the Web:
+  while !r.precompile_status().is_done() { r.begin_frame(Color::BLACK); r.end_frame(); }
+  ```
+
+  Look at it once a frame instead, or ask with `request.blocking()` where the wait is wanted.
+  The PC and the consoles are as before.
 - **Mirrored models: triangles inside out, winding, negative scale** (PC and Web,
   [ADR 0081](docs/adr/0081-any-scale-and-mirror.md)). A draw whose matrix has a negative
   determinant (a scale negative on one axis, or on all three) is now rewound by the engine where
@@ -72,6 +84,19 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A pipeline is built at its first use, not with its whole family** (PC and Web,
+  [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
+  renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
+  PC host with `TRINO_PRECOMPILE=off` builds each variant in the first frame that draws it; with
+  the default warm-up nothing changes there.
+- **The Web's warm-up waits for the browser** (same ADR). After a frame it hands over one pipeline,
+  or one pass that is no family, and the next once that one is compiled, so a frame no longer waits
+  behind the whole queue. `precompile_status().done` counts what was compiled (see Has to change).
+- **`WebConfig::precompile` is `CURRENT` now, not `EVERYTHING`**, and it is asked for when the
+  first game frame is due, after the quality calibration (a host of its own that never calls
+  `WebHost::frame_due` gets no boot warm-up). A game that changes a preset in its menu calls
+  `Renderer::precompile` then, or those frames build what they need as they go. For the old
+  request: `config.precompile = Some(PrecompileRequest::EVERYTHING)`.
 - **Play in the editor asks the project's game to open the open scene**
   ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
   the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from

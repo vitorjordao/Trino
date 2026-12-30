@@ -88,7 +88,8 @@ for the outline, a translucent dark for the stain.
 - The N64 ROM grew by 224 bytes of `.text`; the T&L's hot code and block are the same size.
 - A masked caster costs its texture's reads in the map's pass; solid ones keep the depth-only
   pipeline.
-- Material files and scenes have no key for any of them yet: they are the drawing code's.
+- Material files carry `alpha_cutoff` (optional, bare, `0..=1`; §6 below); back faces and
+  `Blend::Multiply` remain drawing-code only.
 
 ## Rejected
 
@@ -98,3 +99,37 @@ for the outline, a translucent dark for the stain.
   game that has a leaf. The cutoff is the way to ask.
 - **Multiply by the fixed-function `Dst·Src` alone.** It has no opacity and no way to fade in fog. The
   shader makes the factor, the blender multiplies.
+
+## 6. Material key `alpha_cutoff` (issue #398)
+
+Hair cards and foliage need a cutoff authored in `assets/materials/*.material.ron` (`alpha_cutoff: 0.5`,
+optional, bare, `0.0..=1.0`; omitted when `None`).
+
+### Size trade-off (measured)
+
+`ModelParams` has zero padding bytes left after ADR 0066:
+
+| Struct | Before | With `alpha_cutoff` on `ModelParams` | With `CUTOFF_BLOCK` in `SceneNode::surfaces` |
+|---|---:|---:|---:|
+| `ModelParams` | 144 B | 148 B (+4 B) | **144 B (+0 B)** |
+| `Entity` | 352 B | 360 B (+8 B on 64-bit, +4 B on 32-bit) | **352 B (+0 B)** |
+| `SceneNode` | 400 B | 408 B (+8 B on 64-bit, +4 B on 32-bit) | **400 B (+0 B)** |
+
+Putting `alpha_cutoff` on `ModelParams` would cost every `Entity` and every `draw_model` call 4 bytes
+on the N64 and 3DS even though `Caps::draw_modes` is false there. Instead, `Renderer::set_alpha_cutoff`
+stays renderer state, and scenes carry the quantized first-kept byte (`trino_core::surface::alpha_cutoff_byte`,
+`0..=255`) inside `SceneNode::surfaces` — the same pointer-to-block slot that already holds submesh
+surfaces (`1..=8`) and stylized liquids (`LIQUID_BLOCK = 0xFF`, ADR 0073):
+
+- **`CUTOFF_BLOCK = 0xFE`** (`node_cutoff(byte)`): whole-model cutoff (`b[1] = byte`, rest zero).
+- **With submesh surfaces** (`node_surfaces_with_cutoff`): `b[1] = 1, b[2] = byte` in the block's
+  previously reserved header bytes (`b[1..4]` are zero on all earlier blocks).
+- **`draw_nodes_with` and `DrawItem::draw_with`** bracket the node's draw with
+  `set_alpha_cutoff(Some(c))` and `set_alpha_cutoff(None)` only when `alpha_cutoff` is set, compiled
+  out on the consoles (`#[cfg(not(any(target_os = "none", target_os = "horizon")))]`).
+- **TSCN v20** (`TSCN_CUTOFF_VERSION`): written only when a PC or Web scene actually uses
+  `alpha_cutoff` (consoles resolve it to `None`, just like liquids). Every existing scene keeps its
+  version, its TSCN bytes and its exported Rust code byte for byte.
+- **Whole-model scope:** `alpha_cutoff` on a submesh material in `materials: [...]` warns in `resolve`
+  and is ignored (as with `uv_scroll`, `water` and `liquid`); `scene check` flags values outside
+  `0..=1` and warns when combined with `water` or `liquid`.

@@ -1,6 +1,6 @@
 # ADR 0116: a standard humanoid skeleton, and clips that go between bodies
 
-Status: accepted (December 2026, GitHub #395). Implemented in `assets/art/humanoid.skeleton.ron`,
+Status: accepted (December 2026, GitHub #395). Implemented in `crates/asset-pipeline/src/humanoid.skeleton.ron`,
 `trino-asset-pipeline` (`humanoid.rs`, `humanoid_fit.rs`), `tools/blender/rig_tools.py`,
 `tools/blender/humanoid_clips.py` and `cargo xtask anim fit`.
 
@@ -14,7 +14,7 @@ character starts by naming joints, painting weights and animating a walk again.
 
 ### 1. The names are VRM 1.0's, in one text file
 
-`assets/art/humanoid.skeleton.ron` has 55 joints: 22 of the body (15 required), 30 of the fingers,
+`crates/asset-pipeline/src/humanoid.skeleton.ron` has 55 joints: 22 of the body (15 required), 30 of the fingers,
 3 of the face. For each: its parent, where it rests on `body_tools.py`'s adult, its axes and its
 limits in degrees. A joint's own +Y runs along the bone and **+X bends it the way it bends** (knee
 back, elbow forward, fingers into the palm), so a table of angles reads the same on every limb.
@@ -23,7 +23,8 @@ Joints beyond those take a prefix: `twist_`, `help_`, `hair_`, `cloth_`, `face_`
 VRM's names have a published list, exporters that write them, and no side at the end of the name to
 argue about. Nothing in the engine requires them: they are what makes clips and masks common.
 
-The file is for tools. It is baked into no target, and a model that does not use the names bakes the
+The file is for tools and stands beside the code that reads it: a library that compiled in a file of
+the engine's `assets/` would not build for a project whose engine comes from git without them. It is baked into no target, and a model that does not use the names bakes the
 bytes it did.
 
 ### 2. Three tiers of one skeleton

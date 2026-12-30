@@ -529,7 +529,7 @@ per draw. On the N64 the budget is CPU and RSP time, not a triangle count.
 ### Clips between characters (issue #395)
 
 Skeletons with the standard humanoid's names
-([`assets/art/humanoid.skeleton.ron`](../assets/art/humanoid.skeleton.ron), VRM 1.0's; tools read it,
+([`crates/asset-pipeline/src/humanoid.skeleton.ron`](../crates/asset-pipeline/src/humanoid.skeleton.ron), VRM 1.0's; tools read it,
 no target gets it) share clips, graphs and masks. `model inspect` prints
 `humanoid: yes, 22 of 22, fingers 30 of 30`, or the joints missing. `cargo xtask anim fit <clip>
 --from <models/a|file.glb> --to <models/b|file.glb> [--out x.glb]` writes a clip of one into a copy

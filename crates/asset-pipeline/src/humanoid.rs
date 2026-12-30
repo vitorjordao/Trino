@@ -1,6 +1,6 @@
 //! Standard humanoid skeleton reader and checker (issue #395).
 //!
-//! Reads `assets/art/humanoid.skeleton.ron` — VRM 1.0 humanoid names,
+//! Reads `crates/asset-pipeline/src/humanoid.skeleton.ron` — VRM 1.0 humanoid names,
 //! parents, rest pose, local-axis convention, joint limits, extension
 //! prefixes (`twist_`, `help_`, `hair_`, `cloth_`, `face_`), and per-tier
 //! joint swallowing rules (`full`, `low`, `parts`).
@@ -15,11 +15,11 @@ use std::sync::OnceLock;
 use serde::{Deserialize, Serialize};
 
 /// Canonical path to the standard humanoid skeleton specification.
-pub const SKELETON_PATH: &str = "assets/art/humanoid.skeleton.ron";
+pub const SKELETON_PATH: &str = "crates/asset-pipeline/src/humanoid.skeleton.ron";
 
-const BUILTIN_RON: &str = include_str!("../../../assets/art/humanoid.skeleton.ron");
+const BUILTIN_RON: &str = include_str!("humanoid.skeleton.ron");
 
-/// Standard humanoid skeleton specification (`assets/art/humanoid.skeleton.ron`).
+/// Standard humanoid skeleton specification (`crates/asset-pipeline/src/humanoid.skeleton.ron`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct HumanoidSkeleton {
@@ -175,7 +175,7 @@ pub fn parse(text: &str) -> Result<HumanoidSkeleton, String> {
 }
 
 /// The engine's built-in standard humanoid specification
-/// (`assets/art/humanoid.skeleton.ron`).
+/// (`crates/asset-pipeline/src/humanoid.skeleton.ron`).
 pub fn standard() -> &'static HumanoidSkeleton {
     static SPEC: OnceLock<HumanoidSkeleton> = OnceLock::new();
     SPEC.get_or_init(|| parse(BUILTIN_RON).expect("built-in humanoid.skeleton.ron is valid"))

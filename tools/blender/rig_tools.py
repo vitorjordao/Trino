@@ -223,7 +223,7 @@ def bake_to_deform(arm, ctrl_action, out_name, frame_end, frame_start=0):
 
 
 # ---- Standard humanoid skeleton, rule-based weights, and rigid parts (#395) --
-# Matches assets/art/humanoid.skeleton.ron (VRM 1.0 names, Blender Z-up, -Y fwd).
+# Matches crates/asset-pipeline/src/humanoid.skeleton.ron (VRM 1.0 names, Blender Z-up, -Y fwd).
 
 HUMANOID_TIERS = {
     "full": {"max_joints": 128, "max_weights": 4},
@@ -346,7 +346,7 @@ def swallow_target(tier, joint, parents=None):
 
 def _z_hint(name):
     """Deterministic +Z alignment vector (Blender Z-up, -Y forward) matching
-    assets/art/humanoid.skeleton.ron."""
+    crates/asset-pipeline/src/humanoid.skeleton.ron."""
     if name in ("leftUpperLeg", "leftLowerLeg", "rightUpperLeg", "rightLowerLeg",
                 "help_knee_l", "help_knee_r"):
         return Vector((0.0, 1.0, 0.0))
@@ -434,7 +434,7 @@ def _ordered_bones(joints_map):
 
 def humanoid(obj, tier="full", helpers=False, name=None):
     """Build a standard VRM 1.0 humanoid armature from `obj['trino_joints']` (or
-    a joints dict), aligned to `assets/art/humanoid.skeleton.ron`. If `obj` is a
+    a joints dict), aligned to `crates/asset-pipeline/src/humanoid.skeleton.ron`. If `obj` is a
     mesh object, bind it with `weights_by_rule` limited to the tier's budget.
 
     Tiers: 'full' (PC/Web <=128 joints, 4 weights), 'low' (3DS <=32, 2 weights),

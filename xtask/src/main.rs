@@ -7,6 +7,7 @@
 mod access;
 mod agents;
 mod anim;
+mod anim_fit;
 mod assets_cmd;
 mod audio;
 mod blender;

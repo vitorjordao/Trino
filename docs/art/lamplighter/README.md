@@ -86,4 +86,5 @@ no far N64 model (the issue asks for 250 triangles) and no texture on any target
   tool reported any of them: each one was found by looking at a render.
 - `scene shot` draws every clip at its first frame, so motion had to be judged in Blender.
 - `model inspect` calls the PC model a "rigid skeleton" and doesn't say it has 4 weights.
-- The `blender-asset` skill still said 32 joints at most, everywhere.
+- The description of the `blender-asset` skill says 32 joints; that the PC and the Web take
+  128 is only inside.

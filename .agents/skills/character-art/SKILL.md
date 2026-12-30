@@ -131,5 +131,8 @@ decimation cuts exactly the loops that hold the bends.
 - Drawing the character's own eyes larger than the body's without moving the head's rows
   folds the skin around them: set `t["eye_radius"]` in the table, not on the mesh.
 - The N64's upper arm must start inside the trunk, or the shoulder opens when it lowers.
+- Known in the base body and not fixed: two 6-edge vertices at the root of each thumb, 5-edge
+  poles inside the reach of the hip (`KNOWN` in `tools/blender/smoke_body.py`; anything new
+  fails `cargo xtask blender smoke`).
 - Judge in the engine, not only in Blender: `scene shot` showed a fringe over the brows and
   a face without features that Blender's light had made look finished.

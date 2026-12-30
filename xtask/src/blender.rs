@@ -15,7 +15,8 @@
 //! rigid-part character, exports them and gates them with the engine's own bake
 //! (see the `blender-asset` skill), `smoke_measure.py` holds the measures to
 //! known sizes, `smoke_topo.py` the topology check to fixtures of one defect
-//! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels. Skips cleanly (exit 0) when Blender is absent, so
+//! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels, and
+//! `smoke_body.py` every build of the base body to that check. Skips cleanly (exit 0) when Blender is absent, so
 //! it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -84,6 +85,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_measure.py",
     "smoke_topo.py",
     "smoke_pictures.py",
+    "smoke_body.py",
 ];
 
 fn smoke(root: &Path, rest: &[&str]) -> ExitCode {

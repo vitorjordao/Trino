@@ -34,13 +34,13 @@ fn humanoid_rig() -> MeshData {
         [0.0, 1.0, 0.0],
         [0.0, 0.2, 0.0],
         [0.15, 0.2, 0.0],
-        [0.1, 0.0, 0.0],
+        [0.0, 0.1, 0.0],
         [0.15, 0.2, 0.0],
-        [0.3, 0.0, 0.0],
-        [0.15, 0.0, 0.0],
-        [0.3, 0.0, 0.0],
-        [0.3, 0.0, 0.0],
-        [0.3, 0.0, 0.0],
+        [0.0, 0.3, 0.0],
+        [0.0, 0.15, 0.0],
+        [0.0, 0.3, 0.0],
+        [0.0, 0.3, 0.0],
+        [0.0, 0.3, 0.0],
         [0.1, -0.1, 0.0],
         [0.0, -0.45, 0.0],
         [0.0, -0.45, 0.0],
@@ -64,9 +64,9 @@ fn humanoid_rig() -> MeshData {
         .collect();
 
     let mut frame1: Vec<Trs> = joints.iter().map(|j| j.rest).collect();
-    // Twist leftHand 90° about X, bend leftLowerArm 90° about Z.
-    let q_twist = Quat::angle_axis(core::f32::consts::FRAC_PI_2, Vec3::new(1.0, 0.0, 0.0));
-    let q_bend = Quat::angle_axis(core::f32::consts::FRAC_PI_2, Vec3::new(0.0, 0.0, 1.0));
+    // Twist leftHand 90° about its bone (Y), bend leftLowerArm 90° about X.
+    let q_twist = Quat::angle_axis(core::f32::consts::FRAC_PI_2, Vec3::new(0.0, 1.0, 0.0));
+    let q_bend = Quat::angle_axis(core::f32::consts::FRAC_PI_2, Vec3::new(1.0, 0.0, 0.0));
     frame1[8].r = [q_twist.x, q_twist.y, q_twist.z, q_twist.w];
     frame1[5].r = [q_bend.x, q_bend.y, q_bend.z, q_bend.w];
 
@@ -157,7 +157,7 @@ fn humanoid_helpers_populate_present_joints_and_explicit_rules_win() {
         "twist_forearm_l".to_string(),
         HelperDecl::Twist {
             from: "leftHand".into(),
-            axis: "x".into(),
+            axis: "y".into(),
             share: 0.75,
         },
     );
@@ -178,15 +178,16 @@ fn humanoid_helpers_populate_present_joints_and_explicit_rules_win() {
     assert_eq!(mesh.helper_count(), 6);
     let mut w = [Mat34::IDENTITY; POSE_JOINTS];
     mesh.pose_world(Some(AnimRef::new(ClipId::from_name("action"), 0.0)), &mut w);
-    // twist_forearm_l (joint 6) should have 0.75 * 90° = 67.5° twist, NOT the default 45°!
-    // Check its Y column relative to parent leftLowerArm (joint 5):
-    // parent rotated 90° about Z, so look at local twist by testing without vs with.
+    // The forearm's helper turned by the explicit 0.75 of 90 degrees, not by
+    // the ready-made half: measured between its Z axis with and without.
     let mut w_no = [Mat34::IDENTITY; POSE_JOINTS];
     mesh.without_helpers().pose_world(
         Some(AnimRef::new(ClipId::from_name("action"), 0.0)),
         &mut w_no,
     );
-    assert_ne!(w[6], w_no[6], "twist_forearm_l moved");
+    let z = |m: &Mat34| Vec3::new(m.m[0][2], m.m[1][2], m.m[2][2]);
+    let turned = z(&w[6]).dot(z(&w_no[6])).acos().to_degrees();
+    assert!((turned - 67.5).abs() < 0.1, "turned {turned} degrees");
     assert_ne!(w[7], w_no[7], "help_elbow_l moved");
 }
 
@@ -294,4 +295,109 @@ fn mirror_x_negates_bend_offset_x() {
     );
     assert!((at[1].1[1] - (-0.01)).abs() < 1e-6);
     assert!((at[1].1[2] - 0.005).abs() < 1e-6);
+}
+
+/// The ready-made rules in the standard skeleton's axes (`+Y` along the bone,
+/// a turn about `+X` bends it toward `+Z`): each knows a twist from a bend,
+/// and moves an elbow and a knee out of the angle, on both sides.
+#[test]
+fn ready_made_rules_follow_the_standard_axes() {
+    use trino_asset_pipeline::model::humanoid_helper_rules;
+    // For each rule: `limb` -> `from` (one bone up), the helper on `limb`.
+    let posed = |helper: &str, from: &str, turn: Quat| -> (Mat34, Mat34) {
+        let on_from = helper.starts_with("twist_upperarm");
+        let joint = |parent, y| JointData {
+            parent,
+            inverse_bind: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+            ],
+            rest: Trs {
+                t: [0.0, y, 0.0],
+                r: [0.0, 0.0, 0.0, 1.0],
+                s: [1.0; 3],
+            },
+        };
+        let joints = vec![joint(-1, 0.0), joint(0, 0.3), joint(on_from as i32, 0.3)];
+        let mut frame: Vec<Trs> = joints.iter().map(|j| j.rest).collect();
+        frame[1].r = [turn.x, turn.y, turn.z, turn.w];
+        let mut data = MeshData {
+            joint_names: vec!["limb".into(), from.into(), helper.into()],
+            positions: vec![[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.0, 0.1, 0.0]],
+            normals: vec![[0.0, 0.0, 1.0]; 3],
+            colors: vec![[200, 200, 200, 255]; 3],
+            indices: vec![0, 1, 2],
+            skeleton: Some(SkeletonData {
+                joint_of_vertex: vec![0, 1, 2],
+                joints,
+                clips: vec![ClipData {
+                    name: "c".into(),
+                    fps: 10.0,
+                    looping: true,
+                    frames: vec![frame.clone(), frame],
+                    events: Vec::new(),
+                    root: None,
+                }],
+            }),
+            ..MeshData::default()
+        };
+        let opts = ModelOptions {
+            humanoid_helpers: true,
+            ..ModelOptions::default()
+        };
+        apply_clip_meta(&mut data, &opts).unwrap();
+        assert_eq!(data.helpers.len(), 1, "{helper}");
+        let blob = data.encode().unwrap();
+        let mesh = Mesh::from_tmdl(&blob).unwrap();
+        let anim = Some(AnimRef::new(ClipId::from_name("c"), 0.0));
+        let mut on = [Mat34::IDENTITY; POSE_JOINTS];
+        let mut off = on;
+        mesh.pose_world(anim, &mut on);
+        mesh.without_helpers().pose_world(anim, &mut off);
+        (on[2], off[2])
+    };
+    let (x, y) = (Vec3::new(1.0, 0.0, 0.0), Vec3::new(0.0, 1.0, 0.0));
+    let far = |a: &Mat34, b: &Mat34| {
+        a.m.as_flattened()
+            .iter()
+            .zip(b.m.as_flattened())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max)
+    };
+    let mut seen = 0;
+    for (helper, decl) in humanoid_helper_rules() {
+        let from = decl.from_joint();
+        let twisted = posed(helper, from, Quat::angle_axis(1.2, y));
+        let bent = posed(helper, from, Quat::angle_axis(2.0, x));
+        if helper.starts_with("twist_") {
+            assert!(
+                far(&twisted.0, &twisted.1) > 0.3,
+                "{helper} ignores a twist"
+            );
+            assert!(
+                far(&bent.0, &bent.1) < 1e-4,
+                "{helper} takes a bend for a twist"
+            );
+        } else {
+            assert!(far(&bent.0, &bent.1) > 0.003, "{helper} ignores a bend");
+        }
+        if helper.starts_with("help_elbow") || helper.starts_with("help_knee") {
+            // Out of the angle: away from where both bones run.
+            let moved = Vec3::new(
+                bent.0.m[0][3] - bent.1.m[0][3],
+                bent.0.m[1][3] - bent.1.m[1][3],
+                bent.0.m[2][3] - bent.1.m[2][3],
+            );
+            let (sin, cos) = 2.0f32.sin_cos();
+            let out = Vec3::new(0.0, 1.0 - cos, -sin);
+            let along = moved.dot(out) / (moved.dot(moved) * out.dot(out)).sqrt();
+            assert!(
+                along > 0.95,
+                "{helper} moves {moved:?}, {along} along {out:?}"
+            );
+        }
+        seen += 1;
+    }
+    assert_eq!(seen, 12);
 }

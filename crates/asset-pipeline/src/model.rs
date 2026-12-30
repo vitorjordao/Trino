@@ -1292,111 +1292,45 @@ pub enum HelperRuleData {
     },
 }
 
-/// Ready-made rules for standard VRM 1.0 humanoid helper joints (`humanoid_helpers = true`).
+/// Ready-made rules for standard VRM 1.0 humanoid helper joints
+/// (`humanoid_helpers = true`), in the standard skeleton's axes: a joint's
+/// `+Y` runs along its bone and a turn about `+X` bends it, toward `+Z`
+/// (elbow and knee alike). A skeleton with other axes writes its own rules.
+///
+/// - Twists read the turn about the bone. The upper arm's is negative: its
+///   helper hangs from the arm that turns, and takes half of it back.
+/// - An elbow and a knee move out of the bend, along the outside of the
+///   angle between the two bones: `y (1 - cos a) - z sin a`.
+/// - A wrist and a shoulder bend to every side, so theirs only go along the
+///   bone, which no side changes.
 pub fn humanoid_helper_rules() -> Vec<(&'static str, HelperDecl)> {
     let twist = |from: &str, share: f32| HelperDecl::Twist {
         from: from.into(),
-        axis: "x".into(),
+        axis: "y".into(),
         share,
     };
-    let bend = |from: &str, at: &[(f32, [f32; 3])]| HelperDecl::Bend {
+    let bend = |from: &str, at: [(f32, [f32; 3]); 2]| HelperDecl::Bend {
         from: from.into(),
-        at: at.to_vec(),
+        at: [(0.0, [0.0; 3])].into_iter().chain(at).collect(),
         scale: Vec::new(),
     };
+    let elbow = [(90.0, [0.0, 0.6, -0.6]), (150.0, [0.0, 1.7, -0.5])];
+    let knee = [(90.0, [0.0, 0.8, -0.8]), (150.0, [0.0, 2.1, -0.6])];
+    let wrist = [(60.0, [0.0, 0.2, 0.0]), (90.0, [0.0, 0.4, 0.0])];
+    let shoulder = [(90.0, [0.0, 0.8, 0.0]), (150.0, [0.0, 1.4, 0.0])];
     vec![
         ("twist_forearm_l", twist("leftHand", 0.5)),
         ("twist_forearm_r", twist("rightHand", 0.5)),
         ("twist_upperarm_l", twist("leftUpperArm", -0.5)),
         ("twist_upperarm_r", twist("rightUpperArm", -0.5)),
-        (
-            "help_elbow_l",
-            bend(
-                "leftLowerArm",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, -0.8, 0.4]),
-                    (150.0, [0.0, -1.6, 0.9]),
-                ],
-            ),
-        ),
-        (
-            "help_elbow_r",
-            bend(
-                "rightLowerArm",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, -0.8, 0.4]),
-                    (150.0, [0.0, -1.6, 0.9]),
-                ],
-            ),
-        ),
-        (
-            "help_knee_l",
-            bend(
-                "leftLowerLeg",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, 0.4, 0.8]),
-                    (150.0, [0.0, 0.8, 1.5]),
-                ],
-            ),
-        ),
-        (
-            "help_knee_r",
-            bend(
-                "rightLowerLeg",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, 0.4, 0.8]),
-                    (150.0, [0.0, 0.8, 1.5]),
-                ],
-            ),
-        ),
-        (
-            "help_wrist_l",
-            bend(
-                "leftHand",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (60.0, [0.0, -0.3, 0.2]),
-                    (90.0, [0.0, -0.5, 0.4]),
-                ],
-            ),
-        ),
-        (
-            "help_wrist_r",
-            bend(
-                "rightHand",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (60.0, [0.0, -0.3, 0.2]),
-                    (90.0, [0.0, -0.5, 0.4]),
-                ],
-            ),
-        ),
-        (
-            "help_shoulder_l",
-            bend(
-                "leftUpperArm",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, 0.8, 0.0]),
-                    (150.0, [0.0, 1.4, 0.0]),
-                ],
-            ),
-        ),
-        (
-            "help_shoulder_r",
-            bend(
-                "rightUpperArm",
-                &[
-                    (0.0, [0.0, 0.0, 0.0]),
-                    (90.0, [0.0, 0.8, 0.0]),
-                    (150.0, [0.0, 1.4, 0.0]),
-                ],
-            ),
-        ),
+        ("help_elbow_l", bend("leftLowerArm", elbow)),
+        ("help_elbow_r", bend("rightLowerArm", elbow)),
+        ("help_knee_l", bend("leftLowerLeg", knee)),
+        ("help_knee_r", bend("rightLowerLeg", knee)),
+        ("help_wrist_l", bend("leftHand", wrist)),
+        ("help_wrist_r", bend("rightHand", wrist)),
+        ("help_shoulder_l", bend("leftUpperArm", shoulder)),
+        ("help_shoulder_r", bend("rightUpperArm", shoulder)),
     ]
 }
 

@@ -681,6 +681,7 @@ impl Face {
 
     /// Move `expr` to `weight` over `seconds`.
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[inline(never)]
     pub fn fade(&mut self, expr: ExprId, weight: f32, seconds: f32) {
         if expr.0 == 0 {
             return;
@@ -723,6 +724,7 @@ impl Face {
 
     /// The current weight of `expr` (the game's, without the automatic
     /// blink).
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn weight(&self, expr: ExprId) -> f32 {
         self.slots
             .iter()
@@ -1004,6 +1006,7 @@ impl Face {
     /// The strongest expression that has a drawing in `cells`, past
     /// [`CELL_ON`].
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    #[inline(never)]
     fn strongest(&self, cells: &[u8]) -> Option<SpriteId> {
         let mut best = (CELL_ON, None);
         for r in cells.as_chunks::<CELL_BYTES>().0.iter() {
@@ -1027,14 +1030,14 @@ impl Face {
     pub fn cell_eyes(&self, rig: &FaceRig<'_>) -> Option<SpriteId> {
         let shut = [Expr::BLINK_L, Expr::BLINK_R].map(|b| self.closed(b) >= BLINK_ON);
         let lid = match shut {
-            [true, true] => rig.eye_cell(ExprId::from_name("blink")),
+            [true, true] => rig.eye_cell(const { ExprId::from_name("blink") }),
             [true, false] => rig.eye_cell(Expr::BLINK_L),
             [false, true] => rig.eye_cell(Expr::BLINK_R),
             _ => None,
         };
         lid.or_else(|| self.strongest(rig.eyes))
             .or_else(|| self.looking(rig))
-            .or_else(|| rig.eye_cell(ExprId::from_name("neutral")))
+            .or_else(|| rig.eye_cell(NEUTRAL))
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -1047,24 +1050,25 @@ impl Face {
             self.yaw
         };
         let side = if yaw > ly * LOOK_ON {
-            "look_l"
+            const { ExprId::from_name("look_l") }
         } else if yaw < -ly * LOOK_ON {
-            "look_r"
+            const { ExprId::from_name("look_r") }
         } else if self.pitch > lp * LOOK_ON {
-            "look_u"
+            const { ExprId::from_name("look_u") }
         } else if self.pitch < -lp * LOOK_ON {
-            "look_d"
+            const { ExprId::from_name("look_d") }
         } else {
             return None;
         };
-        rig.eye_cell(ExprId::from_name(side))
+        rig.eye_cell(side)
     }
 
     /// The mouth's drawing now: the strongest vowel or expression, else
     /// `neutral`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn cell_mouth(&self, rig: &FaceRig<'_>) -> Option<SpriteId> {
         self.strongest(rig.mouth)
-            .or_else(|| rig.mouth_cell(ExprId::from_name("neutral")))
+            .or_else(|| rig.mouth_cell(NEUTRAL))
     }
 }
 
@@ -1104,10 +1108,13 @@ fn rotation(v: Vec3) -> Quat {
     }
 }
 
+/// The cell of a face at rest.
+const NEUTRAL: ExprId = ExprId::from_name("neutral");
+
 /// Whether a face at `at` (world) is past the rig's distance from the camera.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn far<R: Renderer + ?Sized>(r: &R, rig: &FaceRig<'_>, at: Vec3) -> bool {
-    r.camera_eye().is_some_and(|eye| {
+fn far(eye: Option<Vec3>, rig: &FaceRig<'_>, at: Vec3) -> bool {
+    eye.is_some_and(|eye| {
         let d = at - eye;
         d.dot(d) > rig.distance * rig.distance
     })
@@ -1124,7 +1131,13 @@ pub(crate) fn pose_face<R: Renderer + ?Sized>(
     face: &Face,
 ) -> Option<AnimRef> {
     let tier = r.caps().face_tier;
-    if tier != FaceTier::Joints || far(r, rig, world.transform_point(rig.head_position())) {
+    if tier != FaceTier::Joints
+        || far(
+            r.camera_eye(),
+            rig,
+            world.transform_point(rig.head_position()),
+        )
+    {
         return anim;
     }
     let mut joints = [Mat34::IDENTITY; crate::render3d::POSE_JOINTS];
@@ -1133,6 +1146,26 @@ pub(crate) fn pose_face<R: Renderer + ?Sized>(
         return anim;
     }
     r.push_joint_pose(model, &joints[..n], None).or(anim)
+}
+
+/// The eyes' and the mouth's drawings of a face seen from `eye`, and where its
+/// plates go. (Apart from the draws, which every backend compiles again.)
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+#[inline(never)]
+fn cells_at(
+    eye: Option<Vec3>,
+    head_world: &Mat34,
+    rig: &FaceRig<'_>,
+    face: &Face,
+) -> ([Option<SpriteId>; 2], Mat34) {
+    let at = Vec3::new(head_world.m[0][3], head_world.m[1][3], head_world.m[2][3]);
+    let cells = if far(eye, rig, at) {
+        [rig.eye_cell(NEUTRAL), rig.mouth_cell(NEUTRAL)]
+    } else {
+        [face.cell_eyes(rig), face.cell_mouth(rig)]
+    };
+    // The plates are modeled where they are on the character.
+    (cells, head_world.mul(&rig.head_inverse))
 }
 
 /// [`Renderer::draw_face_cells`].
@@ -1151,15 +1184,7 @@ pub(crate) fn draw_face_cells<R: Renderer + ?Sized>(
     if caps.face_tier != FaceTier::Cells {
         return;
     }
-    let at = Vec3::new(head_world.m[0][3], head_world.m[1][3], head_world.m[2][3]);
-    let cells = if far(r, rig, at) {
-        let neutral = ExprId::from_name("neutral");
-        [rig.eye_cell(neutral), rig.mouth_cell(neutral)]
-    } else {
-        [face.cell_eyes(rig), face.cell_mouth(rig)]
-    };
-    // The plates are modeled where they are on the character.
-    let place = head_world.mul(&rig.head_inverse);
+    let (cells, place) = cells_at(r.camera_eye(), head_world, rig, face);
     for (model, cell) in [eyes, mouth].into_iter().zip(cells) {
         if cell.is_some() {
             let params = ModelParams {

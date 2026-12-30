@@ -702,8 +702,8 @@ fn animation_face_panel_drives_expressions_gaze_life_and_is_clean_at_960() {
     assert!(h.state().anim.face.life);
     assert!(h.state().anim.face.face.is_alive());
 
-    // Switching console look to 3DS updates the tier header.
-    click(&mut h, "3DS");
+    // Switching the drawings to the 3DS updates the tier header.
+    click(&mut h, "On 3DS");
     h.run_steps(2);
     assert_eq!(
         h.state().anim.face.console_profile,

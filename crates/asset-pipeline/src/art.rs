@@ -939,7 +939,7 @@ fn read_stored_gate(gate: Gate, path: &Path, dump: Option<&LoadedDump>) -> GateO
 }
 
 fn short_fp(fp: &str) -> &str {
-    &fp[..fp.len().min(12)]
+    fp.get(..12).unwrap_or(fp)
 }
 
 /// Built-in `Inspect` gate: checks triangle budget and border loop contracts

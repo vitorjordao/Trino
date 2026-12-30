@@ -903,6 +903,19 @@ anim_compression = true
 ao = { strength = 0.3, distance = 0.12 }
 platforms = ["pc", "web"]
 groups = ["lamplighter"]
+humanoid_helpers = true
+
+[models.lamplighter.springs]
+coat = { chain = "cloth_coat_*", stiffness = 1.0, drag = 0.4, radius = 1.0, follow = 1.0, collide = ["legs"] }
+hair = { chain = "hair_lock_*", stiffness = 1.0, drag = 0.4, follow = 1.0 }
+
+[models.lamplighter.colliders]
+legs = [
+    { capsule = ["leftUpperLeg", "leftLowerLeg"], radius = 8.5 },
+    { capsule = ["rightUpperLeg", "rightLowerLeg"], radius = 8.5 },
+    { capsule = ["leftLowerLeg", "leftFoot"], radius = 7.0 },
+    { capsule = ["rightLowerLeg", "rightFoot"], radius = 7.0 },
+]
 
 [models.lamplighter_3ds]
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }

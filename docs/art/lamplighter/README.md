@@ -73,6 +73,19 @@ has separate fingers; the elbow has a bone.
 - The boots have no sole or heel, and no texture gives the cloth any grain.
 - The N64 has no strap and no bag; the baseline has both.
 
+
+### Face, springs and helpers (PC and Web)
+
+`assets/art/lamplighter.face.ron` (written by `lamplighter.py`), the `springs`, `colliders` and
+`humanoid_helpers` of `[models.lamplighter]`. The 14 expressions, by `cargo xtask face shot
+lamplighter --sheet`:
+
+![The lamplighter's expressions](tools/face.png)
+
+The coat stays where the run clip carries it (3.4 mm into the legs at worst; the walk's own clip
+is 6.4 mm in) and swings 4.5 cm when it starts to run (`xtask/tests/lamplighter_alive.rs`). The
+console models have no `eyes`/`mouth` drawings yet: their painted faces do not change.
+
 ## Baseline, 2026-12-30
 
 Made by an AI agent (Claude Opus 5.6) from the sheet, with the repository as it was and

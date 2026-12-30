@@ -86,6 +86,12 @@ pub struct SpringChain<'a> {
     pub drag: f32,
     /// Of every joint of the chain, against the colliders.
     pub radius: f32,
+    /// Share of the pose's own movement it goes along with at once, and of the
+    /// character's its drag is against, 0..=1. At 0 it trails the clip, and a
+    /// steady run blows it back; at 1 a clip that already carries a coat over
+    /// the legs keeps it there, and only starts, stops, turns and the wind
+    /// swing it.
+    pub follow: f32,
     joints: &'a [u8],
     segments: &'a [u8],
 }
@@ -118,8 +124,8 @@ fn finite3(v: Vec3) -> bool {
 ///
 /// The body: `u8 version, joints, colliders, chains`; a parent per skeleton
 /// joint (`u8`, [`NO_JOINT`] for a root); per collider `u8 kind, joint_a,
-/// joint_b, 0`, `f32 radius, offset_a*3, offset_b*3`; per chain `u8 joints, 0,
-/// 0, 0`, `u32 mask`, `f32 stiffness, gravity, drag, radius`, its joints
+/// joint_b, 0`, `f32 radius, offset_a*3, offset_b*3`; per chain `u8 joints,
+/// follow (255: 1), 0, 0`, `u32 mask`, `f32 stiffness, gravity, drag, radius`, its joints
 /// (`u8`), then per joint `f32 axis*3, length`.
 #[derive(Clone, Copy, Debug)]
 pub struct SpringRig<'a> {
@@ -179,7 +185,7 @@ impl<'a> SpringRig<'a> {
         let mut at = rig.chains_at();
         for _ in 0..rig.chain_count {
             let c = &body[at..];
-            if c.len() < CHAIN_BYTES || c[1..4] != [0; 3] {
+            if c.len() < CHAIN_BYTES || c[2..4] != [0; 2] {
                 return None;
             }
             let n = c[0] as usize;
@@ -287,6 +293,7 @@ fn chain_at(c: &[u8]) -> SpringChain<'_> {
         gravity: rd_f32(c, 12),
         drag: rd_f32(c, 16),
         radius: rd_f32(c, 20),
+        follow: c[1] as f32 / 255.0,
         joints: &c[CHAIN_BYTES..segments],
         segments: &c[segments..chain_bytes(c[0] as usize)],
     }
@@ -318,6 +325,9 @@ pub struct Springs<const N: usize> {
     /// Each joint's tail one step ago and now, in the world.
     before: [Vec3; N],
     now: [Vec3; N],
+    /// Each joint's head and segment in the pose of the last update, in the
+    /// model (of the chains that `follow`).
+    posed: [(Vec3, Vec3); N],
     clock: Clock,
     /// How much of the movement shows, 0..=1: fade it with the distance. At 0
     /// nothing is worked out, and the chains start again from the pose after.
@@ -355,6 +365,7 @@ impl<const N: usize> Springs<N> {
         Springs {
             before: [Vec3::ZERO; N],
             now: [Vec3::ZERO; N],
+            posed: [(Vec3::ZERO, DOWN); N],
             clock: Clock {
                 root: Vec3::ZERO,
                 stepped: [Vec3::ZERO; 2],
@@ -418,11 +429,24 @@ impl<const N: usize> Springs<N> {
             self.reset();
         }
         self.clock.root = root;
+        let tails = self.clock.started.then_some((
+            &mut self.before[..],
+            &mut self.now[..],
+            self.clock.stepped,
+        ));
+        body.follow(&mut self.posed, tails, joints);
         if !self.clock.started {
             self.clock.started = true;
             self.clock.left = 0.0;
             self.clock.stepped = [root; 2];
-            body.step(&mut self.before, &mut self.now, joints, wind, None);
+            body.step(
+                &mut self.before,
+                &mut self.now,
+                joints,
+                wind,
+                None,
+                Vec3::ZERO,
+            );
         } else if dt > 0.0 {
             // (A `dt` that is not a number moves nothing.)
             let all = (self.clock.left + dt).min(SPRING_STEP * (MAX_SPRING_STEPS as f32 + 0.999));
@@ -433,7 +457,15 @@ impl<const N: usize> Springs<N> {
                 // it, not all from its end: 30 and 144 fps then agree.
                 let to_go = moved * (self.clock.left / dt).min(1.0);
                 self.clock.stepped = [self.clock.stepped[1], root - to_go];
-                body.step(&mut self.before, &mut self.now, joints, wind, Some(to_go));
+                let went = self.clock.stepped[1] - self.clock.stepped[0];
+                body.step(
+                    &mut self.before,
+                    &mut self.now,
+                    joints,
+                    wind,
+                    Some(to_go),
+                    went,
+                );
             }
         }
         let part = self.clock.left / SPRING_STEP;
@@ -584,8 +616,51 @@ impl Body<'_> {
         tail
     }
 
+    /// Take the tails of the chains that [`follow`](SpringChain::follow) along
+    /// with what the pose moved since the last update, and keep this one.
+    /// `tails`: the step before's and the last one's, and the root at each.
+    #[inline(never)]
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn follow(
+        &self,
+        posed: &mut [(Vec3, Vec3)],
+        mut tails: Option<(&mut [Vec3], &mut [Vec3], [Vec3; 2])>,
+        joints: &[Mat34],
+    ) {
+        if self.rig.chains().all(|c| c.follow <= 0.0) {
+            return;
+        }
+        let to_model = self.world.inverse();
+        for (at, chain) in self.chains(posed.len()) {
+            if chain.follow <= 0.0 {
+                continue;
+            }
+            for (k, &j) in chain.joints.iter().enumerate() {
+                let m = &joints[j as usize];
+                let (head, axis) = (place(m), chain.segment(k).axis);
+                let now = (head, unit_or(m.transform_dir(axis), axis));
+                let was = core::mem::replace(&mut posed[at + k], now);
+                let Some((before, last, roots)) = tails.as_mut() else {
+                    continue;
+                };
+                let turn = Quat::IDENTITY
+                    .nlerp(Quat::from_to(was.1, now.1), chain.follow)
+                    .normalized();
+                let went = was.0 + (now.0 - was.0) * chain.follow;
+                for (tail, root) in [
+                    (&mut before[at + k], roots[0]),
+                    (&mut last[at + k], roots[1]),
+                ] {
+                    let from = to_model.transform_dir(*tail - root) - was.0;
+                    *tail = root + self.world.transform_dir(went + turn.rotate(from));
+                }
+            }
+        }
+    }
+
     /// One [`SPRING_STEP`] of every chain, the root `to_go` short of where it
-    /// is; `None`: its tails where the pose has them, without movement.
+    /// is and having moved `went`; `None`: its tails where the pose has them,
+    /// without movement.
     #[inline(never)]
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     fn step(
@@ -595,6 +670,7 @@ impl Body<'_> {
         joints: &[Mat34],
         wind: Vec3,
         to_go: Option<Vec3>,
+        went: Vec3,
     ) {
         // (Worked out around the root's last place, colliders and all.)
         let ahead = to_go.unwrap_or(Vec3::ZERO);
@@ -616,10 +692,15 @@ impl Body<'_> {
                 let to = if to_go.is_none() {
                     head + rest * len
                 } else {
-                    let free = is
+                    let mut free = is
                         + (is - was) * (1.0 - chain.drag)
                         + rest * (chain.stiffness * SPRING_STEP * self.scale)
                         + pull;
+                    if chain.follow > 0.0 {
+                        // (Its drag is then against the character that carries
+                        // it, not against the still air.)
+                        free = free + went * (chain.drag * chain.follow);
+                    }
                     head + unit_or(free - head, rest) * len
                 };
                 let to = self.push_out(&chain, head, to, len);

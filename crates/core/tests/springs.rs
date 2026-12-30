@@ -37,6 +37,7 @@ struct Chain {
     gravity: f32,
     drag: f32,
     radius: f32,
+    follow: u8,
 }
 
 const HAIR: Chain = Chain {
@@ -49,6 +50,7 @@ const HAIR: Chain = Chain {
     gravity: 0.3,
     drag: 0.4,
     radius: 0.02,
+    follow: 0,
 };
 
 /// A collider: kind, joints, radius, offsets.
@@ -72,7 +74,7 @@ fn sprg(parents: &[u8], shapes: &[Shape], chains: &[Chain]) -> Vec<u8> {
         put(&mut b, &[r, a.x, a.y, a.z, c.x, c.y, c.z]);
     }
     for c in chains {
-        b.extend_from_slice(&[c.joints as u8, 0, 0, 0]);
+        b.extend_from_slice(&[c.joints as u8, c.follow, 0, 0]);
         b.extend_from_slice(&c.mask.to_le_bytes());
         put(&mut b, &[c.stiffness, c.gravity, c.drag, c.radius]);
         b.extend((0..c.joints as u8).map(|k| c.first + k));
@@ -144,6 +146,49 @@ impl Rig {
             assert!(m.m.as_flattened().iter().all(|x| x.is_finite()));
         }
     }
+}
+
+/// A chain that follows takes its clip's movement at once and hangs straight
+/// in a steady run; one that does not trails both. Both swing when it starts.
+#[test]
+fn a_chain_that_follows_goes_with_the_clip_and_a_steady_run() {
+    let mut worst = [[0.0f32; 2]; 2];
+    for (which, follow) in [0u8, 255].into_iter().enumerate() {
+        let r = rig(
+            &[Chain {
+                follow,
+                gravity: 0.0,
+                ..HAIR
+            }],
+            &[],
+        );
+        let mut s = Springs::<4>::new();
+        for frame in 0..240 {
+            let t = frame as f32 / 60.0;
+            // The clip swings the chain's root 40 degrees, twice a second.
+            let turn = Mat34::from_trs(
+                r.pose[1].transform_point(ZERO),
+                trino_core::Quat::angle_axis(0.7 * (t * 12.0).sin(), v(1.0, 0.0, 0.0)),
+                Vec3::ONE,
+            );
+            let mut joints = r.pose.clone();
+            for m in &mut joints[1..] {
+                let from = place(m) - place(&r.pose[1]);
+                *m = turn.mul(&at(from));
+            }
+            let posed = place(&joints[4]);
+            let world = at(v(0.0, 0.0, (t - 0.5).max(0.0) * 3.0));
+            s.update(&r.view(), &mut joints, &world, ZERO, 1.0 / 60.0);
+            r.check_lengths(&joints);
+            let off = len(place(&joints[4]) - posed);
+            let steady = (frame >= 120) as usize;
+            worst[which][steady] = worst[which][steady].max(off);
+        }
+    }
+    let [free, follows] = worst;
+    assert!(free[1] > 0.08, "{worst:?}");
+    assert!(follows[1] < 0.002, "{worst:?}");
+    assert!(follows[0] > 0.03, "it swings at the start: {worst:?}");
 }
 
 /// Four seconds of a character that runs, turns and stops.

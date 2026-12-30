@@ -66,7 +66,7 @@ Spring chains and body colliders live in a new optional TMDL section `SPRG` (v1)
 `[models.<name>.springs]` and `[models.<name>.colliders]`:
 - Chains accept either a glob pattern (`chain = "cloth_back_*"`, grouping non-branching
   parent→child runs) or an explicit joint list (`chain = ["tail_1", "tail_2"]`), plus
-  `stiffness`, `gravity`, `drag`, `radius` (cm), and `collide` (collider group names).
+  `stiffness`, `gravity`, `drag`, `radius` (cm), `follow` and `collide` (collider group names).
 - Colliders are named groups of spheres (`{ sphere = "head", radius, offset }`) and capsules
   (`{ capsule = ["jointA", "jointB"], radius }`) in centimeters.
 - Unknown joint or collider group names, branching globs, duplicate moving joints, or chains
@@ -82,6 +82,14 @@ change), and iterative sphere/capsule push-out using the chain joint's radius.
 - **Frame-rate independence:** fixed `1/60 s` substeps (`SPRING_STEP`) with an accumulator and
   linear interpolation of drawn tails between the previous and latest step, advancing root
   position proportionally across substeps so 30, 60 and 144 fps match closely.
+- **`follow` (0..=1, 0 by default):** the share of the *clip's* movement a chain goes along with
+  at once, and of the character's own movement its drag is against. A tail collides only at its
+  joints, so on the reference character (28 cm links, a run that lifts the thigh in 0.16 s) no
+  stiffness kept the front tails out of the legs: 67–89 mm inside at 3 m/s, because a steady
+  run's air drag pushes them back as much as their lag does. With `follow = 1` the clip, which
+  already carries the coat over the thighs, sets where it hangs (3.4 mm, the clip's own), and
+  starts, stops, turns and the wind still swing it
+  (`xtask/tests/lamplighter_alive.rs`).
 - **Stall and teleport safety:** at most `MAX_SPRING_STEPS` (4) substeps per update (a 1 s
   stall neither explodes nor spends 60 steps); root motion exceeding `teleport` (default 1.0 m
   at model scale) resets the chains cleanly to the current pose. `reset()` does the same on

@@ -398,6 +398,10 @@ renderer.draw_model_matrix(model, &world_mat, Material::VertexLit, &ModelParams 
 - **Presentation only:** never hash `Springs` into `Game::state_hash` or rollback snapshots;
   chain counts vary by platform (`Caps::max_spring_chains`: PC/Web 16, New 3DS 4, 3DS 2, N64 0)
   and distance fade turns off far characters.
+- **A coat or skirt over the legs wants `follow = 1`** (and `gravity = 0`): the clip carries it
+  over the thighs and the springs add only starts, stops, turns and wind. Without it a 3 m/s run
+  blew the reference coat 8 cm into the legs whatever the stiffness: the chains collide at their
+  joints only. Free hair and tails want 0 (or a little).
 - **Tuning:** start with `stiffness = 0.6`, `drag = 0.4`, `gravity = 0.3`. Higher `drag`
   (0.5–0.7) damps whipping on fast turns; higher `stiffness` pulls hair back to its clip pose;
   give every chain a non-zero `radius` (2–4 cm) and collider capsules on thighs/torso so coats

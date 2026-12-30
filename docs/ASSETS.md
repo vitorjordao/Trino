@@ -518,7 +518,9 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
     `help_shoulder_l/r`); explicit rules win. `mirror_x` mirrors bend X offsets.
   - **Springs** (`TMDL SPRG`, every target except the N64): `[models.<name>.springs]` maps a
     chain name to `{ chain = "cloth_back_*" | ["a", "b"], stiffness = 0.6, gravity = 0.3,
-    drag = 0.4, radius = 3.0, collide = ["legs"] }` (`radius` in cm; `*` matches every
+    drag = 0.4, radius = 3.0, follow = 1.0, collide = ["legs"] }` (`radius` in cm; `follow`, 0 by
+    default: the share of the clip's movement it goes along with at once and of the walk its drag
+    is against — 1 for a coat its clip already carries over the legs, or a run blows it into them; `*` matches every
     non-branching chain), and `[models.<name>.colliders]` maps collider group names to lists
     of `{ capsule = ["jointA", "jointB"], radius = 8.0 }` or `{ sphere = "head", radius =
     9.0, offset = [0.0, 2.0, 0.0] }` (radii and offsets in cm). Bad joint or group names fail

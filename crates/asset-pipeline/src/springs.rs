@@ -41,6 +41,10 @@ pub struct SpringDecl {
     /// Of the chain's joints against the colliders, cm.
     #[serde(default)]
     pub radius: f32,
+    /// Share of the clip's own movement it goes along with at once, 0..=1:
+    /// near 1 for a coat whose clip already carries it over the legs.
+    #[serde(default)]
+    pub follow: f32,
     /// The groups of `[models.<name>.colliders]` it stays out of.
     #[serde(default)]
     pub collide: Vec<String>,
@@ -78,6 +82,7 @@ pub struct ChainData {
     pub drag: f32,
     /// Meters.
     pub radius: f32,
+    pub follow: f32,
     /// Joint, the direction of its tail in its space, the distance to it.
     pub joints: Vec<(u8, Vec3, f32)>,
 }
@@ -152,7 +157,7 @@ impl SpringData {
             put(&mut out, &[radius, at.x, at.y, at.z, bt.x, bt.y, bt.z]);
         }
         for c in &self.chains {
-            out.extend_from_slice(&[c.joints.len() as u8, 0, 0, 0]);
+            out.extend_from_slice(&[c.joints.len() as u8, (c.follow * 255.0).round() as u8, 0, 0]);
             out.extend_from_slice(&c.mask.to_le_bytes());
             put(&mut out, &[c.stiffness, c.gravity, c.drag, c.radius]);
             out.extend(c.joints.iter().map(|j| j.0));
@@ -272,6 +277,7 @@ pub(crate) fn resolve(
             ("gravity", decl.gravity, f32::MIN, f32::MAX),
             ("drag", decl.drag, 0.0, 1.0),
             ("radius", decl.radius, 0.0, f32::MAX),
+            ("follow", decl.follow, 0.0, 1.0),
         ];
         for (field, v, lo, hi) in numbers {
             if !(lo..=hi).contains(&v) {
@@ -339,6 +345,7 @@ pub(crate) fn resolve(
                 gravity: decl.gravity,
                 drag: decl.drag,
                 radius: decl.radius * 0.01,
+                follow: decl.follow,
                 joints,
             });
         }

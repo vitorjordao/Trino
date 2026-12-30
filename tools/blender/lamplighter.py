@@ -33,7 +33,7 @@ HAIR_STYLE = {
     "back": {"roots": [(112, 248, 22, 7), (104, 256, 66, 7)], "len": 0.50, "flow": "down", "width": 0.27, "hang": 0.7, "lift": 0.024},
     "sides": {"roots": [(60, 112, 36, 4), (-112, -60, 36, 4), (48, 108, 68, 3), (-108, -48, 68, 3)], "len": 0.42, "flow": "down", "width": 0.22,
               "hang": 0.8, "lift": 0.018},
-    "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.36, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
+    "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.29, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
     # The two loose locks of the brief: they are what the springs move.
     "loose": [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13},
               {"root": (-150, 30), "through": [(-0.27, -0.44, 0.02), (-0.30, -0.47, -0.16), (-0.25, -0.48, -0.33)], "width": 0.13}],
@@ -192,7 +192,7 @@ def paint_all(P, t):
         if r == "mouth_bag":
             return MOUTH
         if r == "lips":
-            return LIP
+            return tuple(int(0.45 * a + 0.55 * b) for a, b in zip(LIP, SKIN))
         return SKIN
 
     def cloak(r, c, n):
@@ -260,15 +260,15 @@ CLIPS = {
         "frames": 40, "loop": False, "apart": 0.0,
         "hips": {"bob": 0.0, "low_at": 0.0, "sway": 0.010, "sink": 0.008},
         "pose": {
-            "hips": (1, [(0, 0), (0.45, 5), (1, 0)], 0),
-            "spine": ([(0, 2), (0.45, -3), (1, 2)], [(0, 0), (0.45, 4), (1, 0)], 0),
-            "chest": ([(0, 2), (0.45, -5), (1, 2)], [(0, 0), (0.45, 7), (1, 0)], [(0, 0), (0.45, -3), (1, 0)]),
-            "head": ([(0, -4), (0.45, -16), (1, -4)], [(0, 4), (0.45, 8), (1, 4)], 0),
+            "hips": (1, [(0, 0), (0.45, -5), (1, 0)], 0),
+            "spine": ([(0, 2), (0.45, -3), (1, 2)], [(0, 0), (0.45, -4), (1, 0)], 0),
+            "chest": ([(0, 2), (0.45, -5), (1, 2)], [(0, 0), (0.45, -7), (1, 0)], [(0, 0), (0.45, 3), (1, 0)]),
+            "head": ([(0, -4), (0.45, -16), (1, -4)], [(0, -4), (0.45, -8), (1, -4)], 0),
             "Shoulder": (0, 0, -3), "UpperArm": (0, 0, -36), "LowerArm": (14, 6, 0),
             **HAND_RELAXED,
-            "rightShoulder": (0, 0, [(0, 0), (0.45, 12), (1, 0)]),
-            "rightUpperArm": ([(0, 34), (0.45, 96), (1, 34)], 0, [(0, -34), (0.45, -12), (1, -34)]),
-            "rightLowerArm": ([(0, 92), (0.45, 22), (1, 92)], 0, 0),
+            "leftShoulder": (0, 0, [(0, 0), (0.45, 12), (1, 0)]),
+            "leftUpperArm": ([(0, 34), (0.45, 96), (1, 34)], 0, [(0, -34), (0.45, -12), (1, -34)]),
+            "leftLowerArm": ([(0, 92), (0.45, 22), (1, 92)], 0, 0),
         },
     },
     # Down on a seat of 45 cm behind the heels, and there it stays.
@@ -454,12 +454,44 @@ def _shell(t, out=0.020):
     return o
 
 
+def _drawn(t):
+    """What the N64 draws on its flat faces: eyes, brows, a mouth and the strap,
+    as a few colored quads just above the surface."""
+    lm, hs, front = t["landmarks"], t["head_scale"], _face_shape(t)[1]
+    out = []
+
+    def quad(name, joint, pts):
+        q = Quads()
+        q.face(tuple(q.add([p])[0] for p in pts), name)
+        o = q.object(name, first=1)
+        o["trino_joint"] = joint
+        out.append(o)
+
+    def on_face(name, x0, x1, za, zb, lift):
+        at = lambda x, z: (x, front(x, z) - lift * hs, z)
+        quad(name, "head", [at(x0, za[0]), at(x1, za[1]), at(x1, zb[1]), at(x0, zb[0])])
+
+    ex, ez, mz = lm["eye_l"][0], lm["eye_l"][2], lm["mouth"][2]
+    for side, s in (("l", 1), ("r", -1)):
+        x = lambda a, b: sorted((s * a * hs, s * b * hs))
+        w, h = 0.0165, 0.0095 * hs
+        c = ex / hs
+        on_face(f"eye_{side}", *x(c - w, c + w), (ez - h, ez - h), (ez + h, ez + h), 0.0050)
+        on_face(f"iris_{side}", *x(c - 0.0075, c + 0.0075), (ez - h, ez - h), (ez + h, ez + h), 0.0065)
+        z0, z1 = ez + 0.019 * hs, ez + 0.025 * hs
+        on_face(f"brow_{side}", *x(c - 0.019, c + 0.021), (z0, z0), (z1, z1), 0.0060)
+    on_face("mouth", -0.019 * hs, 0.019 * hs, (mz - 0.003 * hs,) * 2, (mz + 0.003 * hs,) * 2, 0.0050)
+    return out
+
+
 def dressed_parts(far=False, t=None):
     t = t or table()
     lm, P = t["landmarks"], {}
     for o in body_parts(t):
         P[o.name] = o
         o["trino_joint"] = ON.get(o.name, o["trino_joint"])
+    for o in _drawn(t) if not far else ():
+        P[o.name] = o
     P["hair"] = _shell(t)
     P["tail_l"] = _panel(t, 12, 84, 2, "tail_l", "leftUpperLeg", not far)
     P["tail_r"] = _panel(t, -84, -12, 2, "tail_r", "rightUpperLeg", not far)
@@ -474,8 +506,11 @@ def dressed_parts(far=False, t=None):
                 if n[1] < -0.5 and ax < 0.052:
                     return AMBER if c[2] > 1.38 else SHIRT
                 return COAT
+            drawn = {"eye": WHITE, "iris": IRIS, "brow": HAIR_D, "mouth": LIP}.get(k.split("_")[0])
+            if drawn is not None:
+                return drawn
             if k.endswith("_upper_arm"):
-                return COAT
+                return AMBER if c[2] < lm["elbow_l"][2] + 0.30 * (lm["shoulder_l"][2] - lm["elbow_l"][2]) else COAT
             if k.endswith("_shin") or k.endswith("_foot"):
                 return BOOT
             if k.startswith("tail"):
@@ -515,7 +550,7 @@ def main(tiers, out):
         acts = clips(t, arm, tail, NAMES if tier != "far" else ("idle", "walk", "run"))
         stash_armature_clips(arm, acts)
         got = export_glb([arm.name], os.path.join(out, name + ".glb"))
-        print(f"lamplighter: {name}.glb  {sum(len(p.vertices) - 2 for p in o.data.polygons)} triangles, {len(arm.data.bones)} joints, {len(acts)} clips", got["skipped_options"] or "")
+        print(f"LAMPLIGHTER {name}.glb  {sum(len(p.vertices) - 2 for p in o.data.polygons)} triangles, {len(arm.data.bones)} joints, {len(acts)} clips", got["skipped_options"] or "")
 
 
 if __name__ == "__main__" and "--" in sys.argv:

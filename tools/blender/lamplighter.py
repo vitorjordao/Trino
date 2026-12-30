@@ -9,7 +9,7 @@
 # The drawing is art/lamplighter/sheet.png and its landmarks: the body takes its
 # proportions from them (`proportions_from`), the coat, the strap and the hair
 # their lines. A part is remade by changing its function here.
-import bpy, json, math, os, sys
+import bmesh, bpy, json, math, os, sys
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -81,11 +81,11 @@ def _strap_path(t):
     return [(0.224, -0.030, 0.990)] + P + [(0.224, 0.074, 0.990)]  # both ends go into the pouch
 
 
-def bag(t):
+def bag(t, n=12, rows=None):
     """The lamp pouch on the left hip: a rounded box, a flap and its clasp."""
     q = Quads()
-    c, n = np.array([0.222, 0.022]), 12
-    rows = [(0.872, 0.020, 0.042), (0.880, 0.029, 0.052), (0.915, 0.034, 0.057), (0.955, 0.034, 0.058), (0.957, 0.038, 0.062), (0.995, 0.034, 0.058), (1.012, 0.022, 0.046)]
+    c = np.array([0.222, 0.022])
+    rows = rows or [(0.872, 0.020, 0.042), (0.880, 0.029, 0.052), (0.915, 0.034, 0.057), (0.955, 0.034, 0.058), (0.957, 0.038, 0.062), (0.995, 0.034, 0.058), (1.012, 0.022, 0.046)]
     rings = []
     for z, rx, ry in rows:
         ring = []
@@ -94,9 +94,9 @@ def bag(t):
             ring.append((c[0] + (z - 0.94) * 0.10 + rx * _power(math.cos(a), 3.0), c[1] + ry * _power(math.sin(a), 3.0), z))
         rings.append(q.add(ring))
     for k, (a, b) in enumerate(zip(rings, rings[1:])):
-        q.bridge(a, b, "flap" if k >= 3 else "bag")
-    q.cap(rings[0], 3, "bag")
-    q.cap(rings[-1], 3, "flap")
+        q.bridge(a, b, "flap" if k >= len(rows) // 2 else "bag")
+    q.cap(rings[0], 3 if n == 12 else 1, "bag")
+    q.cap(rings[-1], 3 if n == 12 else 1, "flap")
     o = q.object("bag")
     b = button([c[0] + 0.0385, c[1], 0.965], [1, 0, 0.1], radius=0.011, thick=0.005, name="clasp")
     return [o, b]
@@ -149,11 +149,10 @@ def _not_cuff(t):
     return cut
 
 
-def scarf(b, t):
+def scarf(b, t, n=16, m=6):
     """An amber neckerchief: a roll around the neck and a point on the shirt."""
     lm = t["landmarks"]
     q = Quads()
-    n, m = 16, 6
     mid = np.array([0.0, lm["neck"][1] - 0.004, lm["neck"][2] - 0.010])
     rings = []
     for i in range(n):
@@ -260,3 +259,187 @@ def clips(t, arm, tail, names=("idle", "walk", "run", "wave")):
     for a in acts.values():
         tail_follow(arm, a, tail, t)
     return acts
+
+
+# ---- the 3DS: one skin, two weights, clothes painted where they lie flat ----
+
+HAIR_LOW = {"line": 24.0, "back": {"roots": [(130, 230, 24, 6)], "len": 0.46, "flow": "down", "width": 0.30, "hang": 0.7, "lift": 0.020},
+            "sides": {"roots": [(62, 100, 40, 4), (-100, -62, 40, 4)], "len": 0.40, "flow": "down", "width": 0.24, "hang": 0.8, "lift": 0.016},
+            "fringe": {"roots": [(-46, 52, 56, 4)], "len": 0.42, "flow": "down", "sweep": 0.35, "width": 0.36, "hang": 0.7, "lift": 0.030},
+            "loose": HAIR_STYLE["loose"]}
+
+
+def dressed_low(t=None):
+    t = t or table()
+    P = {"body": body(t, "low")}
+    b = P["body"]
+    P["coat"] = coat(b, t, length=0.60, rows=2, collar=0.042, open_front=1, flare=0.10, folds=6, depth=0.012, seed=3)
+    P["hair"] = _drop(hair(b, t, HAIR_LOW, "low"), lambda r, c: r == "scalp_cap")
+    P["shell"] = _shell(t, 0.012)
+    way = _strap_path(t)
+    P["strap"] = strap([way[i] for i in (0, 6, 12, 16, 18, 20, 22, 26, 32, 39)], [P["coat"], b], width=0.040, thick=0.008, lift=0.007, name="strap", taut=12, closed=False)
+    P["bag"], clasp = bag(t, 4, [(0.872, 0.034, 0.058), (0.955, 0.040, 0.066), (1.012, 0.028, 0.052)])
+    bpy.data.objects.remove(clasp)
+    P["scarf"] = scarf(b, t, 8, 3)
+    lm = t["landmarks"]
+    knee, cuff = 0.385, _not_cuff(t)
+
+    def skin(r, c, n):
+        stem = r.rpartition("_")[0] if r.endswith(("_l", "_r")) else r
+        if stem in ("ankle", "heel", "foot", "ball", "toes") or (stem == "shin" and c[2] < knee):
+            return BOOT_D if c[2] < 0.02 else BOOT
+        if stem in ("pelvis", "crotch", "thigh", "knee", "shin"):
+            return STRAP if stem == "pelvis" and c[2] > 1.02 else TROUSERS
+        if stem in ("waist", "chest", "shoulder", "neck_low"):
+            return SHIRT
+        return SKIN
+
+    def cloak(r, c, n):
+        if r.endswith("_lining"):
+            return LINING
+        if r in ("coat_collar_edge", "hem"):
+            return AMBER
+        if r.startswith("upper_arm") and not cuff(np.array([c])):
+            return AMBER
+        return COAT
+    for k, rule in {"body": skin, "coat": cloak, "hair": lambda r, c, n: HAIR if r == "hair" else HAIR_D, "shell": lambda *_: HAIR, "strap": lambda *_: STRAP,
+                    "bag": lambda r, c, n: STRAP if r == "flap" else (120, 74, 44), "scarf": lambda r, c, n: AMBER if r == "scarf" else AMBER_D}.items():
+        color(P[k], rule)
+    arm = humanoid(b, "low", name="lamplighter_rig")
+    tail, lock = tail_joints(P["coat"], chains=5, links=1), lock_joints(P["hair"], links=1)
+    add_joints(arm, {**tail, **lock})
+    wear(P["coat"], b, tail)
+    for k in ("strap", "scarf"):
+        copy_weights(P[k], b, limit=2)
+    rigid(P["bag"], "hips")
+    rigid(P["shell"], "head")
+    hair_weights(P["hair"], lock)
+    # What the clothes and the hair cover whatever the pose.
+    top, skull = lm["neck"][2] - 0.01, lm["chin"][2] + 0.80 * (lm["skull_top"][2] - lm["chin"][2])
+    _drop(b, lambda r, c: r.startswith("shoulder") or (r in ("chest", "waist") and (c[1] > 0.0 or abs(c[0]) > 0.075))
+          or (r == "pelvis" and c[1] > 0.0 and c[2] > lm["hip_l"][2]) or (r.startswith("upper_arm") and cuff(np.array([c]))) or (r == "scalp" and c[2] > skull))
+    return t, _skinned(P, arm, 2), arm, tail
+
+
+def _drop(o, test):
+    """Takes away the faces whose (region, center) pass the test."""
+    co, faces, reg, _ = _read(o)
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.faces.ensure_lookup_table()
+    bmesh.ops.delete(bm, geom=[bm.faces[i] for i, (f, r) in enumerate(zip(faces, reg)) if test(r, co[list(f)].mean(0))], context='FACES')
+    bm.to_mesh(o.data)
+    bm.free()
+    return o
+
+
+def _skinned(P, arm, limit):
+    o = joined(list(P.values()), "lamplighter", limit)
+    for x in P.values():
+        bpy.data.objects.remove(x)
+    o.parent = arm
+    o.modifiers.new("Armature", 'ARMATURE').object = arm
+    return o
+
+
+# ---- the N64: twelve rigid pieces, vertex colors --------------------------
+
+ON = {"left_hand": "leftLowerArm", "right_hand": "rightLowerArm", "pelvis": "chest"}
+
+
+def _panel(t, a0, a1, cols, name, joint, lining=True):
+    """A stiff piece of the coat's tail between two angles from the front."""
+    q = Quads()
+    grid = []
+    for z, r in ((1.075, 0.0), (0.80, 0.045), (0.468, 0.095)):
+        row = []
+        for i in range(cols + 1):
+            a = math.radians(a0 + (a1 - a0) * i / cols)
+            row.append((math.sin(a) * (0.172 + r), -math.cos(a) * (0.128 + r) + 0.004, z))
+        grid.append(q.add(row))
+    for a, b in zip(grid, grid[1:]):
+        for i in range(cols):
+            q.face((b[i], b[i + 1], a[i + 1], a[i]), name)
+    outer = len(q.f)
+    if lining:
+        back = [q.add([(q.v[i][0] * 0.985, q.v[i][1] * 0.985, q.v[i][2]) for i in r]) for r in grid]
+        for a, b in zip(back, back[1:]):
+            for i in range(cols):
+                q.face((a[i], a[i + 1], b[i + 1], b[i]), name + "_lining")
+    o = q.object(name, first=len(q.f))
+    o["trino_joint"] = joint
+    return o
+
+
+def _shell(t, out=0.020):
+    """Hair as one shell with a ragged edge: eight columns, a zigzag of locks."""
+    shape, lm = _face_shape(t)[2], t["landmarks"]
+    chin, H = lm["chin"][2], lm["skull_top"][2] - lm["chin"][2]
+    n, q, rings = 12, Quads(), []
+    edge = [0.70, 0.56, 0.62, 0.34, 0.22, 0.10, 0.22, 0.10, 0.22, 0.34, 0.60, 0.54]
+    for k, (f, m) in enumerate(((None, 1.0), (0.80, 1.0), (1.01, 0.60))):
+        row = []
+        for i in range(n):
+            h = edge[i] if f is None else f
+            a = 2 * math.pi * i / n
+            p = np.array([*shape(a, chin + H * min(h, 0.80))[:2]])
+            c = np.array([0.0, lm["skull_top"][1]])
+            d = p - c
+            row.append((*(c + d * m + d / np.linalg.norm(d) * out), chin + H * h))
+        rings.append(q.add(row))
+    for a, b in zip(rings, rings[1:]):
+        q.bridge(a, b, "hair")
+    top = q.add([(0.0, lm["skull_top"][1], lm["skull_top"][2] + 0.016)])[0]
+    for i in range(0, n, 2):
+        q.face((rings[-1][i], rings[-1][(i + 1) % n], rings[-1][(i + 2) % n], top), "hair")
+    o = q.object("hair", first=len(q.f))
+    o["trino_joint"] = "head"
+    return o
+
+
+def dressed_parts(far=False, t=None):
+    t = t or table()
+    lm, P = t["landmarks"], {}
+    for o in body_parts(t):
+        P[o.name] = o
+        o["trino_joint"] = ON.get(o.name, o["trino_joint"])
+    P["hair"] = _shell(t)
+    P["tail_l"] = _panel(t, 12, 84, 2, "tail_l", "leftUpperLeg", not far)
+    P["tail_r"] = _panel(t, -84, -12, 2, "tail_r", "rightUpperLeg", not far)
+    P["tail_b"] = _panel(t, 80, 280, 4, "tail_b", "chest", not far)
+
+    def rule(k):
+        def f(r, c, n):
+            ax = abs(c[0])
+            if k == "torso":
+                if c[2] > lm["neck"][2] + 0.02:
+                    return SKIN
+                if n[1] < -0.5 and ax < 0.052:
+                    return AMBER if c[2] > 1.38 else SHIRT
+                return COAT
+            if k.endswith("_upper_arm"):
+                return COAT
+            if k.endswith("_shin") or k.endswith("_foot"):
+                return BOOT
+            if k.startswith("tail"):
+                return LINING if r.endswith("_lining") else COAT if k == "tail_b" or ax > 0.10 else COAT
+            return TROUSERS if k == "pelvis" or k.endswith("_thigh") else HAIR if k == "hair" else SKIN
+        return f
+    for k, o in P.items():
+        color(o, rule(k))
+    if far:
+        for k, o in P.items():
+            m = o.modifiers.new("d", 'DECIMATE')
+            m.ratio = 0.55
+            bpy.context.view_layer.objects.active = o
+            with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o]):
+                bpy.ops.object.modifier_apply(modifier="d")
+    arm = humanoid(P_joints(t), "parts", name="lamplighter_rig")
+    parts_rig(list(P.values()), arm)
+    for o in P.values():
+        o.parent = None
+    return t, _skinned(P, arm, 1), arm, {}
+
+
+def P_joints(t):
+    return body_quads(t, "low")[1]

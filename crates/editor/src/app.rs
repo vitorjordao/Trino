@@ -13,6 +13,7 @@ use trino_asset_pipeline as pipeline;
 use trino_core::Vec3;
 use trino_platform_pc::SimProfile;
 use trino_scene::clip::{Clip, Refs, top_level};
+use trino_scene::follow::Reshape;
 use trino_scene::{
     Change, Entity, Library, MaterialDef, ModelComponent, Prefab, PrefabInstance, Replaced,
     Resolved, Scene, SpriteComponent, resolve,
@@ -916,6 +917,14 @@ pub struct App {
     /// What the panels show of the whole scene, and the tree it is of.
     census: (u64, std::sync::Arc<Census>),
     pub renaming: Option<(Vec<usize>, String)>,
+    /// The Inspector's name field while it is typed in.
+    pub(crate) naming: Option<crate::follow::Naming>,
+    /// The Inspector's name field, as it was last drawn.
+    pub(crate) name_field: Option<egui::Id>,
+    /// Take the keyboard from it: what it is of may be another entity now.
+    pub(crate) leave_name: bool,
+    /// What an edit did with the references, to be said once it is in.
+    pub(crate) followed: Option<trino_scene::follow::Follow>,
     /// The parts of instances that are selected or edited.
     pub parts: crate::parts::Parts,
     pub hierarchy_filter: String,
@@ -1475,6 +1484,10 @@ impl App {
             outline: Default::default(),
             census: Default::default(),
             renaming: None,
+            naming: None,
+            name_field: None,
+            leave_name: false,
+            followed: None,
             parts: Default::default(),
             hierarchy_filter: String::new(),
             hierarchy_filter_doc: PathBuf::new(),
@@ -2399,6 +2412,17 @@ impl App {
             if s.starts_with("assets/") || s.starts_with("ui/") {
                 self.access.stale();
             }
+            // A file of the document, or one its parts come from, may put
+            // another entity, or part, where the one being named is.
+            let prefab = s.ends_with(".prefab.ron");
+            if prefab && self.names_a_part()
+                || (prefab || s.ends_with(".scene.ron"))
+                    && [&p, &crate::level_files::real(&p)]
+                        .iter()
+                        .any(|f| self.doc.holds(f))
+            {
+                self.end_typing();
+            }
             if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
                 if text.is_none() && !self.mixer.exists {
@@ -2635,14 +2659,18 @@ impl App {
         let docs = std::iter::once(&mut self.doc)
             .chain(&mut self.parked)
             .chain(&mut self.open_docs);
-        for doc in docs {
+        for (at, doc) in docs.enumerate() {
             let Some(file) = [path, &real].into_iter().find(|f| doc.holds(f)) else {
                 continue;
             };
             let name = path.display();
             let (level, said) = match doc.outside(file) {
                 Outside::Same => continue,
-                Outside::Read => (Level::Ok, format!("{name} reloaded (external change)")),
+                Outside::Read => {
+                    // (A save of another tab reads a part of the one in front.)
+                    self.leave_name |= at == 0;
+                    (Level::Ok, format!("{name} reloaded (external change)"))
+                }
                 Outside::Left(why) => (Level::Warn, why),
                 Outside::Gone => (
                     Level::Warn,
@@ -2661,11 +2689,19 @@ impl App {
 
     fn run_cmds(&mut self, ctx: &egui::Context) {
         let cmds = std::mem::take(&mut self.cmds);
+        // (Save, Undo and another selection are of the name as it is typed.)
+        if !cmds.is_empty() {
+            self.finish_naming();
+        }
         for cmd in cmds {
             // (One edit at a time: of two, what is followed could be another.)
             self.doc.sync();
-            if let Err(e) = self.run(cmd, ctx) {
-                self.log.toast(Level::Error, e);
+            match self.run(cmd, ctx) {
+                Ok(()) => self.say_followed(),
+                Err(e) => {
+                    self.followed = None;
+                    self.log.toast(Level::Error, e);
+                }
             }
         }
     }
@@ -2952,6 +2988,17 @@ impl App {
                 );
             }
             Cmd::MoveToFile(paths, whose) => {
+                // (Asked first: nothing follows a move that is refused.)
+                if let Some(part) = whose.checked_sub(1) {
+                    self.doc.writable(part)?;
+                }
+                // What is under a root goes to the root.
+                let under = top_level(&paths).into_iter().filter(|p| p.len() > 1);
+                self.follow(Reshape::Move {
+                    paths: &under.collect::<Vec<_>>(),
+                    parent: None,
+                    at: usize::MAX,
+                })?;
                 self.doc.move_to_part(&paths, whose)?;
             }
             Cmd::ActiveFile(whose) => {
@@ -4098,6 +4145,11 @@ impl App {
         // The active entity stays the active one.
         let active = self.doc.sel.active().map(Vec::as_slice).unwrap_or_default();
         let active = top_level(&paths).iter().position(|p| p == active);
+        self.follow(Reshape::Move {
+            paths: &paths,
+            parent: to.as_deref(),
+            at,
+        })?;
         let new = self.doc.scene.move_to(&paths, to.as_deref(), at);
         let mut new = new.ok_or("cannot move an entity into itself")?;
         if new.is_empty() {
@@ -6874,6 +6926,11 @@ impl eframe::App for App {
 
         let_go_without_focus(&ctx);
         self.sync_files();
+        if std::mem::take(&mut self.leave_name)
+            && let Some(field) = self.name_field
+        {
+            ctx.memory_mut(|m| m.surrender_focus(field));
+        }
         self.groups.sync(&self.project.manifest_path());
         self.handle_paste(&ctx);
         // Files dropped on the window: import (models / sprites).
@@ -7133,6 +7190,10 @@ impl eframe::App for App {
 
         // Undo + pending file writes: once the user is done interacting.
         let settled = !ctx.input(|i| i.pointer.any_down()) && !ctx.egui_wants_keyboard_input();
+        let naming = self.naming.as_ref();
+        if naming.is_some_and(|n| !ctx.memory(|m| m.has_focus(n.field))) {
+            self.finish_naming();
+        }
         self.doc.commit(settled);
         if settled {
             self.flush_pending();
@@ -7357,7 +7418,12 @@ impl egui_dock::TabViewer for TabView<'_> {
             Tab::Hierarchy => crate::panels::hierarchy::ui(app, ui),
             Tab::Inspector => {
                 let frame = ui.ctx().cumulative_frame_nr();
-                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui))
+                app.with_parts(frame, false, |app| crate::panels::inspector::ui(app, ui));
+                // (Its path as the scene has it closed.)
+                let active = app.doc.sel.active().cloned();
+                if let Some(naming) = app.naming.as_mut().filter(|n| n.path.is_empty()) {
+                    naming.path = active.unwrap_or_default();
+                }
             }
             Tab::Assets => crate::panels::assets::ui(app, ui),
             Tab::Mixer => crate::panels::mixer::ui(app, ui),

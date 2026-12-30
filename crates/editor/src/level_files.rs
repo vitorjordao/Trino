@@ -1504,15 +1504,14 @@ impl Doc {
         // (An entity under another one of them goes with it.)
         let under = |p: &[usize]| paths.iter().any(|a| a.len() < p.len() && p.starts_with(a));
         let mut tops: Vec<Vec<usize>> = paths.iter().filter(|p| !under(p)).cloned().collect();
-        // The children out first, the last first: none is in another's way,
-        // and every root stays where it is.
+        // The children out, in the order of the tree: every root stays where
+        // it is.
         tops.sort();
         let (roots, children): (Vec<_>, Vec<_>) = tops.into_iter().partition(|p| p.len() == 1);
         let mut moved = roots;
         moved.retain(|p| self.scene.get(p).is_some());
-        for path in children.iter().rev() {
-            moved.extend(self.scene.reparent(path, None));
-        }
+        let out = self.scene.move_to(&children, None, usize::MAX);
+        moved.extend(out.unwrap_or_default());
         if moved.is_empty() {
             return Err("nothing to move: it is not there any more".into());
         }

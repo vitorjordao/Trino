@@ -3936,7 +3936,8 @@ impl PcRenderer {
     /// A host's own request, which a game may have preceded with one of its
     /// own before the first frame (the Web's `WebConfig::precompile`): what
     /// the game asked for stands. It counts as asked first, and where the
-    /// game named the scene's precision, that one is kept.
+    /// game named the scene's precision, that one is kept; where it named
+    /// none, the host's counts.
     #[doc(hidden)]
     pub fn precompile_default(
         &mut self,
@@ -3945,7 +3946,8 @@ impl PcRenderer {
         if self.asked.is_empty() {
             return self.precompile(request);
         }
-        let named = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        let games = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        let named = games.or_else(|| self.named_float(request));
         self.ask(request, Some(named))
     }
 

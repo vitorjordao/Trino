@@ -1306,8 +1306,9 @@ for:
   hundreds of pipelines that a phone at Low never draws with, each of them a frame that
   takes its time.
 - A game that draws under `set_linear_light` or in a 32-bit scene says so in the request
-  (`CURRENT.with_linear(..)`, `.with_precision(ScenePrecision::Bits32)`), or its frames
-  build those one by one as they come.
+  (`CURRENT.with_linear(..)`, `.with_precision(ScenePrecision::Bits32)`), or the first frame
+  that draws one compiles what it binds, and the rest of those families comes in the
+  background.
 - The request follows the settings: once a frame draws with something new (the post stack,
   MSAA, a linear blend), the rest of it is warmed without asking. A menu that changes a preset
   asks again with `Renderer::precompile` only to show a loading bar for it.

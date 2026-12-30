@@ -315,6 +315,9 @@ fn what_a_frame_opens_outside_the_request_is_filled_behind_it() {
         let Some(mut r) = headless(SimProfile::Native) else {
             return;
         };
+        if look.post.is_some() && !r.post_packed() {
+            continue;
+        }
         r.precompile(&PrecompileRequest::EVERYTHING.blocking());
         assert!(level(&mut r, look) > 0, "{name}: not asked for");
         drain(&mut r);
@@ -331,19 +334,26 @@ fn what_a_frame_opens_outside_the_request_is_filled_behind_it() {
 
 /// A game's request made before the host's own, default one (the Web's
 /// `WebConfig::precompile`) stands: its precision's passes are the ones
-/// built.
+/// built. Where the game named none, the host's is.
 #[test]
 fn a_default_request_does_not_undo_the_games() {
     let _g = gpu();
-    let Some(mut r) = headless(SimProfile::Native) else {
-        return;
-    };
-    r.pace_precompile();
-    let gate = r.hold_precompile();
-    r.precompile(&PrecompileRequest::EVERYTHING.with_precision(ScenePrecision::Bits32));
-    r.precompile_default(&PrecompileRequest::EVERYTHING);
-    gate.release();
-    drain(&mut r);
-    assert!(!r.float_passes(ScenePrecision::Bits32).is_empty());
-    assert!(r.float_passes(ScenePrecision::Bits64).is_empty());
+    let everything = PrecompileRequest::EVERYTHING;
+    let packed = everything.with_precision(ScenePrecision::Bits32);
+    for (game, host) in [(packed, everything), (PrecompileRequest::CURRENT, packed)] {
+        let Some(mut r) = headless(SimProfile::Native) else {
+            return;
+        };
+        if !r.post_packed() {
+            return;
+        }
+        r.pace_precompile();
+        let gate = r.hold_precompile();
+        r.precompile(&game);
+        r.precompile_default(&host);
+        gate.release();
+        drain(&mut r);
+        assert!(!r.float_passes(ScenePrecision::Bits32).is_empty());
+        assert!(r.float_passes(ScenePrecision::Bits64).is_empty());
+    }
 }

@@ -61,7 +61,8 @@ frame is due: after the pack's quality preset and, with `auto`, the calibration 
 warm-up would otherwise skew).
 
 `EVERYTHING` is not queued behind it: each pipeline of it costs a slow frame on a phone, for
-passes most players never turn on. A menu that changes a preset asks again.
+passes most players never turn on. A preset changed in a menu is followed (section 4): asking
+again is for a loading bar.
 
 ### 4. A request follows what the frames turn out to use
 

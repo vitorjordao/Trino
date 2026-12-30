@@ -297,6 +297,9 @@ fn find_blender() -> Option<PathBuf> {
 const CASES: [&str; 4] = ["body", "hair", "cloth", "face"];
 const CASE_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// How long a script ran, its two outputs, and whether it passed.
+type Ran = (Duration, String, String, bool);
+
 #[test]
 #[ignore = "needs Blender"]
 fn art_tools_pass_in_blender() {
@@ -308,62 +311,61 @@ fn art_tools_pass_in_blender() {
     let workdir = root();
 
     // Run the 4 cases across 4 Blender processes in parallel; each must finish within 60 s.
-    let results: Vec<(&str, Result<(Duration, String, String, bool), String>)> =
-        std::thread::scope(|scope| {
-            let handles: Vec<_> = CASES
-                .iter()
-                .map(|&case| {
-                    let blender = blender.clone();
-                    let script = script.clone();
-                    let workdir = workdir.clone();
-                    (
-                        case,
-                        scope.spawn(move || {
-                            let started = Instant::now();
-                            let mut child = Command::new(&blender)
-                                .args(["--background", "--factory-startup", "--python"])
-                                .arg(&script)
-                                .arg("--")
-                                .arg(case)
-                                .current_dir(&workdir)
-                                .stdout(Stdio::piped())
-                                .stderr(Stdio::piped())
-                                .spawn()
-                                .map_err(|e| format!("spawn Blender: {e}"))?;
-                            let status = loop {
-                                if let Some(st) =
-                                    child.try_wait().map_err(|e| format!("wait Blender: {e}"))?
-                                {
-                                    break st;
-                                }
-                                if started.elapsed() > CASE_TIMEOUT {
-                                    let _ = child.kill();
-                                    let _ = child.wait();
-                                    return Err(format!(
-                                        "timed out after {} s",
-                                        CASE_TIMEOUT.as_secs()
-                                    ));
-                                }
-                                std::thread::sleep(Duration::from_millis(50));
-                            };
-                            let out = child
-                                .wait_with_output()
-                                .map_err(|e| format!("read Blender output: {e}"))?;
-                            Ok((
-                                started.elapsed(),
-                                String::from_utf8_lossy(&out.stdout).into_owned(),
-                                String::from_utf8_lossy(&out.stderr).into_owned(),
-                                status.success(),
-                            ))
-                        }),
-                    )
-                })
-                .collect();
-            handles
-                .into_iter()
-                .map(|(case, h)| (case, h.join().expect("blender thread panicked")))
-                .collect()
-        });
+    let results: Vec<(&str, Result<Ran, String>)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = CASES
+            .iter()
+            .map(|&case| {
+                let blender = blender.clone();
+                let script = script.clone();
+                let workdir = workdir.clone();
+                (
+                    case,
+                    scope.spawn(move || {
+                        let started = Instant::now();
+                        let mut child = Command::new(&blender)
+                            .args(["--background", "--factory-startup", "--python"])
+                            .arg(&script)
+                            .arg("--")
+                            .arg(case)
+                            .current_dir(&workdir)
+                            .stdout(Stdio::piped())
+                            .stderr(Stdio::piped())
+                            .spawn()
+                            .map_err(|e| format!("spawn Blender: {e}"))?;
+                        let status = loop {
+                            if let Some(st) =
+                                child.try_wait().map_err(|e| format!("wait Blender: {e}"))?
+                            {
+                                break st;
+                            }
+                            if started.elapsed() > CASE_TIMEOUT {
+                                let _ = child.kill();
+                                let _ = child.wait();
+                                return Err(format!(
+                                    "timed out after {} s",
+                                    CASE_TIMEOUT.as_secs()
+                                ));
+                            }
+                            std::thread::sleep(Duration::from_millis(50));
+                        };
+                        let out = child
+                            .wait_with_output()
+                            .map_err(|e| format!("read Blender output: {e}"))?;
+                        Ok((
+                            started.elapsed(),
+                            String::from_utf8_lossy(&out.stdout).into_owned(),
+                            String::from_utf8_lossy(&out.stderr).into_owned(),
+                            status.success(),
+                        ))
+                    }),
+                )
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|(case, h)| (case, h.join().expect("blender thread panicked")))
+            .collect()
+    });
 
     let mut failures = Vec::new();
     for (case, res) in results {

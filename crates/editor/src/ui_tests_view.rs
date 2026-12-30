@@ -10,10 +10,9 @@ use trino_scene::{Entity, ModelComponent, Scene};
 
 use crate::app::{App, Cmd};
 use crate::large_scene::{LARGE, editor as large, settle};
-use crate::ui_tests::{leave_temp_project, temp_project_app_timed};
+use crate::ui_tests::{Person, leave_temp_project, temp_project_app_timed};
 use crate::ui_tests_kept::{Window, editor};
 use crate::ui_tests_picking::{click_at, on_screen};
-use crate::ui_tests_play::Person;
 use crate::ui_tests_shell::scene_proj;
 
 const FILE: &str = "scenes/kept.scene.ron";

@@ -2145,20 +2145,17 @@ pub fn bake_scene_for(
     file: &str,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
-    bake_scene_with_bounds(
-        assets_root,
-        file,
-        manifest_model_bounds(assets_root),
-        target,
-    )
+    let (bounds, submeshes) = manifest_model_facts(assets_root);
+    bake_scene_with_bounds(assets_root, file, bounds, submeshes, target)
 }
 
-/// [`bake_scene`] with model bounds the caller already has (the bake loop
-/// collects them while baking models — no second model bake).
+/// [`bake_scene`] with model bounds and submesh counts the caller already has
+/// (the bake loop collects them while baking models — no second model bake).
 pub fn bake_scene_with_bounds(
     assets_root: &Path,
     file: &str,
-    bounds: std::collections::BTreeMap<String, ([f32; 3], [f32; 3])>,
+    bounds: ModelBoundsMap,
+    submeshes: SubmeshCounts,
     target: impl Into<trino_scene::Target>,
 ) -> Result<Vec<u8>, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
@@ -2168,6 +2165,7 @@ pub fn bake_scene_with_bounds(
         return Err(format!("scene `{file}`: library error: {e}"));
     }
     lib.model_bounds = bounds;
+    lib.model_submeshes = submeshes;
     lib.impostors = crate::impostor::baked(assets_root);
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     if let Some(w) = warnings.first() {
@@ -2197,7 +2195,7 @@ pub fn bake_console_scene(
     if let Some(e) = lib.errors.first() {
         return Err(format!("scene `{}`: library error: {e}", decl.file));
     }
-    lib.model_bounds = manifest_model_bounds(assets_root);
+    (lib.model_bounds, lib.model_submeshes) = manifest_model_facts(assets_root);
     lib.impostors = crate::impostor::baked(assets_root);
     let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
     let file = &decl.file;
@@ -2235,6 +2233,11 @@ pub fn scene_grading(
     manifest.lut_blob(assets_root, platform, &grading).map(Some)
 }
 
+/// The submeshes of a baked TMDL blob (0: it is drawn as one batch).
+pub(crate) fn tmdl_submeshes(blob: &[u8]) -> usize {
+    trino_core::render3d::Mesh::from_tmdl(blob).map_or(0, |mesh| mesh.submesh_count())
+}
+
 /// Bind-pose AABB of a baked TMDL blob.
 pub fn tmdl_bounds(blob: &[u8]) -> Option<([f32; 3], [f32; 3])> {
     let (min, max) = trino_core::render3d::Mesh::from_tmdl(blob).ok()?.aabb()?;
@@ -2256,8 +2259,8 @@ pub type SubmeshCounts = std::collections::BTreeMap<String, usize>;
 
 /// [`manifest_model_bounds`] and, for each model with submeshes (TMDL
 /// `SUBM`, issue #177), how many it has (`models/<name>` to the count; a
-/// model drawn as one batch is not listed): what `scene check` compares a
-/// scene's `materials` against.
+/// model drawn as one batch is not listed): what `scene check` and the scene
+/// bakers compare a scene's `materials` against.
 pub fn manifest_model_facts(assets_root: &Path) -> (ModelBoundsMap, SubmeshCounts) {
     let mut bounds = std::collections::BTreeMap::new();
     let mut submeshes = std::collections::BTreeMap::new();
@@ -2274,10 +2277,9 @@ pub fn manifest_model_facts(assets_root: &Path) -> (ModelBoundsMap, SubmeshCount
         if let Some(b) = tmdl_bounds(&blob) {
             bounds.insert(format!("models/{name}"), b);
         }
-        if let Ok(mesh) = trino_core::render3d::Mesh::from_tmdl(&blob)
-            && mesh.submesh_count() > 0
-        {
-            submeshes.insert(format!("models/{name}"), mesh.submesh_count());
+        let count = tmdl_submeshes(&blob);
+        if count > 0 {
+            submeshes.insert(format!("models/{name}"), count);
         }
     }
     (bounds, submeshes)

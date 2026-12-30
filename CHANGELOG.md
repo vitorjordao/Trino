@@ -72,6 +72,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **A scene with a material on each submesh bakes** (GitHub #427): the scene bakers now know the
+  submeshes of each model (`model::bake_scene_with_bounds` takes the counts). A `materials` list shorter
+  than them, which baked before, is now refused as `scene check` already reported it.
 - **Play in the editor asks the project's game to open the open scene**
   ([ADR 0100](docs/adr/0100-play-the-game-on-the-open-scene.md), GitHub #328). A game that does not read
   the request starts as it did. To take part, see `Platform::play_link` under New. The arrow beside Play has the game from

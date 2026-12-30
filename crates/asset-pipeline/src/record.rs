@@ -167,6 +167,9 @@ struct Unit {
     /// A model's bind-pose box, as bits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     bounds: Option<[u32; 6]>,
+    /// A model's submeshes, when it has ranges.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    submeshes: Option<usize>,
 }
 
 const MISSING: &str = "missing";
@@ -336,11 +339,13 @@ impl Content {
     }
 }
 
-/// What a unit baked: its report entries and, for a model, its box.
+/// What a unit baked: its report entries and, for a model, its box and how
+/// many submeshes it has.
 #[derive(Default)]
 pub(crate) struct UnitBake {
     pub entries: Vec<BakedEntry>,
     pub bounds: Option<Bounds>,
+    pub submeshes: usize,
 }
 
 pub(crate) type Bounds = ([f32; 3], [f32; 3]);
@@ -524,6 +529,7 @@ impl<'a> Session<'a> {
                     let f = b.map(f32::from_bits);
                     ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
                 }),
+                submeshes: unit.submeshes.unwrap_or(0),
             });
         }
         self.ran.lock().unwrap().insert(key.to_string());
@@ -557,6 +563,7 @@ impl<'a> Session<'a> {
                         bounds: made
                             .bounds
                             .map(|(a, b)| [a[0], a[1], a[2], b[0], b[1], b[2]].map(f32::to_bits)),
+                        submeshes: (made.submeshes > 0).then_some(made.submeshes),
                     },
                 );
             }
@@ -602,6 +609,7 @@ impl<'a> Session<'a> {
                         .collect(),
                     entries: Vec::new(),
                     bounds: None,
+                    submeshes: None,
                 },
             );
         }
@@ -856,6 +864,7 @@ mod tests {
                     outputs: vec![("0.sprite".into(), "1".into())],
                     entries: Vec::new(),
                     bounds: Some([f32::NAN.to_bits(), 1, 2, 3, 4, u32::MAX]),
+                    submeshes: Some(2),
                 },
             )]),
             files: BTreeMap::from([(
@@ -989,7 +998,7 @@ mod tests {
                         changed: true,
                         groups: Vec::new(),
                     }],
-                    bounds: None,
+                    ..UnitBake::default()
                 })
             },
         )

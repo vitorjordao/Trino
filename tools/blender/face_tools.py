@@ -111,7 +111,7 @@ def face_weights_at(P, region, t):
         mine = lid & (np.sign(P[:, 0]) == s)
         rho = np.hypot(d[:, 0] / (0.94 * R), d[:, 2] / (0.585 * R * op))
         reach = np.hypot(d[:, 0] / (1.36 * R), d[:, 2] / (1.10 * R))
-        k = np.where(d[:, 1] > -0.25 * R, 1.0, 1 - _smooth((reach - 0.62) / 0.40))
+        k = np.where((d[:, 1] > -0.25 * R) & (np.hypot(d[:, 0], d[:, 2]) < 1.05 * R), 1.0, 1 - _smooth((reach - 0.62) / 0.40))
         phi = np.arctan2(d[:, 2], np.maximum(-d[:, 1], 1e-6))
         edge = _smooth((1.02 - np.abs(d[:, 0]) / R) / 0.03)  # the line itself goes a hair past, but at its ends
         wu = np.clip((phi - meet + 0.05 * edge) / (up - meet), 0, 1.1) * k

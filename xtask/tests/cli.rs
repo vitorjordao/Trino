@@ -171,7 +171,11 @@ fn emulator_and_blender_commands_reject_unknown_subcommands() {
             "usage: cargo xtask emulators setup ares|azahar",
         );
     }
-    for args in [&["blender"][..], &["blender", "render"]] {
+    for args in [
+        &["blender"][..],
+        &["blender", "render"],
+        &["blender", "lamplighter", "--shet"],
+    ] {
         assert_fails_with(&xtask(args), "usage: cargo xtask blender smoke");
     }
 }

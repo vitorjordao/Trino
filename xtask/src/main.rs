@@ -324,6 +324,9 @@ commands:
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;
                        solid-eleven: pitch, stadium, players, rig + clips)
+  blender lamplighter --sheet
+                       draw the lamplighter's model sheet (art/lamplighter/)
+                       and check that its views agree
   trace collect <log..> [--out <file.json>] [--json]
                        TRINO_TRACE: lines (any target's log) -> Chrome Trace
                        Event / Perfetto JSON (default target/traces/)

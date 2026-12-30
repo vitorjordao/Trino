@@ -546,9 +546,28 @@ Blender.
 ```sh
 cargo xtask blender smoke        # build a prop and a rigid character, export, run the gates
 cargo xtask blender castle64     # rebuild castle64's Blender-authored models from code
+cargo xtask blender lamplighter --sheet   # draw art/lamplighter/ and check that its views agree
 ```
 
-`blender smoke` skips cleanly when Blender is not installed; `blender castle64` fails.
+`blender smoke` skips cleanly when Blender is not installed; the others fail.
+
+**Model sheets** (`ref_tools.py`): a drawing with front, side, back and other views at one scale,
+and the difference between it and the model in centimetres.
+
+- `sheet("art/lamplighter/sheet.json")` cuts the views and puts each on a plane with its orthographic
+  camera, feet at 0. The JSON beside the image holds the views (`rect_px`, `axis_px`, `ground_px`,
+  `azimuth_deg`), `px_per_m`, and the landmarks (`point_m`, or marks in two `views` in the image's pixels;
+  `loose: true` for what the drawing cheats on). A plain image takes `views=[..]` and `height_m`.
+- `sheet_check(sheet)` names the view that disagrees, before anything is modeled on it.
+- `compare(objs, sheet)` draws the model from the same cameras and answers with the overlap (IoU), the
+  largest distance between the outlines and sentences such as `shoulders 3.1 cm too wide (front)`.
+  `exclude=["hair", "coat"]` leaves parts out, by mask files (`masks`) or by the drawing's flat colors
+  (`part_colors`, with `part_ink` for its lines). `overlay` puts both outlines in one picture.
+- `elevation(image, height_m, yaw)` is one such view alone, for a building's front;
+  `figure_m=1.8` stands a person beside it. The paper's color must not be used inside a drawing.
+
+Only our own drawings, or images whose license allows it, enter the repository.
+
 castle64's models
 (`tools/blender/castle64_models.py`) are the reference for budgeted props: only the faces
 a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.

@@ -32,7 +32,7 @@ const LUT_USAGE: &str = "xtask: usage:\n  \
 const POST_USAGE: &str = "xtask: usage:\n  cargo xtask post check [dir] [--json]";
 pub const SHOT_USAGE: &str = "xtask: usage:\n  \
     cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] \
-    [--post game|on|off|bloom] [--camera <entity>] [--size WxH] [--out <file.png>] [--json]";
+    [--post game|on|off|bloom] [--camera <entity>] [--time <seconds>] [--size WxH] [--out <file.png>] [--json]";
 
 fn finish(result: Result<bool, String>, json: bool) -> ExitCode {
     match result {
@@ -356,7 +356,7 @@ fn check(root: &Path, json: bool) -> Result<bool, String> {
     Ok(errors == 0)
 }
 
-fn family_of(s: &str) -> Result<Family, String> {
+pub fn family_of(s: &str) -> Result<Family, String> {
     match s {
         "pc" => Ok(Family::Pc),
         "web" => Ok(Family::Web),
@@ -391,12 +391,20 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
         };
         let out = crate::web::take_value(&mut args, "--out")?;
         let camera = crate::web::take_value(&mut args, "--camera")?;
+        let time: f32 = match crate::web::take_value(&mut args, "--time")? {
+            None => 0.0,
+            Some(s) => s
+                .parse::<f32>()
+                .ok()
+                .filter(|t| t.is_finite())
+                .ok_or_else(|| format!("--time {s}: needs seconds"))?,
+        };
         let [file] = args.as_slice() else {
             return Err(SHOT_USAGE.to_string());
         };
         let path = root.join(file);
         let from = camera.as_deref();
-        let (w, h, rgba, stats) = shot(root, &path, family, view, size, from)?;
+        let (w, h, rgba, stats) = shot(root, &path, family, view, size, from, time)?;
         let stem = path
             .file_name()
             .and_then(|n| n.to_str())
@@ -464,11 +472,22 @@ pub struct ShotStats {
 /// of the first instant would show none.
 const EFFECTS_FOR: f32 = 2.0;
 
+/// A picture: width, height, RGBA8 and what drew it.
+pub type Shot = (u32, u32, Vec<u8>, ShotStats);
+
+/// Extra in-memory model uploaded alongside (or without) the project's
+/// manifest bake (`cargo xtask model shot` of an undeclared file).
+pub struct ExtraModel {
+    pub logical: String,
+    pub tmdl: Vec<u8>,
+}
+
 /// `file` rendered headless as `family` shows it, with the post stack as
-/// `view` says. The console families draw their bake's graded models and,
-/// for a scene the manifest bakes with `bake_grading`, its graded
-/// environment. Seen from the scene's camera on the entity `camera` (issue
-/// #339) when one is named, else from the environment's.
+/// `view` says and animated entities evaluated at `time` seconds. The console
+/// families draw their bake's graded models and, for a scene the manifest
+/// bakes with `bake_grading`, its graded environment. Seen from the scene's
+/// camera on the entity `camera` (issue #339) when one is named, else from
+/// the environment's.
 pub fn shot(
     root: &Path,
     file: &Path,
@@ -476,43 +495,12 @@ pub fn shot(
     view: PostView,
     size: Option<(u32, u32)>,
     camera: Option<&str>,
-) -> Result<(u32, u32, Vec<u8>, ShotStats), String> {
+    time: f32,
+) -> Result<Shot, String> {
     let platform = crate::ui_render::pipeline_platform(family);
-    let baked = root
-        .join("target/assets")
-        .join(format!("post-{}", family.key()));
-    trino_asset_pipeline::bake_all_with(
-        &root.join("assets"),
-        platform,
-        &baked,
-        crate::threads::build(),
-    )
-    .map_err(|e| e.to_string())?;
-    let assets = trino_asset_pipeline::load_dir(&baked, None)?;
-    let mut r = pollster::block_on(PcRenderer::new_headless(crate::ui_render::profile(family)))
-        .map_err(|e| format!("no GPU renderer: {e}"))?;
-    if matches!(family, Family::Pc | Family::Web) {
-        let (w, h) = size.unwrap_or((1280, 720));
-        r.set_internal_size(w, h);
-    }
-    r.set_post_view(view);
     let m = manifest(root)?;
-    let mut stats = ShotStats::default();
-    for s in assets.sprites {
-        r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
-    }
-    for model in assets.models {
-        let graded = m
-            .models
-            .get(model.logical.trim_start_matches("models/"))
-            .is_some_and(|d| d.grading.is_some());
-        stats.graded_models += (graded && matches!(family, Family::N64 | Family::N3ds)) as u32;
-        r.upload_mesh(ModelId(model.id), model.tmdl);
-    }
-    for b in assets.blobs {
-        r.take_lut_blob(b.id, &b.bytes);
-    }
     let mut scene = trino_scene::Scene::load(file)?;
+    let mut graded_env = false;
     // The consoles' bake grades a `bake_grading` scene's colors.
     if matches!(family, Family::N64 | Family::N3ds)
         && let Some((_, decl)) = m
@@ -524,89 +512,176 @@ pub fn shot(
     {
         let lut = Lut::parse(&lut).map_err(|e| format!("{e:?}"))?;
         scene.environment = scene.environment.graded(&lut);
-        stats.graded_env = true;
+        graded_env = true;
     }
-    let mut lib = trino_scene::Library::load(root);
-    lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+    let mut frames = shot_scenes(
+        root,
+        &[scene],
+        family,
+        view,
+        size,
+        camera,
+        time,
+        &[],
+        &file.display().to_string(),
+    )?;
+    let (w, h, rgba, mut stats) = frames.pop().unwrap();
+    stats.graded_env = graded_env;
+    Ok((w, h, rgba, stats))
+}
+
+/// Render one or more in-memory scenes through the exact `scene shot`
+/// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
+/// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
+/// Shared by `scene shot` and `model shot` so a single-model shot matches
+/// `scene shot` byte for byte.
+#[allow(clippy::too_many_arguments)]
+pub fn shot_scenes(
+    root: &Path,
+    scenes: &[trino_scene::Scene],
+    family: Family,
+    view: PostView,
+    size: Option<(u32, u32)>,
+    camera: Option<&str>,
+    time: f32,
+    extras: &[ExtraModel],
+    label: &str,
+) -> Result<Vec<Shot>, String> {
+    let platform = crate::ui_render::pipeline_platform(family);
+    let mut r = pollster::block_on(PcRenderer::new_headless(crate::ui_render::profile(family)))
+        .map_err(|e| format!("no GPU renderer: {e}"))?;
+    if matches!(family, Family::Pc | Family::Web) {
+        let (w, h) = size.unwrap_or((1280, 720));
+        r.set_internal_size(w, h);
+    }
+    r.set_post_view(view);
+    let mut base_graded_models = 0u32;
+    let (mut lib, defs) = if root.join("assets/manifest.toml").is_file() {
+        let baked = root
+            .join("target/assets")
+            .join(format!("post-{}", family.key()));
+        trino_asset_pipeline::bake_all_with(
+            &root.join("assets"),
+            platform,
+            &baked,
+            crate::threads::build(),
+        )
+        .map_err(|e| e.to_string())?;
+        let assets = trino_asset_pipeline::load_dir(&baked, None)?;
+        let m = manifest(root)?;
+        for s in assets.sprites {
+            r.upload_sprite(trino_core::SpriteId(s.id), s.width, s.height, &s.rgba);
+        }
+        for model in assets.models {
+            let graded = m
+                .models
+                .get(model.logical.trim_start_matches("models/"))
+                .is_some_and(|d| d.grading.is_some());
+            base_graded_models += (graded && matches!(family, Family::N64 | Family::N3ds)) as u32;
+            r.upload_mesh(ModelId(model.id), model.tmdl);
+        }
+        for b in assets.blobs {
+            r.take_lut_blob(b.id, &b.bytes);
+        }
+        let mut lib = trino_scene::Library::load(root);
+        lib.model_bounds = trino_asset_pipeline::manifest_model_bounds(&root.join("assets"));
+        let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
+        (lib, defs)
+    } else {
+        (trino_scene::Library::default(), Default::default())
+    };
+    for extra in extras {
+        let id = trino_core::asset_id(&extra.logical);
+        if let Some(bounds) = trino_asset_pipeline::model::tmdl_bounds(&extra.tmdl) {
+            lib.model_bounds.insert(extra.logical.clone(), bounds);
+        }
+        r.upload_mesh(ModelId(id), extra.tmdl.clone());
+    }
     let target = match family {
         Family::N64 => trino_scene::Target::N64,
         Family::N3ds => trino_scene::Target::N3ds,
         Family::Pc => trino_scene::Target::Pc,
         Family::Web => trino_scene::Target::Web,
     };
-    let resolved = trino_scene::resolve_for(&scene, &lib, 0.0, target);
-    let env = &scene.environment;
-    let through = match camera {
-        None => None,
-        Some(name) => {
-            let named = resolved.camera(name);
-            Some(named.map_err(|why| format!("--camera {name}: {why}"))?)
-        }
-    };
-    let camera = through.map_or(env.core_camera(), |(item, c)| c.at(&item.matrix));
-    let mut effects = trino_asset_pipeline::particles::EffectPlayback::default();
-    let defs = trino_asset_pipeline::particles::load_all(&root.join("assets"));
-    for _ in 0..(EFFECTS_FOR * 30.0) as u32 {
-        let seen = (camera.eye, 1.0);
-        let said = effects.step(&defs, &resolved.items, target, seen, 1.0 / 30.0);
-        if let Some(e) = said.into_iter().next() {
-            return Err(e);
-        }
-    }
-    let missing: Vec<LutId> = resolved
-        .post
-        .and_then(|p| p.grading)
-        .filter(|l| matches!(family, Family::Pc | Family::Web) && !r.has_lut(*l))
-        .into_iter()
-        .collect();
-    if let Some(l) = missing.first() {
-        return Err(format!(
-            "{}: its grading LUT ({:#010x}) is not in the manifest",
-            file.display(),
-            l.0
-        ));
-    }
-    // The scene's lights this platform picks from the camera (issue #176).
-    let mut lamps = trino_core::LightPicker::new();
-    let (w, h) = r.internal_size();
-    let screen = trino_core::Vec2::new(w as f32, h as f32);
-    lamps.pick(
-        &trino_core::LightView::new(&camera, screen),
-        r.caps(),
-        f32::INFINITY,
-        resolved.light_sources(resolved.visible_cells(&camera, screen)),
-    );
-    for _ in 0..3 {
-        let c = env.clear;
-        r.begin_frame(Color::rgb(c[0], c[1], c[2]));
-        r.set_camera(&camera);
-        r.set_light(&env.core_light());
-        r.set_ambient_occlusion(env.core_ao().as_ref());
-        r.set_linear_light(env.core_linear_light().as_ref());
-        r.set_linear_blend(env.core_linear_blend().as_ref());
-        r.set_shadows(resolved.shadows.as_ref());
-        r.set_shadow_receivers(&resolved.receivers());
-        r.set_post(resolved.post.as_ref());
-        lamps.apply(&mut r);
-        stats.glows = 0;
-        for item in &resolved.items {
-            if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
-                continue;
+    let mut out = Vec::with_capacity(scenes.len());
+    for scene in scenes {
+        let mut stats = ShotStats {
+            graded_models: base_graded_models,
+            ..Default::default()
+        };
+        let resolved = trino_scene::resolve_for(scene, &lib, time, target);
+        let env = &scene.environment;
+        let through = match camera {
+            None => None,
+            Some(name) => {
+                let named = resolved.camera(name);
+                Some(named.map_err(|why| format!("--camera {name}: {why}"))?)
             }
-            if let Some(id) = item.model_from(camera.eye) {
-                r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
-            }
-            if let Some(g) = &item.glow {
-                let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
-                stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
+        };
+        let cam = through.map_or(env.core_camera(), |(item, c)| c.at(&item.matrix));
+        let mut effects = trino_asset_pipeline::particles::EffectPlayback::default();
+        for _ in 0..(EFFECTS_FOR * 30.0) as u32 {
+            let seen = (cam.eye, 1.0);
+            let said = effects.step(&defs, &resolved.items, target, seen, 1.0 / 30.0);
+            if let Some(e) = said.into_iter().next() {
+                return Err(e);
             }
         }
-        effects.draw(&mut r);
-        r.end_frame();
+        let missing: Vec<LutId> = resolved
+            .post
+            .and_then(|p| p.grading)
+            .filter(|l| matches!(family, Family::Pc | Family::Web) && !r.has_lut(*l))
+            .into_iter()
+            .collect();
+        if let Some(l) = missing.first() {
+            return Err(format!(
+                "{label}: its grading LUT ({:#010x}) is not in the manifest",
+                l.0
+            ));
+        }
+        // The scene's lights this platform picks from the camera (issue #176).
+        let mut lamps = trino_core::LightPicker::new();
+        let (w, h) = r.internal_size();
+        let screen = trino_core::Vec2::new(w as f32, h as f32);
+        lamps.pick(
+            &trino_core::LightView::new(&cam, screen),
+            r.caps(),
+            f32::INFINITY,
+            resolved.light_sources(resolved.visible_cells(&cam, screen)),
+        );
+        for _ in 0..3 {
+            let c = env.clear;
+            r.begin_frame(Color::rgb(c[0], c[1], c[2]));
+            r.set_camera(&cam);
+            r.set_light(&env.core_light());
+            r.set_ambient_occlusion(env.core_ao().as_ref());
+            r.set_linear_light(env.core_linear_light().as_ref());
+            r.set_linear_blend(env.core_linear_blend().as_ref());
+            r.set_shadows(resolved.shadows.as_ref());
+            r.set_shadow_receivers(&resolved.receivers());
+            r.set_post(resolved.post.as_ref());
+            lamps.apply(&mut r);
+            stats.glows = 0;
+            for item in &resolved.items {
+                if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
+                    continue;
+                }
+                if let Some(id) = item.model_from(cam.eye) {
+                    r.draw_model_matrix(id, &item.matrix, Material::VertexLit, &item.params);
+                }
+                if let Some(g) = &item.glow {
+                    let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
+                    stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;
+                }
+            }
+            effects.draw(&mut r);
+            r.end_frame();
+        }
+        let t = r.frame_times();
+        stats.post_passes = t.post_passes;
+        stats.bloom_levels = t.bloom_levels;
+        let (w, h) = r.internal_size();
+        out.push((w, h, r.read_offscreen(), stats));
     }
-    let t = r.frame_times();
-    stats.post_passes = t.post_passes;
-    stats.bloom_levels = t.bloom_levels;
-    let (w, h) = r.internal_size();
-    Ok((w, h, r.read_offscreen(), stats))
+    Ok(out)
 }

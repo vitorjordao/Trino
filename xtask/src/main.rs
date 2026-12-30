@@ -321,6 +321,9 @@ commands:
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
                        when Blender is not installed
+  blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
+                       the reference character of docs/art/lamplighter: its
+                       models, its sheet, or every picture of its page
   blender castle64 | solid-eleven [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;
@@ -691,7 +694,12 @@ fn main() -> ExitCode {
             emulators::run(&repo_root(), &rest)
         }
         (Some("blender"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`lamplighter`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             blender::run(&repo_root(), &rest)
         }
         (Some("model"), _) => {

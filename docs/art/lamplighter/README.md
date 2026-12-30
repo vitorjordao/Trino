@@ -1,0 +1,89 @@
+# The lamplighter: the reference character
+
+Epic [#405](https://github.com/vitorjordao/Trino/issues/405) adds tools, checks and skills
+for character art. This page is how we know whether they help: one character, built from
+the same sheet every time, seen by the same cameras, with its defects written down.
+
+The **baseline** below was built before any tool of the epic existed (issue
+[#387](https://github.com/vitorjordao/Trino/issues/387)). Don't fix it: later versions are
+added beside it.
+
+- Sheet: [`art/lamplighter/sheet.png`](../../../art/lamplighter/sheet.png), drawn by
+  `tools/blender/lamplighter_sheet.py`, with its landmarks in `sheet.json`.
+- Models: `assets/shared/models/lamplighter/`, built from nothing by
+  `tools/blender/lamplighter.py`. Own work, no mesh from outside.
+- Scene: `scenes/lamplighter.scene.ron`, one copy of the character per camera.
+
+```
+cargo xtask blender lamplighter              # the models of the three targets (needs Blender)
+cargo xtask blender lamplighter --sheet      # the sheet again
+cargo xtask blender lamplighter --shots      # every picture, into target/lamplighter
+```
+
+## Baseline, 2026-12-30
+
+Made by an AI agent (Claude Opus 5.6) from the sheet, with the repository as it was and
+nothing from the epic: 8 rounds of build and look, 52 minutes. It had one unfair help: it
+read the script that draws the sheet, so its body sections and colors are exact.
+
+| | PC and Web | 3DS | N64 |
+|---|---|---|---|
+| Budget | 12 000 triangles, 90 joints | 1 500 triangles, 32 joints | 500 triangles, 12 rigid parts |
+| Triangles | 11 348 | 1 499 | 500 |
+| Joints | 85 | 31 | 12 |
+| Weights per vertex | 4 | 2 | 1 |
+| Baked size | 362 KB | 67 KB | 29 KB |
+| Worst foot slide, walk | 0.9 cm | 1.0 cm | 2.8 cm (limit 2.0) |
+| Worst foot slide, run | 0.7 cm | 0.3 cm | 5.6 cm (limit 2.0) |
+| N64 estimate per draw | | | 22.4 ms, 67 % of a 30 fps frame |
+
+Figures from `cargo xtask model inspect models/lamplighter[_3ds|_n64] --anim`. Clips: idle,
+walk, run, reach and sit everywhere; blink, speak and frown on the PC and the 3DS. There is
+no far N64 model (the issue asks for 250 triangles) and no texture on any target.
+
+| | PC and Web | 3DS | N64 |
+|---|---|---|---|
+| Whole | ![Whole, PC](baseline/pc_whole.png) | ![Whole, 3DS](baseline/3ds_whole.png) | ![Whole, N64](baseline/n64_whole.png) |
+| Face, half a metre | ![Face, half a metre, PC](baseline/pc_face.png) | ![Face, half a metre, 3DS](baseline/3ds_face.png) | ![Face, half a metre, N64](baseline/n64_face.png) |
+| Hand | ![Hand, PC](baseline/pc_hand.png) | ![Hand, 3DS](baseline/3ds_hand.png) | ![Hand, N64](baseline/n64_hand.png) |
+| Elbow bent | ![Elbow bent, PC](baseline/pc_elbow.png) | ![Elbow bent, 3DS](baseline/3ds_elbow.png) | ![Elbow bent, N64](baseline/n64_elbow.png) |
+| Back | ![Back, PC](baseline/pc_back.png) | ![Back, 3DS](baseline/3ds_back.png) | ![Back, N64](baseline/n64_back.png) |
+| Game size | ![Game size, PC](baseline/pc_game.png) | ![Game size, 3DS](baseline/3ds_game.png) | ![Game size, N64](baseline/n64_game.png) |
+| Side of the head | ![Side of the head, PC](baseline/pc_ears.png) | ![Side of the head, 3DS](baseline/3ds_ears.png) | ![Side of the head, N64](baseline/n64_ears.png) |
+| Run | ![Run, PC](baseline/pc_run.png) | ![Run, 3DS](baseline/3ds_run.png) | ![Run, N64](baseline/n64_run.png) |
+| Sit | ![Sit, PC](baseline/pc_sit.png) | ![Sit, 3DS](baseline/3ds_sit.png) | ![Sit, N64](baseline/n64_sit.png) |
+
+### What is wrong with it, most visible first
+
+**N64**
+- Coat: the background shows between its edge and the trousers; a gap opens at the back of
+  the waist in the run; seated, trousers and trim come through it.
+- Elbow: the bent forearm is a separate box that sticks out past the cuff.
+- Shoulders: a spike or a notch on top of the sleeves in walk, run and sit.
+- Hair: a cap, with a skin-colored hole on the right; the loose lock floats off the forehead.
+- Face: the nose is a flat wedge, there are no ears, and it can neither blink nor speak.
+- Hand: a pointed mitten with a spike for a thumb. The strap stops in mid-chest.
+
+**3DS**
+- Head: the right ear doesn't show and the left one is a slab; flat rectangles for eyes; the
+  brows stick out in profile.
+- Hand: a pointed mitten. Shoulders: puffed, with visible corners.
+- Sit: the front of the coat sticks out beside the knee like a stiff wing.
+
+**PC and Web**
+- Coat: a stiff bell in walk and run, with no folds and no lag; the back is flat.
+- Hair: a smooth helmet behind, thick slabs with gaps in front, a faceted outline.
+- Head: a boxy nose with a hard crease, plain ears, square creases round the eyes. In
+  `speak` the mouth is one dark hole.
+- Hand: no nails or knuckles, fingers almost fused, the thumb always out.
+- Elbow and shoulder: a clean bend with no bone in it; the cloth pinches at the armpits.
+- Legs: the crotch is a separate bowl; the boots are tubes with no sole or heel.
+- Walk and run: correct and stiff, the front hand held out as if for a handshake.
+
+### What cost the time
+
+- Torn shoulders, flipped faces and cloth going through legs took most of the rounds. No
+  tool reported any of them: each one was found by looking at a render.
+- `scene shot` draws every clip at its first frame, so motion had to be judged in Blender.
+- `model inspect` calls the PC model a "rigid skeleton" and doesn't say it has 4 weights.
+- The `blender-asset` skill still said 32 joints at most, everywhere.

@@ -171,17 +171,17 @@ fn emulator_and_blender_commands_reject_unknown_subcommands() {
             "usage: cargo xtask emulators setup ares|azahar",
         );
     }
-    for args in [
-        &["blender"][..],
-        &["blender", "render"],
-        &["blender", "lamplighter", "--shet"],
-    ] {
+    for args in [&["blender"][..], &["blender", "render"]] {
         assert_fails_with(&xtask(args), "usage: cargo xtask blender smoke");
     }
     // Neither needs Blender to be refused.
     assert_fails_with(
         &xtask(&["blender", "lamplighter", "wii"]),
         "unknown argument wii; usage: cargo xtask blender lamplighter",
+    );
+    assert_fails_with(
+        &xtask(&["blender", "lamplighter", "--shet"]),
+        "unknown argument --shet; usage: cargo xtask blender lamplighter",
     );
     assert_fails_with(
         &xtask(&["blender", "lamplighter", "--sheet", "--out", "x"]),

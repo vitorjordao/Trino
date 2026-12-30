@@ -885,3 +885,41 @@ bake_grading = true
 file = "tuning/platformer.tuning.ron"
 rust = "examples/platformer/src/tuning_gen.rs"
 live = true
+
+# ---- the lamplighter (issue #405's reference character) ----
+# Built from nothing by tools/blender/lamplighter.py after art/lamplighter/.
+# One character, three models: a scene entity takes the console ones as its
+# per-platform variants (scenes/lamplighter.scene.ron).
+[groups.lamplighter]
+
+[models.lamplighter]
+topology = { allow = ["inconsistent-orientation", "islands", "open-borders"], reason = "the baseline of issue #405, kept with its defects: docs/art/lamplighter" }
+file = "models/lamplighter/lamplighter.glb"
+mirror_x = true
+skinning = "smooth4"
+anim_fps = 20
+once = ["blink"]
+anim_compression = true
+ao = { strength = 0.3, distance = 0.12 }
+platforms = ["pc", "web"]
+groups = ["lamplighter"]
+
+[models.lamplighter_3ds]
+topology = { allow = ["inconsistent-orientation", "islands", "open-borders"], reason = "the baseline of issue #405, kept with its defects: docs/art/lamplighter" }
+file = "models/lamplighter/lamplighter_3ds.glb"
+mirror_x = true
+skinning = "smooth"
+anim_fps = 20
+once = ["blink"]
+anim_compression = true
+platforms = ["3ds"]
+groups = ["lamplighter"]
+
+[models.lamplighter_n64]
+topology = { profile = "rigid", allow = ["inconsistent-orientation", "open-borders"], reason = "the baseline of issue #405, kept with its defects: docs/art/lamplighter" }
+file = "models/lamplighter/lamplighter_n64.glb"
+mirror_x = true
+anim_fps = 20
+anim_compression = true
+platforms = ["n64"]
+groups = ["lamplighter"]

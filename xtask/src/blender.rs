@@ -10,13 +10,18 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
+//! `cargo xtask blender lamplighter [pc] [3ds] [n64] [--sheet | --shots]` — the
+//! reference character (issue #387): its models, its sheet or every picture of
+//! its page (`lamplighter.rs`).
+//!
 //! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
 //! headless and print one report: `smoke_test.py` builds a static prop and a
 //! rigid-part character, exports them and gates them with the engine's own bake
 //! (see the `blender-asset` skill), `smoke_measure.py` holds the measures to
 //! known sizes, `smoke_topo.py` the topology check to fixtures of one defect
 //! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels, and
-//! `smoke_body.py` every build of the base body to that check. Skips cleanly (exit 0) when Blender is absent, so
+//! `smoke_body.py` every build of the base body to that check. Skips cleanly
+//! (exit 0) when Blender is absent, so
 //! it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -71,9 +76,10 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["smoke", rest @ ..] => smoke(root, rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
+        ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
             );
             ExitCode::FAILURE
         }

@@ -24,6 +24,7 @@ pub mod anim;
 pub mod anim_compress;
 pub mod anim_graph;
 pub mod ao;
+pub mod art;
 pub mod audio;
 pub mod bake;
 pub mod collision;
@@ -54,6 +55,7 @@ pub mod ship;
 pub mod stamp;
 pub mod texture;
 pub mod tier;
+pub mod topology;
 pub mod tuning;
 pub mod ui;
 #[cfg(feature = "watch")]

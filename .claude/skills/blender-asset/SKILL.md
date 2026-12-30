@@ -1,9 +1,13 @@
 ---
 name: blender-asset
-description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid skeleton, 32 joints, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art.
+description: Build a low-poly 3D asset in Blender for Trino — static props or animated objects/characters — from blockout to a validated .glb in the manifest. Covers Trino's real limits (vertex colors, rigid or smooth skeleton, 32 joints on the consoles and 128 on the PC and the Web, N64 budgets), vertex-color painting, rigid-part animation, QA renders, glTF export and the `cargo xtask model inspect` acceptance gate. Use when modeling, coloring, rigging, animating or exporting any model for a Trino game, or when replacing a fake object with real art.
 ---
 
 # blender-asset: Blender → Trino
+
+Making a person, a creature or anything with a face or a bending limb? Start at the
+`character-art` skill (stages, base body, loops, checks); come back here for the export,
+the budgets and the manifest.
 
 Every rule here comes from the engine's actual bake (`crates/asset-pipeline/src/model.rs`)
 or from production lessons. **Follow the stages in order and do not skip the gates.**

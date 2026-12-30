@@ -522,9 +522,33 @@ float parameter), parameters (floats, bools, triggers) and transitions with cond
 simulate --script` plays it headless. Format and semantics: ADR 0034, the `animation`
 skill.
 
-**The gate:** `cargo xtask model inspect <file|models/x> [--submeshes] [--anim] [--compressed] [--json]` bakes a model exactly
-like the engine and reports triangles, joints, clips, bounds and the estimated N64 cost
+**The gate:** `cargo xtask model inspect <file|models/x> [--submeshes] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]` bakes a model exactly
+like the engine and reports triangles, joints, clips, bounds, topology and the estimated N64 cost
 per draw. On the N64 the budget is CPU and RSP time, not a triangle count.
+
+**Baked topology check:** `model inspect` welds vertices by position (so hard edges and UV seams
+never look like holes) and checks open borders, edges with three or more faces, disconnected
+islands, sliver triangles, doubled triangles (same vs. opposite winding) and inconsistent
+neighbour orientation, printing a one-line summary by default and every finding with `--topology`
+(what the profile calls an error fails with `--strict`). `prop`, for anything that does not bend:
+holes, extra islands and doubled triangles are errors, the rest warnings. `rigid`, for characters of
+rigid parts: islands are fine and so is an open end hidden inside another part of the same model;
+edges with three faces and flipped neighbours are errors too. `bends`: every check is an error,
+slivers too. Two-sided cards are a warning in all three. Without `--profile` or the manifest's, a
+model with no skeleton is a `prop`, a rigid skeleton `rigid`, a smooth one `bends`. A manifest entry
+may declare `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`: only
+`model inspect models/<name>` reads it, `allow` needs a `reason`, and it changes no baked byte and
+bakes nothing again. `xtask/tests/model_topology.rs` holds every shipped model to it, and fails on
+an `allow` that is no longer needed.
+
+**Engine renders of a single model:** `cargo xtask model shot <file|models/x> [--platform pc|n64|3ds|web] [--view front,side,back,three_quarter,top|az:el] [--camera x,y,z:tx,ty,tz:fov] [--size WxH] [--clip C --time S] [--material M] [--background r,g,b] [--out file.png] [--json]`
+draws one model alone with the engine's own headless `PcRenderer` (the exact `scene shot` path,
+byte for byte identical to a single-model scene), framing the model's posed bounds from `+Z` for
+`front` and stitching multiple views side by side into one PNG (default `target/model-shot/<name>.png`).
+A file given by path is baked with default options, a `models/<name>` with the manifest's.
+`--json` reports the camera, scale (`meters_per_pixel`) and bounds of each view; `--camera` takes
+that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
+`scene shot --time <seconds>` draws a scene's clips at the same moment.
 
 ## Fake objects
 
@@ -552,6 +576,16 @@ cargo xtask blender castle64     # rebuild castle64's Blender-authored models fr
 castle64's models
 (`tools/blender/castle64_models.py`) are the reference for budgeted props: only the faces
 a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
+
+## Art plans
+
+Multi-part models built across sessions can track their parts, references, triangle
+budgets, border contracts, quality gates and human approvals in `art/<name>/plan.ron`
+(see [art/README.md](../art/README.md)). Plans live outside `assets/`, so they never
+enter an asset bake or a release package. Blender's `tools/blender/art_tools.py`
+(`part_dump`) writes canonical part dumps under `target/art/<name>/parts/<part>.part.json`
+for fingerprinting, and `cargo xtask art status|check|review|approve|reopen` drives the
+workflow (moving an approved part back to `Review` whenever a vertex changes).
 
 ## Materials, impostors, particles, scenes
 

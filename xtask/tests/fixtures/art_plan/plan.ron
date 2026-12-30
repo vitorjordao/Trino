@@ -1,0 +1,30 @@
+// Fixture art plan for integration tests.
+(
+    model: "models/fixture_hero",
+    brief: "Tiny test character for xtask art CLI tests",
+    sheet: "art/fixture_hero/sheet.png",
+    targets: {
+        "pc": (triangles: 200, joints: 20),
+        "n64": (triangles: 60, joints: 8),
+    },
+    parts: [
+        // Head starts Todo until approved in tests.
+        (
+            name: "head",
+            refs: ["art/fixture_hero/ref/head.png"],
+            triangles: 40,
+            borders: { "neck": 8 },
+            gates: [Inspect],
+            state: Todo,
+        ),
+        (
+            name: "torso",
+            triangles: 80,
+            borders: { "neck": 8 },
+            gates: [Inspect, Topology],
+            needs: ["head"],
+            state: Todo,
+        ),
+    ],
+    origin: Original,
+)

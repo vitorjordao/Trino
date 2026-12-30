@@ -85,6 +85,10 @@ Adult and child of `body_tools.py`, 30 fps, the engine's own measure
 | child, `full` / `low` / `parts` | 0.60 m/s | 0.29 / 0.29 / 0.25 cm | 0.44 / 0.45 / 0.66 cm |
 | the adult's, fitted to the child's `low` | 0.60 m/s | 0.29 cm | 0.44 cm |
 
+The adult's walk on the three tiers, `full`, `low` and `parts` from the top (`rig_test.py` draws it):
+
+![One walk on three tiers](../art/humanoid-walk.png)
+
 One graph with a layer masked `"chest/*"` plays on both builds on each tier: the legs keep the walk,
 the arm waves.
 

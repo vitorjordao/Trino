@@ -5,7 +5,8 @@
 //! LAN addresses), four players and a spectator across mixed NATs, a forced
 //! relay, and a peer whose settings differ refused at the door.
 
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use trino_core::snapshot::{load_copy, save_copy, size_of_copy};
@@ -22,6 +23,10 @@ struct Synth {
     acc: [i64; 4],
     frame: u32,
     viewer: u8,
+    /// The hash at frame [`FRAMES`]. Part of the state: a rollback over it
+    /// takes it back, and a spectator that catches up several frames in one
+    /// call (a busy runner) does not step past it.
+    at_end: Option<u64>,
 }
 
 impl Game for Synth {
@@ -36,6 +41,9 @@ impl Game for Synth {
                 .wrapping_add((s.stick.x * 127.0) as i64 + s.button_bits() as i64 + i as i64);
         }
         self.frame += 1;
+        if self.frame == FRAMES {
+            self.at_end = self.state_hash();
+        }
     }
     fn render(&mut self, _: &mut dyn Renderer) {}
     fn state_hash(&self) -> Option<u64> {
@@ -136,6 +144,7 @@ fn play(
     cfg: NetConfig,
     watch: bool,
     policy: RoutePolicy,
+    playing: &AtomicUsize,
 ) -> Result<Outcome, String> {
     let mut sock = UdpSocket::over(io);
     let at = MeetAt::Lobby {
@@ -152,9 +161,9 @@ fn play(
         acc: [0; 4],
         frame: 0,
         viewer: 0,
+        at_end: None,
     };
     let mut host = Host(HostedPlayers::new());
-    let mut at_end = None;
     let t0 = Instant::now();
     loop {
         let f = s.current_frame() + cfg.input_delay as i32;
@@ -164,16 +173,18 @@ fn play(
             input(m.seat, f)
         };
         s.frame(&mut g, &mut host, &mut Mute, &local);
-        if g.frame == FRAMES && at_end.is_none() {
-            at_end = g.state_hash();
-        }
         if let NetState::Desynced { frame, .. } = s.state() {
             return Err(format!("seat {}: desync at {frame}", m.seat));
         }
         if g.frame >= FRAMES && s.confirmed_frame() >= FRAMES as i32 - 1 {
-            // Keep answering a while: the others may still need us.
-            let until = Instant::now() + Duration::from_millis(600);
+            // Keep answering until everybody is there (a slow machine still
+            // needs our frames), and a while more for the last ones' acks.
+            playing.fetch_sub(1, Ordering::SeqCst);
+            let mut until = Instant::now() + Duration::from_millis(600);
             while Instant::now() < until {
+                if playing.load(Ordering::SeqCst) > 0 && t0.elapsed() < Duration::from_secs(60) {
+                    until = Instant::now() + Duration::from_millis(600);
+                }
                 let f = s.current_frame() + cfg.input_delay as i32;
                 s.frame(&mut g, &mut host, &mut Mute, &input(m.seat, f));
                 std::thread::sleep(Duration::from_millis(2));
@@ -187,7 +198,7 @@ fn play(
     }
     Ok(Outcome {
         seat: m.seat,
-        hash: at_end.unwrap_or(0),
+        hash: g.at_end.ok_or("no hash at the last frame")?,
         viewer: g.viewer,
         links: routes.get(),
     })
@@ -204,17 +215,19 @@ fn session(
     // order (seats follow it); wait for each machine's first lobby datagram
     // before spawning the next so scheduler jitter cannot swap seats.
     let (watchers, players): (Vec<_>, Vec<_>) = machines.into_iter().partition(|(_, watch)| *watch);
+    let playing = Arc::new(AtomicUsize::new(players.len() + watchers.len()));
     let (tx, rx) = mpsc::channel();
     let mut threads = Vec::new();
     for (io, watch) in watchers.into_iter().chain(players) {
-        let tx = tx.clone();
+        let (tx, playing) = (tx.clone(), playing.clone());
         let (jtx, jrx) = mpsc::channel();
         let io = JoinOrder {
             io,
             joined: Some(jtx),
         };
         threads.push(std::thread::spawn(move || {
-            tx.send(play(io, lobby, cfg, watch, policy)).unwrap();
+            tx.send(play(io, lobby, cfg, watch, policy, &playing))
+                .unwrap();
         }));
         let _ = jrx.recv();
     }

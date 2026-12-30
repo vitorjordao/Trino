@@ -334,6 +334,10 @@ pub struct Caps {
     /// profile and the Web; `false` on the consoles and the PC's console
     /// profiles, where [`crate::Renderer::toon`] returns [`crate::LayersId::NONE`].
     pub toon: bool,
+    /// Most spring chains that move on one character
+    /// ([`crate::Renderer::pose_springs`], issue #399, ADR 0114); the model's
+    /// others stay as posed. 0 on the N64, whose limbs are rigid parts.
+    pub max_spring_chains: u8,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -484,6 +488,7 @@ impl Caps {
         sprite_filter: false,
         cursor_control: false,
         toon: false,
+        max_spring_chains: 0,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -564,6 +569,7 @@ impl Caps {
         sprite_filter: false,
         cursor_control: false,
         toon: false,
+        max_spring_chains: 2,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -578,6 +584,7 @@ impl Caps {
         crowd_percent: 200,
         particle_percent: 200,
         anim_layers: crate::anim::AnimLayers::MAX,
+        max_spring_chains: 4,
         ..Caps::N3DS
     };
 
@@ -643,6 +650,7 @@ impl Caps {
         sprite_filter: true,
         cursor_control: true,
         toon: true,
+        max_spring_chains: 16,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -712,6 +720,7 @@ impl Caps {
         sprite_filter: true,
         cursor_control: true,
         toon: true,
+        max_spring_chains: 16,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔
@@ -738,6 +747,7 @@ impl Caps {
             crowd_percent: table.crowd_percent,
             particle_percent: table.particle_percent,
             anim_layers: table.anim_layers,
+            max_spring_chains: table.max_spring_chains,
             ..self
         }
     }
@@ -1028,6 +1038,7 @@ mod tests {
                 crowd_percent: 100,
                 particle_percent: 100,
                 anim_layers: Caps::N3DS.anim_layers,
+                max_spring_chains: Caps::N3DS.max_spring_chains,
                 ..n
             },
             Caps::N3DS

@@ -176,6 +176,7 @@ they read just as well for people. Each one is the most detailed source for its 
 | [0111](adr/0111-projects-of-thousands-of-assets.md) | The editor on projects of thousands of assets: the Assets tab lays out the cards in view and keeps its list, pictures are made when shown, and meshes go to the graphics card when a view draws them |
 | [0112](adr/0112-references-follow-renames-and-moves.md) | A rename or a move takes the references along, in one undo step; what is ambiguous is refused; other files are named, not written |
 | [0113](adr/0113-pipelines-at-first-use.md) | A pipeline is built by the first draw that binds it, not with its whole family; the Web's warm-up hands over one step after a frame and waits for the browser; the Web asks for what the current settings draw |
+| [0114](adr/0114-helper-and-spring-joints.md) | Helper joints (`TMDL HLPR`, twist and bend correctives after foot IK on PC and Web) and spring joints (`TMDL SPRG`, `Springs<N>`, `Renderer::pose_springs`, presentation-only Verlet chains with body colliders on PC, Web and 3DS) |
 | [0116](adr/0116-standard-humanoid.md) | One humanoid skeleton with VRM 1.0's names on three tiers, weights by rule, clips by code; `anim fit` takes a clip to other proportions with the feet planted; nothing at run time |
 
 ## Plans and history

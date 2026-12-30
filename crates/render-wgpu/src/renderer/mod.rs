@@ -3596,7 +3596,11 @@ impl PcRenderer {
                         );
                     }
                 }
-                m.layout(&tmdl)
+                // (A console's bake has no helper joints, ADR 0114.)
+                match self.profile.is_native() {
+                    true => m.layout(&tmdl),
+                    false => m.without_helpers().layout(&tmdl),
+                }
             }
             Err(e) => panic!("mesh {id:?}: invalid TMDL blob: {e:?}"),
         };
@@ -11025,8 +11029,8 @@ impl Renderer for PcRenderer {
         joints: &[Mat34],
         bounds: Option<(trino_core::Vec3, trino_core::Vec3)>,
     ) -> Option<trino_core::AnimRef> {
-        // The console profiles take none, as their consoles.
-        if !self.profile.is_native() {
+        // (As the N64: its profile takes none.)
+        if self.profile == SimProfile::N64 {
             return None;
         }
         let (tmdl, layout) = self.meshes.get(&model.0)?;

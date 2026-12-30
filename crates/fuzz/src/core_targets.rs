@@ -102,6 +102,56 @@ pub fn tmdl(data: &[u8]) {
     }
     keep((mesh.submesh_draws(), layout.submesh_count()));
     keep(mesh.ik_chains());
+    keep(mesh.helper_count());
+    keep(mesh.without_helpers().helper_count());
+    if let Some(rig) = mesh.spring_rig() {
+        keep((
+            rig.skel_joints(),
+            rig.collider_count(),
+            rig.chain_count(),
+            rig.moving_joints(),
+        ));
+        for i in 0..rig.collider_count() {
+            keep(rig.collider(i));
+        }
+        for c in rig.chains() {
+            keep((
+                c.collider_mask,
+                c.stiffness,
+                c.gravity,
+                c.drag,
+                c.radius,
+                c.joints().len(),
+            ));
+            for k in 0..c.joints().len() {
+                keep(c.segment(k));
+            }
+        }
+        let mut joints = [Mat34::IDENTITY; trino_core::render3d::POSE_JOINTS];
+        let n = mesh.pose_world(None, &mut joints);
+        if n == rig.skel_joints() {
+            let mut s = trino_core::anim::Springs::<16>::new();
+            s.update(
+                &rig,
+                &mut joints[..n],
+                &Mat34::IDENTITY,
+                trino_core::Vec3::new(0.2, 0.0, 0.0),
+                1.0 / 60.0,
+            );
+            s.update(
+                &rig,
+                &mut joints[..n],
+                &Mat34::from_trs(
+                    trino_core::Vec3::new(0.1, 0.0, 0.0),
+                    trino_core::Quat::IDENTITY,
+                    trino_core::Vec3::ONE,
+                ),
+                trino_core::Vec3::ZERO,
+                1.0 / 30.0,
+            );
+            keep(joints[0]);
+        }
+    }
     for k in mesh.markers() {
         keep(mesh.marker(k.name));
         keep(mesh.marker_world(k.name, None, &Mat34::IDENTITY));

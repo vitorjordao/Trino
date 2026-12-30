@@ -338,7 +338,7 @@ def _torso(q, t, tier):
     for k in range(len(rings) - 1):
         z = 0.5 * (rows[k][0] + rows[k + 1][0])
         nm = ("pelvis" if z < lm["waist"][2] - 0.04 * t["body_scale"] else "waist" if z < lm["waist"][2] + 0.05 * t["body_scale"]
-              else "neck" if k == len(rings) - 2 else "chest")
+              else "neck" if k == len(rings) - 2 and tier == "full" else "chest")
         for i in range(n):
             if lo <= k < hi and any((i - h) % n < hc for h in holes.values()):
                 continue

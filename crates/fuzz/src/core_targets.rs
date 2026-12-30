@@ -102,6 +102,8 @@ pub fn tmdl(data: &[u8]) {
     }
     keep((mesh.submesh_draws(), layout.submesh_count()));
     keep(mesh.ik_chains());
+    keep(mesh.helper_count());
+    keep(mesh.without_helpers().helper_count());
     for k in mesh.markers() {
         keep(mesh.marker(k.name));
         keep(mesh.marker_world(k.name, None, &Mat34::IDENTITY));

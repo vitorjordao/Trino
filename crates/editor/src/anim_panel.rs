@@ -90,6 +90,9 @@ pub struct AnimPanel {
     pub metrics: Vec<ClipMetrics>,
     /// Move the preview by the clip's root track (root motion).
     pub follow_root: bool,
+    /// Evaluate TMDL `HLPR` helper joints in the preview (toggle off to compare,
+    /// issue #396).
+    pub helpers: bool,
     /// Name of the event "Add at playhead" adds.
     pub new_event: String,
     /// Foot IK preview (issue #65): the ground under the model — a slope
@@ -149,6 +152,7 @@ impl Default for AnimPanel {
             pose_for: None,
             metrics: Vec::new(),
             follow_root: true,
+            helpers: true,
             new_event: "foot_l".into(),
             ik_ground: false,
             ik_slope: 12.0,
@@ -800,6 +804,7 @@ fn preview(
     let id = ModelId(trino_core::asset_id(model));
     // Foot IK onto the preview's ground, by the previewed platform's tier.
     let ik = (a.ik_ground, a.ik_slope, a.ik_step, a.ik_force);
+    let helpers_on = a.helpers;
     let tmdl = app.project.models.get(model).map(|m| m.tmdl.clone());
     let ground = move |q: trino_core::Vec3| {
         // The model's left is +X: the step is under its left foot.
@@ -874,6 +879,31 @@ fn preview(
                     Some(r.push_pose(&p.with_ik(ik)))
                 }
                 (None, a0) => a0,
+            };
+            // Helpers toggle (issue #396): when off, pose without `HLPR` and
+            // push via `push_joint_pose` so the user can compare on vs off.
+            let anim = if !helpers_on
+                && let Some(mesh) = tmdl.as_deref().and_then(|t| Mesh::from_tmdl(t).ok())
+                && mesh.helper_count() > 0
+            {
+                let mut w = [trino_core::Mat34::IDENTITY; trino_core::POSE_JOINTS];
+                let n = match (layered, anim) {
+                    (Some(p), a0) => {
+                        let ik = a0.map_or(trino_core::anim::IkPose::NONE, |x| x.ik);
+                        let table = [p.with_ik(ik)];
+                        let slot = AnimRef {
+                            pose: 1,
+                            ..a0.unwrap_or_else(|| AnimRef::new(ClipId(0), 0.0))
+                        };
+                        mesh.without_helpers()
+                            .with_poses(&table)
+                            .pose_world(Some(slot), &mut w)
+                    }
+                    (None, a0) => mesh.without_helpers().pose_world(a0, &mut w),
+                };
+                r.push_joint_pose(id, &w[..n], None).or(anim)
+            } else {
+                anim
             };
             // Onion skin: earlier frames, fainter the older.
             for k in (1..=ghosts as i32).rev() {
@@ -996,6 +1026,31 @@ fn mask_overlay(
     {
         g.mask_pick = Some((j, ui.input(|i| i.modifiers.shift)));
     }
+}
+
+/// Helper joints toggle (issue #396): switch `HLPR` on or off to compare.
+fn helpers_ui(ui: &mut egui::Ui, a: &mut AnimPanel, count: usize) {
+    theme::component(
+        ui,
+        "anim-helpers",
+        icon::SLIDERS,
+        c::MODEL,
+        "Helpers",
+        |ui| {
+            if count == 0 {
+                ui.label(
+                    RichText::new(
+                        "No helper rules: [models.<name>.helpers] or humanoid_helpers = true",
+                    )
+                    .size(11.0)
+                    .color(c::TEXT_FAINT),
+                );
+                return;
+            }
+            ui.checkbox(&mut a.helpers, format!("Apply helper joints ({count})"))
+                .on_hover_text("Toggle HLPR twist/bend corrective rules on or off to compare");
+        },
+    );
 }
 
 /// The Foot IK preview's ground and tier (both modes).
@@ -1179,14 +1234,15 @@ fn controls(
         },
     );
 
-    let chains = app
+    let (chains, helper_count) = app
         .project
         .models
         .get(model)
         .and_then(|m| Mesh::from_tmdl(&m.tmdl).ok())
-        .is_some_and(|m| m.ik_chains().is_some());
+        .map_or((false, 0), |m| (m.ik_chains().is_some(), m.helper_count()));
     let a = &mut app.anim;
     ik_ui(ui, a, chains);
+    helpers_ui(ui, a, helper_count);
     theme::component(ui, "anim-view", icon::EYE, c::TEXT, "View", |ui| {
         ui.checkbox(&mut a.grid, "Ground grid");
         theme::prop(ui, "Onion skin", |ui| {
@@ -1522,14 +1578,15 @@ fn graph_mode(
             if let Some(g) = app.anim.graph.as_mut() {
                 changed = gp::controls(ui, g, clips);
             }
-            let chains = app
+            let (chains, helper_count) = app
                 .project
                 .models
                 .get(model)
                 .and_then(|m| Mesh::from_tmdl(&m.tmdl).ok())
-                .is_some_and(|m| m.ik_chains().is_some());
+                .map_or((false, 0), |m| (m.ik_chains().is_some(), m.helper_count()));
             let a = &mut app.anim;
             ik_ui(ui, a, chains);
+            helpers_ui(ui, a, helper_count);
             theme::component(ui, "graph-play", icon::TIMER, c::TEXT, "Playback", |ui| {
                 ui.horizontal(|ui| {
                     for (p, label) in [

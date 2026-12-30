@@ -646,7 +646,7 @@ fn axis_quat(axis: usize, angle: f32) -> Quat {
 /// given by its basis), by Shepperd's method: branch on the largest of
 /// `w, x, y, z` so the divisor is never small.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
+pub(crate) fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     let (m00, m01, m02) = (x.x, y.x, z.x);
     let (m10, m11, m12) = (x.y, y.y, z.y);
     let (m20, m21, m22) = (x.z, y.z, z.z);

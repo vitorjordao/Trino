@@ -141,6 +141,9 @@ pub use pose_cache::{POSE_CACHE_ENTRIES, PoseCache, PoseCacheEntry};
 ///   joint that owns vertices, in that joint's space at the bind pose. `u32
 ///   count`, then per entry `u8 joint, min f32*3, max f32*3`
 ///   ([`Mesh::joint_bounds`]). Not read by the T&L.
+/// - `HLPR` (issue #396, ADR 0114, after `SKEL`): helper joint rules
+///   (twist and bend correctives) evaluated after clips, layers and foot IK.
+///   Compiled out of N64 (`target_os = "none"`), skipped by older readers.
 pub const TMDL_MAGIC: &[u8; 4] = b"TMDL";
 
 /// The body of the first section `tag` of a TMDL blob, if any (sections
@@ -314,6 +317,10 @@ struct Skeleton<'a> {
     compressed: bool,
     /// Foot IK chains (`IKCH`; `legs == 0`: none).
     ik: crate::anim::ik::Chains,
+    /// Helper joint rules (`HLPR`, issue #396): evaluated after clips, layers
+    /// and foot IK. Compiled out of N64 (`target_os = "none"`).
+    #[cfg(not(target_os = "none"))]
+    helpers: &'a [u8],
     /// The renderer's pose table this frame ([`Mesh::with_poses`]): what
     /// an [`AnimRef::pose`] slot points at. Empty: every pose is its
     /// `AnimRef`'s three clips.
@@ -492,6 +499,8 @@ struct SkeletonLayout {
     clip_count: usize,
     compressed: bool,
     ik: crate::anim::ik::Chains,
+    #[cfg(not(target_os = "none"))]
+    helpers: Span,
 }
 
 /// A byte range of the blob.
@@ -851,6 +860,18 @@ impl<'a> Mesh<'a> {
                     }
                     mesh.joint_bounds = body;
                 }
+                b"HLPR" => {
+                    #[cfg(not(target_os = "none"))]
+                    {
+                        let Some(skel) = mesh.skeleton.as_mut() else {
+                            return Err(MeshError::BadSection);
+                        };
+                        if !crate::anim::helpers::check(body, skel.joint_count) {
+                            return Err(MeshError::BadSection);
+                        }
+                        skel.helpers = body;
+                    }
+                }
                 _ => {} // unknown section: skip
             }
             at = body_at + len;
@@ -881,6 +902,8 @@ impl<'a> Mesh<'a> {
                 clip_count: k.clip_count,
                 compressed: k.compressed,
                 ik: k.ik,
+                #[cfg(not(target_os = "none"))]
+                helpers: span(k.helpers),
             }),
             uvs: self.uvs.map(|u| span(u.as_flattened())),
             texture: self.texture,
@@ -918,6 +941,8 @@ impl<'a> Mesh<'a> {
                 clip_count: k.clip_count,
                 compressed: k.compressed,
                 ik: k.ik,
+                #[cfg(not(target_os = "none"))]
+                helpers: k.helpers.get(blob),
                 poses: &[],
                 cache: &[],
                 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -974,6 +999,7 @@ impl<'a> Mesh<'a> {
             clip_count: k.clip_count,
             compressed: k.compressed,
             ik: k.ik,
+            helpers: span(k.helpers),
         });
         // Where `with_markers` looks for them: after everything else.
         let named = (*self).with_markers(blob);
@@ -1016,7 +1042,9 @@ impl<'a> Mesh<'a> {
         if self.positions.is_empty() && self.vertex_count > 0 {
             // (`without_vertices` keeps them after these.)
             at = self.submeshes.as_flattened().len()
-                + self.skeleton.map_or(0, |k| k.joints.len() + k.clips.len());
+                + self
+                    .skeleton
+                    .map_or(0, |k| k.joints.len() + k.clips.len() + k.helpers.len());
         }
         while blob.len() >= at + 8 {
             let len = rd_u32(blob, at + 4) as usize;
@@ -1216,6 +1244,8 @@ impl<'a> Mesh<'a> {
             clip_count: 0,
             compressed: false,
             ik: crate::anim::ik::Chains::default(),
+            #[cfg(not(target_os = "none"))]
+            helpers: &[],
             poses: &[],
             cache: &[],
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -1706,6 +1736,10 @@ impl<'a> Mesh<'a> {
             };
             crate::anim::ik::solve(out, j_count, &parent, &skel.ik, a.ik);
         }
+        #[cfg(not(target_os = "none"))]
+        if !skel.helpers.is_empty() {
+            crate::anim::helpers::solve(out, skel.joints, j_count, skel.helpers);
+        }
         j_count
     }
 
@@ -1814,6 +1848,10 @@ impl<'a> Mesh<'a> {
             if !pose.slope.is_flat() {
                 crate::anim::ik::align_feet(out, j_count, &parent, &skel.ik, pose.slope);
             }
+        }
+        #[cfg(not(target_os = "none"))]
+        if !skel.helpers.is_empty() {
+            crate::anim::helpers::solve(out, skel.joints, j_count, skel.helpers);
         }
         j_count
     }
@@ -2023,6 +2061,30 @@ impl<'a> Mesh<'a> {
     /// The model's foot IK chains (`IKCH`).
     pub fn ik_chains(&self) -> Option<crate::anim::ik::Chains> {
         self.skeleton.map(|s| s.ik).filter(|c| c.legs > 0)
+    }
+
+    /// Number of helper joint rules (`HLPR`, issue #396); 0 without helpers
+    /// or on the N64.
+    pub fn helper_count(&self) -> usize {
+        #[cfg(not(target_os = "none"))]
+        {
+            self.skeleton
+                .map_or(0, |s| crate::anim::helpers::count(s.helpers))
+        }
+        #[cfg(target_os = "none")]
+        {
+            0
+        }
+    }
+
+    /// This mesh with its helper joint rules disabled (for side-by-side
+    /// comparison in tools and tests).
+    pub fn without_helpers(mut self) -> Mesh<'a> {
+        #[cfg(not(target_os = "none"))]
+        if let Some(s) = &mut self.skeleton {
+            s.helpers = &[];
+        }
+        self
     }
 
     /// Clip byte offset + the two frames around `time` and the blend factor

@@ -283,6 +283,16 @@ pub struct ModelDecl {
     /// (glTF node) name.
     #[serde(default)]
     pub ik: Option<crate::model::IkDecl>,
+    /// Helper joint rules (TMDL `HLPR`, issue #396, ADR 0114): keyed by helper
+    /// joint name (`twist` or `bend`). Baked for the PC and the Web only.
+    #[serde(default)]
+    pub helpers: BTreeMap<String, crate::model::HelperDecl>,
+    /// Apply ready-made helper rules for standard VRM 1.0 humanoid helper
+    /// joints present in the skeleton (`twist_forearm_l/r`, `twist_upperarm_l/r`,
+    /// `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`, `help_shoulder_l/r`).
+    /// Explicit rules in [`helpers`](Self::helpers) override them.
+    #[serde(default)]
+    pub humanoid_helpers: bool,
     /// Mirror X (`S = diag(-1, 1, 1)`) when baking a right-handed glTF into
     /// Trino's left-handed world (+X right, +Y up, +Z forward, issue #171):
     /// negates positions and normals along X, flips triangle winding, mirrors
@@ -347,6 +357,7 @@ impl ModelDecl {
     pub fn options_for(&self, platform: Platform, name: &str) -> crate::model::ModelOptions {
         let mut opts = self.options();
         opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
+        opts.bake_helpers = matches!(platform, Platform::Pc | Platform::Web);
         opts
     }
 
@@ -367,6 +378,8 @@ impl ModelDecl {
         opts.root_motion = self.root_motion.clone();
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
         opts.ik = self.ik.clone();
+        opts.helpers = self.helpers.clone();
+        opts.humanoid_helpers = self.humanoid_helpers;
         opts.mirror_x = self.mirror_x;
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();

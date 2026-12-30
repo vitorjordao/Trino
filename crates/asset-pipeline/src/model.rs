@@ -366,6 +366,9 @@ pub struct MeshData {
     /// Foot IK chains (`IKCH`): the pelvis joint (or none) and up to two
     /// legs of `[hip, knee, foot]` joints.
     pub ik: Option<(Option<u8>, Vec<[u8; 3]>)>,
+    /// Helper joint rules (`HLPR`, issue #396): twist and bend correctives
+    /// evaluated after clips, layers and foot IK.
+    pub helpers: Vec<HelperRuleData>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
     pub colors: Vec<[u8; 4]>,
@@ -459,6 +462,13 @@ impl MeshData {
         }
         for m in &mut self.markers {
             mirror_rows(&mut m.local);
+        }
+        for h in &mut self.helpers {
+            if let HelperRuleData::Bend { at, .. } = h {
+                for (_, off) in at {
+                    off[0] = neg(off[0]);
+                }
+            }
         }
         if let Some(skel) = &mut self.skeleton {
             for j in &mut skel.joints {
@@ -628,6 +638,76 @@ impl MeshData {
         Ok(body)
     }
 
+    /// The `HLPR` body: helper joint rules checked against the format's limits.
+    fn encode_helpers(&self, joints: usize) -> Result<Vec<u8>, String> {
+        use trino_core::anim::helpers::{
+            BEND_FLAG_SCALE, KIND_BEND, KIND_TWIST, MAX_BEND_KEYS, MAX_HELPERS,
+        };
+        if self.helpers.len() > MAX_HELPERS {
+            return Err(format!(
+                "{} helper rules exceed the engine limit of {MAX_HELPERS}",
+                self.helpers.len()
+            ));
+        }
+        let mut body = (self.helpers.len() as u32).to_le_bytes().to_vec();
+        for rule in &self.helpers {
+            match rule {
+                HelperRuleData::Twist {
+                    target,
+                    from,
+                    axis,
+                    share,
+                } => {
+                    body.push(KIND_TWIST);
+                    body.push(*target);
+                    body.push(*from);
+                    body.push(*axis as u8);
+                    put_f32s(&mut body, &[*share]);
+                }
+                HelperRuleData::Bend {
+                    target,
+                    from,
+                    at,
+                    scale,
+                } => {
+                    if at.is_empty() || at.len() > MAX_BEND_KEYS {
+                        return Err(format!(
+                            "bend helper has {} angle keys (expected 1..={MAX_BEND_KEYS})",
+                            at.len()
+                        ));
+                    }
+                    if scale.len() > MAX_BEND_KEYS {
+                        return Err(format!(
+                            "bend helper has {} scale keys (expected 0..={MAX_BEND_KEYS})",
+                            scale.len()
+                        ));
+                    }
+                    let flags = if scale.is_empty() { 0 } else { BEND_FLAG_SCALE };
+                    body.push(KIND_BEND);
+                    body.push(*target);
+                    body.push(*from);
+                    body.push(flags);
+                    body.push(at.len() as u8);
+                    body.push(scale.len() as u8);
+                    for (ang, off) in at {
+                        put_f32s(&mut body, &[*ang, off[0], off[1], off[2]]);
+                    }
+                    for (ang, sc) in scale {
+                        put_f32s(&mut body, &[*ang, sc[0], sc[1], sc[2]]);
+                    }
+                }
+            }
+        }
+        if !trino_core::anim::helpers::check(&body, joints) {
+            return Err(
+                "helpers: invalid rule (out-of-range joint, self-driving, chained helper, \
+                 unsorted angles, or non-finite value)"
+                    .into(),
+            );
+        }
+        Ok(body)
+    }
+
     /// Serialize to TMDL (base arrays + `SKEL`/`ANIM` + `BNDS`).
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         if self.positions.is_empty() {
@@ -678,6 +758,10 @@ impl MeshData {
                     body.extend_from_slice(l);
                 }
                 section(&mut blob, b"IKCH", &body);
+            }
+            if !self.helpers.is_empty() {
+                let body = self.encode_helpers(skel.joints.len())?;
+                section(&mut blob, b"HLPR", &body);
             }
             if self.wide.iter().any(|r| r[3..].iter().any(|&w| w != 0)) {
                 if self.wide.len() != self.positions.len() {
@@ -1074,6 +1158,15 @@ pub struct ModelOptions {
     pub anim_compression: Option<crate::anim_compress::Bounds>,
     /// Foot IK chains by joint name (`IKCH`).
     pub ik: Option<IkDecl>,
+    /// Explicit helper joint rules by helper joint name (`HLPR`, issue #396).
+    pub helpers: std::collections::BTreeMap<String, HelperDecl>,
+    /// Add ready-made helper rules for standard VRM 1.0 humanoid helper names
+    /// present in the skeleton (`twist_forearm_l/r`, `twist_upperarm_l/r`,
+    /// `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`, `help_shoulder_l/r`).
+    /// Explicit rules in [`helpers`](Self::helpers) override them.
+    pub humanoid_helpers: bool,
+    /// Whether this target bakes `HLPR` (PC and Web: `true`; consoles: `false`).
+    pub bake_helpers: bool,
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
@@ -1112,6 +1205,9 @@ impl Default for ModelOptions {
             events: Default::default(),
             anim_compression: None,
             ik: None,
+            helpers: Default::default(),
+            humanoid_helpers: false,
+            bake_helpers: true,
             mirror_x: false,
             submeshes: false,
             textures: Default::default(),
@@ -1147,6 +1243,161 @@ pub struct IkDecl {
     pub left: Option<[String; 3]>,
     #[serde(default)]
     pub right: Option<[String; 3]>,
+}
+
+/// One helper joint rule in `[models.<name>.helpers]` (issue #396, ADR 0114).
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+pub enum HelperDecl {
+    /// Extract a share of `from`'s local twist around `axis` (`"x"|"y"|"z"`).
+    Twist {
+        from: String,
+        axis: String,
+        share: f32,
+    },
+    /// Look up `from`'s bend angle (degrees) for a local translation offset
+    /// (cm) and an optional scale multiplier.
+    Bend {
+        from: String,
+        at: Vec<(f32, [f32; 3])>,
+        #[serde(default)]
+        scale: Vec<(f32, [f32; 3])>,
+    },
+}
+
+impl HelperDecl {
+    pub fn from_joint(&self) -> &str {
+        match self {
+            HelperDecl::Twist { from, .. } | HelperDecl::Bend { from, .. } => from,
+        }
+    }
+}
+
+/// Resolved helper joint rule ready to bake into TMDL `HLPR`.
+#[derive(Clone, Debug, PartialEq)]
+pub enum HelperRuleData {
+    Twist {
+        target: u8,
+        from: u8,
+        axis: trino_core::anim::helpers::TwistAxis,
+        share: f32,
+    },
+    Bend {
+        target: u8,
+        from: u8,
+        /// `(angle_rad, offset_m)` strictly ascending by angle.
+        at: Vec<(f32, [f32; 3])>,
+        /// Optional `(angle_rad, scale)` strictly ascending by angle.
+        scale: Vec<(f32, [f32; 3])>,
+    },
+}
+
+/// Ready-made rules for standard VRM 1.0 humanoid helper joints (`humanoid_helpers = true`).
+pub fn humanoid_helper_rules() -> Vec<(&'static str, HelperDecl)> {
+    let twist = |from: &str, share: f32| HelperDecl::Twist {
+        from: from.into(),
+        axis: "x".into(),
+        share,
+    };
+    let bend = |from: &str, at: &[(f32, [f32; 3])]| HelperDecl::Bend {
+        from: from.into(),
+        at: at.to_vec(),
+        scale: Vec::new(),
+    };
+    vec![
+        ("twist_forearm_l", twist("leftHand", 0.5)),
+        ("twist_forearm_r", twist("rightHand", 0.5)),
+        ("twist_upperarm_l", twist("leftUpperArm", -0.5)),
+        ("twist_upperarm_r", twist("rightUpperArm", -0.5)),
+        (
+            "help_elbow_l",
+            bend(
+                "leftLowerArm",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, -0.8, 0.4]),
+                    (150.0, [0.0, -1.6, 0.9]),
+                ],
+            ),
+        ),
+        (
+            "help_elbow_r",
+            bend(
+                "rightLowerArm",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, -0.8, 0.4]),
+                    (150.0, [0.0, -1.6, 0.9]),
+                ],
+            ),
+        ),
+        (
+            "help_knee_l",
+            bend(
+                "leftLowerLeg",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, 0.4, 0.8]),
+                    (150.0, [0.0, 0.8, 1.5]),
+                ],
+            ),
+        ),
+        (
+            "help_knee_r",
+            bend(
+                "rightLowerLeg",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, 0.4, 0.8]),
+                    (150.0, [0.0, 0.8, 1.5]),
+                ],
+            ),
+        ),
+        (
+            "help_wrist_l",
+            bend(
+                "leftHand",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (60.0, [0.0, -0.3, 0.2]),
+                    (90.0, [0.0, -0.5, 0.4]),
+                ],
+            ),
+        ),
+        (
+            "help_wrist_r",
+            bend(
+                "rightHand",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (60.0, [0.0, -0.3, 0.2]),
+                    (90.0, [0.0, -0.5, 0.4]),
+                ],
+            ),
+        ),
+        (
+            "help_shoulder_l",
+            bend(
+                "leftUpperArm",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, 0.8, 0.0]),
+                    (150.0, [0.0, 1.4, 0.0]),
+                ],
+            ),
+        ),
+        (
+            "help_shoulder_r",
+            bend(
+                "rightUpperArm",
+                &[
+                    (0.0, [0.0, 0.0, 0.0]),
+                    (90.0, [0.0, 0.8, 0.0]),
+                    (150.0, [0.0, 1.4, 0.0]),
+                ],
+            ),
+        ),
+    ]
 }
 
 /// Convert a model master into a TMDL blob with default options.
@@ -1285,6 +1536,9 @@ pub fn apply_clip_meta(data: &mut MeshData, opts: &ModelOptions) -> Result<(), S
         }
         data.ik = Some((pelvis, legs));
     }
+    if opts.bake_helpers && (!opts.helpers.is_empty() || opts.humanoid_helpers) {
+        resolve_helpers(data, opts)?;
+    }
     if opts.root_motion.is_empty() && opts.events.is_empty() {
         return Ok(());
     }
@@ -1338,6 +1592,147 @@ pub fn apply_clip_meta(data: &mut MeshData, opts: &ModelOptions) -> Result<(), S
             clip.root = Some(extract_root_motion(&mut clip.frames, root));
         }
     }
+    Ok(())
+}
+
+/// Resolve `[models.<name>.helpers]` and `humanoid_helpers` into joint-index
+/// rules on `data.helpers`.
+fn resolve_helpers(data: &mut MeshData, opts: &ModelOptions) -> Result<(), String> {
+    use std::collections::{BTreeMap, HashSet};
+    use trino_core::anim::helpers::{MAX_BEND_KEYS, MAX_HELPERS, TwistAxis};
+
+    if data.skeleton.is_none() {
+        return Err(if opts.helpers.is_empty() {
+            "humanoid_helpers needs a skeleton".into()
+        } else {
+            "helpers need a skeleton".into()
+        });
+    }
+    let names = &data.joint_names;
+    let find = |role: &str, n: &str| {
+        names
+            .iter()
+            .position(|x| x == n)
+            .map(|i| i as u8)
+            .ok_or_else(|| {
+                format!(
+                    "helpers: {role} joint `{n}` is not in this model (joints: {})",
+                    names.join(", ")
+                )
+            })
+    };
+
+    let mut effective: BTreeMap<String, HelperDecl> = BTreeMap::new();
+    if opts.humanoid_helpers {
+        for (helper_name, decl) in humanoid_helper_rules() {
+            if names.iter().any(|j| j == helper_name)
+                && names.iter().any(|j| j == decl.from_joint())
+            {
+                effective.insert(helper_name.to_string(), decl);
+            }
+        }
+    }
+    for (k, v) in &opts.helpers {
+        effective.insert(k.clone(), v.clone());
+    }
+    if effective.is_empty() {
+        return Ok(());
+    }
+    if effective.len() > MAX_HELPERS {
+        return Err(format!(
+            "helpers: {} rules exceed the engine limit of {MAX_HELPERS}",
+            effective.len()
+        ));
+    }
+
+    let targets: HashSet<&str> = effective.keys().map(String::as_str).collect();
+    let mut rules = Vec::with_capacity(effective.len());
+    for (helper_name, decl) in &effective {
+        let target = find("helper", helper_name)?;
+        let from_name = decl.from_joint();
+        let from = find("source", from_name)?;
+        if target == from {
+            return Err(format!(
+                "helpers: `{helper_name}` cannot drive itself (`from = \"{from_name}\"`)"
+            ));
+        }
+        if targets.contains(from_name) {
+            return Err(format!(
+                "helpers: `{helper_name}` reads from `{from_name}`, which is itself a helper"
+            ));
+        }
+        match decl {
+            HelperDecl::Twist { axis, share, .. } => {
+                let axis = TwistAxis::parse(axis).ok_or_else(|| {
+                    format!(
+                        "helpers: `{helper_name}` has unknown axis `{axis}` (expected \"x\", \"y\" or \"z\")"
+                    )
+                })?;
+                if !share.is_finite() {
+                    return Err(format!("helpers: `{helper_name}` has non-finite share"));
+                }
+                rules.push(HelperRuleData::Twist {
+                    target,
+                    from,
+                    axis,
+                    share: *share,
+                });
+            }
+            HelperDecl::Bend { at, scale, .. } => {
+                if at.is_empty() || at.len() > MAX_BEND_KEYS {
+                    return Err(format!(
+                        "helpers: `{helper_name}` has {} `at` entries (expected 1..={MAX_BEND_KEYS})",
+                        at.len()
+                    ));
+                }
+                if scale.len() > MAX_BEND_KEYS {
+                    return Err(format!(
+                        "helpers: `{helper_name}` has {} `scale` entries (expected 0..={MAX_BEND_KEYS})",
+                        scale.len()
+                    ));
+                }
+                let convert = |table: &[(f32, [f32; 3])],
+                               field: &str,
+                               to_meters: bool|
+                 -> Result<Vec<(f32, [f32; 3])>, String> {
+                    let mut out = Vec::with_capacity(table.len());
+                    let mut prev = -1.0f32;
+                    for (i, &(deg, vals)) in table.iter().enumerate() {
+                        if !deg.is_finite() || !vals.iter().all(|v| v.is_finite()) {
+                            return Err(format!(
+                                "helpers: `{helper_name}`.{field} has a non-finite value"
+                            ));
+                        }
+                        if deg < 0.0 || (i > 0 && deg <= prev) {
+                            return Err(format!(
+                                "helpers: `{helper_name}`.{field} angles must be non-negative and strictly ascending"
+                            ));
+                        }
+                        prev = deg;
+                        let mut v = if to_meters {
+                            [vals[0] * 0.01, vals[1] * 0.01, vals[2] * 0.01]
+                        } else {
+                            vals
+                        };
+                        if to_meters && opts.mirror_x {
+                            v[0] = neg(v[0]);
+                        }
+                        out.push((deg.to_radians(), v));
+                    }
+                    Ok(out)
+                };
+                let at_rad = convert(at, "at", true)?;
+                let scale_rad = convert(scale, "scale", false)?;
+                rules.push(HelperRuleData::Bend {
+                    target,
+                    from,
+                    at: at_rad,
+                    scale: scale_rad,
+                });
+            }
+        }
+    }
+    data.helpers = rules;
     Ok(())
 }
 

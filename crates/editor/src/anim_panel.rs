@@ -54,7 +54,7 @@ pub struct AnimPanel {
     /// The graph open in Graph mode.
     pub graph: Option<crate::anim_graph_panel::GraphEdit>,
     /// The Face mode state (issue #397).
-    pub face: crate::anim_face_panel::FacePanel,
+    pub face: Box<crate::anim_face_panel::FacePanel>,
     pub graph_error: Option<String>,
     /// The graph file that failed to open (it opens once it parses again).
     graph_failed: Option<String>,

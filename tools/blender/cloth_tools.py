@@ -98,6 +98,8 @@ def garment(body, regions, offset=0.006, thick=0.004, name="cloth", cut=None, gr
         q.face(f, r)
     own = len(q.f)
     normals = {k: nrm[i] for k, i in enumerate(used)}
+    if not callable(offset):  # a hem as deep as the gap ends on the skin itself, an edge of three faces
+        thick = min(thick, 0.75 * offset)
     _hem(q, _rims(q.f), "hem", thick, normals)
     o = q.object(name, first=own)
     o["trino_layer"] = name

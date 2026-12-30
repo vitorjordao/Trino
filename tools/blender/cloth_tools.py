@@ -15,7 +15,7 @@
 # by `cloth_` joints, never by a leg.
 import bpy, json, math
 import numpy as np
-from mathutils import Vector
+from mathutils import Quaternion, Vector
 from mathutils.bvhtree import BVHTree
 
 
@@ -635,3 +635,160 @@ def rigid(o, joint):
     for g in list(o.vertex_groups):
         o.vertex_groups.remove(g)
     o.vertex_groups.new(name=joint).add(range(len(o.data.vertices)), 1.0, 'REPLACE')
+
+
+def add_joints(arm, J):
+    """More joints on an armature: {name: {head, tail (or none), parent}}, as
+    `tail_joints`, `lock_joints` and `face_joints` give them. A parent the
+    armature has not got falls to the one above it."""
+    for o in bpy.context.selected_objects:
+        o.select_set(False)
+    bpy.context.view_layer.objects.active = arm
+    arm.select_set(True)
+    bpy.ops.object.mode_set(mode='EDIT')
+    eb = arm.data.edit_bones
+    for n, j in J.items():
+        b = eb.new(n)
+        b.head = Vector(j["head"])
+        b.tail = Vector(j.get("tail") or (Vector(j["head"]) + Vector((0, -0.012, 0))))
+        b.align_roll(Vector((0, -1, 0)) if abs((b.tail - b.head).normalized().y) < 0.9 else Vector((0, 0, 1)))
+    for n, j in J.items():
+        p = j.get("parent")
+        eb[n].parent = eb.get(p) if p else None
+    bpy.ops.object.mode_set(mode='OBJECT')
+    return arm
+
+
+def joined(objs, name, limit=4):
+    """One object from many, each vertex with at most `limit` weights that sum
+    to 1. Regions, groups and colors go by name; nothing is welded."""
+    names, groups, co, faces, reg, W, col = [], [], [], [], [], [], []
+    for o in objs:
+        c, f, r, _ = _read(o)
+        base = len(co)
+        co += [tuple(p) for p in c]
+        faces += [tuple(i + base for i in p) for p in f]
+        reg += [x if x != "none" else o.name for x in r]
+        g = [v.name for v in o.vertex_groups]
+        for v in o.data.vertices:
+            best = sorted(((g[e.group], e.weight) for e in v.groups if e.weight > 0.004), key=lambda kv: (-kv[1], kv[0]))[:limit]
+            total = sum(w for _, w in best)
+            if not best:
+                raise ValueError(f"{o.name}: vertex {v.index} has no weight")
+            W.append([(n, w / total) for n, w in best])
+        at = o.data.color_attributes.get("Col")
+        col += [tuple(at.data[li].color) if at else (1, 1, 1, 1) for p in o.data.polygons for li in p.loop_indices]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(co, [], faces)
+    me.polygons.foreach_set("use_smooth", [True] * len(faces))
+    o = bpy.data.objects.new(name, me)
+    bpy.context.scene.collection.objects.link(o)
+    names = sorted(set(reg))
+    at = me.attributes.new("region", 'INT', 'FACE')
+    at.data.foreach_set("value", [names.index(r) for r in reg])
+    o["trino_regions"] = json.dumps(names)
+    c = me.color_attributes.new("Col", 'FLOAT_COLOR', 'CORNER')
+    c.data.foreach_set("color", [x for v in col for x in v])
+    me.color_attributes.active_color = c
+    for i, row in enumerate(W):
+        for n, w in row:
+            (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w, 'REPLACE')
+    return o
+
+
+def tail_follow(arm, action, J, t, margin=0.022, hang=0.55):
+    """Keys a tail's chains in a clip so that no leg goes through the cloth: each
+    chain swings out on its hinge as far as the thighs and the shins ask, and
+    its lower links hang back down by `hang`. Springs (#399) move on top of it;
+    a target without springs already has cloth that gives way. `J` is
+    `tail_joints`' answer. Returns the widest swing in degrees by chain."""
+    sc = bpy.context.scene
+    ad = arm.animation_data_create()
+    ad.action = action
+    if getattr(action, "slots", None):
+        ad.action_slot = action.slots[0]
+    chains = {}
+    for n in J:
+        chains.setdefault(int(n.split("_")[-2]), []).append(n)
+    chains = [sorted(chains[c]) for c in sorted(chains)]
+    heads = np.array([[J[n]["head"] for n in ch] + [J[ch[-1]]["tail"]] for ch in chains])  # chain, link, 3
+    mid = heads[:, 0].mean(0)
+    mid[1] = 0.5 * (heads[:, 0, 1].min() + heads[:, 0, 1].max())
+    out = heads[:, -1] - mid
+    out[:, 2] = 0
+    out /= np.linalg.norm(out, axis=1, keepdims=True)
+    axis = np.cross(out, [0, 0, -1.0])  # turning by +a about it swings what hangs outward
+    axis *= np.sign(np.einsum("ij,ij->i", np.cross(axis, [0, 0, -1.0]), out))[:, None]
+    # Columns of cloth between the chains: a leg meets those, not the joints.
+    cols = []
+    for c in range(len(chains) - 1):
+        for w in (0.0, 0.25, 0.5, 0.75):
+            cols.append((c, w))
+    cols.append((len(chains) - 2, 1.0))
+    legs = [(f"{s}{b}", max(max(r[1:]) for r in t[k]) * (0.92 if k == "thigh" else 1.12) + margin) for s in ("left", "right") for b, k in (("UpperLeg", "thigh"), ("LowerLeg", "shin"))]
+    f0, f1 = (int(round(f)) for f in action.frame_range)
+    frames = list(range(f0, f1 + 1))  # every one: the clip may hold a key of these joints there
+    links = heads.shape[1] - 1
+    angles = np.radians(np.arange(0, 116, 3.0))
+    want = np.zeros((len(frames), len(chains), links))
+
+    def swung(v, k):
+        """`v` turned about `k` by every angle: (angles, 3)."""
+        c, n = np.cos(angles)[:, None], np.sin(angles)[:, None]
+        return v * c + np.cross(k, v) * n + k * np.dot(v, k) * (1 - c)
+
+    def gap(P, a, b):
+        """Distance of points (.., 3) to the segment a..b."""
+        d = b - a
+        k = np.clip(((P - a) @ d) / (d @ d), 0, 1)
+        return np.linalg.norm(a + k[..., None] * d - P, axis=-1)
+
+    lines = [(c, w, heads[c] * (1 - w) + heads[c + 1] * w, axis[c] * (1 - w) + axis[c + 1] * w) for c, w in cols]
+    along = [np.linspace(0.35 if l == 0 else 0.0, 1, 7)[:, None] for l in range(links)]  # the top is the hips' own
+    still = [(np.array(arm.data.bones[n].head_local), np.array(arm.data.bones[n].tail_local)) for n, _ in legs]
+    # At rest nothing pushes: where cloth already lies nearer than the margin, that is its room.
+    room = [[[min(r, gap(line[l] + along[l] * (line[l + 1] - line[l]), a, b).min() - 0.004) for (a, b), (_, r) in zip(still, legs)]
+             for l in range(links)] for _, _, line, _ in lines]
+    for fi, f in enumerate(frames):
+        sc.frame_set(f)
+        hips = arm.pose.bones["hips"]
+        back = np.array(hips.bone.matrix_local @ hips.matrix.inverted())
+        to = lambda p: back[:3, :3] @ np.array(p) + back[:3, 3]
+        caps = [(to(arm.pose.bones[n].head), to(arm.pose.bones[n].tail)) for n, _ in legs]
+        for (c, w, line, ax), rooms in zip(lines, room):
+            ax = ax / np.linalg.norm(ax)
+            at, above = line[0], 0.0
+            for l in range(links):
+                S = swung(line[l + 1] - line[l], ax)
+                P = at + along[l][None] * S[:, None]
+                hit = np.zeros(len(angles), bool)
+                for (a, b), r in zip(caps, rooms[l]):
+                    # The hinge doesn't move: what is nearer than it can't be cleared by turning.
+                    hit |= (gap(P, a, b) < min(r, float(gap(at, a, b)) - 0.004)).any(1)
+                need = float(angles[np.nonzero(hit)[0].max()]) + math.radians(3) if hit.any() else 0.0
+                a = max(need, above * hang if l else 0.0)
+                for ch, share in ((c, 1 - w), (c + 1, w)):
+                    if share >= 0.25:
+                        want[fi, ch, l] = max(want[fi, ch, l], a * (1.0 if share >= 0.5 else 0.8))
+                at, above = at + S[np.abs(angles - a).argmin()], a
+    loop = np.allclose(want[0], want[-1], atol=0.12)
+    for _ in range(2):  # out in time, and back without a snap
+        p, n = np.roll(want, 1, 0), np.roll(want, -1, 0)
+        if loop:
+            p[0], n[-1] = want[-2], want[1]
+        else:
+            p[0], n[-1] = want[0], want[-1]
+        want = np.maximum(want, 0.5 * want + 0.25 * (p + n))
+    if loop:
+        want[-1] = want[0]
+    for c, ch in enumerate(chains):
+        for l, n in enumerate(ch):
+            pb = arm.pose.bones[n]
+            pb.rotation_mode = 'QUATERNION'
+            rest = pb.bone.matrix_local.to_3x3()
+            k = rest.inverted() @ Vector(axis[c])
+            for fi, f in enumerate(frames):
+                a = want[fi, c, l] - (want[fi, c, l - 1] if l else 0.0)
+                pb.rotation_quaternion = Quaternion(k, a)
+                pb.keyframe_insert("rotation_quaternion", frame=f, group=n)
+    return [round(math.degrees(want[:, c].max())) for c in range(len(chains))]

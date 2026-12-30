@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NS = globals()
-for _f in ("body_tools", "hair_tools", "cloth_tools", "face_tools"):
+for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "trino_export"):
     exec(open(os.path.join(ROOT, "tools", "blender", _f + ".py"), encoding="utf-8").read(), NS)
 
 # The sheet's colors, sRGB.
@@ -36,7 +36,7 @@ HAIR_STYLE = {
     "fringe": {"roots": [(-50, 54, 54, 7), (-62, 66, 76, 5)], "len": 0.36, "flow": "down", "sweep": 0.35, "width": 0.23, "hang": 0.7, "lift": 0.030},
     # The two loose locks of the brief: they are what the springs move.
     "loose": [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13},
-              {"root": (-160, 62), "through": [(-0.36, -0.42, 0.20), (-0.40, -0.52, -0.06), (-0.35, -0.53, -0.26)], "width": 0.13}],
+              {"root": (-150, 30), "through": [(-0.27, -0.44, 0.02), (-0.30, -0.47, -0.16), (-0.25, -0.48, -0.33)], "width": 0.13}],
 }
 
 
@@ -119,7 +119,7 @@ def geometry(tier="full", t=None):
     P["hair"] = hair(P["body"], t, HAIR_STYLE, tier)
     P["trim_l"] = trim(P["coat"], "front_l", 0.013, name="trim")
     P["trim_r"] = trim(P["coat"], "front_r", 0.013, name="trim")
-    P["belt"] = strap([(math.sin(a) * 0.2, -math.cos(a) * 0.2, t["landmarks"]["waist"][2] - 0.030) for a in np.linspace(-0.62, 0.62, 9)],
+    P["belt"] = strap([(math.sin(a) * 0.2, -math.cos(a) * 0.2, t["landmarks"]["waist"][2] - 0.030) for a in np.linspace(-0.42, 0.42, 7)],
                       [P["shirt"], P["trousers"]], width=0.036, thick=0.004, lift=0.002, name="belt", closed=False)
     P["strap"] = strap(_strap_path(t), [P["coat"], P["shirt"]], width=0.040, thick=0.006, lift=0.003, name="strap", taut=60, closed=False)
     P["bag"], P["clasp"] = bag(t)
@@ -211,3 +211,52 @@ def paint_all(P, t):
              "irises": lambda r, c, n: IRIS if r.startswith("iris") else INK if r.startswith("pupil") else WHITE}
     for k, o in P.items():
         color(o, rules.get(k) or (flat(BRASS) if k.startswith("button") else flat((255, 0, 255))))
+
+
+HIDES = ("shirt", "trousers", "boots", "coat")
+
+
+def dressed(tier="full"):
+    """The whole person on their skeleton: (table, mesh, armature)."""
+    t, P = geometry(tier)
+    b, J = P["body"], {}
+    arm = humanoid(b, tier, helpers=tier == "full", name="lamplighter_rig")
+    face = face_joints(t)
+    J.update(face)
+    tail, lock = tail_joints(P["coat"], chains=5, links=2), lock_joints(P["hair"])
+    J.update(tail)
+    J.update(lock)
+    add_joints(arm, J)
+    face_bind(b, t)
+    for side, n in (("l", "leftEye"), ("r", "rightEye")):
+        for k in (["irises"], ["eyeball"]):
+            o = P.get(k[0]) or b
+            ids = {i for p, r in zip(o.data.polygons, _read(o)[2]) if r.endswith(f"_{side}") and r.startswith(("iris", "pupil", "eye_light", "eyeball")) for i in p.vertices}
+            for i in ids:
+                _give(o, i, {n: 1.0})
+    for k in ("shirt", "trousers", "boots", "cuffs", "scarf", "belt"):
+        wear(P[k], b)
+    wear(P["coat"], b, tail)
+    copy_weights(P["strap"], b)
+    for k in ("trim_l", "trim_r", "button_1", "button_2", "button_3"):
+        copy_weights(P[k], P["coat"])
+    for k in ("bag", "clasp", "buckle"):
+        rigid(P[k], "hips")
+    hair_weights(P["hair"], lock)
+    copy_weights(P["brows"], b)
+    rigid(P["lashes"], "head")
+    face_bind(P["lashes"], t)
+    hide_under(b, [P[k] for k in HIDES], reach=0.05)
+    o = joined(list(P.values()), "lamplighter", HUMANOID_TIERS[tier]["max_weights"])
+    for x in P.values():
+        bpy.data.objects.remove(x)
+    o.parent = arm
+    o.modifiers.new("Armature", 'ARMATURE').object = arm
+    return t, o, arm, tail
+
+
+def clips(t, arm, tail, names=("idle", "walk", "run", "wave")):
+    acts = build_clips(arm, names)
+    for a in acts.values():
+        tail_follow(arm, a, tail, t)
+    return acts

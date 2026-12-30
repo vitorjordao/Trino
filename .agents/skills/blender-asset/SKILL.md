@@ -52,7 +52,8 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 |---|---|
 | `qa_render.py` | `shot`, `sheet`, `turntable`, `clip_sheet`, `orient_mode` (renderable face orientation), `vertex_color_mode` |
 | `color_tools.py` | `Painter` (per-face colors by 3D rules: `fill`, `paint`, `gradient`, `noise`, `ambient_occlusion_floor`, `commit`), `paint_slots` (`_SLOT` color slots), `palette_from_materials`, `report` |
-| `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform` |
+| `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
+| `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
 | `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by

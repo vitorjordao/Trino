@@ -26,6 +26,9 @@
 #   ns["rigid_check"]("Body")                   # vertices whose top weight < 0.99 (will crack)
 #   ns["snap_rigid"]("Body")                    # set every vertex to its heaviest group = Trino's result
 #
+# A person on the standard skeleton (issue #395, ADR 0116) is the second half of this file:
+#   humanoid, weights_by_rule, weights_report, parts_rig; clips in humanoid_clips.py.
+#
 # STATUS: validated on Blender 4.5 LTS and 5.2 LTS by `cargo xtask blender smoke` (written for
 # 4.2+/5.x, actions with slots handled). Verify with `cargo xtask model inspect`.
 import bpy, json, math

@@ -8,12 +8,17 @@
 //! dropping a tile on a chip puts the asset in that group, and its context
 //! menu toggles each group — the manifest's `groups` line, what `cargo
 //! xtask assets group` writes. A tile outside boot shows its group.
+//!
+//! A project may have thousands of assets (ADR 0111): the list of a tab, its
+//! folders and what the search leaves are kept while what they are made from
+//! is the same ([`Listing`]), and only the rows of cards in view are laid out.
 
 use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::app::{App, AssetSel, Cmd};
 use crate::dialogs::Dialog;
 use crate::groups::GroupDrag;
+use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -27,6 +32,8 @@ pub enum AssetTab {
     Audio,
 }
 
+/// An asset of the list, but for its picture, which is looked up when its
+/// card is drawn.
 struct Tile {
     sel: Option<AssetSel>,
     /// The manifest asset it is (groups edit it); `None` for prefabs and
@@ -36,13 +43,44 @@ struct Tile {
     /// Its folders and its name: the logical path, without the tab's own
     /// first word.
     path: String,
-    /// What the tile says: `path` from the folder shown on.
-    name: String,
     sub: String,
     glyph: &'static str,
     color: Color32,
-    thumb: Option<egui::TextureId>,
     badge: Option<&'static str>,
+}
+
+/// What the grid lists, made again only when what it is made from changes.
+#[derive(Default)]
+pub struct Listing {
+    /// What `all` and `tree` are made from: the tab, and the revisions of the
+    /// project, the library and the particle effects.
+    of: Option<(AssetTab, u64, u64, u64)>,
+    all: Vec<Tile>,
+    tree: Folder,
+    /// What `shown` is made from: the search, the folder, the group chip and
+    /// the manifest's revision.
+    by: Option<(String, String, Option<String>, u64)>,
+    /// The cards of the grid, in order: indices into `all`.
+    shown: Vec<usize>,
+    /// The card with the keyboard or with its menu open (an index into
+    /// `all`): laid out wherever the grid is, or it would lose them.
+    held: Option<usize>,
+    /// What follows the pointer while a card is dragged, which outlives the
+    /// card in view.
+    carried: Option<String>,
+    /// Where the grid was last drawn.
+    #[cfg(test)]
+    pub area: Option<Rect>,
+}
+
+const CARD: Vec2 = Vec2::new(104.0, 128.0);
+/// Between two cards, across and down.
+const GAP: f32 = 8.0;
+
+/// The id of the card of the asset at `path` in `tab`, the same wherever the
+/// grid puts it.
+pub fn card_id(tab: AssetTab, path: &str) -> egui::Id {
+    egui::Id::new(("asset-card", tab, path))
 }
 
 /// Below this width the tabs wrap and the search box gets its own row.
@@ -114,9 +152,25 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
     if !one_row {
         ui.horizontal(|ui| search_row(app, ui));
     }
-    group_bar(app, ui);
+    groups_strip(app, ui);
     ui.add_space(4.0);
     grid(app, ui);
+}
+
+/// Two rows of group chips.
+const CHIP_ROWS: f32 = 50.0;
+
+/// The group bar, no taller than what leaves a row of cards to the grid: a
+/// project of many groups has rows of chips, which scroll.
+fn groups_strip(app: &mut App, ui: &mut egui::Ui) {
+    let below = CARD.y + 4.0 + 2.0 * ui.spacing().item_spacing.y;
+    let height = (ui.available_height() - below).max(CHIP_ROWS);
+    egui::ScrollArea::vertical()
+        .id_salt("asset-groups")
+        .max_height(height)
+        .min_scrolled_height(CHIP_ROWS)
+        .auto_shrink([false, true])
+        .show(ui, |ui| group_bar(app, ui));
 }
 
 /// The group chips: click to filter the grid, drop a tile to move the
@@ -228,8 +282,8 @@ fn search_row(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn grid(app: &mut App, ui: &mut egui::Ui) {
-    let needle = app.assets_filter.to_lowercase();
+/// Every asset of the tab.
+fn list(app: &App) -> Vec<Tile> {
     let mut tiles: Vec<Tile> = Vec::new();
     match app.assets_tab {
         AssetTab::Models => {
@@ -239,7 +293,6 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     sel: Some(AssetSel::Model(m.logical.clone())),
                     payload: Some(AssetPayload::Model(m.logical.clone())),
                     path: m.name.clone(),
-                    name: String::new(),
                     sub: format!("{} tris", m.tris),
                     glyph: if m.is_proxy() {
                         icon::GHOST
@@ -247,7 +300,6 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                         icon::CUBE
                     },
                     color: c::MODEL,
-                    thumb: m.thumb.as_ref().map(|t| t.id()),
                     badge: if m.is_proxy() {
                         Some(icon::GHOST)
                     } else if m.joints > 0 {
@@ -267,11 +319,9 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     sel: Some(AssetSel::Prefab(l.clone())),
                     payload: Some(AssetPayload::Prefab(l.clone())),
                     path: l.trim_start_matches("prefabs/").to_string(),
-                    name: String::new(),
                     sub: format!("{parts} part(s)"),
                     glyph: icon::PACKAGE,
                     color: c::PREFAB,
-                    thumb: app.prefab_thumbs.get(l).map(|(_, t)| t.id()),
                     badge: None,
                 });
             }
@@ -283,11 +333,9 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     sel: Some(AssetSel::Material(l.clone())),
                     payload: Some(AssetPayload::Material(l.clone())),
                     path: l.trim_start_matches("materials/").to_string(),
-                    name: String::new(),
                     sub: format!("{:?}", d.shading),
                     glyph: icon::PALETTE,
                     color: c::MATERIAL,
-                    thumb: app.material_thumbs.get(l).map(|(_, t)| t.id()),
                     badge: None,
                 });
             }
@@ -299,27 +347,23 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     sel: Some(AssetSel::Sprite(s.logical.clone())),
                     payload: Some(AssetPayload::Sprite(s.logical.clone())),
                     path: s.logical.trim_start_matches("sprites/").to_string(),
-                    name: String::new(),
                     sub: format!("{}×{}", s.width, s.height),
                     glyph: icon::IMAGE,
                     color: c::SPRITE,
-                    thumb: s.thumb.as_ref().map(|t| t.id()),
                     badge: None,
                 });
             }
         }
         AssetTab::Particles => {
-            for (name, d) in &app.particles {
+            for (name, d) in app.particles.iter() {
                 tiles.push(Tile {
                     logical: Some(format!("particles/{name}")),
                     sel: Some(AssetSel::Particles(name.clone())),
                     payload: Some(AssetPayload::Effect(format!("particles/{name}"))),
                     path: name.clone(),
-                    name: String::new(),
                     sub: format!("max {}", d.max),
                     glyph: icon::SPARKLE,
                     color: c::TRIGGER,
-                    thumb: None,
                     badge: None,
                 });
             }
@@ -337,7 +381,6 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                     sel: Some(AssetSel::Audio(l.clone())),
                     payload: None,
                     path: l.clone(),
-                    name: String::new(),
                     sub: if music {
                         "music".into()
                     } else {
@@ -349,21 +392,108 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                         icon::SPEAKER_HIGH
                     },
                     color: c::ACCENT_TEXT,
-                    thumb: None,
                     badge: None,
                 });
             }
         }
     }
-    let tree = Folder::of(tiles.iter().map(|t| t.path.as_str()));
+    tiles
+}
+
+impl Listing {
+    /// Make the tab's list and folders again if what they are made from
+    /// changed.
+    fn refresh(&mut self, app: &mut App) {
+        // (Only these two tabs list what the library has: a color dragged in
+        // a material does not make the others' again.)
+        let lib = match app.assets_tab {
+            AssetTab::Prefabs | AssetTab::Materials => app.lib.rev(),
+            _ => 0,
+        };
+        let of = (
+            app.assets_tab,
+            app.project.generation,
+            lib,
+            app.particles.rev(),
+        );
+        if self.of == Some(of) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            app.tally.listed += 1;
+        }
+        // (The held card is one of another tab's list, or of an older one.)
+        let held = self.held.take().and_then(|i| self.all.get(i));
+        let held = held.map(|t| t.sel.clone());
+        self.all = list(app);
+        self.held = held.and_then(|sel| self.all.iter().position(|t| t.sel == sel));
+        self.tree = Folder::of(self.all.iter().map(|t| t.path.as_str()));
+        self.of = Some(of);
+        self.by = None;
+    }
+
+    /// Choose the cards again if the search, the folder or the group changed.
+    fn filter(&mut self, app: &mut App) {
+        let tab = app.assets_tab;
+        let folder = app.assets_folders.get(&tab).cloned().unwrap_or_default();
+        let by = (
+            app.assets_filter.to_lowercase(),
+            folder,
+            app.groups.filter.clone(),
+            app.groups.rev(),
+        );
+        if self.by.as_ref() == Some(&by) {
+            return;
+        }
+        #[cfg(test)]
+        {
+            app.tally.filtered += 1;
+        }
+        let (needle, folder, group, _) = &by;
+        self.shown = (0..self.all.len())
+            .filter(|&i| {
+                let t = &self.all[i];
+                let Some(name) = in_folder(&t.path, folder) else {
+                    return false;
+                };
+                (needle.is_empty() || name.to_lowercase().contains(needle.as_str()))
+                    && (group.is_none()
+                        || t.logical.as_deref().is_some_and(|l| app.groups.shows(l)))
+            })
+            .collect();
+        self.by = Some(by);
+    }
+}
+
+/// What a card says of `name`, its path from the folder shown on. A sound's
+/// folders are in the tree; the others have a name with theirs until one is
+/// picked.
+fn card_name(tab: AssetTab, name: &str) -> &str {
+    match tab {
+        AssetTab::Audio => name.rsplit('/').next().unwrap_or(name),
+        _ => name,
+    }
+}
+
+fn grid(app: &mut App, ui: &mut egui::Ui) {
+    // (Taken out of the app, which the cards write to, and put back.)
+    let mut listing = std::mem::take(&mut app.assets_listing);
+    listed(app, ui, &mut listing);
+    carried(ui, &mut listing);
+    app.assets_listing = listing;
+}
+
+fn listed(app: &mut App, ui: &mut egui::Ui, listing: &mut Listing) {
+    listing.refresh(app);
     let tab = app.assets_tab;
     // (A folder whose last file went away shows them all again.)
     if let Some(f) = app.assets_folders.get(&tab)
-        && !tiles.iter().any(|t| in_folder(&t.path, f).is_some())
+        && !listing.tree.has(f)
     {
         app.assets_folders.remove(&tab);
     }
-    if !tree.below.is_empty() {
+    if !listing.tree.below.is_empty() {
         let width = 150.0f32.min(ui.available_width() * 0.4);
         egui::Panel::left("asset-folders")
             .default_size(width)
@@ -373,26 +503,11 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
                 right: 6,
                 ..egui::Margin::ZERO
             }))
-            .show(ui, |ui| folders(app, ui, tab, &tree));
+            .show(ui, |ui| folders(app, ui, tab, &listing.tree));
     }
-    let folder = app.assets_folders.get(&tab).cloned().unwrap_or_default();
-    tiles.retain_mut(|t| {
-        let Some(name) = in_folder(&t.path, &folder) else {
-            return false;
-        };
-        // A sound's folders are in the tree; the others have a name with
-        // theirs until one is picked.
-        t.name = match tab {
-            AssetTab::Audio => name.rsplit('/').next().unwrap_or(name).to_string(),
-            _ => name.to_string(),
-        };
-        needle.is_empty() || name.to_lowercase().contains(&needle)
-    });
-    if app.groups.filter.is_some() {
-        tiles.retain(|t| t.logical.as_deref().is_some_and(|l| app.groups.shows(l)));
-    }
+    listing.filter(app);
 
-    if tiles.is_empty() {
+    if listing.shown.is_empty() {
         let (title, hint) = match (app.assets_tab, &app.groups.filter) {
             (AssetTab::Prefabs | AssetTab::Materials, Some(_)) => (
                 "Not in groups",
@@ -419,25 +534,97 @@ fn grid(app: &mut App, ui: &mut egui::Ui) {
         theme::empty_state(ui, icon::FOLDER_OPEN, title, hint);
         return;
     }
+    cards(app, ui, listing);
+}
 
-    let tile_w = 104.0;
-    let tile_h = 128.0;
+/// The grid: every card has its place, and the rows in view are laid out,
+/// with one more on each side for the keyboard to step into, and the held
+/// card's.
+fn cards(app: &mut App, ui: &mut egui::Ui, listing: &mut Listing) {
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
-        .show(ui, |ui| {
-            let cols = ((ui.available_width() + 8.0) / (tile_w + 8.0))
+        .show_viewport(ui, |ui, view| {
+            #[cfg(test)]
+            {
+                listing.area = Some(ui.clip_rect());
+            }
+            let cols = ((ui.available_width() + GAP) / (CARD.x + GAP))
                 .floor()
                 .max(1.0) as usize;
-            for row in tiles.chunks(cols) {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    for t in row {
-                        tile(app, ui, t, Vec2::new(tile_w, tile_h));
-                    }
+            let rows = listing.shown.len().div_ceil(cols);
+            // (A row, the space under it and the layout's own.)
+            let pitch = CARD.y + GAP + ui.spacing().item_spacing.y;
+            ui.set_height(pitch * rows as f32);
+            let area = ui.max_rect();
+
+            let mut first = (view.min.y / pitch).floor().max(0.0) as usize;
+            let mut end = (view.max.y / pitch).ceil() as usize + 1;
+            if end > rows {
+                first = rows.saturating_sub(end - first);
+                end = rows;
+            }
+            let mut laid: Vec<usize> = (first.saturating_sub(1)..(end + 1).min(rows)).collect();
+            let held = listing.held.take();
+            if let Some(at) = held.and_then(|h| listing.shown.iter().position(|&i| i == h)) {
+                let row = at / cols;
+                laid.extend(row.saturating_sub(1)..(row + 2).min(rows));
+                // (In order: the Tab key goes as the cards are laid out.)
+                laid.sort_unstable();
+                laid.dedup();
+            }
+
+            let tab = app.assets_tab;
+            let folder = app.assets_folders.get(&tab).cloned().unwrap_or_default();
+            for row in laid {
+                let top = area.top() + row as f32 * pitch;
+                let rect = Rect::from_min_size(
+                    Pos2::new(area.left(), top),
+                    Vec2::new(area.width(), CARD.y),
+                );
+                let salted = egui::UiBuilder::new().id_salt(("asset-row", row));
+                ui.scope_builder(salted.max_rect(rect), |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = GAP;
+                        let from = row * cols;
+                        let to = (from + cols).min(listing.shown.len());
+                        for at in from..to {
+                            let i = listing.shown[at];
+                            let t = &listing.all[i];
+                            let name = in_folder(&t.path, &folder).unwrap_or(&t.path);
+                            let did = tile(app, ui, t, card_name(tab, name));
+                            if did.held {
+                                listing.held = Some(i);
+                            }
+                            if did.carried.is_some() {
+                                listing.carried = did.carried;
+                            }
+                        }
+                    });
                 });
-                ui.add_space(8.0);
             }
         });
+}
+
+/// The label that follows the pointer while a card is carried.
+fn carried(ui: &mut egui::Ui, listing: &mut Listing) {
+    let Some(what) = &listing.carried else {
+        return;
+    };
+    if !egui::DragAndDrop::has_payload_of_type::<AssetPayload>(ui.ctx())
+        || !ui.input(|i| i.pointer.any_down())
+    {
+        listing.carried = None;
+        return;
+    }
+    if let Some(pos) = ui.ctx().pointer_interact_pos() {
+        egui::Area::new(egui::Id::new("asset-carried"))
+            .order(egui::Order::Tooltip)
+            .fixed_pos(pos + Vec2::new(12.0, 8.0))
+            .interactable(false)
+            .show(ui.ctx(), |ui| {
+                theme::pill(ui, what, Color32::WHITE, c::ACCENT);
+            });
+    }
 }
 
 /// What `folder` holds of `path`: the rest of it. All of it for no folder.
@@ -457,6 +644,14 @@ struct Folder {
 }
 
 impl Folder {
+    /// Whether an asset is in `folder` or below it.
+    fn has(&self, folder: &str) -> bool {
+        folder
+            .split('/')
+            .try_fold(self, |at, name| at.below.get(name))
+            .is_some()
+    }
+
     fn of<'a>(paths: impl Iterator<Item = &'a str>) -> Folder {
         let mut root = Folder::default();
         for path in paths {
@@ -547,14 +742,60 @@ fn count(e: &trino_scene::Entity, n: &mut usize) {
     }
 }
 
-fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click_and_drag());
+/// What a card tells the grid.
+struct Did {
+    /// It has the keyboard, or its menu is open.
+    held: bool,
+    /// A drag began on it: what follows the pointer.
+    carried: Option<String>,
+}
+
+/// Say the asset is shown with its picture, to have it made.
+fn ask(app: &App, sel: Option<&AssetSel>) {
+    let picture = match sel {
+        Some(AssetSel::Model(l)) => Picture::Model(l.clone()),
+        Some(AssetSel::Sprite(l)) => Picture::Sprite(l.clone()),
+        Some(AssetSel::Prefab(l)) => Picture::Prefab(l.clone()),
+        Some(AssetSel::Material(l)) => Picture::Material(l.clone()),
+        Some(AssetSel::Particles(_) | AssetSel::Audio(_)) | None => return,
+    };
+    app.wanted.want(picture);
+}
+
+/// The picture of an asset, when it has been made.
+fn picture(app: &App, sel: &AssetSel) -> Option<egui::TextureId> {
+    let made = match sel {
+        AssetSel::Model(l) => app.project.models.get(l)?.thumb.as_ref(),
+        AssetSel::Sprite(l) => app.project.sprites.get(l)?.thumb.as_ref(),
+        AssetSel::Prefab(l) => app.prefab_thumbs.get(l).map(|(_, t)| t),
+        AssetSel::Material(l) => app.material_thumbs.get(l).map(|(_, t)| t),
+        AssetSel::Particles(_) | AssetSel::Audio(_) => None,
+    };
+    made.map(egui::TextureHandle::id)
+}
+
+fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, name: &str) -> Did {
+    #[cfg(test)]
+    {
+        app.tally.cards += 1;
+    }
+    let size = CARD;
+    let (_, rect) = ui.allocate_space(size);
+    let id = card_id(app.assets_tab, &t.path);
+    let resp = ui.interact(rect, id, Sense::click_and_drag());
+    // (The keyboard stepped on a card out of view: show it.)
+    if resp.gained_focus() {
+        resp.scroll_to_me(None);
+    }
     let selected = t.sel.is_some() && app.asset_sel == t.sel;
-    let id = ui.id().with(("tile", &t.name, t.glyph));
     let hov = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.12);
     let sel = ui
         .ctx()
         .animate_bool_with_time(id.with("s"), selected, 0.15);
+    // (A card laid out out of view asks for nothing.)
+    if ui.is_rect_visible(rect) {
+        ask(app, t.sel.as_ref());
+    }
     let painter = ui.painter().clone();
     let lift = hov * 2.0;
     let r = rect.translate(Vec2::new(0.0, -lift));
@@ -574,7 +815,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
         Vec2::new(size.x - 16.0, size.x - 16.0),
     );
     painter.rect_filled(img, CornerRadius::same(7), c::BG0);
-    match t.thumb {
+    match t.sel.as_ref().and_then(|s| picture(app, s)) {
         Some(tex) => {
             painter.image(
                 tex,
@@ -631,7 +872,7 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
     );
     ui.put(
         name_rect,
-        egui::Label::new(RichText::new(&t.name).size(12.5).color(c::TEXT))
+        egui::Label::new(RichText::new(name).size(12.5).color(c::TEXT))
             .truncate()
             .selectable(false),
     );
@@ -653,16 +894,10 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
     let material = matches!(t.payload, Some(AssetPayload::Material(_)));
     let adds = t.payload.clone().filter(|_| !material);
     let resp = resp.on_hover_text(match (&t.payload, &prefab) {
-        _ if material => format!("{}\nDrag onto a surface · Alt: the whole model", t.name),
-        (_, Some(_)) => format!(
-            "{}\nDouble-click to open · drag onto a view to place",
-            t.name
-        ),
-        (Some(_), None) => format!(
-            "{}\nDouble-click to add · drag onto a view to place",
-            t.name
-        ),
-        (None, None) => t.name.clone(),
+        _ if material => format!("{name}\nDrag onto a surface · Alt: the whole model"),
+        (_, Some(_)) => format!("{name}\nDouble-click to open · drag onto a view to place"),
+        (Some(_), None) => format!("{name}\nDouble-click to add · drag onto a view to place"),
+        (None, None) => name.to_string(),
     });
     if resp.clicked()
         && let Some(s) = &t.sel
@@ -676,31 +911,16 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
             app.cmds.push(Cmd::AddAsset(p.clone(), None));
         }
     }
+    let mut carried = None;
     if resp.drag_started() {
         match (&t.payload, &t.logical) {
-            (Some(p), _) => resp.dnd_set_drag_payload(p.clone()),
+            (Some(p), _) => {
+                carried = Some(format!("{} {}", t.glyph, p.label()));
+                resp.dnd_set_drag_payload(p.clone());
+            }
             // No scene to drop it in: a group chip still takes it.
             (None, Some(l)) => resp.dnd_set_drag_payload(GroupDrag(l.clone())),
             (None, None) => {}
-        }
-    }
-    if let Some(p) = &t.payload
-        && resp.dragged()
-    {
-        // Floating label follows the cursor while dragging.
-        if let Some(pos) = ui.ctx().pointer_interact_pos() {
-            egui::Area::new(id.with("drag"))
-                .order(egui::Order::Tooltip)
-                .fixed_pos(pos + Vec2::new(12.0, 8.0))
-                .interactable(false)
-                .show(ui.ctx(), |ui| {
-                    theme::pill(
-                        ui,
-                        &format!("{} {}", t.glyph, p.label()),
-                        Color32::WHITE,
-                        c::ACCENT,
-                    );
-                });
         }
     }
     let sel = t.sel.clone();
@@ -771,6 +991,10 @@ fn tile(app: &mut App, ui: &mut egui::Ui, t: &Tile, size: Vec2) {
             }
         }
     });
+    Did {
+        held: resp.has_focus() || resp.context_menu_opened(),
+        carried,
+    }
 }
 
 #[cfg(test)]

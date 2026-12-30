@@ -21,6 +21,7 @@ use crate::multi::{self, blocks::BlockEdit};
 use crate::panels::marks::{Marks, Row};
 use crate::panels::{overrides, pickers, props};
 use crate::parts::Whose;
+use crate::pictures::Picture;
 use crate::theme::{self, c, icon};
 use crate::viewport::AssetPayload;
 
@@ -182,6 +183,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
         lib,
         cmds,
         material_thumbs,
+        wanted,
         lod_preview,
         watch,
         log,
@@ -434,7 +436,10 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             slot_colors(ui, m, used, &semantic, &sim_colors, sim.cvd, &marks);
 
             // Material picker + inline editor.
-            let thumb = |n: &str| material_thumbs.get(n).map(|(_, t)| t.id());
+            let thumb = |n: &str| {
+                wanted.want(Picture::Material(n.to_string()));
+                material_thumbs.get(n).map(|(_, t)| t.id())
+            };
             marks.row("model.material").prop(ui, "Material", |ui| {
                 let w = ui.available_width() - 38.0;
                 theme::fixed_width(ui, w, |ui| {
@@ -2289,6 +2294,7 @@ fn model_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
             "Model"
         },
     );
+    app.wanted.want(Picture::Model(logical.to_string()));
     big_thumb(ui, m.thumb.as_ref(), glyph);
     let (name, source, tris, verts, joints, clips) = (
         m.name.clone(),
@@ -2609,6 +2615,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         logical.trim_start_matches("materials/"),
         "Material",
     );
+    app.wanted.want(Picture::Material(logical.to_string()));
     big_thumb(ui, thumb.as_ref(), icon::PALETTE);
     let mut changed = false;
     theme::component(ui, "c-mat", icon::PALETTE, c::MATERIAL, "Surface", |ui| {
@@ -2773,6 +2780,7 @@ fn sprite_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         logical.split_once('/').map_or(logical, |(_, n)| n),
         if font { "Font atlas" } else { "Sprite" },
     );
+    app.wanted.want(Picture::Sprite(logical.to_string()));
     big_thumb(ui, s.thumb.as_ref(), icon::IMAGE);
     let size = format!("{} × {} px", s.width, s.height);
     card().show(ui, |ui| {

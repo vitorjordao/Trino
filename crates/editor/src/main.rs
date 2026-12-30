@@ -60,6 +60,8 @@ mod groups;
 mod index;
 mod kept;
 #[cfg(test)]
+mod large_project;
+#[cfg(test)]
 mod large_scene;
 mod later;
 mod launcher;
@@ -79,6 +81,7 @@ mod pacing;
 mod palette;
 mod panels;
 mod parts;
+mod pictures;
 mod play;
 mod play_game;
 mod preview;
@@ -97,6 +100,8 @@ mod ui_screens;
 mod ui_tests;
 #[cfg(test)]
 mod ui_tests_anim;
+#[cfg(test)]
+mod ui_tests_assets;
 #[cfg(test)]
 mod ui_tests_carried;
 #[cfg(test)]

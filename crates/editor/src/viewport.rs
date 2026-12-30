@@ -25,6 +25,7 @@ use trino_core::{
     Color, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
 };
+use trino_platform_pc::renderer::{MemoryPolicy, MeshUpload};
 use trino_platform_pc::{AoView, PcRenderer, PostView, ShadowView, SimProfile, StereoView};
 use trino_scene::{DrawItem, Resolved, Scene, Target, Transform};
 
@@ -495,7 +496,23 @@ struct Drew {
     lamps: usize,
 }
 
+/// Have `r` send a mesh to the graphics card when a frame first draws it, not
+/// as it is loaded: a project has thousands, and a scene draws some (ADR
+/// 0111). For a renderer of the editor's, before its first mesh.
+pub fn meshes_when_drawn(r: &mut PcRenderer) {
+    r.set_memory_policy(MemoryPolicy {
+        meshes: MeshUpload::FirstDraw,
+        ..MemoryPolicy::KEEP
+    });
+}
+
 impl Viewport {
+    /// The meshes this view has on the graphics card, in bytes, for tests.
+    #[cfg(test)]
+    pub fn mesh_memory(&self) -> u64 {
+        self.renderer.resident_mesh_bytes()
+    }
+
     /// The last picture drawn, for tests.
     #[cfg(test)]
     pub fn pixels(&self) -> Vec<u8> {
@@ -526,6 +543,7 @@ impl Viewport {
         let device = wgpu::Device::clone(&render_state.device);
         let queue = wgpu::Queue::clone(&render_state.queue);
         let mut renderer = Box::new(PcRenderer::with_device(device, queue, profile));
+        meshes_when_drawn(&mut renderer);
         if kind == ViewKind::Scene {
             renderer.set_n64_look(false);
         }
@@ -642,6 +660,7 @@ impl Viewport {
             let device = wgpu::Device::clone(&self.render_state.device);
             let queue = wgpu::Queue::clone(&self.render_state.queue);
             *self.renderer = PcRenderer::with_device(device, queue, profile);
+            meshes_when_drawn(&mut self.renderer);
             self.renderer.upload_mesh(self.grid, grid_tmdl());
             project.upload_all(&mut self.renderer);
             project.upload_platform_sprites(&mut self.renderer, target_of(profile));

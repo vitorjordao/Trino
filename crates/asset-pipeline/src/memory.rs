@@ -382,6 +382,7 @@ pub fn plan_of_the_rest(
         }
     }
     let mut bounds = BTreeMap::new();
+    let mut submeshes = BTreeMap::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
         // Not in this build, or only on the other tier.
@@ -395,6 +396,10 @@ pub fn plan_of_the_rest(
             .map_err(|e| format!("`{logical}`: {e}"))?;
         if let Some(b) = crate::model::tmdl_bounds(&blob) {
             bounds.insert(logical.clone(), b);
+        }
+        let ranges = crate::model::tmdl_submeshes(&blob);
+        if ranges > 0 {
+            submeshes.insert(logical.clone(), ranges);
         }
         add(&logical, "model", MemoryCategory::Meshes, blob.len() as u64);
     }
@@ -422,8 +427,13 @@ pub fn plan_of_the_rest(
     }
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
-        match crate::model::bake_scene_with_bounds(assets_root, &decl.file, bounds.clone(), target)
-        {
+        match crate::model::bake_scene_with_bounds(
+            assets_root,
+            &decl.file,
+            bounds.clone(),
+            submeshes.clone(),
+            target,
+        ) {
             Ok(blob) => add(&logical, "blob", MemoryCategory::Data, blob.len() as u64),
             Err(why) => unbaked.push((decl.file.clone(), why)),
         }

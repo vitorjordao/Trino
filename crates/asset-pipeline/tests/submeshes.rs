@@ -6,7 +6,10 @@ mod common;
 use std::path::Path;
 
 use common::{Gltf, write_png};
-use trino_asset_pipeline::{Manifest, ModelOptions, Platform, bake_all, bake_model, load_dir};
+use trino_asset_pipeline::{
+    BakeMode, Manifest, ModelOptions, Platform, bake_all, bake_model, bake_recorded, bake_scene,
+    load_dir,
+};
 use trino_core::render3d::tmdl_section;
 use trino_core::{Mesh, SpriteId, Vec3};
 
@@ -302,4 +305,120 @@ fn the_manifest_bakes_two_textured_ranges_and_checks_its_keys() {
         mesh.submesh(1).unwrap().texture,
         Some(SpriteId::from_path("sprites/roof"))
     );
+}
+
+/// A project whose scene gives each part of the house a material, the house's
+/// master with `extra_materials` more than its two.
+fn project_with_surfaces(root: &Path, extra_materials: usize, listed: usize) {
+    let assets = root.join("assets");
+    write_house(&assets.join("shared/models/house.gltf"), extra_materials);
+    std::fs::create_dir_all(assets.join("materials")).unwrap();
+    std::fs::write(
+        assets.join("materials/red.material.ron"),
+        "(version: 1, tint: (200, 40, 40, 255))",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n\n[models.house]\nfile = \"models/house.gltf\"\nsubmeshes = true\n\n\
+         [scenes.s]\nfile = \"scenes/s.scene.ron\"\n",
+    )
+    .unwrap();
+    let materials = vec!["\"materials/red\""; listed].join(", ");
+    std::fs::create_dir_all(root.join("scenes")).unwrap();
+    std::fs::write(
+        root.join("scenes/s.scene.ron"),
+        format!(
+            "(version: 12, name: \"s\", entities: [(name: \"a\", \
+             model: Some((path: \"models/house\", materials: [{materials}])))])"
+        ),
+    )
+    .unwrap();
+}
+
+fn baked_scene(out: &Path) -> Vec<u8> {
+    let id = trino_core::asset_id("scenes/s");
+    std::fs::read(out.join(format!("{id:08x}.blob"))).unwrap()
+}
+
+/// A scene with a material on each submesh bakes, by the manifest's bake and
+/// by the bake of the open scene alone (Play), to the same bytes.
+#[test]
+fn a_scene_with_a_material_per_submesh_bakes() {
+    let dir = tempfile::tempdir().unwrap();
+    project_with_surfaces(dir.path(), 0, 2);
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    let alone = bake_scene(&assets, "scenes/s.scene.ron");
+    let all = bake_all(&assets, Platform::Pc, &out).map(|_| baked_scene(&out));
+    assert_eq!(alone.unwrap(), all.unwrap());
+    // One entry too many is still a mistake, by both.
+    project_with_surfaces(dir.path(), 0, 3);
+    let e = bake_scene(&assets, "scenes/s.scene.ron").unwrap_err();
+    assert!(e.contains("has 2 submeshes"), "{e}");
+    let e = bake_all(&assets, Platform::Pc, &out)
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("has 2 submeshes"), "{e}");
+}
+
+/// A bake that keeps the model from the record still knows its submeshes, and
+/// a model that changes how many it has bakes the scene against the new count.
+#[test]
+fn the_record_keeps_how_many_submeshes_a_model_has() {
+    let dir = tempfile::tempdir().unwrap();
+    project_with_surfaces(dir.path(), 0, 2);
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("out");
+    let bake = || bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed);
+    bake().unwrap();
+    let first = baked_scene(&out);
+    let again = bake().unwrap();
+    assert!(
+        again.entries.iter().all(|e| !e.changed),
+        "nothing to write again"
+    );
+    assert_eq!(baked_scene(&out), first);
+    project_with_surfaces(dir.path(), 1, 2);
+    let e = bake().unwrap_err().to_string();
+    assert!(e.contains("has 3 submeshes"), "{e}");
+    project_with_surfaces(dir.path(), 1, 3);
+    bake().unwrap();
+    assert_ne!(baked_scene(&out), first);
+}
+
+/// The graded console bake (`bake_grading`) reads the scene with its own
+/// library, which knows the submeshes too.
+#[test]
+fn a_graded_console_scene_with_a_material_per_submesh_bakes() {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    let lut = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/shared/luts/selftest.png");
+    let graded = |listed| {
+        project_with_surfaces(dir.path(), 0, listed);
+        std::fs::create_dir_all(assets.join("shared/luts")).unwrap();
+        std::fs::copy(&lut, assets.join("shared/luts/warm.png")).unwrap();
+        let manifest_path = assets.join("manifest.toml");
+        let mut text = std::fs::read_to_string(&manifest_path).unwrap();
+        text.push_str("bake_grading = true\n\n[luts.warm]\nfile = \"luts/warm.png\"\n");
+        std::fs::write(&manifest_path, text).unwrap();
+        let scene_path = dir.path().join("scenes/s.scene.ron");
+        let scene = std::fs::read_to_string(&scene_path).unwrap().replace(
+            "entities:",
+            "environment: (post: Some((grading: Some(\"luts/warm\")))), entities:",
+        );
+        std::fs::write(&scene_path, scene).unwrap();
+        let manifest = Manifest::load(&manifest_path).unwrap();
+        let decl = &manifest.scenes["s"];
+        [Platform::N64, Platform::N3ds].map(|p| {
+            trino_asset_pipeline::model::bake_console_scene(&assets, &manifest, decl, p, p)
+        })
+    };
+    for baked in graded(2) {
+        baked.unwrap();
+    }
+    for baked in graded(3) {
+        let e = baked.unwrap_err();
+        assert!(e.contains("has 2 submeshes"), "{e}");
+    }
 }

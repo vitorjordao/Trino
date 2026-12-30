@@ -652,6 +652,7 @@ fn bake_in(
     // Model bounds for baked scenes' `Auto` colliders, collected as models
     // bake (no second bake per scene).
     let mut model_bounds = BTreeMap::new();
+    let mut model_submeshes = BTreeMap::new();
     let mut models = Vec::new();
     for (name, decl) in &manifest.models {
         let logical = format!("models/{name}");
@@ -686,6 +687,7 @@ fn bake_in(
                 manifest.console_grading(assets_root, platform, decl.grading.as_deref())?;
             let blob = crate::model::bake_model(&source, &model_opts)?;
             let bounds = crate::model::tmdl_bounds(&blob);
+            let submeshes = crate::model::tmdl_submeshes(&blob);
             let file = format!("{id:08x}.model");
             let mut changed = session.write(&file, &blob)?;
             // The consoles' graded colors, for the PC's console profiles
@@ -718,6 +720,7 @@ fn bake_in(
             Ok(UnitBake {
                 entries: vec![entry],
                 bounds,
+                submeshes,
             })
         })
     });
@@ -726,6 +729,9 @@ fn bake_in(
             Ok(made) => {
                 if let Some(b) = made.bounds {
                     model_bounds.insert(logical.clone(), b);
+                }
+                if made.submeshes > 0 {
+                    model_submeshes.insert(logical.clone(), made.submeshes);
                 }
                 report.entries.extend(made.entries);
             }
@@ -807,7 +813,7 @@ fn bake_in(
             ];
             Ok(UnitBake {
                 entries,
-                bounds: None,
+                ..UnitBake::default()
             })
         })
     });
@@ -979,6 +985,7 @@ fn bake_in(
                 assets_root,
                 &decl.file,
                 model_bounds.clone(),
+                model_submeshes.clone(),
                 platform,
             )?;
             let file = format!("{id:08x}.blob");
@@ -1101,7 +1108,7 @@ fn one_entry(
     let made = session.unit(logical, settings, inputs, || {
         Ok(UnitBake {
             entries: vec![bake()?],
-            bounds: None,
+            ..UnitBake::default()
         })
     })?;
     made.entries

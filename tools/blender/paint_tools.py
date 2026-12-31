@@ -748,15 +748,21 @@ def unwrap(obj, seams="regions", density=None, mirror=False, per_region=None, si
 
     if density is None:
         lo, best = 0.2 * hi, None
-        for _ in range(8):
-            mid = 0.5 * (lo + hi)
-            found = pack(mid)
-            if found:
-                lo, best = mid, found
-            else:
-                hi = mid
+        while lo > 1e-3 * hi:
+            best = pack(lo)
+            if best is not None:
+                break
+            hi, lo = lo, lo * 0.5
+        if best is not None:
+            for _ in range(8):
+                mid = 0.5 * (lo + hi)
+                found = pack(mid)
+                if found:
+                    lo, best = mid, found
+                else:
+                    hi = mid
         density, placed = math.floor(lo * 10) / 10, best
-        placed = pack(density) or placed
+        placed = (pack(density) if density > 0 else None) or placed
         if placed is None:
             raise ValueError(f"{len(charts)} charts do not fit {size} texels with a margin of {margin}")
     else:
@@ -942,9 +948,32 @@ def project(obj, sheet, views=None, size=1024, min_facing=0.25, sharpness=3.0, e
         base = os.path.dirname(os.path.abspath(sheet))
         with open(sheet, encoding="utf-8") as f:
             sheet = json.load(f)
-    path = sheet["image"] if os.path.isabs(sheet["image"]) else os.path.join(base, sheet["image"])
-    image = _pt_read_image(path)
-    names = [v["name"] for v in sheet["views"]]
+    if isinstance(sheet.get("views"), dict):
+        # Accept a `ref_tools.model_sheet(...)` dict as well as a raw sheet.json.
+        order = sheet.get("view_order") or list(sheet["views"])
+        view_list = []
+        for vname in order:
+            entry = sheet["views"][vname]
+            cam = entry["camera"]
+            rx, ry, rw, rh = cam["rect_px"]
+            view_list.append({
+                "name": vname,
+                "azimuth_deg": cam.get("azimuth_deg", cam.get("yaw_deg", 0.0)),
+                "rect_px": [rx, ry, rw, rh],
+                "axis_px": rx + cam["axis_px"],
+                "ground_px": ry + cam["ground_px"],
+                "px_per_m": cam.get("px_per_m", sheet.get("px_per_m")),
+                "_rgba": entry.get("rgba"),
+            })
+        img_ref = sheet.get("image_path") or sheet.get("image")
+        image = None if all(v["_rgba"] is not None for v in view_list) else _pt_read_image(
+            img_ref if os.path.isabs(img_ref) else os.path.join(base, img_ref)
+        )
+    else:
+        path = sheet["image"] if os.path.isabs(sheet["image"]) else os.path.join(base, sheet["image"])
+        image = _pt_read_image(path)
+        view_list = sheet["views"]
+    names = [v["name"] for v in view_list]
     want = views if isinstance(views, dict) else {v: VIEW_PRIORITY.get(v, 1.0) for v in (views or names)}
     missing = set(want) - set(names)
     if missing:
@@ -953,17 +982,20 @@ def project(obj, sheet, views=None, size=1024, min_facing=0.25, sharpness=3.0, e
     M = tex.M
     hide = _PtMesh(M.objs + [o for o in _pt_list(occluders or []) if o not in M.objs])
     bvh = BVHTree.FromPolygons(hide.co.tolist(), hide.tri_verts.tolist(), all_triangles=True)
-    ppm = float(sheet["px_per_m"])
+    default_ppm = float(sheet["px_per_m"]) if sheet.get("px_per_m") is not None else None
     cameras = []
-    for v in sheet["views"]:
+    for v in view_list:
         if v["name"] not in want:
             continue
         x0, y0, w, h = v["rect_px"]
-        pic = image[y0:y0 + h, x0:x0 + w]
-        az = math.radians(v["azimuth_deg"])
+        pic = np.asarray(v["_rgba"], float) if v.get("_rgba") is not None else image[y0:y0 + h, x0:x0 + w]
+        if pic.max() > 1.5:
+            pic = pic / 255.0
+        ppm = float(v.get("px_per_m", default_ppm))
+        az = math.radians(v.get("azimuth_deg", v.get("yaw_deg", 0.0)))
         right, away = np.array([math.cos(az), math.sin(az), 0]), np.array([-math.sin(az), math.cos(az), 0])
 
-        def screen(p, v=v, right=right, x0=x0, y0=y0):
+        def screen(p, v=v, right=right, x0=x0, y0=y0, ppm=ppm):
             return np.stack([v["axis_px"] - x0 + (p @ right) * ppm, v["ground_px"] - y0 - p[..., 2] * ppm], -1)
 
         pix, tri, bary = _pt_raster(screen(hide.co[hide.tri_verts]), w, h)
@@ -1207,6 +1239,18 @@ def paint(tex, obj, ops):
             found = [_pt_loop(tex, obj, l) for l in (op["loop"] if many else [op["loop"]])]
             segs = np.concatenate([s for s, _ in found])
             beside = sorted({r for _, b in found if b for r in b}) or None
+        elif kind == "shade":
+            if within is not None:
+                segs, beside = _pt_loop(tex, obj, ("border", within))
+            else:
+                obj_ids = [i for i, o in enumerate(M.objs)
+                           if obj is None or o.name in [x.name for x in _pt_list(obj)]]
+                edge_segs = [(M.co[v], M.co[w]) for (v, w), adj in M.edges.items()
+                             if M.face_obj[adj[0]] in obj_ids
+                             and (len(adj) == 1 or M.face_region[adj[0]] != M.face_region[adj[1]])]
+                if not edge_segs:
+                    raise ValueError("shade without loop found no region border")
+                segs = np.array(edge_segs)
         sel = tex.texels_of(obj, within if within is not None else beside)
         idx = np.nonzero(sel)[0]
         p = pos[idx]
@@ -1256,7 +1300,11 @@ def paint(tex, obj, ops):
             tone = np.where(tex.seen[pix[idx]], tone, 1.0)
             color = np.repeat(tone[:, None], 3, 1)
             cover[:] = 1
-            faces = set(tex.main["face"][idx].tolist())
+            obj_ids = [i for i, o in enumerate(M.objs)
+                       if obj is None or o.name in [x.name for x in _pt_list(obj)]]
+            pat = within if within is not None else beside
+            faces = {f for f in range(len(M.faces))
+                     if M.face_obj[f] in obj_ids and (pat is None or _pt_is(M.face_region[f], pat))}
             _pt_set_slot(M, faces, slot)
         else:
             raise ValueError(f"no paint op {kind!r}")
@@ -1390,6 +1438,29 @@ def to_vertex(obj, tex, samples=8, lost=30, share=0.1, name="Col"):
         me.color_attributes.active_color = att
         me.color_attributes.render_color_index = me.color_attributes.active_color_index
         me.update()
+
+    # Transfer `_SLOT` onto a target mesh that does not carry its own yet.
+    src_has_slot = any(o.data.attributes.get("_SLOT") is not None for o in src.objs)
+    dst_has_slot = any(o.data.attributes.get("_SLOT") is not None for o in dst.objs)
+    if src_has_slot and not dst_has_slot:
+        src_slots = []
+        for o in src.objs:
+            att = o.data.attributes.get("_SLOT")
+            v = np.zeros(len(o.data.polygons), np.int32)
+            if att is not None:
+                att.data.foreach_get("value", v)
+            src_slots.append(v)
+        src_slots = np.concatenate(src_slots)
+        by_face = {}
+        for t in range(T):
+            by_face.setdefault(int(dst.tri_face[t]), []).extend(src_slots[src_face[t]].tolist())
+        by_slot = {}
+        for f, vals in by_face.items():
+            s = max(sorted(set(vals)), key=vals.count)
+            if s > 0:
+                by_slot.setdefault(int(s), set()).add(f)
+        for s, fset in by_slot.items():
+            _pt_set_slot(dst, fset, s)
 
     shown = _pt_srgb(np.einsum("sk,tkc->tsc", bary, acc[corner]))
     err = np.abs(shown - got.reshape(T, S, 3)).max(2) * 255

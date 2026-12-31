@@ -567,7 +567,7 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
     let sw = cw * 8 + pad * 7;
     let sh = ch * 2 + pad;
     let mut sheet = vec![32u8; (sw * sh * 4) as usize];
-    for px in sheet.chunks_exact_mut(4) {
+    for px in sheet.as_chunks_mut::<4>().0 {
         px[3] = 255;
     }
 

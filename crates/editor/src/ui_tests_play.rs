@@ -774,7 +774,12 @@ fn play_does_not_start_on_what_the_command_did_not_make() {
         a.after_save
             .allow(Path::new(""), &[command.into()], true, &mut a.log);
     };
-    let last = |h: &Ui| h.state().log.last().unwrap().text.clone();
+    // The newest line about it: the watcher's own may come after that.
+    let last = |h: &Ui, about: &str| {
+        let mut all = h.state().log.entries.iter().rev();
+        let line = all.find(|e| e.text.contains(about));
+        line.unwrap().text.clone()
+    };
     // It reads the files in the environment. It fails for the scene, and then
     // does its work for a prefab: the scene is as it was.
     script(
@@ -789,17 +794,15 @@ fn play_does_not_start_on_what_the_command_did_not_make() {
     told(&mut h, project);
     run(&mut h, Cmd::SavePrefab("prefabs/lamp".into()));
     told(&mut h, project);
-    assert!(last(&h).contains("after the save: done"), "{}", last(&h));
+    let line = last(&h, "after the save: ");
+    assert!(line.contains("after the save: done"), "{line}");
     run(&mut h, Cmd::TogglePlay);
     assert!(h.state().play.is_none());
     assert_eq!((refused(&h), games()), (4, 2));
-    // The refusal's own line: what the watcher tells may come after it.
-    let all = h.state().log.entries.iter().rev();
-    let refusal = all.map(|e| &e.text).find(|t| t.contains("did not start"));
-    let refusal = refusal.unwrap();
+    let line = last(&h, "did not start");
     assert!(
-        refusal.contains("for scenes/showcase.scene.ron. Play again"),
-        "{refusal}"
+        line.contains("for scenes/showcase.scene.ron. Play again"),
+        "{line}"
     );
     // It is not there.
     runs(&mut h, "./no-such-tool");

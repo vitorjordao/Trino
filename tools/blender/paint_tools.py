@@ -1172,6 +1172,9 @@ def _pt_loop(tex, obj, loop):
             hit = len(inA) == 1
         elif kind == "between":
             hit = len(inA) >= 1 and any(_pt_is(M.face_region[f], b) for f in rest)
+        elif kind == "crease":
+            deg = float(loop[2]) if len(loop) > 2 else 55.0
+            hit = len(adj) == 2 and len(inA) >= 1 and float(np.dot(M.face_nrm[adj[0]], M.face_nrm[adj[1]])) < math.cos(math.radians(deg))
         else:
             raise ValueError(f"no loop kind {kind!r}")
         if hit:
@@ -1182,10 +1185,48 @@ def _pt_loop(tex, obj, loop):
     return np.array(segs), sorted(set(beside))
 
 
-def _pt_near(p, segs, reach):
-    """Distance of each point to the segments (inf past `reach`), and the point there."""
+def _pt_chain(segs):
+    """Order connected segments end-to-end and return (ordered_segs, arc_start, seg_len)."""
+    if not len(segs):
+        return segs, np.zeros(0), np.zeros(0)
+    key = lambda pt: (round(float(pt[0]), 5), round(float(pt[1]), 5), round(float(pt[2]), 5))
+    adj = {}
+    for i, (a, b) in enumerate(segs):
+        adj.setdefault(key(a), []).append((i, 0))
+        adj.setdefault(key(b), []).append((i, 1))
+    used = [False] * len(segs)
+    ordered, starts = [], []
+    # Prefer open ends (degree 1) so open paths start at an end.
+    ends = sorted(k for k, v in adj.items() if len(v) == 1)
+    for start_key in ends + sorted(adj):
+        for i, side in adj[start_key]:
+            if used[i]:
+                continue
+            acc = 0.0
+            cur_i, cur_side = i, side
+            while True:
+                used[cur_i] = True
+                a, b = segs[cur_i][cur_side], segs[cur_i][1 - cur_side]
+                ordered.append((a, b))
+                starts.append(acc)
+                acc += float(np.linalg.norm(b - a))
+                nxt = next(((j, s) for j, s in adj[key(b)] if not used[j]), None)
+                if nxt is None:
+                    break
+                cur_i, cur_side = nxt
+    ordered = np.asarray(ordered, float)
+    lens = np.linalg.norm(ordered[:, 1] - ordered[:, 0], axis=1)
+    return ordered, np.asarray(starts, float), lens
+
+
+def _pt_near(p, segs, reach, arc=False):
+    """Distance of each point to the segments (inf past `reach`), and the point there.
+    When `arc=True`, also returns cumulative distance along chained segments."""
+    if arc:
+        segs, s0, slen = _pt_chain(segs)
     d = np.full(len(p), np.inf)
     at = np.zeros((len(p), 3))
+    along = np.zeros(len(p)) if arc else None
     lo, hi = segs.min((0, 1)) - reach, segs.max((0, 1)) + reach
     idx = np.nonzero(((p >= lo) & (p <= hi)).all(1))[0]
     a, ab = segs[:, 0], segs[:, 1] - segs[:, 0]
@@ -1197,9 +1238,12 @@ def _pt_near(p, segs, reach):
         c = a + ab * t[..., None]
         dist = np.linalg.norm(p[i][:, None] - c, axis=2)
         k = dist.argmin(1)
-        d[i] = dist[np.arange(len(i)), k]
-        at[i] = c[np.arange(len(i)), k]
-    return d, at
+        rows = np.arange(len(i))
+        d[i] = dist[rows, k]
+        at[i] = c[rows, k]
+        if arc:
+            along[i] = s0[k] + t[rows, k] * slen[k]
+    return (d, at, along) if arc else (d, at)
 
 
 def _pt_smooth(x):
@@ -1207,20 +1251,71 @@ def _pt_smooth(x):
     return x * x * (3 - 2 * x)
 
 
+def _pt_hash3(ix, iy, iz, seed):
+    """Deterministic lattice hash -> floats in [-1, 1]."""
+    h = (ix.astype(np.uint64) * np.uint64(374761393)
+         + iy.astype(np.uint64) * np.uint64(668265263)
+         + iz.astype(np.uint64) * np.uint64(2147483647)
+         + np.uint64(seed * 1274126177))
+    h = (h ^ (h >> np.uint64(13))) * np.uint64(1274126177)
+    h = (h ^ (h >> np.uint64(16))) & np.uint64(0xFFFFFF)
+    return h.astype(np.float64) * (2.0 / 0xFFFFFF) - 1.0
+
+
+def _pt_noise3(p, seed=1, octaves=1):
+    """Seamless 3D smooth value noise in [-1, 1], deterministic."""
+    out = np.zeros(len(p), float)
+    amp, total, freq = 1.0, 0.0, 1.0
+    for o in range(max(1, int(octaves))):
+        q = p * freq
+        i0 = np.floor(q).astype(np.int64)
+        f = q - i0
+        u = f * f * (3.0 - 2.0 * f)
+        x0, y0, z0 = i0[:, 0], i0[:, 1], i0[:, 2]
+        ux, uy, uz = u[:, 0], u[:, 1], u[:, 2]
+        s = seed + o * 97
+        c000 = _pt_hash3(x0, y0, z0, s)
+        c100 = _pt_hash3(x0 + 1, y0, z0, s)
+        c010 = _pt_hash3(x0, y0 + 1, z0, s)
+        c110 = _pt_hash3(x0 + 1, y0 + 1, z0, s)
+        c001 = _pt_hash3(x0, y0, z0 + 1, s)
+        c101 = _pt_hash3(x0 + 1, y0, z0 + 1, s)
+        c011 = _pt_hash3(x0, y0 + 1, z0 + 1, s)
+        c111 = _pt_hash3(x0 + 1, y0 + 1, z0 + 1, s)
+        c00 = c000 + (c100 - c000) * ux
+        c10 = c010 + (c110 - c010) * ux
+        c01 = c001 + (c101 - c001) * ux
+        c11 = c011 + (c111 - c011) * ux
+        c0 = c00 + (c10 - c00) * uy
+        c1 = c01 + (c11 - c01) * uy
+        out += amp * (c0 + (c1 - c0) * uz)
+        total += amp
+        amp *= 0.5
+        freq *= 2.03
+    return out / total
+
+
 def paint(tex, obj, ops):
-    """Lines, patches, gradients and soft shade placed by region and loop, in
-    meters on the surface, so the same ops repaint a changed mesh. Each op is
-    a dict; `within` (patterns) limits it (default: the regions beside its
-    loop); `opacity` 0..1. Distances are straight, not geodesic: limit with
-    `within` where the surface folds back on itself.
+    """Lines, patches, gradients, procedural cloth/leather/hair detail and soft
+    shade placed by region and loop, in meters on the surface, so the same ops
+    repaint a changed mesh. Each op is a dict; `within` (patterns) limits it
+    (default: the regions beside its loop); `opacity` 0..1. Distances are
+    straight, not geodesic: limit with `within` where the surface folds back on
+    itself.
 
       {"op": "fill", "within": "lips", "color": rgb}
-      {"op": "line", "loop": loop, "width": m, "offset": m (from the loop), "color": rgb}
+      {"op": "line", "loop": loop, "width": m, "offset": m, "color": rgb, "dash": m, "gap": m}
       {"op": "patch", "at": (x,y,z), "radius": m or (rx,ry,rz), "color": rgb, "soft": 0..1}
       {"op": "gradient", "within": p, "axis": "x"|"y"|"z"|vector, "stops": [(m, rgb), ...]}
       {"op": "gradient", "loop": loop, "stops": [(distance m, rgb), ...]}
       {"op": "shade", "loop": loop or [loops], "width": m, "strength": 0..1, "below": bool}
           darker near the loops; `below` only under them (a chin, a hem)
+      {"op": "grain", "within": p, "scale": m, "strength": 0..1, "octaves": 2, "seed": 1}
+          seamless 3D value noise (leather pebble, cloth mottle, subtle skin warmth)
+      {"op": "weave", "within": p, "scale": m, "strength": 0..1, "twill": 0.0, "mottle": 0.0, "seed": 1}
+          fine crossed warp/weft cloth grain in metric UV space + optional 3D mottle
+      {"op": "strands", "within": p, "scale": m, "stretch": 7.0, "strength": 0..1, "center": (x,y,z), "seed": 1}
+          directional hair-strand value variation around `center`
       {"op": "slot", "within": p, "slot": 1..4, "base": rgb (else the median)}
           marks `_SLOT` for `ModelParams::palette` and leaves the texture's own
           light and dark there as grays: white is where the palette color shows.
@@ -1261,8 +1356,19 @@ def paint(tex, obj, ops):
             cover[:] = 1
         elif kind == "line":
             off, half = op.get("offset", 0.0), op["width"] / 2
-            d, _ = _pt_near(p, segs, off + half + 0.02)
-            cover = np.clip((half - np.abs(d - off)) / texel[idx] + 0.5, 0, 1)
+            dash = op.get("dash")
+            if dash is not None:
+                gap = op.get("gap", dash)
+                d, _, along = _pt_near(p, segs, off + half + 0.02, arc=True)
+                cover = np.clip((half - np.abs(d - off)) / texel[idx] + 0.5, 0, 1)
+                period = float(dash) + float(gap)
+                phase = np.mod(along, period)
+                edge_t = np.maximum(texel[idx] * 0.6, 1e-5)
+                in_dash = _pt_smooth(phase / edge_t) * _pt_smooth((float(dash) - phase) / edge_t)
+                cover *= in_dash
+            else:
+                d, _ = _pt_near(p, segs, off + half + 0.02)
+                cover = np.clip((half - np.abs(d - off)) / texel[idx] + 0.5, 0, 1)
         elif kind == "patch":
             r = np.broadcast_to(np.asarray(op["radius"], float), 3)
             d = np.linalg.norm((p - np.asarray(op["at"], float)) / r, axis=1)
@@ -1288,6 +1394,55 @@ def paint(tex, obj, ops):
             if op.get("below"):
                 cover *= _pt_smooth((near[:, 2] - p[:, 2]) / (width * 0.25) + 0.5)
             color = tex.rgb[pix[idx]] * (1 - op.get("strength", 0.25))
+        elif kind == "grain":
+            scale = float(op.get("scale", 0.008))
+            stretch = np.broadcast_to(np.asarray(op.get("stretch", 1.0), float), 3)
+            n = _pt_noise3(p / (scale * stretch), int(op.get("seed", 1)), int(op.get("octaves", 2)))
+            strength = float(op.get("strength", 0.08))
+            if "color" in op:
+                cover = np.clip(0.5 + 0.5 * n, 0, 1) * strength
+            else:
+                cover[:] = 1
+                color = np.clip(tex.rgb[pix[idx]] * (1.0 + strength * n[:, None]), 0.0, 1.0)
+        elif kind == "weave":
+            scale = float(op.get("scale", 0.007))
+            strength = float(op.get("strength", 0.03))
+            twill = float(op.get("twill", 0.5))
+            mottle = float(op.get("mottle", 0.025))
+            seed = int(op.get("seed", 1))
+            u_px = (pix[idx] % tex.size).astype(float)
+            v_px = (pix[idx] // tex.size).astype(float)
+            step_m = float(np.median(texel[idx])) if len(idx) else scale * 0.25
+            u_m, v_m = u_px * step_m, v_px * step_m
+            w1 = np.sin(2.0 * math.pi * (u_m + twill * v_m) / scale)
+            w2 = np.sin(2.0 * math.pi * (v_m - 0.35 * twill * u_m) / scale)
+            pat = 0.55 * w1 + 0.30 * w2 + 0.15 * (w1 * w2)
+            if mottle > 0:
+                pat = pat * strength + mottle * _pt_noise3(p / (scale * 4.5), seed, 2)
+            else:
+                pat = pat * strength
+            cover[:] = 1
+            color = np.clip(tex.rgb[pix[idx]] * (1.0 + pat[:, None]), 0.0, 1.0)
+        elif kind == "strands":
+            scale = float(op.get("scale", 0.006))
+            stretch = float(op.get("stretch", 7.0))
+            strength = float(op.get("strength", 0.16))
+            seed = int(op.get("seed", 1))
+            if "center" in op:
+                c = np.asarray(op["center"], float)
+                d = p - c
+                r = np.linalg.norm(d, axis=1) + 1e-6
+                r_xy = np.hypot(d[:, 0], d[:, 1]) + 1e-6
+                ang = np.arctan2(d[:, 0], -d[:, 1])
+                # Arc around the skull across strands, elevation along strands, radial layer separation.
+                q = np.stack([ang * np.maximum(r_xy, 0.04) / scale,
+                              d[:, 2] / (scale * stretch),
+                              r / (scale * 2.5)], 1)
+            else:
+                q = np.stack([p[:, 0] / scale, p[:, 1] / scale, p[:, 2] / (scale * stretch)], 1)
+            n = 0.65 * _pt_noise3(q, seed, 2) + 0.35 * _pt_noise3(q * [2.1, 1.0, 1.3], seed + 31, 1)
+            cover[:] = 1
+            color = np.clip(tex.rgb[pix[idx]] * (1.0 + strength * n[:, None]), 0.0, 1.0)
         elif kind == "slot":
             slot = int(op["slot"])
             if not 1 <= slot <= 4:
@@ -1309,12 +1464,16 @@ def paint(tex, obj, ops):
         else:
             raise ValueError(f"no paint op {kind!r}")
         cover = cover * op.get("opacity", 1.0)
-        hit = cover > 0
+        modulating = kind in ("shade", "grain", "weave", "strands") and "color" not in op
+        if modulating:
+            hit = (cover > 0) & tex.seen[pix[idx]]
+        else:
+            hit = cover > 0
         at = pix[idx[hit]]
         # A thin line over a texel nobody wrote does not make its rest seen.
         under = np.where(tex.seen[at][:, None], tex.rgb[at], color[hit])
         tex.rgb[at] = under + (color[hit] - under) * cover[hit][:, None]
-        if kind != "shade":
+        if not modulating and kind != "shade":
             tex.seen[at] |= (cover[hit] >= 0.5) | tex.seen[at]
         entry = {"op": kind, "texels": int(hit.sum())}
         if kind == "slot":

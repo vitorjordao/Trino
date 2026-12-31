@@ -184,7 +184,8 @@ per draw (`ModelParams::palette`).
   Anything that must not change (eyes, shoes, a logo) stays in slot 0 with its real
   color.
 - **Mark them** with `ns["paint_slots"](name, [(rule, slot), ...])`. It writes the INT
-  FACE attribute `_SLOT` by the same 3D rules as `Painter`, and later rules win.
+  FACE attribute `_SLOT` by the same 3D rules as `Painter` (`rule(c, n)` receives `_V`
+  vectors with `.x/.y/.z`, not subscriptable `c[2]`), and later rules win.
 - **Keep the FACE domain.** The exporter then splits vertices on slot borders. A shared
   POINT-domain vertex has one slot for all its faces, so Gouraud blends the palette
   color into the neighbor region.
@@ -423,7 +424,8 @@ about the origin.
   the top), plus locks that stand off its widest section. Then check it statically
   (`fit.rs` rule 6: every outer face ≥ 2 mm off) and pose every variant through the
   clips at once, with variants never judging each other (`Body::judges`). Look at
-  `heads_<tier>.png` / `hair_lineup_<tier>.png` from `solid_eleven_poses head_closeups`.
+  `heads_<tier>.png` / `hair_lineup_<tier>.png` from
+  `cargo test --release -p xtask --test solid_eleven_poses head_closeups -- --ignored`.
 - **A taper that narrows to a waist needs whatever rides inside it narrowed too:**
   the shorts taper in at the top, and a straight shorts leg on the thigh poked 9 mm out
   of them at the hip (`fit.rs::the_shorts_legs_stay_inside_the_shorts_sides`).

@@ -458,11 +458,19 @@ def main():
     m_tex = ns["canvas"](mir_box, size=512, color=(120, 160, 200))
     ops = [
         {"op": "line", "loop": ("between", "front", "top"), "offset": 0.03, "width": 0.015, "within": "front", "color": (250, 210, 40)},
+        {"op": "line", "loop": ("between", "front", "bottom"), "offset": 0.02, "width": 0.010, "dash": 0.03, "gap": 0.03, "within": "front", "color": (240, 220, 140)},
         {"op": "gradient", "within": "front", "axis": "z", "stops": [(0.10, (40, 60, 80)), (0.50, (180, 200, 220))]},
+        {"op": "weave", "within": "front", "scale": 0.012, "strength": 0.08, "mottle": 0.04, "seed": 3},
+        {"op": "grain", "within": "back", "scale": 0.02, "strength": 0.12, "octaves": 2, "seed": 5},
+        {"op": "strands", "within": "left", "scale": 0.01, "stretch": 6.0, "strength": 0.15, "center": (0.0, 0.0, 0.30), "seed": 7},
         {"op": "shade", "within": "front", "width": 0.05, "strength": 0.35},
         {"op": "slot", "within": "front", "slot": 1},
     ]
     op_res = ns["paint"](m_tex, mir_box, ops)
+    # Procedural ops must actually vary texel values deterministically.
+    back_vals = m_tex.rgb[m_tex.main["pix"][m_tex.texels_of(mir_box, "back")]]
+    left_vals = m_tex.rgb[m_tex.main["pix"][m_tex.texels_of(mir_box, "left")]]
+    proc_std_ok = float(back_vals.std()) > 0.01 and float(left_vals.std()) > 0.01
     # Check EVERY front face (both left and mirrored right!) got _SLOT == 1
     att_s = mir_box.data.attributes["_SLOT"]
     sv = np.empty(len(mir_box.data.polygons), np.int32)
@@ -490,11 +498,14 @@ def main():
         and all(s == 1 for s in front_slots)
         and all(s == 0 for s in other_slots)
         and abs(mean_z_line - 0.62) < 0.015
+        and proc_std_ok
         and all(r["texels"] > 0 for r in op_res),
         {
             "front_slots": front_slots,
             "moved_line_z_m": round(mean_z_line, 4),
             "expected_z_m": 0.62,
+            "back_grain_std": round(float(back_vals.std()), 4),
+            "left_strands_std": round(float(left_vals.std()), 4),
             "ops": op_res,
         },
     )

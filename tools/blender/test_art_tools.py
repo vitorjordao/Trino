@@ -355,7 +355,7 @@ def case_hair():
 
 # ---- case: cloth ------------------------------------------------------------
 def case_cloth():
-    ns = load_ns("body_tools.py", "rig_tools.py", "humanoid_clips.py", "cloth_tools.py")
+    ns = load_ns("body_tools.py", "rig_tools.py", "humanoid_clips.py", "cloth_tools.py", "qa_render.py")
     clear_scene()
     t = ns["proportions"]("adult")
     b = ns["body"](t, "full")
@@ -515,6 +515,78 @@ def case_cloth():
             if not blocked_by_garment and not blocked_by_body:
                 exposed += 1
     assert exposed == 0, f"hide_under removed visible skin: {exposed} outward rays escaped unobstructed"
+
+    # 3b. Pixel-by-pixel equality before and after hide_under across 10 views (#398):
+    #     - default keep=1 in flat object-color Workbench (exact silhouette/visibility),
+    #     - keep=2 in smooth-lit studio Workbench (preserves smooth boundary normals too),
+    #     - negative check: deleting visible skin breaks pixel equality.
+    hide_others = [o for o in bpy.data.objects if o not in (b, shirt, ct)]
+    for o in hide_others:
+        o.hide_render = True
+    sc = bpy.context.scene
+    sc.render.engine = "BLENDER_WORKBENCH"
+    sc.display.shading.show_shadows = False
+    sc.display.shading.show_cavity = False
+    sc.display.render_aa = "OFF"
+    b.color = (0.90, 0.55, 0.42, 1.0)
+    shirt.color = (0.85, 0.82, 0.72, 1.0)
+    ct.color = (0.20, 0.32, 0.40, 1.0)
+    views = [(az, 8) for az in range(0, 360, 45)] + [(0, 35), (180, -15)]
+    with tempfile.TemporaryDirectory(prefix="trino_hide_under_") as td:
+        def render_views(tag, light_mode, color_type):
+            sc.display.shading.light = light_mode
+            sc.display.shading.color_type = color_type
+            return [
+                ns["shot"](os.path.join(td, f"{tag}_{vi}.png"), az, el, (0, 0, 1.1), 1.4, res=256).copy()
+                for vi, (az, el) in enumerate(views)
+            ]
+
+        flat_before = render_views("fb", "FLAT", "OBJECT")
+        studio_before = render_views("sb", "STUDIO", "OBJECT")
+
+        # keep=1 (already run on b_copy): zero differing pixels in flat visibility across all 10 views.
+        b.hide_render = True
+        b_copy.hide_render = False
+        b_copy.color = b.color
+        flat_after = render_views("fa", "FLAT", "OBJECT")
+        for vi, (a_img, b_img) in enumerate(zip(flat_before, flat_after)):
+            diff_px = int(np.any(a_img != b_img, axis=-1).sum())
+            assert diff_px == 0, f"hide_under(keep=1) changed {diff_px} pixels in flat view {views[vi]}"
+        b_copy.hide_render = True
+
+        # keep=2: zero differing pixels even with smooth-lit studio shading across all 10 views.
+        b_copy2 = b.copy()
+        b_copy2.data = b.data.copy()
+        b_copy2.color = b.color
+        b_copy2.hide_render = False
+        bpy.context.scene.collection.objects.link(b_copy2)
+        removed_k2 = ns["hide_under"](b_copy2, [shirt, ct], keep=2)
+        assert removed_k2 > 0, "hide_under(keep=2) removed 0 faces"
+        studio_after = render_views("sa", "STUDIO", "OBJECT")
+        for vi, (a_img, b_img) in enumerate(zip(studio_before, studio_after)):
+            diff_px = int(np.any(a_img != b_img, axis=-1).sum())
+            assert diff_px == 0, f"hide_under(keep=2) changed {diff_px} pixels in studio view {views[vi]}"
+
+        # Honest negative check: removing a visible face must break pixel equality.
+        bm_bad = bmesh.new()
+        bm_bad.from_mesh(b_copy2.data)
+        bm_bad.faces.ensure_lookup_table()
+        vis_faces = [
+            f for f in bm_bad.faces
+            if f.calc_center_median().z > 1.52 and f.calc_center_median().y < -0.04
+        ]
+        assert len(vis_faces) >= 6, "test setup found too few front-facing head faces"
+        bmesh.ops.delete(bm_bad, geom=vis_faces[:12], context="FACES")
+        bm_bad.to_mesh(b_copy2.data)
+        bm_bad.free()
+        bad_img = ns["shot"](os.path.join(td, "bad.png"), 0, 8, (0, 0, 1.1), 1.4, res=256)
+        bad_px = int(np.any(studio_before[0] != bad_img, axis=-1).sum())
+        assert bad_px > 50, f"pixel check missed planted visible deletion ({bad_px} px)"
+
+        bpy.data.objects.remove(b_copy2, do_unlink=True)
+        b.hide_render = False
+        for o in hide_others:
+            o.hide_render = False
     bpy.data.objects.remove(b_copy, do_unlink=True)
 
     # 4. Weights (wear, copy_weights, tail_weights, rigid, joined) <= 4 and sum to 1.

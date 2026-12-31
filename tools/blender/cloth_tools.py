@@ -649,8 +649,10 @@ def add_joints(arm, J):
 
 def joined(objs, name, limit=4):
     """One object from many, each vertex with at most `limit` weights that sum
-    to 1. Regions, groups and colors go by name; nothing is welded."""
-    names, groups, co, faces, reg, W, col = [], [], [], [], [], [], []
+    to 1. Regions, groups, colors, UVs and `_SLOT` go by name; nothing is welded."""
+    names, groups, co, faces, reg, W, col, uv, slots = [], [], [], [], [], [], [], [], []
+    has_uv = any(o.data.uv_layers.active is not None for o in objs)
+    has_slot = any(o.data.attributes.get("_SLOT") is not None for o in objs)
     for o in objs:
         c, f, r, _ = _read(o)
         base = len(co)
@@ -666,6 +668,18 @@ def joined(objs, name, limit=4):
             W.append([(n, w / total) for n, w in best])
         at = o.data.color_attributes.get("Col")
         col += [tuple(at.data[li].color) if at else (1, 1, 1, 1) for p in o.data.polygons for li in p.loop_indices]
+        if has_uv:
+            layer = o.data.uv_layers.active
+            if layer is not None:
+                uv += [tuple(layer.uv[li].vector) for p in o.data.polygons for li in p.loop_indices]
+            else:
+                uv += [(0.0, 0.0) for p in o.data.polygons for _ in p.loop_indices]
+        if has_slot:
+            sa = o.data.attributes.get("_SLOT")
+            if sa is not None and sa.domain == 'FACE':
+                slots += [int(sa.data[p.index].value) for p in o.data.polygons]
+            else:
+                slots += [0] * len(o.data.polygons)
     me = bpy.data.meshes.new(name)
     me.from_pydata(co, [], faces)
     me.polygons.foreach_set("use_smooth", [True] * len(faces))
@@ -678,6 +692,12 @@ def joined(objs, name, limit=4):
     c = me.color_attributes.new("Col", 'FLOAT_COLOR', 'CORNER')
     c.data.foreach_set("color", [x for v in col for x in v])
     me.color_attributes.active_color = c
+    if has_uv:
+        u = me.uv_layers.new(name="UVMap")
+        u.uv.foreach_set("vector", [x for v in uv for x in v])
+    if has_slot:
+        s = me.attributes.new("_SLOT", 'INT', 'FACE')
+        s.data.foreach_set("value", slots)
     for i, row in enumerate(W):
         for n, w in row:
             (o.vertex_groups.get(n) or o.vertex_groups.new(name=n)).add([i], w, 'REPLACE')

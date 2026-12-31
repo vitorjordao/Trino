@@ -20,24 +20,29 @@ cargo xtask blender lamplighter --sheet      # the sheet again
 cargo xtask blender lamplighter --shots      # every picture, into target/lamplighter
 ```
 
-## With the base body, the standard skeleton, hair and cloth tools, 2026-12-30
+## With the base body, the standard skeleton, hair, cloth, face and texture tools, 2026-12-31
 
-The models in `assets/` now. Same sheet, same cameras, same clips. Not finished: it has no
-textures, no expressions in the engine, and nobody but its author has looked at it.
+The models in `assets/` now. Same sheet, same cameras, same clips. The PC and Web model carries a
+deterministic 1024×1024 texture painted by `paint_tools`, live face joints, springs, helper
+joints and per-target goldens; the consoles keep vertex colors and their 18 expression cells.
+Only its authors have reviewed it so far (human approval still open).
 
 | | PC and Web | 3DS | N64 | N64, far |
 |---|---|---|---|---|
-| Budget | 12 000 triangles, 90 joints | 1 500, 32 joints | 500, 12 rigid parts | 250 |
+| Budget (#387) | 12 000 tris, 90 joints, ≤ 2× 1024² | 1 500 tris, 32 joints, ≤ 1× 256² | 500 tris, 12 rigid parts, vertex + cells | 250 tris |
 | Triangles | 11 778 | 1 464 (+ 36 face plates = 1 500) | 484 (+ 24 face plates) | 228 |
-| Joints | **101** | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
+| Joints | **101**: 11 over the budget, for #396's helper joints and #398's hair and coat chains (engine cap 128) | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
 | Weights per vertex | 4 | 2 | 1 | 1 |
-| Worst foot slide, walk (baseline) | 0.2 cm (0.9) | 0.2 cm (1.0) | 0.0 cm (2.8) | 0.1 cm |
-| Worst foot slide, run (baseline) | 0.6 cm (0.7) | 0.6 cm (0.3) | 0.3 cm (5.6) | 0.4 cm |
+| Textures | 1× 1024² (`sprites/lamplighter`) | vertex colors + 18 face cells | vertex colors + 18 face cells | vertex colors |
+| Texture memory (vs #363 / tier cap) | PC: 0.67 MiB BC1+mips (0.13% of 512 MiB); Web: 101 KB KTX2-ETC1S / 0.67 MiB VRAM (0.35% of 192 MiB) | 26.0 KB RGBA5551 cells (0.42% of 6 MB) | 7.1 KB CI4 cells (≤ 25% of 2 KB TMEM each) | 0 B |
+| Worst foot slide, walk (baseline) | 1.0 cm (0.9) | 0.2 cm (1.0) | 0.0 cm (2.8) | 0.1 cm |
+| Worst foot slide, run (baseline) | 0.7 cm (0.7) | 0.6 cm (0.3) | 0.3 cm (5.6) | 0.4 cm |
 | Flipped faces (`model inspect --topology`; baseline) | 0 (8 findings) | 0 (10) | 0 (2) | 0 |
+| Deformation gate (`model bend --strict`) | PASS (with limits) | PASS (with limits) | PASS (with limits) | PASS (with limits) |
 | N64 estimate per draw (baseline) | | | 19.9 ms (22.4) | 9.6 ms |
 
-101 joints is over the budget the issue proposed: 54 of the standard humanoid, 12 helpers,
-21 of the face, 10 of the coat and 4 of the hair. The engine takes 128.
+101 joints is over the 90-joint budget #387 proposed: 54 of the standard humanoid, 12 helpers,
+21 of the face, 10 of the coat and 4 of the hair. The engine takes 128 on PC and Web.
 
 | | PC and Web | 3DS | N64 |
 |---|---|---|---|
@@ -62,16 +67,54 @@ The largest differences left on the PC: hair with less volume than drawn (2 cm l
 collar that stands wider, a coat narrower at the hips.
 
 **Better than the baseline:** the coat follows the legs in walk, run and sit; the N64 one has
-no holes at rest and its feet stay put; hair with locks; the strap lies on the shoulder; the hand
-has separate fingers; the elbow has a bone.
+no holes at rest and its feet stay put; hair with locks and painted strand value shifts; the strap
+lies on the shoulder with leather grain and stitching; the coat has wool twill and tailored seams;
+the face has soft blush, feathered lips, expressive irises and 21 live face joints; the hand has
+separate fingers; the elbow has a helper bone.
 
 **Still wrong, most visible first**
 - The face at rest is blank: a flat mouth and heavy eyelids. The baseline smiles a little and is
   the friendlier of the two.
 - The 3DS and the N64 have no modeled nose and mitten hands.
 - The fringe's locks end in the same point, like scales. The scarf hides behind the collar.
-- The boots have no sole or heel, and no texture gives the cloth any grain.
+- The boots' sole and heel are painted on the PC texture rather than modeled in geometry.
 - The N64 has no strap and no bag; the baseline has both.
+
+### Texture and memory (PC and Web, #401 / #363)
+
+`tools/blender/lamplighter.py` unwraps every PC/Web piece into one 1024×1024 atlas
+(`assets/shared/sprites/lamplighter/lamplighter.png`, deterministic across runs, `mipmaps = true`)
+using `paint_tools.atlas` (base density 314.3 px/m; face 691.5 px/m, worst stretch 1.376, mean
+1.049; lips 817.2 px/m; 54.1% waste) and paints it by rule in the sheet's palette: fine wool twill
+and ray-snapped tailored seams on the coat, pebbled leather grain and saddle-stitching on the
+belt, strap, bag and boots (with sole and welt stitching), crisp golden trim and brass buttons,
+soft cheek blush and feathered lip color, iris limbal rings, and directional hair strands. Vertex
+colors on `lamplighter.glb` are white so manifest `ao` modulates the texture cleanly.
+
+Measured with `cargo xtask texture inspect sprites/lamplighter` (plus the 18 console face cells
+below) against issue [#363](https://github.com/vitorjordao/Trino/issues/363)'s proposed budgets
+(`max_texture = 1024`, `texture_budget_mb = { pc = 512, web = 192 }`, full mip chain = ×1.33):
+
+| Target | Character textures used | Format & PSNR | Base / download bytes | VRAM with mips vs budget |
+|---|---|---|---|---|
+| PC | `sprites/lamplighter` (1024×1024) | `BC1`, 43.9 dB (`auto`) | 524 288 B (0.50 MiB) | 0.67 MiB (0.13% of #363's 512 MiB) |
+| Web | `sprites/lamplighter` (1024×1024) | `KTX2-ETC1S`, 35.3 dB (`auto`) | 103 592 B (101 KB download) | 0.67 MiB transcoded (0.35% of #363's 192 MiB) |
+| 3DS | 18 face cells only (`lamplighter` is an 8×8 128 B unused placeholder) | `RGBA5551`, 44.2–45.5 dB | 26 624 B (26.0 KB) | 0.42% of 6 MB texture RAM |
+| N64 | 18 face cells only (`lamplighter` is a 4×4 40 B unused placeholder) | `CI4`, 44.2–45.5 dB | 7 232 B (7.1 KB) | ≤ 25% of 2 KB TMEM per cell |
+
+Consoles keep their per-part vertex colors: baking the PC texture down with `paint_tools.to_vertex`
+lost detail on 528/1 464 triangles on the 3DS (mean error 19.7/255) and 193/484 on the N64
+(21.8/255) where coarse geometry merges coat, strap and shirt edges, so the per-part vertex rules
+read cleaner at console resolution.
+
+### Goldens per target (#387)
+
+`xtask/tests/lamplighter_goldens.rs` renders `scenes/lamplighter.scene.ron` from `cam_whole` and
+`cam_face` on the PC native profile (`640×360`), the 3DS profile (`400×240`) and the N64 profile
+(`320×240`), checking them against `tests/golden/pc/lamplighter_*.png` with `Tolerance::DRIVERS`
+(GPU-gated like the other scene goldens). **The N64 and 3DS goldens are the PC renderer's
+versions of the console looks (`SimProfile::N64` and `SimProfile::N3ds`), not ares or Azahar
+emulator frames.**
 
 
 ### Face, springs and helpers (PC and Web)
@@ -82,8 +125,11 @@ lamplighter --sheet`:
 
 ![The lamplighter's expressions](tools/face.png)
 
-The coat stays where the run clip carries it (3.4 mm into the legs at worst; the walk's own clip
-is 6.4 mm in) and swings 4.5 cm when it starts to run (`xtask/tests/lamplighter_alive.rs`).
+The coat clears both upper and lower legs across all five clips and 120 crossfades (`cargo xtask
+model bend --pair cloth_coat_*:leftUpperLeg ...`): worst **1.2 mm** on PC (`walk` at 0.60 s;
+`idle` 0.7 mm, `run` 0.9 mm, `reach` 1.1 mm, `sit` 0.7 mm, lower legs 0.0 mm) and **0.0 mm** on
+3DS, gated by `xtask/tests/model_bend.rs::lamplighter_coat_clears_legs_through_clips_and_crossfades`.
+With springs on, it swings 4.4 cm when the character starts to run (`xtask/tests/lamplighter_alive.rs`).
 
 ### Console faces (N64 and 3DS)
 
@@ -197,8 +243,29 @@ The toon ramp under eight lights around the head, 45 degrees apart. Top: the hea
 whose shadow breaks into two pieces at 0, 90 and 270 degrees. Bottom: a sphere's normals on the
 face, one edge at every light.
 
-The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m,
-as is that of today's `access::Outline`. Around the silhouette it is not even: from 4 to 7 px at
-2 m and from 3 to 11 px at 20 m (10th to 90th percentile), thickest in corners such as the
-armpit and between the legs. Today's outline goes from 2 to 11 px at 2 m, and misses the
-underside of the arm. (`xtask/tests/lamplighter_toon.rs`)
+The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m.
+Around the silhouette, measured across the line (10th to 90th percentile), it goes from 3 to 5 px
+at 2 and 4 m, to 7 px at 8 m and to 8 px at 14 and 20 m, where gaps narrower than the line
+(fingers, the strap) close. `access::Outline` beside it goes from 1 to 11 px at 2 m: it grows from
+one point, so an arm held out gets it on one side only.
+
+## Cutout hair vs. solid locks (#398)
+
+Measured on PC at 1920×1080 (`SimProfile::Native`, 4× MSAA, GPU T&L, `QualitySettings::HIGH`,
+240 measured frames after 40 warmup frames) on `hair_tools.hair(..., "short", tier="full", seed=1)`
+with a 256×256 4-column strand atlas (60.4% opaque, `alpha_cutoff = 0.5`, double-sided) against the
+same style as solid locks (`xtask/tests/pc_tnl_bench.rs::cutout_hair_cost`, AMD Radeon Graphics
+RADV RENOIR, Vulkan `TIMESTAMP_QUERY`):
+
+| Kind | Distance | Triangles | GPU median (µs) | GPU p95 (µs) | Wall avg (ms) | Wall p99 (ms) | Covered px |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Solid locks | 0.5 m | 1 864 | 3 676 | 5 015 | 4.392 | 6.591 | 329 886 |
+| Cutout cards (`alpha_cutoff = 0.5`) | 0.5 m | 1 624 | 3 992 | 5 031 | 4.628 | 6.308 | 366 538 |
+| Solid locks | 10.0 m | 1 864 | 2 259 | 3 453 | 2.789 | 4.161 | 735 |
+| Cutout cards (`alpha_cutoff = 0.5`) | 10.0 m | 1 624 | 2 093 | 3 245 | 2.688 | 4.549 | 805 |
+
+At 0.5 m (close portrait, ~330–367k covered pixels), cutout cards add **+316 µs (+8.6% GPU,
++0.24 ms wall)** over solid locks due to layered overdraw and `discard` disabling early-Z. At 10 m
+(game camera, ~735–805 covered pixels), both are within noise (~2.1–2.3 ms GPU frame). **WebGL2:**
+not measured (`cargo xtask test web`'s Playwright harness runs `?selftest` and `?replay=` verdicts
+and goldens without a per-draw WebGL2 frame timing hook).

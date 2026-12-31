@@ -90,6 +90,17 @@ pub fn posed(mesh: &Mesh, anim: Option<AnimRef>) -> Vec<Vec3> {
 
 /// Measure clip `name` of a baked model (`tmdl`).
 pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetrics, String> {
+    measure(tmdl, name, limits).map(|(m, _)| m)
+}
+
+/// How far a foot gets from where it was planted by the end of its worst
+/// stance (meters), against the clip's own stride speed: `foot_slide` is one
+/// frame of it, this is the whole step.
+pub fn stance_drift(tmdl: &[u8], name: &str) -> Result<f32, String> {
+    measure(tmdl, name, Limits::default()).map(|(_, drift)| drift)
+}
+
+fn measure(tmdl: &[u8], name: &str, limits: Limits) -> Result<(ClipMetrics, f32), String> {
     let mesh = Mesh::from_tmdl(tmdl).map_err(|e| format!("model: {e:?}"))?;
     let id = ClipId::from_name(name);
     let clip = mesh
@@ -140,6 +151,8 @@ pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetri
     };
     // Every planted step: the horizontal move of the contact vertex.
     let mut steps: Vec<Vec3> = Vec::new();
+    // Where each stance begins in `steps`.
+    let mut stances: Vec<usize> = Vec::new();
     let mut feet = Vec::new();
     // A looping clip's last frame is its first again (time wraps at the
     // duration), so consecutive frames are every pair there is.
@@ -148,18 +161,25 @@ pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetri
         if (0..frames).any(|f| planted(f, j).is_some()) {
             feet.push(j);
         }
+        let mut standing = false;
         for f in 0..pairs {
             let g = f + 1;
-            if let (Some(i), Some(_)) = (planted(f, j), planted(g, j)) {
-                // The same vertex in both frames: a foot that rolls from
-                // heel to toe is not a slide.
-                let (a, b) = (poses[f][i], poses[g][i]);
-                steps.push(Vec3::new(b.x - a.x, 0.0, b.z - a.z));
+            let (Some(i), Some(_)) = (planted(f, j), planted(g, j)) else {
+                standing = false;
+                continue;
+            };
+            if !standing {
+                stances.push(steps.len());
+                standing = true;
             }
+            // The same vertex in both frames: a foot that rolls from heel
+            // to toe is not a slide.
+            let (a, b) = (poses[f][i], poses[g][i]);
+            steps.push(Vec3::new(b.x - a.x, 0.0, b.z - a.z));
         }
     }
-    let (speed, foot_slide) = if steps.is_empty() {
-        (0.0, 0.0)
+    let (speed, foot_slide, drift) = if steps.is_empty() {
+        (0.0, 0.0, 0.0)
     } else {
         let mean = steps.iter().fold(Vec3::ZERO, |s, d| s + *d) * (1.0 / steps.len() as f32);
         let slide = steps
@@ -169,7 +189,16 @@ pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetri
                 e.dot(e).sqrt()
             })
             .fold(0.0f32, f32::max);
-        (mean.dot(mean).sqrt() / dt, slide)
+        let mut drift = 0.0f32;
+        let mut away = Vec3::ZERO;
+        for (i, d) in steps.iter().enumerate() {
+            if stances.contains(&i) {
+                away = Vec3::ZERO;
+            }
+            away += *d - mean;
+            drift = drift.max(away.dot(away).sqrt());
+        }
+        (mean.dot(mean).sqrt() / dt, slide, drift)
     };
     let meta = trino_core::anim::ClipMeta::from_tmdl(tmdl).unwrap_or_default();
     let root = meta.roots.root_of(id);
@@ -240,7 +269,7 @@ pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetri
         ));
     }
     let duration = clip.duration();
-    Ok(ClipMetrics {
+    let metrics = ClipMetrics {
         name: name.to_string(),
         duration,
         frames,
@@ -256,7 +285,8 @@ pub fn clip_metrics(tmdl: &[u8], name: &str, limits: Limits) -> Result<ClipMetri
         events,
         bounds,
         warnings,
-    })
+    };
+    Ok((metrics, drift))
 }
 
 /// Every named clip's metrics (names as `clip_names` reads them from the

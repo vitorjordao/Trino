@@ -28,7 +28,7 @@
 //! (4 KB: 32x32 RGBA16, 64x64 CI4, ...).
 
 use serde::{Deserialize, Serialize};
-use trino_core::{Color, LiquidSurface, ModelParams, Shading};
+use trino_core::{Color, LiquidSurface, ModelParams, Shading, ToonSurface};
 
 pub const MATERIAL_VERSION: u32 = 1;
 
@@ -110,6 +110,26 @@ pub struct MaterialDef {
     /// `detail` and `uv_scroll` do nothing with it. A whole model's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub liquid: Option<Box<crate::LiquidDef>>,
+    /// Stylized bands of light (`ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03,
+    /// bias: Vertex)`, issue #400, ADR 0115). PC and Web only; consoles draw
+    /// plain vertex shading.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub ramp: Option<crate::RampDef>,
+    /// Stylized inverted-hull outline along smooth normals (`outline: (color:
+    /// "#2a1c20", px: 1.5, width: Vertex)`, issue #400, ADR 0115). PC and Web
+    /// only; consoles can bake `[models.*] outline_hull`.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub outline: Option<crate::HullOutlineDef>,
     /// `Add`: light added to the frame (sparks, flames, glows; ADR 0043
     /// §2); `Alpha` (the default) blends by alpha where it isn't opaque.
     #[serde(default, skip_serializing_if = "BlendDef::is_default")]
@@ -128,6 +148,18 @@ pub struct MaterialDef {
     /// poster): drawn over it, never fighting it for the depth buffer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub decal: bool,
+    /// Per-draw alpha cutoff for opaque textured draws (hair cards, foliage;
+    /// ADR 0085 §6), 0.0..=1.0, written bare (`alpha_cutoff: 0.5`). Texels
+    /// below the cutoff are discarded, kept ones write depth and cast cutout
+    /// shadows on the PC and the Web; the consoles ignore it. A whole
+    /// model's: ignored on a submesh, water and liquids.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::anim::bare",
+        serialize_with = "crate::anim::bare_ser"
+    )]
+    pub alpha_cutoff: Option<f32>,
 }
 
 fn is_still(v: &(f32, f32)) -> bool {
@@ -347,10 +379,13 @@ impl Default for MaterialDef {
             detail: None,
             water: None,
             liquid: None,
+            ramp: None,
+            outline: None,
             blend: BlendDef::Alpha,
             uv_scroll: (0.0, 0.0),
             wrap: WrapDef::Repeat,
             decal: false,
+            alpha_cutoff: None,
         }
     }
 }
@@ -382,6 +417,11 @@ impl MaterialDef {
             if self.water.is_some() {
                 out.push("water and liquid on one material: it is drawn as the liquid".into());
             }
+            if self.ramp.is_some() || self.outline.is_some() {
+                out.push(
+                    "liquid with ramp or outline on one material: it is drawn as the liquid".into(),
+                );
+            }
             // (A decal does: a puddle lies on its floor as any decal.)
             if self.texture.is_some()
                 || self.detail.is_some()
@@ -389,6 +429,18 @@ impl MaterialDef {
                 || !self.wrap.is_default()
             {
                 out.push("texture, detail, uv_scroll and wrap do nothing on a liquid".into());
+            }
+        }
+        if let Some(r) = &self.ramp {
+            out.extend(r.problems());
+            if self.water.is_some() {
+                out.push("ramp does nothing on a water surface".into());
+            }
+        }
+        if let Some(o) = &self.outline {
+            out.extend(o.problems());
+            if self.water.is_some() {
+                out.push("outline does nothing on a water surface".into());
             }
         }
         let s = self.emissive_strength;
@@ -418,7 +470,27 @@ impl MaterialDef {
                     .into(),
             );
         }
+        if let Some(c) = self.alpha_cutoff {
+            if !(0.0..=1.0).contains(&c) {
+                out.push(format!("alpha_cutoff {c} is outside 0..=1"));
+            }
+            if self.liquid.is_some() {
+                out.push("alpha_cutoff does nothing on a liquid".into());
+            } else if self.water.is_some() {
+                out.push("alpha_cutoff does nothing on a water surface".into());
+            }
+        }
         out
+    }
+
+    /// Quantized alpha cutoff byte (`0..=255`) for `Renderer::set_alpha_cutoff`
+    /// (ADR 0085 §6), `None` when unset or on a water/liquid surface.
+    pub fn alpha_cutoff_byte(&self) -> Option<u8> {
+        if self.liquid.is_some() || self.water.is_some() {
+            return None;
+        }
+        self.alpha_cutoff
+            .map(trino_core::surface::alpha_cutoff_byte)
     }
 
     pub fn to_ron(&self) -> String {
@@ -443,6 +515,19 @@ impl MaterialDef {
             tint: p.tint,
             emissive: p.emissive,
         })
+    }
+
+    /// The stylized toon surface (`ramp` and/or `outline`, ADR 0115), `None`
+    /// when neither is set or when the material is a liquid or water.
+    pub fn toon_surface(&self) -> Option<ToonSurface> {
+        if self.liquid.is_some() || self.water.is_some() {
+            return None;
+        }
+        let s = ToonSurface {
+            ramp: self.ramp.map(crate::RampDef::core),
+            outline: self.outline.map(crate::HullOutlineDef::core),
+        };
+        (!s.is_empty()).then_some(s)
     }
 
     /// The engine-side surface, with an optional per-entity tint on top. A

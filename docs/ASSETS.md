@@ -501,10 +501,41 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   budget` counts a draw per range. A scene with such an entity bakes to TSCN v12 (below).
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the
   `animation` skill): `events.<clip> = [{ at = 0.25, name = "foot_l" }]` (`sfx:x` carries
-  `sounds/x`), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
+  `sounds/x`; `face:<expr>:<weight>[:<seconds>]` drives facial expressions), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
   track the game moves the entity by), `anim_compression = true` (error-bounded keyframe
   tracks: the strider's clips 42 → 6 KB), `ik = { pelvis = "hips", left = [hip, knee,
   foot], right = [...] }` (joint names, for foot IK).
+- Helper joints and spring joints (issues #396 and #399,
+  [ADR 0114](adr/0114-helper-and-spring-joints.md), the `animation` skill): evaluated in
+  order **graph → layers → foot IK → helpers → springs**.
+  - **Helpers** (`TMDL HLPR`, PC and Web only; consoles omit the section):
+    `[models.<name>.helpers]` maps a helper joint name to either
+    `{ kind = "twist", from = "<joint>", axis = "x|y|z", share = 0.5 }` (swing-twist share
+    about one local axis) or `{ kind = "bend", from = "<joint>", at = [[deg, [cm, cm, cm]],
+    ...], scale = [[deg, [sx, sy, sz]], ...] }` (optional `scale`). `humanoid_helpers = true`
+    populates ready-made rules for any present VRM 1.0 helper joints (`twist_forearm_l/r`,
+    `twist_upperarm_l/r`, `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`,
+    `help_shoulder_l/r`); explicit rules win. `mirror_x` mirrors bend X offsets.
+  - **Springs** (`TMDL SPRG`, every target except the N64): `[models.<name>.springs]` maps a
+    chain name to `{ chain = "cloth_back_*" | ["a", "b"], stiffness = 0.6, gravity = 0.3,
+    drag = 0.4, radius = 3.0, follow = 1.0, collide = ["legs"] }` (`radius` in cm; `follow`, 0 by
+    default: the share of the clip's movement it goes along with at once and of the walk its drag
+    is against — 1 for a coat its clip already carries over the legs, or a run blows it into them; `*` matches every
+    non-branching chain), and `[models.<name>.colliders]` maps collider group names to lists
+    of `{ capsule = ["jointA", "jointB"], radius = 8.0 }` or `{ sphere = "head", radius =
+    9.0, offset = [0.0, 2.0, 0.0] }` (radii and offsets in cm). Bad joint or group names fail
+    the bake and list candidates. `Caps::max_spring_chains` caps active chains per character
+    (PC/Web 16, New 3DS 4, 3DS 2, N64 0). Models without these keys bake byte-identically.
+
+- Faces (issue #397, [ADR 0117](adr/0117-faces.md), the `animation` skill): authored as
+  `assets/art/<name>.face.ron` (model, PC/Web rest-space joint `poses`, `gaze` eye/lid
+  joints, console `eyes`/`mouth` sprite maps, automatic `life`, cull `distance`) and baked
+  automatically into `face/<name>` (`TFAC` v1, riding `ui::bake` — no manifest entry
+  needed). The Web bake keeps poses only, the N64 and 3DS bakes keep cells only (targeting
+  `<= 32x32` CI4 per cell on N64 TMEM), and the PC bake keeps both so console simulation
+  profiles and the editor's side-by-side Face panel draw the console cells. Validate with
+  `cargo xtask face check [name] [--json]` and preview with `cargo xtask face shot <name>
+  [--expr joy=1,a=0.5] [--look yaw,pitch] [--sheet]`.
 
 - Collision (issue #66, [ADR 0035](adr/0035-physics-2.md)): `collision = "models/x_col.glb"`
   (a simplified master), `"visual"` (the visual mesh's own triangles) or `"auto-hull"` (its
@@ -522,9 +553,43 @@ float parameter), parameters (floats, bools, triggers) and transitions with cond
 simulate --script` plays it headless. Format and semantics: ADR 0034, the `animation`
 skill.
 
-**The gate:** `cargo xtask model inspect <file|models/x> [--submeshes] [--anim] [--compressed] [--json]` bakes a model exactly
-like the engine and reports triangles, joints, clips, bounds and the estimated N64 cost
+**The gate:** `cargo xtask model inspect <file|models/x> [--submeshes] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]` bakes a model exactly
+like the engine and reports triangles, joints, clips, bounds, topology and the estimated N64 cost
 per draw. On the N64 the budget is CPU and RSP time, not a triangle count.
+
+### Clips between characters (issue #395)
+
+Skeletons with the standard humanoid's names
+([`crates/asset-pipeline/src/humanoid.skeleton.ron`](../crates/asset-pipeline/src/humanoid.skeleton.ron), VRM 1.0's; tools read it,
+no target gets it) share clips, graphs and masks. `model inspect` prints
+`humanoid: yes, 22 of 22, fingers 30 of 30`, or the joints missing. `cargo xtask anim fit <clip>
+--from <models/a|file.glb> --to <models/b|file.glb> [--out x.glb]` writes a clip of one into a copy
+of the other, fitted to its proportions, and prints how far the feet still slide
+([ADR 0116](adr/0116-standard-humanoid.md), the `animation` skill).
+
+**Baked topology check:** `model inspect` welds vertices by position (so hard edges and UV seams
+never look like holes) and checks open borders, edges with three or more faces, disconnected
+islands, sliver triangles, doubled triangles (same vs. opposite winding) and inconsistent
+neighbour orientation, printing a one-line summary by default and every finding with `--topology`
+(what the profile calls an error fails with `--strict`). `prop`, for anything that does not bend:
+holes, extra islands and doubled triangles are errors, the rest warnings. `rigid`, for characters of
+rigid parts: islands are fine and so is an open end hidden inside another part of the same model;
+edges with three faces and flipped neighbours are errors too. `bends`: every check is an error,
+slivers too. Two-sided cards are a warning in all three. Without `--profile` or the manifest's, a
+model with no skeleton is a `prop`, a rigid skeleton `rigid`, a smooth one `bends`. A manifest entry
+may declare `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`: only
+`model inspect models/<name>` reads it, `allow` needs a `reason`, and it changes no baked byte and
+bakes nothing again. `xtask/tests/model_topology.rs` holds every shipped model to it, and fails on
+an `allow` that is no longer needed.
+
+**Engine renders of a single model:** `cargo xtask model shot <file|models/x> [--platform pc|n64|3ds|web] [--view front,side,back,three_quarter,top|az:el] [--camera x,y,z:tx,ty,tz:fov] [--size WxH] [--clip C --time S] [--material M] [--background r,g,b] [--out file.png] [--json]`
+draws one model alone with the engine's own headless `PcRenderer` (the exact `scene shot` path,
+byte for byte identical to a single-model scene), framing the model's posed bounds from `+Z` for
+`front` and stitching multiple views side by side into one PNG (default `target/model-shot/<name>.png`).
+A file given by path is baked with default options, a `models/<name>` with the manifest's.
+`--json` reports the camera, scale (`meters_per_pixel`) and bounds of each view; `--camera` takes
+that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
+`scene shot --time <seconds>` draws a scene's clips at the same moment.
 
 ## Fake objects
 
@@ -546,12 +611,45 @@ Blender.
 ```sh
 cargo xtask blender smoke        # build a prop and a rigid character, export, run the gates
 cargo xtask blender castle64     # rebuild castle64's Blender-authored models from code
+cargo xtask blender lamplighter --sheet   # draw art/lamplighter/ and check that its views agree
 ```
 
 `blender smoke` skips cleanly when Blender is not installed; `blender castle64` fails.
+
+A person starts from `body_tools.py` (the body), `rig_tools.py` (`humanoid`, `weights_by_rule`,
+`weights_report`: one skeleton on three tiers) and `humanoid_clips.py` (walk, run, idle and wave for
+any proportions). `cargo test -p xtask --test blender_rig -- --ignored` runs them through the engine.
+
+**Model sheets** (`ref_tools.py`): a drawing with front, side, back and other views at one scale,
+and the difference between it and the model in centimetres.
+
+- `model_sheet("art/lamplighter/sheet.json")` cuts the views and puts each on a plane with its orthographic
+  camera, feet at 0. The JSON beside the image holds the views (`rect_px`, `axis_px`, `ground_px`,
+  `azimuth_deg`), `px_per_m`, and the landmarks (`point_m`, or marks in two `views` in the image's pixels;
+  `loose: true` for what the drawing cheats on). A plain image takes `views=[..]` and `height_m`.
+- `sheet_check(sheet)` names the view that disagrees, before anything is modeled on it.
+- `compare(objs, sheet)` draws the model from the same cameras and answers with the overlap (IoU), the
+  largest distance between the outlines and sentences such as `shoulders 3.1 cm too wide (front)`.
+  `exclude=["hair", "coat"]` leaves parts out, by mask files (`masks`) or by the drawing's flat colors
+  (`part_colors`, with `part_ink` for its lines). `overlay` puts both outlines in one picture.
+- `elevation(image, height_m, yaw)` is one such view alone, for a building's front;
+  `figure_m=1.8` stands a person beside it. The paper's color must not be used inside a drawing.
+
+Only our own drawings, or images whose license allows it, enter the repository.
+
 castle64's models
 (`tools/blender/castle64_models.py`) are the reference for budgeted props: only the faces
 a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
+
+## Art plans
+
+Multi-part models built across sessions can track their parts, references, triangle
+budgets, border contracts, quality gates and human approvals in `art/<name>/plan.ron`
+(see [art/README.md](../art/README.md)). Plans live outside `assets/`, so they never
+enter an asset bake or a release package. Blender's `tools/blender/art_tools.py`
+(`part_dump`) writes canonical part dumps under `target/art/<name>/parts/<part>.part.json`
+for fingerprinting, and `cargo xtask art status|check|review|approve|reopen` drives the
+workflow (moving an approved part back to `Review` whenever a vertex changes).
 
 ## Materials, impostors, particles, scenes
 
@@ -577,6 +675,15 @@ a camera can see, so the CC0 KayKit doorway went from 1068 to 75 triangles.
   length, period and height), less where the paint is foam. The Inspector's material section
   has all of it. The consoles draw the liquid's mean color with the vertex
   color and the light, so give them a mesh with its own colors where the PC's is painted.
+- **Stylized toon shading** (`ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex)` and
+  `outline: (color: "#2a1c20", px: 1.5, width: Vertex)` in a material,
+  [ADR 0115](adr/0115-toon-ramp-and-hull-outline.md)): per-pixel two-band light (sun shadow and
+  local lamps summed before the cut) and an inverted-hull outline pushed along welded smooth
+  normals on PC and Web (`Caps::toon`). glTF custom attributes `_RAMP` (threshold bias, 0.5 =
+  neutral) and `_LINE` (line width, 0 = none at eyes/mouth) bake into TMDL `TOON` on PC/Web;
+  `outline_normals = true` in `[models.*]` stores angle-weighted welded smooth normals in `TOON`.
+  Consoles omit `TOON` and draw plain shading, with an optional static baked hull via
+  `outline_hull = { width_cm = 0.8, color = [r, g, b] }` in `[models.*]`.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.

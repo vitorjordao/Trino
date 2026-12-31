@@ -220,6 +220,18 @@ pub enum TriKind {
     LinearBlend(u8),
     LinearAdd(u8),
     LinearMultiply(u8),
+    /// Base-tier toon ramp triangles (`toon.rs`, issue #400, ADR 0115).
+    Toon,
+    ToonCut,
+    ToonBlend,
+    ToonAdd,
+    ToonMultiply,
+    /// Linear-light-tier toon ramp triangles (`toon.rs`).
+    ToonLinear(u8),
+    ToonLinearCut(u8),
+    ToonLinearBlend(u8),
+    ToonLinearAdd(u8),
+    ToonLinearMultiply(u8),
     /// A water surface (ADR 0015): translucent, after the batch's others.
     Water,
     /// Blob and planar shadows (ADR 0025, `shadow.rs`): blended over the
@@ -229,6 +241,34 @@ pub enum TriKind {
     /// over the same vertices.
     ShadowMark,
     ShadowApply,
+}
+
+impl TriKind {
+    /// Drawn in bands of light (`toon.rs`), and whether by the linear tier.
+    pub fn toon(self) -> Option<bool> {
+        use TriKind as K;
+        match self {
+            K::Toon | K::ToonCut | K::ToonBlend | K::ToonAdd | K::ToonMultiply => Some(false),
+            K::ToonLinear(_)
+            | K::ToonLinearCut(_)
+            | K::ToonLinearBlend(_)
+            | K::ToonLinearAdd(_)
+            | K::ToonLinearMultiply(_) => Some(true),
+            _ => None,
+        }
+    }
+
+    /// The slot of its pipeline in `toon::ToonPipes::tri`.
+    pub fn toon_slot(self) -> usize {
+        use TriKind as K;
+        match self {
+            K::ToonBlend | K::ToonLinearBlend(_) => 1,
+            K::ToonAdd | K::ToonLinearAdd(_) => 2,
+            K::ToonCut | K::ToonLinearCut(_) => 3,
+            K::ToonMultiply | K::ToonLinearMultiply(_) => 4,
+            _ => 0,
+        }
+    }
 }
 
 /// One recorded draw call: a sprite quad or a run of 3D triangle vertices

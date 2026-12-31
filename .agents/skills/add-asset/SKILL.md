@@ -402,6 +402,31 @@ thick). It moves vertices, so give a pool a few per crest, and holds still where
 (red 255), so paint the edges that touch a wall; shadows are cast by the piece at rest, whole. The game calls `set_water(time, &[])` every
 frame, or the liquid stands still.
 
+**Stylized toon shading (`ramp` and `outline`, issue #400, ADR 0115)**: PC and Web only
+(`Caps::toon`). Both keys are bare in `material.ron` (no `Some(...)`) and accept `"#rrggbb"`
+hex strings or `(r, g, b)` triples:
+
+```ron
+(
+    version: 1,
+    ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex),
+    outline: (color: "#2a1c20", px: 1.5, width: Vertex),
+)
+```
+
+- `ramp`: sums the sun (after its shadow) and reaching local lamps before cutting with a
+  smoothstep of half-width `soft` around `at`. `bias: Vertex` shifts the threshold per vertex from
+  glTF custom attribute `_RAMP` (`0.5` / byte `128` = neutral, `0.0` = always shaded under chin or
+  neck).
+- `outline`: draws a second back-face inverted hull pushed in clip space by `px` pixels at 1080p
+  (clamped between `min_px` = 0.75 and `max_px` = 4.0, depth-tested, unlit with fog, casts no
+  shadow). `width: Vertex` multiplies width by glTF `_LINE` (`0` = exact zero at eyes/mouth).
+- In `assets/manifest.toml` under `[models.*]`: set `outline_normals = true` to store angle-weighted
+  welded smooth normals in PC/Web TMDL `TOON` (so edited face shading normals don't split the
+  outline). For console targets (N64 and 3DS), set `outline_hull = { width_cm = 0.8, color =
+  [42, 28, 32] }` to bake a static reversed-winding hull as ordinary triangles (keeping rigid
+  joints, counted by `model inspect`; PC/Web ignore it).
+
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field
 optional). The `detail` texture is the second flowing layer, blended 50/50 with the

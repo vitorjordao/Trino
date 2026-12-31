@@ -26,6 +26,7 @@ use crate::app::App;
 #[test]
 fn the_app_is_small_enough_to_move() {
     let size = std::mem::size_of::<App>();
+    println!("App: {size} bytes");
     assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
 }
 
@@ -6657,6 +6658,194 @@ fn the_props_section_fits() {
             h.run_steps(8);
             crate::layout_audit::assert_clean(&mut h, size, true, &what);
         }
+        leave_temp_project(&repo);
+    }
+}
+
+/// Animation tab Helpers toggle (#396) and Springs section (#399): plays
+/// springs with the clip, draws chains and colliders, Shake triggers motion,
+/// and no layout overlaps at 960x600 or 1600x1000.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn animation_helpers_and_springs_controls_and_layout() {
+    use crate::app::{Cmd, Tab};
+    use trino_asset_pipeline::model::{
+        ClipData, HelperRuleData, JointData, MeshData, SkeletonData, Trs,
+    };
+    use trino_asset_pipeline::springs::{ChainData, SpringData};
+    use trino_core::Vec3;
+    use trino_core::anim::helpers::TwistAxis;
+    use trino_core::anim::springs::SpringCollider;
+
+    let build_asset = || -> crate::project::ModelAsset {
+        let mut data = MeshData {
+            positions: vec![[0.0, 0.0, 0.0], [0.2, 0.0, 0.0], [0.0, 0.4, 0.0]],
+            normals: vec![[0.0, 0.0, -1.0]; 3],
+            colors: vec![[200, 180, 160, 255]; 3],
+            indices: vec![0, 1, 2],
+            ..MeshData::default()
+        };
+        let rest_t = [
+            [0.0, 0.5, 0.0],
+            [0.0, -0.2, 0.0],
+            [0.0, -0.2, 0.0],
+            [0.0, -0.1, 0.0],
+            [0.0, -0.2, -0.1],
+            [0.0, -0.2, 0.0],
+        ];
+        let parents = [-1, 0, 1, 1, 0, 4];
+        let joints: Vec<JointData> = (0..6)
+            .map(|i| JointData {
+                parent: parents[i],
+                inverse_bind: [
+                    [1.0, 0.0, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0],
+                    [0.0, 0.0, 1.0, 0.0],
+                ],
+                rest: Trs {
+                    t: rest_t[i],
+                    r: [0.0, 0.0, 0.0, 1.0],
+                    s: [1.0, 1.0, 1.0],
+                },
+            })
+            .collect();
+        let frame: Vec<Trs> = joints.iter().map(|j| j.rest).collect();
+        data.skeleton = Some(SkeletonData {
+            joint_of_vertex: vec![0, 3, 5],
+            joints,
+            clips: vec![ClipData {
+                name: "idle".into(),
+                fps: 10.0,
+                looping: true,
+                frames: vec![frame.clone(), frame],
+                events: Vec::new(),
+                root: None,
+            }],
+        });
+        data.helpers = vec![HelperRuleData::Twist {
+            target: 3,
+            from: 2,
+            axis: TwistAxis::Y,
+            share: 0.5,
+        }];
+        data.springs = Some(SpringData {
+            colliders: vec![
+                SpringCollider::Sphere {
+                    joint: 0,
+                    offset: Vec3::new(0.0, 0.1, 0.0),
+                    radius: 0.09,
+                },
+                SpringCollider::Capsule {
+                    joint_a: 0,
+                    offset_a: Vec3::ZERO,
+                    joint_b: 1,
+                    offset_b: Vec3::ZERO,
+                    radius: 0.07,
+                },
+            ],
+            chains: vec![ChainData {
+                mask: 0b11,
+                stiffness: 0.6,
+                gravity: 0.3,
+                drag: 0.4,
+                radius: 0.02,
+                follow: 0.0,
+                joints: vec![
+                    (4, Vec3::new(0.0, -1.0, 0.0), 0.2),
+                    (5, Vec3::new(0.0, -1.0, 0.0), 0.2),
+                ],
+            }],
+        });
+        let tmdl = data.encode().unwrap();
+        let logical = "models/motion_rig".to_string();
+        let id = trino_core::asset_id(&logical);
+        crate::project::ModelAsset {
+            logical,
+            name: "motion_rig".into(),
+            id,
+            tmdl: std::sync::Arc::new(tmdl),
+            verts: 3,
+            tris: 1,
+            joints: 6,
+            joint_names: vec![
+                "hips".into(),
+                "lower".into(),
+                "hand".into(),
+                "twist_forearm_l".into(),
+                "cloth_1".into(),
+                "cloth_2".into(),
+            ],
+            clips: vec!["idle".into()],
+            submeshes: Vec::new(),
+            min: [-0.2, 0.0, -0.2],
+            max: [0.2, 0.6, 0.2],
+            reach: vec![None; 6],
+            center: [0.0, 0.3, 0.0],
+            radius: 0.5,
+            source: "models/motion_rig.glb".into(),
+            proxy: None,
+            ao: None,
+            grading: None,
+            graded: None,
+            root_motion: Vec::new(),
+            events: Default::default(),
+            thumb: None,
+        }
+    };
+
+    for size in [egui::vec2(960.0, 600.0), egui::vec2(1600.0, 1000.0)] {
+        let Some((mut h, _tmp, repo)) = temp_project_app(size) else {
+            return;
+        };
+        let asset = build_asset();
+        let key = asset.logical.clone();
+        h.state_mut().project.models.insert(key.clone(), asset);
+        h.state_mut().project.generation += 1;
+        h.state_mut().anim.model = Some(key);
+        h.state_mut().anim.clip = Some("idle".into());
+        h.state_mut().cmds.push(Cmd::FocusTab(Tab::Animation));
+        h.run_steps(4);
+
+        // Helpers toggle is shown and switches cleanly.
+        assert!(h.state().anim.helpers);
+        h.get_by_label_contains("Apply helper joints (1)")
+            .scroll_to_me();
+        h.run_steps(4);
+        click(&mut h, "Apply helper joints (1)");
+        assert!(!h.state().anim.helpers, "helpers checkbox toggled off");
+        click(&mut h, "Apply helper joints (1)");
+        assert!(h.state().anim.helpers, "helpers checkbox toggled back on");
+
+        // Springs controls are shown and Shake triggers the impulse.
+        h.get_by_label_contains("Shake").scroll_to_me();
+        h.run_steps(4);
+        assert!(
+            h.query_by_label_contains("Play springs (1 chains)")
+                .is_some()
+        );
+        assert!(
+            h.query_by_label_contains("Show chains & colliders (2)")
+                .is_some()
+        );
+        assert_eq!(h.state().anim.spring_shake, 0.0);
+        click(&mut h, "Shake");
+        assert!(
+            h.state().anim.spring_shake > 0.0,
+            "Shake button started spring impulse"
+        );
+        let after_click = h.state().anim.spring_shake;
+        h.run_steps(4);
+        assert!(
+            h.state().anim.spring_shake < after_click,
+            "shake impulse decayed over frames"
+        );
+
+        crate::layout_audit::assert_clean(
+            &mut h,
+            size,
+            true,
+            &format!("Animation Helpers+Springs at {}x{}", size.x, size.y),
+        );
         leave_temp_project(&repo);
     }
 }

@@ -24,12 +24,16 @@ pub mod anim;
 pub mod anim_compress;
 pub mod anim_graph;
 pub mod ao;
+pub mod art;
 pub mod audio;
 pub mod bake;
 pub mod collision;
 pub mod editor_config;
+pub mod face;
 pub mod font;
 pub mod groups;
+pub mod humanoid;
+pub mod humanoid_fit;
 pub mod i18n;
 pub mod impostor;
 pub mod intake;
@@ -53,6 +57,7 @@ pub mod saves;
 pub mod scene_check;
 pub mod services;
 pub mod ship;
+pub mod springs;
 pub mod stamp;
 pub mod texture;
 pub mod tier;
@@ -78,7 +83,7 @@ pub use loader::{
 pub use manifest::{Manifest, Platform};
 pub use model::{
     MeshData, ModelOptions, SkinBudget, bake_model, bake_model_tmdl, bake_scene, bake_scene_for,
-    clip_names, compression_report, joint_names, joints, manifest_model_bounds,
+    clip_names, compression_report, gltf_buffers, joint_names, joints, manifest_model_bounds,
     manifest_model_facts, material_names,
 };
 pub use primitive::{Pivot, Primitive, Shape};

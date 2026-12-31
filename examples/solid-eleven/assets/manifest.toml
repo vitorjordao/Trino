@@ -22,365 +22,485 @@ compression = { n64 = 1, 3ds = "lz4" }
 
 [models.se_pitch_0_0]
 file = "models/pitch_0_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_0_1]
 file = "models/pitch_0_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_0_2]
 file = "models/pitch_0_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_0_3]
 file = "models/pitch_0_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_1_0]
 file = "models/pitch_1_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_1_1]
 file = "models/pitch_1_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_1_2]
 file = "models/pitch_1_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_1_3]
 file = "models/pitch_1_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_2_0]
 file = "models/pitch_2_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_2_1]
 file = "models/pitch_2_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_2_2]
 file = "models/pitch_2_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_2_3]
 file = "models/pitch_2_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_3_0]
 file = "models/pitch_3_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_3_1]
 file = "models/pitch_3_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_3_2]
 file = "models/pitch_3_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_3_3]
 file = "models/pitch_3_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_4_0]
 file = "models/pitch_4_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_4_1]
 file = "models/pitch_4_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_4_2]
 file = "models/pitch_4_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_4_3]
 file = "models/pitch_4_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_5_0]
 file = "models/pitch_5_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_5_1]
 file = "models/pitch_5_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_5_2]
 file = "models/pitch_5_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_5_3]
 file = "models/pitch_5_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 # The same ground in 12 x 8 fine tiles: drawn instead of a coarse tile near
 # the camera (a coarse tile there doesn't fit the N64 RSP's clip band).
 [models.se_pitch_f_0_0]
 file = "models/pitch_f_0_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_1]
 file = "models/pitch_f_0_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_2]
 file = "models/pitch_f_0_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_3]
 file = "models/pitch_f_0_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_4]
 file = "models/pitch_f_0_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_5]
 file = "models/pitch_f_0_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_6]
 file = "models/pitch_f_0_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_0_7]
 file = "models/pitch_f_0_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_0]
 file = "models/pitch_f_1_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_1]
 file = "models/pitch_f_1_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_2]
 file = "models/pitch_f_1_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_1_3]
 file = "models/pitch_f_1_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_4]
 file = "models/pitch_f_1_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_5]
 file = "models/pitch_f_1_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_1_6]
 file = "models/pitch_f_1_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_1_7]
 file = "models/pitch_f_1_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_0]
 file = "models/pitch_f_2_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_1]
 file = "models/pitch_f_2_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_2]
 file = "models/pitch_f_2_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_3]
 file = "models/pitch_f_2_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_4]
 file = "models/pitch_f_2_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_5]
 file = "models/pitch_f_2_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_6]
 file = "models/pitch_f_2_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_2_7]
 file = "models/pitch_f_2_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_3_0]
 file = "models/pitch_f_3_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_3_1]
 file = "models/pitch_f_3_1.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_2]
 file = "models/pitch_f_3_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_3]
 file = "models/pitch_f_3_3.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_4]
 file = "models/pitch_f_3_4.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_5]
 file = "models/pitch_f_3_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_6]
 file = "models/pitch_f_3_6.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_3_7]
 file = "models/pitch_f_3_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_4_0]
 file = "models/pitch_f_4_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_4_1]
 file = "models/pitch_f_4_1.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_2]
 file = "models/pitch_f_4_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_3]
 file = "models/pitch_f_4_3.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_4]
 file = "models/pitch_f_4_4.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_5]
 file = "models/pitch_f_4_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_6]
 file = "models/pitch_f_4_6.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_4_7]
 file = "models/pitch_f_4_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_0]
 file = "models/pitch_f_5_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_1]
 file = "models/pitch_f_5_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_2]
 file = "models/pitch_f_5_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_3]
 file = "models/pitch_f_5_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_4]
 file = "models/pitch_f_5_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_5]
 file = "models/pitch_f_5_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_6]
 file = "models/pitch_f_5_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_5_7]
 file = "models/pitch_f_5_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_0]
 file = "models/pitch_f_6_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_1]
 file = "models/pitch_f_6_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_2]
 file = "models/pitch_f_6_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_3]
 file = "models/pitch_f_6_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_4]
 file = "models/pitch_f_6_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_5]
 file = "models/pitch_f_6_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_6]
 file = "models/pitch_f_6_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_6_7]
 file = "models/pitch_f_6_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_7_0]
 file = "models/pitch_f_7_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_7_1]
 file = "models/pitch_f_7_1.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_2]
 file = "models/pitch_f_7_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_3]
 file = "models/pitch_f_7_3.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_4]
 file = "models/pitch_f_7_4.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_5]
 file = "models/pitch_f_7_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_6]
 file = "models/pitch_f_7_6.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_7_7]
 file = "models/pitch_f_7_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_8_0]
 file = "models/pitch_f_8_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_8_1]
 file = "models/pitch_f_8_1.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_2]
 file = "models/pitch_f_8_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_3]
 file = "models/pitch_f_8_3.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_4]
 file = "models/pitch_f_8_4.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_5]
 file = "models/pitch_f_8_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_6]
 file = "models/pitch_f_8_6.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_8_7]
 file = "models/pitch_f_8_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_0]
 file = "models/pitch_f_9_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_1]
 file = "models/pitch_f_9_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_2]
 file = "models/pitch_f_9_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_3]
 file = "models/pitch_f_9_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_4]
 file = "models/pitch_f_9_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_5]
 file = "models/pitch_f_9_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_6]
 file = "models/pitch_f_9_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_9_7]
 file = "models/pitch_f_9_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_0]
 file = "models/pitch_f_10_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_1]
 file = "models/pitch_f_10_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_2]
 file = "models/pitch_f_10_2.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_10_3]
 file = "models/pitch_f_10_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_4]
 file = "models/pitch_f_10_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_5]
 file = "models/pitch_f_10_5.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat pitch turf tile" }
 
 [models.se_pitch_f_10_6]
 file = "models/pitch_f_10_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_10_7]
 file = "models/pitch_f_10_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_0]
 file = "models/pitch_f_11_0.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_1]
 file = "models/pitch_f_11_1.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_2]
 file = "models/pitch_f_11_2.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_3]
 file = "models/pitch_f_11_3.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_4]
 file = "models/pitch_f_11_4.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_5]
 file = "models/pitch_f_11_5.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_6]
 file = "models/pitch_f_11_6.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 [models.se_pitch_f_11_7]
 file = "models/pitch_f_11_7.glb"
+topology = { allow = ["open-borders", "islands"], reason = "single-sided flat pitch turf tile with separate raised chalk line strips" }
 
 # ---- stadium ----
 
@@ -390,28 +510,35 @@ file = "models/pitch_f_11_7.glb"
 [models.se_stand_long_a]
 file = "models/stand_long_a.glb"
 ao = { strength = 0.7, distance = 3.0 }
+topology = { allow = ["open-borders", "islands"], reason = "open-backed stadium stand with separate roof, terrace tiers and ad boards" }
 
 [models.se_stand_long_b]
 file = "models/stand_long_b.glb"
 ao = { strength = 0.7, distance = 3.0 }
+topology = { allow = ["open-borders", "islands"], reason = "open-backed stadium stand with separate roof, terrace tiers and ad boards" }
 
 [models.se_stand_end_a]
 file = "models/stand_end_a.glb"
 ao = { strength = 0.7, distance = 3.0 }
+topology = { allow = ["open-borders", "islands"], reason = "open-backed stadium stand with separate roof, terrace tiers and ad boards" }
 
 [models.se_stand_end_b]
 file = "models/stand_end_b.glb"
 ao = { strength = 0.7, distance = 3.0 }
+topology = { allow = ["open-borders", "islands"], reason = "open-backed stadium stand with separate roof, terrace tiers and ad boards" }
 
 [models.se_flood_tower]
 file = "models/flood_tower.glb"
+topology = { allow = ["open-borders", "islands"], reason = "open-bottomed floodlight pylon with separate lamp-bank frame and single-sided bulb quads" }
 
 [models.se_goal]
 file = "models/goal.glb"
 ao = { strength = 0.6, distance = 0.8, ground = true }
+topology = { allow = ["open-borders", "islands"], reason = "the posts have no underside; the export merged the second faces of its two-sided net panels away, so the net is seen from one side only: a defect to fix in solid_eleven_models.py" }
 
 [models.se_corner_flag]
 file = "models/corner_flag.glb"
+topology = { allow = ["open-borders", "islands"], reason = "the pole has no underside; the export merged the second faces of its two-sided cloth away, so the cloth is seen from one side only: a defect to fix in solid_eleven_models.py" }
 
 [models.se_ball]
 file = "models/ball.glb"
@@ -422,16 +549,20 @@ file = "models/ball.glb"
 
 [models.se_head]
 file = "models/head.glb"
+topology = { profile = "rigid", allow = ["open-borders"], reason = "the neck's end has no face: it sits inside the collar, another model; each eye is a flat quad on the face" }
 
 # The console heads with light hair and a shaved crown (`render::Hair`).
 [models.se_head_light]
 file = "models/head_light.glb"
+topology = { profile = "rigid", allow = ["open-borders"], reason = "the neck's end has no face: it sits inside the collar, another model; each eye is a flat quad on the face" }
 
 [models.se_head_shaved]
 file = "models/head_shaved.glb"
+topology = { profile = "rigid", allow = ["open-borders"], reason = "the neck's end has no face: it sits inside the collar, another model; each eye is a flat quad on the face" }
 
 [models.se_torso]
 file = "models/torso.glb"
+topology = { profile = "rigid", allow = ["open-borders"], reason = "no underside: the waist ends inside the shorts, another model" }
 
 [models.se_shorts]
 file = "models/shorts.glb"
@@ -439,6 +570,7 @@ file = "models/shorts.glb"
 # The league trophy (the title screen and the season's ceremony).
 [models.se_trophy]
 file = "models/trophy.glb"
+topology = { allow = ["open-borders", "islands"], reason = "stacked pieces without the faces that lie on or inside another: foot on plinth, stem on foot, handle bars in the bowl" }
 
 [models.se_arm]
 file = "models/arm.glb"
@@ -448,102 +580,134 @@ file = "models/shorts_leg.glb"
 
 [models.se_leg]
 file = "models/leg.glb"
+topology = { profile = "rigid", allow = ["open-borders"], reason = "no top: it ends inside the shorts leg, another model" }
 
 # The consoles' kit legs: a shorts leg and a sock (with the boot) in one
 # mesh per (shorts, socks) pair of assets/leg_kits.txt, colors baked in.
 
 [models.se_leg_k00]
 file = "models/leg_k00.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k01]
 file = "models/leg_k01.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k02]
 file = "models/leg_k02.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k03]
 file = "models/leg_k03.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k04]
 file = "models/leg_k04.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k05]
 file = "models/leg_k05.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k06]
 file = "models/leg_k06.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k07]
 file = "models/leg_k07.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k08]
 file = "models/leg_k08.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k09]
 file = "models/leg_k09.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k10]
 file = "models/leg_k10.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k11]
 file = "models/leg_k11.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k12]
 file = "models/leg_k12.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k13]
 file = "models/leg_k13.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k14]
 file = "models/leg_k14.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k15]
 file = "models/leg_k15.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k16]
 file = "models/leg_k16.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k17]
 file = "models/leg_k17.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k18]
 file = "models/leg_k18.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k19]
 file = "models/leg_k19.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k20]
 file = "models/leg_k20.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k21]
 file = "models/leg_k21.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k22]
 file = "models/leg_k22.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k23]
 file = "models/leg_k23.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k24]
 file = "models/leg_k24.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k25]
 file = "models/leg_k25.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k26]
 file = "models/leg_k26.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k27]
 file = "models/leg_k27.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k28]
 file = "models/leg_k28.glb"
+topology = { profile = "rigid" }
 
 [models.se_leg_k29]
 file = "models/leg_k29.glb"
+topology = { profile = "rigid" }
 
 [models.se_flag_hand]
 file = "models/flag_hand.glb"
+topology = { allow = ["open-borders", "islands"], reason = "the export merged the second faces of its two-sided cloth away, so the cloth is seen from one side only: a defect to fix in solid_eleven_models.py" }
 
 [models.se_card]
 file = "models/card.glb"
@@ -555,10 +719,12 @@ platforms = ["pc"]
 [models.se_upper_arm]
 file = "models/upper_arm.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders"], reason = "no top: it ends inside the sleeve, another model" }
 
 [models.se_forearm]
 file = "models/forearm.glb"
 platforms = ["pc"]
+topology = { profile = "rigid" }
 
 [models.se_shorts_leg_hd]
 file = "models/shorts_leg_hd.glb"
@@ -567,10 +733,12 @@ platforms = ["pc"]
 [models.se_thigh]
 file = "models/thigh.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders", "non-manifold-edges"], reason = "no top: it ends inside the shorts, another model; the face between its two segments was left in, two buried triangles" }
 
 [models.se_shin]
 file = "models/shin.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders", "non-manifold-edges"], reason = "no top: it ends inside the thigh, another model; the sock's cuff is a band around it; the face between its two segments was left in, two buried triangles" }
 
 # The animation QA rig (every clip; model inspect --anim, the editor).
 
@@ -579,6 +747,7 @@ file = "models/player_rig.glb"
 platforms = ["pc"]
 anim_fps = 15
 once = ["pass", "lob", "shot", "tackle", "slide", "down", "get_up", "header", "throw", "gk_dive", "ref_point", "ref_card", "flag_up"]
+topology = { profile = "rigid", allow = ["open-borders", "non-manifold-edges"], reason = "eyes, brows, number and badge are flat quads and the socks' cuffs are bands; thighs and shins keep the two buried triangles of se_thigh and se_shin" }
 
 # ---- PC high detail: dense crowd, netted goal, rounder ball, detailed
 # players (the PC's native profile draws these; its N64/3DS profiles draw
@@ -586,22 +755,27 @@ once = ["pass", "lob", "shot", "tackle", "slide", "down", "get_up", "header", "t
 [models.se_stand_long_a_hd]
 file = "models/stand_long_a_hd.glb"
 platforms = ["pc"]
+topology = { allow = ["open-borders", "islands"], reason = "open-backed HD stadium stand with separate roof, ad boards and crowd spectator pieces" }
 
 [models.se_stand_long_b_hd]
 file = "models/stand_long_b_hd.glb"
 platforms = ["pc"]
+topology = { allow = ["open-borders", "islands"], reason = "open-backed HD stadium stand with separate roof, ad boards and crowd spectator pieces" }
 
 [models.se_stand_end_a_hd]
 file = "models/stand_end_a_hd.glb"
 platforms = ["pc"]
+topology = { allow = ["open-borders", "islands"], reason = "open-backed HD stadium stand with separate roof, ad boards and crowd spectator pieces" }
 
 [models.se_stand_end_b_hd]
 file = "models/stand_end_b_hd.glb"
 platforms = ["pc"]
+topology = { allow = ["open-borders", "islands"], reason = "open-backed HD stadium stand with separate roof, ad boards and crowd spectator pieces" }
 
 [models.se_goal_hd]
 file = "models/goal_hd.glb"
 platforms = ["pc"]
+topology = { allow = ["open-borders", "islands"], reason = "the posts have no underside; the export merged the second faces of its two-sided net panels away, so the net is seen from one side only: a defect to fix in solid_eleven_models.py" }
 
 [models.se_ball_hd]
 file = "models/ball_hd.glb"
@@ -610,31 +784,38 @@ platforms = ["pc"]
 [models.se_head_hd]
 file = "models/head_hd.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders"], reason = "the neck's end has no face: it sits inside the collar, another model; eyes and brows are flat quads on the face" }
 
 # The PC's hair styles (`render::HairStyle`), tinted with the hair's color.
 [models.se_hair_crop]
 file = "models/hair_crop.glb"
 platforms = ["pc"]
+topology = { profile = "rigid" }
 
 [models.se_hair_buzz]
 file = "models/hair_buzz.glb"
 platforms = ["pc"]
+topology = { profile = "rigid" }
 
 [models.se_hair_curly]
 file = "models/hair_curly.glb"
 platforms = ["pc"]
+topology = { profile = "rigid" }
 
 [models.se_hair_long]
 file = "models/hair_long.glb"
 platforms = ["pc"]
+topology = { profile = "rigid" }
 
 [models.se_hair_mohawk]
 file = "models/hair_mohawk.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders"], reason = "the stubble strip has no sides: they lie inside the skull, another model" }
 
 [models.se_torso_hd]
 file = "models/torso_hd.glb"
 platforms = ["pc"]
+topology = { profile = "rigid", allow = ["open-borders"], reason = "no underside: the waist ends inside the shorts, another model; the collar's bottom lies on the shoulders; number and badge are flat quads" }
 
 [models.se_shorts_hd]
 file = "models/shorts_hd.glb"
@@ -644,21 +825,25 @@ platforms = ["pc"]
 
 [models.se_ring]
 file = "models/ring.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat HUD ground marker" }
 
 [models.se_ring_small]
 file = "models/ring_small.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat HUD ground marker" }
 
 [models.se_arrow]
 file = "models/arrow.glb"
 
 [models.se_dash]
 file = "models/dash.glb"
+topology = { allow = ["open-borders"], reason = "single-sided flat HUD ground marker" }
 
 [models.se_dot]
 file = "models/dot.glb"
 
 [models.se_pedestal]
 file = "models/pedestal.glb"
+topology = { allow = ["open-borders"], reason = "no underside: it stands on the ground" }
 
 # ---- strings (issue #59: assets/i18n/en-US.ron, pt-BR.ron) ----
 # The game reads its tables as static code (src/ui/strings_gen.rs, `cargo

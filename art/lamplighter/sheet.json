@@ -1,0 +1,250 @@
+{
+  "image": "sheet.png",
+  "height_m": 1.76,
+  "px_per_m": 512,
+  "views": [
+    {
+      "name": "front",
+      "azimuth_deg": 0.0,
+      "rect_px": [
+        0,
+        0,
+        819,
+        1024
+      ],
+      "axis_px": 409.5,
+      "ground_px": 972.8
+    },
+    {
+      "name": "side",
+      "azimuth_deg": 90.0,
+      "rect_px": [
+        819,
+        0,
+        819,
+        1024
+      ],
+      "axis_px": 1228.5,
+      "ground_px": 972.8
+    },
+    {
+      "name": "back",
+      "azimuth_deg": 180.0,
+      "rect_px": [
+        1638,
+        0,
+        819,
+        1024
+      ],
+      "axis_px": 2047.5,
+      "ground_px": 972.8
+    },
+    {
+      "name": "three_quarter",
+      "azimuth_deg": 40.0,
+      "rect_px": [
+        2457,
+        0,
+        819,
+        1024
+      ],
+      "axis_px": 2866.5,
+      "ground_px": 972.8
+    }
+  ],
+  "part_colors": {
+    "hair": [
+      "#491f15",
+      "#572519",
+      "#622e1b",
+      "#753721",
+      "#763222",
+      "#9e4a2c"
+    ],
+    "coat": [
+      "#16242f",
+      "#1b2b38",
+      "#20333e",
+      "#243a4c",
+      "#263d4a",
+      "#345264",
+      "#563720",
+      "#664126",
+      "#6e451b",
+      "#845321",
+      "#8a5834",
+      "#8a5e26",
+      "#8c7337",
+      "#908877",
+      "#a4702e",
+      "#a78a41",
+      "#aca38e",
+      "#b2702c",
+      "#de983e",
+      "#e2ba58",
+      "#e8dcc0"
+    ],
+    "legs": [
+      "#191414",
+      "#1e1818",
+      "#241d1b",
+      "#282020",
+      "#2b2221",
+      "#392e29",
+      "#3a2e2c",
+      "#443731",
+      "#5c4a42"
+    ],
+    "skin": [
+      "#2b453c",
+      "#345347",
+      "#467060",
+      "#764e3d",
+      "#8a6852",
+      "#8d5d49",
+      "#905d4c",
+      "#999691",
+      "#a47c62",
+      "#ac6f5a",
+      "#b6b3ad",
+      "#be7e62",
+      "#dea884",
+      "#e8967a",
+      "#f6f2ea"
+    ]
+  },
+  "part_ink": [
+    "#261c22"
+  ],
+  "part_grow": 12,
+  "landmarks": {
+    "skull_top": {
+      "point_m": [
+        0.0,
+        0.0,
+        1.76
+      ],
+      "loose": false
+    },
+    "chin": {
+      "point_m": [
+        0.0,
+        -0.085,
+        1.5
+      ],
+      "loose": false
+    },
+    "eye_l": {
+      "point_m": [
+        0.043,
+        -0.104,
+        1.615
+      ],
+      "loose": true
+    },
+    "mouth": {
+      "point_m": [
+        0.0,
+        -0.108,
+        1.545
+      ],
+      "loose": true
+    },
+    "neck": {
+      "point_m": [
+        0.0,
+        0.01,
+        1.45
+      ],
+      "loose": false
+    },
+    "shoulder_l": {
+      "point_m": [
+        0.18,
+        0.01,
+        1.4
+      ],
+      "loose": false
+    },
+    "elbow_l": {
+      "point_m": [
+        0.378,
+        0.015,
+        1.202
+      ],
+      "loose": false
+    },
+    "wrist_l": {
+      "point_m": [
+        0.555,
+        0.005,
+        1.025
+      ],
+      "loose": false
+    },
+    "fingertip_l": {
+      "point_m": [
+        0.684,
+        -0.004,
+        0.896
+      ],
+      "loose": false
+    },
+    "chest": {
+      "point_m": [
+        0.0,
+        0.0,
+        1.27
+      ],
+      "loose": false
+    },
+    "waist": {
+      "point_m": [
+        0.0,
+        0.0,
+        1.07
+      ],
+      "loose": false
+    },
+    "hip_l": {
+      "point_m": [
+        0.092,
+        0.0,
+        0.93
+      ],
+      "loose": false
+    },
+    "knee_l": {
+      "point_m": [
+        0.1,
+        -0.005,
+        0.5
+      ],
+      "loose": false
+    },
+    "ankle_l": {
+      "point_m": [
+        0.106,
+        0.018,
+        0.09
+      ],
+      "loose": false
+    },
+    "toe_l": {
+      "point_m": [
+        0.12,
+        -0.15,
+        0.03
+      ],
+      "loose": false
+    },
+    "coat_hem": {
+      "point_m": [
+        0.0,
+        0.0,
+        0.47
+      ],
+      "loose": true
+    }
+  }
+}

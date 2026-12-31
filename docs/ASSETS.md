@@ -501,10 +501,41 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   budget` counts a draw per range. A scene with such an entity bakes to TSCN v12 (below).
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the
   `animation` skill): `events.<clip> = [{ at = 0.25, name = "foot_l" }]` (`sfx:x` carries
-  `sounds/x`), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
+  `sounds/x`; `face:<expr>:<weight>[:<seconds>]` drives facial expressions), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
   track the game moves the entity by), `anim_compression = true` (error-bounded keyframe
   tracks: the strider's clips 42 → 6 KB), `ik = { pelvis = "hips", left = [hip, knee,
   foot], right = [...] }` (joint names, for foot IK).
+- Helper joints and spring joints (issues #396 and #399,
+  [ADR 0114](adr/0114-helper-and-spring-joints.md), the `animation` skill): evaluated in
+  order **graph → layers → foot IK → helpers → springs**.
+  - **Helpers** (`TMDL HLPR`, PC and Web only; consoles omit the section):
+    `[models.<name>.helpers]` maps a helper joint name to either
+    `{ kind = "twist", from = "<joint>", axis = "x|y|z", share = 0.5 }` (swing-twist share
+    about one local axis) or `{ kind = "bend", from = "<joint>", at = [[deg, [cm, cm, cm]],
+    ...], scale = [[deg, [sx, sy, sz]], ...] }` (optional `scale`). `humanoid_helpers = true`
+    populates ready-made rules for any present VRM 1.0 helper joints (`twist_forearm_l/r`,
+    `twist_upperarm_l/r`, `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`,
+    `help_shoulder_l/r`); explicit rules win. `mirror_x` mirrors bend X offsets.
+  - **Springs** (`TMDL SPRG`, every target except the N64): `[models.<name>.springs]` maps a
+    chain name to `{ chain = "cloth_back_*" | ["a", "b"], stiffness = 0.6, gravity = 0.3,
+    drag = 0.4, radius = 3.0, follow = 1.0, collide = ["legs"] }` (`radius` in cm; `follow`, 0 by
+    default: the share of the clip's movement it goes along with at once and of the walk its drag
+    is against — 1 for a coat its clip already carries over the legs, or a run blows it into them; `*` matches every
+    non-branching chain), and `[models.<name>.colliders]` maps collider group names to lists
+    of `{ capsule = ["jointA", "jointB"], radius = 8.0 }` or `{ sphere = "head", radius =
+    9.0, offset = [0.0, 2.0, 0.0] }` (radii and offsets in cm). Bad joint or group names fail
+    the bake and list candidates. `Caps::max_spring_chains` caps active chains per character
+    (PC/Web 16, New 3DS 4, 3DS 2, N64 0). Models without these keys bake byte-identically.
+
+- Faces (issue #397, [ADR 0117](adr/0117-faces.md), the `animation` skill): authored as
+  `assets/art/<name>.face.ron` (model, PC/Web rest-space joint `poses`, `gaze` eye/lid
+  joints, console `eyes`/`mouth` sprite maps, automatic `life`, cull `distance`) and baked
+  automatically into `face/<name>` (`TFAC` v1, riding `ui::bake` — no manifest entry
+  needed). The Web bake keeps poses only, the N64 and 3DS bakes keep cells only (targeting
+  `<= 32x32` CI4 per cell on N64 TMEM), and the PC bake keeps both so console simulation
+  profiles and the editor's side-by-side Face panel draw the console cells. Validate with
+  `cargo xtask face check [name] [--json]` and preview with `cargo xtask face shot <name>
+  [--expr joy=1,a=0.5] [--look yaw,pitch] [--sheet]`.
 
 - Collision (issue #66, [ADR 0035](adr/0035-physics-2.md)): `collision = "models/x_col.glb"`
   (a simplified master), `"visual"` (the visual mesh's own triangles) or `"auto-hull"` (its
@@ -512,6 +543,41 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   target, whatever the model's per-platform variants. A scene collider
   `Mesh("models/<name>")` uses it; `Caps::max_collision_tris` (N64 4096, 3DS 16 384) bounds
   a level's total, and `cargo xtask physics check` holds a scene to it.
+
+### Bending a character
+
+`cargo xtask model bend <models/x|file> [--platform p] [--clip c | --range [file]] [--pair a:b]
+[--sheet out.png] [--json] [--strict]` poses a baked character with the engine's own skinning
+and that platform's weights (four on the PC and the Web, two or one on the consoles), and
+measures what breaks. It changes nothing in the model.
+
+- **What it tries:** a range of motion (`crates/asset-pipeline/src/bend/humanoid.rom.ron`, by VRM 1.0 joint names,
+  each joint alone in four steps, a fist and an arm twisted whole), every frame of every clip, and the
+  crossfades between every two clips. What it samples or skips, it says. A rig with other names
+  has a file of its own: `bend = { range = "art/x.rom.ron" }`, or `--range file`.
+- **What it measures:** the narrowest cut across a limb against the same cut at rest, triangles
+  turned inside out, squashed or stretched, borders that touch at rest and part, how deep a named part
+  goes into another, and feet under or over the ground.
+- **The floor:** halfway between two joints an angle t apart, linear blending leaves
+  cos(t / 2) of a bent limb's width and cos(t / 2)² of a twisted one's area. It is printed beside
+  each measure. At the floor, more loops do not help: a helper joint or less range does.
+- **`--sheet`** draws the worst pose of each joint from two sides, what broke in red.
+- **`--strict`** exits with 1 when something fails.
+
+A model's own settings are in the manifest. The bake does not read them:
+
+```toml
+[models.lamplighter]
+file = "models/lamplighter.glb"
+bend = { pairs = [["coat", "*Leg"]], airborne = ["jump"], limits = { reason = "the coat's hem is loose", max_penetration = 0.01 } }
+```
+
+A pair names submesh materials (with `submeshes = true`), joints or globs of them: the first
+must not go into the second. `airborne` lists the clips that may leave the ground. `limits`
+needs its `reason`. Poses made by game code (IK, ragdolls, `push_joint_pose`) are not tested.
+
+In Blender, `bend_quads(obj, arm, pose)` (`tools/blender/bend_tools.py`) says what a pose does to
+the quads: how far their corners change, and the share left with one under 30° or over 150°.
 
 ## Animation graphs
 
@@ -560,6 +626,16 @@ A file given by path is baked with default options, a `models/<name>` with the m
 that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
 `scene shot --time <seconds>` draws a scene's clips at the same moment.
 
+**Intake for outside models (issue #403):** `cargo xtask model intake <file.glb> [--as prop|character] [--height <metres>] [--json]`
+measures a downloaded or generated model without touching the file or the repository: size, axis,
+scale, triangles, islands, open borders, inner faces, doubled faces, slivers (after welding),
+textures (count, size and memory per target), skeleton (joints, names, weights and the standard
+humanoid check), per-target cost and the thresholds used. It ends with one verdict and its
+one-line reason: `ready` (passes its profile as is), `far` (rigid only, with the 1080p and 240p
+distances where one pixel covers the worst defect), `clean` (repairs a script can do), `shape`
+(use the silhouette, rebuild the topology) or `no` (unusable). A character that bends is never
+`ready` without a passing bend test (`needs model bend`).
+
 ## Fake objects
 
 A fake object is a parametric placeholder model, a `*.prim.ron` file (box, sphere,
@@ -573,7 +649,9 @@ The editor creates them too (Create › Fake object, Shift+A).
 
 `tools/blender/` holds Python helpers for building assets inside Trino's limits:
 vertex-color painting (`color_tools.py`), rigid rigs and clips (`rig_tools.py`), QA renders
-(`qa_render.py`) and an exporter that checks the result with the engine's own bake
+(`qa_render.py`), automated repairs for outside models (`mesh_tools.py`: `clean(obj, weld=1e-4,
+holes=8, scale=None, reduce_to=None)` returns what it did and the two-way BVH surface movement,
+tested by `smoke_mesh.py`) and an exporter that checks the result with the engine's own bake
 (`trino_export.py`). They work from Blender's console or through an AI agent driving
 Blender.
 
@@ -644,6 +722,15 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
   length, period and height), less where the paint is foam. The Inspector's material section
   has all of it. The consoles draw the liquid's mean color with the vertex
   color and the light, so give them a mesh with its own colors where the PC's is painted.
+- **Stylized toon shading** (`ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex)` and
+  `outline: (color: "#2a1c20", px: 1.5, width: Vertex)` in a material,
+  [ADR 0115](adr/0115-toon-ramp-and-hull-outline.md)): per-pixel two-band light (sun shadow and
+  local lamps summed before the cut) and an inverted-hull outline pushed along welded smooth
+  normals on PC and Web (`Caps::toon`). glTF custom attributes `_RAMP` (threshold bias, 0.5 =
+  neutral) and `_LINE` (line width, 0 = none at eyes/mouth) bake into TMDL `TOON` on PC/Web;
+  `outline_normals = true` in `[models.*]` stores angle-weighted welded smooth normals in `TOON`.
+  Consoles omit `TOON` and draw plain shading, with an optional static baked hull via
+  `outline_hull = { width_cm = 0.8, color = [r, g, b] }` in `[models.*]`.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.
@@ -1066,6 +1153,51 @@ overflows in a language on a target. It warns on plural forms a rule needs, keys
 language has and atlases past the N64's TMEM, and notes keys nothing uses. The editor's
 **Localization** tab edits the same files.
 
+## Where an asset came from
+
+An asset made outside the project says so in the manifest, whatever its kind:
+
+```toml
+[assets]
+licenses = ["CC0-1.0", "CC-BY-4.0"]     # what this project accepts (SPDX names)
+
+[models.lantern.origin]
+kind = "downloaded"                     # original | generated | downloaded
+author = "Kay Lousberg"
+source = "https://www.kaylousberg.com"
+license = "CC0-1.0"
+
+[sprites.banner.origin]
+kind = "generated"
+tool = "PaintGen 2"
+date = "2026-12-30"
+plan = "paid"                           # the terms follow the tool and the plan of that day
+prompt = "a red banner"
+source = "https://example.com/jobs/1"
+license = "CC-BY-4.0"
+inputs = ["sketch.png, drawn by Ana", { file = "ref.png", origin = "a photo of ours" }]
+```
+
+- **Only tools read it.** An edit of `origin` or `licenses` changes no baked byte and bakes
+  nothing again. A key that isn't one of these is an error that names the asset.
+- **`cargo xtask assets check`** fails, with the asset's name, when a downloaded or generated
+  asset has no `license` or no `source`, or a license off the project's list. Without
+  `[assets] licenses` a default list applies (CC0, CC-BY, MIT, Apache-2.0, OFL, Zlib, 0BSD,
+  Unlicense) and being off it only warns.
+- It **warns** about an asset with no `origin` whose own file names someone: a glTF's
+  `copyright`, `extras`, or a `generator` that is neither Blender's exporter nor Trino's; a
+  font's, PNG's, WAV's or Ogg's author tags; a license file beside it. The message says which.
+  A file that says nothing about itself is not found: write the origin when it comes in.
+- **`cargo xtask assets credits [--out CREDITS.md] [--json]`** lists each outside asset once, by
+  author, source and license. `package pc` puts the same file beside the game when there is
+  any (`docs/SHIPPING.md`).
+- It records what was said on the day. It is not legal advice.
+
+What this repository ships from outside and is in no manifest keeps its license beside it:
+KayKit's original doorway (`assets/shared/models/castle64/door_kaykit.LICENSE.txt`, a test
+fixture), the editor's Inter and JetBrains Mono (`crates/editor/assets/fonts/*-OFL.txt`) and the
+Basis Universal transcoder (`apps/web/vendor/basis/README.md`).
+
 ## Checking your work
 
 1. `cargo xtask assets pc` (and a console build when the toolchains are installed): format
@@ -1075,7 +1207,7 @@ language has and atlases past the N64's TMEM, and notes keys nothing uses. The e
    sprites/x` for textures, `cargo xtask audio inspect music/x` for sounds,
    `cargo xtask impostor check` for impostors, `cargo xtask quality check` for the
    presets.
-4. `cargo xtask assets check` (and `assets report`) when groups or scenes changed.
+4. `cargo xtask assets check` (and `assets report`) when groups, scenes or an `origin` changed.
 5. `cargo xtask ui check` when screens or string tables changed.
 6. `cargo xtask access check` when palettes, captions, the high-contrast theme or screens
    changed (every screen at 200 % text).

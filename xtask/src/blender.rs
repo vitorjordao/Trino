@@ -19,10 +19,12 @@
 //! rigid-part character, exports them and gates them with the engine's own bake
 //! (see the `blender-asset` skill), `smoke_measure.py` holds the measures to
 //! known sizes, `smoke_topo.py` the topology check to fixtures of one defect
-//! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels, and
-//! `smoke_body.py` every build of the base body to that check, and
-//! `smoke_ref.py` the model sheet tools to a sheet with known answers. Skips
-//! cleanly (exit 0) when Blender is absent, so it is safe in any checklist.
+//! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels,
+//! `smoke_body.py` every build of the base body to that check, `smoke_ref.py`
+//! the model sheet tools to a sheet with known answers, `smoke_bend.py` holds
+//! `bend_quads` to known angles, and `smoke_mesh.py` repairs a damaged file
+//! until `model intake` calls it ready. Skips cleanly (exit 0) when Blender is
+//! absent, so it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
 //! portable installs under `~/.local/opt/blender*/`.
@@ -93,6 +95,8 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_pictures.py",
     "smoke_body.py",
     "smoke_ref.py",
+    "smoke_bend.py",
+    "smoke_mesh.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];

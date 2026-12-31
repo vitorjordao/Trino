@@ -56,6 +56,8 @@ const DT: f32 = 1.0 / 60.0;
 const DRAW_2D: &str = "draw 2d";
 /// Probed here too: the stylized liquids (ADR 0073).
 const LIQUID: &str = "liquid";
+/// And stylized toon shading (ADR 0115): base light and linear light within 2/255.
+const TOON: [&str; castle64::selftest::TOON_FRAMES.len()] = ["toon", "toon linear"];
 /// And the stretched and mirrored sheets (ADR 0081).
 const ANY_SCALE: &str = "any scale";
 /// And the far veil over near ink (ADR 0082).
@@ -825,6 +827,13 @@ impl Run {
                         self.failed = Some(e.into());
                     }
                     reads.push((LIQUID, Some(host.renderer.start_read_offscreen())));
+                    // And stylized toon shading (base + linear light, ADR 0115).
+                    for (name, linear) in TOON.into_iter().zip(castle64::selftest::TOON_FRAMES) {
+                        if let Err(e) = castle64::selftest::toon_frame(&mut host.renderer, linear) {
+                            self.failed = Some(e.into());
+                        }
+                        reads.push((name, Some(host.renderer.start_read_offscreen())));
+                    }
                     castle64::selftest::any_scale_frame(&mut host.renderer);
                     reads.push((ANY_SCALE, Some(host.renderer.start_read_offscreen())));
                     castle64::selftest::draw_order_frame(&mut host.renderer);
@@ -914,6 +923,16 @@ impl Run {
                                     js::log(&format!("TRINO_STEP:{name} probed on a read back"))
                                 }
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
+                                Err(e) => self.failed = Some(e.into()),
+                            }
+                        } else if let Some(i) = TOON.iter().position(|n| n == name) {
+                            let caps = host.renderer.caps();
+                            let linear = castle64::selftest::TOON_FRAMES[i];
+                            match castle64::selftest::check_toon(caps, linear, (w, h), pixel) {
+                                Ok(Some((max_diff, probed))) => js::log(&format!(
+                                    "TRINO_STEP:{name} probed on a read back ({probed} px, max_diff={max_diff}/255)"
+                                )),
+                                Ok(None) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(e.into()),
                             }
                         } else if [

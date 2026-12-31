@@ -1,0 +1,30 @@
+{
+  "name": "boot",
+  "title": "Leather ankle boot",
+  "tier": "pc",
+  "profile": "bends",
+  "first_version": false,
+  "budget": {
+    "max_triangles": 1200,
+    "min_triangles": 80,
+    "max_parts": 1,
+    "quads": true,
+    "min_quad_ratio": 0.85,
+    "max_joints": 4
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": null,
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 10, "target": [0.0, 0.0, 0.11], "ortho": 0.38, "res": 360 },
+    { "name": "three_quarter", "az": 35, "el": 20, "target": [0.0, 0.0, 0.11], "ortho": 0.38, "res": 360 },
+    { "name": "side_outer", "az": 90, "el": 8, "target": [0.0, 0.0, 0.11], "ortho": 0.38, "res": 360 },
+    { "name": "side_inner", "az": 270, "el": 8, "target": [0.0, 0.0, 0.11], "ortho": 0.38, "res": 360 },
+    { "name": "back", "az": 180, "el": 10, "target": [0.0, 0.0, 0.11], "ortho": 0.38, "res": 360 }
+  ]
+}

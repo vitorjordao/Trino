@@ -73,6 +73,9 @@ pub struct PrecompileRequest {
     /// The bits of the post stack's scene its passes are built for: one
     /// format, never both ([`with_precision`](Self::with_precision)).
     pub precision: crate::post::ScenePrecision,
+    /// Stylized toon ramp and outline pipelines ([`with_toon`](Self::with_toon)).
+    /// `false`: built on first use, so games that never use toon pay nothing.
+    pub toon: bool,
 }
 
 /// What a game's frames under [`Renderer::set_linear_light`] ask for
@@ -135,6 +138,7 @@ impl PrecompileRequest {
         linear: None,
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
+        toon: false,
     };
     pub const CURRENT: PrecompileRequest = PrecompileRequest {
         mode: PrecompileMode::Background,
@@ -142,6 +146,7 @@ impl PrecompileRequest {
         linear: None,
         linear_blend: None,
         precision: crate::post::ScenePrecision::Bits64,
+        toon: false,
     };
 
     pub const fn blocking(self) -> PrecompileRequest {
@@ -183,6 +188,11 @@ impl PrecompileRequest {
     /// the frame's fallback is what is built.
     pub const fn with_precision(self, precision: crate::post::ScenePrecision) -> PrecompileRequest {
         PrecompileRequest { precision, ..self }
+    }
+
+    /// The same and the stylized toon ramp and outline pipelines (ADR 0115).
+    pub const fn with_toon(self) -> PrecompileRequest {
+        PrecompileRequest { toon: true, ..self }
     }
 }
 

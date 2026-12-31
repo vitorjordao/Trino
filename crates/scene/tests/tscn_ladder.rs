@@ -15,6 +15,7 @@
 //! | several blocks of props on a node or one that is off, with or without the rest | v17: v16's layout |
 //! | an enumeration, flags, a structure, a block reference or a curve in some props | v18: v16's layout |
 //! | a particle effect or a camera on some node, with or without the rest | v19: v16's layout plus two pointers |
+//! | a stylized toon surface (ramp/outline) on some node | v21: v19's layout |
 //!
 //! Rung 1 is pinned by `no_props_golden.rs` (bytes from `main`). Rung 2 is
 //! pinned here against bytes written by the physics 2.2 writer
@@ -27,8 +28,8 @@ use trino_core::scene::SceneError;
 use trino_core::scene::{
     TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_HEADER,
     TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MATERIAL_VERSION, TSCN_PROPS_VERSION,
-    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TYPES_VERSION,
-    TSCN_VERSION, TscnView,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
+    TSCN_TYPES_VERSION, TSCN_VERSION, TscnView,
 };
 use trino_scene::{
     ColliderComponent, Entity, Library, ModelComponent, PropValue, PropsComponent, Scene, ShapeDef,
@@ -153,6 +154,20 @@ fn bake_steel(s: &Scene, clamp: bool) -> Vec<u8> {
     };
     lib.materials.insert("materials/steel".into(), steel);
     let (blob, warnings) = bake::to_tscn(s, &lib);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    blob
+}
+
+/// `s` with its last node's model a stylized toon surface (v21, ADR 0115).
+fn bake_toon(s: &Scene) -> Vec<u8> {
+    let mut lib = Library::default();
+    let cel = trino_scene::MaterialDef {
+        ramp: Some(Default::default()),
+        outline: Some(Default::default()),
+        ..Default::default()
+    };
+    lib.materials.insert("materials/steel".into(), cel);
+    let (blob, warnings) = bake::to_tscn(&metal(s.clone()), &lib);
     assert!(warnings.is_empty(), "{warnings:?}");
     blob
 }
@@ -344,13 +359,15 @@ fn each_version_loads_and_the_next_is_refused() {
             bake_cutoff(&with_fire(with_types(with_light(turned())))),
             TSCN_CUTOFF_VERSION,
         ),
+        (bake_toon(&turned()), TSCN_TOON_VERSION),
+        (bake_toon(&with_fire(turned())), TSCN_TOON_VERSION),
     ] {
         assert_eq!(version(&blob), v);
         let mut other = blob.clone();
-        other[4..6].copy_from_slice(&(TSCN_CUTOFF_VERSION + 1).to_le_bytes());
+        other[4..6].copy_from_slice(&(TSCN_TOON_VERSION + 1).to_le_bytes());
         assert_eq!(
             BakedScene::parse(Box::leak(other.into_boxed_slice())).unwrap_err(),
-            SceneError::UnsupportedVersion(TSCN_CUTOFF_VERSION + 1)
+            SceneError::UnsupportedVersion(TSCN_TOON_VERSION + 1)
         );
         // Every section of it is whole, the ones it has not got too.
         let view = TscnView::parse(&blob).unwrap();

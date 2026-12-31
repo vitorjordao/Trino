@@ -426,8 +426,9 @@ fn baked_scene_rejects_bad_blobs() {
     // (stylized liquids, `liquid.rs` of the scene crate), v16 (lights), v17
     // (several blocks of props, `blocks.rs` there), v18 (more types of
     // field, `props_types.rs` there), v19 (effects and cameras,
-    // `carried.rs` there) and v20 (alpha cutoffs, `alpha_cutoff.rs` there).
-    for v in [1u8, 2, 3, 4, 5, 6, 7, 21] {
+    // `carried.rs` there), v20 (alpha cutoffs, `alpha_cutoff.rs` there) and
+    // v21 (stylized toon surfaces, `toon.rs` there).
+    for v in [1u8, 2, 3, 4, 5, 6, 7, 22] {
         let mut other = good.to_vec();
         other[4] = v;
         assert_eq!(

@@ -1,0 +1,106 @@
+// The range of motion `cargo xtask model bend` puts a humanoid through (issue
+// #393), by VRM 1.0 joint names. A joint that a skeleton lacks is listed and
+// skipped. Give a creature its own: a file like this one, with `--range` or
+// the manifest's `bend = { range = ".." }`.
+//
+// Angles are degrees from the pose the model rests in, tested in four steps.
+// Each axis is worked out from the skeleton at rest, so an A-pose and a T-pose
+// use one file. Up is from the hips to the head, left from the right arm to
+// the left, forward from the heel to the toes:
+//
+// - `Hinge`: the way the joint folds. A limb drawn bent bends further in its
+//   own plane (the normal of its two bones). Drawn straight: a knee folds
+//   back, an elbow forward, fingers and wrist toward the palm, a jaw down.
+// - `Twist`: about the bone from the joint to the next one.
+// - `SwingUp`, `SwingForward`: the limb toward up or forward, the short way.
+//   An arm stops when it points straight up, whatever `max_deg` says.
+// - `SwingAcross`: an arm in front of the chest, a leg past the other.
+// - `Pitch`, `Yaw`, `Roll`: nod, turn and tilt of the body's own frame.
+// - `LocalX`, `LocalY`, `LocalZ`: the joint's own axes at rest.
+// - `Custom((x, y, z))`: a direction in the model's space.
+//
+// `kind` picks the floor printed beside each measure, what linear blending
+// leaves of a limb at an angle t: `Bend` cos(t / 2), `Twist` cos(t / 2)^2.
+(
+    version: 1,
+    joints: [
+        (joint: "leftLowerArm", axis: Hinge, min_deg: 0.0, max_deg: 150.0, kind: Bend),
+        (joint: "leftLowerArm", axis: Twist, min_deg: -85.0, max_deg: 85.0, kind: Twist),
+        (joint: "leftUpperArm", axis: SwingUp, min_deg: 0.0, max_deg: 150.0, kind: Bend),
+        (joint: "leftUpperArm", axis: SwingForward, min_deg: 0.0, max_deg: 90.0, kind: Bend),
+        (joint: "leftUpperArm", axis: SwingAcross, min_deg: 0.0, max_deg: 110.0, kind: Bend),
+        (joint: "leftHand", axis: Hinge, min_deg: -70.0, max_deg: 70.0, kind: Bend),
+        (joint: "leftLowerLeg", axis: Hinge, min_deg: 0.0, max_deg: 140.0, kind: Bend),
+        (joint: "leftUpperLeg", axis: SwingForward, min_deg: 0.0, max_deg: 110.0, kind: Bend),
+        (joint: "rightLowerArm", axis: Hinge, min_deg: 0.0, max_deg: 150.0, kind: Bend),
+        (joint: "rightLowerArm", axis: Twist, min_deg: -85.0, max_deg: 85.0, kind: Twist),
+        (joint: "rightUpperArm", axis: SwingUp, min_deg: 0.0, max_deg: 150.0, kind: Bend),
+        (joint: "rightUpperArm", axis: SwingForward, min_deg: 0.0, max_deg: 90.0, kind: Bend),
+        (joint: "rightUpperArm", axis: SwingAcross, min_deg: 0.0, max_deg: 110.0, kind: Bend),
+        (joint: "rightHand", axis: Hinge, min_deg: -70.0, max_deg: 70.0, kind: Bend),
+        (joint: "rightLowerLeg", axis: Hinge, min_deg: 0.0, max_deg: 140.0, kind: Bend),
+        (joint: "rightUpperLeg", axis: SwingForward, min_deg: 0.0, max_deg: 110.0, kind: Bend),
+        (joint: "neck", axis: Yaw, min_deg: -60.0, max_deg: 60.0, kind: Twist),
+        (joint: "jaw", axis: Hinge, min_deg: 0.0, max_deg: 35.0, kind: Bend),
+    ],
+    combos: [
+        (
+            name: "left_fist",
+            kind: Bend,
+            poses: [
+                (joint: "leftThumbMetacarpal",    axis: Hinge, deg: 35.0),
+                (joint: "leftThumbProximal",      axis: Hinge, deg: 55.0),
+                (joint: "leftThumbDistal",        axis: Hinge, deg: 65.0),
+                (joint: "leftIndexProximal",      axis: Hinge, deg: 85.0),
+                (joint: "leftIndexIntermediate",  axis: Hinge, deg: 95.0),
+                (joint: "leftIndexDistal",        axis: Hinge, deg: 70.0),
+                (joint: "leftMiddleProximal",     axis: Hinge, deg: 85.0),
+                (joint: "leftMiddleIntermediate", axis: Hinge, deg: 95.0),
+                (joint: "leftMiddleDistal",       axis: Hinge, deg: 70.0),
+                (joint: "leftRingProximal",       axis: Hinge, deg: 85.0),
+                (joint: "leftRingIntermediate",   axis: Hinge, deg: 95.0),
+                (joint: "leftRingDistal",         axis: Hinge, deg: 70.0),
+                (joint: "leftLittleProximal",     axis: Hinge, deg: 85.0),
+                (joint: "leftLittleIntermediate", axis: Hinge, deg: 95.0),
+                (joint: "leftLittleDistal",       axis: Hinge, deg: 70.0),
+            ],
+        ),
+        (
+            name: "right_fist",
+            kind: Bend,
+            poses: [
+                (joint: "rightThumbMetacarpal",    axis: Hinge, deg: 35.0),
+                (joint: "rightThumbProximal",      axis: Hinge, deg: 55.0),
+                (joint: "rightThumbDistal",        axis: Hinge, deg: 65.0),
+                (joint: "rightIndexProximal",      axis: Hinge, deg: 85.0),
+                (joint: "rightIndexIntermediate",  axis: Hinge, deg: 95.0),
+                (joint: "rightIndexDistal",        axis: Hinge, deg: 70.0),
+                (joint: "rightMiddleProximal",     axis: Hinge, deg: 85.0),
+                (joint: "rightMiddleIntermediate", axis: Hinge, deg: 95.0),
+                (joint: "rightMiddleDistal",       axis: Hinge, deg: 70.0),
+                (joint: "rightRingProximal",       axis: Hinge, deg: 85.0),
+                (joint: "rightRingIntermediate",   axis: Hinge, deg: 95.0),
+                (joint: "rightRingDistal",         axis: Hinge, deg: 70.0),
+                (joint: "rightLittleProximal",     axis: Hinge, deg: 85.0),
+                (joint: "rightLittleIntermediate", axis: Hinge, deg: 95.0),
+                (joint: "rightLittleDistal",       axis: Hinge, deg: 70.0),
+            ],
+        ),
+        (
+            name: "left_arm_twist",
+            kind: Twist,
+            poses: [
+                (joint: "leftUpperArm", axis: Twist, deg: 45.0),
+                (joint: "leftLowerArm", axis: Twist, deg: 85.0),
+            ],
+        ),
+        (
+            name: "right_arm_twist",
+            kind: Twist,
+            poses: [
+                (joint: "rightUpperArm", axis: Twist, deg: 45.0),
+                (joint: "rightLowerArm", axis: Twist, deg: 85.0),
+            ],
+        ),
+    ],
+)

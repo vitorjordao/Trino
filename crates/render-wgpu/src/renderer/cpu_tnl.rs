@@ -41,6 +41,7 @@ pub enum JobKind {
         mask: u32,
         gloss: f32,
         metal: u8,
+        toon: bool,
         linear: Option<LinearTri>,
     },
     /// A water surface: per pixel (`tessellate_surface`) or per vertex.
@@ -49,8 +50,20 @@ pub enum JobKind {
         gloss: f32,
         per_pixel: bool,
     },
+    /// Inverted-hull outline along smooth normals (`toon.rs`, issue #400).
+    HullOutline {
+        outline: trino_core::HullOutline,
+        linear: bool,
+    },
     /// A billboard's two triangles, already built (kept in order).
     Ready([ScreenTri; 2]),
+}
+
+impl JobKind {
+    /// Shaded in bands (`toon.rs`).
+    pub fn toon(&self) -> bool {
+        matches!(self, JobKind::Lit { toon: true, .. })
+    }
 }
 
 /// One recorded CPU draw.
@@ -97,6 +110,8 @@ pub struct Scratch {
     surf: Box<SurfaceScratch>,
     /// A painted job's vertices, white with their own alpha.
     white: Vec<[u8; 4]>,
+    /// A mesh's ramp biases, as colors (`toon.rs`).
+    bias: Vec<[u8; 4]>,
     /// A swelling job's vertices, lifted.
     lifted: Vec<[u8; 12]>,
     /// A stretched or mirrored job's vertices, in the world.
@@ -109,6 +124,7 @@ impl Scratch {
     pub fn new() -> Scratch {
         Scratch {
             tnl: Box::new(TnlScratch::new()),
+            bias: Vec::new(),
             surf: Box::new(SurfaceScratch::new()),
             white: Vec::new(),
             lifted: Vec::new(),
@@ -218,7 +234,7 @@ fn run_chunk(
         let before = out.tris.len();
         let t0 = web_time::Instant::now();
         let stats = run_job(meshes, ctxs, poses, job, scratch, &mut out);
-        if !matches!(job.kind, JobKind::Ready(_)) {
+        if !matches!(job.kind, JobKind::Ready(_) | JobKind::HullOutline { .. }) {
             surface::place(caps, &job.params, job.offset, &mut out.tris[before..]);
         }
         if out.glow.len() > before {
@@ -291,6 +307,19 @@ fn run_job(
     };
     let mesh = Mesh::from_layout(blob, layout).with_submesh(job.params.submesh);
     let mesh = poses.attach(mesh, job.model, job.params.anim);
+    if let JobKind::HullOutline { outline, linear } = job.kind {
+        let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
+        let joints = &scratch.skin[..joints];
+        return tessellate_hull_outline(
+            &ctxs[job.ctx as usize],
+            &mesh,
+            &job.matrix,
+            joints,
+            outline,
+            linear,
+            out,
+        );
+    }
     // Stretched or mirrored: from here on a still mesh in the world.
     let mut job = *job;
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
@@ -397,19 +426,41 @@ fn run_job(
         dimmed = ctx.with_diffuse(surface::diffuse(params.metal));
         ctx = &dimmed;
     }
-    // (Water sets carry their own emissive, a linear draw its strength.)
-    let linear = matches!(
-        job.kind,
-        JobKind::Lit {
-            linear: Some(_),
-            ..
+    // (Water sets carry their own emissive, a linear or toon draw its own.)
+    let (linear, toon) = match job.kind {
+        JobKind::Lit { linear, toon, .. } => (linear.is_some(), toon),
+        _ => (false, false),
+    };
+    if toon {
+        out.paint.resize(out.tris.len(), NO_PAINT);
+        if mesh.has_toon() {
+            let weights = ModelParams {
+                tint: Color::rgba(255, 255, 255, params.tint.a),
+                palette: None,
+                ..params
+            };
+            scratch.bias.clear();
+            scratch.bias.extend(
+                (0..mesh.vertex_count).map(|i| [mesh.ramp_bias_byte(i), 255, 255, mesh.color(i).a]),
+            );
+            let bias_mesh = mesh.with_colors(&scratch.bias).unwrap_or(mesh);
+            let paint = &mut out.paint;
+            tessellate_surface(
+                ctx,
+                &mut scratch.surf,
+                &bias_mesh,
+                &job.matrix,
+                &weights,
+                &mut |_, v| paint.push(v.map(|v| [v.base.r, 0, 0, 255])),
+            );
         }
-    );
-    let glows = glows(&params) && !water && !linear;
+    }
+    let glows = glows(&params) && !water && !linear && !toon;
     if glows {
         push_glow(ctx, &mut scratch.tnl, &mesh, job, out);
         params.emissive = Color::BLACK;
     }
+    let toon_emissive = toon.then(|| surface::glow(params.emissive, params.emissive_strength));
     let ChunkOut { tris, surf, .. } = out;
     let mut surface = |tri: ScreenTri, v: &[trino_core::render3d::SurfaceVert; 3], s: SurfTri| {
         tris.push(tri);
@@ -432,6 +483,7 @@ fn run_job(
             mask,
             gloss,
             metal,
+            toon: _,
             linear,
         } => {
             let s = SurfTri {
@@ -441,6 +493,7 @@ fn run_job(
                 set,
                 mask,
                 water: false,
+                toon: toon_emissive,
                 linear,
             };
             tessellate_surface(
@@ -464,6 +517,7 @@ fn run_job(
                 set,
                 mask: 0,
                 water: true,
+                toon: None,
                 linear: None,
             };
             if per_pixel {
@@ -486,8 +540,32 @@ fn run_job(
                 )
             }
         }
-        JobKind::Ready(_) => unreachable!(),
+        JobKind::Ready(_) | JobKind::HullOutline { .. } => unreachable!(),
     };
+    if toon {
+        let fog = ctx.light().fog;
+        let base_fog = !linear && fog.enabled();
+        let mul = if params.blend == Blend::Multiply {
+            255u8
+        } else {
+            0u8
+        };
+        let end = out.tris.len();
+        if out.paint.len() < end {
+            out.paint.resize(end, [[128, 0, mul, 255]; 3]);
+        }
+        for (tri, p) in out.tris[first..end].iter().zip(&mut out.paint[first..end]) {
+            for (c, &z) in p.iter_mut().zip(&tri.w) {
+                let f = if base_fog {
+                    ((z - fog.near) / (fog.far - fog.near)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                c[1] = (f * 255.0 + 0.5) as u8;
+                c[2] = mul;
+            }
+        }
+    }
     if let Some((fog, _)) = &fades {
         for tri in &mut out.tris[first..] {
             for (c, z) in tri.colors.iter_mut().zip(tri.w) {
@@ -502,16 +580,16 @@ fn run_job(
 /// Does the fog take `job`'s alpha instead of its color
 /// (`trino_core::Blend::Multiply`)?
 fn fades(job: &CpuJob, ctx: &TnlContext) -> bool {
-    let linear = matches!(
+    let skip = matches!(
         job.kind,
         JobKind::Lit {
             linear: Some(_),
             ..
-        }
+        } | JobKind::Lit { toon: true, .. }
     );
     job.params.blend == Blend::Multiply
         && job.params.water.is_none()
-        && !linear
+        && !skip
         && ctx.light().fog.enabled()
 }
 
@@ -559,6 +637,208 @@ fn push_glow(
         &through,
         &mut |tri| list.push(tri.colors.map(|c| glow.map(|g| g * (c.r as f32 / 255.0)))),
     );
+}
+
+/// CPU T&L reference for the inverted-hull outline (`toon_outline.wgsl`,
+/// issue #400, ADR 0115): poses vertices and smooth normals, projects to clip
+/// space, pushes along `HullOutline::offset`, clips at the near plane, keeps
+/// back faces only, and emits unlit fogged `ScreenTri`s.
+fn tessellate_hull_outline(
+    ctx: &TnlContext,
+    mesh: &Mesh,
+    matrix: &Mat34,
+    joints: &[Mat34],
+    outline: trino_core::HullOutline,
+    linear: bool,
+    out: &mut ChunkOut,
+) -> TnlStats {
+    use trino_core::{Vec2, Vec3};
+    let (view, focal, screen) = ctx.projection();
+    let near = ctx.near();
+    if screen.x <= 0.0 || screen.y <= 0.0 || mesh.index_count < 3 {
+        return TnlStats::default();
+    }
+    let proj_x = 2.0 * focal / screen.x;
+    let proj_y = 2.0 * focal / screen.y;
+    let mv = view.mul(matrix);
+    let shape = Pose::of(mesh, joints).under(mesh, matrix);
+    let mirrored = shape.mirrored;
+    let skewed = shape.skewed;
+    let fog = ctx.light().fog;
+    let fog_on = fog.enabled();
+    let base_enc = [
+        outline.color.r as f32,
+        outline.color.g as f32,
+        outline.color.b as f32,
+    ];
+    let fog_enc = [fog.color.r as f32, fog.color.g as f32, fog.color.b as f32];
+    let base_lin = trino_core::lit::linear(outline.color);
+    let fog_lin = trino_core::lit::linear(fog.color);
+
+    #[derive(Clone, Copy)]
+    struct HullVert {
+        clip: [f32; 4],
+        rgb: [f32; 3],
+    }
+
+    let mv_normal = |m: &Mat34, n: Vec3| -> Vec3 {
+        if skewed {
+            m.normal_map().apply(n)
+        } else {
+            m.transform_dir(n)
+        }
+    };
+    let mv_joints: Vec<Mat34> = joints.iter().map(|j| mv.mul(j)).collect();
+    let posed_v = |j: usize, p: Vec3, n: Vec3| -> (Vec3, Vec3) {
+        let m = mv_joints.get(j).unwrap_or(&mv);
+        (m.transform_point(p), mv_normal(m, n))
+    };
+
+    let verts: Vec<HullVert> = (0..mesh.vertex_count)
+        .map(|i| {
+            let pos = mesh.position(i);
+            let n_model = mesh.outline_normal(i);
+            let (p_view, n_view) = if !mv_joints.is_empty() {
+                let j0 = mesh.joint_of_vertex(i);
+                let (p0, n0) = posed_v(j0, pos, n_model);
+                if let Some([j1, j2, j3, w1, w2, w3]) = mesh.wide_raw(i) {
+                    let (p1, n1) = posed_v(j1 as usize, pos, n_model);
+                    let (p2, n2) = posed_v(j2 as usize, pos, n_model);
+                    let (p3, n3) = posed_v(j3 as usize, pos, n_model);
+                    let w0 =
+                        (255u32.saturating_sub(w1 as u32 + w2 as u32 + w3 as u32)) as f32 / 255.0;
+                    let (w1, w2, w3) = (w1 as f32 / 255.0, w2 as f32 / 255.0, w3 as f32 / 255.0);
+                    (
+                        p0 * w0 + p1 * w1 + p2 * w2 + p3 * w3,
+                        n0 * w0 + n1 * w1 + n2 * w2 + n3 * w3,
+                    )
+                } else if let Some([j1, w1]) = mesh.blend_raw(i).filter(|b| b[1] != 0) {
+                    let (p1, n1) = posed_v(j1 as usize, pos, n_model);
+                    let w = w1 as f32 / 255.0;
+                    (p0 + (p1 - p0) * w, n0 + (n1 - n0) * w)
+                } else {
+                    (p0, n0)
+                }
+            } else {
+                (mv.transform_point(pos), mv_normal(&mv, n_model))
+            };
+            let vw = mesh.line_width_byte(i) as f32 / 255.0;
+            let off = outline.offset(n_view, p_view.z, screen, vw);
+            let clip = [
+                p_view.x * proj_x + off.x,
+                p_view.y * proj_y + off.y,
+                p_view.z - near,
+                p_view.z,
+            ];
+            let f = if fog_on {
+                ((p_view.z - fog.near) / (fog.far - fog.near)).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let rgb = if linear {
+                let c = base_lin + (fog_lin - base_lin) * f;
+                [
+                    trino_core::post::encode(c.x.max(0.0)) * 255.0,
+                    trino_core::post::encode(c.y.max(0.0)) * 255.0,
+                    trino_core::post::encode(c.z.max(0.0)) * 255.0,
+                ]
+            } else {
+                [
+                    base_enc[0] + (fog_enc[0] - base_enc[0]) * f,
+                    base_enc[1] + (fog_enc[1] - base_enc[1]) * f,
+                    base_enc[2] + (fog_enc[2] - base_enc[2]) * f,
+                ]
+            };
+            HullVert { clip, rgb }
+        })
+        .collect();
+
+    let lerp_v = |a: HullVert, b: HullVert, t: f32| HullVert {
+        clip: core::array::from_fn(|k| a.clip[k] + (b.clip[k] - a.clip[k]) * t),
+        rgb: core::array::from_fn(|k| a.rgb[k] + (b.rgb[k] - a.rgb[k]) * t),
+    };
+    let to_color = |rgb: [f32; 3]| {
+        Color::rgba(
+            rgb[0].clamp(0.0, 255.0).round() as u8,
+            rgb[1].clamp(0.0, 255.0).round() as u8,
+            rgb[2].clamp(0.0, 255.0).round() as u8,
+            255,
+        )
+    };
+
+    let tris_in = mesh.index_count / 3;
+    let mut emitted = 0u32;
+    let mut back_culled = 0u32;
+    for t in 0..tris_in {
+        let tri = [0, 1, 2].map(|k| verts[mesh.index(t * 3 + k) as usize]);
+        // Clip against near plane (`clip[2] >= 0.0`, i.e., `view_z >= near`).
+        let mut poly = [tri[0]; 4];
+        let mut n = 0usize;
+        for i in 0..3 {
+            let a = tri[i];
+            let b = tri[(i + 1) % 3];
+            let da = a.clip[2];
+            let db = b.clip[2];
+            if da >= 0.0 {
+                poly[n] = a;
+                n += 1;
+            }
+            if (da >= 0.0) != (db >= 0.0) {
+                let t = da / (da - db);
+                poly[n] = lerp_v(a, b, t);
+                n += 1;
+            }
+        }
+        if n < 3 {
+            continue;
+        }
+        for k in 1..n - 1 {
+            let mut vs = [poly[0], poly[k], poly[k + 1]];
+            let project = |v: &HullVert| {
+                let inv_w = 1.0 / v.clip[3].max(1e-6);
+                let sx = (v.clip[0] * inv_w * 0.5 + 0.5) * screen.x;
+                let sy = (0.5 - v.clip[1] * inv_w * 0.5) * screen.y;
+                let sz = (v.clip[2] * inv_w).clamp(0.0, 1.0);
+                (Vec2::new(sx, sy), sz, v.clip[3])
+            };
+            let p0 = project(&vs[0]);
+            let p1 = project(&vs[1]);
+            let p2 = project(&vs[2]);
+            let area =
+                (p1.0.x - p0.0.x) * (p2.0.y - p0.0.y) - (p1.0.y - p0.0.y) * (p2.0.x - p0.0.x);
+            let is_back = if mirrored { area > 0.0 } else { area < 0.0 };
+            if !is_back {
+                back_culled += 1;
+                continue;
+            }
+            let mut pts = [p0.0, p1.0, p2.0];
+            let mut z = [p0.1, p1.1, p2.1];
+            let mut w = [p0.2, p1.2, p2.2];
+            if area < 0.0 {
+                vs.swap(1, 2);
+                pts.swap(1, 2);
+                z.swap(1, 2);
+                w.swap(1, 2);
+            }
+            let depth = w[0].max(w[1]).max(w[2]);
+            out.tris.push(ScreenTri {
+                pts,
+                colors: vs.map(|v| to_color(v.rgb)),
+                depth,
+                z,
+                uv: [Vec2::ZERO; 3],
+                w,
+            });
+            out.surf.push(None);
+            emitted += 1;
+        }
+    }
+    TnlStats {
+        tris_in: tris_in as u32,
+        backfaced: back_culled,
+        emitted,
+        ..TnlStats::default()
+    }
 }
 
 #[cfg(test)]

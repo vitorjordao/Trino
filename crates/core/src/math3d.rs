@@ -257,6 +257,54 @@ impl Mat34 {
         a
     }
 
+    /// What undoes this matrix (the identity for one that flattens).
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn inverse(&self) -> Mat34 {
+        let a = &self.m;
+        let c00 = a[1][1] * a[2][2] - a[1][2] * a[2][1];
+        let c01 = a[0][2] * a[2][1] - a[0][1] * a[2][2];
+        let c02 = a[0][1] * a[1][2] - a[0][2] * a[1][1];
+        let c10 = a[1][2] * a[2][0] - a[1][0] * a[2][2];
+        let c11 = a[0][0] * a[2][2] - a[0][2] * a[2][0];
+        let c12 = a[0][2] * a[1][0] - a[0][0] * a[1][2];
+        let c20 = a[1][0] * a[2][1] - a[1][1] * a[2][0];
+        let c21 = a[0][1] * a[2][0] - a[0][0] * a[2][1];
+        let c22 = a[0][0] * a[1][1] - a[0][1] * a[1][0];
+        let det = a[0][0] * c00 + a[0][1] * c10 + a[0][2] * c20;
+        if crate::scalar::abs(det) < 1e-20 {
+            return Mat34::IDENTITY;
+        }
+        let inv = 1.0 / det;
+        let r = [
+            [c00 * inv, c01 * inv, c02 * inv],
+            [c10 * inv, c11 * inv, c12 * inv],
+            [c20 * inv, c21 * inv, c22 * inv],
+        ];
+        let (tx, ty, tz) = (a[0][3], a[1][3], a[2][3]);
+        Mat34 {
+            m: [
+                [
+                    r[0][0],
+                    r[0][1],
+                    r[0][2],
+                    -(r[0][0] * tx + r[0][1] * ty + r[0][2] * tz),
+                ],
+                [
+                    r[1][0],
+                    r[1][1],
+                    r[1][2],
+                    -(r[1][0] * tx + r[1][1] * ty + r[1][2] * tz),
+                ],
+                [
+                    r[2][0],
+                    r[2][1],
+                    r[2][2],
+                    -(r[2][0] * tx + r[2][1] * ty + r[2][2] * tz),
+                ],
+            ],
+        }
+    }
+
     /// Whether this matrix mirrors (a negative determinant: a scale negative
     /// on one axis, or on all three): what is drawn with it has its triangles
     /// wound the other way. One that flattens (determinant 0) doesn't.
@@ -646,7 +694,7 @@ fn axis_quat(axis: usize, angle: f32) -> Quat {
 /// given by its basis), by Shepperd's method: branch on the largest of
 /// `w, x, y, z` so the divisor is never small.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
+pub(crate) fn quat_from_basis(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     let (m00, m01, m02) = (x.x, y.x, z.x);
     let (m10, m11, m12) = (x.y, y.y, z.y);
     let (m20, m21, m22) = (x.z, y.z, z.z);

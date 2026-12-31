@@ -326,7 +326,9 @@ fn the_linear_blend_step_probes_the_native_profile_only() {
 /// profiles, which `engine_checks` runs on, ignore what they draw with.
 #[test]
 fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
-    use castle64::selftest::{any_scale, draw_modes, draw_order, kept_meshes, runtime_textures};
+    use castle64::selftest::{
+        any_scale, draw_modes, draw_order, kept_meshes, runtime_textures, toon,
+    };
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
         let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
@@ -341,6 +343,7 @@ fn the_steps_of_the_native_draws_probe_the_native_profile_only() {
             assert_eq!(draw_modes(&mut renderer), want, "draw modes, {what}");
             assert_eq!(runtime_textures(&mut renderer), want, "textures, {what}");
             assert_eq!(kept_meshes(&mut renderer), want, "kept meshes, {what}");
+            assert_eq!(toon(&mut renderer), want, "toon, {what}");
         }
     }
 }
@@ -363,6 +366,53 @@ fn the_ribbon_step_writes_the_same_strands_and_keeps_to_the_profiles_caps() {
             (RIBBON_HASH, RIBBON_VERTICES, profile == SimProfile::Native),
             "{profile:?}"
         );
+    }
+}
+
+/// The `helpers and springs` step (issues #396, #399, ADR 0114) on every PC
+/// profile: every profile reproduces the pinned hashes and reports its tier's
+/// `Caps::max_spring_chains`.
+#[test]
+fn the_helpers_and_springs_step_matches_the_pinned_hashes_on_every_profile() {
+    use castle64::selftest::{HELPERS_HASH, SPRINGS_HASH, helpers_and_springs};
+    let save_dir = tempfile::tempdir().unwrap();
+    for (profile, chains) in [
+        (SimProfile::Native, 16u8),
+        (SimProfile::N3ds, 2),
+        (SimProfile::N64, 0),
+    ] {
+        let Some((renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let r = helpers_and_springs(&renderer).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        assert_eq!(
+            (r.helpers, r.springs, r.max_chains),
+            (HELPERS_HASH, SPRINGS_HASH, chains),
+            "{profile:?}"
+        );
+    }
+}
+
+/// The `faces` step (issue #397) on the PC's profiles: TFAC parses, clip
+/// events, vowels and blinks select cells, and `Caps::face_tier` matches
+/// each profile.
+#[test]
+fn the_faces_step_checks_tfac_cells_and_tiers_on_every_profile() {
+    use castle64::selftest::faces;
+    use trino_core::FaceTier;
+    let save_dir = tempfile::tempdir().unwrap();
+    for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
+        let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
+            return;
+        };
+        let r = faces(&mut renderer).unwrap_or_else(|e| panic!("{profile:?}: {e}"));
+        let want = if profile == SimProfile::Native {
+            FaceTier::Joints
+        } else {
+            FaceTier::Cells
+        };
+        assert_eq!(r.tier, want, "{profile:?}");
+        assert!(r.blink_ok && r.event_ok);
     }
 }
 

@@ -188,6 +188,10 @@ pub struct Manifest {
     /// languages, glyph subsetting, per-language font atlases.
     #[serde(default)]
     pub i18n: Option<crate::i18n::I18nDecl>,
+    /// Project-wide asset policy (`[assets]`): allowed SPDX licenses for
+    /// outside assets (`crate::origin`, issue #403).
+    #[serde(default)]
+    pub assets: Option<crate::origin::AssetsPolicy>,
     /// What a package's content profile left out (`crate::profile`); empty
     /// without one.
     #[serde(skip)]
@@ -208,6 +212,10 @@ pub struct BlobDecl {
     /// #64), the mood a PC or Web build gets from the post stack.
     #[serde(default)]
     pub bake_grading: bool,
+    /// Where this asset came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -283,6 +291,25 @@ pub struct ModelDecl {
     /// (glTF node) name.
     #[serde(default)]
     pub ik: Option<crate::model::IkDecl>,
+    /// Helper joint rules (TMDL `HLPR`, issue #396, ADR 0114): keyed by helper
+    /// joint name (`twist` or `bend`). Baked for the PC and the Web only.
+    #[serde(default)]
+    pub helpers: BTreeMap<String, crate::model::HelperDecl>,
+    /// Apply ready-made helper rules for standard VRM 1.0 humanoid helper
+    /// joints present in the skeleton (`twist_forearm_l/r`, `twist_upperarm_l/r`,
+    /// `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`, `help_shoulder_l/r`).
+    /// Explicit rules in [`helpers`](Self::helpers) override them.
+    #[serde(default)]
+    pub humanoid_helpers: bool,
+    /// Spring chains by name (TMDL `SPRG`, issue #399, ADR 0114): hair,
+    /// coats, tails. Baked for every target but the N64; a console moves the
+    /// first ones by name, up to its `Caps::max_spring_chains`.
+    #[serde(default)]
+    pub springs: BTreeMap<String, crate::springs::SpringDecl>,
+    /// Groups of spheres and capsules on the body that
+    /// [`springs`](Self::springs) stay out of (their `collide`).
+    #[serde(default)]
+    pub colliders: BTreeMap<String, Vec<crate::springs::ColliderDecl>>,
     /// Mirror X (`S = diag(-1, 1, 1)`) when baking a right-handed glTF into
     /// Trino's left-handed world (+X right, +Y up, +Z forward, issue #171):
     /// negates positions and normals along X, flips triangle winding, mirrors
@@ -314,12 +341,33 @@ pub struct ModelDecl {
     /// they bake as markers (`MRKR`) whenever the file has any.
     #[serde(default)]
     pub joint_bounds: bool,
+    /// Deformation check settings (`cargo xtask model bend`, issue #393):
+    /// part pairs, optional ROM file, and limit overrides with a mandatory
+    /// `reason`. Never read by the model bake (changes zero baked bytes and
+    /// keeps the bake record via constant `Debug` output).
+    #[serde(default)]
+    pub bend: crate::bend::InspectBend,
+    /// Where this model came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
     /// Inspect-only topology profile and exceptions (issue #392):
     /// `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`.
     /// Read only by `model inspect`; never changes baked bytes or the bake
     /// record (`InspectTopology` has constant `Debug` output).
     #[serde(default)]
     pub topology: crate::topology::InspectTopology,
+    /// Store welded smooth normals (averaged across coincident positions) in
+    /// the PC/Web `TOON` section for inverted-hull outlines (issue #400, ADR
+    /// 0115). Default `false`; console bakes never write `TOON`.
+    #[serde(default)]
+    pub outline_normals: bool,
+    /// Optional baked inverted-hull outline shell for console targets (N64 and
+    /// 3DS, issue #400): `{ width_cm = 0.8, color = [r, g, b] }`. Appends a
+    /// reversed-winding shell pushed along welded smooth normals as ordinary
+    /// triangles (rigid joints kept); ignored on PC and Web.
+    #[serde(default)]
+    pub outline_hull: Option<crate::model::OutlineHullDecl>,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -353,6 +401,12 @@ impl ModelDecl {
     pub fn options_for(&self, platform: Platform, name: &str) -> crate::model::ModelOptions {
         let mut opts = self.options();
         opts.budget = crate::model::SkinBudget::of(platform).for_model(&format!("models/{name}"));
+        let pc_web = matches!(platform, Platform::Pc | Platform::Web);
+        opts.write_toon = pc_web;
+        opts.outline_normals = self.outline_normals && pc_web;
+        opts.outline_hull = self.outline_hull.filter(|_| !pc_web);
+        opts.bake_helpers = matches!(platform, Platform::Pc | Platform::Web);
+        opts.bake_springs = platform != Platform::N64;
         opts
     }
 
@@ -373,10 +427,15 @@ impl ModelDecl {
         opts.root_motion = self.root_motion.clone();
         opts.anim_compression = self.anim_compression.and_then(|c| c.bounds());
         opts.ik = self.ik.clone();
+        opts.helpers = self.helpers.clone();
+        opts.humanoid_helpers = self.humanoid_helpers;
+        opts.springs = self.springs.clone();
+        opts.colliders = self.colliders.clone();
         opts.mirror_x = self.mirror_x;
         opts.submeshes = self.submeshes;
         opts.textures = self.textures.clone();
         opts.joint_bounds = self.joint_bounds;
+        opts.outline_normals = self.outline_normals;
         opts.events = self
             .events
             .iter()
@@ -433,6 +492,10 @@ pub struct SpriteDecl {
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// Where this sprite came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -494,6 +557,10 @@ pub struct SoundDecl {
     /// How long the caption stays, seconds (default 3).
     #[serde(default)]
     pub caption_seconds: Option<f32>,
+    /// Where this audio asset came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 /// One value for every platform, or a table by platform key (`pc`, `n64`,
@@ -569,6 +636,7 @@ impl Manifest {
     pub fn parse(path: &Path, text: &str) -> Result<Self, String> {
         let mut manifest: Manifest =
             toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::origin::validate_parsed(&manifest, path)?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
@@ -672,6 +740,10 @@ impl Manifest {
             .and_then(|_| manifest.check_memory())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for (name, m) in &manifest.models {
+            if let Some(bend) = m.bend.as_ref() {
+                bend.validate()
+                    .map_err(|e| format!("{}: model `{name}`: bend: {e}", path.display()))?;
+            }
             if let Some(k) = m.skinning.as_deref()
                 && !matches!(k, "rigid" | "smooth" | "smooth4")
             {

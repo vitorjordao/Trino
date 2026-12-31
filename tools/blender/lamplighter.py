@@ -9,12 +9,12 @@
 # The drawing is art/lamplighter/sheet.png and its landmarks: the body takes its
 # proportions from them (`proportions_from`), the coat, the strap and the hair
 # their lines. A part is remade by changing its function here.
-import bmesh, bpy, json, math, os, sys
+import bmesh, bpy, json, math, os, struct, sys, zlib
 import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NS = globals()
-for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "trino_export"):
+for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "normal_tools", "trino_export"):
     exec(open(os.path.join(ROOT, "tools", "blender", _f + ".py"), encoding="utf-8").read(), NS)
 
 # The sheet's colors, sRGB.
@@ -351,16 +351,12 @@ def dressed_low(t=None):
     rigid(P["bag"], "hips")
     rigid(P["shell"], "head")
     hair_weights(P["hair"], lock)
-    for o in _drawn(t):  # painted on until the face's own texture (`face_plates`) is there
-        if not o.name.startswith("cuff"):
-            rigid(o, "head")
-            color(o, lambda r, c, n, k=DRAWN[o.name.split("_")[0]]: k)
-            P[o.name] = o
+    plates = face_plates(t, "low", head=b)
     # What the clothes and the hair cover whatever the pose.
     top, skull = lm["neck"][2] - 0.01, lm["chin"][2] + 0.80 * (lm["skull_top"][2] - lm["chin"][2])
     _drop(b, lambda r, c: r.startswith("shoulder") or (r in ("chest", "waist") and (c[1] > 0.0 or abs(c[0]) > 0.075))
           or (r == "pelvis" and c[1] > 0.0 and c[2] > lm["hip_l"][2]) or (r.startswith("upper_arm") and cuff(np.array([c]))) or (r == "scalp" and c[2] > skull))
-    return t, _lighter(_skinned(P, arm, 2), arm, 1490, 2), arm, tail
+    return t, _lighter(_skinned(P, arm, 2), arm, 1464, 2), arm, tail, plates
 
 
 def _lighter(o, arm, limit, weights):
@@ -521,7 +517,11 @@ def dressed_parts(far=False, t=None):
         P[o.name] = o
         o["trino_joint"] = ON.get(o.name, o["trino_joint"])
     for o in _drawn(t) if not far else ():
-        P[o.name] = o
+        if o.name.startswith("cuff"):
+            P[o.name] = o
+        else:
+            bpy.data.objects.remove(o)
+    plates = face_plates(t, "parts", head=P["head"]) if not far else []
     P["hair"] = _shell(t)
     P["tail_l"] = _panel(t, 12, 84, 2, "tail_l", "leftUpperLeg", not far)
     P["tail_r"] = _panel(t, -84, -12, 2, "tail_r", "rightUpperLeg", not far)
@@ -560,31 +560,192 @@ def dressed_parts(far=False, t=None):
     parts_rig(list(P.values()), arm)
     for o in P.values():
         o.parent = None
-    return t, _skinned(P, arm, 1), arm, {}
+    return t, _skinned(P, arm, 1), arm, {}, plates
 
 
 def P_joints(t):
     return body_quads(t, "low")[1]
 
 
-MAKE = {"pc": ("lamplighter", dressed), "3ds": ("lamplighter_3ds", dressed_low), "n64": ("lamplighter_n64", dressed_parts),
-        "far": ("lamplighter_n64_far", lambda: dressed_parts(True))}
+FACE_EYE_CELLS = ("neutral", "blink", "joy", "anger", "sorrow", "surprise", "look_l", "look_r")
+FACE_MOUTH_CELLS = ("neutral", "joy", "anger", "sorrow", "surprise", "a", "i", "u", "e", "o")
 
 
-def main(tiers, out):
+def _hex_rgb(s):
+    s = s.lstrip("#")
+    return tuple(int(s[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
+
+def face_palette():
+    """The character's face cell colors from art/lamplighter/sheet.json (0..1 sRGB)."""
+    sheet = json.load(open(os.path.join(ROOT, "art", "lamplighter", "sheet.json"), encoding="utf-8"))
+    skin_set = set(sheet["part_colors"]["skin"])
+    hair_set = set(sheet["part_colors"]["hair"])
+    ink = sheet["part_ink"][0]
+    pick = lambda pool, want: _hex_rgb(want if want in pool else sorted(pool)[0])
+    return {
+        "skin": pick(skin_set, "#dea884"),
+        "white": pick(skin_set, "#f6f2ea"),
+        "iris": pick(skin_set, "#467060"),
+        "line": _hex_rgb(ink),
+        "pupil": _hex_rgb(ink),
+        "brow": pick(hair_set, "#763222"),
+        "lip": pick(skin_set, "#ac6f5a"),
+        "inside": tuple(c / 255.0 for c in MOUTH),
+    }
+
+
+def _quantize_15(px, palette_rgb):
+    """Snap opaque pixels to at most 15 palette colors so N64 CI4 is lossless."""
+    opaque = px[..., 3] > 0
+    if not opaque.any():
+        return px
+    pal = np.clip(np.round(np.asarray(palette_rgb, float) * 255.0), 0, 255).astype(np.int32)
+    pts = px[opaque, :3].astype(np.int32)
+    d2 = ((pts[:, None, :] - pal[None, :, :]) ** 2).sum(axis=2)
+    px[opaque, :3] = pal[np.argmin(d2, axis=1)].astype(np.uint8)
+    return px
+
+
+def _write_png(path, rgba, bg_rgb, palette_rgb=None):
+    """Deterministic RGBA PNG writer (no timestamps/metadata, atomic replace)."""
+    h, w, _ = rgba.shape
+    px = np.clip(np.round(rgba * 255.0), 0, 255).astype(np.uint8)
+    if palette_rgb is not None:
+        _quantize_15(px, palette_rgb)
+    # Fill transparent texels with skin RGB so bilinear/3-point filters never bleed black.
+    bg = np.clip(np.round(np.asarray(bg_rgb) * 255.0), 0, 255).astype(np.uint8)
+    px[px[..., 3] == 0, :3] = bg
+    raw = b"".join(b"\x00" + px[y].tobytes() for y in range(h))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    png = (b"\x89PNG\r\n\x1a\n"
+           + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0))
+           + chunk(b"IDAT", zlib.compress(raw, level=9))
+           + chunk(b"IEND", b""))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.tmp"
+    with open(tmp, "wb") as f:
+        f.write(png)
+    os.replace(tmp, path)
+
+
+def face_cells_map():
+    return {
+        "eyes": {n: f"sprites/lamplighter_eyes_{n}" for n in FACE_EYE_CELLS},
+        "mouth": {n: f"sprites/lamplighter_mouth_{n}" for n in FACE_MOUTH_CELLS},
+    }
+
+
+def _mix(a, b, f=0.5):
+    return tuple(x * (1.0 - f) + y * f for x, y in zip(a, b))
+
+
+def write_face_cells():
+    """Write the 32x32 eye cells and 32x16 mouth cells as deterministic <=16-color PNGs."""
+    pal = face_palette()
+    cells = face_cells(pal, size=(32, 32), mouth_size=(32, 16), eye_aspect=2.0)
+    eye_pal = [
+        pal["white"], pal["iris"], pal["line"], pal["brow"],
+        _mix(pal["white"], pal["iris"], 0.35), _mix(pal["white"], pal["iris"], 0.70),
+        _mix(pal["white"], pal["line"], 0.35), _mix(pal["white"], pal["line"], 0.70),
+        _mix(pal["iris"], pal["line"], 0.50),
+        _mix(pal["skin"], pal["line"], 0.50), _mix(pal["skin"], pal["brow"], 0.50),
+        _mix(pal["skin"], pal["white"], 0.50),
+    ]
+    mouth_pal = [
+        pal["lip"], pal["inside"], pal["white"], pal["line"],
+        _mix(pal["lip"], pal["inside"], 0.50), _mix(pal["lip"], pal["white"], 0.50),
+        _mix(pal["lip"], pal["line"], 0.50), _mix(pal["inside"], pal["white"], 0.50),
+        _mix(pal["skin"], pal["lip"], 0.50), _mix(pal["skin"], pal["line"], 0.50),
+    ]
+    out_dir = os.path.join(ROOT, "assets", "shared", "sprites", "lamplighter")
+    for part, names, p15 in (("eyes", FACE_EYE_CELLS, eye_pal), ("mouth", FACE_MOUTH_CELLS, mouth_pal)):
+        for n in names:
+            _write_png(os.path.join(out_dir, f"{part}_{n}.png"), cells[part][n], pal["skin"], p15)
+    return cells
+
+
+MAKE = {"pc": ("lamplighter", lambda: (*dressed(), [])), "3ds": ("lamplighter_3ds", dressed_low),
+        "n64": ("lamplighter_n64", dressed_parts), "far": ("lamplighter_n64_far", lambda: dressed_parts(True))}
+
+
+def face_text(t):
+    """assets/art/lamplighter.face.ron: the full model's expressions, gaze and console cells."""
+    face_file(os.path.join(ROOT, "assets", "art", "lamplighter.face.ron"), "models/lamplighter", t, cells=face_cells_map(), note="tools/blender/lamplighter.py")
+
+
+def apply_face_sphere_normals(o, t):
+    """Transfer head-fitted sphere normals onto the face skin regions so a toon
+    ramp produces one clean cheek shadow line across light angles (#400)."""
+    return normals_from(o, face_sphere(t), face_normal_mask(t), fade=0.0)
+
+
+def apply_toon_attrs(o, t):
+    """Mark `_RAMP` (shaded neck/under-chin) and `_LINE` (zero at eyes, brows,
+    lashes and mouth) for stylized PC/Web toon rendering (#400)."""
+    lm = t["landmarks"]
+    chin_z = lm["chin"][2]
+
+    def ramp_rule(r, c, n):
+        if r == "neck" or (r == "jaw" and c[2] < chin_z + 0.012 and n[2] < -0.35):
+            return 0.34
+        return 0.50
+
+    def line_rule(r, c, n):
+        if r in FACE_LINE_ZERO_REGIONS or r.startswith(("iris", "pupil", "eye_light", "eyeball", "lid", "socket", "brow", "lash")):
+            return 0.0
+        return 1.0
+
+    return paint_toon_attrs(o, ramp_rule=ramp_rule, line_rule=line_rule)
+
+
+def main(tiers, out, sphere_normals=False, toon_attrs=False, write_face=True):
     if "n64" in tiers and "far" not in tiers:
         tiers = [*tiers, "far"]
+    cells_written = False
     for tier in tiers:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         name, make = MAKE[tier]
-        t, o, arm, tail = make()
+        t, o, arm, tail, plates = make()
         o.name = o.data.name = name
+        if sphere_normals:
+            info = apply_face_sphere_normals(o, t)
+            print(f"LAMPLIGHTER_NORMALS {name} edited={info['loops_edited']} mean_deg={info['mean_angle_deg']} max_deg={info['max_angle_deg']}")
+        if toon_attrs and tier == "pc":
+            apply_toon_attrs(o, t)
+        if tier == "pc" and write_face:
+            face_text(t)
+        if not cells_written and tier in ("pc", "3ds", "n64"):
+            write_face_cells()
+            cells_written = True
         acts = clips(t, arm, tail, NAMES if tier != "far" else ("idle", "walk", "run"))
         stash_armature_clips(arm, acts)
         got = export_glb([arm.name], os.path.join(out, name + ".glb"))
-        print(f"LAMPLIGHTER {name}.glb  {sum(len(p.vertices) - 2 for p in o.data.polygons)} triangles, {len(arm.data.bones)} joints, {len(acts)} clips", got["skipped_options"] or "")
+        plate_info = ""
+        if plates:
+            plate_dir = os.path.join(ROOT, "assets", "n64" if tier == "n64" else "shared", "models", "lamplighter")
+            counts = []
+            for pl in plates:
+                p_out = os.path.join(plate_dir, f"lamplighter_{pl.name}.glb")
+                export_glb([pl.name], p_out, animations=False)
+                counts.append(f"{pl.name}={sum(len(p.vertices) - 2 for p in pl.data.polygons)}t")
+            plate_info = " plates(" + ", ".join(counts) + ")"
+        print(f"LAMPLIGHTER {name}.glb  {sum(len(p.vertices) - 2 for p in o.data.polygons)} triangles, {len(arm.data.bones)} joints, {len(acts)} clips{plate_info}", got["skipped_options"] or "")
 
 
 if __name__ == "__main__" and "--" in sys.argv:
     _a = sys.argv[sys.argv.index("--") + 1:]
-    main([x for x in _a if x in MAKE] or list(MAKE), os.path.join(ROOT, "assets", "shared", "models", "lamplighter"))
+    _sphere = "--sphere-normals" in _a
+    _toon = "--toon-attrs" in _a
+    _out = os.path.join(ROOT, "assets", "shared", "models", "lamplighter")
+    _write_face = True
+    if "--out" in _a:
+        _i = _a.index("--out")
+        _out = _a[_i + 1]
+        _write_face = False
+        _a = _a[:_i] + _a[_i + 2:]
+    _tiers = [x for x in _a if x in MAKE]
+    main(_tiers or list(MAKE), _out, sphere_normals=_sphere, toon_attrs=_toon, write_face=_write_face)

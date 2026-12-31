@@ -881,15 +881,12 @@ pub fn ripple_over_surface(mesh: &Mesh, model: &Mat34, p: Vec2) -> bool {
 /// turns. Segment `k`'s triangles are `(2k, 2k + 3, 2k + 1)` and
 /// `(2k, 2k + 2, 2k + 3)`.
 pub fn ring_world(waves: &WaveSet, ring: &Ring) -> [Vec3; RING_VERTS] {
-    let r = &ring.ripple;
-    core::array::from_fn(|i| {
-        let t = (i / 2) as f32 / RING_SEGMENTS as f32;
-        let rr = if i % 2 == 0 { ring.r0 } else { ring.r1 };
-        let (sn, cs) = (crate::water::sin_turns(t), crate::water::cos_turns(t));
-        let (x, z) = (r.pos.x + cs * rr, r.pos.y + sn * rr);
-        let (h, _) = waves.sample(x, z);
-        Vec3::new(x, ring.plane + h + ring.lift, z)
-    })
+    let mut out = ring_flat(ring);
+    for v in &mut out {
+        let (h, _) = waves.sample(v.x, v.z);
+        v.y = ring.plane + h + ring.lift;
+    }
+    out
 }
 
 /// A ring's vertices at rest (no swell), in [`ring_world`]'s order: what
@@ -897,12 +894,16 @@ pub fn ring_world(waves: &WaveSet, ring: &Ring) -> [Vec3; RING_VERTS] {
 pub fn ring_flat(ring: &Ring) -> [Vec3; RING_VERTS] {
     let r = &ring.ripple;
     let y = ring.plane + ring.lift;
-    core::array::from_fn(|i| {
-        let t = (i / 2) as f32 / RING_SEGMENTS as f32;
-        let rr = if i % 2 == 0 { ring.r0 } else { ring.r1 };
+    // (A loop: `array::from_fn` was unrolled 22 times on the N64, 3.6 KB.)
+    let mut out = [Vec3::ZERO; RING_VERTS];
+    for (k, pair) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let t = k as f32 / RING_SEGMENTS as f32;
         let (sn, cs) = (crate::water::sin_turns(t), crate::water::cos_turns(t));
-        Vec3::new(r.pos.x + cs * rr, y, r.pos.y + sn * rr)
-    })
+        for (v, rr) in pair.iter_mut().zip([ring.r0, ring.r1]) {
+            *v = Vec3::new(r.pos.x + cs * rr, y, r.pos.y + sn * rr);
+        }
+    }
+    out
 }
 
 /// Can the N64's RSP draw a ring riding the swell `waves`? It never clips,
@@ -956,6 +957,9 @@ pub fn rsp_water_rings(
     (mask.count_ones() * 2 * RING_SEGMENTS as u32, cpu)
 }
 
+/// (By size on the consoles: the N64's RSP draws the rings, and this is left
+/// with those that leave its band.)
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 fn ripple_rings(
     ctx: &TnlContext,
     s: &Setup,
@@ -981,7 +985,10 @@ fn ripple_rings(
         if skip & (1 << i) != 0 {
             continue;
         }
-        let pts = ring_world(&w.waves, ring).map(|p| view.transform_point(p));
+        let mut pts = ring_world(&w.waves, ring);
+        for p in &mut pts {
+            *p = view.transform_point(*p);
+        }
         for k in 0..RING_SEGMENTS {
             let (a, b, c, d) = (pts[2 * k], pts[2 * k + 1], pts[2 * k + 2], pts[2 * k + 3]);
             stats.tris_in += 2;

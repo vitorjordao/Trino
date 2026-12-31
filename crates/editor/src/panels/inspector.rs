@@ -2006,6 +2006,122 @@ pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[Str
     }
     changed |= water_editor(ui, &mut def.water);
     changed |= liquid_editor(ui, &mut def.liquid, textures);
+    changed |= toon_editor(ui, &mut def.ramp, &mut def.outline);
+    changed
+}
+
+/// Stylized bands of light (`ramp`) and inverted-hull outline (`outline`,
+/// issue #400, ADR 0115): PC and Web only; every change hot-reloads the views.
+pub fn toon_editor(
+    ui: &mut egui::Ui,
+    ramp: &mut Option<trino_scene::RampDef>,
+    outline: &mut Option<trino_scene::HullOutlineDef>,
+) -> bool {
+    use trino_scene::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
+    let mut changed = false;
+    let ramp_mem = ui.id().with("toon-ramp-last");
+    theme::prop(ui, "Toon ramp", |ui| {
+        let mut on = ramp.is_some();
+        if ui
+            .checkbox(&mut on, "Bands of light")
+            .on_hover_text(
+                "Two-band cel shading (PC and Web). Sun shadow and local lamps sum before the cut.",
+            )
+            .changed()
+        {
+            if on {
+                let last = ui.data(|d| d.get_temp::<RampDef>(ramp_mem));
+                *ramp = Some(last.unwrap_or_default());
+            } else {
+                if let Some(r) = *ramp {
+                    ui.data_mut(|d| d.insert_temp(ramp_mem, r));
+                }
+                *ramp = None;
+            }
+            changed = true;
+        }
+    });
+    if let Some(r) = ramp {
+        theme::prop(ui, "Shade color", |ui| {
+            changed |= ui.color_edit_button_srgb(&mut r.shade).changed();
+        });
+        theme::prop(ui, "Threshold", |ui| {
+            changed |= ui.add(theme::slider(&mut r.at, 0.0..=1.0)).changed();
+        });
+        theme::prop(ui, "Softness", |ui| {
+            changed |= ui.add(theme::slider(&mut r.soft, 0.0..=0.5)).changed();
+        });
+        theme::prop(ui, "Bias", |ui| {
+            egui::ComboBox::from_id_salt("toon-ramp-bias")
+                .selected_text(r.bias.label())
+                .show_ui(ui, |ui| {
+                    for b in RampBiasDef::ALL {
+                        if ui.selectable_value(&mut r.bias, b, b.label()).changed() {
+                            changed = true;
+                        }
+                    }
+                });
+        });
+    }
+
+    let outline_mem = ui.id().with("toon-outline-last");
+    theme::prop(ui, "Toon outline", |ui| {
+        let mut on = outline.is_some();
+        if ui
+            .checkbox(&mut on, "Inverted hull")
+            .on_hover_text(
+                "Clip-space outline pushed along smooth normals (PC and Web). Consoles use \
+                 `outline_hull` in assets/manifest.toml.",
+            )
+            .changed()
+        {
+            if on {
+                let last = ui.data(|d| d.get_temp::<HullOutlineDef>(outline_mem));
+                *outline = Some(last.unwrap_or_default());
+            } else {
+                if let Some(o) = *outline {
+                    ui.data_mut(|d| d.insert_temp(outline_mem, o));
+                }
+                *outline = None;
+            }
+            changed = true;
+        }
+    });
+    if let Some(o) = outline {
+        theme::prop(ui, "Line color", |ui| {
+            changed |= ui.color_edit_button_srgb(&mut o.color).changed();
+        });
+        theme::prop(ui, "Width (px@1080p)", |ui| {
+            changed |= ui.add(theme::slider(&mut o.px, 0.0..=8.0)).changed();
+        });
+        theme::prop(ui, "Width mode", |ui| {
+            egui::ComboBox::from_id_salt("toon-outline-width")
+                .selected_text(o.width.label())
+                .show_ui(ui, |ui| {
+                    for w in OutlineWidthDef::ALL {
+                        if ui.selectable_value(&mut o.width, w, w.label()).changed() {
+                            changed = true;
+                        }
+                    }
+                });
+        });
+        theme::prop(ui, "Min px (far)", |ui| {
+            if ui.add(theme::slider(&mut o.min_px, 0.0..=4.0)).changed() {
+                if o.max_px < o.min_px {
+                    o.max_px = o.min_px;
+                }
+                changed = true;
+            }
+        });
+        theme::prop(ui, "Max px (near)", |ui| {
+            if ui.add(theme::slider(&mut o.max_px, 0.5..=12.0)).changed() {
+                if o.max_px < o.min_px {
+                    o.min_px = o.max_px;
+                }
+                changed = true;
+            }
+        });
+    }
     changed
 }
 

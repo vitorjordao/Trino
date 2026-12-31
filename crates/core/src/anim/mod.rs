@@ -16,10 +16,13 @@
 
 pub mod anmc;
 mod clip;
+pub mod face;
 pub mod graph;
+pub mod helpers;
 pub mod ik;
 mod instance;
 pub mod pose;
+pub mod springs;
 pub mod tables;
 
 pub use clip::{
@@ -36,6 +39,7 @@ pub use pose::{
     AnimLayers, AnimPose, FoldReport, FootSlope, JointBits, JointMask, LayerMode, MAX_POSE_LAYERS,
     MAX_POSE_SAMPLES, PoseLayer, PoseSample, SampleRole, inertial_decay,
 };
+pub use springs::{SpringRig, SpringSim, Springs};
 pub use tables::{GraphRef, GraphSource, GraphTables};
 
 // Readers over blobs the parsers validated: out of range reads 0 instead of

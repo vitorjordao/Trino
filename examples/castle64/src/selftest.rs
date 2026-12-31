@@ -80,6 +80,10 @@ pub fn engine_checks(
         if liquid(renderer)? {
             platform.log("TRINO_STEP:liquid probed\n");
         }
+        platform.log("TRINO_STEP:toon\n");
+        if toon(renderer)? {
+            platform.log("TRINO_STEP:toon probed\n");
+        }
         platform.log("TRINO_STEP:any scale\n");
         if any_scale(renderer)? {
             platform.log("TRINO_STEP:any scale probed\n");
@@ -266,6 +270,15 @@ pub fn engine_checks(
         platform.log("TRINO_STEP:ribbon\n");
         let rb = ribbon(renderer)?;
         log_ribbon(platform, &rb);
+    }
+    platform.log("TRINO_STEP:faces\n");
+    let fc = faces(renderer)?;
+    log_faces(platform, &fc);
+    #[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+    {
+        platform.log("TRINO_STEP:helpers and springs\n");
+        let hs = helpers_and_springs(renderer)?;
+        log_helpers_and_springs(platform, &hs);
     }
     platform.log("TRINO_STEP:accessibility\n");
     if accessibility(renderer, platform)? {
@@ -721,6 +734,7 @@ pub fn log_precompile(platform: &mut dyn Platform, r: &PrecompileReport) {
 /// presence kept as text, then the overlay's list and popup probed by
 /// pixel. The platform's state is put back at the end. `Ok(false)` where
 /// `read_pixel` is unsupported (after the non-pixel checks).
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn services(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -902,6 +916,7 @@ pub const DETAIL: SpriteId = SpriteId::from_path("sprites/selftest_detail");
 /// RDP's 3-point on the N64, whose texel centers sit half a texel off). Then the detail layer: the right half of the
 /// card (gray detail) at half the color, the left half (white) at full.
 /// `Ok(false)` where `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn texture_detail(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -1786,6 +1801,350 @@ pub fn check_runtime_textures(
     Ok(true)
 }
 
+/// The stylized toon shading frames checked on both PC and Web (issue #400,
+/// ADR 0115): base light (`false`) and linear light (`true`).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub const TOON_FRAMES: [bool; 2] = [false, true];
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CAM: trino_core::render3d::Camera3 = trino_core::render3d::Camera3 {
+    eye: Vec3::new(0.0, 0.0, -3.5),
+    target: Vec3::ZERO,
+    fov_y: 45.0 * core::f32::consts::PI / 180.0,
+    ..trino_core::render3d::Camera3::DEFAULT
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_LIGHT: trino_core::render3d::Light = trino_core::render3d::Light {
+    dir: Vec3::new(-1.0, 0.0, 0.0),
+    ..trino_core::DEFAULT_LIGHT
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CLEAR: Color = Color::rgb(10, 20, 30);
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_BASE: Color = Color::rgb(220, 180, 140);
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_STRIP_RAMP: trino_core::Ramp = trino_core::Ramp {
+    shade: Color::rgb(110, 85, 145),
+    at: 0.45,
+    soft: 0.12,
+    bias: trino_core::RampBias::None,
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_SURFACE: trino_core::ToonSurface = trino_core::ToonSurface {
+    ramp: Some(trino_core::Ramp {
+        shade: Color::rgb(120, 80, 100),
+        at: 0.45,
+        soft: 0.0,
+        bias: trino_core::RampBias::None,
+    }),
+    outline: Some(trino_core::HullOutline {
+        color: Color::rgb(20, 220, 60),
+        px: 6.0,
+        width: trino_core::OutlineWidth::Even,
+        min_px: 3.0,
+        max_px: 12.0,
+    }),
+};
+
+/// Five flat cards covering shade, soft smoothstep ramp and lit (`n · l`),
+/// paired with their horizontal center `x`.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CARDS: [(f32, f32); 5] = [
+    (-1.0, 0.0),
+    (-0.5, 0.38),
+    (0.0, 0.45),
+    (0.5, 0.52),
+    (1.0, 0.90),
+];
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CARD_Y: (f32, f32) = (0.18, 0.88);
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_Y: f32 = -0.56;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_H: f32 = 0.40;
+
+/// Draw one frame of the stylized toon shading step (base light when
+/// `!linear`, linear-light tier when `linear`), for a caller that reads it
+/// back asynchronously (browsers) or synchronously (PC).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn toon_frame(renderer: &mut dyn Renderer, linear: bool) -> Result<(), &'static str> {
+    use trino_core::lit::LinearLight;
+    use trino_core::{DynVertex, DynamicMesh, Mat34, ModelParams, ToonSurface};
+
+    let caps = *renderer.caps();
+    if !caps.toon {
+        let none = renderer.toon(&TOON_CUBE_SURFACE).is_none();
+        return none
+            .then_some(())
+            .ok_or("toon: handed out an id where caps.toon is false");
+    }
+
+    // Top row: five flat cards whose constant unit normals sample the full
+    // diffuse ramp (shade, soft smoothstep transition, lit) cleanly.
+    let mut card_verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, TOON_BASE); 20];
+    let mut card_idxs = [0u16; 30];
+    let hw = 0.20f32;
+    let (y0, y1) = TOON_CARD_Y;
+    for (k, &(cx, d)) in TOON_CARDS.iter().enumerate() {
+        let nz = -trino_core::math3d::sqrt((1.0 - d * d).max(0.0));
+        let n = Vec3::new(d, 0.0, nz);
+        let v = k * 4;
+        card_verts[v] = DynVertex::new(Vec3::new(cx - hw, y0, 0.0), n, TOON_BASE);
+        card_verts[v + 1] = DynVertex::new(Vec3::new(cx - hw, y1, 0.0), n, TOON_BASE);
+        card_verts[v + 2] = DynVertex::new(Vec3::new(cx + hw, y1, 0.0), n, TOON_BASE);
+        card_verts[v + 3] = DynVertex::new(Vec3::new(cx + hw, y0, 0.0), n, TOON_BASE);
+        let b = v as u16;
+        let i = k * 6;
+        card_idxs[i..i + 6].copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+
+    // Bottom center: closed cube rotated 45 deg around Y so the right front
+    // face catches the sun (+X) and the left front face is shaded, plus an
+    // inverted-hull outline around its silhouette.
+    let h = TOON_CUBE_H;
+    let mut verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, TOON_BASE); 24];
+    let mut idxs = [0u16; 36];
+    let faces: [(Vec3, [Vec3; 4]); 6] = [
+        (
+            Vec3::new(0.0, 0.0, -1.0),
+            [
+                Vec3::new(-h, -h, -h),
+                Vec3::new(-h, h, -h),
+                Vec3::new(h, h, -h),
+                Vec3::new(h, -h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, 0.0, 1.0),
+            [
+                Vec3::new(h, -h, h),
+                Vec3::new(h, h, h),
+                Vec3::new(-h, h, h),
+                Vec3::new(-h, -h, h),
+            ],
+        ),
+        (
+            Vec3::new(1.0, 0.0, 0.0),
+            [
+                Vec3::new(h, -h, -h),
+                Vec3::new(h, h, -h),
+                Vec3::new(h, h, h),
+                Vec3::new(h, -h, h),
+            ],
+        ),
+        (
+            Vec3::new(-1.0, 0.0, 0.0),
+            [
+                Vec3::new(-h, -h, h),
+                Vec3::new(-h, h, h),
+                Vec3::new(-h, h, -h),
+                Vec3::new(-h, -h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, 1.0, 0.0),
+            [
+                Vec3::new(-h, h, -h),
+                Vec3::new(-h, h, h),
+                Vec3::new(h, h, h),
+                Vec3::new(h, h, -h),
+            ],
+        ),
+        (
+            Vec3::new(0.0, -1.0, 0.0),
+            [
+                Vec3::new(-h, -h, h),
+                Vec3::new(-h, -h, -h),
+                Vec3::new(h, -h, -h),
+                Vec3::new(h, -h, h),
+            ],
+        ),
+    ];
+    for (f, (n, corners)) in faces.iter().enumerate() {
+        let v = f * 4;
+        for (k, &p) in corners.iter().enumerate() {
+            verts[v + k] = DynVertex::new(p, *n, TOON_BASE);
+        }
+        let i = f * 6;
+        let b = v as u16;
+        idxs[i..i + 6].copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+    let c = core::f32::consts::FRAC_1_SQRT_2;
+    let turned = Mat34 {
+        m: [
+            [c, 0.0, c, 0.0],
+            [0.0, 1.0, 0.0, TOON_CUBE_Y],
+            [-c, 0.0, c, 0.0],
+        ],
+    };
+
+    let lin = LinearLight::from_light(&TOON_LIGHT);
+    renderer.begin_frame(TOON_CLEAR);
+    renderer.set_camera(&TOON_CAM);
+    renderer.set_light(&TOON_LIGHT);
+    renderer.set_linear_light(linear.then_some(&lin));
+    let p_strip = ToonSurface::with_ramp(TOON_STRIP_RAMP).over(renderer, &ModelParams::DEFAULT);
+    let p_cube = TOON_CUBE_SURFACE.over(renderer, &ModelParams::DEFAULT);
+    if p_strip.layers.is_none() || p_cube.layers.is_none() {
+        renderer.end_frame();
+        renderer.set_linear_light(None);
+        return Err("toon: renderer returned no id on native profile");
+    }
+    renderer.draw_mesh(
+        &DynamicMesh::new(&card_verts, &card_idxs),
+        &Mat34::IDENTITY,
+        &p_strip,
+    );
+    renderer.draw_mesh(&DynamicMesh::new(&verts, &idxs), &turned, &p_cube);
+    renderer.end_frame();
+    renderer.set_linear_light(None);
+    Ok(())
+}
+
+/// Probe a [`toon_frame`] against the core CPU reference (`Ramp::shade` /
+/// `Ramp::shade_linear`) within 2/255 across all 5 ramp cards, the turned
+/// cube's two bands, and the inverted-hull outline ring. Returns `Ok(None)`
+/// where pixels cannot be read back or `!caps.toon`, or `Ok(Some((max_diff,
+/// probed_pixels)))` on success.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_toon(
+    caps: &trino_core::Caps,
+    linear: bool,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<(u8, u32)>, &'static str> {
+    if !caps.toon {
+        return Ok(None);
+    }
+    let Some(bg) = read(2, 2) else {
+        return Ok(None);
+    };
+    let diff = |a: Color, b: Color| {
+        a.r.abs_diff(b.r)
+            .max(a.g.abs_diff(b.g))
+            .max(a.b.abs_diff(b.b))
+    };
+    let near = |a: Color, b: Color, tol: u8| diff(a, b) <= tol;
+    if !near(bg, TOON_CLEAR, 2) {
+        return Err("toon: corner is not clear");
+    }
+
+    let expected = |ramp: trino_core::Ramp, diffuse: f32| -> Color {
+        let base = [
+            TOON_BASE.r as f32 / 255.0,
+            TOON_BASE.g as f32 / 255.0,
+            TOON_BASE.b as f32 / 255.0,
+        ];
+        let out = if linear {
+            let lin_base = base.map(trino_core::post::decode);
+            ramp.shade_linear(lin_base, diffuse, 0.0)
+                .map(trino_core::post::encode)
+        } else {
+            ramp.shade(base, diffuse)
+        };
+        Color::rgb(
+            (out[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (out[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (out[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        )
+    };
+
+    let mut max_diff = 0u8;
+    let mut probed = 0u32;
+    let screen = Vec2::new(size.0 as f32, size.1 as f32);
+    let card_cy = 0.5 * (TOON_CARD_Y.0 + TOON_CARD_Y.1);
+    for &(cx, diffuse) in &TOON_CARDS {
+        let pt = TOON_CAM
+            .world_to_screen(Vec3::new(cx, card_cy, 0.0), screen)
+            .ok_or("toon: card projection failed")?;
+        let want = expected(TOON_STRIP_RAMP, diffuse);
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                let px = (pt.x as i32 + dx).clamp(0, size.0 as i32 - 1) as u32;
+                let py = (pt.y as i32 + dy).clamp(0, size.1 as i32 - 1) as u32;
+                let got = read(px, py).ok_or("toon: read")?;
+                let d = diff(got, want);
+                max_diff = max_diff.max(d);
+                probed += 1;
+                if d > 2 {
+                    return Err(if linear {
+                        "toon: linear ramp card over 2/255 off CPU reference"
+                    } else {
+                        "toon: base ramp card over 2/255 off CPU reference"
+                    });
+                }
+            }
+        }
+    }
+
+    let cube_ramp = TOON_CUBE_SURFACE.ramp.unwrap();
+    let want_shade = expected(cube_ramp, 0.0);
+    let want_lit = expected(cube_ramp, core::f32::consts::FRAC_1_SQRT_2);
+    let half_face = TOON_CUBE_H * core::f32::consts::FRAC_1_SQRT_2;
+    let left_pt = TOON_CAM
+        .world_to_screen(Vec3::new(-half_face, TOON_CUBE_Y, -half_face), screen)
+        .ok_or("toon: cube left projection failed")?;
+    let right_pt = TOON_CAM
+        .world_to_screen(Vec3::new(half_face, TOON_CUBE_Y, -half_face), screen)
+        .ok_or("toon: cube right projection failed")?;
+    let left = read(left_pt.x as u32, left_pt.y as u32).ok_or("toon: read")?;
+    let right = read(right_pt.x as u32, right_pt.y as u32).ok_or("toon: read")?;
+    let dl = diff(left, want_shade);
+    let dr = diff(right, want_lit);
+    max_diff = max_diff.max(dl).max(dr);
+    probed += 2;
+    if dl > 2 {
+        return Err("toon: shaded band over 2/255 off CPU reference");
+    }
+    if dr > 2 {
+        return Err("toon: lit band over 2/255 off CPU reference");
+    }
+
+    let outline_c = TOON_CUBE_SURFACE.outline.unwrap().color;
+    let cy = right_pt.y as u32;
+    let mut outline_px = 0u32;
+    for x in (size.0 / 2)..size.0 {
+        let px = read(x, cy).ok_or("toon: read")?;
+        if near(px, outline_c, 2) {
+            outline_px += 1;
+        }
+    }
+    if outline_px < 2 {
+        return Err("toon: missing inverted-hull outline around silhouette");
+    }
+    Ok(Some((max_diff, probed)))
+}
+
+/// The stylized toon shading step (issue #400, ADR 0115): base light and
+/// linear light frames, each probed against `trino_core::Ramp` within 2/255
+/// plus the inverted-hull outline ring. Skips on consoles (`!caps.toon`).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let size = renderer.screen_size(renderer.screen()).unwrap_or(Vec2::new(
+        caps.screen_width as f32,
+        caps.screen_height as f32,
+    ));
+    let sz = (size.x as u32, size.y as u32);
+    let mut probed = false;
+    for linear in TOON_FRAMES {
+        for _ in 0..3 {
+            toon_frame(renderer, linear)?;
+        }
+        if check_toon(&caps, linear, sz, |x, y| renderer.read_pixel(x, y))?.is_none() {
+            return Ok(false);
+        }
+        probed = true;
+    }
+    Ok(probed)
+}
+
 /// The stylized liquids' step (ADR 0073): three pieces of one liquid, each
 /// pixel probed against `trino_core::liquid`.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
@@ -2583,6 +2942,7 @@ const BLOCK: ModelId = ModelId::from_path("models/c64_block_stone");
 /// and N64 z-buffers pass trivially; the check exists so no backend can
 /// regress to per-triangle depth. `Ok(false)` where `read_pixel` is
 /// unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn occlusion(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -2829,6 +3189,7 @@ pub const UI_SCREEN: BlobId = BlobId::from_path("ui/selftest");
 /// there is one screen) taps the `touch` button. `Ok(false)` where
 /// `read_pixel` is unsupported (the logic still ran).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn ui_layout(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -4331,6 +4692,7 @@ pub fn instancing_scene() -> ([Instance; INSTANCES], [Palette; 2], ModelParams) 
 /// them). Then the first card must show its own tint. `Ok(false)` where
 /// `read_pixel` is unsupported (the counters are still compared).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn instancing(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     let caps = *renderer.caps();
     let screen = Vec2::new(caps.screen_width as f32, caps.screen_height as f32);
@@ -6088,6 +6450,7 @@ pub const POST_GRADED: Color = Color::rgb(60, 20, 200);
 ///
 /// `Ok(false)` where `read_pixel` is unsupported (after drawing both).
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn post(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     use trino_core::{Bloom, Glow, PostSettings, PostTier};
     let caps = *renderer.caps();
@@ -6557,6 +6920,7 @@ pub const WATER_DETAIL: SpriteId = SpriteId::from_path("sprites/tex_ripples");
 /// Each is two frames that must differ at probes over the sheet (or, for
 /// the blend, one in between the two colors). `Ok(false)` where
 /// `read_pixel` is unsupported.
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn water(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     use trino_core::{Ripple, Water};
     let caps = *renderer.caps();
@@ -8757,6 +9121,7 @@ impl trino_core::Audio for CountingAudio {
 /// damps a shake, hold-to-toggle latches. `Ok(false)`
 /// after the non-pixel checks where `read_pixel` is unsupported.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn accessibility(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,
@@ -11937,4 +12302,506 @@ mod ribbon_tests {
             "found {found:#x?}"
         );
     }
+}
+
+// =========================================================================
+// Helpers & Springs self-test step (issues #396, #399, ADR 0114)
+// =========================================================================
+
+/// Pinned hash of the helper-joint twist+bend pose sweep (PC, 3DS, Web).
+#[cfg(not(target_os = "none"))]
+pub const HELPERS_HASH: u64 = 0x79ee_6a74_0b64_07ff;
+
+/// Pinned hash of the spring-chain simulation sweep (every target).
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub const SPRINGS_HASH: u64 = 0x9869_2a3c_0f79_f667;
+
+/// Result of [`helpers_and_springs`].
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub struct HelpersSpringsReport {
+    pub helpers: u64,
+    pub springs: u64,
+    pub max_chains: u8,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+struct Buf<const N: usize> {
+    bytes: [u8; N],
+    len: usize,
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+impl<const N: usize> Buf<N> {
+    const fn new() -> Self {
+        Self {
+            bytes: [0; N],
+            len: 0,
+        }
+    }
+
+    fn slice(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+
+    fn push(&mut self, s: &[u8]) {
+        self.bytes[self.len..self.len + s.len()].copy_from_slice(s);
+        self.len += s.len();
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn u16(&mut self, v: u16) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn u32(&mut self, v: u32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn i32(&mut self, v: i32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn f32(&mut self, v: f32) {
+        self.push(&v.to_le_bytes());
+    }
+
+    fn f32s(&mut self, vals: &[f32]) {
+        for &v in vals {
+            self.f32(v);
+        }
+    }
+
+    #[cfg(not(target_os = "none"))]
+    fn section(&mut self, tag: &[u8; 4], body: &[u8]) {
+        self.push(tag);
+        self.u32(body.len() as u32);
+        self.push(body);
+    }
+}
+
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn fold_mats(h: &mut trino_core::StateHasher, bad: &mut bool, mats: &[trino_core::Mat34]) {
+    for m in mats {
+        for row in &m.m {
+            for &v in row {
+                // Flush tiny rounding dust only if subnormal, never NaN/Inf.
+                let clean = if v != 0.0 && v > -1e-30 && v < 1e-30 {
+                    0.0f32
+                } else {
+                    v
+                };
+                *bad |= !trino_core::determinism::is_portable(clean);
+                h.u32(clean.to_bits());
+            }
+        }
+    }
+}
+
+/// Deterministic helper-joint sweep (twist + bend + descendants, issue #396).
+#[cfg(not(target_os = "none"))]
+#[inline(never)]
+#[cfg_attr(target_os = "horizon", optimize(size))]
+fn helpers_sweep() -> Result<u64, &'static str> {
+    use trino_core::anim::helpers::{BEND_FLAG_SCALE, KIND_BEND, KIND_TWIST, TwistAxis};
+    use trino_core::render3d::Mesh;
+    use trino_core::{AnimRef, ClipId, Mat34, Quat, Vec3};
+
+    // 5 joints: 0=upper, 1=lower (child of 0), 2=hand (child of 1),
+    // 3=twist helper (child of 1), 4=bend helper (child of 0).
+    let mut tmdl = Buf::<1536>::new();
+    tmdl.push(b"TMDL");
+    tmdl.u32(3);
+    tmdl.u32(3);
+    tmdl.f32s(&[0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 0.0, 0.1, 0.0]);
+    tmdl.f32s(&[0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
+    tmdl.push(&[255; 12]);
+    tmdl.u16(0);
+    tmdl.u16(1);
+    tmdl.u16(2);
+
+    let rest_t: [[f32; 3]; 5] = [
+        [0.0, 0.0, 0.0],
+        [0.0, -0.3, 0.0],
+        [0.0, -0.3, 0.0],
+        [0.0, -0.15, 0.0],
+        [0.0, -0.3, 0.0],
+    ];
+    let parents: [i32; 5] = [-1, 0, 1, 1, 0];
+    let mut skel = Buf::<512>::new();
+    skel.push(&[5, 0, 0, 0, 0, 1, 2]);
+    for i in 0..5 {
+        skel.i32(parents[i]);
+        // Identity inverse bind (pose_world does not read inverse bind).
+        skel.f32s(&[1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0]);
+        skel.f32s(&rest_t[i]);
+        skel.f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    }
+    tmdl.section(b"SKEL", skel.slice());
+
+    // One clip ("act"): 2 frames at 1 fps (0s -> 1s), bending lower 120 deg
+    // about X and twisting hand 90 deg about Y.
+    let clip_id = ClipId::from_name("act");
+    let q_bend = Quat::angle_axis(2.094_395_2, Vec3::new(1.0, 0.0, 0.0));
+    let q_twist = Quat::angle_axis(1.570_796_4, Vec3::new(0.0, 1.0, 0.0));
+    let mut anim = Buf::<512>::new();
+    anim.u32(1);
+    anim.u32(clip_id.0);
+    anim.f32(1.0);
+    anim.u32(2);
+    anim.u32(0); // non-looping so t = 1.0 lands on frame 1
+    // Frame 0: rest
+    for t in &rest_t {
+        anim.f32s(t);
+        anim.f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0]);
+    }
+    // Frame 1: lower bent, hand twisted
+    for (i, t) in rest_t.iter().enumerate() {
+        anim.f32s(t);
+        let q = match i {
+            1 => q_bend,
+            2 => q_twist,
+            _ => Quat::IDENTITY,
+        };
+        anim.f32s(&[q.x, q.y, q.z, q.w, 1.0, 1.0, 1.0]);
+    }
+    tmdl.section(b"ANIM", anim.slice());
+
+    // HLPR: 2 rules — twist on 3 from 2 (Y, 0.5) and bend on 4 from 1 (offset + scale).
+    let mut hlpr = Buf::<128>::new();
+    hlpr.u32(2);
+    hlpr.push(&[KIND_TWIST, 3, 2, TwistAxis::Y as u8]);
+    hlpr.f32(0.5);
+    hlpr.push(&[KIND_BEND, 4, 1, BEND_FLAG_SCALE, 3, 2]);
+    // pos table: 0 deg -> 0, 90 deg -> (0, -0.008, 0.004), 150 deg -> (0, -0.016, 0.009)
+    hlpr.f32s(&[0.0, 0.0, 0.0, 0.0]);
+    hlpr.f32s(&[1.570_796_4, 0.0, -0.008, 0.004]);
+    hlpr.f32s(&[2.617_993_8, 0.0, -0.016, 0.009]);
+    // scale table: 0 deg -> 1, 150 deg -> (1.1, 1.0, 1.15)
+    hlpr.f32s(&[0.0, 1.0, 1.0, 1.0]);
+    hlpr.f32s(&[2.617_993_8, 1.1, 1.0, 1.15]);
+    tmdl.section(b"HLPR", hlpr.slice());
+
+    let mesh = Mesh::from_tmdl(tmdl.slice()).map_err(|_| "helpers: bad in-memory TMDL")?;
+    if mesh.helper_count() != 2 {
+        return Err("helpers: expected 2 HLPR rules");
+    }
+    let mut with_h = [Mat34::IDENTITY; 5];
+    let mut without_h = [Mat34::IDENTITY; 5];
+    let mut h = trino_core::StateHasher::new();
+    let mut bad = false;
+    for t in [0.0f32, 0.25, 0.5, 0.75, 1.0] {
+        let a = Some(AnimRef::new(clip_id, t));
+        let n = mesh.pose_world(a, &mut with_h);
+        if n != 5 {
+            return Err("helpers: wrong joint count");
+        }
+        fold_mats(&mut h, &mut bad, &with_h);
+    }
+    mesh.without_helpers()
+        .pose_world(Some(AnimRef::new(clip_id, 1.0)), &mut without_h);
+    if with_h[3] == without_h[3] || with_h[4] == without_h[4] {
+        return Err("helpers: twist/bend rules did not move their helper joints");
+    }
+    if bad {
+        return Err("helpers: non-portable float in helper matrices");
+    }
+    Ok(h.value())
+}
+
+/// Deterministic spring-chain sweep (4-joint chain + sphere + capsule + stall
+/// + teleport, issue #399).
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+fn springs_sweep() -> Result<u64, &'static str> {
+    use trino_core::anim::springs::{COLLIDER_CAPSULE, COLLIDER_SPHERE, NO_JOINT, SPRG_VERSION};
+    use trino_core::anim::{SpringRig, Springs};
+    use trino_core::{Mat34, Quat, Vec3};
+
+    let mut body = Buf::<256>::new();
+    // v1, 5 joints, 2 colliders, 1 chain
+    body.push(&[SPRG_VERSION, 5, 2, 1, NO_JOINT, 0, 1, 2, 3]);
+    // Collider 0: sphere on joint 0
+    body.push(&[COLLIDER_SPHERE, 0, NO_JOINT, 0]);
+    body.f32s(&[0.09, 0.0, -0.25, 0.12, 0.0, 0.0, 0.0]);
+    // Collider 1: capsule on joint 0
+    body.push(&[COLLIDER_CAPSULE, 0, 0, 0]);
+    body.f32s(&[0.07, 0.0, -0.05, -0.10, 0.0, -0.55, -0.10]);
+    // Chain 0: 4 joints [1, 2, 3, 4], mask 0b11
+    body.push(&[4, 0, 0, 0]);
+    body.u32(0b11);
+    body.f32s(&[0.6, 0.3, 0.4, 0.02]);
+    body.push(&[1, 2, 3, 4]);
+    for _ in 0..4 {
+        body.f32s(&[0.0, -1.0, 0.0, 0.15]);
+    }
+
+    let rig = SpringRig::parse(body.slice(), 5).ok_or("springs: bad in-memory SPRG")?;
+    let pose = [
+        Mat34::from_trs(Vec3::new(0.0, 1.5, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.5, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.35, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.20, 0.0), Quat::IDENTITY, Vec3::ONE),
+        Mat34::from_trs(Vec3::new(0.0, 1.05, 0.0), Quat::IDENTITY, Vec3::ONE),
+    ];
+
+    let mut springs = Springs::<4>::new();
+    let wind = Vec3::new(0.4, 0.0, -0.6);
+    let mut h = trino_core::StateHasher::new();
+    let mut bad = false;
+    let mut swung = false;
+
+    for frame in 0..45u32 {
+        let t = frame as f32 * (1.0 / 60.0);
+        let world = if frame >= 30 {
+            // Teleport 100 m away at frame 30.
+            Mat34::from_trs(Vec3::new(100.0, 0.0, t * 2.0), Quat::IDENTITY, Vec3::ONE)
+        } else {
+            let x = trino_core::math3d::sin(t * 4.0) * 0.35;
+            let z = t * 3.5;
+            let yaw = trino_core::math3d::cos(t * 3.0) * 0.5;
+            Mat34::from_trs(
+                Vec3::new(x, 0.0, z),
+                Quat::angle_axis(yaw, Vec3::new(0.0, 1.0, 0.0)),
+                Vec3::ONE,
+            )
+        };
+        let dt = if frame == 35 { 0.5 } else { 1.0 / 60.0 };
+        let mut joints = pose;
+        springs.update(&rig, &mut joints, &world, wind, dt);
+        if frame == 29 {
+            let dx = joints[4].m[0][3] - pose[4].m[0][3];
+            let dz = joints[4].m[2][3] - pose[4].m[2][3];
+            swung = dx * dx + dz * dz > 0.002;
+        }
+        if matches!(frame, 0 | 10 | 20 | 29 | 30 | 35 | 44) {
+            fold_mats(&mut h, &mut bad, &joints);
+        }
+    }
+    if !swung {
+        return Err("springs: chain did not swing during walk");
+    }
+    if bad {
+        return Err("springs: non-portable float in spring matrices");
+    }
+    Ok(h.value())
+}
+
+/// The `helpers and springs` step (issues #396, #399, ADR 0114): checks the
+/// pinned bit-exact hashes of the helper-joint and spring-chain sweeps and
+/// verifies `Caps::max_spring_chains` on the active renderer.
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn helpers_and_springs(renderer: &dyn Renderer) -> Result<HelpersSpringsReport, &'static str> {
+    #[cfg(not(target_os = "none"))]
+    let helpers = {
+        let h = helpers_sweep()?;
+        if h != HELPERS_HASH {
+            return Err("helpers and springs: helper poses differ from HELPERS_HASH");
+        }
+        h
+    };
+    #[cfg(target_os = "none")]
+    let helpers = 0u64;
+
+    let springs = springs_sweep()?;
+    if springs != SPRINGS_HASH {
+        return Err("helpers and springs: spring poses differ from SPRINGS_HASH");
+    }
+    let max_chains = renderer.caps().max_spring_chains;
+    #[cfg(target_os = "none")]
+    if max_chains != 0 {
+        return Err("helpers and springs: N64 must report 0 max_spring_chains");
+    }
+    Ok(HelpersSpringsReport {
+        helpers,
+        springs,
+        max_chains,
+    })
+}
+
+/// `TRINO_STEP:helpers and springs helpers=... springs=... chains=...`.
+#[cfg(any(not(target_os = "none"), feature = "springs-check"))]
+pub fn log_helpers_and_springs(platform: &dyn Platform, r: &HelpersSpringsReport) {
+    let mut line = TextBuf::<128>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:helpers and springs helpers={:#018x} springs={:#018x} chains={}\n",
+            r.helpers, r.springs, r.max_chains
+        ),
+    );
+    platform.log(line.as_str());
+}
+
+#[cfg(test)]
+mod helpers_springs_tests {
+    use super::*;
+
+    #[test]
+    fn the_helpers_and_springs_sweep_reproduces_its_pinned_values() {
+        let h = helpers_sweep().expect("helpers sweep");
+        let s = springs_sweep().expect("springs sweep");
+        println!("HELPERS_HASH={h:#018x} SPRINGS_HASH={s:#018x}");
+        assert_eq!(h, HELPERS_HASH, "found HELPERS_HASH={h:#018x}");
+        assert_eq!(s, SPRINGS_HASH, "found SPRINGS_HASH={s:#018x}");
+    }
+}
+
+// ------------------------------------------------------------------ faces --
+
+/// What the `faces` self-test step (issue #397) verified.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FacesReport {
+    pub tier: trino_core::FaceTier,
+    pub blink_ok: bool,
+    pub event_ok: bool,
+}
+
+const FACE_E_NEUTRAL: SpriteId = SpriteId::from_path("sprites/st_e_neutral");
+const FACE_E_BLINK: SpriteId = SpriteId::from_path("sprites/st_e_blink");
+const FACE_E_JOY: SpriteId = SpriteId::from_path("sprites/st_e_joy");
+const FACE_M_NEUTRAL: SpriteId = SpriteId::from_path("sprites/st_m_neutral");
+const FACE_M_A: SpriteId = SpriteId::from_path("sprites/st_m_a");
+
+/// A tiny baked `TFAC` blob in `.rodata` (3 eye cells, 2 mouth cells, 1 event):
+/// 200 bytes, zero heap, exercises `FaceRig::parse`, `Face` fades/vowels/blinks/
+/// clip events, `Caps::face_tier` and `Renderer::pose_face` on every target.
+const FACES_BLOB: [u8; 200] = {
+    use trino_core::anim::face::{HAS_CELLS, MAGIC, VERSION};
+    use trino_core::{EventId, Expr, ExprId, Vowel};
+    const fn put_u16(b: &mut [u8; 200], at: usize, v: u16) {
+        let le = v.to_le_bytes();
+        b[at] = le[0];
+        b[at + 1] = le[1];
+    }
+    const fn put_u32(b: &mut [u8; 200], at: usize, v: u32) {
+        let le = v.to_le_bytes();
+        b[at] = le[0];
+        b[at + 1] = le[1];
+        b[at + 2] = le[2];
+        b[at + 3] = le[3];
+    }
+    const fn put_f32(b: &mut [u8; 200], at: usize, v: f32) {
+        put_u32(b, at, v.to_bits());
+    }
+    let mut b = [0u8; 200];
+    b[0] = MAGIC[0];
+    b[1] = MAGIC[1];
+    b[2] = MAGIC[2];
+    b[3] = MAGIC[3];
+    put_u16(&mut b, 4, VERSION);
+    put_u16(&mut b, 6, HAS_CELLS);
+    put_u32(&mut b, 8, ModelId::from_path("models/hero").0);
+    // distance, blink(2..6), close, open, glance(0.8..3), glance_rad, yaw, pitch, lids
+    let floats: [f32; 11] = [14.0, 2.0, 6.0, 0.07, 0.11, 0.8, 3.0, 0.05, 0.48, 0.35, 0.35];
+    let mut i = 0;
+    while i < 11 {
+        put_f32(&mut b, 12 + i * 4, floats[i]);
+        i += 1;
+    }
+    // identity head_inverse (offsets 56..104)
+    put_f32(&mut b, 56, 1.0);
+    put_f32(&mut b, 76, 1.0);
+    put_f32(&mut b, 96, 1.0);
+    // counts: joint_count=0, face_joints=0, exprs=0, entries=0, eyes=3, mouth=2, events=1, head=0
+    put_u16(&mut b, 136, 3);
+    put_u16(&mut b, 138, 2);
+    put_u16(&mut b, 140, 1);
+    // eyes (offset 144, 3 * 8 = 24 bytes)
+    put_u32(&mut b, 144, ExprId::from_name("neutral").0);
+    put_u32(&mut b, 148, FACE_E_NEUTRAL.0);
+    put_u32(&mut b, 152, ExprId::from_name("blink").0);
+    put_u32(&mut b, 156, FACE_E_BLINK.0);
+    put_u32(&mut b, 160, Expr::JOY.0);
+    put_u32(&mut b, 164, FACE_E_JOY.0);
+    // mouth (offset 168, 2 * 8 = 16 bytes)
+    put_u32(&mut b, 168, ExprId::from_name("neutral").0);
+    put_u32(&mut b, 172, FACE_M_NEUTRAL.0);
+    put_u32(&mut b, 176, Vowel::A.expr().0);
+    put_u32(&mut b, 180, FACE_M_A.0);
+    // events (offset 184, 16 bytes): face:joy:0.8:0.2
+    put_u32(&mut b, 184, EventId::from_name("face:joy:0.8:0.2").0);
+    put_u32(&mut b, 188, Expr::JOY.0);
+    put_f32(&mut b, 192, 0.8);
+    put_f32(&mut b, 196, 0.2);
+    b
+};
+
+/// The `faces` self-test step (issue #397): parses a `TFAC` blob, drives a
+/// [`trino_core::Face`] with a clip event, vowel and blink, verifies the
+/// chosen cells and `Caps::face_tier`, and checks `Renderer::pose_face` on
+/// every target.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn faces(renderer: &mut dyn Renderer) -> Result<FacesReport, &'static str> {
+    use trino_core::{EventId, Expr, Face, FaceRig, FaceTier, Mat34, Vowel};
+    let rig = FaceRig::parse(&FACES_BLOB).map_err(|_| "faces: TFAC parse failed")?;
+    let mut face = Face::new(7);
+    face.life(false);
+    if face.cell_eyes(&rig) != Some(FACE_E_NEUTRAL) || face.cell_mouth(&rig) != Some(FACE_M_NEUTRAL)
+    {
+        return Err("faces: neutral cells mismatch");
+    }
+    let event_ok = face.clip_event(&rig, EventId::from_name("face:joy:0.8:0.2"));
+    if !event_ok {
+        return Err("faces: clip event not found");
+    }
+    face.update(&rig, &Mat34::IDENTITY, 0.25);
+    if face.cell_eyes(&rig) != Some(FACE_E_JOY) {
+        return Err("faces: joy eye cell not chosen after clip event");
+    }
+    face.speak(Vowel::A, 0.9);
+    if face.cell_mouth(&rig) != Some(FACE_M_A) {
+        return Err("faces: vowel A mouth cell not chosen");
+    }
+    face.set(Expr::BLINK_L, 1.0);
+    face.set(Expr::BLINK_R, 1.0);
+    let blink_ok = face.cell_eyes(&rig) == Some(FACE_E_BLINK);
+    if !blink_ok {
+        return Err("faces: blink did not override joy cell");
+    }
+    let tier = renderer.caps().face_tier;
+    let want_tier = match renderer.caps().family {
+        trino_core::Family::Pc | trino_core::Family::Web => FaceTier::Joints,
+        trino_core::Family::N64 | trino_core::Family::N3ds => FaceTier::Cells,
+    };
+    if tier != want_tier {
+        return Err("faces: Caps::face_tier does not match platform family");
+    }
+    // Unloaded model / cells tier: pose_face keeps the given anim (None).
+    if renderer
+        .pose_face(ModelId(0), None, &Mat34::IDENTITY, &rig, &face)
+        .is_some()
+    {
+        return Err("faces: pose_face pushed a pose for an unloaded model");
+    }
+    Ok(FacesReport {
+        tier,
+        blink_ok,
+        event_ok,
+    })
+}
+
+/// `TRINO_STEP:faces tier=... ok`.
+#[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+pub fn log_faces(platform: &dyn Platform, r: &FacesReport) {
+    let tier = match r.tier {
+        trino_core::FaceTier::Joints => "joints",
+        trino_core::FaceTier::Cells => "cells",
+    };
+    let mut line = TextBuf::<64>::new();
+    let _ = core::fmt::Write::write_fmt(
+        &mut line,
+        format_args!(
+            "TRINO_STEP:faces tier={} blink={} event={} ok\n",
+            tier, r.blink_ok as u8, r.event_ok as u8
+        ),
+    );
+    platform.log(line.as_str());
 }

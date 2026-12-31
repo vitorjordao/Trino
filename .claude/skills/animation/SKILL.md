@@ -266,6 +266,8 @@ in `crates/asset-pipeline/src/humanoid.skeleton.ron` (parents, rest, limits, wha
   chest, upperChest, neck, shoulders and toes. Fingers: `leftIndexProximal|Intermediate|Distal`…,
   the thumb `Metacarpal|Proximal|Distal`.
 - **Extras** take a prefix: `twist_` `help_` `hair_` `cloth_` `face_`.
+- **After a new clip:** `cargo xtask model bend <models/x> --clip <clip>`, then once without
+  `--clip` (its crossfades). A clip that leaves the ground goes in `bend = { airborne = [..] }`.
 - **Axes:** a joint's +Y runs along the bone, +X bends it the way it bends.
 
 ```
@@ -340,6 +342,113 @@ pose bit for bit. `Caps::anim_ik` is on for PC/Web/3DS, off for the N64
 (`FootIk { force: true, .. }` for one character, ~0.5 ms a draw in ares:
 `perf::N64_COST.us_per_ik_draw`; 33–41 µs in Azahar). The graph's `feet()` gives the ankles for
 the ground casts without a mesh.
+
+## Helper joints and spring joints (issues #396, #399, ADR 0114)
+
+**Order of evaluation:** `graph → layers → foot IK → helpers → springs`.
+
+### Helper joints (`HLPR`, #396)
+
+A helper joint is an ordinary joint in `SKEL` that clips leave at rest. Rules run out of line
+at the end of both `pose_world` and `pose_world_layered` from the posed world matrices (so
+foot IK bending a knee drives the knee's helper too). Poses pushed by `push_joint_pose` are
+left alone. PC and Web only (console bakes omit `HLPR`, and `target_os = "none"` compiles the
+parser and solver out completely).
+
+```toml
+[models.hero]
+file = "models/hero.glb"
+humanoid_helpers = true                    # standard twist/elbow/knee/wrist/shoulder rules
+
+[models.hero.helpers]                      # explicit rules override humanoid_helpers
+twist_forearm_l = { kind = "twist", from = "leftHand", axis = "y", share = 0.5 }
+help_elbow_l = { kind = "bend", from = "leftLowerArm", at = [[0, [0, 0, 0]], [90, [0, 0.8, 0.4]], [150, [0, 1.6, 0.9]]], scale = [[0, [1, 1, 1]], [150, [1.1, 1.0, 1.15]]] }
+```
+
+- **Axes:** on the standard humanoid (`humanoid.skeleton.ron`), `+Y` runs along the bone
+  (twist axis) and `+X` bends elbows/knees. Offsets in `at` are in **cm** in the helper's
+  parent's local space; angles are in **degrees**, strictly increasing from `>= 0`.
+- **Tuning:** open the Animation tab and toggle **Helpers › Apply helper joints** on/off while
+  scrubbing an elbow bend or wrist turn to compare volume retention.
+
+### Spring joints (`SPRG`, #399)
+
+Verlet pendulum chains for hair, coats, tails and straps, with sphere and capsule body
+colliders (VRM spring bone rules). Fixed `1/60 s` substeps with accumulator + interpolation
+(`MAX_SPRING_STEPS = 4`) so 30, 60 and 144 fps match and a 1 s stall neither explodes nor
+burns 60 steps; root jumps past `teleport` (default `1.0 m`) reset the chain cleanly.
+
+```toml
+[models.hero.springs]
+coat_back = { chain = "cloth_back_*", stiffness = 0.6, gravity = 0.3, drag = 0.4, radius = 3.0, collide = ["legs", "hips"] }
+ponytail = { chain = ["hair_1", "hair_2", "hair_3"], stiffness = 0.8, gravity = 0.4, drag = 0.35, radius = 2.5, collide = ["head"] }
+
+[models.hero.colliders]
+legs = [{ capsule = ["leftUpperLeg", "leftLowerLeg"], radius = 8.0 }, { capsule = ["rightUpperLeg", "rightLowerLeg"], radius = 8.0 }]
+head = [{ sphere = "head", radius = 9.0, offset = [0.0, 2.0, 0.0] }]
+```
+
+```rust
+// In the game struct (out of state_hash — presentation only!):
+let mut springs = Springs::<32>::new();        // N = total moving joints across chains
+springs.wind = wind_vec;
+springs.weight = distance_fade;                // 0.0 skips work and resets on re-entry
+let anim = renderer.pose_springs(model, anim, &world_mat, &mut springs, dt);
+renderer.draw_model_matrix(model, &world_mat, Material::VertexLit, &ModelParams { anim, ..ModelParams::DEFAULT });
+```
+
+- **Presentation only:** never hash `Springs` into `Game::state_hash` or rollback snapshots;
+  chain counts vary by platform (`Caps::max_spring_chains`: PC/Web 16, New 3DS 4, 3DS 2, N64 0)
+  and distance fade turns off far characters.
+- **A coat or skirt over the legs wants `follow = 1`** (and `gravity = 0`): the clip carries it
+  over the thighs and the springs add only starts, stops, turns and wind. Without it a 3 m/s run
+  blew the reference coat 8 cm into the legs whatever the stiffness: the chains collide at their
+  joints only. Free hair and tails want 0 (or a little).
+- **Tuning:** start with `stiffness = 0.6`, `drag = 0.4`, `gravity = 0.3`. Higher `drag`
+  (0.5–0.7) damps whipping on fast turns; higher `stiffness` pulls hair back to its clip pose;
+  give every chain a non-zero `radius` (2–4 cm) and collider capsules on thighs/torso so coats
+  stay outside the legs. In the Animation tab, check **Springs › Show chains & colliders** and
+  click **Shake** to test reaction and collider clearance live.
+
+## Faces (issue #397, ADR 0117)
+
+One authored file `assets/art/<name>.face.ron` drives expressions, vowels, gaze and
+automatic blinks/glances across every target, baked to `face/<name>` (`TFAC` v1, riding
+`ui::bake`, no manifest entry needed):
+
+- **PC and Web (`Caps::face_tier == FaceTier::Joints`):** face joints posed in rest space
+  (turns in degrees, moves in cm, independent of bone roll, mirrored with `mirror_x`);
+  additive blend, with eyelid closure (`blink_l`/`blink_r` + auto blink) clamped so two
+  closing sources never pass closed and closed lids stay closed.
+- **3DS, N64 and PC console profiles (`FaceTier::Cells`):** one eye sprite and one mouth
+  sprite per drawing on small plates (`<= 32x32` CI4 recommended on N64 TMEM). Blink beats
+  strongest expression beats gaze (`look_l`/`look_r`/`look_u`/`look_d`) beats `neutral`.
+  Console bakes keep only cells (even when the PC model is `platforms = ["pc", "web"]`);
+  Web keeps only poses; PC keeps both for console profiles.
+
+```rust
+let mut blob = FaceBlob::new("hero");                   // in the game struct
+let mut face = Face::new(seed);                         // presentation only: NOT in state_hash!
+if let Some(rig) = blob.get(platform) {
+    face.set(Expr::JOY, 0.7);
+    face.speak(Vowel::A, 0.5);
+    face.look_at(world_point);
+    for e in inst.events().iter() { face.clip_event(&rig, e.id); }  // `face:joy:0.7:0.2`
+    face.update(&rig, &head_world, dt);
+    params.anim = r.pose_face(model, params.anim, &world, &rig, &face);  // joints (no-op past distance / cells)
+    r.draw_face_cells(eyes_plate, mouth_plate, &head_world, &rig, &face, &plate_params); // cells
+}
+```
+
+- **Clip events:** declare `events.<clip> = [{ at = 0.4, name = "face:joy:0.7:0.2" }]` in
+  `assets/manifest.toml`. The bake resolves all `face:` events into `TFAC` so `face.clip_event(&rig, e.id)`
+  needs no strings on consoles.
+- **CLI & Editor:** `cargo xtask face check [name] [--json]` (joints, sprites, required
+  names, N64 TMEM), `cargo xtask face shot <name> [--expr joy=1,a=0.5] [--look yaw,pitch]
+  [--platform pc|n64|3ds] [--sheet]`, and Animation tab › **Face** (sliders, gaze pad,
+  life on/off, PC + console tiers side by side).
+- **Presentation only:** never hash `Face` in `Game::state_hash` or save it; replays must
+  produce identical hashes with faces on or off.
 
 ## Editor
 

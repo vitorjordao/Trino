@@ -382,19 +382,52 @@ def irises(t, size=0.56, pupil=0.45, light=True, name="irises"):
 
 
 # ---- the consoles' drawings -------------------------------------------------
-def face_plates(t, tier="low"):
+def face_plates(t, tier="low", head=None, lift=None):
     """Two small patches just in front of the face, eyes and mouth, with UVs: on
-    the 3DS and the N64 they carry the drawing the strongest expression picks."""
+    the 3DS and the N64 they carry the drawing the strongest expression picks.
+    When `head` is given, each vertex and quad center is raycast onto that mesh
+    so the plate clears the real low-poly surface by at least `lift`."""
     lm, hs, front = t["landmarks"], t["head_scale"], _face_shape(t)[1]
     nx = 6 if tier == "low" else 4
+    tree = BVHTree.FromObject(head, bpy.context.evaluated_depsgraph_get()) if head is not None else None
+    gap = (0.0040 if tier == "low" else 0.0055) * hs if lift is None else lift * hs
     out = []
-    for nm, cx, cz, w, h, nz in (("face_eyes", 0.0, lm["eye_l"][2] + 0.006 * hs, 0.068 * hs, 0.034 * hs, 2), ("face_mouth", 0.0, lm["mouth"][2], 0.030 * hs, 0.015 * hs, 1)):
+    for nm, cx, cz, w, h, nz in (("face_eyes", 0.0, lm["eye_l"][2] + 0.006 * hs, 0.068 * hs, 0.034 * hs, 2), ("face_mouth", 0.0, lm["mouth"][2], 0.034 * hs, 0.019 * hs, 1)):
         q = Quads()
         xs, zs = np.linspace(-w, w, nx + 1), np.linspace(-h, h, nz + 1)
-        grid = [q.add([(x, min(front(x, cz + z), front(x * 0.96, cz + z)) - 0.0030 * hs, cz + z) for x in xs]) for z in zs]
+
+        def surf_y(x, z):
+            if tree is not None:
+                hit = tree.ray_cast(Vector((x, -1.0, z)), Vector((0.0, 1.0, 0.0)))[0]
+                if hit is not None:
+                    return hit.y - gap
+            return min(front(x, z), front(x * 0.96, z)) - (0.0030 * hs if head is None else gap)
+
+        grid = [q.add([(x, surf_y(x, cz + z), cz + z) for x in xs]) for z in zs]
         for a, b in zip(grid, grid[1:]):
             for i in range(nx):
                 q.face((a[i], a[i + 1], b[i + 1], b[i]), nm)
+        if tree is not None:
+            # Push quad corners out when an edge midpoint or face center comes closer than `gap`.
+            verts = [list(v) for v in q.v]
+            for _ in range(4):
+                moved = False
+                for f in q.f:
+                    samples = [(f, np.mean([verts[k] for k in f], axis=0))]
+                    for k in range(len(f)):
+                        i0, i1 = f[k], f[(k + 1) % len(f)]
+                        samples.append(((i0, i1), 0.5 * (np.asarray(verts[i0]) + np.asarray(verts[i1]))))
+                    for idxs, p in samples:
+                        hit = tree.ray_cast(Vector((float(p[0]), -1.0, float(p[2]))), Vector((0.0, 1.0, 0.0)))[0]
+                        if hit is not None:
+                            need = gap - (hit.y - float(p[1]))
+                            if need > 1e-4:
+                                for idx in idxs:
+                                    verts[idx][1] -= need + 0.0002
+                                moved = True
+                if not moved:
+                    break
+            q.v = [tuple(v) for v in verts]
         o = q.object(nm, first=len(q.f))
         uv = o.data.uv_layers.new(name="UVMap").data
         for p in o.data.polygons:
@@ -405,21 +438,21 @@ def face_plates(t, tier="low"):
     return out
 
 
-def face_cells(palette, size=(64, 32), mouth_size=(32, 16), over=8):
+def face_cells(palette, size=(64, 32), mouth_size=(32, 16), over=8, eye_aspect=None, mouth_aspect=None):
     """The drawings: {"eyes": {name: RGBA array}, "mouth": {...}}, top row first,
     from a few numbers per expression. palette: skin, line, white, iris, pupil,
     brow, lip, inside (0..1 sRGB)."""
     # eyes: open above, open below, brow height, brow tilt (+ = inner end down), look, happy arc
-    eyes = {"neutral": (1, 1, 0, 0, 0, 0), "blink": (.05, .05, -.02, 0, 0, 0), "joy": (0, 0, .05, 0, 0, 1), "anger": (.62, .9, -.12, .55, 0, 0),
-            "sorrow": (.62, .95, .05, -.50, 0, 0), "surprise": (1.22, 1.15, .16, 0, 0, 0), "look_l": (1, 1, 0, 0, 1, 0), "look_r": (1, 1, 0, 0, -1, 0)}
-    # mouth: half width, open, curve (+ = corners up), round
-    mouth = {"neutral": (.50, .03, .05), "joy": (.66, .34, .42), "anger": (.50, .05, -.30), "sorrow": (.44, .04, -.34), "surprise": (.28, .62, 0),
-             "a": (.50, .62, .02), "i": (.62, .16, .10), "u": (.20, .22, 0), "e": (.56, .34, .05), "o": (.30, .50, 0)}
+    eyes = {"neutral": (1, 1, 0, 0, 0, 0), "blink": (.05, .05, -.02, 0, 0, 0), "joy": (0, 0, .06, 0, 0, 1), "anger": (.60, .9, -.10, .68, 0, 0),
+            "sorrow": (.62, .95, .06, -.58, 0, 0), "surprise": (1.22, 1.15, .16, 0, 0, 0), "look_l": (1, 1, 0, 0, 1, 0), "look_r": (1, 1, 0, 0, -1, 0)}
+    # mouth: half width, open, curve (+ = corners up)
+    mouth = {"neutral": (.46, .03, .06), "joy": (.68, .44, .46), "anger": (.52, .05, -.38), "sorrow": (.46, .05, -.42), "surprise": (.32, .72, 0),
+             "a": (.56, .76, .02), "i": (.72, .28, .12), "u": (.26, .34, 0), "e": (.62, .48, .06), "o": (.38, .70, 0)}
 
-    def canvas(wh):
+    def canvas(wh, aspect):
         w, h = wh[0] * over, wh[1] * over
         x, y = np.meshgrid((np.arange(w) + .5) / w * 2 - 1, 1 - (np.arange(h) + .5) / h * 2)
-        return x * wh[0] / wh[1], y, np.zeros((h, w, 4))
+        return x * (wh[0] / wh[1] if aspect is None else aspect), y, np.zeros((h, w, 4))
 
     def put(img, mask, color):
         img[mask] = (*color, 1.0)
@@ -433,7 +466,7 @@ def face_cells(palette, size=(64, 32), mouth_size=(32, 16), over=8):
 
     out = {"eyes": {}, "mouth": {}}
     for n, (hi, lo, bh, tilt, look, arc) in eyes.items():
-        x, y, img = canvas(size)
+        x, y, img = canvas(size, eye_aspect)
         for s in (-1, 1):
             u, v = (x - 1.10 * s) / 0.56, (y + 0.22) / 0.56
             edge = np.clip(1 - u ** 2, 0, None) ** 0.5
@@ -441,8 +474,12 @@ def face_cells(palette, size=(64, 32), mouth_size=(32, 16), over=8):
                 line = np.abs(v - (0.42 * edge - 0.10)) < 0.15
                 put(img, line & (np.abs(u) < 0.98), palette["line"])
             else:
-                put(img, (np.abs(u) < 1.12) & (v < hi * 1.0 * edge + 0.17) & (v > -lo * 0.8 * edge - (0.04 if hi > .3 else 0.10)) & (v > -0.1 * (hi < .3) - 0.8 * lo * edge), palette["line"])
-                inside = (v < hi * 0.92 * edge) & (v > -lo * 0.80 * edge) & (hi > 0.3)
+                if hi > 0.3:
+                    outline = (np.abs(u) < 1.02) & (v < hi * 1.0 * edge + 0.18) & (v > -lo * 0.80 * edge - 0.04)
+                else:
+                    outline = (np.abs(u) < 1.02) & (np.abs(v + 0.02 - 0.06 * edge) < 0.14)
+                put(img, outline, palette["line"])
+                inside = (np.abs(u) < 0.98) & (v < hi * 0.92 * edge) & (v > -lo * 0.80 * edge) & (hi > 0.3)
                 put(img, inside, palette["white"])
                 iu, iv = (u - 0.42 * look) / 0.56, (v - 0.05) / 0.80
                 put(img, inside & (iu ** 2 + iv ** 2 < 1), palette["iris"])
@@ -450,22 +487,23 @@ def face_cells(palette, size=(64, 32), mouth_size=(32, 16), over=8):
                 put(img, inside & (((iu + .32) / .30) ** 2 + ((iv - .42) / .28) ** 2 < 1), palette["white"])
             bu = (x - 1.10 * s) / 0.66
             by = 0.66 + bh + tilt * 0.26 * bu * s - 0.10 * bu ** 2
-            put(img, (np.abs(bu) < 1) & (np.abs(y - by) < 0.085), palette["brow"])
+            put(img, (np.abs(bu) < 1) & (np.abs(y - by) < 0.095), palette["brow"])
         out["eyes"][n] = done(img)
     for n, (hw, op, curve) in mouth.items():
-        x, y, img = canvas(mouth_size)
+        x, y, img = canvas(mouth_size, mouth_aspect)
         u = x / (hw * 2)
         edge = np.clip(1 - u ** 2, 0, None) ** 0.5
         mid = curve * (u ** 2 - 0.5) * 1.4
         top, bottom = mid + op * 0.35 * edge, mid - op * 1.05 * edge
-        lip = 0.13
+        lip = 0.14
         put(img, (np.abs(u) < 1.06) & (y < top + lip) & (y > bottom - lip), palette["lip"])
         if op > 0.1:
             put(img, (np.abs(u) < 0.97) & (y < top) & (y > bottom), palette["inside"])
             if n in ("joy", "a", "i", "e"):
-                put(img, (np.abs(u) < 0.86) & (y < top) & (y > top - min(0.22, op * .5)) & (y > bottom), palette["white"])
+                teeth = min(0.32, op * 0.82) if n == "i" else min(0.24, op * 0.45)
+                put(img, (np.abs(u) < 0.88) & (y < top) & (y > top - teeth) & (y > bottom), palette["white"])
         else:
-            put(img, (np.abs(u) < 1.0) & (np.abs(y - mid) < 0.075), palette["line"])
+            put(img, (np.abs(u) < 1.0) & (np.abs(y - mid) < 0.095), palette["line"])
         out["mouth"][n] = done(img)
     return out
 

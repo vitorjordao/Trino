@@ -23,3 +23,9 @@ ares-v148
 # devkitPro installer leftovers
 install-devkitpro-pacman*
 __pycache__/
+
+# Art bench runs (never commit paid model runs, blind keys or votes)
+/tools/art-bench/runs/
+/tools/art-bench/*.html
+/tools/art-bench/*.key.json
+/tools/art-bench/votes/

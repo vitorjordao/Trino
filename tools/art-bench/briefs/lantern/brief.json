@@ -1,0 +1,29 @@
+{
+  "name": "lantern",
+  "title": "Handheld brass lantern",
+  "tier": "pc",
+  "profile": "prop",
+  "first_version": false,
+  "budget": {
+    "max_triangles": 600,
+    "min_triangles": 40,
+    "max_parts": 1,
+    "quads": false,
+    "max_joints": 2
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": null,
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 10, "target": [0.0, 0.0, 0.16], "ortho": 0.42, "res": 360 },
+    { "name": "three_quarter", "az": 35, "el": 22, "target": [0.0, 0.0, 0.16], "ortho": 0.42, "res": 360 },
+    { "name": "side", "az": 90, "el": 10, "target": [0.0, 0.0, 0.16], "ortho": 0.42, "res": 360 },
+    { "name": "top_three_quarter", "az": 40, "el": 50, "target": [0.0, 0.0, 0.16], "ortho": 0.42, "res": 360 },
+    { "name": "bottom_three_quarter", "az": 35, "el": -35, "target": [0.0, 0.0, 0.16], "ortho": 0.42, "res": 360 }
+  ]
+}

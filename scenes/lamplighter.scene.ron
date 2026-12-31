@@ -2,7 +2,9 @@
 // another's): `cargo xtask scene shot scenes/lamplighter.scene.ron --camera
 // cam_face --platform pc|3ds|n64`. A shot draws every clip at its first
 // frame, so `reach` opens with its elbow bent. Models, clips and colors come
-// from tools/blender/lamplighter.py.
+// from tools/blender/lamplighter.py. A scene can't hang an entity from a joint:
+// the consoles' `face_*` plates sit where `idle`'s first frame has the head, and
+// stay there when a clip plays. A game draws them at the head joint (`FaceRig`).
 (
     version: 15,
     name: "lamplighter",
@@ -26,6 +28,20 @@
                 n64: Some((model: Some("models/lamplighter_n64"))),
                 n3ds: Some((model: Some("models/lamplighter_3ds"))),
             ),
+            children: [
+                (
+                    name: "face_eyes",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((path: "models/lamplighter_face_eyes")),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+                (
+                    name: "face_mouth",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((path: "models/lamplighter_face_mouth")),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+            ],
         ),
         (
             name: "cam_whole",
@@ -40,6 +56,20 @@
                 n64: Some((model: Some("models/lamplighter_n64"))),
                 n3ds: Some((model: Some("models/lamplighter_3ds"))),
             ),
+            children: [
+                (
+                    name: "face_eyes",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((path: "models/lamplighter_face_eyes")),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+                (
+                    name: "face_mouth",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((path: "models/lamplighter_face_mouth")),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+            ],
         ),
         (
             name: "cam_face",
@@ -100,6 +130,26 @@
                 n64: Some((model: Some("models/lamplighter_n64"))),
                 n3ds: Some((model: Some("models/lamplighter_3ds"))),
             ),
+            children: [
+                (
+                    name: "face_eyes",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((
+                        path: "models/lamplighter_face_eyes",
+                        lod: [(distance: 14.0, path: None)],
+                    )),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+                (
+                    name: "face_mouth",
+                    transform: (pos: (0.008, -0.010, -0.011), rot: (1.50, 0.13, 0.31), scale: (1.0, 1.0, 1.0)),
+                    model: Some((
+                        path: "models/lamplighter_face_mouth",
+                        lod: [(distance: 14.0, path: None)],
+                    )),
+                    platforms: (pc: Some((disabled: true))),
+                ),
+            ],
         ),
         (
             name: "cam_game",

@@ -402,6 +402,31 @@ thick). It moves vertices, so give a pool a few per crest, and holds still where
 (red 255), so paint the edges that touch a wall; shadows are cast by the piece at rest, whole. The game calls `set_water(time, &[])` every
 frame, or the liquid stands still.
 
+**Stylized toon shading (`ramp` and `outline`, issue #400, ADR 0115)**: PC and Web only
+(`Caps::toon`). Both keys are bare in `material.ron` (no `Some(...)`) and accept `"#rrggbb"`
+hex strings or `(r, g, b)` triples:
+
+```ron
+(
+    version: 1,
+    ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex),
+    outline: (color: "#2a1c20", px: 1.5, width: Vertex),
+)
+```
+
+- `ramp`: sums the sun (after its shadow) and reaching local lamps before cutting with a
+  smoothstep of half-width `soft` around `at`. `bias: Vertex` shifts the threshold per vertex from
+  glTF custom attribute `_RAMP` (`0.5` / byte `128` = neutral, `0.0` = always shaded under chin or
+  neck).
+- `outline`: draws a second back-face inverted hull pushed in clip space by `px` pixels at 1080p
+  (clamped between `min_px` = 0.75 and `max_px` = 4.0, depth-tested, unlit with fog, casts no
+  shadow). `width: Vertex` multiplies width by glTF `_LINE` (`0` = exact zero at eyes/mouth).
+- In `assets/manifest.toml` under `[models.*]`: set `outline_normals = true` to store angle-weighted
+  welded smooth normals in PC/Web TMDL `TOON` (so edited face shading normals don't split the
+  outline). For console targets (N64 and 3DS), set `outline_hull = { width_cm = 0.8, color =
+  [42, 28, 32] }` to bake a static reversed-winding hull as ordinary triangles (keeping rigid
+  joints, counted by `model inspect`; PC/Web ignore it).
+
 **Water** (ADR 0015): add `water: Some((flow_speed: (0.0, -0.3), detail_flow: (0.04, -0.55),
 wave_amplitude: 0.04, wave_frequency: 0.55, ripple_responsiveness: 1.0))` (every field
 optional). The `detail` texture is the second flowing layer, blended 50/50 with the
@@ -511,6 +536,28 @@ live = true                           # the PC follows the file (Live<T> in the 
 A compiler error that names a `.tuning.ron` line means the export is missing, not that the Rust is
 wrong. Never edit the generated file. A field renamed under a running game is refused
 (`TRINO_TUNING:`) until the game is built again.
+
+## Origin of anything not made here
+
+Write it in the same edit that declares the asset, while you still know it:
+
+```toml
+[models.lantern.origin]
+kind = "downloaded"        # original | generated | downloaded
+author = "Kay Lousberg"
+source = "https://www.kaylousberg.com"
+license = "CC0-1.0"        # SPDX; must be in [assets] licenses
+# generated: tool, date, plan, prompt, inputs = ["ref.png, drawn by Ana"]
+```
+
+- Any kind takes it (sprites, sounds, music, fonts, models...). It bakes nothing.
+- Read the license in the download itself, not in a search result. Not stated: don't add it.
+- For a generated one, `license` is what the tool's terms gave that plan on that day.
+- `cargo xtask assets check` fails on a missing `license` or `source` and on a license off the
+  list, and warns about a file that names an author without an `origin`. No warning doesn't prove
+  that an asset is ours: a PNG without tags says nothing.
+- `cargo xtask assets credits` prints the credits; `package pc` ships them.
+- This repository takes original or CC0 art only. A generated mesh enters only if the owner says so.
 
 ## Verify
 

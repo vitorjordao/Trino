@@ -3987,6 +3987,7 @@ dependencies = [
 name = "solid-eleven"
 version = "0.2.0-dev.1"
 dependencies = [
+ "trino-asset-pipeline",
  "trino-core",
  "trino-game-api",
 ]

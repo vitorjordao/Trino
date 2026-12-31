@@ -1,0 +1,36 @@
+{
+  "name": "coat",
+  "title": "Coat on given body",
+  "tier": "pc",
+  "profile": "bends",
+  "first_version": false,
+  "budget": {
+    "max_triangles": 2000,
+    "min_triangles": 160,
+    "max_parts": 4,
+    "quads": true,
+    "min_quad_ratio": 0.85,
+    "max_joints": 24
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": {
+    "kind": "body",
+    "build": "adult",
+    "tier": "full",
+    "file": "given/body.blend",
+    "object_name": "given_body"
+  },
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 8, "target": [0.0, 0.0, 1.05], "ortho": 1.15, "res": 360 },
+    { "name": "three_quarter", "az": 35, "el": 15, "target": [0.0, 0.0, 1.05], "ortho": 1.15, "res": 360 },
+    { "name": "side", "az": 90, "el": 8, "target": [0.0, 0.0, 1.05], "ortho": 1.15, "res": 360 },
+    { "name": "back", "az": 180, "el": 8, "target": [0.0, 0.0, 1.05], "ortho": 1.15, "res": 360 },
+    { "name": "closeup_collar", "az": 25, "el": 15, "target": [0.0, -0.02, 1.38], "ortho": 0.45, "res": 360 }
+  ]
+}

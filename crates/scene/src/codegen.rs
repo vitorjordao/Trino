@@ -779,6 +779,12 @@ fn node_surfaces(item: &crate::DrawItem) -> String {
         let block = trino_core::scene::node_liquid(l);
         return format!("Some(&{block:?}) /* a liquid: SceneNode::liquid */");
     }
+    // A stylized toon surface (ADR 0115): the block's bytes, as `node_toon`
+    // makes them.
+    if let (Some(t), Some(_)) = (&item.toon, &item.model) {
+        let block = trino_core::scene::node_toon(t, item.alpha_cutoff);
+        return format!("Some(&{block:?}) /* a toon surface: SceneNode::toon */");
+    }
     if item.surfaces.is_empty() {
         return match item.alpha_cutoff {
             Some(c) => format!("Some(&trino_core::scene::node_cutoff({c}))"),

@@ -1,0 +1,29 @@
+{
+  "name": "dog_n64",
+  "title": "Dog in rigid parts (N64)",
+  "tier": "n64",
+  "profile": "rigid",
+  "first_version": false,
+  "budget": {
+    "max_triangles": 400,
+    "min_triangles": 60,
+    "max_parts": 12,
+    "quads": false,
+    "max_joints": 12
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": null,
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 12, "target": [0.0, 0.0, 0.35], "ortho": 1.10, "res": 360 },
+    { "name": "three_quarter", "az": 40, "el": 20, "target": [0.0, 0.0, 0.35], "ortho": 1.10, "res": 360 },
+    { "name": "side", "az": 90, "el": 10, "target": [0.0, 0.0, 0.35], "ortho": 1.10, "res": 360 },
+    { "name": "back", "az": 180, "el": 12, "target": [0.0, 0.0, 0.35], "ortho": 1.10, "res": 360 },
+    { "name": "top_three_quarter", "az": 45, "el": 50, "target": [0.0, 0.0, 0.35], "ortho": 1.10, "res": 360 }
+  ]
+}

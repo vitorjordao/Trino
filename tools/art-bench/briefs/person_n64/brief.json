@@ -1,0 +1,29 @@
+{
+  "name": "person_n64",
+  "title": "Five-part N64 person",
+  "tier": "n64",
+  "profile": "rigid",
+  "first_version": true,
+  "budget": {
+    "max_triangles": 350,
+    "min_triangles": 60,
+    "max_parts": 5,
+    "quads": false,
+    "max_joints": 6
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": null,
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 8, "target": [0.0, 0.0, 0.88], "ortho": 2.00, "res": 360 },
+    { "name": "three_quarter", "az": 35, "el": 16, "target": [0.0, 0.0, 0.88], "ortho": 2.00, "res": 360 },
+    { "name": "side", "az": 90, "el": 8, "target": [0.0, 0.0, 0.88], "ortho": 2.00, "res": 360 },
+    { "name": "back", "az": 180, "el": 8, "target": [0.0, 0.0, 0.88], "ortho": 2.00, "res": 360 },
+    { "name": "top_three_quarter", "az": 35, "el": 45, "target": [0.0, 0.0, 0.88], "ortho": 2.00, "res": 360 }
+  ]
+}

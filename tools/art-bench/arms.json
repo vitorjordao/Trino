@@ -1,0 +1,65 @@
+{
+  "schema": "trino-art-bench-arms-v1",
+  "default_cmd": "claude -p --output-format json --max-turns {max_turns} --permission-mode bypassPermissions < {prompt_file}",
+  "cmd_presets": {
+    "claude": [
+      "claude",
+      "-p",
+      "--output-format",
+      "json",
+      "--max-turns",
+      "{max_turns}",
+      "--permission-mode",
+      "bypassPermissions"
+    ]
+  },
+  "always_remove": [
+    "tools/art-bench"
+  ],
+  "arms": {
+    "with_skill": {
+      "description": "Full Trino checkout with character-art, blender-asset, and all Blender art helpers intact.",
+      "remove_paths": [],
+      "patch_files": []
+    },
+    "without_skill": {
+      "description": "Control arm without the character-art and blender-asset skills (and their .claude/skills mirrors).",
+      "remove_paths": [
+        ".agents/skills/character-art",
+        ".claude/skills/character-art",
+        ".agents/skills/blender-asset",
+        ".claude/skills/blender-asset"
+      ],
+      "patch_files": []
+    },
+    "no_loop_rule": {
+      "description": "Planted bad change to test bench sensitivity: character-art without its loop rules or per-part topology references.",
+      "remove_paths": [
+        ".agents/skills/character-art/references/topology",
+        ".claude/skills/character-art/references/topology"
+      ],
+      "patch_files": [
+        {
+          "path": ".agents/skills/character-art/SKILL.md",
+          "strip_sections": [
+            "Loops: what every part shares"
+          ],
+          "strip_blocks_containing": [
+            "QuadLoom",
+            "references/topology/<part>.md"
+          ]
+        },
+        {
+          "path": ".claude/skills/character-art/SKILL.md",
+          "strip_sections": [
+            "Loops: what every part shares"
+          ],
+          "strip_blocks_containing": [
+            "QuadLoom",
+            "references/topology/<part>.md"
+          ]
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "hand_forearm",
+  "title": "Hand and forearm",
+  "tier": "pc",
+  "profile": "bends",
+  "first_version": true,
+  "budget": {
+    "max_triangles": 1600,
+    "min_triangles": 120,
+    "max_parts": 1,
+    "quads": true,
+    "min_quad_ratio": 0.85,
+    "max_joints": 24
+  },
+  "outputs": {
+    "blend": "out/model.blend",
+    "glb": "out/model.glb"
+  },
+  "given": null,
+  "sheet": null,
+  "timeout_seconds": 900,
+  "max_turns": 40,
+  "cameras": [
+    { "name": "front", "az": 0, "el": 5, "target": [0.0, 0.0, 0.24], "ortho": 0.58, "res": 360 },
+    { "name": "three_quarter", "az": 35, "el": 20, "target": [0.0, 0.0, 0.24], "ortho": 0.58, "res": 360 },
+    { "name": "side", "az": 90, "el": 5, "target": [0.0, 0.0, 0.24], "ortho": 0.58, "res": 360 },
+    { "name": "back", "az": 180, "el": 5, "target": [0.0, 0.0, 0.24], "ortho": 0.58, "res": 360 },
+    { "name": "closeup_hand", "az": 25, "el": 15, "target": [0.0, 0.0, 0.36], "ortho": 0.26, "res": 360 }
+  ]
+}

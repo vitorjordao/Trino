@@ -747,3 +747,94 @@ open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dum
         }
     }
 }
+
+/// Issue #398: every public helper in `hair_tools.py` and `cloth_tools.py` has
+/// a runnable Python example in `.agents/skills/character-art/SKILL.md`, and
+/// each block runs verbatim in Blender with no modifications.
+#[test]
+#[ignore = "needs Blender"]
+fn character_art_skill_hair_and_cloth_examples_run_as_written() {
+    let Some(blender) = find_blender() else {
+        eprintln!("skipped: no Blender (set TRINO_BLENDER)");
+        return;
+    };
+    let skill_path = root().join(".agents/skills/character-art/SKILL.md");
+    let skill = std::fs::read_to_string(&skill_path).expect("read character-art SKILL.md");
+
+    // Extract python blocks under `## Hair` and `## Clothes`.
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    let mut section = "";
+    let mut in_py = false;
+    let mut cur = String::new();
+    for line in skill.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            section = if h.starts_with("Hair") {
+                "hair"
+            } else if h.starts_with("Clothes") {
+                "cloth"
+            } else {
+                ""
+            };
+        }
+        if section.is_empty() {
+            continue;
+        }
+        if !in_py && line.trim() == "```python" {
+            in_py = true;
+            cur.clear();
+            continue;
+        }
+        if in_py {
+            if line.trim() == "```" {
+                in_py = false;
+                blocks.push((section.to_string(), std::mem::take(&mut cur)));
+            } else {
+                cur.push_str(line);
+                cur.push('\n');
+            }
+        }
+    }
+    assert!(
+        blocks.len() >= 4,
+        "expected >= 4 runnable python blocks under Hair/Clothes, found {}",
+        blocks.len()
+    );
+
+    // Every public `def name(` in hair_tools.py and cloth_tools.py must appear in a block.
+    let combined: String = blocks.iter().map(|(_, b)| b.as_str()).collect();
+    for file in ["hair_tools.py", "cloth_tools.py"] {
+        let src = std::fs::read_to_string(root().join("tools/blender").join(file)).unwrap();
+        for line in src.lines() {
+            if let Some(rest) = line.strip_prefix("def ") {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() && !name.starts_with('_') {
+                    assert!(
+                        combined.contains(&format!("[\"{name}\"](")),
+                        "{file}: public helper `{name}` missing from runnable SKILL.md examples"
+                    );
+                }
+            }
+        }
+    }
+
+    // Run every block verbatim in Blender in a fresh scene.
+    for (idx, (sec, code)) in blocks.iter().enumerate() {
+        let runner = format!(
+            "import bpy\nfor o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)\n{code}\nprint('SKILL_EXAMPLE_OK {sec} {idx}')\n"
+        );
+        let out = Command::new(&blender)
+            .args(["--background", "--factory-startup", "--python-expr", &runner])
+            .current_dir(root())
+            .output()
+            .expect("spawn Blender");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains(&format!("SKILL_EXAMPLE_OK {sec} {idx}")),
+            "SKILL.md {sec} block #{idx} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+}

@@ -591,6 +591,16 @@ A file given by path is baked with default options, a `models/<name>` with the m
 that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
 `scene shot --time <seconds>` draws a scene's clips at the same moment.
 
+**Intake for outside models (issue #403):** `cargo xtask model intake <file.glb> [--as prop|character] [--height <metres>] [--json]`
+measures a downloaded or generated model without touching the file or the repository: size, axis,
+scale, triangles, islands, open borders, inner faces, doubled faces, slivers (after welding),
+textures (count, size and memory per target), skeleton (joints, names, weights and the standard
+humanoid check), per-target cost and the thresholds used. It ends with one verdict and its
+one-line reason: `ready` (passes its profile as is), `far` (rigid only, with the 1080p and 240p
+distances where one pixel covers the worst defect), `clean` (repairs a script can do), `shape`
+(use the silhouette, rebuild the topology) or `no` (unusable). A character that bends is never
+`ready` without a passing bend test (`needs model bend`).
+
 ## Fake objects
 
 A fake object is a parametric placeholder model, a `*.prim.ron` file (box, sphere,
@@ -604,7 +614,9 @@ The editor creates them too (Create › Fake object, Shift+A).
 
 `tools/blender/` holds Python helpers for building assets inside Trino's limits:
 vertex-color painting (`color_tools.py`), rigid rigs and clips (`rig_tools.py`), QA renders
-(`qa_render.py`) and an exporter that checks the result with the engine's own bake
+(`qa_render.py`), automated repairs for outside models (`mesh_tools.py`: `clean(obj, weld=1e-4,
+holes=8, scale=None, reduce_to=None)` returns what it did and the two-way BVH surface movement,
+tested by `smoke_mesh.py`) and an exporter that checks the result with the engine's own bake
 (`trino_export.py`). They work from Blender's console or through an AI agent driving
 Blender.
 

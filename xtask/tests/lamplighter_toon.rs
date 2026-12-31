@@ -16,14 +16,14 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use trino_asset_pipeline::Platform;
 use trino_asset_pipeline::manifest::Manifest;
 use trino_asset_pipeline::model::bake_model;
+use trino_asset_pipeline::{Platform, decode_png, resolve_source};
 use trino_core::access::{Outline, draw_outlined};
 use trino_core::render3d::{Camera3, Light, Mesh};
 use trino_core::{
     AnimRef, ClipId, Color, DEFAULT_LIGHT, HullOutline, Mat34, Material, ModelId, ModelParams,
-    OutlineWidth, Ramp, RampBias, Renderer, Shading, ToonSurface, Transform3, Vec3,
+    OutlineWidth, Ramp, RampBias, Renderer, Shading, SpriteId, ToonSurface, Transform3, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 
@@ -72,6 +72,20 @@ fn bake_lamplighter(glb_path: &Path, outline_normals: bool) -> Vec<u8> {
     let mut opts = decl.options_for(Platform::Pc, "lamplighter");
     opts.outline_normals = outline_normals;
     bake_model(glb_path, &opts).unwrap()
+}
+
+/// Upload the PC lamplighter's default texture (when declared in manifest.toml).
+fn upload_lamplighter_texture(r: &mut PcRenderer) {
+    let assets = root().join("assets");
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    if let Some(tex) = &manifest.models["lamplighter"].texture
+        && let Some(short) = tex.strip_prefix("sprites/")
+        && let Some(sdecl) = manifest.sprites.get(short)
+    {
+        let src = resolve_source(&assets, Platform::Pc, &sdecl.file).unwrap();
+        let (w, h, rgba) = decode_png(&src).unwrap();
+        r.upload_sprite(SpriteId::from_path(tex), w, h, &rgba);
+    }
 }
 
 fn find_blender() -> Option<PathBuf> {
@@ -475,6 +489,7 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
     );
     r.upload_mesh(LAMP_OWN, own_blob);
     r.upload_mesh(LAMP_SPHERE, sphere_blob);
+    upload_lamplighter_texture(&mut r);
 
     // Front-on head close-up camera.
     let cam = Camera3 {
@@ -486,8 +501,8 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
     let bg = Color::rgb(196, 204, 210);
     let idle = Some(AnimRef::new(ClipId::from_name("idle"), 0.0));
 
-    // Exact unlit skin mask on the face's front (`SKIN = (222, 168, 132)` in
-    // `lamplighter.py`), clipped above the chin/neck border (bottom 15% of cell)
+    // Unlit skin mask on the face's front (accepting soft blush and baked AO
+    // around `SKIN = (222, 168, 132)`), clipped above the chin/neck border
     // and restricted to the largest connected face skin region.
     r.begin_frame(bg);
     r.set_camera(&cam);
@@ -511,9 +526,11 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
     for y in 0..chin_cut {
         for x in 0..cw {
             let px = &unlit[((y * cw + x) * 4) as usize..][..4];
-            if px[0].abs_diff(skin[0]) <= 4
-                && px[1].abs_diff(skin[1]) <= 4
-                && px[2].abs_diff(skin[2]) <= 4
+            if px[0].abs_diff(skin[0]) <= 36
+                && px[1].abs_diff(skin[1]) <= 36
+                && px[2].abs_diff(skin[2]) <= 36
+                && px[0] > px[1] + 24
+                && px[1] > px[2] + 14
             {
                 raw_skin[(y * cw + x) as usize] = true;
             }
@@ -550,10 +567,14 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
         soft: 0.02,
         bias: RampBias::None,
     };
-    let skin_f = skin.map(|c| c as f32 / 255.0);
-    let lit_rgb = ramp.shade(skin_f, 1.0).map(|c| c * 255.0);
-    let shd_rgb = ramp.shade(skin_f, 0.0).map(|c| c * 255.0);
-    let is_shaded = |px: &[u8]| {
+    let is_shaded = |px: &[u8], base: &[u8]| {
+        let bf = [
+            base[0] as f32 / 255.0,
+            base[1] as f32 / 255.0,
+            base[2] as f32 / 255.0,
+        ];
+        let lit_rgb = ramp.shade(bf, 1.0).map(|c| c * 255.0);
+        let shd_rgb = ramp.shade(bf, 0.0).map(|c| c * 255.0);
         let d_lit: f32 = (0..3).map(|c| (px[c] as f32 - lit_rgb[c]).powi(2)).sum();
         let d_shd: f32 = (0..3).map(|c| (px[c] as f32 - shd_rgb[c]).powi(2)).sum();
         d_shd < d_lit
@@ -618,7 +639,7 @@ fn lamplighter_cheek_shadow_8_lights_sheet() {
             let mut shaded_face = vec![false; (cw * ch) as usize];
             let mut shaded_cheek = vec![false; (cw * ch) as usize];
             for i in 0..(cw * ch) as usize {
-                if face_mask[i] && is_shaded(&img[i * 4..i * 4 + 4]) {
+                if face_mask[i] && is_shaded(&img[i * 4..i * 4 + 4], &unlit[i * 4..i * 4 + 4]) {
                     shaded_face[i] = true;
                     if cheek_mask[i] {
                         shaded_cheek[i] = true;
@@ -689,6 +710,7 @@ fn lamplighter_toon_vs_plain_1080p() {
 
     r.upload_mesh(LAMP_OWN, bake_lamplighter(&own_glb, false));
     r.upload_mesh(LAMP_SPHERE, bake_lamplighter(&toon_glb, true));
+    upload_lamplighter_texture(&mut r);
     let manifest = Manifest::load(&root().join("assets/manifest.toml")).unwrap();
     if let Some(gdecl) = manifest.models.get("ground") {
         let gfile = root().join("assets/shared").join(&gdecl.file);

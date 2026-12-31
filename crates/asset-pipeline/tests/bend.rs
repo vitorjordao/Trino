@@ -625,12 +625,18 @@ fn a_models_settings_need_a_reason_and_change_no_baked_byte() {
     let bake = |m: &Manifest| {
         bake_model(&file, &m.models["arm"].options_for(Platform::Pc, "arm")).unwrap()
     };
-    let plain = bake(&manifest("").unwrap());
+    let plain_manifest = manifest("").unwrap();
+    let plain = bake(&plain_manifest);
     let own = manifest(
         "bend = { pairs = [[\"skin\", \"*Hand\"]], airborne = [\"jump\"], limits = { reason = \"a stump\", min_width_ratio = 0.2 } }",
     )
     .unwrap();
     assert_eq!(bake(&own), plain);
+    // Constant Debug output keeps the bake record hash identical (no re-bakes).
+    assert_eq!(
+        format!("{:?}", own.models["arm"]),
+        format!("{:?}", plain_manifest.models["arm"])
+    );
 
     let decl = own.models["arm"].bend.as_ref().unwrap();
     let opts = BendOptions::default().with_decl(decl);
@@ -815,4 +821,62 @@ fn the_whole_test_of_a_character_fits_in_ci() {
             .collect::<Vec<_>>()
     };
     assert_eq!(rows(&one), rows(&r));
+}
+
+#[test]
+fn helper_joints_run_in_range_poses() {
+    // A forearm with a mid-twist helper joint (`twist_mid`) weighted in the middle.
+    // Twisting `leftLowerArm` by 140 deg splits into two 70 deg twists when the
+    // baked `HLPR` rule runs, preserving cross-section area well above the unhelped
+    // 140 deg twist.
+    let mut skin = Skin::new("skin");
+    let rings: Vec<(f32, Weights)> = [
+        (0.05, vec![(0, 1.0)]),
+        (0.70, vec![(0, 1.0)]),
+        (0.85, vec![(0, 0.5), (2, 0.5)]),
+        (1.00, vec![(2, 1.0)]),
+        (1.15, vec![(2, 0.5), (1, 0.5)]),
+        (1.30, vec![(1, 1.0)]),
+        (1.95, vec![(1, 1.0)]),
+    ]
+    .into_iter()
+    .collect();
+    skin.tube([0.0; 3], 0, 0.1, 24, Ends::Closed, &rings);
+    let rig = Rig {
+        joints: vec![
+            ("leftUpperArm", None, [0.0; 3]),
+            ("leftLowerArm", Some(0), [1.0, 0.0, 0.0]),
+            ("twist_mid", Some(0), [1.0, 0.0, 0.0]),
+            ("leftHand", Some(1), [2.0, 0.0, 0.0]),
+        ],
+        skins: vec![skin],
+        clips: Vec::new(),
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("helped.gltf");
+    rig.write(&path);
+
+    let without = BendInput::bake(&path, &smooth(Platform::Pc)).unwrap();
+    let mut with_opts = smooth(Platform::Pc);
+    with_opts.helpers.insert(
+        "twist_mid".into(),
+        trino_asset_pipeline::model::HelperDecl::Twist {
+            from: "leftLowerArm".into(),
+            axis: "x".into(),
+            share: 0.5,
+        },
+    );
+    let with = BendInput::bake(&path, &with_opts).unwrap();
+
+    let bend = only("leftLowerArm", "Twist", 140.0, "Twist");
+    let a_without = joint(&analyze(&without, &bend).unwrap(), "leftLowerArm")
+        .area_ratio
+        .unwrap();
+    let a_with = joint(&analyze(&with, &bend).unwrap(), "leftLowerArm")
+        .area_ratio
+        .unwrap();
+    assert!(
+        a_with > a_without + 0.35,
+        "helper must preserve area in ROM twist: with={a_with:.3}, without={a_without:.3}"
+    );
 }

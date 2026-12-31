@@ -335,9 +335,10 @@ pub struct ModelDecl {
     pub joint_bounds: bool,
     /// Deformation check settings (`cargo xtask model bend`, issue #393):
     /// part pairs, optional ROM file, and limit overrides with a mandatory
-    /// `reason`. Never read by the model bake (changes zero baked bytes).
+    /// `reason`. Never read by the model bake (changes zero baked bytes and
+    /// keeps the bake record via constant `Debug` output).
     #[serde(default)]
-    pub bend: Option<crate::bend::BendDecl>,
+    pub bend: crate::bend::InspectBend,
     /// Inspect-only topology profile and exceptions (issue #392):
     /// `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`.
     /// Read only by `model inspect`; never changes baked bytes or the bake
@@ -718,7 +719,7 @@ impl Manifest {
             .and_then(|_| manifest.check_memory())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for (name, m) in &manifest.models {
-            if let Some(bend) = &m.bend {
+            if let Some(bend) = m.bend.as_ref() {
                 bend.validate()
                     .map_err(|e| format!("{}: model `{name}`: bend: {e}", path.display()))?;
             }

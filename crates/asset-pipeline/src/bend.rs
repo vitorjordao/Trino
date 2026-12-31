@@ -33,6 +33,29 @@ use skeleton::{BodyFrame, Limb, SkelRest, derive_axis, room_to_up};
 const NOTE: &str = "poses made by game code (IK, look-at, ragdolls: `push_joint_pose`) are not \
                     tested here";
 
+/// Wrapper for [`ModelDecl::bend`](crate::manifest::ModelDecl) whose `Debug`
+/// output is constant so adding or editing `[models.<name>] bend = { .. }`
+/// never changes baked bytes or invalidates the bake record.
+#[derive(Clone, Default, Deserialize, PartialEq)]
+#[serde(transparent)]
+pub struct InspectBend(pub Option<BendDecl>);
+
+impl InspectBend {
+    pub fn as_ref(&self) -> Option<&BendDecl> {
+        self.0.as_ref()
+    }
+
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+}
+
+impl std::fmt::Debug for InspectBend {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InspectBend")
+    }
+}
+
 /// A model's own settings (`[models.<name>] bend = { .. }`). The bake never
 /// reads them: they change no baked byte.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
@@ -396,6 +419,12 @@ fn verdict(ok: bool) -> &'static str {
     if ok { "ok  " } else { "FAIL" }
 }
 
+fn mat_moved(a: &Mat34, b: &Mat34) -> bool {
+    a.m.iter()
+        .zip(&b.m)
+        .any(|(ra, rb)| ra.iter().zip(rb).any(|(x, y)| (x - y).abs() > 1e-5))
+}
+
 impl BendReport {
     pub fn text(&self) -> String {
         let mut s = format!(
@@ -729,23 +758,25 @@ fn advice(j: &JointBend, l: &BendLimits, weights: usize) -> String {
         MotionKind::Bend => l.min_width_ratio,
         MotionKind::Twist => l.min_area_ratio,
     };
+    let mut helper_advised = false;
     if let Some(got) = got.filter(|_| thin) {
         out.push(if weights == 1 {
             "smooth weights (this bake has one per vertex)".into()
         } else if got < j.floor - 0.05 {
             "weights: thinner than an even blend, spread them along the limb".into()
         } else if j.floor < least {
+            helper_advised = true;
             "helper joint: the floor is under the limit, loops can't pass it".into()
         } else {
             "more loops".into()
         });
     }
     if j.flipped_tris > l.max_flipped_tris || j.bad_tris > l.max_bad_tris {
-        out.push(if weights == 1 {
-            "a rigid part per bone, or smooth weights".into()
-        } else {
-            "more loops at the crease, or softer weights".into()
-        });
+        if weights == 1 {
+            out.push("a rigid part per bone, or smooth weights".into());
+        } else if !helper_advised {
+            out.push("more loops at the crease, or softer weights".into());
+        }
     }
     if j.tear > l.max_tear {
         out.push("the same weights on both sides of the seam".into());
@@ -889,8 +920,15 @@ pub fn analyze(input: &BendInput, opts: &BendOptions) -> Result<BendReport, Stri
         match &t.pose {
             Pose::Turn { turns, .. } => {
                 subject.skel.turned(turns, &mut world);
+                mesh.apply_helpers(&mut world[..count]);
                 let joints: Vec<usize> = turns.iter().map(|t| t.0).collect();
-                let moving = subject.rest.moved_by(&subject.skel.under(&joints));
+                let mut active = subject.skel.under(&joints);
+                for (j, on) in active.iter_mut().enumerate().take(count) {
+                    if !*on && mat_moved(&world[j], &subject.skel.world[j]) {
+                        *on = true;
+                    }
+                }
+                let moving = subject.rest.moved_by(&active);
                 mesh.with_joints(&world[..count], sphere)
                     .pose(None, &mut skin);
                 subject.measure(&mesh, &skin, &joints, Some(&moving), picture)

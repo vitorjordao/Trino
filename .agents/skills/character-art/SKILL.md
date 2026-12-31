@@ -31,7 +31,7 @@ export, the console budgets and the manifest; this skill owns the shape.
 | 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`, then `cargo xtask model bend <models/x> --platform <p> --sheet out.png` |
 | 6. Hair, clothes | Built around the body, never through it | `gap` (measure_tools); `model bend`'s crossings in every clip |
 | 7. Color | UVs, paint, vertex colors | Pictures beside the sheet |
-| 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology` |
+| 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology --strict --profile bends` |
 | 9. In the game | The real light, distance and clips | `cargo xtask scene shot <scene> --platform <p>` |
 
 **Stop at the two gates in bold.** Put the part in review
@@ -56,9 +56,10 @@ rep = ns["quad_report"](o)                                # verts, quads, faces,
   look like the same doll are a failure: change the table (heights, widths, eye size),
   then the surface, then what they wear.
 - Heights and widths come from the sheet: `proportions_from(landmarks, build="adult", **over)`.
-  Then ask, don't judge by eye: `compare(objs, model_sheet("art/<name>/sheet.json"), exclude=["hair", "coat"])`
+  Load `ref_tools.py` and ask, don't judge by eye: `compare(objs, model_sheet("art/<name>/sheet.json"), exclude=["hair", "coat"])`
   answers `shoulders 3.1 cm too wide (front)`; `overlay` draws both outlines. Mark `loose: true`
-  on what the drawing cheats on, or a correct model is "fixed" into a wrong one.
+  on what the drawing cheats on, or a correct model is "fixed" into a wrong one. `measure_tools.py`
+  takes and returns **centimetres**, not metres.
 - References: only our own drawings, or images whose license allows it, enter the repository.
   Others may be studied; never commit, trace or send them to a generator.
 - Its faces are named (attribute `region`, names in `o["trino_regions"]`) and its joints are
@@ -196,11 +197,14 @@ swing = ns["tail_follow"](arm, acts["run"], J, t, margin=0.022, hang=0.55)
 Load after `body_tools.py` into the same namespace (`ns`).
 
 ```python
-for f in ("body_tools.py", "face_tools.py"):
+ns = {}
+for f in ("body_tools.py", "rig_tools.py", "cloth_tools.py", "face_tools.py"):
     exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
 t = ns["proportions"]("adult")
 b = ns["body"](t, tier="full")
+arm = ns["humanoid"](b, tier="full")                               # gives `b` the "head" group that `face_bind` splits
 J = ns["face_joints"](t)                                           # 21 joints (jaw, lids, brows, cheeks, lips)
+ns["add_joints"](arm, J)
 ns["face_bind"](b, t)                                              # splits vertex group "head" (<= 4 weights)
 P = ns["face_poses"](t)                                            # 13 poses: blink_l/r, brow_up/down, joy, anger, sorrow, surprise, a/i/u/e/o
 posed = ns["face_pose"](b, t, {"joy": 1.0}, look=(0.0, 0.0))       # preview copy without armature
@@ -272,11 +276,13 @@ leaves of it (`cos(θ/2)`, squared for a twist).
 |---|---|
 | Wide enough, but the crease folds | More rings, nearer the inside of the bend |
 | Thinner than the floor | Weights: a wider blend along the limb, equal across a seam |
-| The floor itself is under the limit (elbow at 150°, forearm turned 85°) | A helper joint (`humanoid_helpers`): more rings can't pass the floor |
+| The floor itself is under the limit (elbow at 150°, forearm turned 85°) | A helper joint (`humanoid(b, tier="full", helpers=True)` + `humanoid_helpers = true` in the manifest): more rings can't pass the floor |
 | The design or the tier can't meet it (a rigid N64 coat opens when it sits) | `bend.limits` with its `reason`; `airborne` for clips that leave the ground |
 
 A limit set to what was measured keeps a model from getting worse. It does not say it is good:
-look at the sheet.
+look at the sheet. For non-humanoids, pass `--range <creature.rom.ron>` (format in
+`crates/asset-pipeline/src/bend/humanoid.rom.ron`), because the default humanoid range skips
+non-VRM joints.
 
 ## Color (`tools/blender/paint_tools.py`)
 
@@ -371,3 +377,14 @@ decimation cuts exactly the loops that hold the bends.
   fails `cargo xtask blender smoke`).
 - Judge in the engine, not only in Blender: `scene shot` showed a fringe over the brows and
   a face without features that Blender's light had made look finished.
+- `topo_check` defaults to X=0 mirror symmetry and a 10 % whole-body pole cap: pass
+  `plan={"uneven": True}` on a single-sided part (a left hand, one leg), and expect a
+  standalone 5-finger hand to sit near ~13 % poles until joined to a body.
+- Standalone `.glb` files checked with `model inspect --topology` default to profile `rigid`
+  (or `prop`): pass `--strict --profile bends` for a skinned part.
+- Keep the rings before and after a hinge at least the limb's inner radius from the joint
+  center: closer rings fold inner-crease triangles across the joint plane at 90°+ even with
+  three rings (seen on finger MCPs and a quadruped elbow).
+- Snap only the bottom sole vertices to `z = 0` and keep the side-wall vertices raised:
+  clamping whole paw/foot rings under 1 cm collapses consecutive rings onto one line and
+  creates sliver triangles.

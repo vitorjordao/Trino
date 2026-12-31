@@ -244,10 +244,11 @@ whose shadow breaks into two pieces at 0, 90 and 270 degrees. Bottom: a sphere's
 face, one edge at every light.
 
 The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m,
-as is that of today's `access::Outline`. Around the silhouette it is not even: from 4 to 7 px at
-2 m and from 3 to 11 px at 20 m (10th to 90th percentile), thickest in corners such as the
-armpit and between the legs. Today's outline goes from 2 to 11 px at 2 m, and misses the
-underside of the arm. (`xtask/tests/lamplighter_toon.rs`)
+as is that of today's `access::Outline`. Around the silhouette, measured
+across the line (10th to 90th percentile), it goes from 3 to 5 px at 2 and 4 m, and from 3 to 8 px
+at 14 and 20 m, where gaps narrower than the line (fingers, the strap) close. `access::Outline`
+beside it goes from 1 to 11 px at 2 m: it grows from one point, so an arm held out gets it on one
+side only.
 
 ## Cutout hair vs. solid locks (#398)
 

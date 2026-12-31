@@ -204,32 +204,37 @@ fn lamplighter_outline_width_varies_under_25_percent_from_2m_to_20m() {
         px[0].abs_diff(bg.r) <= 3 && px[1].abs_diff(bg.g) <= 3 && px[2].abs_diff(bg.b) <= 3
     };
 
-    // Measure horizontal run length of the outer silhouette outline across every
-    // scanline hitting the character (both torso/legs and outstretched arm).
+    // The line's width across itself, at every pixel of the character that
+    // touches it: the distance to the nearest pixel of the background. A run
+    // along the row reads a slanted edge as a thicker line. Only where the way
+    // there is all line: a line inside the character has no width to compare.
     let measure = |img: &[u8]| -> (f32, f32, f32, usize) {
+        const REACH: i32 = 14;
+        let px = |x: i32, y: i32| &img[((y * w as i32 + x) * 4) as usize..][..4];
         let mut widths = Vec::new();
-        for y in 0..h {
-            let row = |x: u32| &img[((y * w + x) * 4) as usize..][..4];
-            let Some(first) = (0..w).find(|&x| !is_bg(row(x))) else {
-                continue;
-            };
-            let Some(last) = (0..w).rev().find(|&x| !is_bg(row(x))) else {
-                continue;
-            };
-            if last <= first + 4 {
-                continue;
-            }
-            let span = (last - first) as usize;
-            let left_run = (first..=last).take_while(|&x| is_line(row(x))).count();
-            let right_run = (first..=last)
-                .rev()
-                .take_while(|&x| is_line(row(x)))
-                .count();
-            if left_run > 0 && left_run < span / 2 {
-                widths.push(left_run as f32);
-            }
-            if right_run > 0 && right_run < span / 2 {
-                widths.push(right_run as f32);
+        for y in REACH..h as i32 - REACH {
+            for x in REACH..w as i32 - REACH {
+                let here = px(x, y);
+                let beside = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+                if is_bg(here)
+                    || is_line(here)
+                    || !beside.iter().any(|&(i, j)| is_line(px(x + i, y + j)))
+                {
+                    continue;
+                }
+                let near = (-REACH..=REACH)
+                    .flat_map(|j| (-REACH..=REACH).map(move |i| (i, j)))
+                    .filter(|&(i, j)| is_bg(px(x + i, y + j)))
+                    .min_by_key(|&(i, j)| i * i + j * j);
+                let Some((i, j)) = near else { continue };
+                let steps = i.abs().max(j.abs());
+                let line_only = (1..steps).all(|k| {
+                    let at = |d: i32| (d as f32 * k as f32 / steps as f32).round() as i32;
+                    is_line(px(x + at(i), y + at(j)))
+                });
+                if line_only && i * i + j * j <= REACH * REACH {
+                    widths.push(((i * i + j * j) as f32).sqrt() - 1.0);
+                }
             }
         }
         assert!(!widths.is_empty(), "no outline edges measured");
@@ -321,6 +326,14 @@ fn lamplighter_outline_width_varies_under_25_percent_from_2m_to_20m() {
         let hm = measure(&hull_img);
         let ha = measure_arm(&hull_img);
         hull_medians.push(hm.0);
+        // Around the body, a pixel to each side of the 4 asked for. Farther off
+        // the line closes gaps narrower than itself (fingers, the strap).
+        assert!(
+            dist > 4.0 || (hm.1 >= 2.9 && hm.2 <= 5.1),
+            "at {dist} m the line goes from {} to {} px around the character",
+            hm.1,
+            hm.2
+        );
 
         // 2. access::Outline beside it (same 4 px target, scaled about bounding sphere)
         let ring = Outline::new(line_c, Vec3::new(0.0, 0.95, 0.0), 1.05).with_pixels(4.0);

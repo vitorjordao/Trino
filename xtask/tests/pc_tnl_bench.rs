@@ -398,15 +398,15 @@ fn cutout_hair_cost() {
         if let Some(path) = std::env::var_os("PATH") {
             at.extend(std::env::split_paths(&path).map(|d| d.join(&exe)));
         }
-        if let Some(home) = std::env::var_os("HOME") {
-            if let Ok(entries) = std::fs::read_dir(Path::new(&home).join(".local/opt")) {
-                for e in entries.flatten() {
-                    let p = e.path();
-                    if p.file_name()
-                        .is_some_and(|n| n.to_string_lossy().starts_with("blender"))
-                    {
-                        at.push(p.join(&exe));
-                    }
+        if let Some(home) = std::env::var_os("HOME")
+            && let Ok(entries) = std::fs::read_dir(Path::new(&home).join(".local/opt"))
+        {
+            for e in entries.flatten() {
+                let p = e.path();
+                if p.file_name()
+                    .is_some_and(|n| n.to_string_lossy().starts_with("blender"))
+                {
+                    at.push(p.join(&exe));
                 }
             }
         }
@@ -441,7 +441,13 @@ for kind in ("locks", "cards"):
     ns["export_glb"]([h.name], os.path.join(out_dir, f"hair_{kind}.glb"), animations=False)
 "#;
     let st = Command::new(&blender)
-        .args(["--background", "--factory-startup", "--python-expr", py, "--"])
+        .args([
+            "--background",
+            "--factory-startup",
+            "--python-expr",
+            py,
+            "--",
+        ])
         .arg(root())
         .arg(tmp.path())
         .status()
@@ -516,8 +522,14 @@ for kind in ("locks", "cards"):
     };
     let locks_tmdl = bake_model(&tmp.path().join("hair_locks.glb"), &locks_opts).unwrap();
     let cards_tmdl = bake_model(&tmp.path().join("hair_cards.glb"), &cards_opts).unwrap();
-    let locks_tris = trino_core::Mesh::from_tmdl(&locks_tmdl).unwrap().index_count / 3;
-    let cards_tris = trino_core::Mesh::from_tmdl(&cards_tmdl).unwrap().index_count / 3;
+    let locks_tris = trino_core::Mesh::from_tmdl(&locks_tmdl)
+        .unwrap()
+        .index_count
+        / 3;
+    let cards_tris = trino_core::Mesh::from_tmdl(&cards_tmdl)
+        .unwrap()
+        .index_count
+        / 3;
     let locks_id = ModelId(9101);
     let cards_id = ModelId(9102);
     r.upload_mesh(locks_id, locks_tmdl);
@@ -539,7 +551,9 @@ for kind in ("locks", "cards"):
         has_timer,
         opaque_px as f64 / (aw * ah) as f64 * 100.0
     );
-    println!("| Kind | Distance | Tris | GPU median (us) | GPU p95 (us) | Wall avg (ms) | Wall p99 (ms) | Covered px |");
+    println!(
+        "| Kind | Distance | Tris | GPU median (us) | GPU p95 (us) | Wall avg (ms) | Wall p99 (ms) | Covered px |"
+    );
     println!("|---|---:|---:|---:|---:|---:|---:|---:|");
 
     let target = Vec3::new(0.0, 1.62, 0.0);
@@ -589,7 +603,9 @@ for kind in ("locks", "cards"):
             }
             let covered = r
                 .read_offscreen()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|px| px[0] != bg.r || px[1] != bg.g || px[2] != bg.b)
                 .count();
             assert!(covered > 20, "{label} at {dist} m drew nothing");

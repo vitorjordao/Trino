@@ -406,6 +406,7 @@ fn art_tools_pass_in_blender() {
 /// - `model inspect --topology` on each exported `.glb`,
 /// - `trino_asset_pipeline::bend::analyze` through `RomSpec::humanoid()` with
 ///   `rig_tools` weights (#395) and `humanoid_helpers` on `full`,
+///
 /// holding every limit tabulated in `docs/art/body/README.md`.
 #[test]
 #[ignore = "needs Blender"]
@@ -516,7 +517,13 @@ for build in ns["BUILDS"]:
 open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dumps(report))
 "#;
     let out = Command::new(&blender)
-        .args(["--background", "--factory-startup", "--python-expr", py, "--"])
+        .args([
+            "--background",
+            "--factory-startup",
+            "--python-expr",
+            py,
+            "--",
+        ])
         .arg(root())
         .arg(tmp.path())
         .output()
@@ -567,8 +574,12 @@ open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dum
         }
         matches!(
             (tier, part, check, region),
-            ("full", "hand", "poles_ratio" | "poles_high_valence", "palm_l")
-                | ("full", "arm", "joint_loops", "leftUpperArm")
+            (
+                "full",
+                "hand",
+                "poles_ratio" | "poles_high_valence",
+                "palm_l"
+            ) | ("full", "arm", "joint_loops", "leftUpperArm")
                 | ("full", "leg", "joint_loops", "leftUpperLeg")
                 | ("low", "hand", "poles_ratio", "palm_l")
                 | ("low", "leg", "joint_loops", "leftUpperLeg")
@@ -657,7 +668,11 @@ open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dum
                 let open = checks.iter().filter(|&&c| c == "open-borders").count();
                 let islands = checks.iter().filter(|&&c| c == "islands").count();
                 let slivers = checks.iter().filter(|&&c| c == "slivers").count();
-                let want_islands = if tier == "full" && part == "head" { 2 } else { 0 };
+                let want_islands = if tier == "full" && part == "head" {
+                    2
+                } else {
+                    0
+                };
                 let max_slivers = if tier == "full" && part == "head" {
                     2
                 } else if tier == "full" && part == "foot" && b == "chibi" {
@@ -826,7 +841,12 @@ fn character_art_skill_hair_and_cloth_examples_run_as_written() {
             "import bpy\nfor o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)\n{code}\nprint('SKILL_EXAMPLE_OK {sec} {idx}')\n"
         );
         let out = Command::new(&blender)
-            .args(["--background", "--factory-startup", "--python-expr", &runner])
+            .args([
+                "--background",
+                "--factory-startup",
+                "--python-expr",
+                &runner,
+            ])
             .current_dir(root())
             .output()
             .expect("spawn Blender");

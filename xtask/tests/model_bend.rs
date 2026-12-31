@@ -128,7 +128,10 @@ fn lamplighter_coat_clears_legs_through_clips_and_crossfades() {
         "--pair",
         "cloth_coat_*:rightLowerLeg",
     ];
-    for (model, platform) in [("models/lamplighter", "pc"), ("models/lamplighter_3ds", "3ds")] {
+    for (model, platform) in [
+        ("models/lamplighter", "pc"),
+        ("models/lamplighter_3ds", "3ds"),
+    ] {
         let mut args = vec![model, "--platform", platform];
         args.extend_from_slice(&pairs);
         let v = json(&args);

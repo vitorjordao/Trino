@@ -418,11 +418,11 @@ fn ready_made_rules_follow_the_standard_axes() {
 #[test]
 fn base_body_elbow_keeps_width_limit_with_humanoid_helpers() {
     use std::path::Path;
+    use trino_asset_pipeline::SkinBudget;
     use trino_asset_pipeline::bend::{
         BendInput, BendLimits, BendMode, BendOptions, MotionKind, RomAxis, RomJointRange, RomSpec,
         analyze,
     };
-    use trino_asset_pipeline::SkinBudget;
 
     let glb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/base_body_elbow.glb");
     let bake = |helpers: bool| {

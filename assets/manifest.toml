@@ -894,6 +894,7 @@ live = true
 
 [models.lamplighter]
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "150 deg elbow and 140 deg knee reach the LBS floor with helpers; open garment borders shift up to 11 mm in sit; fine finger and coat creases fold", min_width_ratio = 0.34, min_area_ratio = 0.33, max_flipped_tris = 70, max_bad_tris = 95, max_tear = 0.012 } }
 file = "models/lamplighter/lamplighter.glb"
 mirror_x = true
 skinning = "smooth4"
@@ -919,6 +920,7 @@ legs = [
 
 [models.lamplighter_3ds]
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "decimated 2-weight 3DS mesh has no helper joints; 140 deg knee sits at 0.50 width / 0.38 area and coarse creases fold up to 9 tris", min_width_ratio = 0.49, min_area_ratio = 0.37, max_flipped_tris = 10, max_bad_tris = 36 } }
 file = "models/lamplighter/lamplighter_3ds.glb"
 mirror_x = true
 skinning = "smooth"
@@ -930,6 +932,7 @@ groups = ["lamplighter"]
 
 [models.lamplighter_n64]
 topology = { profile = "rigid", allow = ["open-borders"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "rigid N64 coat side panels follow the thighs separately from the back panel on hips, opening the coat slit up to 0.50 m in sit", max_tear = 0.52 } }
 file = "models/lamplighter/lamplighter_n64.glb"
 mirror_x = true
 anim_fps = 20
@@ -941,6 +944,7 @@ groups = ["lamplighter"]
 # The N64's far step of its LOD.
 [models.lamplighter_n64_far]
 topology = { profile = "rigid", allow = ["open-borders"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "rigid N64 far-LOD coat side panels follow the thighs separately from the back panel on hips, opening the coat slit up to 0.47 m in run", max_tear = 0.48 } }
 file = "models/lamplighter/lamplighter_n64_far.glb"
 mirror_x = true
 anim_fps = 20

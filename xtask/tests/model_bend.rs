@@ -27,11 +27,11 @@ fn json(args: &[&str]) -> Value {
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&o.stderr)))
 }
 
-/// A knee of the strider, bent `deg` degrees.
-fn knee(dir: &Path, deg: f32) -> String {
-    let path = dir.join("strider.rom.ron");
+/// An elbow bent `deg` degrees.
+fn elbow(dir: &Path, deg: f32) -> String {
+    let path = dir.join("elbow.rom.ron");
     let text = format!(
-        "(version: 1, joints: [(joint: \"shin_l\", axis: LocalX, min_deg: 0.0, max_deg: {deg:.1}, kind: Bend)])\n"
+        "(version: 1, joints: [(joint: \"leftLowerArm\", axis: Hinge, min_deg: 0.0, max_deg: {deg:.1}, kind: Bend)])\n"
     );
     std::fs::write(&path, text).unwrap();
     path.display().to_string()
@@ -69,10 +69,11 @@ fn a_declared_model_is_bent_through_its_clips() {
 #[test]
 fn a_range_of_its_own_a_sheet_and_strict() {
     let dir = tempfile::tempdir().unwrap();
-    let range = knee(dir.path(), 120.0);
+    let range = elbow(dir.path(), 150.0);
     let sheet = dir.path().join("out/sheet.png");
     let sheet_arg = sheet.display().to_string();
-    let args = ["models/strider", "--range", &range, "--sheet", &sheet_arg];
+    let file = "assets/shared/models/lamplighter/lamplighter.glb";
+    let args = [file, "--range", &range, "--sheet", &sheet_arg];
     let o = bend(&args);
     let text = String::from_utf8_lossy(&o.stdout).into_owned();
     assert!(
@@ -80,7 +81,7 @@ fn a_range_of_its_own_a_sheet_and_strict() {
         "a fault is a report, not an error: {text}"
     );
     assert!(
-        text.contains("shin_l") && text.contains("FAIL") && text.contains("->"),
+        text.contains("leftLowerArm") && text.contains("FAIL") && text.contains("->"),
         "{text}"
     );
     assert!(!text.contains("clip `"), "the range alone: {text}");
@@ -89,9 +90,28 @@ fn a_range_of_its_own_a_sheet_and_strict() {
     let o = bend(&[&args[..], &["--strict"]].concat());
     assert!(!o.status.success(), "--strict");
 
-    let gentle = knee(dir.path(), 4.0);
-    let o = bend(&["models/strider", "--range", &gentle, "--strict"]);
+    let gentle = elbow(dir.path(), 4.0);
+    let o = bend(&[file, "--range", &gentle, "--strict"]);
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stdout));
+}
+
+#[test]
+fn lamplighter_passes_on_every_target() {
+    for (model, platform) in [
+        ("models/lamplighter", "pc"),
+        ("models/lamplighter", "web"),
+        ("models/lamplighter_3ds", "3ds"),
+        ("models/lamplighter_n64", "n64"),
+        ("models/lamplighter_n64_far", "n64"),
+    ] {
+        let o = bend(&[model, "--platform", platform, "--strict"]);
+        let text = String::from_utf8_lossy(&o.stdout);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert!(
+            o.status.success(),
+            "{model} on {platform} failed --strict:\n{text}\n{err}"
+        );
+    }
 }
 
 #[test]

@@ -97,7 +97,9 @@ def main():
     now = intake(export(o, "mesh_clean.glb"))
     gate("mesh_ready", now["verdict"] == "ready", now["reason"])
     gate("mesh_did", len(r["did"]) == 5, r["did"])
-    gate("mesh_moved", 0.0 < r["moved"] < 1e-4 and 0.0 < r["filled"] < 0.01 and 0.009 < r["dropped"] < 0.011,
+    # A deleted quad on an r=0.5, v=32 sphere is ~0.049 m tall (centre ~0.025 m from its border);
+    # an r=0.005 speck has bounding-box diagonal 0.01 * sqrt(3) ~= 0.0173 m.
+    gate("mesh_moved", 0.0 < r["moved"] < 1e-4 and 0.02 < r["filled"] < 0.03 and 0.015 < r["dropped"] < 0.02,
          {k: r[k] for k in ("moved", "filled", "dropped")})
     # What the vertices carried is still where it was, on the patch too, and the light falls on
     # the outside of every face.

@@ -56,12 +56,20 @@ def clean(obj, weld=1e-4, holes=8, scale=None, reduce_to=None):
     _face_out(bm, did)
     if reduce_to is not None:
         _reduce(bm, reduce_to, did)
-        patch = bm.faces.layers.int["trino_patch"]  # the mesh under the old one is gone
-    after = [[v.co.copy() for v in f.verts] for f in bm.faces if not f[patch]]
-    bm.faces.layers.int.remove(bm.faces.layers.int["trino_was"])
-    bm.faces.layers.int.remove(bm.faces.layers.int["trino_patch"])
+    patch = bm.faces.layers.int.get("trino_patch")
+    after = [[v.co.copy() for v in f.verts] for f in bm.faces if patch is None or not f[patch]]
+    for name in ("trino_was", "trino_patch"):
+        layer = bm.faces.layers.int.get(name)
+        if layer is not None:
+            bm.faces.layers.int.remove(layer)
     bm.to_mesh(obj.data)
     bm.free()
+    for name in ("trino_was", "trino_patch"):
+        attr = obj.data.attributes.get(name)
+        if attr is not None:
+            obj.data.attributes.remove(attr)
+    if did:
+        _clear_custom_normals(obj)
     obj.data.update()
 
     kept = [f for i, f in enumerate(before) if i not in specks]
@@ -265,7 +273,7 @@ def _face_out(bm, did):
             old = {f: f.normal.copy() for f in faces}
             bmesh.ops.recalc_face_normals(bm, faces=faces)
             turned += sum(f.normal.dot(n) < 0.0 for f, n in old.items())
-        if all(e.is_manifold for e in edges) and _volume(faces) < 0.0 and not _inside(bm, faces):
+        if all(e.is_manifold for e in edges) and _volume(faces) < 0.0 and not _mesh_inside(bm, faces):
             bmesh.ops.reverse_faces(bm, faces=faces)
             turned += len(faces)
     if turned:
@@ -277,7 +285,7 @@ def _volume(faces):
                for a, b in zip(f.verts[1:], f.verts[2:])) / 6.0
 
 
-def _inside(bm, faces):
+def _mesh_inside(bm, faces):
     """Whether the other parts wrap this one: a ray out of it crosses them an odd number of times."""
     own = set(faces)
     others = [[v.co for v in f.verts] for f in bm.faces if f not in own]
@@ -291,6 +299,18 @@ def _inside(bm, faces):
             return crossed % 2 == 1
         crossed += 1
         p = hit + way * 1e-5
+
+
+def _clear_custom_normals(obj):
+    """Drop stale split normals from an import once topology or winding has changed."""
+    attr = obj.data.attributes.get("custom_normal")
+    if attr is not None:
+        obj.data.attributes.remove(attr)
+    elif getattr(obj.data, "has_custom_normals", False):
+        with bpy.context.temp_override(
+            object=obj, active_object=obj, selected_objects=[obj], selected_editable_objects=[obj]
+        ):
+            bpy.ops.mesh.customdata_custom_splitnormals_clear()
 
 
 def _reduce(bm, target, did):
@@ -319,8 +339,10 @@ def _reduce(bm, target, did):
         m = o.modifiers.new("reduce", 'DECIMATE')
         m.ratio = max(target - 1, 1) / count()
         m.use_collapse_triangulate = True
+        dg = bpy.context.evaluated_depsgraph_get()
+        dg.update()
         smaller = bpy.data.meshes.new_from_object(
-            o.evaluated_get(bpy.context.evaluated_depsgraph_get()), preserve_all_data_layers=True)
+            o.evaluated_get(dg), preserve_all_data_layers=True, depsgraph=dg)
         bm.clear()
         bm.from_mesh(smaller)
         bpy.data.objects.remove(o)

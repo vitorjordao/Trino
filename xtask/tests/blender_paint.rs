@@ -225,7 +225,10 @@ mirror_x = true
         let slot1_verts = (0..mesh.vertex_count)
             .filter(|&i| mesh.slot(i) == 1)
             .count();
-        assert!(slot1_verts >= 4, "{logical}: slot 1 vertices = {slot1_verts}");
+        assert!(
+            slot1_verts >= 4,
+            "{logical}: slot 1 vertices = {slot1_verts}"
+        );
     }
 
     let Some(mut r) = headless(SimProfile::Native) else {
@@ -246,14 +249,34 @@ mirror_x = true
     let eye_back = Vec3::new(0.0, 0.5, -3.0);
 
     // 1. Textured PC path: sheet sRGB -> PNG sRGB -> bake -> drawn pixel.
-    let tex_front = draw_center(&mut r, ModelId::from_path("models/cs_textured"), eye_front, &unlit);
-    let tex_back = draw_center(&mut r, ModelId::from_path("models/cs_textured"), eye_back, &unlit);
+    let tex_front = draw_center(
+        &mut r,
+        ModelId::from_path("models/cs_textured"),
+        eye_front,
+        &unlit,
+    );
+    let tex_back = draw_center(
+        &mut r,
+        ModelId::from_path("models/cs_textured"),
+        eye_back,
+        &unlit,
+    );
     assert_near(tex_front, front_srgb, 4, "textured front sRGB round-trip");
     assert_near(tex_back, back_srgb, 4, "textured back sRGB round-trip");
 
     // 2. Vertex-colored path: texture -> to_vertex (linear COLOR_0) -> bake -> drawn pixel.
-    let vert_front = draw_center(&mut r, ModelId::from_path("models/cs_vertex"), eye_front, &unlit);
-    let vert_back = draw_center(&mut r, ModelId::from_path("models/cs_vertex"), eye_back, &unlit);
+    let vert_front = draw_center(
+        &mut r,
+        ModelId::from_path("models/cs_vertex"),
+        eye_front,
+        &unlit,
+    );
+    let vert_back = draw_center(
+        &mut r,
+        ModelId::from_path("models/cs_vertex"),
+        eye_back,
+        &unlit,
+    );
     assert_near(vert_front, front_srgb, 4, "to_vertex front sRGB round-trip");
     assert_near(vert_back, back_srgb, 4, "to_vertex back sRGB round-trip");
 
@@ -291,8 +314,12 @@ mirror_x = true
         for m in &loaded.models {
             r64.upload_mesh(ModelId(m.id), m.tmdl.clone());
         }
-        let n64_front =
-            draw_center(&mut r64, ModelId::from_path("models/cs_vertex"), eye_front, &unlit);
+        let n64_front = draw_center(
+            &mut r64,
+            ModelId::from_path("models/cs_vertex"),
+            eye_front,
+            &unlit,
+        );
         assert_near(n64_front, front_srgb, 6, "N64 CPU T&L to_vertex front");
     }
 }

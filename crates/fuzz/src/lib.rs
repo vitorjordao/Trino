@@ -58,7 +58,7 @@ pub const TARGETS: &[Target] = &[
         name: "tmdl",
         formats: &[
             "TMDL", "SKEL", "ANIM", "ANMC", "SKW2", "SKW4", "SLOT", "TXUV", "TXID", "BNDS", "IKCH",
-            "ROOT", "AEVT", "MRKR", "JBND", "SUBM",
+            "ROOT", "AEVT", "MRKR", "JBND", "SUBM", "HLPR", "SPRG",
         ],
         run: c::tmdl,
         max_len: 1 << 18,
@@ -170,6 +170,13 @@ pub const TARGETS: &[Target] = &[
         run: c::tang,
         max_len: 1 << 14,
         seeds: Seeds::Magic(&[b"TANG"]),
+    },
+    Target {
+        name: "tfac",
+        formats: &["TFAC"],
+        run: c::tfac,
+        max_len: 1 << 15,
+        seeds: Seeds::Committed,
     },
     Target {
         name: "tlut",

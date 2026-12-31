@@ -7,6 +7,8 @@
 mod access;
 mod agents;
 mod anim;
+mod anim_fit;
+mod art;
 mod assets_cmd;
 mod audio;
 mod blender;
@@ -15,6 +17,7 @@ mod console_groups;
 mod curve;
 mod deck;
 mod emulators;
+mod face;
 mod fbgolden;
 mod font_assets;
 mod fuzz;
@@ -24,6 +27,7 @@ mod hwtier;
 mod i18n;
 mod impostor;
 mod install;
+mod lamplighter;
 mod model;
 mod model_bend;
 mod n3ds;
@@ -209,7 +213,8 @@ commands:
                        bake a scene into no_std Rust data for games
                        (--bake-grading: its colors through post.grading)
   scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom]
-      [--camera <entity>] [--size WxH] [--out <file.png>] [--json]
+      [--camera <entity>] [--time <seconds>] [--size WxH]
+      [--out <file.png>] [--json]
                        render a scene headless: post stack before/after,
                        the consoles' baked grading and glows
   lut neutral [--size 2..64] [--out <file.png>] [--json]
@@ -314,19 +319,38 @@ commands:
   quality bench [--json]
                        the first launch's calibration on this machine: each
                        preset's frame time on the bench scene, and the pick
-  model inspect <file> [--fps N] [--once a,b] [--anim] [--json]
+  model inspect <file|models/x> [--fps N] [--once a,b] [--anim] [--topology]
+      [--strict] [--profile bends|rigid|prop] [--json]
                        bake a .glb/.gltf/.prim.ron like the engine and report
-                       tris, joints, clips, bounds, N64 budget (art gate)
+                       tris, joints, clips, bounds, topology and N64 budget
   model bend <models/x|file> [--platform p] [--clip c | --range [file]]
              [--pair a:b] [--sheet out.png] [--json] [--strict]
                        bend a baked character through a range of motion, its
                        clips and crossfades: limbs that thin (beside what
                        linear blending leaves), folds, borders that open,
                        parts that cross, feet that sink or float
+  model shot <file|models/x> [--platform pc|n64|3ds|web] [--view front,side,..]
+      [--camera x,y,z:tx,ty,tz:fov] [--size WxH] [--clip C --time S]
+      [--material M] [--background r,g,b] [--out file.png] [--json]
+                       render one model alone with the engine's renderer
+                       (headless PcRenderer), views side by side in one PNG
+  art status|check|review|approve|reopen <name> [part] [--json]
+                       model art plans under art/<name>/plan.ron: status,
+                       gates, review notes and human approvals (issue #389)
+  face check [name..] [--platform p] [--dir <project>] [--json]
+                       validate assets/art/<name>.face.ron: joints, sprites,
+                       required names, clip events and N64 cell TMEM
+  face shot <name> [--expr joy=1,a=0.5] [--look yaw,pitch] [--platform p]
+      [--size WxH] [--out x.png] [--sheet] [--dir <project>] [--json]
+                       render a face framed on the head joint (--sheet: grid)
   blender smoke [--no-render]
                        run the Blender toolkit end to end (prop + rigid
                        character -> export -> model inspect gates); skips
                        when Blender is not installed
+  blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
+                       the reference character of docs/art/lamplighter: its
+                       models, its sheet (and whether its views agree), or
+                       every picture of its page
   blender castle64 | solid-eleven [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;
@@ -697,13 +721,35 @@ fn main() -> ExitCode {
             emulators::run(&repo_root(), &rest)
         }
         (Some("blender"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`lamplighter`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             blender::run(&repo_root(), &rest)
         }
         (Some("model"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`model shot`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             // `model pose` writes into the selected project's assets.
             model::run(&project.root, &rest)
+        }
+        (Some("art"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            art::run(&project.root, &rest)
+        }
+        (Some("face"), _) => {
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
+            face::run(&project.root, &rest)
         }
         (Some("scene"), _) => {
             let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();

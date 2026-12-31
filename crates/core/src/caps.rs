@@ -169,6 +169,9 @@ pub struct Caps {
     /// time per draw, `perf::N64_COST.us_per_ik_draw`): a game turns it on
     /// for one character with `FootIk::force`.
     pub anim_ik: bool,
+    /// How a face shows ([`crate::anim::face`], issue #397): joints on the
+    /// PC and the Web, drawings on the consoles.
+    pub face_tier: crate::anim::face::FaceTier,
     /// What one pose may hold (issue #112, [`crate::anim::AnimLayers`]):
     /// layers with joint masks, and clip samples. The base N64 keeps #65's
     /// one layer of three clips; the Expansion Pak and the 3DS take two
@@ -329,6 +332,15 @@ pub struct Caps {
     /// on the consoles (and the PC's console profiles), where the call is a
     /// documented no-op.
     pub cursor_control: bool,
+    /// Do stylized toon light bands and inverted-hull outlines draw
+    /// ([`crate::toon`], issue #400, ADR 0115)? `true` on the PC's native
+    /// profile and the Web; `false` on the consoles and the PC's console
+    /// profiles, where [`crate::Renderer::toon`] returns [`crate::LayersId::NONE`].
+    pub toon: bool,
+    /// Most spring chains that move on one character
+    /// ([`crate::Renderer::pose_springs`], issue #399, ADR 0114); the model's
+    /// others stay as posed. 0 on the N64, whose limbs are rigid parts.
+    pub max_spring_chains: u8,
 }
 
 /// How a texture's texels sit in texture memory: the N64 formats the
@@ -442,6 +454,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Blob,
         stereo: false,
         anim_ik: false,
+        face_tier: crate::anim::face::FaceTier::Cells,
         anim_layers: crate::anim::AnimLayers::AREF,
         post_tier: crate::post::PostTier::Baked,
         max_planar_shadows: 2,
@@ -478,6 +491,8 @@ impl Caps {
         draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
+        toon: false,
+        max_spring_chains: 0,
     };
 
     /// An N64 with the Expansion Pak: [`Caps::N64`] with 8 MiB of RDRAM.
@@ -521,6 +536,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Planar,
         stereo: true,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Cells,
         anim_layers: crate::anim::AnimLayers {
             layers: 2,
             clips: 6,
@@ -557,6 +573,8 @@ impl Caps {
         draw_modes: false,
         sprite_filter: false,
         cursor_control: false,
+        toon: false,
+        max_spring_chains: 2,
     };
 
     /// A New Nintendo 3DS (or New 2DS XL) with the speedup on: 804 MHz, the
@@ -571,6 +589,7 @@ impl Caps {
         crowd_percent: 200,
         particle_percent: 200,
         anim_layers: crate::anim::AnimLayers::MAX,
+        max_spring_chains: 4,
         ..Caps::N3DS
     };
 
@@ -601,6 +620,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Map,
         stereo: false,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Joints,
         anim_layers: crate::anim::AnimLayers::MAX,
         post_tier: crate::post::PostTier::Full,
         max_planar_shadows: 255,
@@ -635,6 +655,8 @@ impl Caps {
         draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
+        toon: true,
+        max_spring_chains: 16,
     };
 
     /// A web browser (WebGPU, or WebGL2 where there is none; issue #47):
@@ -669,6 +691,7 @@ impl Caps {
         shadow_tier: crate::shadow::ShadowTier::Map,
         stereo: false,
         anim_ik: true,
+        face_tier: crate::anim::face::FaceTier::Joints,
         anim_layers: crate::anim::AnimLayers::MAX,
         post_tier: crate::post::PostTier::Full,
         max_planar_shadows: 255,
@@ -703,6 +726,8 @@ impl Caps {
         draw_modes: true,
         sprite_filter: true,
         cursor_control: true,
+        toon: true,
+        max_spring_chains: 16,
     };
 
     /// The same console's table for `tier`: [`Caps::N64`] ↔
@@ -729,6 +754,7 @@ impl Caps {
             crowd_percent: table.crowd_percent,
             particle_percent: table.particle_percent,
             anim_layers: table.anim_layers,
+            max_spring_chains: table.max_spring_chains,
             ..self
         }
     }
@@ -1019,6 +1045,7 @@ mod tests {
                 crowd_percent: 100,
                 particle_percent: 100,
                 anim_layers: Caps::N3DS.anim_layers,
+                max_spring_chains: Caps::N3DS.max_spring_chains,
                 ..n
             },
             Caps::N3DS

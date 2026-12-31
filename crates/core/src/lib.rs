@@ -94,6 +94,7 @@ pub mod target;
 pub mod text;
 pub mod threads;
 pub mod tilemap;
+pub mod toon;
 pub mod touch;
 pub mod trace;
 mod trig;
@@ -111,6 +112,7 @@ pub use access::{
     Captions, CvdMode, FlashMonitor, HoldToggle, HostedAccess, Outline, ScreenFlash,
 };
 pub use actions::{ActionBinding, ActionMap, pressed_button, pressed_key};
+pub use anim::face::{Expr, ExprId, Face, FaceBlob, FaceRig, FaceTier, Vowel};
 pub use anim::{AnimEvent, AnimGraph, AnimGraphInstance, EventBuf, EventId, GraphBlob, RootDelta};
 pub use ao::{AmbientOcclusion, AoQuality, AoTier};
 pub use asset::asset_id;
@@ -227,6 +229,7 @@ pub use target::RenderTarget;
 pub use text::{BitmapFont, GlyphIndex, PlacedGlyph, TextBuf};
 pub use threads::ThreadSetting;
 pub use tilemap::{TILE_SIZE, Tilemap, TilemapError};
+pub use toon::{HullOutline, OutlineWidth, Ramp, RampBias, ToonSurface};
 pub use touch::{
     MAX_TOUCHES, PointerSource, TOUCH_CAPACITY, Touch, TouchPhase, TouchPoint, TouchTracker,
 };

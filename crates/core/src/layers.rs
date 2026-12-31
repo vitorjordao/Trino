@@ -78,11 +78,17 @@ impl LayersId {
     /// No layers: the draw shows its texture alone.
     pub const NONE: LayersId = LayersId(0);
 
+    /// The bit that tells a toon surface's id from a set of layers'.
+    const TOON: u16 = 0x4000;
+
     /// The bit that tells a liquid's id from a set of layers'.
     const LIQUID: u16 = 0x8000;
 
-    /// How many sets of layers, and how many liquids, a renderer can name.
-    pub const MAX: usize = 0x7FFF;
+    /// Tag mask (top two bits).
+    const TAG: u16 = 0xC000;
+
+    /// How many sets of layers, liquids, or toon surfaces a renderer can name.
+    pub const MAX: usize = 0x3FFF;
 
     /// The id of the liquid in place `i` of a renderer's table
     /// ([`NONE`](Self::NONE) from [`MAX`](Self::MAX) on).
@@ -93,12 +99,40 @@ impl LayersId {
         LayersId(Self::LIQUID | i as u16)
     }
 
-    /// The place [`of_liquid`](Self::of_liquid) took; `None` for layers.
+    /// The place [`of_liquid`](Self::of_liquid) took; `None` for layers or toon.
     pub const fn liquid(self) -> Option<usize> {
-        if self.0 & Self::LIQUID == 0 {
+        if self.0 & Self::TAG != Self::LIQUID {
             None
         } else {
-            Some((self.0 & !Self::LIQUID) as usize)
+            Some((self.0 & !Self::TAG) as usize)
+        }
+    }
+
+    /// The id of the toon surface in place `i` of a renderer's table
+    /// ([`NONE`](Self::NONE) from [`MAX`](Self::MAX) on).
+    pub const fn of_toon(i: usize) -> LayersId {
+        if i >= Self::MAX {
+            return Self::NONE;
+        }
+        LayersId(Self::TOON | i as u16)
+    }
+
+    /// The place [`of_toon`](Self::of_toon) took; `None` for layers or liquids.
+    pub const fn toon(self) -> Option<usize> {
+        if self.0 & Self::TAG != Self::TOON {
+            None
+        } else {
+            Some((self.0 & !Self::TAG) as usize)
+        }
+    }
+
+    /// The 0-based place of a surface-layers set; `None` for [`NONE`](Self::NONE),
+    /// liquids, and toon surfaces.
+    pub const fn layer(self) -> Option<usize> {
+        if self.0 == 0 || self.0 & Self::TAG != 0 {
+            None
+        } else {
+            Some(self.0 as usize - 1)
         }
     }
 

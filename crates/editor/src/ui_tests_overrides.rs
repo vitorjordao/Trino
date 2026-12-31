@@ -1035,11 +1035,15 @@ fn a_selected_part_follows_its_prefab() {
 }
 
 /// Do `cmd` in the next frame, before a watcher tells of a file written just
-/// now (it holds what it sees for 200 ms).
+/// now. What it tells during that frame waits for the next one: a frame of a
+/// slow machine is longer than the 200 ms the watcher holds.
 fn at_once(h: &mut Window, cmd: Cmd) -> Vec<String> {
     let from = h.state().log.entries.len();
     h.state_mut().cmds.push(cmd);
+    let (_quiet, nothing) = std::sync::mpsc::channel();
+    let told = std::mem::replace(&mut h.state_mut().file_events, nothing);
     h.run_steps(1);
+    h.state_mut().file_events = told;
     let said = h.state().log.entries.iter().skip(from);
     said.map(|l| l.text.clone()).collect()
 }

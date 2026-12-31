@@ -15,7 +15,7 @@ pub const USAGE: &str = "xtask: usage:
   cargo xtask model bend <models/name|file.glb|.gltf> [--platform pc|web|n64|3ds] [--clip C | --range [file.rom.ron]]
                          [--pair a:b].. [--sheet out.png] [--json] [--strict]
     Without --clip or --range: the range of motion, every clip and the crossfades.
-    --range alone: the range only (the model's own `bend = { range = \"..\" }`, else art/humanoid.rom.ron).
+    --range alone: the range only (the model's own `bend = { range = \"..\" }`, else the humanoid one).
     --pair: `a` must not go into `b` (submesh material, joint, or a glob: coat:leftUpperLeg, sleeve:*LowerArm).
     --strict: exit 1 when something fails.";
 

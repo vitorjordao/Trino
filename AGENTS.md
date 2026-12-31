@@ -2249,7 +2249,7 @@ since #122.
     material (`alpha_cutoff`) takes no hull.
   - **Bend test (#393): `cargo xtask model bend <models/x>`** (`trino_asset_pipeline::bend`): poses the baked
     model with the engine's own skinning and helper joints through
-    `assets/art/humanoid.rom.ron`, its clips and their crossfades. It reports thinning beside
+    `crates/asset-pipeline/src/bend/humanoid.rom.ron`, its clips and their crossfades. It reports thinning beside
     what linear blending leaves (`cos(θ/2)`, twists squared), folds, borders that open, parts
     that cross and feet that sink or float; `--sheet` draws the worst poses, `--strict` gates.
     Limits per model: `[models.*] bend = { limits = { reason = "..", .. } }`. Solid Eleven's
@@ -3336,6 +3336,9 @@ cargo test --workspace
 - **Blender 5.2's `new_from_object(.., preserve_all_data_layers=True)` without
   `depsgraph=`** returns an empty mesh and no error. A re-imported `.glb` carries a
   `custom_normal` attribute: drop it after changing its faces.
+- **A library crate embeds only files of its own folder** (`include_str!`): one that reached
+  into `assets/` broke every project that takes the engine from git without it
+  (`bake_programs` caught it in CI; run it with `--ignored` locally).
 - **Blender numbers a UV sphere's faces differently in every run:** a script that takes
   `bm.faces[700]` picks another face each time. Choose geometry by its place
   (`smoke_mesh.py` failed one run in several).

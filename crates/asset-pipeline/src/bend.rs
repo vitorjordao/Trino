@@ -71,7 +71,7 @@ pub struct BendDecl {
     #[serde(default)]
     pub border_pairs: Vec<[String; 2]>,
     /// The model's own range of motion, a `.rom.ron` under `assets/`, in
-    /// place of `art/humanoid.rom.ron`.
+    /// place of `bend/humanoid.rom.ron`.
     #[serde(default)]
     pub range: Option<String>,
     /// Clips that leave the ground (a jump, a run's flight): they may not
@@ -857,7 +857,7 @@ pub fn analyze(input: &BendInput, opts: &BendOptions) -> Result<BendReport, Stri
         if rows.is_empty() {
             warnings.push(
                 "no joint of the range of motion is in this skeleton: name them as in \
-                 assets/art/humanoid.rom.ron, or give the model a range of its own (--range)"
+                 crates/asset-pipeline/src/bend/humanoid.rom.ron, or give the model a range of its own (--range)"
                     .into(),
             );
         }

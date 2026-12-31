@@ -1,4 +1,4 @@
-//! The range of motion a rig is bent through (`assets/art/humanoid.rom.ron`):
+//! The range of motion a rig is bent through (`crates/asset-pipeline/src/bend/humanoid.rom.ron`):
 //! parsing and validation.
 
 use std::path::Path;
@@ -6,11 +6,11 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 /// The engine's own range, for rigs with VRM 1.0 joint names.
-const HUMANOID: &str = include_str!("../../../../assets/art/humanoid.rom.ron");
+const HUMANOID: &str = include_str!("humanoid.rom.ron");
 
 /// Which way a joint turns, worked out from the skeleton at rest: which way
 /// its bones point, and which way is up, left and forward by the joints'
-/// names. `assets/art/humanoid.rom.ron` says each rule.
+/// names. `crates/asset-pipeline/src/bend/humanoid.rom.ron` says each rule.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum RomAxis {
     /// The way the joint folds.

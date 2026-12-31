@@ -82,8 +82,11 @@ lamplighter --sheet`:
 
 ![The lamplighter's expressions](tools/face.png)
 
-The coat stays where the run clip carries it (3.4 mm into the legs at worst; the walk's own clip
-is 6.4 mm in) and swings 4.5 cm when it starts to run (`xtask/tests/lamplighter_alive.rs`).
+The coat clears both upper and lower legs across all five clips and 120 crossfades (`cargo xtask
+model bend --pair cloth_coat_*:leftUpperLeg ...`): worst **1.2 mm** on PC (`walk` at 0.60 s;
+`idle` 0.7 mm, `run` 0.9 mm, `reach` 1.1 mm, `sit` 0.7 mm, lower legs 0.0 mm) and **0.0 mm** on
+3DS, gated by `xtask/tests/model_bend.rs::lamplighter_coat_clears_legs_through_clips_and_crossfades`.
+With springs on, it swings 4.4 cm when the character starts to run (`xtask/tests/lamplighter_alive.rs`).
 
 ### Console faces (N64 and 3DS)
 
@@ -202,3 +205,24 @@ as is that of today's `access::Outline`. Around the silhouette it is not even: f
 2 m and from 3 to 11 px at 20 m (10th to 90th percentile), thickest in corners such as the
 armpit and between the legs. Today's outline goes from 2 to 11 px at 2 m, and misses the
 underside of the arm. (`xtask/tests/lamplighter_toon.rs`)
+
+## Cutout hair vs. solid locks (#398)
+
+Measured on PC at 1920×1080 (`SimProfile::Native`, 4× MSAA, GPU T&L, `QualitySettings::HIGH`,
+240 measured frames after 40 warmup frames) on `hair_tools.hair(..., "short", tier="full", seed=1)`
+with a 256×256 4-column strand atlas (60.4% opaque, `alpha_cutoff = 0.5`, double-sided) against the
+same style as solid locks (`xtask/tests/pc_tnl_bench.rs::cutout_hair_cost`, AMD Radeon Graphics
+RADV RENOIR, Vulkan `TIMESTAMP_QUERY`):
+
+| Kind | Distance | Triangles | GPU median (µs) | GPU p95 (µs) | Wall avg (ms) | Wall p99 (ms) | Covered px |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Solid locks | 0.5 m | 1 864 | 3 676 | 5 015 | 4.392 | 6.591 | 329 886 |
+| Cutout cards (`alpha_cutoff = 0.5`) | 0.5 m | 1 624 | 3 992 | 5 031 | 4.628 | 6.308 | 366 538 |
+| Solid locks | 10.0 m | 1 864 | 2 259 | 3 453 | 2.789 | 4.161 | 735 |
+| Cutout cards (`alpha_cutoff = 0.5`) | 10.0 m | 1 624 | 2 093 | 3 245 | 2.688 | 4.549 | 805 |
+
+At 0.5 m (close portrait, ~330–367k covered pixels), cutout cards add **+316 µs (+8.6% GPU,
++0.24 ms wall)** over solid locks due to layered overdraw and `discard` disabling early-Z. At 10 m
+(game camera, ~735–805 covered pixels), both are within noise (~2.1–2.3 ms GPU frame). **WebGL2:**
+not measured (`cargo xtask test web`'s Playwright harness runs `?selftest` and `?replay=` verdicts
+and goldens without a per-draw WebGL2 frame timing hook).

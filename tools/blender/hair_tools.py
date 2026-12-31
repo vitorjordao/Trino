@@ -181,6 +181,11 @@ def guides(head, t, style, seed=1, steps=8):
                     h = lift * (0.25 + 0.75 * math.sin(math.pi * min(1.0, w * 1.4 + 0.12)) ** 0.8) if not a.get("free") else lift
                     p = s.push(p, max(h, 0.012 * s.H))
                     d, c, n = s.dist(p)
+                    # A step along one flat face leaves the next one: over a dome
+                    # the lock lies back down, or it floats beside the head.
+                    if d > 1.3 * max(h, 0.012 * s.H) and n[2] > -0.15 and not (a.get("free") or "to" in a):
+                        p = c + (p - c) / d * 1.3 * max(h, 0.012 * s.H)
+                        d, c, n = s.dist(p)
                     d0 = d
                     if i > 1 and not s.on_head(c) and d < 0.10 * s.H and p[2] < s.center[2] - 0.6 * s.H:
                         break  # it rests on the shoulder: the end of the lock
@@ -385,7 +390,7 @@ def _corner_uv(q, p, k, c):
     return c[q.f[p.index].index(p.vertices[k])]
 
 
-def hair_check(hair_obj, head, t, views=24, clear=0.0):
+def hair_check(hair_obj, head, t, views=24, clear=0.0, stand_off=None):
     """Is skin seen where hair should be, from `views` directions around? How
     near is hair to the skin, how many cards are seen edge-on, how many
     layers of them overlap, how many triangles? {ok, findings, numbers}."""
@@ -437,12 +442,17 @@ def hair_check(hair_obj, head, t, views=24, clear=0.0):
     near = min(ds) if ds else 0.0
     under = sum(d < clear - 0.0005 for d in ds)
     tris = sum(len(f) - 2 for f in faces)
+    # Over the dome a lock lies on the others: one that stands off shows a gap from the side.
+    over = [(s.dist(co[i]), i) for i in loose if i not in cap]
+    far = max([d for (d, c, n), i in over if n[2] > -0.15 and c[2] > s.center[2]], default=0.0)
     findings = []
+    if stand_off is not None and far > stand_off * s.H:
+        findings.append(f"a lock floats {far * 100:.1f} cm off the head, over {stand_off * s.H * 100:.1f} cm: bring its curve closer")
     if seen:
         findings.append(f"skin seen through the hair on {seen} of {cast} rays, first at {worst[0]} looking from {worst[1]}")
     if under:
         findings.append(f"{under} hair vertices are inside the head, deepest {near * -100:.1f} cm")
     return {"ok": not findings, "findings": findings,
-            "numbers": {"triangles": tris, "rays": cast, "skin_seen": seen, "nearest_cm": round(near * 100, 2),
+            "numbers": {"triangles": tris, "rays": cast, "skin_seen": seen, "nearest_cm": round(near * 100, 2), "farthest_cm": round(far * 100, 2),
                         "card_layers": round(float(np.mean(layers)), 2) if layers else 0.0,
                         "cards_edge_on": round(edge / max(1, cardhits), 3)}}

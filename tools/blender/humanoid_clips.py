@@ -25,11 +25,11 @@ import bpy, math
 from mathutils import Euler, Matrix, Quaternion, Vector
 
 CLIP_FPS = 30
-HAND_RELAXED = {"IndexProximal": (10, 0, 0), "IndexIntermediate": (16, 0, 0), "IndexDistal": (8, 0, 0),
-           "MiddleProximal": (14, 0, 0), "MiddleIntermediate": (20, 0, 0), "MiddleDistal": (10, 0, 0),
+HAND_RELAXED = {"IndexProximal": (13, 0, 0), "IndexIntermediate": (19, 0, 0), "IndexDistal": (10, 0, 0),
+           "MiddleProximal": (15, 0, 0), "MiddleIntermediate": (21, 0, 0), "MiddleDistal": (10, 0, 0),
            "RingProximal": (18, 0, 0), "RingIntermediate": (24, 0, 0), "RingDistal": (12, 0, 0),
            "LittleProximal": (22, 0, 0), "LittleIntermediate": (26, 0, 0), "LittleDistal": (14, 0, 0),
-           "ThumbMetacarpal": (6, 0, 0), "ThumbProximal": (10, 0, 0), "ThumbDistal": (10, 0, 0)}
+           "ThumbMetacarpal": (0, 0, -8), "ThumbProximal": (6, 0, 0), "ThumbDistal": (10, 0, 0)}
 HAND_LOOSE_FIST = {k: ((14, 0, 6) if k == "ThumbMetacarpal" else (28, 0, 0) if k.startswith("Thumb")
                   else (52, 0, 0) if k.endswith("Proximal") else (66, 0, 0) if k.endswith("Intermediate") else (38, 0, 0))
               for k in HAND_RELAXED}

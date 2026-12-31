@@ -46,7 +46,7 @@ and say what waits.
 ns = {}
 exec(open(f"{repo}/tools/blender/body_tools.py", encoding="utf-8").read(), ns)
 t = ns["proportions"]("adult", height=1.70, heads=6.5)   # BUILDS: adult, slim, heroic, child, chibi
-o = ns["body"](t, tier="full")                            # "full" (PC/Web, 6 036 tris), "low" (3DS, 1 104 tris)
+o = ns["body"](t, tier="full")                            # "full" (PC/Web, 6 084 tris), "low" (3DS, 1 104 tris)
 hand = ns["part"]("hand", t, tier="full", side="l")       # single part with open border: hand, arm, leg, foot, torso, head
 parts = ns["body_parts"](t)                               # N64: 15 closed rigid pieces, 348 tris
 rep = ns["quad_report"](o)                                # verts, quads, faces, tris, open_edges, bad_edges, valences, islands
@@ -82,9 +82,9 @@ for f in ("body_tools.py", "hair_tools.py"):
 t = ns["proportions"]("adult")
 b = ns["body"](t, tier="full")
 style = copy.deepcopy(ns["STYLES"]["short"])
-style["loose"] = [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13}]
+style["loose"] = [{"root": (8, 82), "through": [(0.056, 0.266, 0.470), (0.107, 0.379, 0.353), (0.150, 0.414, 0.204), (0.169, 0.411, 0.112)], "width": 0.17}]
 h = ns["hair"](b, t, style, tier="full", seed=1, kind="locks")     # or kind="cards" (full only)
-chk = ns["hair_check"](h, b, t, views=24, clear=0.0)               # {ok, findings, numbers}
+chk = ns["hair_check"](h, b, t, views=24, clear=0.0, stand_off=0.11)  # {ok, findings, numbers}; stand_off: no lock floats
 J = ns["lock_joints"](h, links=2, parent="head")                   # spring chains for style["loose"]
 ns["hair_weights"](h, J, parent="head")
 ```
@@ -350,7 +350,7 @@ The pictures are drawn from `body_tools`: after changing it, redraw them with
 
 | | PC, Web | 3DS | N64 |
 |---|---|---|---|
-| Base body | `full`, 6 036 triangles | `low`, 1 104 | `parts`, 348 (15 pieces) |
+| Base body | `full`, 6 084 triangles | `low`, 1 104 | `parts`, 348 (15 pieces) |
 | Joints, weights | up to 128, 4 | up to 32, 2 | rigid, 1 |
 | Rings at a bend | 3 | 2 | the end hides in the neighbor |
 | Fingers, face | modeled (21 face joints) | mitten, `face_plates` (36 tris) | box, `face_plates` (24 tris) or quads |
@@ -360,6 +360,13 @@ decimation cuts exactly the loops that hold the bends.
 
 ## What failed before (keep adding)
 
+- A hand judged closed and from the side passed with fingers a third too long. Judge it open,
+  seen square to its back: the eye measures a finger from the knuckle, where the groove starts,
+  not from the web. The palm (wrist to web) is longer than the middle finger.
+- A feature narrower than the grid's columns (the nose) takes the columns' width whatever its
+  function says: move the columns onto it (`nose_x`), then measure the mesh, not the function.
+- A loose lock drawn free of the head reads as a broken piece. Keep it on the hair and let the
+  springs lift it; `hair_check(..., stand_off=0.11)` hears one that floats.
 - A limb whose section turns past 45° in one step: the vertex order must turn with it, or
   the ring crosses itself. In `_tube` the sixth value of a station is the direction that
   stays "back"; carry it around the turn (the heel did this wrong at first).

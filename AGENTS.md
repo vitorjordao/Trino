@@ -2247,6 +2247,27 @@ since #122.
     and `outline` (a hull along smooth normals, `_LINE`), `ToonSurface::over`, TSCN v21, PC
     and Web (`Caps::toon`); consoles opt into a baked shell (`outline_hull`). A cut out
     material (`alpha_cutoff`) takes no hull.
+  - **Bend test (#393): `cargo xtask model bend <models/x>`** (`trino_asset_pipeline::bend`): poses the baked
+    model with the engine's own skinning and helper joints through
+    `assets/art/humanoid.rom.ron`, its clips and their crossfades. It reports thinning beside
+    what linear blending leaves (`cos(θ/2)`, twists squared), folds, borders that open, parts
+    that cross and feet that sink or float; `--sheet` draws the worst poses, `--strict` gates.
+    Limits per model: `[models.*] bend = { limits = { reason = "..", .. } }`. Solid Eleven's
+    fit test runs on the same code (`bend::fit`).
+  - **Intake (#403): `cargo xtask model intake <file.glb>`**: what a downloaded or generated model is good
+    for, in one verdict (ready, far, clean, shape, no); it changes nothing.
+    `mesh_tools.clean` does the repairs of `clean`.
+  - **`origin`** on any manifest asset (author, source, SPDX license, how it was generated)
+    and `[assets] licenses`; `assets check` holds them, `assets credits` writes `CREDITS.md`,
+    also in `package pc`.
+  - **Textures (#401): `paint_tools.py`**: `unwrap`, `project` (sheet views onto the mesh, unseen
+    texels reported, never invented), `flatten`, `paint`, `to_vertex` for the consoles.
+  - **Bench (#404): `tools/art-bench/`**: 8 modeling briefs run with and without the skill, scored by the
+    checks and by blind pairs; `run` asks for `--yes` and never runs in CI.
+  - **Retopology (#402): `tools/blender/wrap_tools.py`**: `wrap(base, target, landmarks)` lays
+    our own body over a dense shape and keeps its loops, borders, regions and joints. Against
+    QuadriFlow it bends twice as far before faces flip (`docs/art/retopology/README.md`).
+    People only: a dragon has no base to wrap.
   - **Faces (#397, ADR 0117):** `assets/art/<n>.face.ron` baked to `face/<n>` (`TFAC`): face
     joints on the PC and the Web, eye and mouth cells on the consoles (`Caps::face_tier`), one
     API (`Face`, `FaceRig`, `Renderer::pose_face`): expressions, vowels, blinks, gaze, clip
@@ -3312,6 +3333,21 @@ cargo test --workspace
 - **Spectators must join before the room fills.** ggrs registers them only when the
   host's session is built, and the lobby answers a late `WATCH` with an error.
 
+- **A tool that poses a mesh by hand skips its helper joints:** call
+  `mesh.apply_helpers(&mut world)` before `with_joints` (`model bend`'s poses did not, #393).
+- **A manifest field only tools read still changes the bake's record** through
+  `ModelDecl`'s `Debug`: give it a constant `Debug` (`InspectBend`, `OriginField`).
+- **Blender 5.2's `new_from_object(.., preserve_all_data_layers=True)` without
+  `depsgraph=`** returns an empty mesh and no error. A re-imported `.glb` carries a
+  `custom_normal` attribute: drop it after changing its faces.
+- **A console face plate follows the head joint, not the entity:** a scene can't hang an entity
+  from a joint, so a plate placed as a child in a scene stays where the first frame had the
+  head. Draw it at the head joint (`FaceRig`, #397).
+- **Blender numbers a UV sphere's faces differently in every run:** a script that takes
+  `bm.faces[700]` picks another face each time. Choose geometry by its place
+  (`smoke_mesh.py` failed one run in several).
+- **Mirrored UVs share texels:** write `_SLOT` to both halves' faces, not to the painted half
+  only (`paint_tools`, #401).
 - **N64 FFI: no scalar float after an integer argument.** Rust is o32 and libdragon
   is o64, so the float arrives as garbage. Pass 16.16 fixed point (`u32`) or a
   pointer (ADR 0005 §6).

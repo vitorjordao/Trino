@@ -61,11 +61,12 @@ def main():
     def damaged():
         bm = bmesh.new()
         sphere(bm, 0.5, (0.5, 0.5, 0.5))
-        faces = bm.faces[:]
-        # A hole of four edges, a face twice, one turned round.
-        twice = [v.co.copy() for v in faces[400].verts]
-        faces[900].normal_flip()
-        bmesh.ops.delete(bm, geom=[faces[700]], context='FACES')
+        # A hole of four edges, a face twice, one turned round. By place: Blender numbers the
+        # sphere's faces differently in every run.
+        near = lambda x, y, z: min(bm.faces, key=lambda f: (f.calc_center_median() - Vector((x, y, z))).length)
+        twice = [v.co.copy() for v in near(0.95, 0.47, 0.7).verts]
+        near(0.36, 0.29, 0.93).normal_flip()
+        bmesh.ops.delete(bm, geom=[near(0.52, 0.02, 0.53)], context='FACES')
         bm.faces.new([bm.verts.new(p) for p in twice])
         # The lower part a hair away from the rest, and a speck.
         low = [f for f in bm.faces if f.calc_center_median().z < 0.2]

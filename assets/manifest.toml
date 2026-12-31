@@ -928,7 +928,9 @@ humanoid_helpers = true
 [sprites.lamplighter]
 file = "sprites/lamplighter/lamplighter.png"
 mipmaps = true
-formats = { n64 = "CI4", 3ds = "ETC1" }
+# Declared, not measured: every full bake took 12 s for this one, 11 of them to
+# draw what a 3DS would show of it in ETC1 (there it is a placeholder).
+formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565" }
 groups = ["lamplighter"]
 
 [models.lamplighter.springs]

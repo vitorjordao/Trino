@@ -99,7 +99,7 @@ below) against issue [#363](https://github.com/vitorjordao/Trino/issues/363)'s p
 |---|---|---|---|---|
 | PC | `sprites/lamplighter` (1024×1024) | `BC1`, 43.9 dB (`auto`) | 524 288 B (0.50 MiB) | 0.67 MiB (0.13% of #363's 512 MiB) |
 | Web | `sprites/lamplighter` (1024×1024) | `KTX2-ETC1S`, 35.3 dB (`auto`) | 103 592 B (101 KB download) | 0.67 MiB transcoded (0.35% of #363's 192 MiB) |
-| 3DS | 18 face cells only (`lamplighter` is an 8×8 32 B unused placeholder) | `RGBA5551`, 44.2–45.5 dB | 26 624 B (26.0 KB) | 0.42% of 6 MB texture RAM |
+| 3DS | 18 face cells only (`lamplighter` is an 8×8 128 B unused placeholder) | `RGBA5551`, 44.2–45.5 dB | 26 624 B (26.0 KB) | 0.42% of 6 MB texture RAM |
 | N64 | 18 face cells only (`lamplighter` is a 4×4 40 B unused placeholder) | `CI4`, 44.2–45.5 dB | 7 232 B (7.1 KB) | ≤ 25% of 2 KB TMEM per cell |
 
 Consoles keep their per-part vertex colors: baking the PC texture down with `paint_tools.to_vertex`

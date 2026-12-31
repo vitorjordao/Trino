@@ -3346,6 +3346,10 @@ cargo test --workspace
 - **Blender 5.2's `new_from_object(.., preserve_all_data_layers=True)` without
   `depsgraph=`** returns an empty mesh and no error. A re-imported `.glb` carries a
   `custom_normal` attribute: drop it after changing its faces.
+- **One 1024 texture in the engine's own `assets/` made the editor's UI tests four times slower**
+  (22 to over 84 min in CI): each of them bakes everything, and the PC's bake also encodes the
+  master in the 3DS's format for the preview (ETC1 of a 1024: 11 s). Time `cargo xtask assets pc
+  --full` before and after adding a big texture, and declare its formats.
 - **`face_tools.face_bind` shares out the `head` group's weights:** on a mesh that is not
   rigged yet it writes nothing and says nothing. Rig with `rig_tools.humanoid` first (#388).
 - **`model inspect --topology` on a loose `.glb` takes the `rigid` or `prop` profile:** pass

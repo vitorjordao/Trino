@@ -31,7 +31,7 @@ export, the console budgets and the manifest; this skill owns the shape.
 | 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`, then `cargo xtask model bend <models/x> --platform <p> --sheet out.png` |
 | 6. Hair, clothes | Built around the body, never through it | `gap` (measure_tools); `model bend`'s crossings in every clip |
 | 7. Color | UVs, paint, vertex colors | Pictures beside the sheet |
-| 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology` |
+| 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology --strict --profile bends` |
 | 9. In the game | The real light, distance and clips | `cargo xtask scene shot <scene> --platform <p>` |
 
 **Stop at the two gates in bold.** Put the part in review
@@ -56,9 +56,10 @@ rep = ns["quad_report"](o)                                # verts, quads, faces,
   look like the same doll are a failure: change the table (heights, widths, eye size),
   then the surface, then what they wear.
 - Heights and widths come from the sheet: `proportions_from(landmarks, build="adult", **over)`.
-  Then ask, don't judge by eye: `compare(objs, model_sheet("art/<name>/sheet.json"), exclude=["hair", "coat"])`
+  Load `ref_tools.py` and ask, don't judge by eye: `compare(objs, model_sheet("art/<name>/sheet.json"), exclude=["hair", "coat"])`
   answers `shoulders 3.1 cm too wide (front)`; `overlay` draws both outlines. Mark `loose: true`
-  on what the drawing cheats on, or a correct model is "fixed" into a wrong one.
+  on what the drawing cheats on, or a correct model is "fixed" into a wrong one. `measure_tools.py`
+  takes and returns **centimetres**, not metres.
 - References: only our own drawings, or images whose license allows it, enter the repository.
   Others may be studied; never commit, trace or send them to a generator.
 - Its faces are named (attribute `region`, names in `o["trino_regions"]`) and its joints are
@@ -74,24 +75,46 @@ rep = ns["quad_report"](o)                                # verts, quads, faces,
 Load after `body_tools.py` into the same namespace (`ns`). Styles in `STYLES`: `"short"`, `"tied"`, `"long"`.
 
 ```python
+import copy, os
+repo, ns = os.getcwd(), {}
 for f in ("body_tools.py", "hair_tools.py"):
     exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
 t = ns["proportions"]("adult")
 b = ns["body"](t, tier="full")
-h = ns["hair"](b, t, "short", tier="full", seed=1, kind="locks")   # or kind="cards" (full only)
+style = copy.deepcopy(ns["STYLES"]["short"])
+style["loose"] = [{"root": (8, 82), "through": [(0.10, 0.36, 0.45), (0.21, 0.47, 0.31), (0.26, 0.46, 0.13)], "width": 0.13}]
+h = ns["hair"](b, t, style, tier="full", seed=1, kind="locks")     # or kind="cards" (full only)
 chk = ns["hair_check"](h, b, t, views=24, clear=0.0)               # {ok, findings, numbers}
 J = ns["lock_joints"](h, links=2, parent="head")                   # spring chains for style["loose"]
 ns["hair_weights"](h, J, parent="head")
 ```
 
-- Step-by-step helpers: `scalp(head, t, line=24.0, lift=0.004)` (cap over the skull with rim turned
-  inward), `guides(head, t, style, seed=1, steps=8)` (root-to-tip guide curves), `locks(q, curves,
-  segs=5, thick=0.20, root=0.72, belly=0.35, name="hair")` (closed 4-sided locks), and `cards(q,
-  curves, segs=4, atlas=4, name="hair_card", layers=((1.0, 0.0), (0.72, 0.006)), seed=1)` (layered
-  UV strips; lower layer darkened in vertex attribute `Shade`).
+Step-by-step helpers (`scalp`, `guides`, `locks`, `cards`):
+
+```python
+import os
+repo, ns = os.getcwd(), {}
+for f in ("body_tools.py", "hair_tools.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+t = ns["proportions"]("adult")
+head = ns["part"]("head", t, tier="full")
+q_locks = ns["scalp"](head, t, line=24.0, lift=0.004)
+curves = ns["guides"](head, t, ns["STYLES"]["short"], seed=1, steps=8)
+ns["locks"](q_locks, curves, segs=5, thick=0.20, root=0.72, belly=0.35, name="hair")
+locks_obj = q_locks.object("hair_locks")
+q_cards = ns["scalp"](head, t, line=24.0, lift=0.004)
+ns["cards"](q_cards, curves, segs=4, atlas=4, name="hair_card", layers=((1.0, 0.0), (0.72, 0.006)), seed=1)
+cards_obj = q_cards.object("hair_cards")
+```
+
+- `scalp` lifts a cap over the skull with its rim turned inward; `guides` traces root-to-tip
+  curves; `locks` builds closed 4-sided solids; `cards` builds layered UV strips with the lower
+  layer darkened in vertex attribute `Shade`.
 - Cutout cards use `alpha_cutoff: 0.5` (bare `0..=1`, ADR 0085 §6) in `assets/materials/*.material.ron`
   so cards write depth and cast cutout shadows on PC and Web without overdraw sorting; consoles
-  ignore `alpha_cutoff` and use solid locks (`kind="locks"`).
+  ignore `alpha_cutoff` and use solid locks (`kind="locks"`). At 1080p on PC (4× MSAA, Vulkan
+  timestamps, `docs/art/lamplighter/README.md`), cutout cards add ~0.32 ms GPU at 0.5 m and match
+  solid locks within noise at 10 m.
 - Measured triangles (adult, `seed=1`):
 
 | Style | `full` locks | `full` cards | `low` locks (`low` body) | `parts` locks (`full` / `low` body) |
@@ -105,6 +128,8 @@ ns["hair_weights"](h, J, parent="head")
 Load after `body_tools.py` into the same namespace (`ns`).
 
 ```python
+import math, os
+repo, ns = os.getcwd(), {}
 for f in ("body_tools.py", "rig_tools.py", "humanoid_clips.py", "cloth_tools.py"):
     exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
 t = ns["proportions"]("adult")
@@ -113,19 +138,47 @@ shirt = ns["garment"](b, ["chest", "waist", "shoulder", "upper_arm"], offset=0.0
 coat = ns["coat"](b, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, open_front=2, collar=0.04)
 skirt = ns["skirt"](b, t, length=0.45, rows=6, flare=0.10, folds=9, depth=0.014, top=("waist",))
 tr = ns["trim"](coat, "front_l", width=0.012, thick=0.0025)
+z_w = t["landmarks"]["waist"][2]
+pts = [(math.sin(2 * math.pi * k / 16) * 0.2, -math.cos(2 * math.pi * k / 16) * 0.2, z_w) for k in range(16)]
 belt = ns["strap"](pts, b, width=0.035, thick=0.006, lift=0.004, closed=True, taut=0)
 btn = ns["button"]([0.0, -0.15, 1.2], [0.0, -1.0, 0.0], radius=0.009, thick=0.004, sides=6)
-ns["clearance"](coat, b, below=0.0)                                # {cm, at, inside}
+cl = ns["clearance"](coat, b, below=0.0)                           # {cm, at, inside}
 ```
 
-- Weighting and hiding: rig `b` with `humanoid(b, tier)` first, create hanging chains with
-  `J = tail_joints(coat, chains=6, links=3, parent="hips")`, add them via `add_joints(arm, J)`,
-  call `wear(shirt, b)` and `wear(coat, b, J)` (or `copy_weights(o, source, only=None, limit=4)`,
-  `tail_weights(o, J, hold=0.22, parent="hips")`, `rigid(o, joint)`), **then** call
-  `hide_under(body, [shirt, coat], keep=1, reach=0.03)` and merge with `joined(objs, name, limit=4)`.
-- For animated clips, call `tail_follow(arm, action, J, t, margin=0.022, hang=0.55)` after
-  `build_clips` so hanging coat/skirt chains swing clear of the thighs and shins (on `run`, the
-  adult coat's tail stays ≥ +0.88 cm outside the posed legs on every 3rd frame and closes its loop).
+Weighting, hiding, joining, and animated tail clearance (`tail_joints`, `add_joints`, `wear`,
+`copy_weights`, `tail_weights`, `rigid`, `hide_under`, `joined`, `tail_follow`):
+
+```python
+import os
+repo, ns = os.getcwd(), {}
+for f in ("body_tools.py", "rig_tools.py", "humanoid_clips.py", "cloth_tools.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+t = ns["proportions"]("adult")
+b = ns["body"](t, tier="full")
+shirt = ns["garment"](b, ["chest", "waist", "shoulder", "upper_arm"], offset=0.006, thick=0.004, name="shirt")
+coat = ns["coat"](b, t, length=0.55, rows=7, flare=0.10, folds=7, depth=0.016, open_front=2, collar=0.04)
+tr = ns["trim"](coat, "front_l", width=0.012, thick=0.0025)
+btn = ns["button"]([0.0, -0.15, 1.2], [0.0, -1.0, 0.0], radius=0.009, thick=0.004, sides=6)
+arm = ns["humanoid"](b, "full", helpers=True, name="rig")
+J = ns["tail_joints"](coat, chains=6, links=3, parent="hips")
+ns["add_joints"](arm, J)
+ns["wear"](shirt, b)
+ns["wear"](coat, b, J)                                             # or copy_weights + tail_weights:
+ns["copy_weights"](tr, coat, only=None, limit=4)
+ns["tail_weights"](coat, J, hold=0.22, parent="hips")
+ns["rigid"](btn, "chest")
+removed = ns["hide_under"](b, [shirt, coat], keep=1, reach=0.03)
+dressed = ns["joined"]([b, shirt, coat, tr, btn], "dressed", limit=4)
+acts = ns["build_clips"](arm, ("run",))
+swing = ns["tail_follow"](arm, acts["run"], J, t, margin=0.022, hang=0.55)
+```
+
+- Weighting order: rig `b` with `humanoid(b, tier)` first, attach hanging chains via `add_joints`,
+  copy/assign garment weights (`wear`, `copy_weights`, `tail_weights`, `rigid`), **then** call
+  `hide_under` and merge with `joined`.
+- Call `tail_follow` after `build_clips` so hanging coat/skirt chains swing clear of the thighs
+  and shins (on `run`, the adult coat's tail stays ≥ +0.88 cm outside the posed legs on every 3rd
+  frame and closes its loop).
 - Note on `low` body: the coarse torso has no `"waist"` band (pelvis meets chest), so pass
   `top=("pelvis",)` to `skirt` on `low`.
 - Measured triangles (adult):
@@ -144,11 +197,14 @@ ns["clearance"](coat, b, below=0.0)                                # {cm, at, in
 Load after `body_tools.py` into the same namespace (`ns`).
 
 ```python
-for f in ("body_tools.py", "face_tools.py"):
+ns = {}
+for f in ("body_tools.py", "rig_tools.py", "cloth_tools.py", "face_tools.py"):
     exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
 t = ns["proportions"]("adult")
 b = ns["body"](t, tier="full")
+arm = ns["humanoid"](b, tier="full")                               # gives `b` the "head" group that `face_bind` splits
 J = ns["face_joints"](t)                                           # 21 joints (jaw, lids, brows, cheeks, lips)
+ns["add_joints"](arm, J)
 ns["face_bind"](b, t)                                              # splits vertex group "head" (<= 4 weights)
 P = ns["face_poses"](t)                                            # 13 poses: blink_l/r, brow_up/down, joy, anger, sorrow, surprise, a/i/u/e/o
 posed = ns["face_pose"](b, t, {"joy": 1.0}, look=(0.0, 0.0))       # preview copy without armature
@@ -220,11 +276,13 @@ leaves of it (`cos(θ/2)`, squared for a twist).
 |---|---|
 | Wide enough, but the crease folds | More rings, nearer the inside of the bend |
 | Thinner than the floor | Weights: a wider blend along the limb, equal across a seam |
-| The floor itself is under the limit (elbow at 150°, forearm turned 85°) | A helper joint (`humanoid_helpers`): more rings can't pass the floor |
+| The floor itself is under the limit (elbow at 150°, forearm turned 85°) | A helper joint (`humanoid(b, tier="full", helpers=True)` + `humanoid_helpers = true` in the manifest): more rings can't pass the floor |
 | The design or the tier can't meet it (a rigid N64 coat opens when it sits) | `bend.limits` with its `reason`; `airborne` for clips that leave the ground |
 
 A limit set to what was measured keeps a model from getting worse. It does not say it is good:
-look at the sheet.
+look at the sheet. For non-humanoids, pass `--range <creature.rom.ron>` (format in
+`crates/asset-pipeline/src/bend/humanoid.rom.ron`), because the default humanoid range skips
+non-VRM joints.
 
 ## Color (`tools/blender/paint_tools.py`)
 
@@ -319,3 +377,14 @@ decimation cuts exactly the loops that hold the bends.
   fails `cargo xtask blender smoke`).
 - Judge in the engine, not only in Blender: `scene shot` showed a fringe over the brows and
   a face without features that Blender's light had made look finished.
+- `topo_check` defaults to X=0 mirror symmetry and a 10 % whole-body pole cap: pass
+  `plan={"uneven": True}` on a single-sided part (a left hand, one leg), and expect a
+  standalone 5-finger hand to sit near ~13 % poles until joined to a body.
+- Standalone `.glb` files checked with `model inspect --topology` default to profile `rigid`
+  (or `prop`): pass `--strict --profile bends` for a skinned part.
+- Keep the rings before and after a hinge at least the limb's inner radius from the joint
+  center: closer rings fold inner-crease triangles across the joint plane at 90°+ even with
+  three rings (seen on finger MCPs and a quadruped elbow).
+- Snap only the bottom sole vertices to `z = 0` and keep the side-wall vertices raised:
+  clamping whole paw/foot rings under 1 cm collapses consecutive rings onto one line and
+  creates sliver triangles.

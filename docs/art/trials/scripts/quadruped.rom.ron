@@ -1,0 +1,26 @@
+// Quadruped front-leg range of motion for Trial B (`cargo xtask model bend --range`).
+// A standing dog's elbow is already flexed ~38 deg at rest, so +80 deg here reaches ~118 deg total.
+// Medial-lateral hinge axis for sagittal flexion/extension is Custom((1.0, 0.0, 0.0)).
+(
+    version: 1,
+    joints: [
+        (joint: "scapula_l",   axis: Custom((1.0, 0.0, 0.0)), min_deg: -15.0, max_deg: 20.0,  kind: Bend),
+        (joint: "upper_arm_l", axis: Custom((1.0, 0.0, 0.0)), min_deg: -35.0, max_deg: 45.0,  kind: Bend),
+        (joint: "forearm_l",   axis: Hinge,                   min_deg: 0.0,   max_deg: 80.0,  kind: Bend),
+        (joint: "pastern_l",   axis: Custom((1.0, 0.0, 0.0)), min_deg: -85.0, max_deg: 35.0,  kind: Bend),
+        (joint: "paw_l",       axis: Custom((1.0, 0.0, 0.0)), min_deg: -30.0, max_deg: 45.0,  kind: Bend),
+    ],
+    combos: [
+        (
+            name: "left_leg_tuck",
+            kind: Bend,
+            poses: [
+                (joint: "scapula_l",   axis: Custom((1.0, 0.0, 0.0)), deg: 12.0),
+                (joint: "upper_arm_l", axis: Custom((1.0, 0.0, 0.0)), deg: -25.0),
+                (joint: "forearm_l",   axis: Hinge,                   deg: 75.0),
+                (joint: "pastern_l",   axis: Custom((1.0, 0.0, 0.0)), deg: -75.0),
+                (joint: "paw_l",       axis: Custom((1.0, 0.0, 0.0)), deg: -20.0),
+            ],
+        ),
+    ],
+)

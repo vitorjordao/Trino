@@ -911,6 +911,7 @@ live = true
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
 bend = { airborne = ["run"], limits = { reason = "150 deg elbow and 140 deg knee reach the LBS floor with helpers; open garment borders shift up to 11 mm in sit; fine finger and coat creases fold", min_width_ratio = 0.34, min_area_ratio = 0.33, max_flipped_tris = 70, max_bad_tris = 95, max_tear = 0.012 } }
 file = "models/lamplighter/lamplighter.glb"
+texture = "sprites/lamplighter"
 mirror_x = true
 skinning = "smooth4"
 anim_fps = 20
@@ -920,6 +921,15 @@ ao = { strength = 0.3, distance = 0.12 }
 platforms = ["pc", "web"]
 groups = ["lamplighter"]
 humanoid_helpers = true
+
+# PC and Web character atlas (1024x1024, painted by tools/blender/lamplighter.py
+# with paint_tools, issue #401). Consoles keep vertex colors + face cells and
+# override with tiny white placeholders (assets/{n64,3ds}/sprites/lamplighter/).
+[sprites.lamplighter]
+file = "sprites/lamplighter/lamplighter.png"
+mipmaps = true
+formats = { n64 = "CI4", 3ds = "ETC1" }
+groups = ["lamplighter"]
 
 [models.lamplighter.springs]
 coat = { chain = "cloth_coat_*", stiffness = 1.0, drag = 0.4, radius = 1.0, follow = 1.0, collide = ["legs"] }

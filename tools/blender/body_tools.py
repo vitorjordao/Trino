@@ -1001,7 +1001,11 @@ def part(name, t, tier="full", side="l"):
     for i, nm in enumerate(q.names):
         stem, _, tail = nm.rpartition("_")
         sided = tail in ("l", "r") and stem
-        if (stem if sided else nm) in sets and (not sided or tail == L or name in ("torso", "head")):
+        if name in ("hand", "arm", "leg", "foot"):
+            want = sided and tail == L and stem in sets
+        else:
+            want = (stem if sided else nm) in sets and (not sided or name == "head")
+        if want:
             keep.append(i)
     faces = [(f, r) for f, r in zip(q.f, q.r) if r in keep]
     used = sorted({i for f, _ in faces for i in f})

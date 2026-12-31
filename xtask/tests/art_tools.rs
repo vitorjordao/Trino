@@ -397,3 +397,464 @@ fn art_tools_pass_in_blender() {
         failures.join("\n---\n")
     );
 }
+
+/// Issue #394: verify every standalone part (`hand`, `arm`, `leg`, `foot`,
+/// `torso`, `head`) and the whole body for all five `body_tools.BUILDS`
+/// (`adult`, `slim`, `heroic`, `child`, `chibi`) across all three tiers
+/// (`full`, `low`, `parts`):
+/// - Blender `topo_check` with each tier's profile (`bends` / `rigid`),
+/// - `model inspect --topology` on each exported `.glb`,
+/// - `trino_asset_pipeline::bend::analyze` through `RomSpec::humanoid()` with
+///   `rig_tools` weights (#395) and `humanoid_helpers` on `full`,
+///
+/// holding every limit tabulated in `docs/art/body/README.md`.
+#[test]
+#[ignore = "needs Blender"]
+fn base_body_five_builds_hold_table_limits() {
+    use trino_asset_pipeline::bend::{BendInput, BendMode, BendOptions, analyze};
+    use trino_asset_pipeline::topology::{Profile, TopologyOptions, analyze as analyze_topology};
+    use trino_asset_pipeline::{ModelOptions, Platform, SkinBudget, bake_model};
+    use trino_core::Mesh;
+
+    let Some(blender) = find_blender() else {
+        eprintln!("skipped: no Blender (set TRINO_BLENDER)");
+        return;
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let py = r#"
+import os, sys, json, bpy
+repo, out_dir = sys.argv[-2], sys.argv[-1]
+ns = {"__name__": "trino_tools", "REPO": repo}
+for f in ("body_tools.py", "topo_check.py", "rig_tools.py", "cloth_tools.py", "trino_export.py"):
+    exec(open(os.path.join(repo, "tools", "blender", f), encoding="utf-8").read(), ns)
+
+def clear():
+    for o in list(bpy.data.objects):
+        bpy.data.objects.remove(o, do_unlink=True)
+    for col in (bpy.data.meshes, bpy.data.armatures):
+        for x in list(col):
+            if x.users == 0:
+                col.remove(x)
+
+PART_JOINTS = {
+    "hand": lambda J: {k: v for k, v in J.items() if k.startswith("left") and any(f in k for f in ("Thumb", "Index", "Middle", "Ring", "Little"))},
+    "arm": lambda J: {k: v for k, v in J.items() if k in ("leftUpperArm", "leftLowerArm")},
+    "leg": lambda J: {k: v for k, v in J.items() if k in ("leftUpperLeg", "leftLowerLeg")},
+    "foot": lambda J: {k: v for k, v in J.items() if k in ("leftToes",)},
+    "torso": lambda J: {k: v for k, v in J.items() if k in ("spine", "chest", "upperChest")},
+    "head": lambda J: {k: v for k, v in J.items() if k in ("neck", "head", "jaw")},
+}
+
+def part_borders(pname, tier):
+    b = ns["BORDERS"][tier]
+    if pname == "hand": return {"palm_l": b["wrist"]}
+    if pname == "arm": return {"shoulder_l": b["shoulder"], "wrist_l": b["wrist"]}
+    if pname == "leg": return {"thigh_l": b["hip"], "ankle_l": b["ankle"]}
+    if pname == "foot": return {"heel_l": b["ankle"]}
+    if pname == "torso": return {"chest": b["neck"], "shoulder": [b["shoulder"], b["shoulder"]], "pelvis": [b["hip"], b["hip"]]}
+    return {"neck": b["neck"]}
+
+report = {"bodies": {}, "parts": {}, "rigid": {}}
+for tier in ("full", "low"):
+    min_loops = 3 if tier == "full" else 2
+    for build in ns["BUILDS"]:
+        clear()
+        t = ns["proportions"](build)
+        b = ns["body"](t, tier=tier)
+        plan = {"loose_pieces": ["eyeball_l", "eyeball_r"] if tier == "full" else [], "min_joint_loops": min_loops}
+        r = ns["topo_check"](b, profile="bends", plan=plan)
+        report["bodies"][f"{build}_{tier}"] = {
+            "tris": sum(len(p.vertices) - 2 for p in b.data.polygons),
+            "errors": [[e["check"], e["region"]] for e in r["errors"]],
+        }
+        arm = ns["humanoid"](b, tier, helpers=(tier == "full"), name="rig")
+        ns["export_glb"]([arm.name], os.path.join(out_dir, f"body_{build}_{tier}.glb"), animations=False)
+        for pname in ("hand", "arm", "leg", "foot", "torso", "head"):
+            clear()
+            po = ns["part"](pname, t, tier=tier)
+            J_all = json.loads(po["trino_joints"])
+            p_plan = {
+                "loose_pieces": ["eyeball_l", "eyeball_r"] if (tier == "full" and pname == "head") else [],
+                "open_borders": part_borders(pname, tier),
+                "joints": PART_JOINTS[pname](J_all),
+                "min_joint_loops": min_loops,
+            }
+            pr = ns["topo_check"](po, profile="bends", plan=p_plan)
+            # Single-side parts live on +X only; symmetry is checked on torso, head and full body.
+            errs = [[e["check"], e["region"]] for e in pr["errors"]
+                    if not (pname in ("hand", "arm", "leg", "foot") and e["check"] == "symmetry")]
+            report["parts"][f"{build}_{tier}_{pname}"] = {
+                "tris": sum(len(p.vertices) - 2 for p in po.data.polygons),
+                "errors": errs,
+            }
+            ns["export_glb"]([po.name], os.path.join(out_dir, f"part_{build}_{tier}_{pname}.glb"), animations=False)
+
+for build in ns["BUILDS"]:
+    clear()
+    t = ns["proportions"](build)
+    ps = ns["body_parts"](t)
+    errs = []
+    tot_tris = 0
+    for o in ps:
+        tot_tris += sum(len(p.vertices) - 2 for p in o.data.polygons)
+        r = ns["topo_check"](o, profile="rigid")
+        for e in r["errors"]:
+            errs.append([o.name, e["check"], e["message"]])
+    report["rigid"][build] = {"pieces": len(ps), "tris": tot_tris, "errors": errs}
+    joints = ns["body_quads"](t, "low")[1]
+    arm = ns["humanoid"](joints, "parts", name="rig")
+    ns["parts_rig"](ps, arm)
+    for o in ps:
+        o.parent = None
+    merged = ns["joined"](ps, "body_parts", 1)
+    for o in ps:
+        bpy.data.objects.remove(o, do_unlink=True)
+    merged.parent = arm
+    merged.modifiers.new("Armature", "ARMATURE").object = arm
+    ns["export_glb"]([arm.name], os.path.join(out_dir, f"body_{build}_parts.glb"), animations=False)
+
+open(os.path.join(out_dir, "report.json"), "w", encoding="utf-8").write(json.dumps(report))
+"#;
+    let out = Command::new(&blender)
+        .args([
+            "--background",
+            "--factory-startup",
+            "--python-expr",
+            py,
+            "--",
+        ])
+        .arg(root())
+        .arg(tmp.path())
+        .output()
+        .expect("spawn Blender");
+    assert!(
+        out.status.success(),
+        "Blender export/topo_check failed:\n{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(tmp.path().join("report.json")).unwrap())
+            .unwrap();
+    let builds = ["adult", "slim", "heroic", "child", "chibi"];
+
+    // 1. Blender topo_check limits (docs/art/body/README.md).
+    let body_known = |tier: &str, check: &str, region: &str| -> bool {
+        if check == "density" {
+            return true;
+        }
+        matches!(
+            (tier, check, region),
+            ("full", "poles_high_valence", "palm_l")
+                | ("full", "poles_forbidden", "leftUpperLeg")
+                | ("full", "joint_loops", "leftUpperArm" | "rightUpperArm")
+                | ("low", "poles_forbidden", "leftUpperLeg")
+                | ("low", "joint_loops", "leftToes" | "rightToes")
+        )
+    };
+    for tier in ["full", "low"] {
+        let want_tris = if tier == "full" { 6036 } else { 1104 };
+        for b in builds {
+            let entry = &report["bodies"][format!("{b}_{tier}")];
+            assert_eq!(entry["tris"].as_u64(), Some(want_tris), "{b}/{tier} tris");
+            for e in entry["errors"].as_array().unwrap() {
+                let (chk, reg) = (e[0].as_str().unwrap(), e[1].as_str().unwrap());
+                assert!(
+                    body_known(tier, chk, reg),
+                    "body {b}/{tier}: unexpected topo_check error ({chk}, {reg})"
+                );
+            }
+        }
+    }
+    let part_known = |tier: &str, part: &str, check: &str, region: &str| -> bool {
+        if check == "density" {
+            return true;
+        }
+        matches!(
+            (tier, part, check, region),
+            (
+                "full",
+                "hand",
+                "poles_ratio" | "poles_high_valence",
+                "palm_l"
+            ) | ("full", "arm", "joint_loops", "leftUpperArm")
+                | ("full", "leg", "joint_loops", "leftUpperLeg")
+                | ("low", "hand", "poles_ratio", "palm_l")
+                | ("low", "leg", "joint_loops", "leftUpperLeg")
+                | ("low", "foot", "joint_loops", "leftToes")
+        )
+    };
+    for tier in ["full", "low"] {
+        for b in builds {
+            for part in ["hand", "arm", "leg", "foot", "torso", "head"] {
+                let entry = &report["parts"][format!("{b}_{tier}_{part}")];
+                for e in entry["errors"].as_array().unwrap() {
+                    let (chk, reg) = (e[0].as_str().unwrap(), e[1].as_str().unwrap());
+                    assert!(
+                        part_known(tier, part, chk, reg),
+                        "part {b}/{tier}/{part}: unexpected topo_check error ({chk}, {reg})"
+                    );
+                }
+            }
+        }
+    }
+    for b in builds {
+        let entry = &report["rigid"][b];
+        assert_eq!(entry["pieces"].as_u64(), Some(15));
+        assert!(entry["tris"].as_u64().unwrap() <= 350);
+        assert!(
+            entry["errors"].as_array().unwrap().is_empty(),
+            "N64 rigid parts {b}: {:?}",
+            entry["errors"]
+        );
+    }
+
+    // 2. Engine `model inspect --topology` across all 5 builds (whole body + parts).
+    for (tier, profile) in [
+        ("full", Profile::Bends),
+        ("low", Profile::Bends),
+        ("parts", Profile::Rigid),
+    ] {
+        for b in builds {
+            let glb = tmp.path().join(format!("body_{b}_{tier}.glb"));
+            let tmdl = bake_model(&glb, &ModelOptions::default()).unwrap();
+            let mesh = Mesh::from_tmdl(&tmdl).unwrap();
+            let to = TopologyOptions {
+                profile: Some(profile),
+                ..TopologyOptions::default()
+            };
+            let tr = analyze_topology(&mesh, &to);
+            let checks: Vec<&str> = tr.findings.iter().map(|f| f.check.as_str()).collect();
+            match tier {
+                "low" | "parts" => {
+                    assert!(checks.is_empty(), "body {b}/{tier}: {checks:?}");
+                }
+                "full" => {
+                    let islands = checks.iter().filter(|&&c| c == "islands").count();
+                    let slivers = checks.iter().filter(|&&c| c == "slivers").count();
+                    let max_slivers = if b == "chibi" { 4 } else { 2 };
+                    assert!(
+                        islands == 2
+                            && slivers <= max_slivers
+                            && checks.iter().all(|&c| matches!(c, "islands" | "slivers")),
+                        "body {b}/full topology findings: {checks:?}"
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+    for tier in ["full", "low"] {
+        for b in builds {
+            for (part, want_open) in [
+                ("hand", 1usize),
+                ("arm", 2),
+                ("leg", 2),
+                ("foot", 1),
+                ("torso", 5),
+                ("head", 1),
+            ] {
+                let glb = tmp.path().join(format!("part_{b}_{tier}_{part}.glb"));
+                let tmdl = bake_model(&glb, &ModelOptions::default()).unwrap();
+                let mesh = Mesh::from_tmdl(&tmdl).unwrap();
+                let to = TopologyOptions {
+                    profile: Some(Profile::Bends),
+                    ..TopologyOptions::default()
+                };
+                let tr = analyze_topology(&mesh, &to);
+                let checks: Vec<&str> = tr.findings.iter().map(|f| f.check.as_str()).collect();
+                let open = checks.iter().filter(|&&c| c == "open-borders").count();
+                let islands = checks.iter().filter(|&&c| c == "islands").count();
+                let slivers = checks.iter().filter(|&&c| c == "slivers").count();
+                let want_islands = if tier == "full" && part == "head" {
+                    2
+                } else {
+                    0
+                };
+                let max_slivers = if tier == "full" && part == "head" {
+                    2
+                } else if tier == "full" && part == "foot" && b == "chibi" {
+                    1
+                } else {
+                    0
+                };
+                assert!(
+                    open == want_open
+                        && islands == want_islands
+                        && slivers <= max_slivers
+                        && checks
+                            .iter()
+                            .all(|&c| matches!(c, "open-borders" | "islands" | "slivers")),
+                    "part {b}/{tier}/{part} topology findings: {checks:?}"
+                );
+            }
+        }
+    }
+
+    // 3. `model bend --range` across all 5 builds and all 3 tiers (with #395 weights).
+    for (tier, platform, smooth, weights, helpers) in [
+        ("full", Platform::Pc, true, 4usize, true),
+        ("low", Platform::N3ds, true, 2usize, false),
+        ("parts", Platform::N64, false, 1usize, false),
+    ] {
+        for b in builds {
+            let glb = tmp.path().join(format!("body_{b}_{tier}.glb"));
+            let mopts = ModelOptions {
+                smooth,
+                weights,
+                mirror_x: true,
+                humanoid_helpers: helpers,
+                bake_helpers: helpers,
+                budget: SkinBudget::of(platform),
+                ..ModelOptions::default()
+            };
+            let input = BendInput::bake(&glb, &mopts).unwrap();
+            let bopts = BendOptions {
+                mode: BendMode::RangeOnly,
+                ..BendOptions::default()
+            };
+            let rep = analyze(&input, &bopts).unwrap();
+            let min_w = rep
+                .joints
+                .iter()
+                .filter_map(|j| j.width_ratio)
+                .fold(1.0f32, f32::min);
+            let min_a = rep
+                .joints
+                .iter()
+                .filter_map(|j| j.area_ratio)
+                .fold(1.0f32, f32::min);
+            let max_flip = rep.joints.iter().map(|j| j.flipped_tris).max().unwrap_or(0);
+            let max_bad = rep.joints.iter().map(|j| j.bad_tris).max().unwrap_or(0);
+            let max_tear = rep.joints.iter().map(|j| j.tear).fold(0.0f32, f32::max);
+            println!(
+                "BODY_BEND {b:<6} {tier:<5} ({}): ok={} min_w={min_w:.3} min_a={min_a:.3} flip={max_flip} bad={max_bad} tear={:.1}mm",
+                platform.key(),
+                rep.ok,
+                max_tear * 1000.0
+            );
+            assert!(max_tear <= 0.001, "{b}/{tier}: tear {max_tear}");
+            match tier {
+                "parts" => {
+                    assert!(
+                        rep.ok && max_flip == 0 && max_bad == 0 && min_w >= 0.99,
+                        "{b}/parts failed bend: {}",
+                        rep.text()
+                    );
+                }
+                "low" => {
+                    let bad_cap = if b == "chibi" { 8 } else { 4 };
+                    assert!(
+                        min_w >= 0.50 && min_a >= 0.37 && max_flip <= 6 && max_bad <= bad_cap,
+                        "{b}/low exceeded table limits: w={min_w:.3} a={min_a:.3} flip={max_flip} bad={max_bad}"
+                    );
+                }
+                "full" => {
+                    assert!(
+                        min_w >= 0.34 && min_a >= 0.32 && max_flip <= 66 && max_bad <= 21,
+                        "{b}/full exceeded table limits: w={min_w:.3} a={min_a:.3} flip={max_flip} bad={max_bad}"
+                    );
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+}
+
+/// Issue #398: every public helper in `hair_tools.py` and `cloth_tools.py` has
+/// a runnable Python example in `.agents/skills/character-art/SKILL.md`, and
+/// each block runs verbatim in Blender with no modifications.
+#[test]
+#[ignore = "needs Blender"]
+fn character_art_skill_hair_and_cloth_examples_run_as_written() {
+    let Some(blender) = find_blender() else {
+        eprintln!("skipped: no Blender (set TRINO_BLENDER)");
+        return;
+    };
+    let skill_path = root().join(".agents/skills/character-art/SKILL.md");
+    let skill = std::fs::read_to_string(&skill_path).expect("read character-art SKILL.md");
+
+    // Extract python blocks under `## Hair` and `## Clothes`.
+    let mut blocks: Vec<(String, String)> = Vec::new();
+    let mut section = "";
+    let mut in_py = false;
+    let mut cur = String::new();
+    for line in skill.lines() {
+        if let Some(h) = line.strip_prefix("## ") {
+            section = if h.starts_with("Hair") {
+                "hair"
+            } else if h.starts_with("Clothes") {
+                "cloth"
+            } else {
+                ""
+            };
+        }
+        if section.is_empty() {
+            continue;
+        }
+        if !in_py && line.trim() == "```python" {
+            in_py = true;
+            cur.clear();
+            continue;
+        }
+        if in_py {
+            if line.trim() == "```" {
+                in_py = false;
+                blocks.push((section.to_string(), std::mem::take(&mut cur)));
+            } else {
+                cur.push_str(line);
+                cur.push('\n');
+            }
+        }
+    }
+    assert!(
+        blocks.len() >= 4,
+        "expected >= 4 runnable python blocks under Hair/Clothes, found {}",
+        blocks.len()
+    );
+
+    // Every public `def name(` in hair_tools.py and cloth_tools.py must appear in a block.
+    let combined: String = blocks.iter().map(|(_, b)| b.as_str()).collect();
+    for file in ["hair_tools.py", "cloth_tools.py"] {
+        let src = std::fs::read_to_string(root().join("tools/blender").join(file)).unwrap();
+        for line in src.lines() {
+            if let Some(rest) = line.strip_prefix("def ") {
+                let name: String = rest
+                    .chars()
+                    .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+                    .collect();
+                if !name.is_empty() && !name.starts_with('_') {
+                    assert!(
+                        combined.contains(&format!("[\"{name}\"](")),
+                        "{file}: public helper `{name}` missing from runnable SKILL.md examples"
+                    );
+                }
+            }
+        }
+    }
+
+    // Run every block verbatim in Blender in a fresh scene.
+    for (idx, (sec, code)) in blocks.iter().enumerate() {
+        let runner = format!(
+            "import bpy\nfor o in list(bpy.data.objects): bpy.data.objects.remove(o, do_unlink=True)\n{code}\nprint('SKILL_EXAMPLE_OK {sec} {idx}')\n"
+        );
+        let out = Command::new(&blender)
+            .args([
+                "--background",
+                "--factory-startup",
+                "--python-expr",
+                &runner,
+            ])
+            .current_dir(root())
+            .output()
+            .expect("spawn Blender");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && stdout.contains(&format!("SKILL_EXAMPLE_OK {sec} {idx}")),
+            "SKILL.md {sec} block #{idx} failed:\nstdout:\n{stdout}\nstderr:\n{stderr}"
+        );
+    }
+}

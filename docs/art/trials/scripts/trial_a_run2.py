@@ -186,15 +186,15 @@ def make_digit_tube(base_ring, region, length, r_base, r_tip, splay_deg, curl_de
     l1, l2, l3 = length * 0.46, length * 0.30, length * 0.24
     c1, c2, c3 = math.radians(curl_deg), math.radians(curl_deg * 2.1), math.radians(curl_deg * 3.2)
 
-    j_mcp = origin + down0 * (l1 * 0.22)
-    j_pip = j_mcp + fdir(c1) * (l1 * 0.78)
+    j_mcp = origin + down0 * (l1 * 0.27)
+    j_pip = j_mcp + fdir(c1) * (l1 * 0.73)
     j_dip = j_pip + fdir(c2) * l2
     j_tip = j_dip + fdir(c3) * l3
 
     def rad(t):
         return r_base * (1.0 - t) + r_tip * t
 
-    d_mcp, d_pip, d_dip = l1 * 0.21, l2 * 0.27, l3 * 0.28
+    d_mcp, d_pip, d_dip = l1 * 0.23, l2 * 0.31, l3 * 0.32
     # Depth direction for _tube: dorsal +X so vertex alignment stays consistent through the curl
     depth_dir = (1.0, 0.0, 0.0)
     stations = [
@@ -347,12 +347,12 @@ for fn, (b1, b2, b3) in vrm_f.items():
         {"leftHand": 0.65, b1: 0.35},
         {"leftHand": 0.25, b1: 0.75},
         {b1: 1.0},
-        {b1: 0.80, b2: 0.20},
+        {b1: 0.75, b2: 0.25},
         {b1: 0.50, b2: 0.50},
-        {b1: 0.20, b2: 0.80},
-        {b2: 0.80, b3: 0.20},
+        {b1: 0.25, b2: 0.75},
+        {b2: 0.75, b3: 0.25},
         {b2: 0.50, b3: 0.50},
-        {b2: 0.20, b3: 0.80},
+        {b2: 0.25, b3: 0.75},
         {b3: 1.0},
     ]
     for r, w in zip(fingers[fn]["rings"], sched):

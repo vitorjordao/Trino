@@ -28,8 +28,8 @@ export, the console budgets and the manifest; this skill owns the shape.
 | 2. Blockout | Proportion and silhouette with simple volumes | `ref_tools.compare(objs, sheet)`: the overlap, and what is off in centimetres |
 | 3. Parts | One at a time: named loops first, surface after | `topo_check`, pictures, **a person approves each** |
 | 4. Join | Borders with the same count; no loose piece | `topo_check` on the whole |
-| 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`; the bends, looked at in pictures |
-| 6. Hair, clothes | Built around the body, never through it | `gap` (measure_tools) in every clip |
+| 5. Rig | The standard skeleton (`rig_tools.humanoid`, ADR 0116), weights by rule, helpers | `weights_report`, then `cargo xtask model bend <models/x> --platform <p> --sheet out.png` |
+| 6. Hair, clothes | Built around the body, never through it | `gap` (measure_tools); `model bend`'s crossings in every clip |
 | 7. Color | UVs, paint, vertex colors | Pictures beside the sheet |
 | 8. Tiers | PC and Web, 3DS, N64 from one source | `cargo xtask model inspect <model> --topology` |
 | 9. In the game | The real light, distance and clips | `cargo xtask scene shot <scene> --platform <p>` |
@@ -164,6 +164,83 @@ ns["face_file"]("assets/art/x.face.ron", "models/x", t, cells=None, life=True, d
   `mouth`: 10 cells).
 - Weight query helpers: `face_weights(obj, t)`, `face_weights_at(P, region, t)`, and
   `face_matrices(t, weights, look=(0.0, 0.0), poses=None)`.
+
+## Retopology by wrapping (`tools/blender/wrap_tools.py`)
+
+For sculpted, scanned, or generated **people and humanoid parts** (head, hand, body), wrap
+Trino's `body_tools` base topology onto the dense target instead of running an automatic
+remesher. Wrapping keeps every planned loop (eye/mouth rings, 3 bend rings per joint,
+`BORDERS` edge counts), exact X-mirror symmetry, face `region` labels, and warped
+`trino_joints` so `rig_tools.humanoid` and `face_tools` work immediately. Trial numbers and
+edge-loop pictures against QuadriFlow: `docs/art/retopology/README.md`.
+
+Load after `body_tools.py` into the same namespace (`ns`):
+
+```python
+for f in ("body_tools.py", "wrap_tools.py", "topo_check.py", "trino_export.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+
+t = ns["proportions"]("adult")
+base = ns["part"]("head", t, tier="full")       # or part("hand", t, side="l"), or body(t, tier="full")
+rep = ns["wrap"](base, target, (t["landmarks"], target_landmarks), out="retopo_head")
+chk = ns["topo_check"](
+    "retopo_head",
+    profile="bends",
+    plan={"joints": {}, "loose_pieces": ["eyeball_l", "eyeball_r"], "open_borders": {"neck": 24}},
+)
+# Standalone export gate (#392) before joining onto a body: cap the open neck border on a copy.
+closed = ns["cap_part"]("retopo_head", drop=("eyeball_l", "eyeball_r"), out="retopo_head_closed")
+ns["export_glb"]([closed.name], "target/retopo_head.glb", animations=False)
+```
+
+Then validate the exported `.glb` with the engine's topology gate:
+
+```bash
+cargo xtask model inspect target/retopo_head.glb --topology --strict --profile bends
+```
+
+- **How `wrap` works:** (1) smooth 3D thin-plate spline (RBF) warp through `landmarks`
+  (auto-mirrored across X = 0 when `base` is symmetric, and updating `trino_joints`), (2)
+  normal-checked nearest-surface projection so thin parts (ears, lips, eyelids, fingers) never
+  snap across walls, and (3) surface-hugging tangential relaxation keeping loops even. Eyeballs
+  and `mouth_bag` follow the warp smoothly without collapsing onto the outer shell.
+- **Numbers returned:** `distance_mean_mm`, `distance_p95_mm`, `distance_worst_mm`,
+  `folded_faces`, `worst_quad`, `symmetry_mm`, `open_edges`, `regions`, `seconds`.
+- **When NOT to wrap:** non-humanoid creatures or arbitrary props (a dragon, quadruped, or
+  rock) without a matching quad base; or a voxel blob whose fingers are fused together (separate
+  the fingers first, or wrap `tier="low"` mitten hands).
+## Bends: read the sheet, pick the fix (`cargo xtask model bend`)
+
+Run it on every target before a person approves a character: each has its own weights (4 on
+the PC and the Web, 2 on the 3DS, 1 on the N64). A tile shows a joint's worst pose from two
+sides, bad triangles in red, and the measured width beside the **floor**, what linear blending
+leaves of it (`cos(θ/2)`, squared for a twist).
+
+| What it says | The fix |
+|---|---|
+| Wide enough, but the crease folds | More rings, nearer the inside of the bend |
+| Thinner than the floor | Weights: a wider blend along the limb, equal across a seam |
+| The floor itself is under the limit (elbow at 150°, forearm turned 85°) | A helper joint (`humanoid_helpers`): more rings can't pass the floor |
+| The design or the tier can't meet it (a rigid N64 coat opens when it sits) | `bend.limits` with its `reason`; `airborne` for clips that leave the ground |
+
+A limit set to what was measured keeps a model from getting worse. It does not say it is good:
+look at the sheet.
+
+## Color (`tools/blender/paint_tools.py`)
+
+`unwrap` (seams on the plan's borders and the inside of limbs) → `project` from the sheet's
+views → `flatten` onto the palette (a drawing's own shadows go) → `fill_unseen` or `paint` by
+rule → `to_vertex` for the N64 and the 3DS. What no view sees stays transparent and is
+reported: never let it be invented. Hands and face need more texels: say it in the density.
+
+## A generated or downloaded model
+
+`cargo xtask model intake <file.glb> --as prop|character` before any time in Blender.
+**Worth it:** rigid props, far scenery (`far`), a shape to build over (`shape`), and what
+`mesh_tools.clean` repairs (`clean`). **Not worth it:** a face, a hand, clothes or anything
+that bends: no loops where it bends, faces inside, uneven density. Write `[models.x.origin]`
+(author, source, license; tool and prompt when generated) the day it comes in; this repository
+takes only its own or CC0 art.
 
 ## How to work
 

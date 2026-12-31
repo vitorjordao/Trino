@@ -118,6 +118,10 @@ overrides it.
   profile` explicitly selects `n64` or `3ds`) and audits the packaged asset folder for
   both PC and Web. Overriding a native package at runtime with `TRINO_SIM=n64` or `3ds`
   logs a warning that console previews are not included.
+- **Credits:** when an asset of the manifest was downloaded or generated, the package has
+  `CREDITS.md` beside the game's data, written from the assets' `origin`
+  (`docs/ASSETS.md` › Where an asset came from). Run `cargo xtask assets check` before: it
+  fails on a license the project doesn't accept.
 
 `--smoke` copies the result outside the repository, runs it for 30 frames (writing the
 last frame to `dist/<stem>-smoke.png`), then runs it again with `TRINO_CRASH_AFTER=3`

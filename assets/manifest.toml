@@ -7,6 +7,9 @@
 
 version = 1
 
+[assets]
+licenses = ["CC0-1.0", "Apache-2.0"]
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }
@@ -139,6 +142,12 @@ topology = { allow = ["open-borders", "islands"], reason = "separate boxes for p
 [models.c64_door]
 file = "models/castle64/door_castle.glb"
 topology = { allow = ["open-borders", "islands"], reason = "stands against the castle's wall: no back, base or cornice underside; cornice, plinths and ring pull are pieces of their own" }
+
+[models.c64_door.origin]
+kind = "downloaded"
+author = "Kay Lousberg"
+source = "KayKit: Dungeon Remastered (1.0), https://www.kaylousberg.com (doorway rebuilt at 75 triangles)"
+license = "CC0-1.0"
 
 # Pool of light under a torch (throne room), drawn where lights are per
 # vertex: a floor that big has no vertex near the torch to light.
@@ -543,6 +552,12 @@ chars = "auto"
 per_language = true
 formats = { n64 = "I4" }
 
+[fonts.i18n.origin]
+kind = "downloaded"
+author = "Christian Robertson (Google)"
+source = "Roboto Condensed Bold (fonts/LICENSE-Roboto.txt)"
+license = "Apache-2.0"
+
 [i18n]
 default = "en-US"
 # The localized text draws with fonts/i18n (the UI self-test screen's
@@ -894,6 +909,7 @@ live = true
 
 [models.lamplighter]
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "150 deg elbow and 140 deg knee reach the LBS floor with helpers; open garment borders shift up to 11 mm in sit; fine finger and coat creases fold", min_width_ratio = 0.34, min_area_ratio = 0.33, max_flipped_tris = 70, max_bad_tris = 95, max_tear = 0.012 } }
 file = "models/lamplighter/lamplighter.glb"
 mirror_x = true
 skinning = "smooth4"
@@ -919,6 +935,7 @@ legs = [
 
 [models.lamplighter_3ds]
 topology = { allow = ["islands", "open-borders", "slivers"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "decimated 2-weight 3DS mesh has no helper joints; 140 deg knee sits at 0.50 width / 0.38 area and coarse creases fold up to 9 tris", min_width_ratio = 0.49, min_area_ratio = 0.37, max_flipped_tris = 10, max_bad_tris = 36 } }
 file = "models/lamplighter/lamplighter_3ds.glb"
 mirror_x = true
 skinning = "smooth"
@@ -930,6 +947,7 @@ groups = ["lamplighter"]
 
 [models.lamplighter_n64]
 topology = { profile = "rigid", allow = ["open-borders"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "rigid N64 coat side panels follow the thighs separately from the back panel on hips, opening the coat slit up to 0.50 m in sit", max_tear = 0.52 } }
 file = "models/lamplighter/lamplighter_n64.glb"
 mirror_x = true
 anim_fps = 20
@@ -941,9 +959,119 @@ groups = ["lamplighter"]
 # The N64's far step of its LOD.
 [models.lamplighter_n64_far]
 topology = { profile = "rigid", allow = ["open-borders"], reason = "the coat, the cuffs, the hair and the painted features are open shells over the body" }
+bend = { airborne = ["run"], limits = { reason = "rigid N64 far-LOD coat side panels follow the thighs separately from the back panel on hips, opening the coat slit up to 0.47 m in run", max_tear = 0.48 } }
 file = "models/lamplighter/lamplighter_n64_far.glb"
 mirror_x = true
 anim_fps = 20
 anim_compression = true
 platforms = ["n64"]
+groups = ["lamplighter"]
+
+# Console face plates (issue #397 / #387, ADR 0117): curved patches in head
+# rest space (`assets/shared/` for 3DS, `assets/n64/` override for N64).
+[models.lamplighter_face_eyes]
+topology = { allow = ["open-borders"], reason = "curved eye cell plate over the console head" }
+file = "models/lamplighter/lamplighter_face_eyes.glb"
+mirror_x = true
+texture = "sprites/lamplighter_eyes_neutral"
+platforms = ["n64", "3ds"]
+groups = ["lamplighter"]
+
+[models.lamplighter_face_mouth]
+topology = { allow = ["open-borders"], reason = "curved mouth cell plate over the console head" }
+file = "models/lamplighter/lamplighter_face_mouth.glb"
+mirror_x = true
+texture = "sprites/lamplighter_mouth_neutral"
+platforms = ["n64", "3ds"]
+groups = ["lamplighter"]
+
+# Console face cell drawings (32x32 eyes, 32x16 mouth), all in group lamplighter.
+[sprites.lamplighter_eyes_neutral]
+file = "sprites/lamplighter/eyes_neutral.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_blink]
+file = "sprites/lamplighter/eyes_blink.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_joy]
+file = "sprites/lamplighter/eyes_joy.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_anger]
+file = "sprites/lamplighter/eyes_anger.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_sorrow]
+file = "sprites/lamplighter/eyes_sorrow.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_surprise]
+file = "sprites/lamplighter/eyes_surprise.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_look_l]
+file = "sprites/lamplighter/eyes_look_l.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_look_r]
+file = "sprites/lamplighter/eyes_look_r.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_neutral]
+file = "sprites/lamplighter/mouth_neutral.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_joy]
+file = "sprites/lamplighter/mouth_joy.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_anger]
+file = "sprites/lamplighter/mouth_anger.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_sorrow]
+file = "sprites/lamplighter/mouth_sorrow.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_surprise]
+file = "sprites/lamplighter/mouth_surprise.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_a]
+file = "sprites/lamplighter/mouth_a.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_i]
+file = "sprites/lamplighter/mouth_i.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_u]
+file = "sprites/lamplighter/mouth_u.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_e]
+file = "sprites/lamplighter/mouth_e.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_o]
+file = "sprites/lamplighter/mouth_o.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
 groups = ["lamplighter"]

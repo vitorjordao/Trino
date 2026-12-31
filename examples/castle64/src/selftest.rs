@@ -1801,48 +1801,114 @@ pub fn check_runtime_textures(
     Ok(true)
 }
 
-/// The stylized toon shading step (issue #400, ADR 0115): a turned box drawn
-/// with both two-band light (`Ramp`) and an inverted-hull outline
-/// (`HullOutline`), probing the lit band, the shaded band, and the outline ring
-/// just outside the silhouette. Skips on consoles (`!caps.toon`).
+/// The stylized toon shading frames checked on both PC and Web (issue #400,
+/// ADR 0115): base light (`false`) and linear light (`true`).
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
-    use trino_core::render3d::{Camera3, Light};
-    use trino_core::{
-        DynVertex, DynamicMesh, HullOutline, Mat34, ModelParams, OutlineWidth, Ramp, RampBias,
-        ToonSurface,
-    };
+pub const TOON_FRAMES: [bool; 2] = [false, true];
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CAM: trino_core::render3d::Camera3 = trino_core::render3d::Camera3 {
+    eye: Vec3::new(0.0, 0.0, -3.5),
+    target: Vec3::ZERO,
+    fov_y: 45.0 * core::f32::consts::PI / 180.0,
+    ..trino_core::render3d::Camera3::DEFAULT
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_LIGHT: trino_core::render3d::Light = trino_core::render3d::Light {
+    dir: Vec3::new(-1.0, 0.0, 0.0),
+    ..trino_core::DEFAULT_LIGHT
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CLEAR: Color = Color::rgb(10, 20, 30);
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_BASE: Color = Color::rgb(220, 180, 140);
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_STRIP_RAMP: trino_core::Ramp = trino_core::Ramp {
+    shade: Color::rgb(110, 85, 145),
+    at: 0.45,
+    soft: 0.12,
+    bias: trino_core::RampBias::None,
+};
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_SURFACE: trino_core::ToonSurface = trino_core::ToonSurface {
+    ramp: Some(trino_core::Ramp {
+        shade: Color::rgb(120, 80, 100),
+        at: 0.45,
+        soft: 0.0,
+        bias: trino_core::RampBias::None,
+    }),
+    outline: Some(trino_core::HullOutline {
+        color: Color::rgb(20, 220, 60),
+        px: 6.0,
+        width: trino_core::OutlineWidth::Even,
+        min_px: 3.0,
+        max_px: 12.0,
+    }),
+};
+
+/// Five flat cards covering shade, soft smoothstep ramp and lit (`n · l`),
+/// paired with their horizontal center `x`.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CARDS: [(f32, f32); 5] = [
+    (-1.0, 0.0),
+    (-0.5, 0.38),
+    (0.0, 0.45),
+    (0.5, 0.52),
+    (1.0, 0.90),
+];
+
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CARD_Y: (f32, f32) = (0.18, 0.88);
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_Y: f32 = -0.56;
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+const TOON_CUBE_H: f32 = 0.40;
+
+/// Draw one frame of the stylized toon shading step (base light when
+/// `!linear`, linear-light tier when `linear`), for a caller that reads it
+/// back asynchronously (browsers) or synchronously (PC).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn toon_frame(renderer: &mut dyn Renderer, linear: bool) -> Result<(), &'static str> {
+    use trino_core::lit::LinearLight;
+    use trino_core::{DynVertex, DynamicMesh, Mat34, ModelParams, ToonSurface};
 
     let caps = *renderer.caps();
-    let surface = ToonSurface {
-        ramp: Some(Ramp {
-            shade: Color::rgb(120, 80, 100),
-            at: 0.45,
-            soft: 0.0,
-            bias: RampBias::None,
-        }),
-        outline: Some(HullOutline {
-            color: Color::rgb(20, 220, 60),
-            px: 6.0,
-            width: OutlineWidth::Even,
-            min_px: 3.0,
-            max_px: 12.0,
-        }),
-    };
     if !caps.toon {
-        let none = renderer.toon(&surface).is_none();
-        return if none {
-            Ok(false)
-        } else {
-            Err("toon: handed out an id where caps.toon is false")
-        };
+        let none = renderer.toon(&TOON_CUBE_SURFACE).is_none();
+        return none
+            .then_some(())
+            .ok_or("toon: handed out an id where caps.toon is false");
     }
 
-    // Closed unit cube centered at the origin, rotated 45 deg around Y so the
-    // right front face catches the sun (+X) and the left front face is shaded.
-    let base = Color::rgb(220, 180, 140);
-    let h = 0.6f32;
-    let mut verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, base); 24];
+    // Top row: five flat cards whose constant unit normals sample the full
+    // diffuse ramp (shade, soft smoothstep transition, lit) cleanly.
+    let mut card_verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, TOON_BASE); 20];
+    let mut card_idxs = [0u16; 30];
+    let hw = 0.20f32;
+    let (y0, y1) = TOON_CARD_Y;
+    for (k, &(cx, d)) in TOON_CARDS.iter().enumerate() {
+        let nz = -trino_core::math3d::sqrt((1.0 - d * d).max(0.0));
+        let n = Vec3::new(d, 0.0, nz);
+        let v = k * 4;
+        card_verts[v] = DynVertex::new(Vec3::new(cx - hw, y0, 0.0), n, TOON_BASE);
+        card_verts[v + 1] = DynVertex::new(Vec3::new(cx - hw, y1, 0.0), n, TOON_BASE);
+        card_verts[v + 2] = DynVertex::new(Vec3::new(cx + hw, y1, 0.0), n, TOON_BASE);
+        card_verts[v + 3] = DynVertex::new(Vec3::new(cx + hw, y0, 0.0), n, TOON_BASE);
+        let b = v as u16;
+        let i = k * 6;
+        card_idxs[i..i + 6].copy_from_slice(&[b, b + 1, b + 2, b, b + 2, b + 3]);
+    }
+
+    // Bottom center: closed cube rotated 45 deg around Y so the right front
+    // face catches the sun (+X) and the left front face is shaded, plus an
+    // inverted-hull outline around its silhouette.
+    let h = TOON_CUBE_H;
+    let mut verts = [DynVertex::new(Vec3::ZERO, Vec3::ZERO, TOON_BASE); 24];
     let mut idxs = [0u16; 36];
     let faces: [(Vec3, [Vec3; 4]); 6] = [
         (
@@ -1903,7 +1969,7 @@ pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     for (f, (n, corners)) in faces.iter().enumerate() {
         let v = f * 4;
         for (k, &p) in corners.iter().enumerate() {
-            verts[v + k] = DynVertex::new(p, *n, base);
+            verts[v + k] = DynVertex::new(p, *n, TOON_BASE);
         }
         let i = f * 6;
         let b = v as u16;
@@ -1911,79 +1977,172 @@ pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
     }
     let c = core::f32::consts::FRAC_1_SQRT_2;
     let turned = Mat34 {
-        m: [[c, 0.0, c, 0.0], [0.0, 1.0, 0.0, 0.0], [-c, 0.0, c, 0.0]],
+        m: [
+            [c, 0.0, c, 0.0],
+            [0.0, 1.0, 0.0, TOON_CUBE_Y],
+            [-c, 0.0, c, 0.0],
+        ],
     };
-    let cam = Camera3 {
-        eye: Vec3::new(0.0, 0.0, -3.5),
-        target: Vec3::ZERO,
-        fov_y: 45.0 * core::f32::consts::PI / 180.0,
-        ..Camera3::DEFAULT
-    };
-    let light = Light {
-        dir: Vec3::new(-1.0, 0.0, 0.0),
-        ..trino_core::DEFAULT_LIGHT
-    };
-    let clear = Color::rgb(10, 20, 30);
-    for _ in 0..3 {
-        renderer.begin_frame(clear);
-        renderer.set_camera(&cam);
-        renderer.set_light(&light);
-        let p = surface.over(renderer, &ModelParams::DEFAULT);
-        if p.layers.is_none() {
-            return Err("toon: renderer returned no id on native profile");
-        }
-        renderer.draw_mesh(&DynamicMesh::new(&verts, &idxs), &turned, &p);
+
+    let lin = LinearLight::from_light(&TOON_LIGHT);
+    renderer.begin_frame(TOON_CLEAR);
+    renderer.set_camera(&TOON_CAM);
+    renderer.set_light(&TOON_LIGHT);
+    renderer.set_linear_light(linear.then_some(&lin));
+    let p_strip = ToonSurface::with_ramp(TOON_STRIP_RAMP).over(renderer, &ModelParams::DEFAULT);
+    let p_cube = TOON_CUBE_SURFACE.over(renderer, &ModelParams::DEFAULT);
+    if p_strip.layers.is_none() || p_cube.layers.is_none() {
         renderer.end_frame();
+        renderer.set_linear_light(None);
+        return Err("toon: renderer returned no id on native profile");
     }
-    let size = renderer.screen_size(renderer.screen()).unwrap_or(Vec2::new(
-        caps.screen_width as f32,
-        caps.screen_height as f32,
-    ));
-    let (w, hh) = (size.x as u32, size.y as u32);
-    let Some(bg) = renderer.read_pixel(2, 2) else {
-        return Ok(false);
+    renderer.draw_mesh(
+        &DynamicMesh::new(&card_verts, &card_idxs),
+        &Mat34::IDENTITY,
+        &p_strip,
+    );
+    renderer.draw_mesh(&DynamicMesh::new(&verts, &idxs), &turned, &p_cube);
+    renderer.end_frame();
+    renderer.set_linear_light(None);
+    Ok(())
+}
+
+/// Probe a [`toon_frame`] against the core CPU reference (`Ramp::shade` /
+/// `Ramp::shade_linear`) within 2/255 across all 5 ramp cards, the turned
+/// cube's two bands, and the inverted-hull outline ring. Returns `Ok(None)`
+/// where pixels cannot be read back or `!caps.toon`, or `Ok(Some((max_diff,
+/// probed_pixels)))` on success.
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn check_toon(
+    caps: &trino_core::Caps,
+    linear: bool,
+    size: (u32, u32),
+    mut read: impl FnMut(u32, u32) -> Option<Color>,
+) -> Result<Option<(u8, u32)>, &'static str> {
+    if !caps.toon {
+        return Ok(None);
+    }
+    let Some(bg) = read(2, 2) else {
+        return Ok(None);
     };
-    let near = |a: Color, b: Color, tol: u8| {
-        a.r.abs_diff(b.r) <= tol && a.g.abs_diff(b.g) <= tol && a.b.abs_diff(b.b) <= tol
+    let diff = |a: Color, b: Color| {
+        a.r.abs_diff(b.r)
+            .max(a.g.abs_diff(b.g))
+            .max(a.b.abs_diff(b.b))
     };
-    if !near(bg, clear, 2) {
+    let near = |a: Color, b: Color, tol: u8| diff(a, b) <= tol;
+    if !near(bg, TOON_CLEAR, 2) {
         return Err("toon: corner is not clear");
     }
-    let ramp = surface.ramp.unwrap();
-    let want_shade = ramp.shade(
-        [
-            base.r as f32 / 255.0,
-            base.g as f32 / 255.0,
-            base.b as f32 / 255.0,
-        ],
-        0.0,
-    );
-    let want_shade = Color::rgb(
-        (want_shade[0] * 255.0 + 0.5) as u8,
-        (want_shade[1] * 255.0 + 0.5) as u8,
-        (want_shade[2] * 255.0 + 0.5) as u8,
-    );
-    let outline_c = surface.outline.unwrap().color;
-    let y = hh / 2;
-    let left = renderer.read_pixel(w / 2 - w / 16, y).ok_or("toon: read")?;
-    let right = renderer.read_pixel(w / 2 + w / 16, y).ok_or("toon: read")?;
-    if !near(right, base, 4) {
-        return Err("toon: lit band wrong color");
+
+    let expected = |ramp: trino_core::Ramp, diffuse: f32| -> Color {
+        let base = [
+            TOON_BASE.r as f32 / 255.0,
+            TOON_BASE.g as f32 / 255.0,
+            TOON_BASE.b as f32 / 255.0,
+        ];
+        let out = if linear {
+            let lin_base = base.map(trino_core::post::decode);
+            ramp.shade_linear(lin_base, diffuse, 0.0)
+                .map(trino_core::post::encode)
+        } else {
+            ramp.shade(base, diffuse)
+        };
+        Color::rgb(
+            (out[0].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (out[1].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+            (out[2].clamp(0.0, 1.0) * 255.0 + 0.5) as u8,
+        )
+    };
+
+    let mut max_diff = 0u8;
+    let mut probed = 0u32;
+    let screen = Vec2::new(size.0 as f32, size.1 as f32);
+    let card_cy = 0.5 * (TOON_CARD_Y.0 + TOON_CARD_Y.1);
+    for &(cx, diffuse) in &TOON_CARDS {
+        let pt = TOON_CAM
+            .world_to_screen(Vec3::new(cx, card_cy, 0.0), screen)
+            .ok_or("toon: card projection failed")?;
+        let want = expected(TOON_STRIP_RAMP, diffuse);
+        for dy in -1i32..=1 {
+            for dx in -1i32..=1 {
+                let px = (pt.x as i32 + dx).clamp(0, size.0 as i32 - 1) as u32;
+                let py = (pt.y as i32 + dy).clamp(0, size.1 as i32 - 1) as u32;
+                let got = read(px, py).ok_or("toon: read")?;
+                let d = diff(got, want);
+                max_diff = max_diff.max(d);
+                probed += 1;
+                if d > 2 {
+                    return Err(if linear {
+                        "toon: linear ramp card over 2/255 off CPU reference"
+                    } else {
+                        "toon: base ramp card over 2/255 off CPU reference"
+                    });
+                }
+            }
+        }
     }
-    if !near(left, want_shade, 4) {
-        return Err("toon: shaded band wrong color");
+
+    let cube_ramp = TOON_CUBE_SURFACE.ramp.unwrap();
+    let want_shade = expected(cube_ramp, 0.0);
+    let want_lit = expected(cube_ramp, core::f32::consts::FRAC_1_SQRT_2);
+    let half_face = TOON_CUBE_H * core::f32::consts::FRAC_1_SQRT_2;
+    let left_pt = TOON_CAM
+        .world_to_screen(Vec3::new(-half_face, TOON_CUBE_Y, -half_face), screen)
+        .ok_or("toon: cube left projection failed")?;
+    let right_pt = TOON_CAM
+        .world_to_screen(Vec3::new(half_face, TOON_CUBE_Y, -half_face), screen)
+        .ok_or("toon: cube right projection failed")?;
+    let left = read(left_pt.x as u32, left_pt.y as u32).ok_or("toon: read")?;
+    let right = read(right_pt.x as u32, right_pt.y as u32).ok_or("toon: read")?;
+    let dl = diff(left, want_shade);
+    let dr = diff(right, want_lit);
+    max_diff = max_diff.max(dl).max(dr);
+    probed += 2;
+    if dl > 2 {
+        return Err("toon: shaded band over 2/255 off CPU reference");
     }
+    if dr > 2 {
+        return Err("toon: lit band over 2/255 off CPU reference");
+    }
+
+    let outline_c = TOON_CUBE_SURFACE.outline.unwrap().color;
+    let cy = right_pt.y as u32;
     let mut outline_px = 0u32;
-    for x in (w / 2)..w {
-        let px = renderer.read_pixel(x, y).ok_or("toon: read")?;
-        if near(px, outline_c, 4) {
+    for x in (size.0 / 2)..size.0 {
+        let px = read(x, cy).ok_or("toon: read")?;
+        if near(px, outline_c, 2) {
             outline_px += 1;
         }
     }
     if outline_px < 2 {
         return Err("toon: missing inverted-hull outline around silhouette");
     }
-    Ok(true)
+    Ok(Some((max_diff, probed)))
+}
+
+/// The stylized toon shading step (issue #400, ADR 0115): base light and
+/// linear light frames, each probed against `trino_core::Ramp` within 2/255
+/// plus the inverted-hull outline ring. Skips on consoles (`!caps.toon`).
+#[cfg(not(any(target_os = "none", target_os = "horizon")))]
+pub fn toon(renderer: &mut dyn Renderer) -> Result<bool, &'static str> {
+    let caps = *renderer.caps();
+    let size = renderer.screen_size(renderer.screen()).unwrap_or(Vec2::new(
+        caps.screen_width as f32,
+        caps.screen_height as f32,
+    ));
+    let sz = (size.x as u32, size.y as u32);
+    let mut probed = false;
+    for linear in TOON_FRAMES {
+        for _ in 0..3 {
+            toon_frame(renderer, linear)?;
+        }
+        if check_toon(&caps, linear, sz, |x, y| renderer.read_pixel(x, y))?.is_none() {
+            return Ok(false);
+        }
+        probed = true;
+    }
+    Ok(probed)
 }
 
 /// The stylized liquids' step (ADR 0073): three pieces of one liquid, each

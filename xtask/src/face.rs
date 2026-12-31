@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use serde_json::json;
-use trino_asset_pipeline::model::{MeshData, bake_model};
+use trino_asset_pipeline::model::{MeshData, bake_model, joint_names};
 use trino_asset_pipeline::{Manifest, Platform, face as pipeline_face, resolve_source, texture};
 use trino_core::math3d::Quat;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light, Mesh};
@@ -412,10 +412,9 @@ fn check(root: &Path, names: &[String], platform: Option<Platform>, json_out: bo
 }
 
 /// Compute the tight bounding box around the head joint (vertices weighted
-/// to the head joint or any face joint, falling back to full mesh bounds).
-fn head_bounds(mesh: &Mesh<'_>, rig: &FaceRig<'_>) -> (Vec3, f32) {
-    let head = rig.head_joint();
-    let mut face_joints = vec![head];
+/// to `head_joint` or any face joint, falling back to full mesh bounds).
+fn head_bounds(mesh: &Mesh<'_>, rig: &FaceRig<'_>, head_joint: usize) -> (Vec3, f32) {
+    let mut face_joints = vec![head_joint];
     for s in 0..rig.face_joint_count() {
         if let Some((j, _)) = rig.face_joint(s) {
             face_joints.push(j);
@@ -510,25 +509,39 @@ fn shot(
             .ok_or_else(|| format!("face/{stem} is not baked for {}", platform.key()))?;
         let rig = FaceRig::parse(&tfac).map_err(|e| format!("baked TFAC invalid: {e}"))?;
 
-        // Bake the face's model (using PC model if console variant is separate).
+        // Bake the face's model: prefer the platform's own variant
+        // (`<name>_n64`, `<name>_3ds`) when the PC model does not bake there.
         let model_logical = def.model_path();
         let short = model_logical
             .strip_prefix("models/")
             .unwrap_or(&model_logical);
-        let decl = manifest
+        let base_decl = manifest
             .models
             .get(short)
             .ok_or_else(|| format!("`{model_logical}` is not in the manifest"))?;
-        let model_plat = if decl.bakes_for(platform) {
-            platform
+        let variant_name = format!("{short}_{}", platform.key());
+        let (draw_short, decl, model_plat) = if base_decl.bakes_for(platform) {
+            (short.to_string(), base_decl, platform)
+        } else if let Some(v) = manifest
+            .models
+            .get(&variant_name)
+            .filter(|v| v.bakes_for(platform))
+        {
+            (variant_name, v, platform)
         } else {
-            Platform::Pc
+            (short.to_string(), base_decl, Platform::Pc)
         };
+        let draw_logical = format!("models/{draw_short}");
         let src = resolve_source(&assets, model_plat, &decl.file)?;
-        let mut opts = decl.options_for(model_plat, short);
+        let mut opts = decl.options_for(model_plat, &draw_short);
         opts.grading = manifest.console_grading(&assets, model_plat, decl.grading.as_deref())?;
         let tmdl = bake_model(&src, &opts)?;
         let mesh = Mesh::from_tmdl(&tmdl).map_err(|e| format!("baked model invalid: {e:?}"))?;
+        let head_name = def.head.as_deref().unwrap_or("head");
+        let draw_head_joint = joint_names(&src, &opts)
+            .ok()
+            .and_then(|ns| ns.iter().position(|n| n == head_name))
+            .unwrap_or_else(|| rig.head_joint());
 
         let profile = match platform {
             Platform::Pc => SimProfile::Native,
@@ -551,7 +564,7 @@ fn shot(
             _ => renderer.internal_size(),
         };
 
-        let model_id = ModelId::from_path(&model_logical);
+        let model_id = ModelId::from_path(&draw_logical);
         renderer.upload_mesh(model_id, tmdl.clone());
 
         // Upload any texture baked on the model or referenced by cell drawings.
@@ -568,7 +581,7 @@ fn shot(
         }
 
         // Frame tightly on the head joint / head vertices.
-        let (head_center, head_radius) = head_bounds(&mesh, &rig);
+        let (head_center, head_radius) = head_bounds(&mesh, &rig, draw_head_joint);
         let fov_y = 32.0f32.to_radians();
         let dist = (head_radius / (fov_y * 0.5).sin()) * 1.25;
         let cam = Camera3 {
@@ -583,38 +596,69 @@ fn shot(
             ..DEFAULT_LIGHT
         };
 
-        // Console plates: use preview plates placed just in front of the head.
-        let eyes_plate = ModelId::from_path("__face_shot_eyes");
-        let mouth_plate = ModelId::from_path("__face_shot_mouth");
-        let default_eye = rig
-            .eye_cell(ExprId::from_name("neutral"))
-            .unwrap_or(SpriteId(0));
-        let default_mouth = rig
-            .mouth_cell(ExprId::from_name("neutral"))
-            .unwrap_or(SpriteId(0));
-        let front_z = head_center.z + head_radius * 0.92;
-        renderer.upload_mesh(
-            eyes_plate,
-            preview_plate(
-                head_center.x,
-                head_center.y + head_radius * 0.14,
-                front_z,
-                head_radius * 0.48,
-                head_radius * 0.20,
-                default_eye,
-            ),
-        );
-        renderer.upload_mesh(
-            mouth_plate,
-            preview_plate(
-                head_center.x,
-                head_center.y - head_radius * 0.28,
-                front_z,
-                head_radius * 0.28,
-                head_radius * 0.13,
-                default_mouth,
-            ),
-        );
+        // Console plates: use the character's real plate models when declared
+        // (`<short>_face_eyes`, `<short>_face_mouth`), else synthetic preview plates.
+        let real_plate = |part: &str| -> Result<Option<(ModelId, Vec<u8>)>, String> {
+            let pname = format!("{short}_face_{part}");
+            let Some(pdecl) = manifest
+                .models
+                .get(&pname)
+                .filter(|d| d.bakes_for(platform))
+            else {
+                return Ok(None);
+            };
+            let psrc = resolve_source(&assets, platform, &pdecl.file)?;
+            let mut popts = pdecl.options_for(platform, &pname);
+            popts.grading =
+                manifest.console_grading(&assets, platform, pdecl.grading.as_deref())?;
+            let ptmdl = bake_model(&psrc, &popts)?;
+            Ok(Some((
+                ModelId::from_path(&format!("models/{pname}")),
+                ptmdl,
+            )))
+        };
+        let (eyes_plate, mouth_plate, real_plates) =
+            match (real_plate("eyes")?, real_plate("mouth")?) {
+                (Some((ei, em)), Some((mi, mm))) => {
+                    renderer.upload_mesh(ei, em);
+                    renderer.upload_mesh(mi, mm);
+                    (ei, mi, true)
+                }
+                _ => {
+                    let eyes_plate = ModelId::from_path("__face_shot_eyes");
+                    let mouth_plate = ModelId::from_path("__face_shot_mouth");
+                    let default_eye = rig
+                        .eye_cell(ExprId::from_name("neutral"))
+                        .unwrap_or(SpriteId(0));
+                    let default_mouth = rig
+                        .mouth_cell(ExprId::from_name("neutral"))
+                        .unwrap_or(SpriteId(0));
+                    let front_z = head_center.z + head_radius * 0.92;
+                    renderer.upload_mesh(
+                        eyes_plate,
+                        preview_plate(
+                            head_center.x,
+                            head_center.y + head_radius * 0.14,
+                            front_z,
+                            head_radius * 0.48,
+                            head_radius * 0.20,
+                            default_eye,
+                        ),
+                    );
+                    renderer.upload_mesh(
+                        mouth_plate,
+                        preview_plate(
+                            head_center.x,
+                            head_center.y - head_radius * 0.28,
+                            front_z,
+                            head_radius * 0.28,
+                            head_radius * 0.13,
+                            default_mouth,
+                        ),
+                    );
+                    (eyes_plate, mouth_plate, false)
+                }
+            };
 
         let head_world = Mat34::IDENTITY.mul(&rig.head_rest());
         let tier = renderer.caps().face_tier;
@@ -652,10 +696,14 @@ fn shot(
                 },
             );
             if tier == FaceTier::Cells {
-                let plate_params = ModelParams {
-                    shading: Shading::Unlit,
-                    double_sided: true,
-                    ..ModelParams::DEFAULT
+                let plate_params = if real_plates {
+                    ModelParams::DEFAULT
+                } else {
+                    ModelParams {
+                        shading: Shading::Unlit,
+                        double_sided: true,
+                        ..ModelParams::DEFAULT
+                    }
                 };
                 renderer.draw_face_cells(
                     eyes_plate,
@@ -671,12 +719,18 @@ fn shot(
         };
 
         let (out_w, out_h, out_rgba, labels) = if sheet {
-            let mut list: Vec<(String, Vec<(String, f32)>)> = vec![("neutral".into(), Vec::new())];
+            type TileSpec = (String, Vec<(String, f32)>, Option<(f32, f32)>);
+            let mut list: Vec<TileSpec> = vec![("neutral".into(), Vec::new(), look)];
             if !def.poses.is_empty() && tier == FaceTier::Joints {
                 for (ename, _) in &def.poses {
-                    list.push((ename.clone(), vec![(ename.clone(), 1.0)]));
+                    list.push((ename.clone(), vec![(ename.clone(), 1.0)], look));
                 }
             } else {
+                let mirror = if rig.flags() & trino_core::anim::face::MIRRORED != 0 {
+                    -1.0
+                } else {
+                    1.0
+                };
                 let mut seen: Vec<String> = vec!["neutral".into()];
                 for (ename, _) in def.eyes.iter().chain(&def.mouth) {
                     if !seen.contains(ename) {
@@ -685,20 +739,25 @@ fn shot(
                             list.push((
                                 "blink".into(),
                                 vec![("blink_l".into(), 1.0), ("blink_r".into(), 1.0)],
+                                look,
                             ));
-                        } else if ename != "look_l"
-                            && ename != "look_r"
-                            && ename != "look_u"
-                            && ename != "look_d"
-                        {
-                            list.push((ename.clone(), vec![(ename.clone(), 1.0)]));
+                        } else if ename == "look_l" {
+                            list.push(("look_l".into(), Vec::new(), Some((25.0 * mirror, 0.0))));
+                        } else if ename == "look_r" {
+                            list.push(("look_r".into(), Vec::new(), Some((-25.0 * mirror, 0.0))));
+                        } else if ename == "look_u" {
+                            list.push(("look_u".into(), Vec::new(), Some((0.0, 18.0))));
+                        } else if ename == "look_d" {
+                            list.push(("look_d".into(), Vec::new(), Some((0.0, -18.0))));
+                        } else {
+                            list.push((ename.clone(), vec![(ename.clone(), 1.0)], look));
                         }
                     }
                 }
             }
             let mut tiles: Vec<(String, Vec<u8>)> = Vec::with_capacity(list.len());
-            for (label, w) in &list {
-                let mut rgba = render_one(w, look);
+            for (label, w, l) in &list {
+                let mut rgba = render_one(w, *l);
                 stamp_label(&mut rgba, tile_w, tile_h, label);
                 tiles.push((label.clone(), rgba));
             }

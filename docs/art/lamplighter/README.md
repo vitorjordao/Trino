@@ -28,13 +28,13 @@ textures, no expressions in the engine, and nobody but its author has looked at 
 | | PC and Web | 3DS | N64 | N64, far |
 |---|---|---|---|---|
 | Budget | 12 000 triangles, 90 joints | 1 500, 32 joints | 500, 12 rigid parts | 250 |
-| Triangles | 11 778 | 1 490 | 498 | 228 |
+| Triangles | 11 778 | 1 464 (+ 36 face plates = 1 500) | 484 (+ 24 face plates) | 228 |
 | Joints | **101** | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
 | Weights per vertex | 4 | 2 | 1 | 1 |
 | Worst foot slide, walk (baseline) | 0.2 cm (0.9) | 0.2 cm (1.0) | 0.0 cm (2.8) | 0.1 cm |
 | Worst foot slide, run (baseline) | 0.6 cm (0.7) | 0.6 cm (0.3) | 0.3 cm (5.6) | 0.4 cm |
 | Flipped faces (`model inspect --topology`; baseline) | 0 (8 findings) | 0 (10) | 0 (2) | 0 |
-| N64 estimate per draw (baseline) | | | 20.6 ms (22.4) | 9.6 ms |
+| N64 estimate per draw (baseline) | | | 19.9 ms (22.4) | 9.6 ms |
 
 101 joints is over the budget the issue proposed: 54 of the standard humanoid, 12 helpers,
 21 of the face, 10 of the coat and 4 of the hair. The engine takes 128.
@@ -68,7 +68,7 @@ has separate fingers; the elbow has a bone.
 **Still wrong, most visible first**
 - The face at rest is blank: a flat mouth and heavy eyelids. The baseline smiles a little and is
   the friendlier of the two.
-- The 3DS and the N64 have painted rectangles for eyes and no nose; the hands are mittens.
+- The 3DS and the N64 have no modeled nose and mitten hands.
 - The fringe's locks end in the same point, like scales. The scarf hides behind the collar.
 - The boots have no sole or heel, and no texture gives the cloth any grain.
 - The N64 has no strap and no bag; the baseline has both.
@@ -83,8 +83,35 @@ lamplighter --sheet`:
 ![The lamplighter's expressions](tools/face.png)
 
 The coat stays where the run clip carries it (3.4 mm into the legs at worst; the walk's own clip
-is 6.4 mm in) and swings 4.5 cm when it starts to run (`xtask/tests/lamplighter_alive.rs`). The
-console models have no `eyes`/`mouth` drawings yet: their painted faces do not change.
+is 6.4 mm in) and swings 4.5 cm when it starts to run (`xtask/tests/lamplighter_alive.rs`).
+
+### Console faces (N64 and 3DS)
+
+On the N64 and the 3DS, `draw_face_cells` swaps 18 deterministic cell drawings (8 eye cells at
+32×32, 10 mouth cells at 32×16, quantized to ≤ 15 opaque colors + cutout from `sheet.json`) across
+two curved plates (`models/lamplighter_face_eyes`, `models/lamplighter_face_mouth`, `platforms =
+["n64", "3ds"]`, all in `groups = ["lamplighter"]` so boot RAM stays untouched). Each console tier
+conforms its plates directly onto its own low-poly head mesh (`assets/shared/` for the 3DS: 24 + 12
+tris; `assets/n64/` override for the N64: 16 + 8 tris).
+
+| Target | `TFAC` blob | Plates (eyes + mouth) | Cell format & PSNR (`texture inspect`) | 18 cells total |
+|---|---|---|---|---|
+| N64 | 288 B | 16 + 8 tris (552 + 364 B + UVs) | `CI4`, 44.2–45.5 dB, ≤ 25% of 2 KB TMEM | 7 232 B (7.1 KB) |
+| 3DS | 288 B | 24 + 12 tris (956 + 632 B) | `RGBA5551`, 44.2–45.5 dB (0.42% of 6 MB; `ETC1A4` dropped to 32 dB on 1-px highlights/teeth) | 26 624 B (26.0 KB) |
+
+**Why the painted quads were removed:** keeping painted eyes/brows/mouth in the console bodies
+forces opaque plates to float far enough in front to avoid z-fighting on the N64's 16-bit depth
+buffer at 6–12 m (where one Z step reaches ~11 mm at 12 m) and introduces a visible Gouraud-lit
+skin patch edge up close. Removing the 14 painted face triangles from `lamplighter_3ds` and
+`lamplighter_n64` lets transparent cutout plates hug the real head mesh (4–5.5 mm clearance) with
+seamless Gouraud-shaded skin around every feature; `scenes/lamplighter.scene.ron` attaches the
+plates as platform-gated child entities (`pc: Some((disabled: true))`) using each plate's default
+neutral texture.
+
+N64 (`cargo xtask face shot lamplighter --platform n64 --sheet`) and 3DS (`--platform 3ds --sheet`):
+
+![The lamplighter's expressions on the N64](tools/face_n64.png)
+![The lamplighter's expressions on the 3DS](tools/face_3ds.png)
 
 ## Baseline, 2026-12-30
 
@@ -154,3 +181,24 @@ no far N64 model (the issue asks for 250 triangles) and no texture on any target
 - `model inspect` calls the PC model a "rigid skeleton" and doesn't say it has 4 weights.
 - The description of the `blender-asset` skill says 32 joints; that the PC and the Web take
   128 is only inside.
+
+## The toon look, not on by default (#400)
+
+![plain and toon at 1080p](tools/toon_compare.png)
+
+Left: the shipped look. Right: bands of light and an outline
+(`cargo xtask blender lamplighter` with `--sphere-normals --toon-attrs`, a two-color ramp). It
+would be this author's pick for a close camera: the coat's folds and the face read better. The
+default stays plain until a person chooses.
+
+![the cheek under eight lights](tools/cheek_shadow.png)
+
+The toon ramp under eight lights around the head, 45 degrees apart. Top: the head's own normals,
+whose shadow breaks into two pieces at 0, 90 and 270 degrees. Bottom: a sphere's normals on the
+face, one edge at every light.
+
+The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m,
+as is that of today's `access::Outline`. Around the silhouette it is not even: from 4 to 7 px at
+2 m and from 3 to 11 px at 20 m (10th to 90th percentile), thickest in corners such as the
+armpit and between the legs. Today's outline goes from 2 to 11 px at 2 m, and misses the
+underside of the arm. (`xtask/tests/lamplighter_toon.rs`)

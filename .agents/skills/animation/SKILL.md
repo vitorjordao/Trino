@@ -266,6 +266,8 @@ in `crates/asset-pipeline/src/humanoid.skeleton.ron` (parents, rest, limits, wha
   chest, upperChest, neck, shoulders and toes. Fingers: `leftIndexProximal|Intermediate|Distal`…,
   the thumb `Metacarpal|Proximal|Distal`.
 - **Extras** take a prefix: `twist_` `help_` `hair_` `cloth_` `face_`.
+- **After a new clip:** `cargo xtask model bend <models/x> --clip <clip>`, then once without
+  `--clip` (its crossfades). A clip that leaves the ground goes in `bend = { airborne = [..] }`.
 - **Axes:** a joint's +Y runs along the bone, +X bends it the way it bends.
 
 ```

@@ -140,6 +140,8 @@
         },
     },
     gaze: (left: "leftEye", right: "rightEye", yaw: 28, pitch: 20, lids: 0.35, lid_up: ["face_lid_up_l", "face_lid_up_r"]),
+    eyes: { "neutral": "sprites/lamplighter_eyes_neutral", "blink": "sprites/lamplighter_eyes_blink", "joy": "sprites/lamplighter_eyes_joy", "anger": "sprites/lamplighter_eyes_anger", "sorrow": "sprites/lamplighter_eyes_sorrow", "surprise": "sprites/lamplighter_eyes_surprise", "look_l": "sprites/lamplighter_eyes_look_l", "look_r": "sprites/lamplighter_eyes_look_r" },
+    mouth: { "neutral": "sprites/lamplighter_mouth_neutral", "joy": "sprites/lamplighter_mouth_joy", "anger": "sprites/lamplighter_mouth_anger", "sorrow": "sprites/lamplighter_mouth_sorrow", "surprise": "sprites/lamplighter_mouth_surprise", "a": "sprites/lamplighter_mouth_a", "i": "sprites/lamplighter_mouth_i", "u": "sprites/lamplighter_mouth_u", "e": "sprites/lamplighter_mouth_e", "o": "sprites/lamplighter_mouth_o" },
     life: (blink: (2.0, 6.0), close: 0.07, open: 0.11, glance: (0.8, 3.0), glance_deg: 3.0),
     distance: 14,
 )

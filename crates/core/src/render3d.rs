@@ -2257,6 +2257,19 @@ impl<'a> Mesh<'a> {
         self
     }
 
+    /// Apply the model's baked helper joint rules (`HLPR`, issue #396) to a
+    /// model-space joint pose buffer `world` (such as one constructed for
+    /// range-of-motion poses by `model bend`). No-op without `HLPR`.
+    #[cfg(not(target_os = "none"))]
+    pub fn apply_helpers(&self, world: &mut [Mat34]) {
+        if let Some(skel) = self.skeleton
+            && !skel.helpers.is_empty()
+            && world.len() >= skel.joint_count
+        {
+            crate::anim::helpers::solve(world, skel.joints, skel.joint_count, skel.helpers);
+        }
+    }
+
     /// The model's spring chains (`SPRG`, issue #399), `None` without any and
     /// on the N64. Read by [`from_tmdl`](Self::from_tmdl), and from a layout by
     /// [`with_markers`](Self::with_markers).

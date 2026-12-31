@@ -56,6 +56,7 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 |---|---|
 | `qa_render.py` | `shot`, `sheet`, `turntable`, `clip_sheet`, `orient_mode` (renderable face orientation), `vertex_color_mode` |
 | `color_tools.py` | `Painter` (per-face colors by 3D rules: `fill`, `paint`, `gradient`, `noise`, `ambient_occlusion_floor`, `commit`), `paint_slots` (`_SLOT` color slots), `palette_from_materials`, `report` |
+| `paint_tools.py` | Character textures (#401): `unwrap`, `atlas`, `project`, `flatten`, `fill_unseen`, `paint` (lines, patches, gradients, soft shade, `_SLOT`), `to_vertex`, `canvas` |
 | `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
 | `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
 | `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
@@ -199,6 +200,37 @@ per draw (`ModelParams::palette`).
   each vertex by its slot's entry, GitHub #122) but is never memoized, so each one pays
   the full draw setup (~0.1 ms of CPU, `micro-palette`). Draw a crowd's recolored characters one after
   another (an overlay switch per change of overlay) and budget it with `model inspect`.
+
+### Character textures (`paint_tools.py`, issue #401)
+
+For PC and Web characters that carry a painted texture (while the N64 and 3DS tiers bake
+down to vertex colors from the same source), load `tools/blender/paint_tools.py` into the
+shared namespace. All operations are vectorized in NumPy and deterministic (two runs write
+identical UVs and PNG bytes).
+
+| Helper | Does |
+|---|---|
+| `unwrap(obj, seams="regions", density=None, mirror=False, per_region=None, size=1024, margin=4)` | Cuts seams on region borders (`"regions"`, `"parts"` via `PAINT_PARTS`, or `{group: [regions]}`) and along the inside of limbs, lays tubes out as straight quad strips, mirrors halves when asked, applies per-region density multipliers (e.g. `{"face": 2.0}`), and skyline-packs with texel margins. Returns planned vs actual px/m, worst/mean stretch per region, overlap texels and waste %. |
+| `atlas(objs, size=1024, **kw)` | Packs multiple objects (body, hair, coat, accessories) into one shared texture (`unwrap` across the list). |
+| `project(obj, sheet, views=None, size=1024, occlusion=True)` | Projects orthographic sheet cameras (`sheet.json` path/dict or `ref_tools.model_sheet` dict) onto the UVs: front view prioritized, weighted by facing angle, BVH ray-cast occlusion, feathered borders. Unseen texels stay marked (`alpha = 0`, `tex.unseen_mask`) and their area share is reported — never invented. |
+| `flatten(tex, palette, soft=0.0)` | Removes the drawing's baked light and shade by snapping each written texel to the nearest shaded reading of `palette` in OKLab (`soft > 0` pulls texels within that OKLab distance instead of a hard snap). |
+| `fill_unseen(tex, obj=None, how="region", colors=None)` | Explicit separate step to color texels no camera saw, from `colors` ({pattern: rgb}) or the region's seen median (`how="region"`), or nearest seen surface texel (`how="nearest"`). Regions with neither stay unseen and reported. |
+| `paint(tex, obj, ops)` | Procedural surface ops placed in meters by region and edge loop (`fill`, `line`, `patch`, `gradient`, soft border/under-chin `shade`, and `slot` to write `_SLOT` on all faces of a region — mirrored halves included — and convert its texture to grayscale luminance). Same ops repaint cleanly after mesh edits. |
+| `to_vertex(obj, tex)` | Averages the texture into linear `COLOR_0` (`Col`, CORNER domain) on the same mesh or a console mesh (N64 `body_parts` / 3DS `low` tier) by nearest-point surface transfer; preserves sharp region borders, transfers `_SLOT` if present, and lists triangles whose detail is lost (> `lost`/255 over > `share` of area). |
+| `canvas(obj, size=1024, color=None, image=None)` | Creates a blank, flat-colored, or PNG-loaded `PaintTex` over an unwrapped mesh. |
+
+**Order of steps:**
+1. `unwrap` (or `atlas` for multi-part characters) → verify `overlap_texels == 0`, face stretch within limit (`<= 1.5`), and region density within 20% of the plan.
+2. `project` from `art/<char>/sheet.json` → inspect `unseen_pct` and `unseen_by_region`.
+3. `flatten` with the character's sRGB palette to remove the drawing's own shading.
+4. `fill_unseen` explicitly with region palette colors (or `how="nearest"` for narrow hidden strips) until `unseen_pct == 0`.
+5. `paint` crisp lines, gradients, under-chin/hem `shade`, and any `slot` regions (`_SLOT` 1..4).
+6. `tex.save("assets/shared/sprites/<char>.png")` and `export_glb` (clear materials so the bake does not multiply colors twice).
+7. `to_vertex(console_mesh, tex)` for the N64 / 3DS tiers; inspect `lost` triangles to decide which details need extra geometry on consoles.
+
+**Color space (verified end to end by `cargo test -p xtask --test blender_paint -- --ignored`):**
+- Every input RGB, palette entry, sheet image and saved PNG (`tex.save(...)`) is **sRGB 0..255**.
+- `to_vertex` converts averaged sRGB samples to **linear** before writing `Col` (`BYTE_COLOR` on `CORNER`), matching `Painter` and the glTF `COLOR_0` spec; the engine's bake converts `COLOR_0` back to display sRGB bytes so PC textured draws and console vertex-colored draws match the sheet.
 
 ## Stage 3 — Rig (animated only)
 

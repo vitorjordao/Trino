@@ -210,6 +210,8 @@ pub enum EngineSource {
 /// Engine crates a standalone project uses: `(package, path in the repo)`.
 const ENGINE_CRATES: &[(&str, &str)] = &[
     ("trino-core", "crates/core"),
+    // The football template's fit tests.
+    ("trino-asset-pipeline", "crates/asset-pipeline"),
     ("trino-game-api", "crates/game-api"),
     ("trino-runner-pc", "crates/runner-pc"),
     ("trino-platform-n64", "crates/platform-n64"),

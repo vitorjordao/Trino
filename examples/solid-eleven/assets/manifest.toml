@@ -8,6 +8,9 @@
 
 version = 1
 
+[assets]
+licenses = ["CC0-1.0", "Apache-2.0"]
+
 # Boot compressed on the consoles (issue #56, ADR 0022): libdragon's LZ4
 # on the N64 (`asset_load` decodes as it reads), LZ4 in `groups/boot.tbnd`
 # on the 3DS (decoded on the worker core at boot). The PC and the Web keep
@@ -863,6 +866,12 @@ chars = "auto"
 extra_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&'*+;<=>?_Ü"
 formats = { n64 = "I4" }
 
+[fonts.se_ui.origin]
+kind = "downloaded"
+author = "Christian Robertson (Google)"
+source = "Roboto Condensed Bold (fonts/LICENSE-Roboto.txt)"
+license = "Apache-2.0"
+
 # Titles (and the PC's 2x interface).
 [fonts.se_big]
 file = "fonts/RobotoCondensed-Bold.ttf"
@@ -872,6 +881,12 @@ chars = "auto"
 extra_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&'*+;<=>?_Ü"
 formats = { n64 = "I4" }
 
+[fonts.se_big.origin]
+kind = "downloaded"
+author = "Christian Robertson (Google)"
+source = "Roboto Condensed Bold (fonts/LICENSE-Roboto.txt)"
+license = "Apache-2.0"
+
 # PC high-resolution font (crisp text on 1080p, 1440p / 2K, 4K displays).
 [fonts.se_huge]
 file = "fonts/RobotoCondensed-Bold.ttf"
@@ -880,6 +895,12 @@ antialias = true
 chars = "auto"
 extra_chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789#%&'*+;<=>?_Ü"
 formats = { n64 = "I4" }
+
+[fonts.se_huge.origin]
+kind = "downloaded"
+author = "Christian Robertson (Google)"
+source = "Roboto Condensed Bold (fonts/LICENSE-Roboto.txt)"
+license = "Apache-2.0"
 
 # ---- sounds (tools/solid_eleven/make_sounds.py) ----
 # Captions (issue #60): keys of assets/i18n/<lang>.ron. The whistle starts

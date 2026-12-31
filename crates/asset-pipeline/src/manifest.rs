@@ -188,6 +188,10 @@ pub struct Manifest {
     /// languages, glyph subsetting, per-language font atlases.
     #[serde(default)]
     pub i18n: Option<crate::i18n::I18nDecl>,
+    /// Project-wide asset policy (`[assets]`): allowed SPDX licenses for
+    /// outside assets (`crate::origin`, issue #403).
+    #[serde(default)]
+    pub assets: Option<crate::origin::AssetsPolicy>,
     /// What a package's content profile left out (`crate::profile`); empty
     /// without one.
     #[serde(skip)]
@@ -208,6 +212,10 @@ pub struct BlobDecl {
     /// #64), the mood a PC or Web build gets from the post stack.
     #[serde(default)]
     pub bake_grading: bool,
+    /// Where this asset came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,6 +341,16 @@ pub struct ModelDecl {
     /// they bake as markers (`MRKR`) whenever the file has any.
     #[serde(default)]
     pub joint_bounds: bool,
+    /// Deformation check settings (`cargo xtask model bend`, issue #393):
+    /// part pairs, optional ROM file, and limit overrides with a mandatory
+    /// `reason`. Never read by the model bake (changes zero baked bytes and
+    /// keeps the bake record via constant `Debug` output).
+    #[serde(default)]
+    pub bend: crate::bend::InspectBend,
+    /// Where this model came from (`crate::origin`, issue #403). Read by tools
+    /// only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
     /// Inspect-only topology profile and exceptions (issue #392):
     /// `topology = { profile = "rigid", allow = ["open-borders"], reason = "..." }`.
     /// Read only by `model inspect`; never changes baked bytes or the bake
@@ -474,6 +492,10 @@ pub struct SpriteDecl {
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// Where this sprite came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -535,6 +557,10 @@ pub struct SoundDecl {
     /// How long the caption stays, seconds (default 3).
     #[serde(default)]
     pub caption_seconds: Option<f32>,
+    /// Where this audio asset came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 /// One value for every platform, or a table by platform key (`pc`, `n64`,
@@ -610,6 +636,7 @@ impl Manifest {
     pub fn parse(path: &Path, text: &str) -> Result<Self, String> {
         let mut manifest: Manifest =
             toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
+        crate::origin::validate_parsed(&manifest, path)?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
@@ -713,6 +740,10 @@ impl Manifest {
             .and_then(|_| manifest.check_memory())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         for (name, m) in &manifest.models {
+            if let Some(bend) = m.bend.as_ref() {
+                bend.validate()
+                    .map_err(|e| format!("{}: model `{name}`: bend: {e}", path.display()))?;
+            }
             if let Some(k) = m.skinning.as_deref()
                 && !matches!(k, "rigid" | "smooth" | "smooth4")
             {

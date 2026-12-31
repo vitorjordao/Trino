@@ -55,8 +55,8 @@ struct Canvas {
 impl Canvas {
     fn new(w: usize, h: usize, bg: [u8; 4]) -> Self {
         let mut rgba = vec![0u8; w * h * 4];
-        for px in rgba.chunks_exact_mut(4) {
-            px.copy_from_slice(&bg);
+        for px in rgba.as_chunks_mut::<4>().0 {
+            *px = bg;
         }
         Self { w, h, rgba }
     }

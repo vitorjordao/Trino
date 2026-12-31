@@ -1002,7 +1002,7 @@ pub struct App {
     export: Option<(Child, PathBuf)>,
     pub(crate) asset_events: Receiver<Vec<u32>>,
     _asset_watcher: Box<dyn std::any::Any>,
-    file_events: Receiver<Vec<PathBuf>>,
+    pub(crate) file_events: Receiver<Vec<PathBuf>>,
     /// The text files' watcher, asked to follow one more folder (a scene
     /// opened from outside `scenes/`). It owns the watcher.
     watch_folder: Box<dyn FnMut(&Path) -> bool>,

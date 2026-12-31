@@ -181,6 +181,13 @@ not in the repo. Rebuild them from the job definitions when needed.
 - **One red test job can hide another failure:** on Linux `cargo test --workspace` stops at the
   first failing test binary, so the next failure only shows in the following run. (Windows and
   macOS run with `--no-fail-fast`.) Read the job's log to its end before calling the fix complete.
+- **`Test (macos-latest, mac programs)`** (2026-12-31) opens the game, the scene player, the
+  window loop and the editor in real windows and runs the editor's UI tests there (about 45 min).
+  Its first run found three failures the workspace's tests never showed. For a question about one
+  Mac test, push a branch with a workflow of its own that runs only that (10 min), and delete it.
+- **A test that keeps the least of many frames keeps the one where nothing happened**, if there
+  is one: `a_frame_takes_about_as_long_with_five_times_the_entities` measured an edit that left
+  the entity where it was. Print every sample once before trusting a minimum.
 - **`new_render_pipeline_state … "Compilation failed"` on macOS** (2026-12-26) is no shader the
   compiler refuses: the runner's virtual GPU (`Apple Paravirtual device`) keeps about 1,200 of the
   engine's pipelines alive in a process and refuses the next in 1–2 ms, one it took before included.

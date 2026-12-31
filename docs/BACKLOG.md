@@ -346,6 +346,21 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
+
+| What | Where it is checked |
+|---|---|
+| Checks: `model inspect --topology` (#392), `model bend` (#393), `model intake` and `assets credits` (#403) | `crates/asset-pipeline/tests/`, `xtask/tests/model_bend.rs` |
+| Blender libraries: the body, the rig, hair, clothes, faces, normals, paint, wrapping (`tools/blender/*_tools.py`) and the `character-art` skill | `xtask/tests/art_tools.rs`, `blender_paint.rs`, `model_retopo.rs` (need Blender) |
+| Engine: the standard humanoid (#395), helper joints (#396) and springs (#399), faces by joints or cells (#397), the toon look with an outline (#400), cutout by alpha (#398) | `crates/core/tests/helpers.rs`, the self-test's steps, `xtask/tests/lamplighter_toon.rs` |
+| The reference character on every target, against the baseline | `docs/art/lamplighter/README.md`, `xtask/tests/lamplighter_goldens.rs` |
+
+Not done, each with its reason in its issue: the art bench has run no model, so nothing says yet
+that a skill or a tool helps (#404, #391); a person's judgement of the parts and the pictures
+(#387, #394, #397, #401); the coat still goes 1.2 mm into a leg on the PC, and cutout hair has no
+WebGL2 cost (#398); the outline widens far away (#400); findings left in the body's topology
+(#394); two of the four ways to retopologize were not run (#402).
+
 ## Done — poses the game gives as joint matrices (2026-12-25, branch `feat/draw-model-joints`, GitHub #179 item 2, ADR 0078)
 
 | What | Where it is checked |

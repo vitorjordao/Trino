@@ -1485,6 +1485,11 @@ impl ApplicationHandler for Host {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        // macOS still delivers a redraw after `exit`: the game is over, and
+        // gets no update more.
+        if event_loop.exiting() {
+            return;
+        }
         let Some(ctx) = self.ctx.as_mut() else {
             return;
         };

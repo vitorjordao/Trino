@@ -35,6 +35,7 @@ jobs:
         if: runner.environment != 'self-hosted'
       # clippy compiles cpal (ALSA) and apps/pc (gilrs/libudev) even though lint never plays audio.
       - name: Install Linux system deps
+        timeout-minutes: 15 # a mirror that hangs held a job for three hours
         if: runner.environment != 'self-hosted'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libudev-dev
       - run: cargo fmt --all --check
@@ -84,6 +85,7 @@ jobs:
           - { os: windows-2025, part: renderer 2/3, slice: 2 }
           - { os: windows-2025, part: renderer 3/3, slice: 3 }
           - { os: macos-latest, part: tests }
+          - { os: macos-latest, part: mac programs }
     runs-on: ${{ matrix.os }}
     # The Linux steps build the workspace with several sets of features: with
     # full debug info that is over 100 GB. A backtrace needs the lines only.
@@ -110,6 +112,7 @@ jobs:
       # (llvmpipe); the smoke run needs an X server and
       # winit's keyboard support needs libxkbcommon-x11.
       - name: Install Linux system deps
+        timeout-minutes: 15 # a mirror that hangs held a job for three hours
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -130,7 +133,7 @@ jobs:
       # (Goldens are skipped without an adapter.) Every failure of the run at
       # once: these runners are slow to come by.
       - name: Tests (macOS)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.part == 'tests'
         run: cargo test --workspace --no-fail-fast
       - name: Tests (Windows, all but the renderer's)
         if: runner.os == 'Windows' && matrix.part == 'tests'
@@ -162,6 +165,41 @@ jobs:
           cargo test -p trino-platform-pc --features gamepad --no-fail-fast --lib || failed=1
           cargo test -p trino-platform-pc --features gamepad --no-fail-fast --doc || failed=1
           exit $failed
+      # The programs on a Mac, in windows and without one: the game, the scene
+      # player, the editor and its interface's tests. Each step runs whatever
+      # the one before it did, so that one run tells everything.
+      - name: The game (macOS)
+        timeout-minutes: 60
+        if: matrix.part == 'mac programs'
+        run: |
+          failed=0
+          TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc || failed=1
+          TRINO_SIM=native TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc || failed=1
+          TRINO_GAME=showcase TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc || failed=1
+          TRINO_SCENE=scenes/lamplighter.scene.ron TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc || failed=1
+          TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc || failed=1
+          exit $failed
+      - name: Window loop and play link (macOS)
+        timeout-minutes: 30
+        if: ${{ !cancelled() && matrix.part == 'mac programs' }}
+        run: |
+          failed=0
+          cargo test -p trino-runner-pc --test window -- --ignored || failed=1
+          cargo test -p trino-runner-pc --features watch --test play_link || failed=1
+          exit $failed
+      - name: The editor (macOS)
+        timeout-minutes: 30
+        if: ${{ !cancelled() && matrix.part == 'mac programs' }}
+        run: |
+          failed=0
+          TRINO_EDITOR_SMOKE_FRAMES=30 cargo run -p trino-editor -- . || failed=1
+          TRINO_EDITOR_RECENT=target/recent-projects.txt TRINO_EDITOR_SMOKE_FRAMES=30 cargo run -p trino-editor || failed=1
+          TRINO_EDITOR_PLAY=here TRINO_EDITOR_SMOKE_FRAMES=60 cargo run -p trino-editor || failed=1
+          exit $failed
+      - name: Editor UI tests (macOS)
+        timeout-minutes: 60
+        if: ${{ !cancelled() && matrix.part == 'mac programs' }}
+        run: cargo test -p trino-editor ui_tests -- --ignored --test-threads=1
       - name: Build the programs
         if: matrix.part == 'programs' || (runner.os != 'Linux' && matrix.part == 'tests')
         shell: bash
@@ -292,6 +330,7 @@ jobs:
           targets: ${{ matrix.os == 'ubuntu-24.04' && 'wasm32-unknown-unknown' || '' }}
       - uses: Swatinem/rust-cache@v2
       - name: Install Linux system deps
+        timeout-minutes: 15 # a mirror that hangs held a job for three hours
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
@@ -426,6 +465,7 @@ jobs:
           cache-dependency-path: tools/web-test/package-lock.json
       # xtask links the PC crates (cpal -> ALSA headers).
       - name: Install Linux system deps
+        timeout-minutes: 15 # a mirror that hangs held a job for three hours
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # The wasm-bindgen CLI `build web` installs into target/tools, keyed on
       # the lockfile's wasm-bindgen.
@@ -501,6 +541,7 @@ jobs:
         if: runner.environment != 'self-hosted'
       # xtask's dev-deps pull the PC backend (cpal -> ALSA headers).
       - name: Install Linux system deps
+        timeout-minutes: 15 # a mirror that hangs held a job for three hours
         if: runner.environment != 'self-hosted'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       # Builds the game dylib twice and swaps them under a live state.

@@ -363,10 +363,11 @@ fn a_root_that_holds_the_level_is_one_entity() {
 }
 
 /// What no counter sees (work done for each item the scene resolves to) takes
-/// time: a frame of ten thousand entities takes under twice what one of two
-/// thousand does, still or with an edit. By the clock of the thread and the
-/// least of many frames; on a busy machine they were up to 1.3 times, for the
-/// memory they share, and there are six rounds to show it.
+/// time: a still frame of ten thousand entities takes under twice what one of
+/// two thousand does, and one with an edit under three times. (An edit goes
+/// over what the scene resolves to: 2.1 and 3.9 ms on a PC. Work that took a
+/// microsecond more for each entity would be over.) By the clock of the thread
+/// and the least of many frames, with six rounds to show it.
 #[test]
 #[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
 fn a_frame_takes_about_as_long_with_five_times_the_entities() {
@@ -390,7 +391,9 @@ fn a_frame_takes_about_as_long_with_five_times_the_entities() {
                 h.step();
                 (busy() - from).as_secs_f64() * 1e3
             };
-            for i in 0..40 {
+            // From 1: an edit that leaves the entity where it was is none, and
+            // the least of the frames would be that one.
+            for i in 1..=40 {
                 least[0] = least[0].min(frame(&|_| ()));
                 let edit = |a: &mut App| {
                     let mut e = a.doc.scene.own(&path).unwrap();
@@ -401,7 +404,7 @@ fn a_frame_takes_about_as_long_with_five_times_the_entities() {
         }
         println!("{round}: {least:.2?} ms, still and edited");
         let [small, large] = least;
-        if small.iter().zip(large).all(|(a, b)| b < a * 2.0) {
+        if large[0] < small[0] * 2.0 && large[1] < small[1] * 3.0 {
             drop(h);
             leave_temp_project(&repo);
             return;

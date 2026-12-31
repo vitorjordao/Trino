@@ -72,16 +72,16 @@ pub fn held() -> isize {
 }
 
 /// The time this thread has had a processor for, which what else the machine
-/// runs changes little; the clock on the wall elsewhere than on Linux.
+/// runs changes little; the clock on the wall elsewhere than on Linux and macOS.
 pub fn busy() -> std::time::Duration {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     {
         unsafe extern "C" {
             fn clock_gettime(clock: i32, to: *mut [i64; 2]) -> i32;
         }
-        const THREAD_CPUTIME: i32 = 3;
+        const THREAD_CPUTIME: i32 = if cfg!(target_os = "macos") { 16 } else { 3 };
         let mut t = [0i64; 2];
-        // SAFETY: `t` is a `timespec` of a 64-bit Linux, written whole.
+        // SAFETY: `t` is a `timespec` of a 64-bit Linux or macOS, written whole.
         if unsafe { clock_gettime(THREAD_CPUTIME, &mut t) } == 0 {
             return std::time::Duration::new(t[0] as u64, t[1] as u32);
         }

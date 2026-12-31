@@ -793,7 +793,14 @@ fn play_does_not_start_on_what_the_command_did_not_make() {
     run(&mut h, Cmd::TogglePlay);
     assert!(h.state().play.is_none());
     assert_eq!((refused(&h), games()), (4, 2));
-    assert!(last(&h).contains("for scenes/showcase.scene.ron. Play again"));
+    // The refusal's own line: what the watcher tells may come after it.
+    let all = h.state().log.entries.iter().rev();
+    let refusal = all.map(|e| &e.text).find(|t| t.contains("did not start"));
+    let refusal = refusal.unwrap();
+    assert!(
+        refusal.contains("for scenes/showcase.scene.ron. Play again"),
+        "{refusal}"
+    );
     // It is not there.
     runs(&mut h, "./no-such-tool");
     nudge(&mut h);

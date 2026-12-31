@@ -568,14 +568,19 @@ fn shot(
         renderer.upload_mesh(model_id, tmdl.clone());
 
         // Upload any texture baked on the model or referenced by cell drawings.
-        for sprite_logical in def.sprites() {
+        let model_textures = decl
+            .texture
+            .as_deref()
+            .into_iter()
+            .chain(decl.textures.values().map(String::as_str));
+        for sprite_logical in model_textures.chain(def.sprites()) {
             let Some(sp_short) = sprite_logical.strip_prefix("sprites/") else {
                 continue;
             };
             let Some(sp_decl) = manifest.sprites.get(sp_short) else {
                 continue;
             };
-            let sp_src = resolve_source(&assets, platform, &sp_decl.file)?;
+            let sp_src = resolve_source(&assets, model_plat, &sp_decl.file)?;
             let (w, h, rgba) = trino_asset_pipeline::decode_png(&sp_src)?;
             renderer.upload_sprite(SpriteId::from_path(sprite_logical), w, h, &rgba);
         }

@@ -114,6 +114,61 @@ fn lamplighter_passes_on_every_target() {
     }
 }
 
+/// Issue #398: the lamplighter's coat stays out of both upper and lower legs
+/// through every clip and every crossfade, on both PC and 3DS.
+#[test]
+fn lamplighter_coat_clears_legs_through_clips_and_crossfades() {
+    let pairs = [
+        "--pair",
+        "cloth_coat_*:leftUpperLeg",
+        "--pair",
+        "cloth_coat_*:rightUpperLeg",
+        "--pair",
+        "cloth_coat_*:leftLowerLeg",
+        "--pair",
+        "cloth_coat_*:rightLowerLeg",
+    ];
+    for (model, platform) in [("models/lamplighter", "pc"), ("models/lamplighter_3ds", "3ds")] {
+        let mut args = vec![model, "--platform", platform];
+        args.extend_from_slice(&pairs);
+        let v = json(&args);
+        let clips = v["clips"].as_array().unwrap();
+        assert_eq!(clips.len(), 5, "{model} on {platform}: expected 5 clips");
+        for c in clips {
+            let name = c["name"].as_str().unwrap();
+            let fails = c["failures"].as_array().unwrap();
+            assert!(
+                fails.is_empty(),
+                "{model} on {platform}: clip `{name}` coat:legs failures: {fails:?}"
+            );
+        }
+        assert!(
+            v["crossfades"].as_u64().unwrap() >= 100,
+            "{model} on {platform}: expected >= 100 crossfades"
+        );
+        let cf_fails = v["crossfade_failures"].as_array().unwrap();
+        assert!(
+            cf_fails.is_empty(),
+            "{model} on {platform}: crossfade coat:legs failures: {cf_fails:?}"
+        );
+        // Also gate each clip's worst pair depth explicitly under 5 mm (default limit is 2 mm).
+        for clip in ["idle", "walk", "run", "reach", "sit"] {
+            let mut c_args = vec![model, "--platform", platform, "--clip", clip];
+            c_args.extend_from_slice(&pairs);
+            let cv = json(&c_args);
+            for p in cv["pairs"].as_array().unwrap() {
+                let depth_mm = p["depth"].as_f64().unwrap() * 1000.0;
+                assert!(
+                    depth_mm <= 5.0 && p["ok"].as_bool() == Some(true),
+                    "{model} on {platform} clip `{clip}` {}->{}: {depth_mm:.2} mm ({p})",
+                    p["part"],
+                    p["into"]
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn what_it_cannot_do_it_says() {
     for (args, why) in [

@@ -115,7 +115,7 @@ def geometry(tier="full", t=None):
                          thick=0.022, name="boots", cut=lambda p: p[:, 2].min() > top)  # the rim reaches the trousers: no hole beside the leg
     for v in P["boots"].data.vertices:  # the sole stands on the ground, not a skin's thickness in it
         v.co.z = max(v.co.z, 0.0)
-    P["coat"] = coat(P["body"], t, length=0.565, collar=0.042, open_front=2, flare=0.10, folds=6, depth=0.017, seed=3)
+    P["coat"] = coat(P["body"], t, length=0.565, collar=0.042, open_front=2, flare=0.14, folds=6, depth=0.012, seed=3)
     P["cuffs"] = garment(P["body"], ["upper_arm", "elbow"], 0.026, thick=0.012, name="cuffs", cut=_not_cuff(t))
     P["scarf"] = scarf(P["body"], t)
     P["hair"] = hair(P["body"], t, HAIR_STYLE, tier)
@@ -237,7 +237,8 @@ def dressed(tier="full"):
                 _give(o, i, {n: 1.0})
     for k in ("shirt", "trousers", "boots", "cuffs", "scarf", "belt"):
         wear(P[k], b)
-    wear(P["coat"], b, tail)
+    copy_weights(P["coat"], b)
+    tail_weights(P["coat"], tail, hold=0.10)
     copy_weights(P["strap"], b)
     for k in ("trim_l", "trim_r", "button_1", "button_2", "button_3"):
         copy_weights(P[k], P["coat"])
@@ -290,12 +291,35 @@ CLIPS = {
 NAMES = ("idle", "walk", "run", "reach", "sit")
 
 
+def _lift_sit_coat(arm, action, tail, scale=1.18):
+    """Give seated front/side coat chains extra clearance over the 7 mm trousers."""
+    ad = arm.animation_data_create()
+    ad.action = action
+    if getattr(action, "slots", None):
+        ad.action_slot = action.slots[0]
+    roots = [n for n in sorted(tail) if n.endswith("_1")]
+    f0, f1 = (int(round(f)) for f in action.frame_range)
+    for f in range(f0, f1 + 1):
+        bpy.context.scene.frame_set(f)
+        for n in roots:
+            pb = arm.pose.bones[n]
+            q = pb.rotation_quaternion.copy()
+            axis, angle = q.to_axis_angle()
+            if angle > math.radians(10.0):
+                pb.rotation_quaternion = Quaternion(axis, min(angle * scale, math.radians(108.0)))
+                pb.keyframe_insert("rotation_quaternion", frame=f, group=n)
+
+
 def clips(t, arm, tail, names=NAMES):
     HUMANOID_CLIPS.update(CLIPS)
     acts = build_clips(arm, names)
     if tail:
-        for a in acts.values():
-            tail_follow(arm, a, tail, t)
+        for name, a in acts.items():
+            margin = 0.056 if name == "sit" else 0.050 if name == "run" else 0.044
+            hang = 0.15 if name == "sit" else 0.35 if name == "run" else 0.40
+            tail_follow(arm, a, tail, t, margin=margin, hang=hang)
+            if name == "sit":
+                _lift_sit_coat(arm, a, tail)
     return acts
 
 
@@ -345,7 +369,8 @@ def dressed_low(t=None):
     arm = humanoid(b, "low", name="lamplighter_rig")
     tail, lock = tail_joints(P["coat"], chains=5, links=1), lock_joints(P["hair"], links=1)
     add_joints(arm, {**tail, **lock})
-    wear(P["coat"], b, tail)
+    copy_weights(P["coat"], b)
+    tail_weights(P["coat"], tail, hold=0.10)
     for k in ("strap", "scarf"):
         copy_weights(P[k], b, limit=2)
     rigid(P["bag"], "hips")

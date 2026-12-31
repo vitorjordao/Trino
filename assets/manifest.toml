@@ -966,3 +966,112 @@ anim_fps = 20
 anim_compression = true
 platforms = ["n64"]
 groups = ["lamplighter"]
+
+# Console face plates (issue #397 / #387, ADR 0117): curved patches in head
+# rest space (`assets/shared/` for 3DS, `assets/n64/` override for N64).
+[models.lamplighter_face_eyes]
+topology = { allow = ["open-borders"], reason = "curved eye cell plate over the console head" }
+file = "models/lamplighter/lamplighter_face_eyes.glb"
+mirror_x = true
+texture = "sprites/lamplighter_eyes_neutral"
+platforms = ["n64", "3ds"]
+groups = ["lamplighter"]
+
+[models.lamplighter_face_mouth]
+topology = { allow = ["open-borders"], reason = "curved mouth cell plate over the console head" }
+file = "models/lamplighter/lamplighter_face_mouth.glb"
+mirror_x = true
+texture = "sprites/lamplighter_mouth_neutral"
+platforms = ["n64", "3ds"]
+groups = ["lamplighter"]
+
+# Console face cell drawings (32x32 eyes, 32x16 mouth), all in group lamplighter.
+[sprites.lamplighter_eyes_neutral]
+file = "sprites/lamplighter/eyes_neutral.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_blink]
+file = "sprites/lamplighter/eyes_blink.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_joy]
+file = "sprites/lamplighter/eyes_joy.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_anger]
+file = "sprites/lamplighter/eyes_anger.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_sorrow]
+file = "sprites/lamplighter/eyes_sorrow.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_surprise]
+file = "sprites/lamplighter/eyes_surprise.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_look_l]
+file = "sprites/lamplighter/eyes_look_l.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_eyes_look_r]
+file = "sprites/lamplighter/eyes_look_r.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_neutral]
+file = "sprites/lamplighter/mouth_neutral.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_joy]
+file = "sprites/lamplighter/mouth_joy.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_anger]
+file = "sprites/lamplighter/mouth_anger.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_sorrow]
+file = "sprites/lamplighter/mouth_sorrow.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_surprise]
+file = "sprites/lamplighter/mouth_surprise.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_a]
+file = "sprites/lamplighter/mouth_a.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_i]
+file = "sprites/lamplighter/mouth_i.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_u]
+file = "sprites/lamplighter/mouth_u.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_e]
+file = "sprites/lamplighter/mouth_e.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]
+
+[sprites.lamplighter_mouth_o]
+file = "sprites/lamplighter/mouth_o.png"
+formats = { n64 = "CI4", 3ds = "RGBA5551" }
+groups = ["lamplighter"]

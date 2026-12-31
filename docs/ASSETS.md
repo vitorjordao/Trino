@@ -551,7 +551,7 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
 and that platform's weights (four on the PC and the Web, two or one on the consoles), and
 measures what breaks. It changes nothing in the model.
 
-- **What it tries:** a range of motion (`assets/art/humanoid.rom.ron`, by VRM 1.0 joint names,
+- **What it tries:** a range of motion (`crates/asset-pipeline/src/bend/humanoid.rom.ron`, by VRM 1.0 joint names,
   each joint alone in four steps, a fist and an arm twisted whole), every frame of every clip, and the
   crossfades between every two clips. What it samples or skips, it says. A rig with other names
   has a file of its own: `bend = { range = "art/x.rom.ron" }`, or `--range file`.

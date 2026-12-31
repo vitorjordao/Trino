@@ -293,7 +293,7 @@ fn plane(pivot: Vec3, bone_in: Vec3, bone_out: Vec3, offset: f32) -> (Vec3, Vec3
 }
 
 /// The unit axis, in model space at rest, that `axis` means for joint `j`
-/// (`assets/art/humanoid.rom.ron` says the rules).
+/// (`crates/asset-pipeline/src/bend/humanoid.rom.ron` says the rules).
 pub(super) fn derive_axis(
     j: usize,
     axis: RomAxis,

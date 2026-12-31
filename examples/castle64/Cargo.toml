@@ -29,3 +29,8 @@ entity-layout = []
 # on request (`TRINO_N64_SCENE_LIGHTS=1 cargo xtask test n64 --expansion-pak
 # on`). Every other target always runs it.
 scene-lights = []
+# The `helpers and springs` step on the N64: helpers are compiled out there
+# and the base console's self-test heap is tight, so its ROM runs the springs
+# hash sweep only on request (`TRINO_N64_SPRINGS=1 cargo xtask test n64
+# --expansion-pak on`). PC, 3DS (Azahar) and Web always run both.
+springs-check = []

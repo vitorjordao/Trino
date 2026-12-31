@@ -115,6 +115,8 @@ pub struct N3dsRenderer {
     /// This frame's layered poses (`push_pose`, issue #112): cleared at
     /// `begin_frame`, kept across both eyes' replays.
     poses: Vec<trino_core::anim::AnimPose>,
+    /// This frame's poses given as matrices (`push_joint_pose`).
+    joint_poses: crate::joints::JointPoses,
     /// What layered poses keep across frames (issue #136): inertial
     /// offsets, additive references. Empty until a pose needs it.
     pose_cache: trino_core::render3d::PoseCache<Vec<trino_core::render3d::PoseCacheEntry>>,
@@ -248,6 +250,7 @@ impl N3dsRenderer {
             light: DEFAULT_LIGHT,
             locals: LightList::EMPTY,
             poses: Vec::new(),
+            joint_poses: Default::default(),
             pose_cache: trino_core::render3d::PoseCache::new(Vec::new()),
             // The New 3DS's table when the boot turned its speedup on.
             caps: crate::runtime::hw().caps(),
@@ -295,6 +298,7 @@ impl N3dsRenderer {
             return false;
         }
         self.pose_cache.clear();
+        self.joint_poses.forget(id);
         self.gpu_mesh_rejects.remove(&id);
         let now = self.frame_no;
         let keys: Vec<(u32, u8)> = self
@@ -587,6 +591,7 @@ impl N3dsRenderer {
         let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         let sphere = sh::caster_sphere(mesh.bounds(), matrix);
         let ctx = &self.tnl_ctx;
         match plan {
@@ -884,6 +889,7 @@ impl N3dsRenderer {
         let layout = mesh.layout(&tmdl);
         self.meshes.insert(id, (tmdl, layout));
         self.pose_cache.clear();
+        self.joint_poses.forget(id);
     }
 
     /// **Test hook**: the 3D slider at `slider` (0..=1) in place of the
@@ -1187,6 +1193,7 @@ impl Renderer for N3dsRenderer {
         let was_bottom = self.screen != 0;
         self.screen = 0;
         self.poses.clear();
+        self.joint_poses.begin_frame();
         self.pose_cache.begin_frame();
         let had_lights = self.locals.set(&[], 0);
         if was_bottom || had_lights {
@@ -1298,6 +1305,19 @@ impl Renderer for N3dsRenderer {
         unsafe { ffi::trino_sprite_blit(entry.ptr, &blit) }
     }
 
+    fn camera_eye(&self) -> Option<trino_core::Vec3> {
+        // (A stereo recording holds the frame's camera in its commands.)
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    StereoCmd::Camera(c) => Some(c.eye),
+                    _ => None,
+                })
+            })
+            .flatten();
+        Some(recorded.unwrap_or(self.camera.eye))
+    }
+
     fn set_camera(&mut self, camera: &Camera3) {
         if let Some(r) = self.recording_state() {
             r.push(StereoCmd::Camera(*camera));
@@ -1331,20 +1351,38 @@ impl Renderer for N3dsRenderer {
     }
 
     fn push_pose(&mut self, pose: &trino_core::anim::AnimPose) -> trino_core::AnimRef {
-        let (a, entry) = pose.table_entry(self.caps.anim_layers, self.poses.len());
+        // (The slots from `AnimRef::JOINTS` up name the other table's.)
+        let len = match self.poses.len() {
+            n if n + 1 < trino_core::AnimRef::JOINTS as usize => n,
+            _ => usize::MAX,
+        };
+        let (a, entry) = pose.table_entry(self.caps.anim_layers, len);
         if let Some(e) = entry {
             self.poses.push(e);
         }
         a
     }
 
+    fn push_joint_pose(
+        &mut self,
+        model: ModelId,
+        joints: &[Mat34],
+        bounds: Option<(Vec3, Vec3)>,
+    ) -> Option<trino_core::AnimRef> {
+        let (tmdl, layout) = self.meshes.get(&model.0)?;
+        let mesh = Mesh::from_layout(tmdl, layout);
+        self.joint_poses.push(model.0, &mesh, joints, bounds)
+    }
+
     fn pose_joints(&self, model: ModelId, anim: &trino_core::AnimRef, out: &mut [Mat34]) -> usize {
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             return 0;
         };
-        Mesh::from_layout(tmdl, layout)
+        let mesh = Mesh::from_layout(tmdl, layout)
             .with_poses(&self.poses)
-            .with_pose_cache(self.pose_cache.entries())
+            .with_pose_cache(self.pose_cache.entries());
+        self.joint_poses
+            .pose(mesh, model.0, Some(*anim))
             .pose_world(Some(*anim), out)
     }
 
@@ -1462,6 +1500,7 @@ impl Renderer for N3dsRenderer {
             .with_submesh(params.submesh)
             .with_poses(&self.poses)
             .with_pose_cache(self.pose_cache.entries());
+        let mesh = self.joint_poses.pose(mesh, model.0, params.anim);
         if params.submesh != 0 && mesh.index_count == 0 {
             return; // a submesh the model does not have
         }

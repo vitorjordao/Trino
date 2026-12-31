@@ -87,6 +87,11 @@ in matching pairs and keep the restriction. Never call libdragon directly from R
   - an asset the N64 never draws gets a tiny `assets/n64/` override (the 3DS format
     photos, −12 KB). Draw it in colors the format stores exactly, or a `min_psnr` on
     the table fails the N64 bake (the editor's texture test caught a gray card);
+  - **the self-test's own steps by size** (#405): eight steps (`accessibility` alone was
+    15 KB) with `#[cfg_attr(any(target_os = "none", target_os = "horizon"),
+    optimize(size))]` gave 21 KB back, `slack=` 32 → 53 KB, and cost no game anything.
+    Give a new step the attribute from the start; `array::map`/`from_fn` over a long
+    array unrolls (22 `Vec3`: 3.6 KB), a loop over a slice does not;
   - out-of-line helpers for code called per field or per player (`StateHasher`, the
     TREC per-player codecs): ~5 KB.
   - **test-only meshes go in last and come out whole** (#122): the palette checks' five

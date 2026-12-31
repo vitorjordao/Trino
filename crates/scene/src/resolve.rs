@@ -84,6 +84,9 @@ pub struct DrawItem {
     /// on the platforms that draw liquids; `params` is its plain form. Then
     /// `surfaces` is empty.
     pub liquid: Option<trino_core::LiquidSurface>,
+    /// The stylized toon surface its model carries (a material's `ramp` and/or
+    /// `outline`, ADR 0115), on PC and Web; `None` on consoles.
+    pub toon: Option<trino_core::ToonSurface>,
     /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
     /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
     pub alpha_cutoff: Option<u8>,
@@ -135,7 +138,12 @@ impl DrawItem {
                 .draw_posed(r, camera, model, matrix, material, params.anim);
         }
         let liquid = self.liquid.map(|l| l.over(r, params));
-        let params = liquid.as_ref().unwrap_or(params);
+        let toon = if liquid.is_none() {
+            self.toon.map(|t| t.over(r, params))
+        } else {
+            None
+        };
+        let params = liquid.as_ref().or(toon.as_ref()).unwrap_or(params);
         if let Some(c) = self.alpha_cutoff {
             r.set_alpha_cutoff(Some(trino_core::surface::alpha_cutoff_f32(c)));
         }
@@ -720,6 +728,7 @@ impl DrawItem {
             outline: _,
             surfaces: _,
             liquid: _,
+            toon: _,
             alpha_cutoff: _,
         } = self;
         // (An item keeps its owner, so what is looked up by it stays. But:
@@ -1029,6 +1038,7 @@ fn visit(
     let mut material = None;
     let mut surfaces: Vec<trino_core::SubmeshSurface> = Vec::new();
     let mut liquid = None;
+    let mut toon = None;
     let mut own_liquid = false;
     let mut alpha_cutoff = None;
     let model = model_c.map(|m| {
@@ -1037,11 +1047,15 @@ fn visit(
                 Some(def) => {
                     own_liquid = def.liquid.is_some();
                     // The consoles' is `params` alone: their scenes store no
-                    // liquid or alpha cutoff (`Caps::draw_modes` is false).
+                    // liquid, toon surface or alpha cutoff (`Caps::draw_modes`
+                    // is false).
                     let draws = matches!(ctx.target, crate::Target::Pc | crate::Target::Web);
                     if draws {
                         if m.materials.is_empty() {
                             liquid = def.liquid_surface(m.tint);
+                            if liquid.is_none() {
+                                toon = def.toon_surface();
+                            }
                         }
                         alpha_cutoff = def.alpha_cutoff_byte();
                     }
@@ -1090,6 +1104,12 @@ fn visit(
                 ctx.out.warnings.push(format!(
                     "{name}: material `{path}` is a liquid — a liquid is a whole model's, \
                      its mean color is drawn on a submesh"
+                ));
+            }
+            if def.toon_surface().is_some() {
+                ctx.out.warnings.push(format!(
+                    "{name}: material `{path}` has toon shading (ramp/outline) — toon is a \
+                     whole model's, ignored on a submesh"
                 ));
             }
             if def.uv_scroll != (0.0, 0.0) {
@@ -1393,6 +1413,7 @@ fn visit(
         more_props: blocks.collect(),
         surfaces,
         liquid,
+        toon,
         alpha_cutoff,
     });
 

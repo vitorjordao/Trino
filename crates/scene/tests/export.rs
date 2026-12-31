@@ -127,7 +127,7 @@ fn corrupt_tscn_blobs_are_rejected_up_front() {
         SceneError::BadMagic
     );
     let mut bad = blob.clone();
-    let too_new = trino_core::scene::TSCN_CUTOFF_VERSION + 1;
+    let too_new = trino_core::scene::TSCN_TOON_VERSION + 1;
     bad[4..6].copy_from_slice(&too_new.to_le_bytes());
     assert_eq!(
         BakedScene::parse(leak(bad)).unwrap_err(),

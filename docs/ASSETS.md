@@ -501,10 +501,41 @@ submeshes (`SUBM`, several materials per model), model markers (`MRKR`) and per-
   budget` counts a draw per range. A scene with such an entity bakes to TSCN v12 (below).
 - Clip data (issue #65, [ADR 0034](adr/0034-animation-graphs-and-clip-data.md), the
   `animation` skill): `events.<clip> = [{ at = 0.25, name = "foot_l" }]` (`sfx:x` carries
-  `sounds/x`), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
+  `sounds/x`; `face:<expr>:<weight>[:<seconds>]` drives facial expressions), `root_motion = ["walk"]` (the root's ground motion leaves the clip for a
   track the game moves the entity by), `anim_compression = true` (error-bounded keyframe
   tracks: the strider's clips 42 → 6 KB), `ik = { pelvis = "hips", left = [hip, knee,
   foot], right = [...] }` (joint names, for foot IK).
+- Helper joints and spring joints (issues #396 and #399,
+  [ADR 0114](adr/0114-helper-and-spring-joints.md), the `animation` skill): evaluated in
+  order **graph → layers → foot IK → helpers → springs**.
+  - **Helpers** (`TMDL HLPR`, PC and Web only; consoles omit the section):
+    `[models.<name>.helpers]` maps a helper joint name to either
+    `{ kind = "twist", from = "<joint>", axis = "x|y|z", share = 0.5 }` (swing-twist share
+    about one local axis) or `{ kind = "bend", from = "<joint>", at = [[deg, [cm, cm, cm]],
+    ...], scale = [[deg, [sx, sy, sz]], ...] }` (optional `scale`). `humanoid_helpers = true`
+    populates ready-made rules for any present VRM 1.0 helper joints (`twist_forearm_l/r`,
+    `twist_upperarm_l/r`, `help_elbow_l/r`, `help_knee_l/r`, `help_wrist_l/r`,
+    `help_shoulder_l/r`); explicit rules win. `mirror_x` mirrors bend X offsets.
+  - **Springs** (`TMDL SPRG`, every target except the N64): `[models.<name>.springs]` maps a
+    chain name to `{ chain = "cloth_back_*" | ["a", "b"], stiffness = 0.6, gravity = 0.3,
+    drag = 0.4, radius = 3.0, follow = 1.0, collide = ["legs"] }` (`radius` in cm; `follow`, 0 by
+    default: the share of the clip's movement it goes along with at once and of the walk its drag
+    is against — 1 for a coat its clip already carries over the legs, or a run blows it into them; `*` matches every
+    non-branching chain), and `[models.<name>.colliders]` maps collider group names to lists
+    of `{ capsule = ["jointA", "jointB"], radius = 8.0 }` or `{ sphere = "head", radius =
+    9.0, offset = [0.0, 2.0, 0.0] }` (radii and offsets in cm). Bad joint or group names fail
+    the bake and list candidates. `Caps::max_spring_chains` caps active chains per character
+    (PC/Web 16, New 3DS 4, 3DS 2, N64 0). Models without these keys bake byte-identically.
+
+- Faces (issue #397, [ADR 0117](adr/0117-faces.md), the `animation` skill): authored as
+  `assets/art/<name>.face.ron` (model, PC/Web rest-space joint `poses`, `gaze` eye/lid
+  joints, console `eyes`/`mouth` sprite maps, automatic `life`, cull `distance`) and baked
+  automatically into `face/<name>` (`TFAC` v1, riding `ui::bake` — no manifest entry
+  needed). The Web bake keeps poses only, the N64 and 3DS bakes keep cells only (targeting
+  `<= 32x32` CI4 per cell on N64 TMEM), and the PC bake keeps both so console simulation
+  profiles and the editor's side-by-side Face panel draw the console cells. Validate with
+  `cargo xtask face check [name] [--json]` and preview with `cargo xtask face shot <name>
+  [--expr joy=1,a=0.5] [--look yaw,pitch] [--sheet]`.
 
 - Collision (issue #66, [ADR 0035](adr/0035-physics-2.md)): `collision = "models/x_col.glb"`
   (a simplified master), `"visual"` (the visual mesh's own triangles) or `"auto-hull"` (its
@@ -644,6 +675,15 @@ workflow (moving an approved part back to `Review` whenever a vertex changes).
   length, period and height), less where the paint is foam. The Inspector's material section
   has all of it. The consoles draw the liquid's mean color with the vertex
   color and the light, so give them a mesh with its own colors where the PC's is painted.
+- **Stylized toon shading** (`ramp: (shade: "#b98a8f", at: 0.45, soft: 0.03, bias: Vertex)` and
+  `outline: (color: "#2a1c20", px: 1.5, width: Vertex)` in a material,
+  [ADR 0115](adr/0115-toon-ramp-and-hull-outline.md)): per-pixel two-band light (sun shadow and
+  local lamps summed before the cut) and an inverted-hull outline pushed along welded smooth
+  normals on PC and Web (`Caps::toon`). glTF custom attributes `_RAMP` (threshold bias, 0.5 =
+  neutral) and `_LINE` (line width, 0 = none at eyes/mouth) bake into TMDL `TOON` on PC/Web;
+  `outline_normals = true` in `[models.*]` stores angle-weighted welded smooth normals in `TOON`.
+  Consoles omit `TOON` and draw plain shading, with an optional static baked hull via
+  `outline_hull = { width_cm = 0.8, color = [r, g, b] }` in `[models.*]`.
 - **Impostors:** the engine renders a model from N angles into an atlas (its own T&L and
   a CPU rasterizer, so the bytes are deterministic) for a far LOD level drawn as one
   billboard. `cargo xtask impostor new|bake|check|list`, or the editor's Model › Impostor.

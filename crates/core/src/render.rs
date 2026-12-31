@@ -964,6 +964,59 @@ pub trait Renderer {
     /// Backends without 3D content may keep the default no-op.
     fn set_camera(&mut self, _camera: &crate::render3d::Camera3) {}
 
+    /// The camera's eye in the world (the last [`set_camera`](Self::set_camera)):
+    /// what a face measures its distance from. `None`: the backend keeps
+    /// none to show.
+    fn camera_eye(&self) -> Option<crate::math::Vec3> {
+        None
+    }
+
+    /// The pose for `model` with `face`'s expressions on top of `anim`
+    /// (issue #397, [`crate::anim::face`]), for [`ModelParams::anim`]. It
+    /// turns the face joints of `anim`'s pose and pushes the result
+    /// ([`push_joint_pose`](Self::push_joint_pose)), so ask again every
+    /// frame. `anim` itself where the target shows drawings
+    /// ([`crate::caps::Caps::face_tier`]), the camera is past the face's
+    /// distance from `world`'s head, or the model is not the rig's: then
+    /// nothing is evaluated or kept. `world` is the draw's model matrix.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn pose_face(
+        &mut self,
+        model: ModelId,
+        anim: Option<AnimRef>,
+        world: &crate::math3d::Mat34,
+        rig: &crate::anim::face::FaceRig<'_>,
+        face: &crate::anim::face::Face,
+    ) -> Option<AnimRef> {
+        #[cfg(any(target_os = "none", target_os = "horizon"))]
+        {
+            let _ = (model, world, rig, face);
+            anim
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        crate::anim::face::pose_face(self, model, anim, world, rig, face)
+    }
+
+    /// Draw `face`'s drawings on the cells tier (the consoles, the PC's
+    /// console profiles): the `eyes` and `mouth` plates, textured with the
+    /// cells the face shows now (the neutral ones past its distance), over
+    /// the model in the ordinary way; `params` for the rest (tint, shading).
+    /// The plates are modeled where they are on the character;
+    /// `head_world` is the head joint's world matrix
+    /// ([`joint_world`](Self::joint_world)). Draws nothing on the joints tier.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn draw_face_cells(
+        &mut self,
+        eyes: ModelId,
+        mouth: ModelId,
+        head_world: &crate::math3d::Mat34,
+        rig: &crate::anim::face::FaceRig<'_>,
+        face: &crate::anim::face::Face,
+        params: &ModelParams,
+    ) {
+        crate::anim::face::draw_face_cells(self, eyes, mouth, head_world, rig, face, params);
+    }
+
     /// Set the light (direction, colors, ambient) and fog used by
     /// subsequent `draw_model` calls. Persists across frames until changed;
     /// starts as [`crate::render3d::DEFAULT_LIGHT`].
@@ -1011,8 +1064,8 @@ pub trait Renderer {
     ///
     /// `None`, and nothing drawn or kept, when the model is not loaded or has
     /// no skeleton, `joints` is not one per joint, a number is NaN or
-    /// infinite, or the target takes no such pose: the consoles, where this
-    /// default answers, and the PC's console profiles.
+    /// infinite, or the target takes no such pose: the N64, where this
+    /// default answers, and its profile on the PC.
     fn push_joint_pose(
         &mut self,
         _model: ModelId,
@@ -1020,6 +1073,54 @@ pub trait Renderer {
         _bounds: Option<(crate::math::Vec3, crate::math::Vec3)>,
     ) -> Option<AnimRef> {
         None
+    }
+
+    /// `model`'s pose for a draw with `world`, its spring joints (issue #399,
+    /// ADR 0114) moved by `dt` seconds: the pose `anim` gives (graph, layers,
+    /// foot IK, helper joints), `springs` over it, and the result through
+    /// [`push_joint_pose`](Self::push_joint_pose). Once per character and
+    /// frame, after [`begin_frame`](Self::begin_frame); the answer goes in
+    /// [`ModelParams::anim`].
+    ///
+    /// At most [`Caps::max_spring_chains`] chains move. `anim` itself where
+    /// none does: a console without springs, a weight of 0, a model without a
+    /// `SPRG` section.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    fn pose_springs(
+        &mut self,
+        model: ModelId,
+        anim: Option<AnimRef>,
+        world: &crate::math3d::Mat34,
+        springs: &mut dyn crate::anim::SpringSim,
+        dt: f32,
+    ) -> Option<AnimRef> {
+        #[cfg(target_os = "none")]
+        let _ = (model, world, springs, dt);
+        #[cfg(not(target_os = "none"))]
+        {
+            let chains = self.caps().max_spring_chains as usize;
+            if chains == 0 {
+                return anim;
+            }
+            let mut joints = [crate::math3d::Mat34::IDENTITY; crate::render3d::POSE_JOINTS];
+            // (A weight of 0 still goes through, to start again after it, but
+            // without a pose.)
+            let n = match springs.weight() > 0.0 {
+                true => posed_joints(self, model, anim, &mut joints),
+                false => 0,
+            };
+            let mut moved = false;
+            self.inspect_model(model, &mut |mesh| {
+                if let Some(rig) = mesh.spring_rig() {
+                    springs.step(&rig, &mut joints[..n], world, dt, chains);
+                    moved = n > 0;
+                }
+            });
+            if moved && let Some(a) = self.push_joint_pose(model, &joints[..n], None) {
+                return Some(a);
+            }
+        }
+        anim
     }
 
     /// The model-space joint matrices this backend draws `model` with for
@@ -1135,6 +1236,15 @@ pub trait Renderer {
     /// liquid returns [`crate::LayersId::NONE`];
     /// [`crate::LiquidSurface::over`] then gives the draw its mean color.
     fn liquid(&mut self, _liquid: &crate::liquid::Liquid) -> crate::layers::LayersId {
+        crate::layers::LayersId::NONE
+    }
+
+    /// The id of a stylized toon surface (bands of light and/or inverted-hull
+    /// outline, [`crate::toon`], issue #400, ADR 0115) for
+    /// [`ModelParams::layers`], interned by value. Targets where
+    /// [`Caps::toon`] is false (consoles and console simulation profiles)
+    /// return [`crate::LayersId::NONE`], leaving the draw plain.
+    fn toon(&mut self, _surface: &crate::toon::ToonSurface) -> crate::layers::LayersId {
         crate::layers::LayersId::NONE
     }
 
@@ -1818,7 +1928,7 @@ pub trait Renderer {
 /// `None`): what [`Renderer::joint_world`] and [`Renderer::marker_world`]
 /// pose from.
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
-fn posed_joints<R: Renderer + ?Sized>(
+pub(crate) fn posed_joints<R: Renderer + ?Sized>(
     r: &R,
     model: ModelId,
     anim: Option<AnimRef>,

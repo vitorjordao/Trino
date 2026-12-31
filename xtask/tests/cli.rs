@@ -411,7 +411,13 @@ fn assets_pc_bakes_the_repo_manifest() {
     let declared = |kinds: &[&str]| {
         manifest
             .lines()
-            .filter(|l| kinds.iter().any(|k| l.starts_with(&format!("[{k}."))))
+            // (`[models.<name>.springs]` is part of its model.)
+            .filter(|l| {
+                kinds.iter().any(|k| {
+                    l.strip_prefix(&format!("[{k}."))
+                        .is_some_and(|name| !name.contains('.'))
+                })
+            })
             .count()
     };
     // Models named only for another platform or a console tier (issue #54)
@@ -469,6 +475,8 @@ fn assets_pc_bakes_the_repo_manifest() {
     // Animation graphs (`assets/anim/*.anim.ron`, issue #65): `anim/<name>`.
     let graphs = files("assets/anim", ".anim.ron");
     assert!(graphs >= 2, "the strider's and the robots' graphs");
+    // Faces (`assets/art/*.face.ron`, issue #397): `face/<name>`.
+    let faces = files("assets/art", ".face.ron");
     // Collision (issue #66): `collision/<name>` per model with a
     // `collision` key, and `physics/layers` from `assets/physics.ron`.
     let manifest = std::fs::read_to_string(root().join("assets/manifest.toml")).unwrap();
@@ -479,7 +487,7 @@ fn assets_pc_bakes_the_repo_manifest() {
         + root().join("assets/physics.ron").exists() as usize;
     assert_eq!(
         count,
-        all + fonts + mix + ui + access + services + graphs + collision,
+        all + fonts + mix + ui + access + services + graphs + faces + collision,
         "every manifest entry is baked"
     );
     let index = std::fs::read_to_string(root().join("target/assets/pc/index.toml")).unwrap();
@@ -500,6 +508,7 @@ fn assets_pc_bakes_the_repo_manifest() {
             + access
             + services
             + graphs
+            + faces
             + collision
     );
     assert_eq!(

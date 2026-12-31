@@ -44,6 +44,7 @@ mod sky;
 mod stereo;
 mod sun_casters;
 mod take_over;
+mod toon;
 mod tri2d;
 pub use stereo::{FLIP_FRAMES as STEREO_FLIP_FRAMES, StereoView};
 mod upscale;
@@ -404,6 +405,7 @@ struct FloatPasses {
     mesh: [Option<Family<{ gpu_tnl::MESH_PIPES }>>; 2],
     blend: [blend::BlendSet; 2],
     linear: Vec<Option<linear::LinearPipes>>,
+    toon: Vec<Option<toon::ToonPipes>>,
 }
 
 /// Keep the post stack's set a warm-up built, or take its pipelines into the
@@ -460,6 +462,17 @@ impl PassesOver<'_> {
                 gpu.is_some_and(|g| g.built_over_float(slot))
             },
             |p| p.linear.get(slot).is_some_and(Option::is_some),
+        )
+    }
+
+    /// The bands' at `slot` ([`toon::Variant::slot`]), over the float scene.
+    fn has_toon(&self, slot: usize) -> bool {
+        self.parked.map_or_else(
+            || {
+                let gpu = self.r.toon_gpu.as_ref();
+                gpu.is_some_and(|g| g.built_over_float(slot))
+            },
+            |p| p.toon.get(slot).is_some_and(Option::is_some),
         )
     }
 }
@@ -685,6 +698,12 @@ pub struct PcRenderer {
     /// The game was told that a liquid found no light set (once a run).
     liquid_warned: bool,
     layer_slots: HashMap<trino_core::SurfaceLayers, u16>,
+    /// The toon surfaces handed out ([`Renderer::toon`], ADR 0115), in the
+    /// steps they pack to, and the place each pack has.
+    toons: Vec<trino_core::ToonSurface>,
+    toon_slots: HashMap<[u8; trino_core::toon::TOON_BYTES], u16>,
+    /// Their pipelines, made by the first draw that needs one.
+    toon_gpu: Option<toon::ToonGpu>,
     tex3d_bgl: wgpu::BindGroupLayout,
     /// Wrapping (models) and clamp-to-edge (billboards: sprite regions must
     /// not bleed) samplers, nearest and linear.
@@ -1116,6 +1135,9 @@ struct SurfTri {
     /// A water triangle (`set` is a water set): the water pipelines, after
     /// the batch's other triangles.
     water: bool,
+    /// Shaded in bands (`toon.rs`), and what the draw emits besides
+    /// (`surface::glow`; the linear tier's is in `linear`).
+    toon: Option<[f32; 3]>,
     /// Shaded by the linear tier: `set` is a linear set.
     linear: Option<LinearTri>,
 }
@@ -1564,6 +1586,11 @@ type BatchTri = (Option<TexKey>, ScreenTri, Option<SurfTri>, Mode, u32);
 /// The set in slot `slot` of a renderer's layer table (0 = none).
 fn layer_set(sets: &[trino_core::SurfaceLayers], slot: u16) -> Option<&trino_core::SurfaceLayers> {
     sets.get((slot as usize).checked_sub(1)?)
+}
+
+/// The toon surface slot `slot` names, when it names one.
+fn toon_of(toons: &[trino_core::ToonSurface], slot: u16) -> Option<&trino_core::ToonSurface> {
+    toons.get(trino_core::LayersId(slot).toon()?)
 }
 
 /// The liquid slot `slot` names, when it names one.
@@ -3328,6 +3355,9 @@ impl PcRenderer {
             liquid_slots: HashMap::new(),
             liquid_warned: false,
             layer_slots: HashMap::new(),
+            toons: Vec::new(),
+            toon_slots: HashMap::new(),
+            toon_gpu: None,
             tex3d_bgl,
             tex3d_nearest,
             tex3d_linear,
@@ -3566,7 +3596,11 @@ impl PcRenderer {
                         );
                     }
                 }
-                m.layout(&tmdl)
+                // (A console's bake has no helper joints, ADR 0114.)
+                match self.profile.is_native() {
+                    true => m.layout(&tmdl),
+                    false => m.without_helpers().layout(&tmdl),
+                }
             }
             Err(e) => panic!("mesh {id:?}: invalid TMDL blob: {e:?}"),
         };
@@ -4090,6 +4124,7 @@ impl PcRenderer {
         for &(mut request) in &self.asked {
             request.linear_blend = request.linear_blend.or(self.blend_drawn);
             all.all_settings |= request.all_settings;
+            all.toon |= request.toon;
             all.linear = all.linear.or(request.linear);
             all.linear_blend = all.linear_blend.or(request.linear_blend);
             for kind in self.precompile_plan(&request, float) {
@@ -4110,6 +4145,14 @@ impl PcRenderer {
         // (The sources a job may build from.)
         if jobs.iter().any(|j| matches!(j, J::Linear(_))) {
             all.linear.get_or_insert_default();
+        }
+        for j in &jobs {
+            if let J::Toon(v) = j {
+                all.toon = true;
+                if v.linear.is_some() {
+                    all.linear.get_or_insert_default();
+                }
+            }
         }
         if jobs.iter().any(|j| matches!(j, J::Blend(..))) {
             all.linear_blend
@@ -4156,6 +4199,7 @@ impl PcRenderer {
                 }));
             }
         }
+        jobs.extend(toon::Variant::ALL.map(J::Toon));
         jobs
     }
 
@@ -4481,6 +4525,31 @@ impl PcRenderer {
                 full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
             self.plan_blend(request, blend, (want_ms, post), &over, &mut jobs);
         }
+        if request.toon && self.caps.toon {
+            let post =
+                full && self.hdr_ok && (all || self.post_used || self.post_view != PostView::Game);
+            let light = request.linear.filter(|_| self.caps.linear_light);
+            let marks = light.is_some_and(|l| l.lamp_shadows && self.caps.max_shadowed_lights > 0);
+            for v in toon::Variant::ALL {
+                let wanted = match v.linear {
+                    None => true,
+                    Some(lamps) => light.is_some() && (!lamps || marks),
+                };
+                let blends = linear_blend.is_some_and(|b| b.scene);
+                if !wanted || (v.hdr && !post) || (v.ms && !want_ms) || (v.blend && !blends) {
+                    continue;
+                }
+                let gpu = self.toon_gpu.as_ref();
+                let built = if v.hdr {
+                    over.has_toon(v.slot())
+                } else {
+                    gpu.is_some_and(|g| g.pipes(v).is_some())
+                };
+                if !built || unfilled(J::Toon(v)) {
+                    jobs.push(J::Toon(v));
+                }
+            }
+        }
         // Last: the first frames build from these what they draw.
         if unfilled(J::Scene) {
             jobs.push(J::Scene);
@@ -4579,6 +4648,8 @@ impl PcRenderer {
             .then(|| self.ensure_linear_gpu().source());
         let blend = (request.linear_blend.is_some() && self.caps.linear_blend)
             .then(|| self.ensure_blend_gpu().source().clone());
+        let toon = (request.toon && self.caps.toon)
+            .then(|| self.ensure_toon_gpu(linear.is_some()).source());
         let gpu_source = std::sync::OnceLock::new();
         if let Some(g) = &self.gpu {
             let _ = gpu_source.set(g.ms_source());
@@ -4591,6 +4662,7 @@ impl PcRenderer {
             existing,
             linear,
             blend,
+            toon,
             entry: self.pipe_entry.clone(),
             hold: self.warm_hold.take(),
             device: self.device.clone(),
@@ -4633,6 +4705,13 @@ impl PcRenderer {
                 match &aside.linear[v.slot()] {
                     Some(there) => there.adopt(&p),
                     None => aside.linear[v.slot()] = Some(*p),
+                }
+            }
+            (B::Toon(v, p), Some(aside)) if v.hdr => {
+                (aside.toon).resize_with(toon::Variant::COUNT, || None);
+                match &aside.toon[v.slot()] {
+                    Some(there) => there.adopt(&p),
+                    None => aside.toon[v.slot()] = Some(*p),
                 }
             }
             (B::Blend(true, ms, part), Some(aside)) => aside.blend[ms as usize].install(part),
@@ -4738,6 +4817,11 @@ impl PcRenderer {
                     g.install(v, *p);
                 }
             }
+            B::Toon(v, p) => {
+                if let Some(g) = &mut self.toon_gpu {
+                    g.install(v, *p);
+                }
+            }
             B::LampMap(p) => {
                 if let Some(g) = &mut self.linear_gpu {
                     g.install_lamp_pass(*p);
@@ -4774,6 +4858,65 @@ impl PcRenderer {
                 self.webgl2,
             )
         })
+    }
+
+    /// The bands' layouts, made by their first draw or a
+    /// [`precompile`](Self::precompile) that asks for them (`linear`: under
+    /// the linear tier too).
+    fn ensure_toon_gpu(&mut self, linear: bool) -> &mut toon::ToonGpu {
+        if linear {
+            self.ensure_linear_gpu();
+        }
+        let _pipes = pipes::scope(&self.pipe_entry);
+        let gpu = self.toon_gpu.get_or_insert_with(|| {
+            toon::ToonGpu::new(toon::ToonSource::new(
+                &self.device,
+                [&self.globals_bgl, &self.tex3d_bgl, &self.water.groups[2]],
+                self.webgl2,
+            ))
+        });
+        if let Some(l) = self.linear_gpu.as_ref().filter(|_| linear) {
+            let groups = [&self.globals_bgl, &self.tex3d_bgl, l.bgl()];
+            gpu.ensure_linear_layouts(&self.device, groups);
+        }
+        gpu
+    }
+
+    /// The bands' pipelines `segments` draw with, in a pass of this format
+    /// and sample count (`blend`: into linear light, `blend.rs`).
+    fn ensure_toon(&mut self, segments: &[Segment], hdr: bool, ms: bool, blend: bool) {
+        // The base tier's, the linear tier's.
+        let mut tiers = [false; 2];
+        for s in segments {
+            match s {
+                Segment::Tris { kind, .. } => {
+                    if let Some(linear) = kind.toon() {
+                        tiers[linear as usize] = true;
+                    }
+                }
+                Segment::Meshes { first, count, .. } => {
+                    if let Some(g) = &self.gpu {
+                        let (base, linear) = g.any_toon(*first..first + count);
+                        tiers = [tiers[0] | base, tiers[1] | linear];
+                    }
+                }
+                _ => {}
+            }
+        }
+        let lamps = self.linear_gpu.as_ref().is_some_and(|g| g.shadowed);
+        for (tier, _) in tiers.into_iter().enumerate().filter(|t| t.1) {
+            let v = toon::Variant {
+                linear: (tier == 1).then_some(lamps),
+                blend,
+                hdr,
+                ms,
+            };
+            self.warm_wait(precompile::JobKind::Toon(v));
+            self.ensure_toon_gpu(tier == 1);
+            let _pipes = pipes::scope(&self.pipe_entry);
+            let gpu = self.toon_gpu.as_mut().expect("just made");
+            gpu.ensure(&self.device, v, self.float);
+        }
     }
 
     /// The variant a frame that needs `v` draws with: `v`, or the one with the
@@ -4839,6 +4982,13 @@ impl PcRenderer {
                 let pipes = match over.parked {
                     Some(p) if v.hdr => p.linear.get(v.slot()).and_then(Option::as_ref),
                     _ => self.linear_gpu.as_ref().and_then(|g| g.pipes(v)),
+                };
+                pipes.map_or_else(Vec::new, |p| p.families().into())
+            }
+            J::Toon(v) => {
+                let pipes = match over.parked {
+                    Some(p) if v.hdr => p.toon.get(v.slot()).and_then(Option::as_ref),
+                    _ => self.toon_gpu.as_ref().and_then(|g| g.pipes(v)),
                 };
                 pipes.map_or_else(Vec::new, |p| p.families().into())
             }
@@ -5225,6 +5375,9 @@ impl PcRenderer {
         }
         if let Some(g) = &mut self.linear_gpu {
             g.swap_hdr(&mut p.linear);
+        }
+        if let Some(g) = &mut self.toon_gpu {
+            g.swap_hdr(&mut p.toon);
         }
         // What is put aside is pipelines: their targets go (and the groups
         // that hold the depth of when they last drew).
@@ -6893,6 +7046,12 @@ impl PcRenderer {
                 | TriKind::LinearBlend(_)
                 | TriKind::LinearAdd(_)
                 | TriKind::LinearMultiply(_)
+                | TriKind::ToonBlend
+                | TriKind::ToonAdd
+                | TriKind::ToonMultiply
+                | TriKind::ToonLinearBlend(_)
+                | TriKind::ToonLinearAdd(_)
+                | TriKind::ToonLinearMultiply(_)
                 | TriKind::Water => true,
                 TriKind::Plain => texture.is_some_and(|t| t.wrap == TexWrap::Cutout),
                 TriKind::Lit
@@ -6900,6 +7059,10 @@ impl PcRenderer {
                 | TriKind::LitCut
                 | TriKind::Linear(_)
                 | TriKind::LinearCut(_)
+                | TriKind::Toon
+                | TriKind::ToonCut
+                | TriKind::ToonLinear(_)
+                | TriKind::ToonLinearCut(_)
                 | TriKind::Shadow
                 | TriKind::ShadowMark
                 | TriKind::ShadowApply => false,
@@ -7059,7 +7222,7 @@ impl PcRenderer {
                     self.pending_glow.resize(before, [[0.0; 3]; 3]);
                     self.pending_glow.extend_from_slice(glow);
                 }
-                if job.painted {
+                if job.painted || job.kind.toon() {
                     self.pending_paint.resize(before, cpu_tnl::NO_PAINT);
                     let paint = chunk.paint.get(at..at + n);
                     debug_assert!(paint.is_some(), "the weights are the stream's");
@@ -7187,6 +7350,18 @@ impl PcRenderer {
             (None, Mode::Blend) => TriKind::PlainBlend,
             (None, Mode::Add) => TriKind::PlainAdd,
             (None, Mode::Multiply) => TriKind::PlainMultiply,
+            (Some(s), mode) if s.toon.is_some() => match (s.linear, mode) {
+                (Some(l), Mode::Opaque) => TriKind::ToonLinear(l.block),
+                (Some(l), Mode::Cut) => TriKind::ToonLinearCut(l.block),
+                (Some(l), Mode::Blend) => TriKind::ToonLinearBlend(l.block),
+                (Some(l), Mode::Add) => TriKind::ToonLinearAdd(l.block),
+                (Some(l), Mode::Multiply) => TriKind::ToonLinearMultiply(l.block),
+                (None, Mode::Opaque) => TriKind::Toon,
+                (None, Mode::Cut) => TriKind::ToonCut,
+                (None, Mode::Blend) => TriKind::ToonBlend,
+                (None, Mode::Add) => TriKind::ToonAdd,
+                (None, Mode::Multiply) => TriKind::ToonMultiply,
+            },
             (Some(s), mode) => match (s.linear, mode) {
                 (Some(l), Mode::Opaque) => TriKind::Linear(l.block),
                 (Some(l), Mode::Cut) => TriKind::LinearCut(l.block),
@@ -7270,6 +7445,11 @@ impl PcRenderer {
                     // The set (5 bits), the light mask and the metal, packed: exact in f32
                     // (a water set for water triangles).
                     v.set = (s.set | s.mask << 5 | (s.metal as u32) << 13) as f32;
+                    if let (Some([r, g, b]), None) = (s.toon, &s.linear) {
+                        // (Lit in the shader: what the color carries is the
+                        // emissive.)
+                        v.color = [r, g, b, v.color[3]];
+                    }
                     if let Some(l) = &s.linear {
                         // The fields the per-vertex light would fill carry
                         // the surface (linear_tri.wgsl).
@@ -7898,8 +8078,18 @@ impl PcRenderer {
                     .map_or(&self.white_view, |e| view_of(e, chains))
             };
             let liquid = liquid_of(&self.liquids, key.layers);
+            let toon_surf = toon_of(&self.toons, key.layers);
             let uniform;
             let params = match &surface {
+                None if let Some(t) = toon_surf => {
+                    let state = self.layer_phases.repeats(key.phase);
+                    let u = layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(state));
+                    uniform = u.buffer(&self.device, &self.queue);
+                    if key.phase != 0 {
+                        self.scrolled3d.insert(key, (uniform.clone(), u, state));
+                    }
+                    &uniform
+                }
                 None if let Some(l) = liquid => {
                     let state = self.layer_phases.repeats(key.phase);
                     let (time, linear) = layers::LayerPhases::liquid_state(state);
@@ -7956,11 +8146,16 @@ impl PcRenderer {
             let repeats = self.layer_phases.repeats(key.phase);
             if *at != repeats {
                 *at = repeats;
+                let toon_surf = toon_of(&self.toons, key.layers);
                 let u = match liquid_of(&self.liquids, key.layers) {
                     // Another moment of the liquid.
                     Some(l) => {
                         let (time, linear) = layers::LayerPhases::liquid_state(repeats);
                         layers::LayerUniform::liquid(l, time, linear)
+                    }
+                    // Another fog.
+                    None if let Some(t) = toon_surf => {
+                        layers::LayerUniform::toon(t, layers::LayerPhases::toon_fog(repeats))
                     }
                     None => base.scrolled(repeats),
                 };
@@ -8254,7 +8449,7 @@ impl PcRenderer {
                         | TriKind::LitAdd
                         | TriKind::LitMultiply
                         | TriKind::Water
-                )
+                ) || kind.toon() == Some(false)
             }
             Segment::Meshes { first, count, .. } => gpu_lit(*first, *count),
             Segment::Sprites { .. } | Segment::Triangles2d { .. } | Segment::Space(_) => false,
@@ -9230,6 +9425,13 @@ impl PcRenderer {
         let mut runs = batch::spaces(segments, space);
         let msaa = ms != MsPass::Off && self.msaa_targets.is_some() && self.ms_pipelines.is_some();
         let over = lead.map(|(_, draw)| draw);
+        if !self.toons.is_empty() {
+            let hdr = dest == Dest::Main && self.scene_is_hdr(scene);
+            let whole = dest == Dest::Main && self.linear_scene(scene);
+            for (linear, run) in &runs {
+                self.ensure_toon(run, hdr, msaa, whole || *linear);
+            }
+        }
         if dest == Dest::Main && self.linear_scene(scene) {
             let Some(color) = self.pass_color(dest, scene, msaa) else {
                 return (0, 0);
@@ -9442,6 +9644,17 @@ impl PcRenderer {
             };
             Some((pipes, &g.bg))
         });
+        let toon = |linear| {
+            self.toon_gpu.as_ref()?.pipes(toon::Variant {
+                linear,
+                blend: linear_target.is_some(),
+                hdr,
+                ms: ms.is_some(),
+            })
+        };
+        let toon_base = toon(None);
+        let toon_linear =
+            (self.linear_gpu.as_ref()).and_then(|g| Some((toon(Some(g.shadowed))?, &g.bg)));
         let mut draws = 0;
         // Pipeline changes: the kind each segment binds (sprites, plain,
         // clamped, lit, water, GPU T&L), counted when it differs.
@@ -9629,6 +9842,31 @@ impl PcRenderer {
                                 _ => (p.tri.get(2), 18),
                             }
                         }
+                        TriKind::Toon
+                        | TriKind::ToonCut
+                        | TriKind::ToonBlend
+                        | TriKind::ToonAdd
+                        | TriKind::ToonMultiply => {
+                            // Built by `ensure_toon` before the pass.
+                            let Some(p) = toon_base else {
+                                continue;
+                            };
+                            pass.set_bind_group(2, &self.lights_bg, &[]);
+                            let slot = kind.toon_slot();
+                            (p.tri.get(slot), 25 + slot as u8)
+                        }
+                        TriKind::ToonLinear(block)
+                        | TriKind::ToonLinearCut(block)
+                        | TriKind::ToonLinearBlend(block)
+                        | TriKind::ToonLinearAdd(block)
+                        | TriKind::ToonLinearMultiply(block) => {
+                            let Some((p, sets)) = toon_linear else {
+                                continue;
+                            };
+                            pass.set_bind_group(2, sets, &[linear::block_offset(*block)]);
+                            let slot = kind.toon_slot();
+                            (p.tri.get(slot), 30 + slot as u8)
+                        }
                         TriKind::PlainAdd if texture.is_some_and(|t| t.wrap == TexWrap::Cutout) => {
                             (pipes.get(8), 13)
                         }
@@ -9690,6 +9928,8 @@ impl PcRenderer {
                             water_bg,
                             linear.map(|(p, sets)| (&p.mesh, sets)),
                             twins.and_then(|t| t.mesh.as_ref()),
+                            toon_base,
+                            toon_linear,
                         );
                     }
                 }
@@ -9795,6 +10035,60 @@ impl PcRenderer {
         Some((own, Some(draw)))
     }
 
+    /// `params` as the paths any draw takes read them: without a toon surface
+    /// that shades nothing here (no ramp, an unlit draw, a water's), whether
+    /// its bands apply, and any active inverted-hull outline `(id, outline)`.
+    fn toon_parts(
+        &mut self,
+        params: ModelParams,
+    ) -> (
+        ModelParams,
+        bool,
+        Option<(trino_core::LayersId, trino_core::HullOutline)>,
+    ) {
+        if params.layers.toon().is_none() || params.water.is_some() || !self.profile.is_native() {
+            let layers = if params.layers.toon().is_some() {
+                trino_core::LayersId::NONE
+            } else {
+                params.layers
+            };
+            return (ModelParams { layers, ..params }, false, None);
+        }
+        let surface = toon_of(&self.toons, params.layers.0).copied();
+        let ramp = surface.is_some_and(|t| t.ramp.is_some())
+            && params.shading != trino_core::Shading::Unlit
+            && self.caps.light_tier == LightTier::PerPixel;
+        let outline = surface
+            .and_then(|t| t.outline)
+            // (The hull has no texture: it would draw a cut out card's whole
+            // outline, not its picture's.)
+            .filter(|o| o.px > 0.0 && self.caps.toon && self.alpha_cutoff.is_none())
+            .map(|o| (params.layers, o));
+        if ramp || outline.is_some() {
+            // (An untextured or outline draw binds it: the toon numbers go with
+            // the texture's group.)
+            self.ensure_white_sprite();
+        }
+        if ramp {
+            (params, true, outline)
+        } else {
+            let layers = trino_core::LayersId::NONE;
+            (ModelParams { layers, ..params }, false, outline)
+        }
+    }
+
+    /// Cached `TexKey` carrying the toon surface's `LayerUniform` (and current
+    /// fog color) for an inverted-hull outline draw.
+    fn outline_texkey(&mut self, toon_id: trino_core::LayersId) -> TexKey {
+        let fog = Some(self.light.fog).filter(|f| f.enabled());
+        let phase = self.layer_phases.toon(toon_id, fog.map(|f| f.color));
+        let p = ModelParams {
+            layers: toon_id,
+            ..ModelParams::DEFAULT
+        };
+        toon_key(None, &p, self.tex_filter).scrolled(phase)
+    }
+
     /// Whether `params` name a liquid that a lamp reaches in one of its
     /// copies `at`. Every liquid takes a light set, for the point it is at, and
     /// a set holds a lamp list: those far from every lamp ask with an empty
@@ -9836,6 +10130,8 @@ impl PcRenderer {
         params: &ModelParams,
         accepted: &[GpuInstanceOf],
         linear: Option<u8>,
+        toon: bool,
+        outline_key: Option<TexKey>,
     ) {
         if self.gpu.is_none() && self.gpu_tnl_active() {
             self.warm_wait(precompile::JobKind::GpuTnl);
@@ -9912,6 +10208,8 @@ impl PcRenderer {
                 params,
                 texture: accepted[0].1,
                 lit: accepted[0].2,
+                toon: toon && accepted[0].2,
+                outline: false,
                 linear,
                 cutout: accepted[0].4,
                 back_faces: self.back_faces,
@@ -9919,6 +10217,32 @@ impl PcRenderer {
             },
             &insts,
         );
+        if let Some(okey) = outline_key {
+            let outline_params = ModelParams {
+                double_sided: false,
+                blend: trino_core::Blend::Alpha,
+                ..*params
+            };
+            gpu.draw(
+                &ctx,
+                gpu_tnl::DrawKey {
+                    model: key,
+                    mesh: &mesh,
+                    params: &outline_params,
+                    texture: Some(okey),
+                    lit: false,
+                    toon: false,
+                    outline: true,
+                    linear: self.linear.is_some().then_some(0),
+                    cutout: false,
+                    back_faces: false,
+                    pass: gpu_tnl::MeshPass::Opaque,
+                },
+                &insts,
+            );
+            self.frame_stats.tnl.pc_gpu_draws += n;
+            self.frame_stats.tnl.pc_gpu_tris += n * (mesh.index_count / 3) as u32;
+        }
     }
 
     /// Triangles the GPU T&L path submitted this frame (every copy's).
@@ -10132,6 +10456,21 @@ fn swelling<'a>(mesh: Mesh<'a>, waves: &trino_core::water::WaveSet, matrix: &Mat
 /// is a liquid no lamp reaches.
 fn lamp_list(reached: bool, locals: &LightList) -> &LightList {
     if reached { locals } else { &LightList::EMPTY }
+}
+
+/// The texture of a draw in bands: its own, or the white texel, with the
+/// ramp's numbers in its group (`layers::LayerUniform::toon`).
+fn toon_key(texture: Option<SpriteId>, params: &ModelParams, filter: TexFilter) -> TexKey {
+    match texture {
+        Some(t) => TexKey::model(t.0, params, filter),
+        None => {
+            let plain = ModelParams {
+                detail: None,
+                ..*params
+            };
+            TexKey::model(FILL_SPRITE.0, &plain, filter)
+        }
+    }
 }
 
 /// A copy the GPU path accepted: its instance, texture, whether it is
@@ -10620,6 +10959,19 @@ impl Renderer for PcRenderer {
         self.camera = *camera;
     }
 
+    fn camera_eye(&self) -> Option<trino_core::Vec3> {
+        // (A stereo recording holds the frame's camera in its commands.)
+        let recorded = (self.screen == 0 && self.stereo.recording)
+            .then(|| {
+                self.stereo.rec.cmds.iter().rev().find_map(|c| match c {
+                    trino_core::stereo::StereoCmd::Camera(c) => Some(c.eye),
+                    _ => None,
+                })
+            })
+            .flatten();
+        Some(recorded.unwrap_or(self.camera.eye))
+    }
+
     fn set_light(&mut self, light: &Light) {
         if let Some(r) = self.recording_state() {
             r.cmds.push(trino_core::stereo::StereoCmd::Light(*light));
@@ -10690,8 +11042,8 @@ impl Renderer for PcRenderer {
         joints: &[Mat34],
         bounds: Option<(trino_core::Vec3, trino_core::Vec3)>,
     ) -> Option<trino_core::AnimRef> {
-        // The console profiles take none, as their consoles.
-        if !self.profile.is_native() {
+        // (As the N64: its profile takes none.)
+        if self.profile == SimProfile::N64 {
             return None;
         }
         let (tmdl, layout) = self.meshes.get(&model.0)?;
@@ -10849,6 +11201,25 @@ impl Renderer for PcRenderer {
         LayersId::of_liquid(i)
     }
 
+    fn toon(&mut self, surface: &trino_core::ToonSurface) -> trino_core::LayersId {
+        use trino_core::LayersId;
+        // Not on the console profiles, which draw what the consoles do.
+        if !self.caps.toon || surface.is_empty() {
+            return LayersId::NONE;
+        }
+        let pack = surface.pack();
+        if let Some(&i) = self.toon_slots.get(&pack) {
+            return LayersId::of_toon(i as usize);
+        }
+        let i = self.toons.len();
+        if i >= LayersId::MAX {
+            return LayersId::NONE;
+        }
+        self.toons.push(trino_core::ToonSurface::unpack(&pack));
+        self.toon_slots.insert(pack, i as u16);
+        LayersId::of_toon(i)
+    }
+
     fn set_atmosphere(&mut self, atmosphere: Option<&trino_core::Atmosphere>) {
         // Like the AO: the native tier only, never recorded for stereo.
         // Air with neither fog nor shafts keeps nothing, so the frame is
@@ -10990,6 +11361,8 @@ impl Renderer for PcRenderer {
             Some((p, l)) => (p, l),
             None => (*params, None),
         };
+        let (own, ramp, outline) = self.toon_parts(own);
+        let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
         let params = &own;
         let Some((tmdl, layout)) = self.meshes.get(&model.0) else {
             // Unknown or not loaded (its group is not ready): skip, counted.
@@ -11165,6 +11538,8 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit: false,
+                        toon: false,
+                        outline: false,
                         linear: None,
                         cutout: false,
                         back_faces: false,
@@ -11229,6 +11604,7 @@ impl Renderer for PcRenderer {
                             set,
                             mask: 0,
                             water: true,
+                            toon: None,
                             linear: None,
                         }));
                     },
@@ -11249,6 +11625,7 @@ impl Renderer for PcRenderer {
                             set,
                             mask: 0,
                             water: true,
+                            toon: None,
                             linear: None,
                         }));
                     },
@@ -11326,6 +11703,7 @@ impl Renderer for PcRenderer {
             // (A liquid's always: the point it is at comes with it.)
             None if per_pixel
                 && (liquid.is_some()
+                    || ramp
                     || !unlit
                         && (reach != 0 || self.wetness > 0.0 || params.gloss > 0 || relief)) =>
             {
@@ -11343,6 +11721,18 @@ impl Renderer for PcRenderer {
             None => None,
         };
         let lit = lit_set.is_some();
+        // (A draw that found no light set has no bands: it is lit as any
+        // other, per vertex.)
+        let toon = ramp && lit;
+        let texkey = if toon {
+            let fog = Some(self.light.fog).filter(|f| f.enabled());
+            let phase = self.layer_phases.toon(params.layers, fog.map(|f| f.color));
+            Some(toon_key(texture, params, self.tex_filter).scrolled(phase))
+        } else if ramp {
+            texkey.map(|t| TexKey { layers: 0, ..t })
+        } else {
+            texkey
+        };
         let receives = linear.is_some() && self.receives(pass, params);
         if native {
             let sprite = texture.and_then(|t| self.sprites.get(&t.0));
@@ -11461,6 +11851,8 @@ impl Renderer for PcRenderer {
                         params,
                         texture: texkey,
                         lit,
+                        toon,
+                        outline: false,
                         linear: linear.map(|s| s.block),
                         cutout,
                         back_faces: self.back_faces,
@@ -11468,6 +11860,34 @@ impl Renderer for PcRenderer {
                     },
                     &[inst],
                 );
+                if both.is_none()
+                    && let Some(okey) = outline_key
+                {
+                    let outline_params = ModelParams {
+                        double_sided: false,
+                        blend: trino_core::Blend::Alpha,
+                        ..*params
+                    };
+                    gpu.draw(
+                        &ctx,
+                        gpu_tnl::DrawKey {
+                            model: gpu_key,
+                            mesh: &mesh,
+                            params: &outline_params,
+                            texture: Some(okey),
+                            lit: false,
+                            toon: false,
+                            outline: true,
+                            linear: self.linear.is_some().then_some(0),
+                            cutout: false,
+                            back_faces: false,
+                            pass: gpu_tnl::MeshPass::Opaque,
+                        },
+                        &[inst],
+                    );
+                    self.frame_stats.tnl.pc_gpu_draws += 1;
+                    self.frame_stats.tnl.pc_gpu_tris += (mesh.index_count / 3) as u32;
+                }
                 match &mut both {
                     Some(b) => b.draw = gpu.recorded() - 1,
                     None => {
@@ -11495,6 +11915,7 @@ impl Renderer for PcRenderer {
                     mask: reach,
                     gloss: params.gloss as f32 / 255.0,
                     metal: params.metal,
+                    toon,
                     linear: linear.map(|s| LinearTri {
                         tint: params.tint,
                         emissive: params.emissive,
@@ -11507,6 +11928,36 @@ impl Renderer for PcRenderer {
                 cpu_tnl::JobKind::Plain
             };
             let job_ctx = push_ctx(&mut self.job_ctxs, ctx);
+            let hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
+                kind: cpu_tnl::JobKind::HullOutline {
+                    outline: hull,
+                    linear: self.linear.is_some(),
+                },
+                model: model.0,
+                matrix: *matrix,
+                params: ModelParams {
+                    anim: params.anim,
+                    submesh: params.submesh,
+                    ..ModelParams::DEFAULT
+                },
+                ctx: job_ctx,
+                texture: None,
+                tris: (mesh.index_count / 3) as u32,
+                painted: false,
+                whole: false,
+                swell: None,
+                offset: [0, 0],
+                back_faces: false,
+                cutoff: None,
+            });
+            // Emit the opaque hull before the main job when there is no `both`
+            // record (so front faces win equal-depth ties), or after `both`'s
+            // job index so `both.job` still points at the main draw.
+            if both.is_none()
+                && let Some(hj) = hull_job
+            {
+                self.cpu_jobs.push(hj);
+            }
             self.cpu_jobs.push(cpu_tnl::CpuJob {
                 kind,
                 model: model.0,
@@ -11530,6 +11981,11 @@ impl Renderer for PcRenderer {
                 back_faces: self.back_faces,
                 cutoff,
             });
+            if both.is_some()
+                && let Some(hj) = hull_job
+            {
+                self.cpu_jobs.push(hj);
+            }
             self.both.extend(both);
             return;
         }
@@ -11554,6 +12010,7 @@ impl Renderer for PcRenderer {
                         set,
                         mask: reach,
                         water: false,
+                        toon: None,
                         linear: None,
                     }));
                 },
@@ -11811,6 +12268,10 @@ impl Renderer for PcRenderer {
         self.prepare_pose(model, params);
         // A liquid's copies, as `draw_model_matrix` makes them.
         let mut liquid_copies = Vec::new();
+        // (Every copy has the call's surface.)
+        let (own, ramp, outline) = self.toon_parts(*params);
+        let layers = own.layers;
+        let outline_key = outline.map(|(id, _)| self.outline_texkey(id));
         if params.layers.liquid().is_some() {
             let lamps = self.lamps_reach(model, params, instances.iter().map(|i| &i.matrix));
             for i in instances {
@@ -11850,6 +12311,7 @@ impl Renderer for PcRenderer {
                     Some(c) => *c,
                     None => (i.params(params, palettes), None, false),
                 };
+                let p = ModelParams { layers, ..p };
                 let whole = liquid.is_some_and(|l| l.painted);
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
@@ -11905,6 +12367,7 @@ impl Renderer for PcRenderer {
                         Some(s) => Some(s.set),
                         None if per_pixel
                             && (liquid.is_some()
+                                || ramp
                                 || !unlit
                                     && (reach != 0
                                         || self.wetness > 0.0
@@ -11940,9 +12403,25 @@ impl Renderer for PcRenderer {
                         mesh.joint_count() == 0 && liquid.is_some_and(|l| l.swell.is_some());
                     let inst = gpu_tnl::swelling_instance(inst, swells);
                     let time = self.water_state.time;
+                    let toon = ramp && lit;
                     let phase = match liquid {
                         Some(l) => self.layer_phases.liquid(p.layers, time, l.linear),
+                        None if toon => {
+                            let fog = Some(self.light.fog).filter(|f| f.enabled());
+                            (self.layer_phases).toon(p.layers, fog.map(|f| f.color))
+                        }
                         None => self.layer_phases.slot(&p, time),
+                    };
+                    let key = if toon {
+                        Some(toon_key(texture, &p, self.tex_filter))
+                    } else {
+                        let layers = if ramp {
+                            trino_core::LayersId::NONE
+                        } else {
+                            p.layers
+                        };
+                        let p = ModelParams { layers, ..p };
+                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter))
                     };
                     let inst = gpu_tnl::scrolled_instance(
                         gpu_tnl::painted_instance(inst, painted),
@@ -11950,7 +12429,7 @@ impl Renderer for PcRenderer {
                     );
                     accepted.push((
                         moded_instance(inst, pass, linear.is_some(), cutout, cutoff),
-                        texture.map(|t| TexKey::model(t.0, &p, self.tex_filter).scrolled(phase)),
+                        key.map(|k| k.scrolled(phase)),
                         lit,
                         pass,
                         cutout,
@@ -11980,6 +12459,8 @@ impl Renderer for PcRenderer {
                     params,
                     group,
                     linear_slot.flatten().map(|s| s.block),
+                    ramp,
+                    outline_key,
                 );
             }
         }
@@ -13020,6 +13501,22 @@ mod webgl2_tests {
         ] {
             let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name} (linear blend): {e}"));
             assert!(n > 0, "{name}");
+        }
+        // The bands' and outline's (ADR 0115), and their twins.
+        for (name, source) in [
+            ("bands", toon::tri_base_wgsl(true)),
+            ("bands, mesh", toon::MESH_BASE_WGSL.to_string()),
+            ("bands, linear", toon::tri_linear_wgsl(true, false)),
+            ("bands, linear, lamps", toon::tri_linear_wgsl(true, true)),
+            ("bands, linear mesh", toon::mesh_linear_wgsl(false)),
+            ("bands, linear mesh, lamps", toon::mesh_linear_wgsl(true)),
+            ("outline", toon::outline_wgsl(false)),
+            ("outline, linear", toon::outline_wgsl(true)),
+        ] {
+            for (twin, source) in [("", source.clone()), (" twin", blend::twin(&source))] {
+                let n = glsl_es_300(&source).unwrap_or_else(|e| panic!("{name}{twin}: {e}"));
+                assert!(n > 0, "{name}{twin}");
+            }
         }
         let raw = glsl_es_300(SCENE_WGSL).unwrap_err();
         assert!(raw.contains("fs_water"), "{raw}");

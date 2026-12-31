@@ -757,6 +757,10 @@ impl LinearGpu {
         self.pipes[v.slot()].as_ref()
     }
 
+    pub(super) fn bgl(&self) -> &wgpu::BindGroupLayout {
+        &self.bgl
+    }
+
     /// Build the pipelines of `v` if they are missing.
     pub(super) fn ensure(&mut self, device: &wgpu::Device, v: Variant, float: wgpu::TextureFormat) {
         if self.pipes(v).is_some() {

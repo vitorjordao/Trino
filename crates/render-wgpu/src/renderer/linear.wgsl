@@ -22,6 +22,9 @@
 // LAMPS is true in the modules of a frame whose lamps cast shadows (ADR
 // 0084, `lamps_on` in linear.rs): the others' code is what it was.
 const LAMPS: bool = false;
+// TOON is true only in the stylized toon ramp pipelines (`toon.rs`, ADR 0115);
+// false everywhere else so existing shaders compile identically.
+const TOON: bool = false;
 
 struct LinLight {
     pos_radius: vec4<f32>,
@@ -400,6 +403,69 @@ fn linear_color(in: LinOut, multiplies: bool) -> vec4<f32> {
         visible = sun_visible(in.world, g, dot(g, to_sun), z, strength);
     }
     let sun = (*l).sun.rgb * visible;
+    if TOON {
+        // Sun diffuse with sun shadow + local lamps (with lamp shadows),
+        // summed first so there is ONE ramp edge across both.
+        let sun_on = select(0.0, 1.0, max((*l).sun.r, max((*l).sun.g, (*l).sun.b)) > 0.0);
+        var diff = ndl * visible * sun_on;
+        var spec = vec3<f32>(0.0);
+        let shine = vec3<f32>(1.0) + (albedo - vec3<f32>(1.0)) * metal;
+        if gloss > 0.0 && ndl > 0.0 {
+            spec += sun * shine * specular(nh, to_sun, v, gloss);
+        }
+        let count = u32((*l).eye.w + 0.5);
+        for (var i = 0u; i < count; i++) {
+            if (mask & (1u << i)) == 0u {
+                continue;
+            }
+            let li = &(*l).lights[i];
+            let pr = (*li).pos_radius;
+            let to = pr.xyz - in.world;
+            let d2 = dot(to, to);
+            let r2 = pr.w * pr.w;
+            if d2 >= r2 || d2 <= 0.0 {
+                continue;
+            }
+            let q = d2 / r2;
+            let square = (*l).misc.w > 0.5;
+            var att = (1.0 - q) * (1.0 - q);
+            if square {
+                let w = 1.0 - q * q;
+                att = w * w / max(d2, 1e-4);
+            }
+            let dir = to * inverseSqrt(d2);
+            let cs = (*li).color_spot;
+            if cs.w > 0.5 {
+                let dc = (*li).dir_cos;
+                let t = clamp((dot(-dir, dc.xyz) - dc.w) * (*li).cone.x, 0.0, 1.0);
+                att *= t * t * select(3.0 - 2.0 * t, 1.0, (*li).cone.z > 0.5);
+            }
+            let nl = max(dot(n, dir), 0.0);
+            if LAMPS && (*li).cone.y > 0.5 {
+                let seen = unpack2x16unorm(lamps_seen);
+                att *= select(seen.y, seen.x, (*li).cone.y < 1.5);
+            }
+            let lamp_k = max(cs.r, max(cs.g, cs.b));
+            diff += att * nl * lamp_k;
+            if gloss > 0.0 && nl > 0.0 {
+                spec += cs.rgb * att * shine * specular(nh, dir, v, gloss);
+            }
+        }
+        var at = layer_params.b[0].x;
+        if layer_params.b[0].z > 0.5 {
+            at -= (in.weights.x * 255.0 - 128.0) / 128.0;
+        }
+        let soft = max(layer_params.b[0].y, 0.0);
+        var band = 0.0;
+        if soft <= 0.0 {
+            band = select(0.0, 1.0, diff >= at);
+        } else {
+            band = smoothstep(at - soft, at + soft, diff);
+        }
+        let shade = layer_params.a[1].rgb;
+        let rgb = emissive + albedo * (1.0 - 0.4 * wet) * mix(shade, vec3<f32>(1.0), band) + spec;
+        return vec4<f32>(lin_finish(s, rgb, z, visible, multiplies), alpha);
+    }
     let keep = 1.0 - metal;
     let given = (*l).misc.z * (1.0 - 0.4 * wet);
     // The share of the highlights that is the metal's own.

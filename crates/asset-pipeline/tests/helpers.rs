@@ -401,3 +401,126 @@ fn ready_made_rules_follow_the_standard_axes() {
     }
     assert_eq!(seen, 12);
 }
+
+/// Issue #396: the `body_tools` base body (tier `full`, `smooth4`, `rig_tools`
+/// weights, left arm + full humanoid skeleton in `fixtures/base_body_elbow.glb`)
+/// baked twice — with `humanoid_helpers` and without — and measured through
+/// `trino_asset_pipeline::bend` against #393's default `BendLimits`:
+/// - At 60, 90, 120, 130, 150 deg, `humanoid_helpers` strictly raises elbow
+///   width and area ratios without adding folded triangles (0 folds at 60/90).
+/// - At 120 deg (floor 0.50), the helper keeps #393's default width limit
+///   (0.590 >= 0.50) and beats the unhelped bake (0.566; the base body's
+///   slightly deeper 0.0375x0.040 m elbow section keeps 120 deg just above 0.50
+///   even unhelped).
+/// - At 130 deg (floor 0.42), the unhelped bake crosses under #393's default
+///   0.50 width limit and fails (`width under 0.50`), while the shipped
+///   `humanoid_helpers` rule keeps it above 0.50.
+#[test]
+fn base_body_elbow_keeps_width_limit_with_humanoid_helpers() {
+    use std::path::Path;
+    use trino_asset_pipeline::bend::{
+        BendInput, BendLimits, BendMode, BendOptions, MotionKind, RomAxis, RomJointRange, RomSpec,
+        analyze,
+    };
+    use trino_asset_pipeline::SkinBudget;
+
+    let glb = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/base_body_elbow.glb");
+    let bake = |helpers: bool| {
+        let opts = ModelOptions {
+            smooth: true,
+            weights: 4,
+            mirror_x: true,
+            humanoid_helpers: helpers,
+            bake_helpers: helpers,
+            budget: SkinBudget::of(Platform::Pc),
+            ..ModelOptions::default()
+        };
+        BendInput::bake(&glb, &opts).unwrap()
+    };
+    let without = bake(false);
+    let with = bake(true);
+
+    let measure = |input: &BendInput, deg: f32| {
+        let bend_opts = BendOptions {
+            mode: BendMode::RangeOnly,
+            rom_steps: 1,
+            rom: RomSpec {
+                version: 1,
+                joints: vec![RomJointRange {
+                    joint: "leftLowerArm".into(),
+                    axis: RomAxis::Hinge,
+                    min_deg: 0.0,
+                    max_deg: deg,
+                    kind: MotionKind::Bend,
+                }],
+                combos: Vec::new(),
+            },
+            ..BendOptions::default()
+        };
+        let rep = analyze(input, &bend_opts).unwrap();
+        rep.joints.into_iter().next().unwrap()
+    };
+
+    let defaults = BendLimits::default();
+
+    for deg in [60.0f32, 90.0, 120.0, 130.0, 150.0] {
+        let j_off = measure(&without, deg);
+        let j_on = measure(&with, deg);
+        let (w_off, w_on) = (j_off.width_ratio.unwrap(), j_on.width_ratio.unwrap());
+        let (a_off, a_on) = (j_off.area_ratio.unwrap(), j_on.area_ratio.unwrap());
+        assert!(
+            w_on > w_off && a_on > a_off,
+            "{deg} deg: helper must increase width/area (off w={w_off:.3} a={a_off:.3}, on w={w_on:.3} a={a_on:.3})"
+        );
+        assert!(
+            j_on.flipped_tris <= j_off.flipped_tris,
+            "{deg} deg: helper must not introduce folded triangles (off={}, on={})",
+            j_off.flipped_tris,
+            j_on.flipped_tris
+        );
+        if deg <= 90.0 {
+            assert_eq!(j_on.flipped_tris, 0, "{deg} deg must have no folded tris");
+        }
+    }
+
+    // 120 deg: with helper keeps #393's default width/area limits and improves over unhelped.
+    let e120_off = measure(&without, 120.0);
+    let e120_on = measure(&with, 120.0);
+    assert!(
+        e120_on.width_ratio.unwrap() >= defaults.min_width_ratio,
+        "120 deg with helper width={:?} < {}",
+        e120_on.width_ratio,
+        defaults.min_width_ratio
+    );
+    assert!(
+        e120_on.area_ratio.unwrap() >= defaults.min_area_ratio,
+        "120 deg with helper area={:?} < {}",
+        e120_on.area_ratio,
+        defaults.min_area_ratio
+    );
+    assert!(
+        e120_on.width_ratio.unwrap() > e120_off.width_ratio.unwrap() + 0.02,
+        "120 deg helper gain too small: on={:?} off={:?}",
+        e120_on.width_ratio,
+        e120_off.width_ratio
+    );
+
+    // 130 deg (past cos(theta/2) = 0.50): fails #393's default width limit without
+    // `humanoid_helpers`, passes it with `humanoid_helpers`.
+    let e130_off = measure(&without, 130.0);
+    let e130_on = measure(&with, 130.0);
+    assert!(
+        e130_off.width_ratio.unwrap() < defaults.min_width_ratio
+            && e130_off.failures.iter().any(|f| f.contains("width under")),
+        "130 deg without helper must fail width limit: w={:?} fails={:?}",
+        e130_off.width_ratio,
+        e130_off.failures
+    );
+    assert!(
+        e130_on.width_ratio.unwrap() >= defaults.min_width_ratio
+            && !e130_on.failures.iter().any(|f| f.contains("width under")),
+        "130 deg with helper must keep width limit: w={:?} fails={:?}",
+        e130_on.width_ratio,
+        e130_on.failures
+    );
+}

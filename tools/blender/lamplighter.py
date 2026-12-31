@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NS = globals()
-for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "trino_export"):
+for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "normal_tools", "trino_export"):
     exec(open(os.path.join(ROOT, "tools", "blender", _f + ".py"), encoding="utf-8").read(), NS)
 
 # The sheet's colors, sRGB.
@@ -677,7 +677,32 @@ def face_text(t):
     face_file(os.path.join(ROOT, "assets", "art", "lamplighter.face.ron"), "models/lamplighter", t, cells=face_cells_map(), note="tools/blender/lamplighter.py")
 
 
-def main(tiers, out):
+def apply_face_sphere_normals(o, t):
+    """Transfer head-fitted sphere normals onto the face skin regions so a toon
+    ramp produces one clean cheek shadow line across light angles (#400)."""
+    return normals_from(o, face_sphere(t), face_normal_mask(t), fade=0.0)
+
+
+def apply_toon_attrs(o, t):
+    """Mark `_RAMP` (shaded neck/under-chin) and `_LINE` (zero at eyes, brows,
+    lashes and mouth) for stylized PC/Web toon rendering (#400)."""
+    lm = t["landmarks"]
+    chin_z = lm["chin"][2]
+
+    def ramp_rule(r, c, n):
+        if r == "neck" or (r == "jaw" and c[2] < chin_z + 0.012 and n[2] < -0.35):
+            return 0.34
+        return 0.50
+
+    def line_rule(r, c, n):
+        if r in FACE_LINE_ZERO_REGIONS or r.startswith(("iris", "pupil", "eye_light", "eyeball", "lid", "socket", "brow", "lash")):
+            return 0.0
+        return 1.0
+
+    return paint_toon_attrs(o, ramp_rule=ramp_rule, line_rule=line_rule)
+
+
+def main(tiers, out, sphere_normals=False, toon_attrs=False, write_face=True):
     if "n64" in tiers and "far" not in tiers:
         tiers = [*tiers, "far"]
     cells_written = False
@@ -686,7 +711,12 @@ def main(tiers, out):
         name, make = MAKE[tier]
         t, o, arm, tail, plates = make()
         o.name = o.data.name = name
-        if tier == "pc":
+        if sphere_normals:
+            info = apply_face_sphere_normals(o, t)
+            print(f"LAMPLIGHTER_NORMALS {name} edited={info['loops_edited']} mean_deg={info['mean_angle_deg']} max_deg={info['max_angle_deg']}")
+        if toon_attrs and tier == "pc":
+            apply_toon_attrs(o, t)
+        if tier == "pc" and write_face:
             face_text(t)
         if not cells_written and tier in ("pc", "3ds", "n64"):
             write_face_cells()
@@ -708,4 +738,14 @@ def main(tiers, out):
 
 if __name__ == "__main__" and "--" in sys.argv:
     _a = sys.argv[sys.argv.index("--") + 1:]
-    main([x for x in _a if x in MAKE] or list(MAKE), os.path.join(ROOT, "assets", "shared", "models", "lamplighter"))
+    _sphere = "--sphere-normals" in _a
+    _toon = "--toon-attrs" in _a
+    _out = os.path.join(ROOT, "assets", "shared", "models", "lamplighter")
+    _write_face = True
+    if "--out" in _a:
+        _i = _a.index("--out")
+        _out = _a[_i + 1]
+        _write_face = False
+        _a = _a[:_i] + _a[_i + 2:]
+    _tiers = [x for x in _a if x in MAKE]
+    main(_tiers or list(MAKE), _out, sphere_normals=_sphere, toon_attrs=_toon, write_face=_write_face)

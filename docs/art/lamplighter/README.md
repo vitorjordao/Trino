@@ -181,3 +181,24 @@ no far N64 model (the issue asks for 250 triangles) and no texture on any target
 - `model inspect` calls the PC model a "rigid skeleton" and doesn't say it has 4 weights.
 - The description of the `blender-asset` skill says 32 joints; that the PC and the Web take
   128 is only inside.
+
+## The toon look, not on by default (#400)
+
+![plain and toon at 1080p](tools/toon_compare.png)
+
+Left: the shipped look. Right: bands of light and an outline
+(`cargo xtask blender lamplighter` with `--sphere-normals --toon-attrs`, a two-color ramp). It
+would be this author's pick for a close camera: the coat's folds and the face read better. The
+default stays plain until a person chooses.
+
+![the cheek under eight lights](tools/cheek_shadow.png)
+
+The toon ramp under eight lights around the head, 45 degrees apart. Top: the head's own normals,
+whose shadow breaks into two pieces at 0, 90 and 270 degrees. Bottom: a sphere's normals on the
+face, one edge at every light.
+
+The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m,
+as is that of today's `access::Outline`. Around the silhouette it is not even: from 4 to 7 px at
+2 m and from 3 to 11 px at 20 m (10th to 90th percentile), thickest in corners such as the
+armpit and between the legs. Today's outline goes from 2 to 11 px at 2 m, and misses the
+underside of the arm. (`xtask/tests/lamplighter_toon.rs`)

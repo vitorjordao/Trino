@@ -165,6 +165,51 @@ ns["face_file"]("assets/art/x.face.ron", "models/x", t, cells=None, life=True, d
 - Weight query helpers: `face_weights(obj, t)`, `face_weights_at(P, region, t)`, and
   `face_matrices(t, weights, look=(0.0, 0.0), poses=None)`.
 
+## Retopology by wrapping (`tools/blender/wrap_tools.py`)
+
+For sculpted, scanned, or generated **people and humanoid parts** (head, hand, body), wrap
+Trino's `body_tools` base topology onto the dense target instead of running an automatic
+remesher. Wrapping keeps every planned loop (eye/mouth rings, 3 bend rings per joint,
+`BORDERS` edge counts), exact X-mirror symmetry, face `region` labels, and warped
+`trino_joints` so `rig_tools.humanoid` and `face_tools` work immediately. Trial numbers and
+edge-loop pictures against QuadriFlow: `docs/art/retopology/README.md`.
+
+Load after `body_tools.py` into the same namespace (`ns`):
+
+```python
+for f in ("body_tools.py", "wrap_tools.py", "topo_check.py", "trino_export.py"):
+    exec(open(f"{repo}/tools/blender/{f}", encoding="utf-8").read(), ns)
+
+t = ns["proportions"]("adult")
+base = ns["part"]("head", t, tier="full")       # or part("hand", t, side="l"), or body(t, tier="full")
+rep = ns["wrap"](base, target, (t["landmarks"], target_landmarks), out="retopo_head")
+chk = ns["topo_check"](
+    "retopo_head",
+    profile="bends",
+    plan={"joints": {}, "loose_pieces": ["eyeball_l", "eyeball_r"], "open_borders": {"neck": 24}},
+)
+# Standalone export gate (#392) before joining onto a body: cap the open neck border on a copy.
+closed = ns["cap_part"]("retopo_head", drop=("eyeball_l", "eyeball_r"), out="retopo_head_closed")
+ns["export_glb"]([closed.name], "target/retopo_head.glb", animations=False)
+```
+
+Then validate the exported `.glb` with the engine's topology gate:
+
+```bash
+cargo xtask model inspect target/retopo_head.glb --topology --strict --profile bends
+```
+
+- **How `wrap` works:** (1) smooth 3D thin-plate spline (RBF) warp through `landmarks`
+  (auto-mirrored across X = 0 when `base` is symmetric, and updating `trino_joints`), (2)
+  normal-checked nearest-surface projection so thin parts (ears, lips, eyelids, fingers) never
+  snap across walls, and (3) surface-hugging tangential relaxation keeping loops even. Eyeballs
+  and `mouth_bag` follow the warp smoothly without collapsing onto the outer shell.
+- **Numbers returned:** `distance_mean_mm`, `distance_p95_mm`, `distance_worst_mm`,
+  `folded_faces`, `worst_quad`, `symmetry_mm`, `open_edges`, `regions`, `seconds`.
+- **When NOT to wrap:** non-humanoid creatures or arbitrary props (a dragon, quadruped, or
+  rock) without a matching quad base; or a voxel blob whose fingers are fused together (separate
+  the fingers first, or wrap `tier="low"` mitten hands).
+
 ## How to work
 
 - **One part a round, one element a step.** A round makes one region; a step adds one

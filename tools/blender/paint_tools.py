@@ -1172,6 +1172,9 @@ def _pt_loop(tex, obj, loop):
             hit = len(inA) == 1
         elif kind == "between":
             hit = len(inA) >= 1 and any(_pt_is(M.face_region[f], b) for f in rest)
+        elif kind == "crease":
+            deg = float(loop[2]) if len(loop) > 2 else 55.0
+            hit = len(adj) == 2 and len(inA) >= 1 and float(np.dot(M.face_nrm[adj[0]], M.face_nrm[adj[1]])) < math.cos(math.radians(deg))
         else:
             raise ValueError(f"no loop kind {kind!r}")
         if hit:
@@ -1402,9 +1405,9 @@ def paint(tex, obj, ops):
                 cover[:] = 1
                 color = np.clip(tex.rgb[pix[idx]] * (1.0 + strength * n[:, None]), 0.0, 1.0)
         elif kind == "weave":
-            scale = float(op.get("scale", 0.009))
-            strength = float(op.get("strength", 0.06))
-            twill = float(op.get("twill", 0.0))
+            scale = float(op.get("scale", 0.007))
+            strength = float(op.get("strength", 0.03))
+            twill = float(op.get("twill", 0.5))
             mottle = float(op.get("mottle", 0.025))
             seed = int(op.get("seed", 1))
             u_px = (pix[idx] % tex.size).astype(float)
@@ -1412,10 +1415,10 @@ def paint(tex, obj, ops):
             step_m = float(np.median(texel[idx])) if len(idx) else scale * 0.25
             u_m, v_m = u_px * step_m, v_px * step_m
             w1 = np.sin(2.0 * math.pi * (u_m + twill * v_m) / scale)
-            w2 = np.sin(2.0 * math.pi * v_m / scale)
-            pat = 0.45 * w1 + 0.45 * w2 + 0.25 * (w1 * w2)
+            w2 = np.sin(2.0 * math.pi * (v_m - 0.35 * twill * u_m) / scale)
+            pat = 0.55 * w1 + 0.30 * w2 + 0.15 * (w1 * w2)
             if mottle > 0:
-                pat = pat * strength + mottle * _pt_noise3(p / (scale * 3.5), seed, 2)
+                pat = pat * strength + mottle * _pt_noise3(p / (scale * 4.5), seed, 2)
             else:
                 pat = pat * strength
             cover[:] = 1

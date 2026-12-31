@@ -14,7 +14,7 @@ import numpy as np
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 NS = globals()
-for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "normal_tools", "trino_export"):
+for _f in ("body_tools", "rig_tools", "humanoid_clips", "hair_tools", "cloth_tools", "face_tools", "normal_tools", "paint_tools", "trino_export"):
     exec(open(os.path.join(ROOT, "tools", "blender", _f + ".py"), encoding="utf-8").read(), NS)
 
 # The sheet's colors, sRGB.
@@ -214,11 +214,254 @@ def paint_all(P, t):
         color(o, rules.get(k) or (flat(BRASS) if k.startswith("button") else flat((255, 0, 255))))
 
 
+def _surface_curve(obj, pts):
+    """Snap a polyline of 3D points onto `obj`'s surface so painted seams conform."""
+    tree = BVHTree.FromObject(obj, bpy.context.evaluated_depsgraph_get())
+    return [tuple(tree.find_nearest(Vector(p))[0]) for p in pts]
+
+
+def _ring_on(obj, z, a0, a1, n=72, r=0.30):
+    """Horizontal arc around `obj` at height `z` (degrees from -Y front toward +X)."""
+    ang = np.radians(np.linspace(a0, a1, n))
+    return _surface_curve(obj, [(math.sin(a) * r, -math.cos(a) * r, z) for a in ang])
+
+
+def _ray_seam_on(obj, az_deg, z0, z1, n=48, r=0.45):
+    """Vertical seam snapped along constant azimuth angle `az_deg` (0 = -Y front, 180 = +Y back)."""
+    tree = BVHTree.FromObject(obj, bpy.context.evaluated_depsgraph_get())
+    a = math.radians(az_deg)
+    dx, dy = math.sin(a), -math.cos(a)
+    pts = []
+    for z in np.linspace(z0, z1, n):
+        orig = Vector((dx * r, dy * r, float(z)))
+        hit = tree.ray_cast(orig, Vector((-dx, -dy, 0.0)))[0]
+        if hit is not None:
+            pts.append(tuple(hit))
+    return pts
+
+
+def paint_lamplighter_texture(P, t, tex_out=None, size=1024):
+    """Unwrap every PC/Web piece into one deterministic 1024 texture and paint it
+    by rule in the sheet's palette (`paint_tools`, issue #401). Vertex colors on
+    the textured mesh are then set white so baked AO modulates the texture cleanly."""
+    objs = list(P.values())
+    per_region = {
+        "face": 2.2, "jaw": 1.8, "lips": 2.6, "mouth_ring": 2.2,
+        "lid*": 2.2, "socket*": 2.0, "eyeball*": 2.0, "iris*": 2.8, "pupil*": 2.6, "eye_light*": 2.0,
+        "eyebrow*": 2.0, "lash*": 2.0, "ear*": 1.5,
+        "palm*": 1.6, "thumb*": 1.6, "index*": 1.6, "middle*": 1.6, "ring*": 1.6, "little*": 1.6,
+        "button": 2.2, "clasp": 2.2, "trim": 1.5, "belt": 1.5, "strap": 1.3, "bag": 1.4, "flap": 1.4,
+        "coat_lining": 0.55, "scalp_cap": 0.45, "mouth_bag": 0.5, "scalp": 0.5,
+    }
+    uv_rep = atlas(objs, seams="parts", per_region=per_region, size=size, margin=4, limit=1.6)
+    tex = canvas(objs, size=size)
+    lm = t["landmarks"]
+    ex, ey, ez = lm["eye_l"]
+    mx, my, mz = lm["mouth"]
+    wz = lm["waist"][2]
+
+    # ---- 1. Coat: fine wool cloth grain, tailored seams, collar and hem ----
+    coat_o = P["coat"]
+    coat_outer = ["chest", "waist", "shoulder*", "upper_arm*", "elbow*", "coat_tail", "coat_collar", "hem"]
+    waist_seam = _ring_on(coat_o, wz, 22, 338, n=84, r=0.30)
+    waist_stitch = _ring_on(coat_o, wz + 0.0055, 22, 338, n=84, r=0.30)
+    back_center = _ray_seam_on(coat_o, 180.0, 0.48, 1.41, n=48)
+    back_p_l = _ray_seam_on(coat_o, 152.0, 0.48, 1.36, n=44)
+    back_p_r = _ray_seam_on(coat_o, 208.0, 0.48, 1.36, n=44)
+    hem_stitch = _ring_on(coat_o, 0.486, 22, 338, n=84, r=0.38)
+    paint(tex, coat_o, [
+        {"op": "fill", "within": "*", "color": COAT},
+        {"op": "gradient", "within": coat_outer, "axis": "z", "stops": [(0.47, (40, 64, 80)), (0.95, COAT), (1.45, (59, 92, 112))]},
+        {"op": "fill", "within": "coat_lining", "color": LINING},
+        {"op": "fill", "within": "coat_collar_edge", "color": AMBER},
+        # Fine brushed-wool twill + soft organic wool mottle (no coarse checkerboard).
+        {"op": "weave", "within": coat_outer, "scale": 0.0065, "strength": 0.022, "twill": 0.85, "mottle": 0.036, "seed": 11},
+        {"op": "grain", "within": coat_outer, "scale": 0.014, "strength": 0.022, "octaves": 2, "seed": 13},
+        {"op": "weave", "within": "coat_lining", "scale": 0.008, "strength": 0.018, "mottle": 0.02, "seed": 12},
+        # Tailored seams: crisp waist seam (matches sheet.png) + subtle back panel seams.
+        {"op": "line", "loop": ("points", waist_seam, False), "within": coat_outer, "width": 0.0034, "color": (28, 46, 59), "opacity": 0.80},
+        {"op": "line", "loop": ("points", waist_stitch, False), "within": coat_outer, "width": 0.0020, "dash": 0.006, "gap": 0.004, "color": (74, 112, 134), "opacity": 0.65},
+        {"op": "shade", "loop": ("points", waist_seam, False), "within": coat_outer, "width": 0.018, "strength": 0.11, "below": True},
+        {"op": "line", "loop": ("points", back_center, False), "within": coat_outer, "width": 0.0032, "color": (28, 46, 59), "opacity": 0.72},
+        {"op": "line", "loop": ("points", back_p_l, False), "within": coat_outer, "width": 0.0028, "color": (30, 49, 62), "opacity": 0.60},
+        {"op": "line", "loop": ("points", back_p_r, False), "within": coat_outer, "width": 0.0028, "color": (30, 49, 62), "opacity": 0.60},
+        {"op": "line", "loop": ("between", "shoulder*", "upper_arm*"), "within": coat_outer, "width": 0.0030, "color": (28, 46, 59), "opacity": 0.58},
+        {"op": "line", "loop": ("between", "chest", "coat_collar"), "within": coat_outer, "width": 0.0036, "color": (26, 42, 54), "opacity": 0.78},
+        {"op": "line", "loop": ("between", "coat_collar", "coat_collar_edge"), "within": "coat_collar", "width": 0.0032, "color": (26, 42, 54), "opacity": 0.80},
+        {"op": "shade", "loop": ("between", "chest", "coat_collar"), "within": ["chest", "shoulder*"], "width": 0.024, "strength": 0.14, "below": True},
+        {"op": "line", "loop": ("points", hem_stitch, False), "within": coat_outer, "width": 0.0024, "dash": 0.007, "gap": 0.004, "color": (76, 114, 136), "opacity": 0.72},
+        {"op": "shade", "loop": ("border", "hem"), "within": ["coat_tail", "hem"], "width": 0.024, "strength": 0.14},
+    ])
+
+    # ---- 2. Trim, cuffs, scarf (crisp golden-amber accents) ----
+    for k in ("trim_l", "trim_r"):
+        paint(tex, P[k], [
+            {"op": "fill", "within": "*", "color": AMBER},
+            {"op": "weave", "within": "*", "scale": 0.0065, "strength": 0.016, "mottle": 0.018, "seed": 21},
+            {"op": "line", "loop": ("crease", "*", 55), "within": "*", "width": 0.0024, "color": AMBER_D, "opacity": 0.82},
+        ])
+    paint(tex, P["cuffs"], [
+        {"op": "fill", "within": "*", "color": AMBER},
+        {"op": "weave", "within": "*", "scale": 0.0065, "strength": 0.020, "twill": 0.8, "mottle": 0.025, "seed": 22},
+        {"op": "shade", "loop": ("border", "hem"), "within": "*", "width": 0.012, "strength": 0.14},
+        {"op": "line", "loop": ("border", "hem"), "within": "*", "offset": 0.007, "width": 0.0022, "dash": 0.006, "gap": 0.004, "color": (164, 102, 38), "opacity": 0.80},
+    ])
+    paint(tex, P["scarf"], [
+        {"op": "fill", "within": "scarf", "color": AMBER},
+        {"op": "fill", "within": "scarf_end", "color": AMBER_D},
+        {"op": "gradient", "within": "scarf_end", "axis": "z", "stops": [(1.28, AMBER), (1.36, AMBER_D), (1.42, (152, 92, 34))]},
+        {"op": "weave", "within": "*", "scale": 0.006, "strength": 0.020, "mottle": 0.022, "seed": 23},
+        {"op": "line", "loop": ("crease", "scarf_end", 55), "within": "scarf_end", "width": 0.0022, "color": (154, 94, 34), "opacity": 0.65},
+    ])
+
+    # ---- 3. Shirt & trousers ----
+    shirt_o = P["shirt"]
+    placket = _ray_seam_on(shirt_o, 0.0, 1.04, 1.41, n=28)
+    paint(tex, shirt_o, [
+        {"op": "fill", "within": "*", "color": SHIRT},
+        {"op": "weave", "within": "*", "scale": 0.006, "strength": 0.016, "twill": 0.2, "mottle": 0.016, "seed": 31},
+        {"op": "line", "loop": ("points", placket, False), "within": ["chest", "waist"], "width": 0.0028, "color": (176, 166, 145), "opacity": 0.85},
+        {"op": "line", "loop": ("points", placket, False), "within": ["chest", "waist"], "offset": 0.0055, "width": 0.0018, "dash": 0.005, "gap": 0.004, "color": (184, 174, 152), "opacity": 0.70},
+        {"op": "gradient", "within": "*", "axis": "z", "stops": [(1.02, (198, 188, 164)), (1.12, SHIRT), (1.44, SHIRT)], "opacity": 0.48},
+    ])
+    trou_o = P["trousers"]
+    paint(tex, trou_o, [
+        {"op": "fill", "within": "*", "color": TROUSERS},
+        {"op": "gradient", "within": "*", "axis": "z", "stops": [(0.34, (70, 56, 50)), (0.65, TROUSERS), (1.06, (82, 66, 58))]},
+        {"op": "weave", "within": "*", "scale": 0.0065, "strength": 0.020, "twill": 1.0, "mottle": 0.028, "seed": 32},
+        {"op": "shade", "loop": ("between", "pelvis", "thigh*"), "within": "*", "width": 0.04, "strength": 0.12},
+    ])
+
+    # ---- 4. Leather: belt, strap, bag, boots ----
+    for k, seed in (("belt", 41), ("strap", 42)):
+        o = P[k]
+        paint(tex, o, [
+            {"op": "fill", "within": "*", "color": STRAP},
+            {"op": "grain", "within": "*", "scale": 0.0065, "strength": 0.11, "octaves": 2, "seed": seed},
+            {"op": "line", "loop": ("crease", "*", 55), "within": "*", "width": 0.0042, "color": (86, 55, 32), "opacity": 0.85},
+            {"op": "line", "loop": ("crease", "*", 55), "within": "*", "offset": 0.0055, "width": 0.0022, "dash": 0.0055, "gap": 0.004, "color": (214, 164, 92), "opacity": 0.85},
+        ])
+    bag_o = P["bag"]
+    flap_band = _surface_curve(bag_o, [(0.222 + math.cos(a) * 0.08, 0.022 + math.sin(a) * 0.09, 0.974) for a in np.linspace(-math.pi, math.pi, 48)])
+    paint(tex, bag_o, [
+        {"op": "fill", "within": "bag", "color": (118, 72, 42)},
+        {"op": "fill", "within": "flap", "color": STRAP},
+        {"op": "grain", "within": "*", "scale": 0.006, "strength": 0.10, "octaves": 2, "seed": 43},
+        {"op": "shade", "loop": ("between", "flap", "bag"), "within": "bag", "width": 0.018, "strength": 0.34, "below": True},
+        {"op": "line", "loop": ("between", "flap", "bag"), "within": "flap", "width": 0.0032, "color": (86, 55, 32)},
+        {"op": "line", "loop": ("between", "flap", "bag"), "within": "flap", "offset": 0.0050, "width": 0.0018, "dash": 0.005, "gap": 0.0035, "color": (214, 164, 92), "opacity": 0.82},
+        {"op": "line", "loop": ("points", flap_band, True), "within": "flap", "width": 0.0095, "color": BRASS},
+        {"op": "line", "loop": ("points", flap_band, True), "within": "flap", "offset": 0.0052, "width": 0.0018, "color": (110, 69, 27), "opacity": 0.85},
+    ])
+
+    boots_o = P["boots"]
+    welt_l = _surface_curve(boots_o, [(0.11 + math.cos(a) * 0.16, -0.05 + math.sin(a) * 0.20, 0.025) for a in np.linspace(0, 2 * math.pi, 40)])
+    welt_r = _surface_curve(boots_o, [(-0.11 + math.cos(a) * 0.16, -0.05 + math.sin(a) * 0.20, 0.025) for a in np.linspace(0, 2 * math.pi, 40)])
+    cuff_l = _surface_curve(boots_o, [(0.105 + math.cos(a) * 0.12, 0.01 + math.sin(a) * 0.12, 0.368) for a in np.linspace(0, 2 * math.pi, 32)])
+    cuff_r = _surface_curve(boots_o, [(-0.105 + math.cos(a) * 0.12, 0.01 + math.sin(a) * 0.12, 0.368) for a in np.linspace(0, 2 * math.pi, 32)])
+    paint(tex, boots_o, [
+        {"op": "fill", "within": "*", "color": BOOT},
+        {"op": "gradient", "within": "*", "axis": "z", "stops": [(0.0, (28, 22, 22)), (0.022, (30, 24, 24)), (0.027, BOOT), (0.20, (66, 53, 50)), (0.37, BOOT), (0.386, (38, 30, 29))]},
+        {"op": "grain", "within": "*", "scale": 0.008, "strength": 0.09, "octaves": 2, "seed": 44},
+        {"op": "line", "loop": ("points", welt_l, True), "within": "*", "width": 0.0034, "dash": 0.006, "gap": 0.004, "color": (118, 86, 60), "opacity": 0.90},
+        {"op": "line", "loop": ("points", welt_r, True), "within": "*", "width": 0.0034, "dash": 0.006, "gap": 0.004, "color": (118, 86, 60), "opacity": 0.90},
+        {"op": "line", "loop": ("points", cuff_l, True), "within": "*", "width": 0.0026, "dash": 0.006, "gap": 0.004, "color": (102, 82, 72), "opacity": 0.85},
+        {"op": "line", "loop": ("points", cuff_r, True), "within": "*", "width": 0.0026, "dash": 0.006, "gap": 0.004, "color": (102, 82, 72), "opacity": 0.85},
+        {"op": "patch", "within": "*", "at": (0.105, -0.055, 0.105), "radius": (0.055, 0.035, 0.016), "color": (32, 25, 24), "soft": 0.85, "opacity": 0.30},
+        {"op": "patch", "within": "*", "at": (-0.105, -0.055, 0.105), "radius": (0.055, 0.035, 0.016), "color": (32, 25, 24), "soft": 0.85, "opacity": 0.30},
+    ])
+
+    # ---- 5. Crisp brass buttons, buckle and clasp ----
+    for k in ("button_1", "button_2", "button_3", "buckle", "clasp"):
+        o = P[k]
+        center = _read(o)[0].mean(0)
+        rad = 0.012 if k == "buckle" else 0.0055
+        paint(tex, o, [
+            {"op": "fill", "within": "*", "color": BRASS},
+            {"op": "shade", "loop": ("open", "*"), "within": "*", "width": 0.005, "strength": 0.36},
+            {"op": "patch", "within": "*", "at": tuple(center + (0.0, -0.002, 0.002)), "radius": rad, "color": (248, 226, 152), "soft": 0.75, "opacity": 0.65},
+            {"op": "line", "loop": ("open", "*"), "within": "*", "width": 0.0022, "color": (132, 88, 34), "opacity": 0.80},
+        ])
+
+    # ---- 6. Skin, soft blush, natural lips, hands, eyes, brows, lashes ----
+    body_o = P["body"]
+    paint(tex, body_o, [
+        {"op": "fill", "within": "*", "color": SKIN},
+        {"op": "fill", "within": "eyeball*", "color": WHITE},
+        {"op": "fill", "within": "mouth_bag", "color": MOUTH},
+        {"op": "grain", "within": ["face", "jaw", "neck", "ear*", "forearm*", "wrist*", "palm*", "thumb*", "index*", "middle*", "ring*", "little*"],
+         "scale": 0.022, "strength": 0.014, "octaves": 2, "seed": 51},
+        # Soft rosy blush on cheekbones (sheet palette BLUSH) + subtle nose-bridge & ear warmth.
+        {"op": "patch", "within": ["face", "jaw"], "at": (ex + 0.010, ey + 0.012, ez - 0.025), "radius": (0.028, 0.026, 0.017), "color": BLUSH, "soft": 0.92, "opacity": 0.44},
+        {"op": "patch", "within": ["face", "jaw"], "at": (-(ex + 0.010), ey + 0.012, ez - 0.025), "radius": (0.028, 0.026, 0.017), "color": BLUSH, "soft": 0.92, "opacity": 0.44},
+        {"op": "patch", "within": "face", "at": (0.0, my - 0.015, ez - 0.026), "radius": (0.013, 0.016, 0.012), "color": BLUSH, "soft": 0.92, "opacity": 0.22},
+        {"op": "patch", "within": "ear*", "at": (0.085, 0.005, ez - 0.010), "radius": (0.035, 0.035, 0.035), "color": BLUSH, "soft": 0.85, "opacity": 0.22},
+        {"op": "patch", "within": "ear*", "at": (-0.085, 0.005, ez - 0.010), "radius": (0.035, 0.035, 0.035), "color": BLUSH, "soft": 0.85, "opacity": 0.22},
+        # Clean, soft lip color strictly within `lips` (no dark halo on surrounding skin).
+        {"op": "gradient", "within": "lips", "loop": ("between", "lips", "mouth_bag"),
+         "stops": [(0.000, (178, 114, 94)), (0.0032, (212, 146, 120)), (0.0072, SKIN)], "opacity": 0.92},
+        {"op": "patch", "within": "lips", "at": (0.019, my + 0.005, mz + 0.0005), "radius": (0.0045, 0.005, 0.004), "color": (168, 108, 88), "soft": 0.85, "opacity": 0.24},
+        {"op": "patch", "within": "lips", "at": (-0.019, my + 0.005, mz + 0.0005), "radius": (0.0045, 0.005, 0.004), "color": (168, 108, 88), "soft": 0.85, "opacity": 0.24},
+        {"op": "patch", "within": ["jaw", "mouth_ring"], "at": (0.0, my - 0.002, mz - 0.013), "radius": (0.014, 0.014, 0.006), "color": SKIN_D, "soft": 0.90, "opacity": 0.16},
+        # Subtle upper-lid warmth only (keeps under-eyes bright and fresh!) + under-chin neck shade.
+        {"op": "patch", "within": ["lid*", "socket*"], "at": (ex, ey + 0.004, ez + 0.013), "radius": (0.018, 0.016, 0.007), "color": SKIN_D, "soft": 0.85, "opacity": 0.24},
+        {"op": "patch", "within": ["lid*", "socket*"], "at": (-ex, ey + 0.004, ez + 0.013), "radius": (0.018, 0.016, 0.007), "color": SKIN_D, "soft": 0.85, "opacity": 0.24},
+        {"op": "shade", "loop": ("between", "jaw", "neck"), "within": ["neck", "jaw"], "width": 0.042, "strength": 0.16, "below": True},
+        # Hands: subtle warm knuckle/fingertip tint, soft web & palm crease definition.
+        {"op": "fill", "within": ["thumb*", "index*", "middle*", "ring*", "little*"], "color": BLUSH, "opacity": 0.15},
+        {"op": "shade", "loop": ("border", "web*"), "within": ["palm*", "web*", "thumb*", "index*", "middle*", "ring*", "little*"], "width": 0.016, "strength": 0.10},
+        {"op": "shade", "loop": ("between", "palm*", "wrist*"), "within": ["palm*", "wrist*"], "width": 0.022, "strength": 0.08},
+    ])
+    paint(tex, P["irises"], [
+        {"op": "fill", "within": "iris*", "color": IRIS},
+        {"op": "gradient", "within": "iris*", "axis": "z", "stops": [(ez - 0.014, (98, 148, 128)), (ez, IRIS), (ez + 0.014, (44, 72, 62))]},
+        {"op": "line", "loop": ("open", "iris*"), "within": "iris*", "width": 0.0024, "color": (43, 69, 60)},
+        {"op": "fill", "within": "pupil*", "color": INK},
+        {"op": "fill", "within": "eye_light*", "color": WHITE},
+    ])
+    paint(tex, P["brows"], [
+        {"op": "fill", "within": "*", "color": HAIR_D},
+        {"op": "strands", "within": "*", "scale": 0.003, "stretch": 4.0, "strength": 0.12, "seed": 52},
+    ])
+    paint(tex, P["lashes"], [{"op": "fill", "within": "*", "color": INK}])
+
+    # ---- 7. Hair: rich russet crown-to-nape value gradient + directional hair strands ----
+    hair_o = P["hair"]
+    paint(tex, hair_o, [
+        {"op": "fill", "within": "hair", "color": HAIR},
+        {"op": "fill", "within": "lock*", "color": (136, 62, 38)},
+        {"op": "fill", "within": "scalp_cap", "color": HAIR_D},
+        {"op": "gradient", "within": ["hair", "lock*"], "axis": "z",
+         "stops": [(1.46, (104, 44, 28)), (1.60, HAIR), (1.725, (186, 94, 56)), (1.82, HAIR)], "opacity": 0.80},
+        {"op": "strands", "within": ["hair", "lock*"], "scale": 0.0045, "stretch": 7.5, "strength": 0.20, "center": (0.0, 0.0, 1.62), "seed": 61},
+        {"op": "shade", "loop": ("border", "scalp_cap"), "within": ["hair", "lock*", "scalp_cap"], "width": 0.024, "strength": 0.14},
+    ])
+
+    unseen = tex.unseen()
+    if unseen["unseen_pct"] > 0:
+        fill_unseen(tex, objs, how="region")
+    if tex_out is not None:
+        tex.save(tex_out)
+    # Textured mesh carries white vertex colors so manifest `ao` modulates the texture cleanly.
+    for o in objs:
+        color(o, lambda *_: (255, 255, 255))
+    return tex, uv_rep
+
+
+def write_console_tex_placeholders():
+    """Tiny white overrides for consoles (which keep vertex colors + face cells, never
+    drawing the 1024 PC/Web character atlas; mirrors `selftest_photo`)."""
+    for plat, side in (("n64", 4), ("3ds", 8)):
+        px = np.full((side, side, 4), 1.0, float)
+        path = os.path.join(ROOT, "assets", plat, "sprites", "lamplighter", "lamplighter.png")
+        _write_png(path, px, (1.0, 1.0, 1.0))
+
+
 HIDES = ("shirt", "trousers", "boots", "coat")
 
 
-def dressed(tier="full"):
-    """The whole person on their skeleton: (table, mesh, armature)."""
+def dressed(tier="full", tex_out=None):
+    """The whole person on their skeleton: (table, mesh, armature, tail)."""
     t, P = geometry(tier)
     b, J = P["body"], {}
     arm = humanoid(b, tier, helpers=tier == "full", name="lamplighter_rig")
@@ -248,6 +491,11 @@ def dressed(tier="full"):
     rigid(P["lashes"], "head")
     face_bind(P["lashes"], t)
     hide_under(b, [P[k] for k in HIDES], reach=0.05)
+    if tier == "full":
+        _, uv_rep = paint_lamplighter_texture(P, t, tex_out=tex_out, size=1024)
+        print(f"LAMPLIGHTER_TEX size={uv_rep['size']} density={uv_rep['density_px_per_m']}px/m "
+              f"face={uv_rep['regions']['face']['px_per_m']}px/m stretch_face={uv_rep['regions']['face']['stretch_worst']} "
+              f"waste={uv_rep['waste_pct']}% overlap={uv_rep['overlap_texels']}")
     o = joined(list(P.values()), "lamplighter", HUMANOID_TIERS[tier]["max_weights"])
     for x in P.values():
         bpy.data.objects.remove(x)
@@ -709,7 +957,14 @@ def main(tiers, out, sphere_normals=False, toon_attrs=False, write_face=True):
     for tier in tiers:
         bpy.ops.wm.read_factory_settings(use_empty=True)
         name, make = MAKE[tier]
-        t, o, arm, tail, plates = make()
+        if tier == "pc":
+            tex_out = os.path.join(ROOT, "assets", "shared", "sprites", "lamplighter", "lamplighter.png") if write_face else None
+            t, o, arm, tail = dressed("full", tex_out=tex_out)
+            plates = []
+            if write_face:
+                write_console_tex_placeholders()
+        else:
+            t, o, arm, tail, plates = make()
         o.name = o.data.name = name
         if sphere_normals:
             info = apply_face_sphere_normals(o, t)

@@ -2264,6 +2264,12 @@ since #122.
     texels reported, never invented), `flatten`, `paint`, `to_vertex` for the consoles.
   - **Bench (#404): `tools/art-bench/`**: 8 modeling briefs run with and without the skill, scored by the
     checks and by blind pairs; `run` asks for `--yes` and never runs in CI.
+  - **The reference character** (`models/lamplighter*`, `tools/blender/lamplighter.py`): one
+    1024 texture on the PC and the Web (0.67 MB of BC1 with mips, a 101 KB download), vertex
+    colors and face drawings on the consoles. Goldens `tests/golden/pc/lamplighter_*`
+    (`xtask/tests/lamplighter_goldens.rs`): the PC renderer's looks, not ares or Azahar frames.
+    `docs/art/body/README.md` has the base body's five builds against every check, and
+    `docs/art/trials/` what an agent makes with the skill alone.
   - **Retopology (#402): `tools/blender/wrap_tools.py`**: `wrap(base, target, landmarks)` lays
     our own body over a dense shape and keeps its loops, borders, regions and joints. Against
     QuadriFlow it bends twice as far before faces flip (`docs/art/retopology/README.md`).
@@ -3340,6 +3346,13 @@ cargo test --workspace
 - **Blender 5.2's `new_from_object(.., preserve_all_data_layers=True)` without
   `depsgraph=`** returns an empty mesh and no error. A re-imported `.glb` carries a
   `custom_normal` attribute: drop it after changing its faces.
+- **`face_tools.face_bind` shares out the `head` group's weights:** on a mesh that is not
+  rigged yet it writes nothing and says nothing. Rig with `rig_tools.humanoid` first (#388).
+- **`model inspect --topology` on a loose `.glb` takes the `rigid` or `prop` profile:** pass
+  `--profile bends` for a part that bends, and `model bend --range <x.rom.ron>` for a body that
+  is not a person's: joints with other names are skipped with a warning.
+- **`access::Outline` multiplies the model's texture**, so on a textured character its line
+  takes the texture's colors; `HullOutline` does not.
 - **A console face plate follows the head joint, not the entity:** a scene can't hang an entity
   from a joint, so a plate placed as a child in a scene stays where the first frame had the
   head. Draw it at the head joint (`FaceRig`, #397).

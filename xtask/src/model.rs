@@ -19,6 +19,7 @@ const USAGE: &str = "xtask: usage:
   cargo xtask model inspect <file.glb|.gltf|.prim.ron|models/name> [--fps N] [--once clip,clip] [--smooth] [--mirror-x] [--submeshes] [--joint-bounds] [--anim] [--compressed] [--topology] [--strict] [--profile bends|rigid|prop] [--json]
     (models/name: the manifest's file and options — root_motion, events, anim_fps, once, mirror_x, joint_bounds, submeshes, topology)
   cargo xtask model pose <models/name> [--clip C] [--time S] --name <new-model>
+  cargo xtask model intake <file.glb|.gltf> [--as prop|character] [--height <metres>] [--json]
   cargo xtask model shot <file.glb|.gltf|.prim.ron|models/name> [--platform pc|n64|3ds|web] [--view front,side,back,three_quarter,top|az:el] [--camera x,y,z:tx,ty,tz:fov] [--size WxH] [--clip C [--time S]] [--material M] [--background r,g,b] [--out file.png] [--json]";
 
 pub fn run(root: &Path, args: &[&str]) -> ExitCode {
@@ -27,6 +28,9 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     }
     if let ["bend", rest @ ..] = args {
         return crate::model_bend::run(root, rest);
+    }
+    if let ["intake", rest @ ..] = args {
+        return crate::intake::run(root, rest);
     }
     if let ["shot", rest @ ..] = args {
         return shot_cmd(root, rest);

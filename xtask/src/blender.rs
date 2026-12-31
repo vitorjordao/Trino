@@ -21,8 +21,9 @@
 //! known sizes, `smoke_topo.py` the topology check to fixtures of one defect
 //! each, `smoke_pictures.py` the numbers on the QA pictures to their pixels,
 //! `smoke_body.py` every build of the base body to that check, `smoke_ref.py`
-//! the model sheet tools to a sheet with known answers, and `smoke_bend.py`
-//! holds `bend_quads` to known angles. Skips cleanly (exit 0) when Blender is
+//! the model sheet tools to a sheet with known answers, `smoke_bend.py` holds
+//! `bend_quads` to known angles, and `smoke_mesh.py` repairs a damaged file
+//! until `model intake` calls it ready. Skips cleanly (exit 0) when Blender is
 //! absent, so it is safe in any checklist.
 //!
 //! Blender is found via `$TRINO_BLENDER`, then `blender` on PATH, then the
@@ -95,6 +96,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_body.py",
     "smoke_ref.py",
     "smoke_bend.py",
+    "smoke_mesh.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];

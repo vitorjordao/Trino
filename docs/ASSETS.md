@@ -626,6 +626,16 @@ A file given by path is baked with default options, a `models/<name>` with the m
 that camera back. On the N64 and the 3DS the picture is the console's size, whatever `--size` says.
 `scene shot --time <seconds>` draws a scene's clips at the same moment.
 
+**Intake for outside models (issue #403):** `cargo xtask model intake <file.glb> [--as prop|character] [--height <metres>] [--json]`
+measures a downloaded or generated model without touching the file or the repository: size, axis,
+scale, triangles, islands, open borders, inner faces, doubled faces, slivers (after welding),
+textures (count, size and memory per target), skeleton (joints, names, weights and the standard
+humanoid check), per-target cost and the thresholds used. It ends with one verdict and its
+one-line reason: `ready` (passes its profile as is), `far` (rigid only, with the 1080p and 240p
+distances where one pixel covers the worst defect), `clean` (repairs a script can do), `shape`
+(use the silhouette, rebuild the topology) or `no` (unusable). A character that bends is never
+`ready` without a passing bend test (`needs model bend`).
+
 ## Fake objects
 
 A fake object is a parametric placeholder model, a `*.prim.ron` file (box, sphere,
@@ -639,7 +649,9 @@ The editor creates them too (Create › Fake object, Shift+A).
 
 `tools/blender/` holds Python helpers for building assets inside Trino's limits:
 vertex-color painting (`color_tools.py`), rigid rigs and clips (`rig_tools.py`), QA renders
-(`qa_render.py`) and an exporter that checks the result with the engine's own bake
+(`qa_render.py`), automated repairs for outside models (`mesh_tools.py`: `clean(obj, weld=1e-4,
+holes=8, scale=None, reduce_to=None)` returns what it did and the two-way BVH surface movement,
+tested by `smoke_mesh.py`) and an exporter that checks the result with the engine's own bake
 (`trino_export.py`). They work from Blender's console or through an AI agent driving
 Blender.
 
@@ -1141,6 +1153,51 @@ overflows in a language on a target. It warns on plural forms a rule needs, keys
 language has and atlases past the N64's TMEM, and notes keys nothing uses. The editor's
 **Localization** tab edits the same files.
 
+## Where an asset came from
+
+An asset made outside the project says so in the manifest, whatever its kind:
+
+```toml
+[assets]
+licenses = ["CC0-1.0", "CC-BY-4.0"]     # what this project accepts (SPDX names)
+
+[models.lantern.origin]
+kind = "downloaded"                     # original | generated | downloaded
+author = "Kay Lousberg"
+source = "https://www.kaylousberg.com"
+license = "CC0-1.0"
+
+[sprites.banner.origin]
+kind = "generated"
+tool = "PaintGen 2"
+date = "2026-12-30"
+plan = "paid"                           # the terms follow the tool and the plan of that day
+prompt = "a red banner"
+source = "https://example.com/jobs/1"
+license = "CC-BY-4.0"
+inputs = ["sketch.png, drawn by Ana", { file = "ref.png", origin = "a photo of ours" }]
+```
+
+- **Only tools read it.** An edit of `origin` or `licenses` changes no baked byte and bakes
+  nothing again. A key that isn't one of these is an error that names the asset.
+- **`cargo xtask assets check`** fails, with the asset's name, when a downloaded or generated
+  asset has no `license` or no `source`, or a license off the project's list. Without
+  `[assets] licenses` a default list applies (CC0, CC-BY, MIT, Apache-2.0, OFL, Zlib, 0BSD,
+  Unlicense) and being off it only warns.
+- It **warns** about an asset with no `origin` whose own file names someone: a glTF's
+  `copyright`, `extras`, or a `generator` that is neither Blender's exporter nor Trino's; a
+  font's, PNG's, WAV's or Ogg's author tags; a license file beside it. The message says which.
+  A file that says nothing about itself is not found: write the origin when it comes in.
+- **`cargo xtask assets credits [--out CREDITS.md] [--json]`** lists each outside asset once, by
+  author, source and license. `package pc` puts the same file beside the game when there is
+  any (`docs/SHIPPING.md`).
+- It records what was said on the day. It is not legal advice.
+
+What this repository ships from outside and is in no manifest keeps its license beside it:
+KayKit's original doorway (`assets/shared/models/castle64/door_kaykit.LICENSE.txt`, a test
+fixture), the editor's Inter and JetBrains Mono (`crates/editor/assets/fonts/*-OFL.txt`) and the
+Basis Universal transcoder (`apps/web/vendor/basis/README.md`).
+
 ## Checking your work
 
 1. `cargo xtask assets pc` (and a console build when the toolchains are installed): format
@@ -1150,7 +1207,7 @@ language has and atlases past the N64's TMEM, and notes keys nothing uses. The e
    sprites/x` for textures, `cargo xtask audio inspect music/x` for sounds,
    `cargo xtask impostor check` for impostors, `cargo xtask quality check` for the
    presets.
-4. `cargo xtask assets check` (and `assets report`) when groups or scenes changed.
+4. `cargo xtask assets check` (and `assets report`) when groups, scenes or an `origin` changed.
 5. `cargo xtask ui check` when screens or string tables changed.
 6. `cargo xtask access check` when palettes, captions, the high-contrast theme or screens
    changed (every screen at 200 % text).

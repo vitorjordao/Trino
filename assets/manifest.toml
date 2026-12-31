@@ -7,6 +7,9 @@
 
 version = 1
 
+[assets]
+licenses = ["CC0-1.0", "Apache-2.0"]
+
 [sprites.player]
 file = "sprites/player.png"
 formats = { n64 = "CI4" }
@@ -139,6 +142,12 @@ topology = { allow = ["open-borders", "islands"], reason = "separate boxes for p
 [models.c64_door]
 file = "models/castle64/door_castle.glb"
 topology = { allow = ["open-borders", "islands"], reason = "stands against the castle's wall: no back, base or cornice underside; cornice, plinths and ring pull are pieces of their own" }
+
+[models.c64_door.origin]
+kind = "downloaded"
+author = "Kay Lousberg"
+source = "KayKit: Dungeon Remastered (1.0), https://www.kaylousberg.com (doorway rebuilt at 75 triangles)"
+license = "CC0-1.0"
 
 # Pool of light under a torch (throne room), drawn where lights are per
 # vertex: a floor that big has no vertex near the torch to light.
@@ -542,6 +551,12 @@ size = 11
 chars = "auto"
 per_language = true
 formats = { n64 = "I4" }
+
+[fonts.i18n.origin]
+kind = "downloaded"
+author = "Christian Robertson (Google)"
+source = "Roboto Condensed Bold (fonts/LICENSE-Roboto.txt)"
+license = "Apache-2.0"
 
 [i18n]
 default = "en-US"

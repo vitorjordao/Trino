@@ -26,6 +26,7 @@ use crate::app::App;
 #[test]
 fn the_app_is_small_enough_to_move() {
     let size = std::mem::size_of::<App>();
+    println!("App: {size} bytes");
     assert!(size <= 48 * 1024, "App is {size} bytes: box what grew");
 }
 

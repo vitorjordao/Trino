@@ -353,6 +353,14 @@ fn a_character_that_bends_is_never_ready() {
     expect(&v, "clean", &["needs model bend"]);
     assert_eq!(v["as"], "character", "a skeleton says so by itself");
     assert_eq!(v["skeleton"]["names"], json!(["hips", "head"]));
+    assert_eq!(v["skeleton"]["humanoid"]["ok"], false);
+    assert!(
+        v["skeleton"]["humanoid"]["summary"]
+            .as_str()
+            .unwrap()
+            .starts_with("humanoid: no, "),
+        "{v:#}"
+    );
     assert_eq!(v["skin"]["most_weights"], 2);
     // Rigid parts don't bend: their profile is enough.
     let parts = b.file("parts.glb", &whole, Some(Skin::Parts));
@@ -360,6 +368,18 @@ fn a_character_that_bends_is_never_ready() {
     // The far verdict is for things that stay still.
     let fin = b.file("fin.glb", &whole.and(fin()), Some(Skin::Blend));
     expect(&b.ask(&fin, &[]), "shape", &["three faces", "model bend"]);
+    // A standard VRM 1.0 humanoid (lamplighter) reports `humanoid: yes`.
+    let lamplighter = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../assets/shared/models/lamplighter/lamplighter.glb");
+    let lv = b.ask(&lamplighter, &[]);
+    assert_eq!(lv["skeleton"]["humanoid"]["ok"], true, "{lv:#}");
+    let lout = b.run(&lamplighter, &[]);
+    assert!(lout.status.success());
+    assert!(
+        String::from_utf8_lossy(&lout.stdout).contains("  humanoid: yes, "),
+        "{}",
+        String::from_utf8_lossy(&lout.stdout)
+    );
 }
 
 fn tree(dir: &Path) -> BTreeMap<PathBuf, (Vec<u8>, std::time::SystemTime)> {
@@ -387,7 +407,11 @@ fn intake_writes_nothing_and_prints_what_it_judged_by() {
         "version = 1\n[models.thing]\nfile = \"models/thing.glb\"\n",
     )
     .unwrap();
-    std::fs::write(b.0.path().join("trino.toml"), "[project]\nname = \"g\"\n").unwrap();
+    std::fs::write(
+        b.0.path().join("trino.toml"),
+        "[project]\nname = \"g\"\ntitle = \"G\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
     let file = models.join("thing.glb");
     write(&file, &battered(), None);
     let before = tree(b.0.path());

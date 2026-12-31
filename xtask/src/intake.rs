@@ -428,14 +428,25 @@ fn judge(
         // `null`: with open borders or mixed faces there is no inside.
         "inner_faces": sides.map(|s| json!({ "found": s.buried, "tested": s.tested })),
     });
+    let humanoid = (!names.is_empty()).then(|| {
+        let h = trino_asset_pipeline::humanoid::check(names);
+        json!({
+            "ok": h.is_humanoid,
+            "summary": h.summary(),
+            "joints": [h.core_present, h.core_total],
+            "fingers": [h.fingers_present, h.fingers_total],
+            "face": [h.face_present, h.face_total],
+            "missing": h.missing_required,
+            "missing_optional": h.missing_optional_core,
+            "other": h.extras_unknown,
+        })
+    });
     out["skeleton"] = json!({
         "joints": mesh.joint_count(),
         "names": names,
         "blends": blended,
         "bend_test": if bends { "not run" } else { "not needed" },
-        // CALL SITE (#395): when `trino_asset_pipeline::humanoid` is in the
-        // tree, its report on `names` goes here instead of `null`.
-        "humanoid": null,
+        "humanoid": humanoid,
     });
     out["cost"] = cost(path, mesh, bytes);
     out["defects"] = defects
@@ -690,7 +701,7 @@ fn cost(path: &Path, mesh: &Mesh<'_>, bytes: usize) -> Value {
             (Err(e), _) => (None, Some(e.clone())),
         };
         let cap = caps.max_tris_per_frame;
-        let share = (cap != u32::MAX).then(|| 100.0 * tris as f32 / cap as f32);
+        let share = (cap != u32::MAX).then_some(100.0 * tris as f32 / cap as f32);
         let us =
             (name == "n64").then(|| N64_COST.mesh_draw_us(mesh.vertex_count as u32, tris as u32));
         out.insert(
@@ -996,6 +1007,9 @@ fn text(r: &Value) -> String {
             r["skeleton"]["joints"],
             names.join(", ")
         );
+        if let Some(summary) = r["skeleton"]["humanoid"]["summary"].as_str() {
+            s += &format!("  {summary}\n");
+        }
     }
     if !r["skin"].is_null() {
         s += &format!(

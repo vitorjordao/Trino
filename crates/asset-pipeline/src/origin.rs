@@ -631,8 +631,10 @@ fn font_outside_clues(path: &Path) -> Vec<String> {
         let raw = &t[str_off + soff..end];
         let decoded = if pid == 3 && lid == 0x0409 && len % 2 == 0 {
             let units: Vec<u16> = raw
-                .chunks_exact(2)
-                .map(|c| u16::from_be_bytes([c[0], c[1]]))
+                .as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&c| u16::from_be_bytes(c))
                 .collect();
             String::from_utf16_lossy(&units)
         } else if pid == 1 && lid == 0 && !found.contains_key(&nid) {

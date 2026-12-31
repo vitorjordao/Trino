@@ -32,7 +32,6 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
     if let ["shot", rest @ ..] = args {
         return shot_cmd(root, rest);
     }
-    }
     let ["inspect", file, rest @ ..] = args else {
         eprintln!("{USAGE}");
         return ExitCode::FAILURE;

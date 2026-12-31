@@ -31,7 +31,7 @@ Only its authors have reviewed it so far (human approval still open).
 |---|---|---|---|---|
 | Budget (#387) | 12 000 tris, 90 joints, ≤ 2× 1024² | 1 500 tris, 32 joints, ≤ 1× 256² | 500 tris, 12 rigid parts, vertex + cells | 250 tris |
 | Triangles | 11 778 | 1 464 (+ 36 face plates = 1 500) | 484 (+ 24 face plates) | 228 |
-| Joints | **101** (over 90; engine cap 128) | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
+| Joints | **101**: 11 over the budget, for #396's helper joints and #398's hair and coat chains (engine cap 128) | 29 | 16 in the skeleton, 12 with a piece | 16, 12 |
 | Weights per vertex | 4 | 2 | 1 | 1 |
 | Textures | 1× 1024² (`sprites/lamplighter`) | vertex colors + 18 face cells | vertex colors + 18 face cells | vertex colors |
 | Texture memory (vs #363 / tier cap) | PC: 0.67 MiB BC1+mips (0.13% of 512 MiB); Web: 101 KB KTX2-ETC1S / 0.67 MiB VRAM (0.35% of 192 MiB) | 26.0 KB RGBA5551 cells (0.42% of 6 MB) | 7.1 KB CI4 cells (≤ 25% of 2 KB TMEM each) | 0 B |
@@ -243,12 +243,11 @@ The toon ramp under eight lights around the head, 45 degrees apart. Top: the hea
 whose shadow breaks into two pieces at 0, 90 and 270 degrees. Bottom: a sphere's normals on the
 face, one edge at every light.
 
-The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m,
-as is that of today's `access::Outline`. Around the silhouette, measured
-across the line (10th to 90th percentile), it goes from 3 to 5 px at 2 and 4 m, and from 3 to 8 px
-at 14 and 20 m, where gaps narrower than the line (fingers, the strap) close. `access::Outline`
-beside it goes from 1 to 11 px at 2 m: it grows from one point, so an arm held out gets it on one
-side only.
+The outline with an arm out, 1080p, asked for 4 px: its median is 4 px at 2, 4, 8, 14 and 20 m.
+Around the silhouette, measured across the line (10th to 90th percentile), it goes from 3 to 5 px
+at 2 and 4 m, to 7 px at 8 m and to 8 px at 14 and 20 m, where gaps narrower than the line
+(fingers, the strap) close. `access::Outline` beside it goes from 1 to 11 px at 2 m: it grows from
+one point, so an arm held out gets it on one side only.
 
 ## Cutout hair vs. solid locks (#398)
 

@@ -84,6 +84,18 @@ impl Picture {
     }
 }
 
+/// Ask Mesa's software rasterizer (CI's Linux) for the fraction a filter
+/// makes: by itself it filters in bytes, and a slope taken from the height's
+/// change over a pixel is then steps of 1/255 (17 levels off the reference;
+/// one with this). Call it before the process's first device, with no other
+/// device alive: the driver reads it once.
+pub fn exact_filters() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    // SAFETY: no driver's thread reads the environment yet, and std's own
+    // reads and writes wait for each other.
+    ONCE.call_once(|| unsafe { std::env::set_var("GALLIVM_PERF", "no_aos_sampling") });
+}
+
 /// A flat panel: four corners counter-clockwise from its front, and their
 /// texture coordinates.
 #[derive(Clone)]

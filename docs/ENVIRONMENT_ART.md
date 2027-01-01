@@ -59,7 +59,9 @@ Mark surfaces, not houses. The side of a house by the road is near, and its back
 5. The inside is **another model**, with its own walls, floor and ceiling.
 6. Give each surface a material with a plain name (`stone`, `plaster`): the name is how the
    manifest finds its texture.
-7. Make a light copy for distance and for the N64: the same outline, no openings, no beams.
+7. Make a light copy for distance and for the N64: the same outline and the door, no window, no beams,
+   and no face longer than 3 m.
+8. Where two bent parts meet, let one go 2 to 4 cm into the other, or light comes through.
 
 `references/cottage.py` in the skill makes exactly this house by script, if you would rather start
 from one that works:
@@ -116,7 +118,7 @@ Platforms).
 |---|---|---|---|
 | Textures on one house | Up to 8, a draw each | The same, and a textured model costs the CPU | The same; 4 KB for a texture |
 | Mipmaps | Yes (`mipmaps = true`) | No | No |
-| The sun's shadow | A shadow map, 40 m unless you say more | Flat shadows on the ground | Round shadows |
+| The sun's shadow | A shadow map, 40 m unless you say more | Flat shadows, on flat ground only | Round shadows, on flat ground only |
 | Shade in corners | On the screen, or baked | Baked (`ao` on the model) | Baked |
 | A decal | Yes | Yes | Yes; plan for 8 in view at 60 frames a second |
 

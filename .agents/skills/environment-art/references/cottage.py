@@ -18,6 +18,8 @@ W, D, EAVE, RIDGE, DEEP, THICK = 5.4, 4.2, 2.5, 4.6, 3.0, 0.35  # DEEP: the foun
 DOOR, WINDOW = (-1.7, -0.75, 0.0, 1.95), (0.7, 1.45, 0.95, 1.75)  # x0, x1, z0, z1, off the axis on purpose
 FOOT = 0.95                                                      # stone up to here, plaster above
 SPAN = {"stone": 1.0, "plaster": 2.0, "tiles": 1.0, "timber": 1.0}  # metres one repeat of the texture covers
+# Each surface's color, linear: it goes in the vertices, where every target and every tool draws it.
+TINT = {"tiles": (0.55, 0.14, 0.065), "plaster": (0.91, 0.76, 0.55), "timber": (0.30, 0.18, 0.11)}
 HX, HY, TOP = W / 2, D / 2, RIDGE + 0.12
 
 
@@ -32,12 +34,13 @@ def age(p):
 
 
 def dirt(p, mat):
-    """Vertex color (linear, multiplies the texture): dark where the wall meets the ground, and under the eaves."""
+    """Vertex color (multiplies the texture): the surface's own, dark at the ground and under the eaves."""
     z = p[2]
     k = 0.45 + 0.55 * min(1.0, max(0.0, z / FOOT))
     if mat == "plaster" and z > EAVE - 0.01:
         k *= 0.7
-    return (k, k * 0.97, k * 0.92, 1.0)
+    r, g, b = TINT.get(mat, (1.0, 1.0, 1.0))
+    return (k * r, k * 0.97 * g, k * 0.92 * b, 1.0)
 
 
 class Part:
@@ -111,15 +114,17 @@ class Part:
 
 def shell(name, lite=False):
     p = Part(name)
-    # The light one is flat, and still cut under 3 m: a longer textured edge leaves the N64's RSP.
-    step, holes = (2.8, ()) if lite else (1.4, (DOOR, WINDOW))
+    # The light one is flat, and still cut so that no edge runs 3 m away from the camera: a textured
+    # draw with a longer one leaves the N64's RSP.
+    step, holes = (2.8, (DOOR,)) if lite else (1.4, (DOOR, WINDOW))
     for z0, z1, mat in ((-DEEP, 0.0, "stone"), (0.0, FOOT, "stone"), (FOOT, EAVE, "plaster")):
         p.wall("y", -HY, -1, -HX, HX, z0, z1, mat, holes, step)
         p.wall("y", HY, +1, -HX, HX, z0, z1, mat, (), step)
         p.wall("x", HX, +1, -HY, HY, z0, z1, mat, (), step)
         p.wall("x", -HX, -1, -HY, HY, z0, z1, mat, (), step)
     for s in (-1, 1):  # gables
-        p.face([(s * HX, -s * HY, EAVE), (s * HX, s * HY, EAVE), (s * HX, 0, RIDGE)], "plaster")
+        for a, b in (((-1, 0), (0, 1)) if lite else ((-1, 1),)):
+            p.face([(s * HX, s * a * HY, EAVE), (s * HX, s * b * HY, EAVE), (s * HX, 0, RIDGE)], "plaster")
     over, tile = 0.4, 0.12  # the roof stands past the wall and has a thickness: its edge is what the eye reads
     low = EAVE - over * (RIDGE - EAVE) / HY
     xs = [round(float(x), 3) for x in np.linspace(-HX - 0.3, HX + 0.3, 4 if lite else 7)]
@@ -128,21 +133,21 @@ def shell(name, lite=False):
             return (x, s * (HY + over) * (1 - t), low + (RIDGE - low) * t + up)
         for xa, xb in zip(xs, xs[1:]):
             a, b = (xa, xb) if s < 0 else (xb, xa)
-            p.face([at(a, 0, tile), at(b, 0, tile), at(b, 1, tile), at(a, 1, tile)], "tiles")
             p.face([at(a, 0, 0), at(b, 0, 0), at(b, 0, tile), at(a, 0, tile)], "tiles")
-            if not lite:
-                p.face([at(b, 0, 0), at(a, 0, 0), at(a, 1, 0), at(b, 1, 0)], "timber")
+            for t, u in (((0, 0.5), (0.5, 1)) if lite else ((0, 1),)):
+                p.face([at(a, t, tile), at(b, t, tile), at(b, u, tile), at(a, u, tile)], "tiles")
+                p.face([at(b, t, 0), at(a, t, 0), at(a, u, 0), at(b, u, 0)], "timber")  # or the edge floats from below
         for x in (xs[0], xs[-1]):
             g = [at(x, 0, 0), at(x, 1, 0), at(x, 1, tile), at(x, 0, tile)]
             p.face(g if (x > 0) == (s < 0) else g[::-1], "timber", along=np.subtract(g[1], g[0]).tolist())
-    if lite:
-        return p.object()
-    for x0, x1, z0, z1 in (DOOR, WINDOW):  # an opening shows the wall's thickness
+    for x0, x1, z0, z1 in holes:  # an opening shows the wall's thickness
         y0, y1 = -HY, -HY + THICK
         p.face([(x0, y0, z0), (x0, y1, z0), (x0, y1, z1), (x0, y0, z1)], "timber", along=(0, 0, 1))
         p.face([(x1, y1, z0), (x1, y0, z0), (x1, y0, z1), (x1, y1, z1)], "timber", along=(0, 0, 1))
         p.face([(x0, y0, z1), (x0, y1, z1), (x1, y1, z1), (x1, y0, z1)], "timber")
         p.face([(x0, y1, z0), (x0, y0, z0), (x1, y0, z0), (x1, y1, z0)], "timber")
+    if lite:
+        return p.object()
     for x in (-HX, -0.55, HX - 0.16):  # posts stand proud of the plaster and carry the eaves beam
         p.beam((x, -HY - 0.06, FOOT), (x + 0.16, -HY, 2.28), "timber")
     p.beam((-HX - 0.05, -HY - 0.08, 2.28), (HX + 0.05, -HY, 2.46), "timber")
@@ -156,8 +161,10 @@ def room(name):
     p.wall("y", iy, -1, -ix, ix, 0.0, top, "plaster")
     p.wall("x", ix, -1, -iy, iy, 0.0, top, "plaster")
     p.wall("x", -ix, +1, -iy, iy, 0.0, top, "plaster")
-    p.face([(-ix, -iy, 0), (ix, -iy, 0), (ix, iy, 0), (-ix, iy, 0)], "stone")
-    p.face([(-ix, iy, top), (ix, iy, top), (ix, -iy, top), (-ix, -iy, top)], "timber")
+    fx, fy = ix + 0.04, iy + 0.04  # into the walls: they bend between other cuts, and light came through the joint
+    for x0, x1, y0, y1 in ((a, a + fx, b, b + fy) for a in (-fx, 0) for b in (-fy, 0)):  # quarters, for the N64
+        p.face([(x0, y0, 0), (x1, y0, 0), (x1, y1, 0), (x0, y1, 0)], "stone")
+        p.face([(x0, y1, top - 0.02), (x1, y1, top - 0.02), (x1, y0, top - 0.02), (x0, y0, top - 0.02)], "timber")
     return p.object()
 
 

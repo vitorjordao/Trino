@@ -18,7 +18,7 @@ Ask the two questions in order: does it change the outline, and how many pixels 
 | A gradient: damp foot, soot, shade under eaves | Vertex color | Free, and it hides the repeat | Every target; needs vertices where the color changes |
 | A stain with a shape | Another texture on those faces, or a decal | A shape needs texture pixels | `decal: true` on faces that lie in the surface; not projected (#373) |
 | Plaster that fell off and shows brick | Cut the faces and give them the other material, with a modeled lip when near | The border is an outline | Layers by mask are game code only, PC and Web (#188, #367) |
-| Leaves, ivy, grates | Cards with holes in the texture | The outline is in the alpha | A mask in alpha; nothing scatters or moves them (#374) |
+| Leaves, ivy, grates, nets | Cards with holes in the texture | The outline is in the alpha | `alpha_cutoff: 0.5, double_sided: true` in the material. The consoles ignore the cutoff: look at it there, or leave the card out. Nothing scatters or moves them (#374) |
 
 ## 2. One long model, or a segment
 
@@ -59,7 +59,7 @@ segment along a path yet (#370).
 |---|---|---|
 | The same mesh many times | Nothing: draw it many times | PC and Web share the call when mesh, texture and light agree; on the consoles each copy is a draw |
 | Twenty small things that never move, near each other | One model made in Blender | By hand; the engine merges nothing (#378) |
-| A house past 40 m | A light version in `lod`: outline, no openings, faces under 3 m for the N64 | You make it (`shell(lite=True)` in `cottage.py`); the switch is hard, so put it where the change is under a few pixels (#376) |
+| A house past 40 m | A light version in `lod`: outline and door, no window, faces under 3 m for the N64 | You make it (`shell(lite=True)` in `cottage.py`); the switch is hard, so put it where the change is under a few pixels (#376) |
 | A group of houses on the far hill | One model of the whole group, vertex color only | By hand (#378) |
 | A tree or a house past 100 m | An impostor | `cargo xtask impostor new <name> --model models/x`: bakes vertex colors, **loses textures**; on the N64 a billboard is two textured triangles on the CPU: measure it, it can cost more than the mesh |
 | What is behind a wall | Cells and portals | Inside a cell, only what the portals show. From outside every cell is drawn (#377) |

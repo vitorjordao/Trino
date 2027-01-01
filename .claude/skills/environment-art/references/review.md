@@ -28,6 +28,7 @@ found before you fix anything.
 | You need | Today |
 |---|---|
 | The sun's shadow in pink | `TRINO_SHADOWS=debug cargo xtask scene shot ..`; `off` takes it away |
+| Is a dotted line of light under an eave or along a joint the shadow's edge, or a hole? | `TRINO_SHADOWS=off`: if it goes, it is the shadow's. Darker vertex color there hides it. If it stays, overlap the parts |
 | The shade in corners alone | `TRINO_AO=mask` with the scene player (`scene shot` ignores it); the Scene view's AO menu in the editor |
 | Depth, normals, wire of a model | Blender: `view_mode("depth")`, `"normals"`, `"wire"` |
 | The game's own buffers (normals, depth, density, overdraw) | No (#362) |

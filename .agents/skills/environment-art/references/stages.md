@@ -101,8 +101,13 @@ ns["elevation"]("side.png", height_m=4.7, yaw=90.0, name="side")
 
 - `height_m` is the drawing's own height, lowest to highest pixel, chimney included: crop nothing
   off it. It is `TOP` in `cottage.py`.
+- The person (`figure_m`) has no material: you see it in the viewport, and a render without a light
+  draws it black on black. Give it an emissive material first.
 - **Two drawings that disagree** (an eave lower in one, a shed in only one of them): the front
-  wins for heights and openings, the side for depths. Write down what you chose.
+  wins for heights and openings, the side for depths. Write down what you chose, and what you made up
+  because no drawing shows it.
+- **Read it in numbers.** At 1 px = 1 cm, a script that looks for where the color changes along a
+  row and a column gives every edge. Don't guess from the picture.
 - The paper's color must not be used inside the drawing (it would be a hole). A PNG with a
   transparent background is safest.
 - Frame: Blender is Z up, the front looks at **−Y**, the floor inside is z = 0.
@@ -159,8 +164,8 @@ look the same in grey will look the same with textures.
 
 ## 5. Surfaces
 
-- **Fix the formats while you work.** Every `scene shot` bakes what changed, and a format left to
-  `auto` is measured again: with five textures of 256 to 1024 pixels one picture took 136 s on a
+- **Fix the formats while you work.** Every `scene shot` bakes **all** the assets again, and a format left
+  to `auto` is measured each time: with five textures of 256 to 1024 pixels one picture took 136 s on a
   busy machine, and 22 to 28 s with `formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`. Go back to
   `auto` at stage 10.
 - **Pixels per metre** = the texture's width ÷ the metres one repeat covers. A 512 texture
@@ -214,7 +219,10 @@ submeshes = true
 textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "sprites/timber", tiles = "sprites/tiles" }
 ```
 
-`textures` maps the **Blender material's name** to a sprite.
+`textures` maps the **Blender material's name** to a sprite. Color goes in the texture and in the vertices
+(`TINT`), and then every tool and target shows the same. `materials: [..]` on the entity gives each part a
+surface instead (tint, gloss, emissive), in the order `model inspect --submeshes` prints: a part
+without an entry isn't drawn, and `scene shot` ignores the list.
 
 - **Outline first.** Check `silhouette.png` before any small thing: black on white, is it a
   house, is it *this* house?
@@ -226,11 +234,15 @@ textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "spr
 - **Give the roof a thickness** and let it stand 30 to 40 cm past the wall. Its edge is what
   the eye reads.
 - **Posts and beams stand proud** of the plaster by 5 cm or more, for the shadow they throw.
-- **For the N64, no textured edge over 3 m.** A longer one that runs away from the camera has to
-  be split, and that takes the whole draw from the RSP to the CPU. The light cottage cut every
-  2.8 m has 98 triangles in place of 42, and the frame's estimate fell from 6.2 to 5.2 ms.
-- **Cut walls that meet at the same heights.** `age` moves vertices: a corner with a vertex on one
-  side only opens a crack of light.
+- **For the N64, no textured edge over 3 m, diagonals included.** A longer one that runs away from the
+  camera has to be split, and that takes the whole draw from the RSP to the CPU. Walls, the roof's
+  slope, gables, floors and ceilings: all of them. With 9 m faces the light cottage had 42 triangles
+  and the scene took 6.2 ms; cut, with a door and the roof's underside added, it has 164 and the
+  scene takes 4.5 ms (estimates). Cutting finer than needed costs again.
+- **The light version keeps the door and the roof's underside.** Without the one, the steps lead to a
+  wall; without the other, the roof's far edge floats in the sky.
+- **Bent parts that meet share their cuts, or overlap by 2 to 4 cm.** `age` moves vertices: where only one
+  side has one, light comes through. Wall and plinth, floor and wall, roof and eave.
 - **Glass** is yours to add: `cottage.py` leaves windows open. A pane 5 cm inside, dark by day; at
   night the same pane in an unlit material.
 - **Leave out what nobody sees:** the face of a beam against its wall, the underside of the
@@ -238,7 +250,7 @@ textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "spr
 
 ```sh
 cargo xtask model inspect models/cottage --submeshes --topology
-cargo xtask model shot models/cottage --view front,side,three_quarter,top --out target/shots/cottage.png
+cargo xtask model shot models/cottage --view front,left,three_quarter,top --out target/shots/cottage.png
 ```
 
 Two warnings are expected here: `origin is not at the base` (the floor is the origin, the
@@ -246,6 +258,9 @@ foundation goes under it) and open borders where a part stands against another. 
 the manifest: `topology = { allow = ["open-borders", "islands"], reason = "parts stand against
 each other" }`. Slivers and inconsistent edges are not expected: cut the long face, turn the
 wrong one.
+
+`--view left` is the **right** side of the drawing (`side` and `right` are the other one): the view
+is named from the model, not from who looks at its front.
 
 In `orient.png` blue is a front face and red a back one: red seen from outside is a hole,
 except through an opening and from below.
@@ -265,7 +280,6 @@ The house is a prefab, and the street is instances of it:
                 name: "shell",
                 model: Some((
                     path: "models/cottage",
-                    materials: ["materials/stone", "materials/plaster", "materials/tiles", "materials/timber"],
                     lod: [(distance: 40.0, path: Some("models/cottage_lite")), (distance: 160.0, path: None)],
                 )),
                 shadow: Some((cast: Mesh)),
@@ -279,7 +293,7 @@ The house is a prefab, and the street is instances of it:
                     (
                         name: "walls",
                         transform: (pos: (0.0, -1.2, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
-                        model: Some((path: "models/cottage_room", materials: ["materials/plaster", "materials/stone", "materials/timber"])),
+                        model: Some((path: "models/cottage_room")),
                     ),
                 ],
             ),
@@ -301,8 +315,6 @@ The house is a prefab, and the street is instances of it:
 )
 ```
 
-- `materials` follows the order `model inspect --submeshes` prints; a part without an entry
-  isn't drawn.
 - **A model stops nobody.** Without `solid` a player falls through the floor, and `scene check` says
   ok. Boxes are enough: the foundation, each wall, the wall on both sides of the door, the lintel.
   `physics check` warns that they overlap the slope: that is the foundation, and it is right.
@@ -324,17 +336,26 @@ cargo xtask physics query scenes/hill.scene.ron --ray -2.2,20,2.8 0,-1,0
   A player climbs boxes no taller than its `step_height`, which is **0 unless set**
   (`character` in `scene-authoring`); one `Ramp` collider over the stairs works for everybody.
 - **Walk in before you call it done.** A body dropped inside lands on the floor, and one pushed
-  through the door meets nothing (the two points are its middle, 0.9 m over the floor):
+  through the door meets nothing. `--drop` takes the feet and needs the whole body free above them
+  (under a ceiling with a collider, start 0.3 m over the floor); `--cast` takes the body's middle, 0.9 m over
+  the floor:
 
 ```sh
-cargo xtask physics query scenes/hill.scene.ron --drop 0,2,0
+cargo xtask physics query scenes/hill.scene.ron --drop 0,1.35,0
 cargo xtask physics query scenes/hill.scene.ron --cast capsule:0.3,1.7 -4,1.95,1.22 0,1.95,1.22
 ```
 
 - **The ground itself**, when a ramp is not enough, is a mesh from Blender in tiles:
   `collision = "visual"` in its `[models.*]` entry, and `collider: Some((shape: Mesh("models/ground")))`
   on its entity. Put grid lines under the house's walls, and no ground under its floor. The engine's
-  own river (`scenes/showcase.scene.ron`) uses tiles of 8 m, split down to 2 m near the camera.
+  own river (`scenes/showcase.scene.ron`) uses tiles of 8 m, split down to 2 m near the camera. Tiles
+  are for the N64; on the PC each one is a draw. So: one mesh on the PC, tiles on the N64, and the PC's
+  hidden there with `visible: Some(false)`. **Hidden or disabled, its collider goes too,** and the player falls through the
+  ground on that console alone. Nothing warns you: `physics query` doesn't take a platform. Put the collider on an
+  entity of its own, with no model: `(name: "ground-solid", collider: Some(..))`.
+- **The sky is one flat color** (`clear`). A horizon is a far mesh in an `Unlit` material with no
+  shadow: hills, a shore, a dome. On the N64 a mesh all around the camera always crosses the near plane:
+  leave the dome out there, and keep the hills in pieces.
 - **Break the copies:** turn a house 3 to 10°, move it off the line, change one thing of each
   neighbour: height (a longer foundation shows), roof color, which side the door is. No two
   equal houses side by side, and no same stain twice in a picture.
@@ -383,17 +404,24 @@ Gate: the same camera before and after. If you can't say what got better, take i
   shows relief and throws the eaves' shadow on the wall. Sun from behind the camera flattens
   everything.
 - **Warm sun, cool shade:** `color` warm, `ambient_color` blue, `ambient` 0.35 to 0.5.
-- **The ground takes shadows only if it says so** on the 3DS and the N64:
-  `shadow: Some((cast: None, receive: true))`.
+- **On the 3DS and the N64 only flat ground takes shadows,** and only if it says so: `shadow:
+  Some((cast: None, receive: true))`. The shadow lands on the flat top of the entity's box, so
+  **a slope gets none** (`scene budget` counts it all the same). There, paint the shade at the foot of
+  the house in the ground's vertex colors.
 - **The sun's shadow map covers `distance` metres** (40 unless set). Further is blurrier, not
   only farther: 100 m on one map spreads the same pixels over 2.5 times the width.
 - **Inside:** its own lamp (`light` component), darker than the street. From the door the
   player should see one lit thing in the dark. A lamp **shines through walls**: keep its `radius`
-  inside the room, or the grass outside lights up. (Only two lamps, on the PC and the Web under
+  about the room's size, or the grass outside lights up. Start at `intensity: 0.8`: ambient and lamp
+  together over about 1 turn a pale wall into flat patches of color.
+  (Only two lamps, on the PC and the Web under
   `environment.linear_light`, can cast a shadow: `scene-authoring`.)
 
+- **All of it too dark?** First a paler `ambient_color`; then `post: Some((exposure: 1.2))` in the
+  environment (PC and Web only).
+
 Two hours with the same camera, without a second scene in the project. An evening is another sun
-**and** another sky and shade:
+**and** another sky and shade (a dome needs its own evening model):
 
 ```sh
 sed -e 's/dir: (0.75, -0.55, 0.45)/dir: (0.85, -0.25, -0.35)/' -e 's/clear: (168, 190, 214)/clear: (222, 160, 124)/' \
@@ -418,9 +446,9 @@ shadows line. The reasons, and what to do:
 | `off the RSP fast path` | Cure |
 |---|---|
 | `texture needing splits` | Edges under 3 m, or no texture on what is far |
-| `fog needing splits` | The same, or no fog on the N64. In a trial, fog alone took a frame from 17.9 to 34.9 ms |
+| `fog needing splits` | The same, or no fog on the N64. In a trial, fog alone took the estimate from 17.9 to 34.9 ms |
 | `translucent ..` | Hide smoke, glass and glows there: `platforms: (n64: Some((disabled: true)))` |
-| `needs clipping`, `crosses the near plane` | Ground under the camera does this. Small tiles there, so that few triangles pay |
+| `needs clipping`, `crosses the near plane` | Ground under the camera does this. Small tiles there, so that few triangles pay; nothing that surrounds the camera |
 | `local light` | Shorter `radius`, or a bright material in place of the lamp |
 | `decal` | Few of them (stage 8) |
 

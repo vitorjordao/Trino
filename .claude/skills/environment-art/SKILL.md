@@ -25,8 +25,11 @@ materials as text), `add-asset` (textures, manifest), `n64-performance` and `pro
 ## Before anything
 
 1. **Which targets, which cameras.** `trino.toml` `[project] platforms` names the targets;
-   the N64 is the ceiling of the design. (`scene check` asks for a model on every console all the
-   same: a model with `platforms = ["pc"]` needs `n3ds: Some((disabled: true))` on its entity.) Write down where the player stands and how near.
+   the N64 is the ceiling of the design. Write down where the player stands and how near.
+   (`scene check` asks for a model on every console all the same. A model with
+   `platforms = ["pc"]` needs `platforms: (n64: Some((disabled: true)), n3ds: Some((disabled:
+   true)))` on its entity, which takes its collider away there too:
+   a floor's collider goes on an entity of its own.)
 2. **What Trino cannot do yet** (table below). Do not plan a wall on a normal map.
 3. **Measure what is there:** `cargo xtask scene budget <scene>` and
    `cargo xtask texture report`. The same numbers at the end say what you spent.
@@ -131,9 +134,8 @@ One scene, reduced by `platforms` on its entities; never a second scene.
 
 - **N64:** it pays per vertex and per draw, and a draw its RSP can't take costs the CPU much
   more. `scene budget` says which and why (stage 10 has the cures); `model inspect` prices a model as if
-  the CPU drew it: 19.4 ms for the cottage of `cottage.py`, 5.1 ms for its light version, which
-  keeps the outline and drops the openings. A house the player comes near on the N64 wants a third
-  one: light, with a door. A texture has 4 KB, 2 KB for a `CI4`/`CI8` one.
+  the CPU drew it: 19.4 ms for the cottage of `cottage.py`, 8.4 ms for its light version, which
+  keeps the outline and the door. The whole scene with that one takes 4.5 ms. A texture has 4 KB, 2 KB for a `CI4`/`CI8` one.
 - **3DS:** every textured mesh is transformed by the CPU. What is far goes without a texture.
 - **Both:** the roof's outline and two values of light and dark carry the place. If the N64
   shot doesn't read as the same street, the blockout was wrong, not the console.
@@ -146,6 +148,9 @@ One scene, reduced by `platforms` on its entities; never a second scene.
   collider. A body dropped inside and one pushed through the door are part of stage 7 now.
 - **The door hung 1.5 m over the ground.** On a slope the floor is level with the highest corner.
   Decide where the door looks in the drawing, not at the end (stage 7).
+- **Light came through the joints** of parts that bend (`age`) and are cut at different places.
+  Overlap them by 2 to 4 cm (stage 6).
+- **No shadow on the N64, and the budget counted one.** The ground was a slope (stage 9).
 - **The silhouette sheet showed a tower.** The foundation was in the picture. Judge the
   outline from the floor up.
 - **`scene shot` ignored the colors of `materials: [..]`** (2027-01-01): it draws an entity's

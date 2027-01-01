@@ -68,7 +68,7 @@ fn story_check_accepts_the_shipped_story() {
     let story = &report["stories"][0];
     assert_eq!(story["name"], "lamplighter");
     assert_eq!(story["panels"], 3);
-    for p in ["pc", "n64", "3ds", "web"] {
+    for p in ["n64", "3ds"] {
         let bytes = story["texture_bytes"][p].as_array().unwrap();
         assert_eq!(bytes.len(), 3, "{p}");
         println!("{p} texture bytes per panel: {bytes:?}");

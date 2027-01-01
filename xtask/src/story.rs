@@ -4,7 +4,7 @@
 //! - `story check [name..] [--platform p] [--json]` fails on a missing image,
 //!   voice, music, font or string (naming the panel and language), a caption
 //!   that overflows at 200 % text, and reports each panel's texture memory on
-//!   each target.
+//!   each console.
 //! - `story shot <name> [--platform p] [--lang l] [--size WxH] [--panel n]
 //!   [--at s] [--captions] [--reduce-motion] [--out x.png] [--json]` renders a
 //!   contact sheet: every panel (or one) halfway through, as the target shows

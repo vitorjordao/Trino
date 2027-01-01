@@ -147,7 +147,7 @@ pub struct Checked {
     /// The whole timeline (a panel that waits for A counts its camera).
     pub seconds: f32,
     pub issues: Vec<Issue>,
-    /// Per target, the bytes of texture memory each panel's layers take.
+    /// Per console, the bytes of texture memory each panel's layers take.
     pub memory: Vec<(Platform, Vec<u64>)>,
 }
 
@@ -244,10 +244,12 @@ pub fn check(root: &Path, manifest: &Manifest, file: &Path, platforms: &[Platfor
     }
     for &platform in platforms {
         check_layers(root, manifest, &def, platform, &mut issues);
-        out.memory.push((
-            platform,
-            memory(root, manifest, &def, platform, &mut issues),
-        ));
+        // The consoles' texture memory is the budget; measuring the PC's
+        // and the Web's formats would take minutes and say nothing.
+        if matches!(platform, Platform::N64 | Platform::N3ds) {
+            let bytes = memory(root, manifest, &def, platform, &mut issues);
+            out.memory.push((platform, bytes));
+        }
     }
     out.issues = issues.0;
     out

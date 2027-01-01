@@ -65,7 +65,7 @@ stays at its first key and a panel whose camera would move fades in over at leas
 `check` fails on a missing image, voice, music, font or string (naming the panel and
 language), on an asset outside the panel's group, and on a caption past 40 % of its screen
 at 200 % text; it warns when the camera shows past a layer's edge, and reports each
-panel's texture memory per target. `shot` renders a contact sheet per target, `play` opens
+panel's texture memory on each console. `shot` renders a contact sheet per target, `play` opens
 a window, and `play --headless` prints the timeline and its hash. The editor's Story tab
 (opened on demand) shows the panels, a time bar and the picture per platform.
 

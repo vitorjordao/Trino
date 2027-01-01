@@ -2233,6 +2233,7 @@ since #122.
     look has `base`, `masks`, `lod`, `wire`.
   - A second pass over the frame's own draw calls (`renderer/debug_view.rs`, `debug_view*.wgsl`), single
     sampled, each pixel a value and not a color. Nothing of it exists before the first frame with a view.
+  - `base` multiplies as the draw's light does (`debug_view::base_color`): decoded under the linear tier.
   - **Another view:** an entry and a row in the core, a case of `sample_value`, a function and a case in
     `debug_view.wgsl`. Nothing else names them.
   - `Renderer::set_draw_lod(LodTag)` says a draw's level (not compiled for the consoles).
@@ -2633,7 +2634,8 @@ cargo test --workspace
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
-  after the tessellation must do the same to its `ViewTri`s.
+  after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
+  per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

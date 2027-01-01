@@ -52,14 +52,22 @@ What follows from it:
 - **At the picture's resolution,** not the render scale's.
 - A view is taken up at `begin_frame`: a change in the middle of a frame is the next frame's.
 - 2D drawn before the frame's last 3D draw is covered, what is drawn after it (a HUD) stays.
-- **Render targets keep their pictures.** A mirror in a scene shows its lit picture in `base`.
+- **Render targets keep their pictures.** A mirror in a scene shows its lit picture in `base`. What
+  is drawn into one says nothing of itself to the view.
+- **The values are the last frame's.** After a frame without 3D there is nothing to read.
+- **The player's color filter doesn't run over a view**, which would no longer have its legend's
+  colors. The simulation of a color vision does: it is asked for to see what someone else sees. A
+  reading is right under both. A view is one picture in stereo too.
+- **No `precompile::JobKind`.** A view's pipelines are made at its first frame, which takes longer
+  for it. Who looks at a view waits for that once; a game that warms its pipelines would pay for
+  ones it never shows.
 - A draw that blends shows where its alpha passes a tenth, and hides nothing behind it.
 
 ### 3. What each view says
 
 | View | Value | Notes |
 |---|---|---|
-| `base` | color before light | texture, detail, layers, palette and tint |
+| `base` | color before light | texture, detail, layers, palette and tint, multiplied as the draw's light does (`debug_view::base_color`): the linear light (ADR 0067) multiplies them decoded, and the same material is up to 7/255 darker or lighter there |
 | `normals` | world-space normal | the one the light reads: layer relief and water's waves included |
 | `depth` | meters along the view | white at the near end of the range, black at the far one (0 to 50 m unless asked) |
 | `gloss`, `metal` | 0 to 1 | the material's; the frame's wetness is not in it |
@@ -86,7 +94,10 @@ where it picks. A field in `ModelParams` would have been paid by every draw on e
 
 ### 5. Three ways in
 
-- `TRINO_VIEW=<view>[:near,far]` in any game on the PC, `?view=` in a page.
+- `TRINO_VIEW=<view>[:near,far]` in a game's window on the PC, `?view=` in a page. A name that is no
+  view, or one the look doesn't have, is said in the log. `apps/pc` starts in the N64's look, which
+  has four of them: `TRINO_SIM=native` for the rest. A run without a window (`TRINO_HEADLESS`, the
+  tests) doesn't read it, so that no machine's environment changes a golden: `scene shot` is for that.
 - `cargo xtask scene shot <scene> --view <view> [--range near,far] [--probe x,y].. [--json]`, with
   no display. `--json` gives each probe's value and its words, and the legend.
 - The editor: **Surface view** in the View menu and in the toolbars of the Scene and Game views, the

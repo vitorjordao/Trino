@@ -727,7 +727,8 @@ are in a game, on the command line and here:
 | `overdraw` | the GPU is the slow part (the `profiling` skill) |
 | `wire` | triangles are wasted, or too few for a curve |
 
-- **In a game on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`. In a page: `?view=depth:0,20`.
+- **In a game's window on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`, with `TRINO_SIM=native`
+  for `apps/pc`, which starts in the N64's look. A headless run doesn't read it. In a page: `?view=depth:0,20`.
 - **With no display, as numbers:** `cargo xtask scene shot scenes/x.scene.ron --view depth --probe
   320,180 --json` gives `value` and `text` for each `--probe`, and the legend. Ask for the number
   instead of guessing it from the picture.

@@ -102,6 +102,7 @@ const SMOKE_SCRIPTS: &[&str] = &[
     "smoke_ref.py",
     "smoke_bend.py",
     "smoke_mesh.py",
+    "smoke_ground.py",
 ];
 
 const ART_TEST_CASES: &[&str] = &["body", "hair", "cloth", "face"];

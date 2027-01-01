@@ -59,6 +59,7 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 | `paint_tools.py` | Character textures (#401): `unwrap`, `atlas`, `project`, `flatten`, `fill_unseen`, `paint` (lines, patches, gradients, soft shade, `_SLOT`), `to_vertex`, `canvas` |
 | `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
 | `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
+| `ground_tools.py` | The ground under buildings and roads (#375): `conform`, `road`, `scene_path`, `restore` (see "Ground under buildings and roads") |
 | `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by
@@ -331,6 +332,51 @@ about the origin.
 5. Textured model: add `texture = "sprites/<tile>"` to its `[models.*]` entry (UVs from
    `TEXCOORD_0`), declare the sprite (`formats = { n64 = "CI4" }` or `CI8`), or set
    `texture` in a material to swap it per entity.
+
+## Ground under buildings and roads (`ground_tools.py`, issue #375, ADR 0131)
+
+Trino has no terrain: the ground is a mesh made here. These helpers work on that mesh, its own
+source, whatever its transform (scaled, turned, mirrored, split at seams, with shape keys). Only
+heights change; UVs, colors, groups and topology stay. No seed: nothing is random.
+
+```python
+exec(open(os.path.join(ns["REPO"], "tools", "blender", "ground_tools.py"), encoding="utf-8").read(), ns)
+
+ns["conform"]("Ground", "House", offset=-0.05, dry_run=True)   # the report, nothing changed
+r = ns["conform"]("Ground", "House", offset=-0.05)             # level under the walls, eased around
+p = ns["scene_path"]("scenes/village.scene.ron", "lane", smooth=True)   # an engine path (#338)
+r = ns["road"]("Ground", p["line"], width=4.0, closed=p["closed"], repeat=2.0, material="cobbles")
+ns["restore"]("Ground")                     # the heights as they were (paint and ribbon stay)
+```
+
+- **Footprint:** the building's objects (the convex hull of where their faces cross
+  `slice_at` above the lowest origin), a list of `(x, y)` points with `height=` (any simple
+  polygon), or nothing: the ground's selected faces.
+- **Every face that touches the footprint and `margin` is made level**, so the level part is
+  as wide as the ground's edges are long: subdivide around a building first. The report's
+  `flat_past_margin` says how far it reached, `gap` what is left under the footprint.
+  `mode="raise"` for a garden bed (nothing goes down), `"lower"` for a cut.
+- **Read the dry run:** `max_cut`, `max_raise` and `walls_changed`. A retaining wall or a step
+  of the ground mesh within `margin` plus `falloff` is eased like any slope. On the old street
+  the road's defaults cut 2.57 m and changed 115 wall faces; `margin=0, falloff=0.5` cut 0.59 m.
+- **A ground imported from a `.glb`** names its second color set `Color.001`: pass that as `layer=`.
+- **Road:** `heights="ground"` follows the ground (averaged over the width); `"path"` takes the
+  line's heights, for a ground with no faces under the road. `strip=(v0, v1)` is the band of a
+  trim sheet; `layer`/`channel` is a color attribute weighed to 1 at the borders (`None`: none).
+  The ribbon is an object of its own, replaced by the next run and refused when edited by hand.
+- **Order:** houses and road in either order. A conform leaves a pad (`trino_pad`) that a road
+  never moves; after a `conform` beside a road, **run the road again** so the ribbon rides over it.
+- **Weights beside tint:** where the mesh had no color attribute, a white `Color` is made the
+  active one first, or the glTF export would write the weights as `COLOR_0` and paint the
+  ground black. Export with `export_all_vertex_colors` to keep the weights.
+- **The engine's path:** `scene_path` runs `cargo xtask scene path <scene> <entity> --json`,
+  which places and samples the points as the editor and a game do. `mirror_x` as the ground's
+  manifest entry says; `within=` names the ground's entity when it is not at the origin.
+- **Collision follows the mesh**, so nothing else is needed (`collision = "visual"`). Bake
+  again and look: `scene shot`, or the scene's own harness.
+
+Worked example, on the old street: `tools/blender/old_street_ground_trial.py`. Gates:
+`tools/blender/smoke_ground.py` (`cargo xtask blender smoke`).
 
 ## Variants
 

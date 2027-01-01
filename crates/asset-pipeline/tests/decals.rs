@@ -959,3 +959,30 @@ fn the_starter_marks_are_a_trim_with_clear_edges() {
         }
     }
 }
+
+/// The paint wear's edge is a soft shadow: a dark one read as an ink line.
+#[test]
+fn the_paint_wear_has_no_ink_outline() {
+    let sheet = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../assets/shared/sprites/decal_marks.png"
+    );
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(sheet).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut data = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut data).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    // The wear's strip: the last 256 rows of 2048.
+    let from = info.line_size * info.height as usize * 7 / 8;
+    let mut light: Vec<u32> = data[from..info.buffer_size()]
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .filter(|p| p[3] >= 128)
+        .map(|p| (299 * p[0] as u32 + 587 * p[1] as u32 + 114 * p[2] as u32) / 1000)
+        .collect();
+    light.sort_unstable();
+    assert!(light.len() > 10_000, "{}", light.len());
+    let dark = light[light.len() / 100];
+    assert!(dark >= 95, "1% of the paint is darker than {dark}");
+}

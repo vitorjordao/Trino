@@ -390,8 +390,9 @@ def wear(w, h, src):
             m -= 0.4 * (1.0 - smooth(0.0, 34.0, edge))
             mask.append(smooth(-0.004, 0.012, m - 0.04) * side[i] * min(1.0, max(0, min(y, h - 1 - y) - 3) / 2.0))
     cover = image_of(w, h, mask)
-    # The paint's edge: its shadow lies just inside the flake's top and left...
-    inside = alphas(ImageChops.offset(cover, 3, 4).filter(ImageFilter.GaussianBlur(1.0)))
+    # The paint's edge: a soft shadow lies just inside the flake's top and left
+    # (light and wide: a dark thin one reads as an ink line)...
+    inside = alphas(ImageChops.offset(cover, 2, 3).filter(ImageFilter.GaussianBlur(2.2)))
     # ... and the edge that faces the light, just outside the flake's bottom.
     below = alphas(ImageChops.offset(cover, -1, 3).filter(ImageFilter.GaussianBlur(0.8)))
     alpha, color = [], []
@@ -400,7 +401,7 @@ def wear(w, h, src):
         k = 0.84 + 0.3 * stain[i] + 0.42 * (tooth[i] - 0.5) + 0.22 * (flake[i] - 0.5)
         c = ((grey * 0.45 + r * 0.55) * 0.93 * k, (grey * 0.45 + g * 0.55) * 0.84 * k, (grey * 0.45 + b * 0.55) * 0.70 * k)
         shadow = max(0.0, mask[i] - inside[i])
-        c = mix(c, (52, 44, 34), min(1.0, shadow * 1.1))
+        c = mix(c, (128, 112, 90), min(0.7, shadow * 0.8))
         a = mask[i] * 0.96
         # `offset` wraps around, so the lit edge is held inside the strip's margins too.
         row = i // w
@@ -411,10 +412,10 @@ def wear(w, h, src):
             a = out
         alpha.append(a)
         color.append(c)
-    step = cover.filter(ImageFilter.GaussianBlur(1.4))
+    step = cover.filter(ImageFilter.GaussianBlur(2.4))
     grain = fbm(w, h, 12, 76, 3)
     heights = [-v + (g - 0.5) * 0.5 * v for v, g in zip(alphas(step), grain)]
-    return layer(w, h, color, alpha), slopes(w, h, heights, 3.5)
+    return layer(w, h, color, alpha), slopes(w, h, heights, 2.2)
 
 
 MARKS = {"leak": leak, "damp": damp, "soot": soot, "crack": crack, "moss": moss, "wear": wear}

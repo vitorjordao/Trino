@@ -90,11 +90,12 @@ Azahar frames.
 - **Bakes:** the group's share of a clean PC bake is 26 s of CPU, of a clean Web bake 83 s
   (`KTX2-ETC1S` with mip chains), at the dev profile's optimization. It was 256 s on the PC with `ETC1`
   for the 3DS: the PC encodes that preview from its own 1024 master, so the 3DS gets `RGB565`.
-- **Consoles:** nothing at boot, no code in any image. The demo ROM of `release.yml` is 60 KB bigger
-  (2.26 MB in all). The `.3dsx` grows by at most the group's 1.1 MB, by `assets report`: it was not
-  built here.
+- **Consoles:** nothing at boot, no code in any image. The demo images of `release.yml` grow: the
+  ROM by 60 KB, to 2.26 MB, and the `.3dsx` by 490 KB, to 2.50 MB (CI's 3DS job with and without the street).
 - **Tests:** the ones that bake the engine's assets do it once for each binary and without this
   group (`xtask/tests/support/engine_assets.rs`). `engine_checks` went from 534 s of CPU to 31 with it.
+  The editor's tests open copies of one baked project without it (`ui_tests::engine_content`): a short one
+  cost 16 s of CPU before the street, 53 with it, and 12 now.
 - **CI:** one test that is not ignored, 46 s on a software adapter (this machine, busy), after
   the bakes it shares with `scene shot`.
 

@@ -1131,10 +1131,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   ui_tests -- --ignored --test-threads=1`: they set the cwd and env). They open a temp
   copy of a scene, so they
   never write repository files. A flow that runs file-writing `Cmd`s (save, prefabs,
-  materials, fake objects, new scene) copies `assets/`, `scenes/`, `prefabs/` and the
-  platformer level into a temp dir and runs the `App` there
-  (`commands_edit_save_and_export_in_a_temp_project`); push `Cmd`s into
-  `h.state_mut().cmds` and step two frames.
+  materials, fake objects, new scene) runs the `App` in a copy of the engine's content
+  (`temp_project_app`); push `Cmd`s into `h.state_mut().cmds` and step two frames.
+- **A test's project starts baked** (`ui_tests::engine_content`): the engine's content without the
+  old street is copied and baked once for the process, and each project copies the baked folder with
+  its record, so it bakes only what the test changed. Never copy the repository's `assets/` into a
+  project by hand: one big asset group, baked again by each test, took the suite on macOS past its
+  60 minutes (2027-01-01).
 - **A layout audit judges a settled frame** (GitHub #72). Background work (a rebake, a
   file reload, a worker's measurement) lands in whatever frame it finishes in, and
   egui sizes some layouts from the frame before, so that one frame can mix two layouts;

@@ -2646,7 +2646,8 @@ cargo test --workspace
   (`compression = { pc = "none" }`: 15 s more).
 - **A test that bakes the engine's `assets/` does it through `xtask/tests/support/engine_assets.rs`:** one bake
   for the whole binary, without the old street. `engine_checks` baked once for each of its tests, so what one
-  asset group adds to a bake was paid about 85 times.
+  asset group adds to a bake was paid about 85 times. The editor's tests have their own
+  (`ui_tests::engine_content`: each project starts with the baked folder and its record).
 - **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
   ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
 - **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a

@@ -118,6 +118,9 @@ enum Stage {
     /// The linear blend's and the lamps' pipelines, built ahead (issue #307)
     /// for each of `LINEAR_BLEND_FRAMES`' scenes: how many were asked for.
     BlendWarm(usize),
+    /// The demo story's panels' groups, downloaded again for its golden (the
+    /// bundles were let go with the soak): frames waited.
+    StoryWarm(u32),
     Golden(Vec<(&'static str, Option<PendingRead>)>),
     Done,
 }
@@ -371,9 +374,11 @@ fn soak_frame(s: &mut GroupSoak, host: &mut WebHost) -> Result<bool, String> {
     Ok(false)
 }
 
-/// The demo story's asset groups, one per panel (issue #380).
-fn story_groups() -> [trino_core::GroupId; 3] {
-    ["story_p1", "story_p2", "story_p3"].map(trino_core::GroupId::from_name)
+/// The demo story's asset groups, one per panel, then the one it plays over
+/// (issue #380). The step runs inside one task of the browser, where no
+/// request is answered: all four are downloaded before it.
+fn story_groups() -> [trino_core::GroupId; 4] {
+    ["story_p1", "story_p2", "story_p3", "story_behind"].map(trino_core::GroupId::from_name)
 }
 
 /// One frame of `asset groups`: until both level groups downloaded and
@@ -383,7 +388,7 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
     use castle64::selftest::{LEVEL, LEVEL2, PHYSICS_GROUP, REPLAY_GROUP, STRIDER_GROUP};
     use trino_core::LoadState;
     host.pump_groups();
-    let [p1, p2, p3] = story_groups();
+    let [p1, p2, p3, behind] = story_groups();
     let states = [
         LEVEL,
         LEVEL2,
@@ -393,12 +398,13 @@ fn groups_frame(host: &mut WebHost, frames: u32) -> Result<bool, String> {
         p1,
         p2,
         p3,
+        behind,
     ]
     .map(|g| host.platform.group_state(g));
     if states.contains(&LoadState::Failed) {
         return Err("asset groups: a bundle failed to download or decode".into());
     }
-    if states != [LoadState::Ready; 8] {
+    if states != [LoadState::Ready; 9] {
         if frames > GROUP_WAIT_FRAMES {
             return Err(format!(
                 "asset groups: the bundles were not in after {frames} frames ({states:?})"
@@ -801,6 +807,22 @@ impl Run {
                     ));
                     *asked += 1;
                 } else {
+                    for g in &story_groups()[..3] {
+                        host.platform.load_group(*g);
+                    }
+                    self.stage = Stage::StoryWarm(0);
+                }
+            }
+            Stage::StoryWarm(frames) => {
+                *frames += 1;
+                host.pump_groups();
+                let states = story_groups().map(|g| host.platform.group_state(g));
+                let panels = &states[..3];
+                if panels.contains(&trino_core::LoadState::Failed) || *frames > GROUP_WAIT_FRAMES {
+                    self.fail(format!(
+                        "story golden: its bundles did not come ({panels:?})"
+                    ));
+                } else if panels.iter().all(|s| *s == trino_core::LoadState::Ready) {
                     self.stage = Stage::Golden(Vec::new());
                 }
             }

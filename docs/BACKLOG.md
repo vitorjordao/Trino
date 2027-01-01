@@ -11,6 +11,10 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
+- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
+  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+  named by materials so scenes can have them (#188), trim strip names (#369).
+
 ### P0 — blocks a real N64 release
 
 1. **N64 render throughput: grow the RSP path** (M). castle64 is CPU-light now.
@@ -222,8 +226,20 @@ shipping a 3D game first**, then by cost:
     vertex today; its GPU could do it per fragment with normals passed through the
     citro3d shim (the PC's lit pipeline needs the same data).
 
+- **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
+  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
+  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
+  one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
+
 ### P2 — when a game asks for it
 
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
+  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
+  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
+  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+  usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
+  leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
+  warning out.
 - **Dynamic meshes on the consoles** (M, ADR 0042 §4). `Renderer::draw_mesh` draws on the PC
   and the Web; the N64 and the 3DS take the trait's default (nothing) and
   `Caps::max_dynamic_vertices` is 0 there. The way in: the console renderers' CPU T&L over a

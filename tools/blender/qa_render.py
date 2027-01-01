@@ -518,6 +518,48 @@ def _make_normals_mat():
     return m
 
 
+def _make_attr_mat(attr_name, name="QA_Attr"):
+    """A color attribute shown as it is (unlit)."""
+    m = _make_emission_mat(name, (1.0, 1.0, 1.0, 1.0))
+    nt = m.node_tree
+    attr = nt.nodes.new("ShaderNodeAttribute")
+    attr.attribute_name = attr_name
+    em = next(n for n in nt.nodes if n.type == 'EMISSION')
+    nt.links.new(attr.outputs["Color"], em.inputs["Color"])
+    return m
+
+
+def _make_checker_mat():
+    """An 8x8 checker on the UV map (one cell of the first row is marked, to show which way
+    up and mirrored), times the `_qa_tint` color attribute."""
+    img = bpy.data.images.get("QA_CheckerImage")
+    if img is None:
+        n = 256
+        img = bpy.data.images.new("QA_CheckerImage", n, n)
+        y, x = np.mgrid[0:n, 0:n]
+        cell = ((x // 32) + (y // 32)) % 2
+        rgb = np.where(cell[..., None] == 1, np.array([0.80, 0.80, 0.82]), np.array([0.34, 0.36, 0.40]))
+        rgb = rgb.astype(np.float32)
+        rgb[(y < 32) & (x < 32)] = (0.9, 0.35, 0.2)
+        rgb[(y < 32) & (x >= 32) & (x < 64)] = (0.25, 0.6, 0.9)
+        img.pixels.foreach_set(np.concatenate([rgb, np.ones((n, n, 1), np.float32)], axis=2).ravel())
+        img.pack()
+    m = _make_emission_mat("QA_Checker", (1.0, 1.0, 1.0, 1.0))
+    nt = m.node_tree
+    em = next(n for n in nt.nodes if n.type == 'EMISSION')
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = img
+    tex.interpolation = 'Closest'
+    tint = nt.nodes.new("ShaderNodeAttribute")
+    tint.attribute_name = "_qa_tint"
+    mul = nt.nodes.new("ShaderNodeVectorMath")
+    mul.operation = 'MULTIPLY'
+    nt.links.new(tex.outputs["Color"], mul.inputs[0])
+    nt.links.new(tint.outputs["Color"], mul.inputs[1])
+    nt.links.new(mul.outputs["Vector"], em.inputs["Color"])
+    return m
+
+
 def _set_world_bg(rgba):
     sc = bpy.context.scene
     w = bpy.data.worlds.get("QA_World") or bpy.data.worlds.new("QA_World")
@@ -626,12 +668,14 @@ def view_mode(name, obj=None):
     """Switch headless render diagnostic mode:
     'wire' (quad wireframe over solid), 'regions' (face `region` attribute colors
     over wireframe), 'depth' (linear depth), 'normals' (world normals),
-    'silhouette' (black on white), or None/'off' to restore the scene cleanly."""
+    'silhouette' (black on white), 'checker' (the active UV map, times the `_qa_tint`
+    color attribute), 'paint:<name>' (that color attribute, unlit), or None/'off' to restore
+    the scene cleanly."""
     if name is None or str(name).lower() in ("off", "none", "default", "solid"):
         _restore_view_mode()
         return {"mode": None}
     mode = str(name).lower()
-    if mode not in ("wire", "regions", "depth", "normals", "silhouette"):
+    if mode not in ("wire", "regions", "depth", "normals", "silhouette", "checker") and not mode.startswith("paint:"):
         raise ValueError(f"unknown view_mode: {name}")
     _restore_view_mode()
     sc = bpy.context.scene
@@ -706,6 +750,13 @@ def view_mode(name, obj=None):
         for o in targets:
             o.data.materials.clear()
             o.data.materials.append(m_nrm)
+    elif mode == "checker" or mode.startswith("paint:"):
+        _set_world_bg((0.16, 0.17, 0.19, 1.0))
+        m_qa = _make_checker_mat() if mode == "checker" else _make_attr_mat(mode[len("paint:"):])
+        _VIEW_STATE["temp_mats"] = [m_qa.name]
+        for o in targets:
+            o.data.materials.clear()
+            o.data.materials.append(m_qa)
     elif mode == "silhouette":
         _set_world_bg((1.0, 1.0, 1.0, 1.0))
         m_sil = _make_emission_mat("QA_Silhouette", (0.0, 0.0, 0.0, 1.0))
@@ -800,3 +851,96 @@ def turntable(out, target, ortho, els=(10, 60, -40), azs=(0, 45, 90, 135, 180, 2
         tiles += [shot(os.path.join(SCRATCH, "_qa_tile.png"), az, el, target, ortho,
                        res=res, annotate=annotate) for az in (30, 210)]
     return sheet(os.path.join(SCRATCH, out), tiles, 4)
+
+
+def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
+    """A part of a building, seen as the budget sees it: wireframe, checker (underground
+    faces brown, the ground line in the front view), its masks (entry, dirt,
+    occlusion, free; gray without them) and its black silhouette. One row per mode, one
+    column per view (az, el). Returns the path."""
+    root = bpy.data.objects[obj] if isinstance(obj, str) else obj
+    meshes = _target_meshes(root)
+    if not meshes:
+        raise ValueError(f"{root.name}: nothing to show")
+    bpy.context.view_layer.update()
+    pts = [o.matrix_world @ mathutils.Vector(c) for o in meshes for c in o.bound_box]
+    lo = [min(p[i] for p in pts) for i in range(3)]
+    hi = [max(p[i] for p in pts) for i in range(3)]
+    target = tuple((a + b) / 2.0 for a, b in zip(lo, hi))
+    ortho = 1.18 * max(math.dist(lo, hi) * 0.75, hi[2] - lo[2], 0.2)
+    # Only the part is in the pictures.
+    others = [o for o in bpy.context.scene.objects
+              if o.type not in ('CAMERA', 'LIGHT') and o not in meshes and not o.hide_render]
+    for o in others:
+        o.hide_render = True
+    added = []
+    for me in dict.fromkeys(o.data for o in meshes):  # instances share a mesh
+        under = [False] * len(me.polygons)
+        if "arch_under" in me.attributes:
+            me.attributes["arch_under"].data.foreach_get("value", under)
+        surf = None
+        names = ("_ENTRY", "_DIRT", "_OCCL", "_WET")  # the masks `arch_tools.masks` writes
+        if all(n in me.attributes for n in names):
+            surf = np.empty((len(me.loops), 4), np.float32)
+            for k, n in enumerate(names):
+                column = np.empty(len(me.loops), np.float32)
+                me.attributes[n].data.foreach_get("value", column)
+                surf[:, k] = column
+        layers = {name: np.ones((len(me.loops), 4), np.float32) for name in
+                  ("_qa_tint", "_qa_m0", "_qa_m1", "_qa_m2", "_qa_m3")}
+        for p in me.polygons:
+            for li in p.loop_indices:
+                if under[p.index]:
+                    layers["_qa_tint"][li, :3] = (0.55, 0.36, 0.22)
+                if surf is None:
+                    for k in range(4):
+                        layers[f"_qa_m{k}"][li, :3] = 0.5
+                else:
+                    layers["_qa_m0"][li, :3] = _region_color(int(round(surf[li, 0])) + 1)
+                    for k in (1, 2, 3):
+                        layers[f"_qa_m{k}"][li, :3] = surf[li, k]
+        active = me.color_attributes.active_color.name if me.color_attributes.active_color else None
+        render = me.color_attributes.render_color_index
+        made = []
+        for name, data in layers.items():
+            a = me.color_attributes.new(name, 'FLOAT_COLOR', 'CORNER')
+            a.data.foreach_set("color", data.ravel())
+            made.append(a.name)
+        added.append((me, made, active, render))
+
+    def ground(tile, el):
+        row = int(round(res * (0.5 + target[2] / ortho)))
+        if abs(el) < 1.0 and 0 <= row < res:
+            tile[row, ::3] = (0.95, 0.65, 0.2)
+        return tile
+
+    rows = [("WIRE", "wire"), ("CHECKER", "checker"), ("ENTRY", "paint:_qa_m0"), ("DIRT", "paint:_qa_m1"),
+            ("OCCLUSION", "paint:_qa_m2"), ("FREE", "paint:_qa_m3"), ("SILHOUETTE", "silhouette")]
+    tiles, labels = [], []
+    tmp = os.path.join(SCRATCH, "_part_tile.png")
+    try:
+        for label, mode in rows:
+            view_mode(mode, root)
+            for az, el in views:
+                tiles.append(ground(shot(tmp, az, el, target, ortho, res=res), el))
+                labels.append(f"{label} {az:.0f}")
+        sheet(path, tiles, len(views), labels=labels, title=root.name)
+    finally:
+        view_mode(None)
+        for o in others:
+            o.hide_render = False
+        for me, names, active, render in added:
+            for name in names:
+                a = me.color_attributes.get(name)
+                if a is not None:
+                    me.color_attributes.remove(a)
+            if active and active in me.color_attributes:
+                me.color_attributes.active_color = me.color_attributes[active]
+            if 0 <= render < len(me.color_attributes):
+                me.color_attributes.render_color_index = render
+        img = bpy.data.images.get("QA_CheckerImage")
+        if img is not None and img.users == 0:
+            bpy.data.images.remove(img)
+        if os.path.exists(tmp):
+            os.remove(tmp)
+    return path

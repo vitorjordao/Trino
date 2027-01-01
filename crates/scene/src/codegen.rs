@@ -59,6 +59,18 @@ pub fn to_rust_graded(
         None => scene,
     };
     let resolved = resolve_for(scene, lib, 0.0, target);
+    to_rust_of(scene, lib, &resolved, target)
+}
+
+/// [`to_rust_for`] of a scene already resolved (and changed by its
+/// products, issue #381). `scene` is the one it came from, graded when the
+/// export grades.
+pub fn to_rust_of(
+    scene: &Scene,
+    lib: &Library,
+    resolved: &crate::Resolved,
+    target: Target,
+) -> (String, Vec<String>) {
     let mut out = String::new();
     let platform = match target {
         Target::Pc => String::new(),
@@ -478,6 +490,19 @@ pub fn to_rust_graded(
                     "Some(VisVolume::Portal {{ half: {}, a: {a}, b: {b} }})",
                     v3(half)
                 ),
+                // (The flags' path is written whole: the module's `use` line
+                // stays what it was for a scene without them.)
+                Some(trino_core::VisVolume::Room { half, flags }) => format!(
+                    "Some(VisVolume::Room {{ half: {}, flags: trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
+                ),
+                Some(trino_core::VisVolume::Opening { half, a, b, flags }) => format!(
+                    "Some(VisVolume::Opening {{ half: {}, a: {a}, b: {b}, flags: \
+                     trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
+                ),
                 None => "None".into(),
             },
             match item.glow {
@@ -529,7 +554,7 @@ pub fn to_rust_graded(
         }
     };
     match bytes {
-        Some(bytes) => props_table(&mut out, &resolved, &bytes),
+        Some(bytes) => props_table(&mut out, resolved, &bytes),
         None => {
             let _ = writeln!(
                 out,
@@ -540,7 +565,7 @@ pub fn to_rust_graded(
         }
     }
     lights_table(&mut out, &lights);
-    carried_tables(&mut out, scene, lib, &resolved);
+    carried_tables(&mut out, scene, lib, resolved);
     (out, warnings)
 }
 

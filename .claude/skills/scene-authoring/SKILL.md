@@ -231,6 +231,12 @@ rules in mind:
 - **Up to 64 cells** per scene. A cell's `groups` stream with it (see Asset groups above; up to 64
   distinct groups).
 
+- **A portal's `a` and `b` are looked for from the portal outward:** the cells of its own
+  prefab instance first, then those of the instances around it, then the whole scene. So a
+  house prefab with `a: "hall"` joins its own hall however often it is placed. A name that
+  fits two cells at the same level joins the first one and `scene check` warns, naming both;
+  write a longer end of the path (`"east/hall"`).
+
 See `scenes/interior.scene.ron` for a working portal example.
 
 ### Lights (scene v10, prefab v8; issue #176, ADR 0088)

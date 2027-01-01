@@ -32,8 +32,8 @@ fn library() -> trino_scene::Library {
 
 fn scene() -> Scene {
     let mut s = Scene::new("forest");
-    s.entities
-        .push(Entity::new("tree").with_model(ModelComponent {
+    s.entities.push(
+        Entity::new("tree").with_model(ModelComponent {
             lod: vec![
                 LodDef {
                     distance: 60.0,
@@ -54,9 +54,11 @@ fn scene() -> Scene {
                     },
                     ..LodDef::default()
                 },
-            ],
+            ]
+            .into(),
             ..ModelComponent::new("models/tree")
-        }));
+        }),
+    );
     s
 }
 

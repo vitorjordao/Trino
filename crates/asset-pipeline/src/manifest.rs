@@ -192,6 +192,10 @@ pub struct Manifest {
     /// outside assets (`crate::origin`, issue #403).
     #[serde(default)]
     pub assets: Option<crate::origin::AssetsPolicy>,
+    /// What the project's art is held to (`[art]`, `crate::texel`, issue
+    /// #363): texel density, the largest texture and the texture budget.
+    #[serde(default)]
+    pub art: Option<crate::texel::ArtDecl>,
     /// What a package's content profile left out (`crate::profile`); empty
     /// without one.
     #[serde(skip)]
@@ -212,10 +216,18 @@ pub struct BlobDecl {
     /// #64), the mood a PC or Web build gets from the post stack.
     #[serde(default)]
     pub bake_grading: bool,
+    /// `[scenes.*]` only: `false` bakes the scene's products (issue #381)
+    /// and no TSCN, for a game that ships exported code.
+    #[serde(default = "yes")]
+    pub blob: bool,
     /// Where this asset came from (`crate::origin`, issue #403). Read by tools
     /// only: never affects baked bytes or the bake record.
     #[serde(default)]
     pub origin: crate::origin::OriginField,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Debug, Deserialize)]
@@ -368,6 +380,11 @@ pub struct ModelDecl {
     /// triangles (rigid joints kept); ignored on PC and Web.
     #[serde(default)]
     pub outline_hull: Option<crate::model::OutlineHullDecl>,
+    /// Its own texel density target in px/m (issue #363): a number or a
+    /// table by platform; what it doesn't name takes `[art] texel_density`.
+    /// Read by tools only.
+    #[serde(default)]
+    pub texel_density: crate::texel::TexelOverride,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -637,6 +654,9 @@ impl Manifest {
         let mut manifest: Manifest =
             toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
         crate::origin::validate_parsed(&manifest, path)?;
+        manifest
+            .check_art()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         if manifest.version != 1 {
@@ -734,6 +754,7 @@ impl Manifest {
         }
         manifest
             .check_grading()
+            .and_then(|_| manifest.check_blob_key())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         manifest
             .check_groups()
@@ -792,6 +813,22 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// `blob = false` is a scene's key.
+    fn check_blob_key(&self) -> Result<(), String> {
+        for (section, decls) in [
+            ("blobs", &self.blobs),
+            ("particles", &self.particles),
+            ("luts", &self.luts),
+        ] {
+            if let Some((name, _)) = decls.iter().find(|(_, d)| !d.blob) {
+                return Err(format!(
+                    "[{section}.{name}]: `blob = false` is for [scenes.*] only"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Every `grading` names a declared LUT; `bake_grading` is on scenes
     /// only.
     fn check_grading(&self) -> Result<(), String> {

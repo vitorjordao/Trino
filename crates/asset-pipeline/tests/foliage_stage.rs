@@ -1,0 +1,337 @@
+//! Issue #374: the foliage stage of the scene products.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
+use trino_asset_pipeline::{Manifest, MeshData};
+use trino_core::foliage::Foliage;
+use trino_core::{Mesh, Vec3};
+use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
+
+/// A flat quad of `w` by `d` metres at height `y` of its own space.
+fn quad(w: f32, d: f32, y: f32) -> Vec<u8> {
+    let (x, z) = (w / 2.0, d / 2.0);
+    MeshData {
+        positions: vec![[-x, y, -z], [x, y, -z], [x, y, z], [-x, y, z]],
+        normals: vec![[0.0, 1.0, 0.0]; 4],
+        colors: vec![[200, 200, 200, 255]; 4],
+        indices: vec![0, 2, 1, 0, 3, 2],
+        ..MeshData::default()
+    }
+    .encode()
+    .expect("quad")
+}
+
+/// Two crossed cards, 0.2 m wide and 0.4 m tall: four triangles.
+fn tuft() -> Vec<u8> {
+    MeshData {
+        positions: vec![
+            [-0.1, 0.0, 0.0],
+            [0.1, 0.0, 0.0],
+            [0.1, 0.4, 0.0],
+            [-0.1, 0.4, 0.0],
+            [0.0, 0.0, -0.1],
+            [0.0, 0.0, 0.1],
+            [0.0, 0.4, 0.1],
+            [0.0, 0.4, -0.1],
+        ],
+        normals: vec![[0.0, 1.0, 0.0]; 8],
+        colors: vec![[60, 140, 40, 255]; 8],
+        indices: vec![0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7],
+        ..MeshData::default()
+    }
+    .encode()
+    .expect("tuft")
+}
+
+const SCENE: &str = r#"(version: 18, name: "yard", entities: [
+    (name: "ground", model: Some((path: "models/ground"))),
+    (name: "road", tags: ["road"], position: (0.0, 0.01, 0.0), model: Some((path: "models/road"))),
+    (name: "room", position: (-6.0, 1.5, -6.0), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+    (name: "lawn", position: (0.0, 1.0, 0.0),
+        foliage: Some((rules: "foliage/lawn", area: Box((18.0, 4.0, 18.0))))),
+])"#;
+
+const RULES: &str = r#"(
+    species: [(model: "models/tuft", per_m2: 3.0, scale: (0.8, 1.2))],
+    keep_off: ["road"], margin: 0.15, seed: 3,
+)"#;
+
+/// A project holding the rules, and its meshes.
+struct Yard {
+    dir: tempfile::TempDir,
+    models: BTreeMap<String, Vec<u8>>,
+    manifest: Manifest,
+}
+
+impl Yard {
+    fn new() -> Yard {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let rules = dir.path().join("assets/foliage/lawn.foliage.ron");
+        std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        std::fs::write(rules, RULES).unwrap();
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        Yard {
+            dir,
+            manifest: Manifest::load(&repo.join("assets/manifest.toml")).unwrap(),
+            models: BTreeMap::from([
+                ("models/ground".to_string(), quad(20.0, 20.0, 0.0)),
+                ("models/road".to_string(), quad(2.0, 20.0, 0.0)),
+                ("models/tuft".to_string(), tuft()),
+            ]),
+        }
+    }
+
+    fn make(&self, scene: &str, target: Target) -> (Resolved, Products) {
+        let scene = Scene::from_ron(scene).expect("scene");
+        let lib = Library::default();
+        let resolved = resolve_for(&scene, &lib, 0.0, target);
+        let meshes = MapMeshes {
+            models: &self.models,
+            project: self.dir.path(),
+        };
+        let made = products::generate(
+            &resolved,
+            &Request {
+                scene: "yard",
+                target,
+                lib: &lib,
+                manifest: &self.manifest,
+                meshes: &meshes,
+                stages: Stages::ALL,
+                cancel: None,
+            },
+        );
+        (resolved, made)
+    }
+}
+
+/// Every plant of every blob.
+fn plants(made: &Products) -> Vec<Vec3> {
+    let mut out = Vec::new();
+    for blob in made.blobs.iter().filter(|b| b.format == "TFOL") {
+        let foliage = Foliage::parse(&blob.bytes).expect("TFOL");
+        for patch in foliage.patches() {
+            for run in patch.runs() {
+                out.extend(run.plants().map(|p| p.pos));
+            }
+        }
+    }
+    out
+}
+
+fn fnv(b: &[u8]) -> u64 {
+    b.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, &x| {
+        (h ^ x as u64).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+#[test]
+fn a_pc_area_becomes_one_blob_of_plants_off_the_road_and_out_of_the_room() {
+    let yard = Yard::new();
+    let (_, made) = yard.make(SCENE, Target::Pc);
+    assert_eq!(made.problems, []);
+    assert!(made.models.is_empty() && made.nodes.is_empty());
+    assert_eq!(made.blobs.len(), 1);
+    let blob = &made.blobs[0];
+    assert!(
+        blob.name.starts_with("scenes/yard/gen/foliage-"),
+        "{}",
+        blob.name
+    );
+    let all = plants(&made);
+    // 18 m square less the road (2.3 m with its margin) and the room, at 3/m2.
+    let open = 18.0 * 18.0 - 2.3 * 18.0 - 16.0;
+    assert!(
+        (all.len() as f32 / (open * 3.0) - 1.0).abs() < 0.1,
+        "{} plants",
+        all.len()
+    );
+    for p in &all {
+        assert!(p.y.abs() < 0.02, "a plant off the ground: {p:?}");
+        // (A blob keeps 16 bits across a patch: under a millimetre.)
+        assert!(
+            p.x.abs() <= 9.01 && p.z.abs() <= 9.01,
+            "outside the area: {p:?}"
+        );
+        assert!(p.x.abs() >= 1.149, "on the road: {p:?}");
+        let in_room = (-8.0..=-4.0).contains(&p.x) && (-8.0..=-4.0).contains(&p.z);
+        assert!(!in_room, "in the room: {p:?}");
+    }
+    // The same bytes again, and the bytes themselves: a change of placement
+    // moves this on purpose.
+    let again = yard.make(SCENE, Target::Pc).1;
+    assert_eq!(again.blobs[0].bytes, blob.bytes);
+    assert_eq!(fnv(&blob.bytes), 0, "the blob's hash");
+    assert!(
+        made.report
+            .stages
+            .iter()
+            .any(|s| s.stage == "foliage" && s.decisions.iter().any(|d| d.starts_with("lawn: "))),
+        "{:?}",
+        made.report
+    );
+}
+
+#[test]
+fn a_console_merges_patches_under_its_triangle_ceiling() {
+    let yard = Yard::new();
+    // The base N64 grows nothing, and says so.
+    let (_, made) = yard.make(SCENE, Target::N64);
+    assert!(made.problems.is_empty() && made.models.is_empty() && made.blobs.is_empty());
+    assert!(made.report.stages[0].decisions[0].contains("max_foliage_tris"));
+    // The 3DS at full density is past its 3000 triangles.
+    let (_, made) = yard.make(SCENE, Target::N3ds);
+    assert!(
+        made.problems
+            .iter()
+            .any(|p| p.message.contains("the most is 3000")),
+        "{:?}",
+        made.problems
+    );
+    // With the entity's 3DS density lowered it fits: a mesh and a node a patch.
+    let lower = SCENE.replace(
+        r#"(name: "lawn", "#,
+        r#"(name: "lawn", platforms: (n3ds: (foliage: 0.2)), "#,
+    );
+    let (resolved, made) = yard.make(&lower, Target::N3ds);
+    assert_eq!(made.problems, []);
+    assert!(made.blobs.is_empty());
+    assert!(!made.models.is_empty() && made.nodes.len() == made.models.len());
+    let tris: u32 = made.models.iter().map(|m| m.tris).sum();
+    let from: u32 = made.models.iter().map(|m| m.from).sum();
+    assert_eq!(tris, from * 4);
+    assert!((1..=3000).contains(&tris), "{tris}");
+    // Each node draws inside its own 8 m patch, on the ground.
+    for (node, model) in made
+        .nodes
+        .iter()
+        .zip(made.nodes.iter().map(|n| &made.models[n.model]))
+    {
+        let mesh = Mesh::from_tmdl(&model.tmdl).expect("TMDL");
+        let centre = node.matrix.transform_point(Vec3::ZERO);
+        for i in 0..mesh.vertex_count {
+            let p = node.matrix.transform_point(mesh.position(i));
+            assert!(
+                (p.x - centre.x).abs() < 4.3 && (p.z - centre.z).abs() < 4.3,
+                "{p:?}"
+            );
+            assert!((-0.01..0.6).contains(&p.y), "{p:?}");
+        }
+    }
+    // Applied, the nodes follow the items.
+    let items = resolved.items.len();
+    let mut applied = resolved;
+    products::apply(&mut applied, &made);
+    assert_eq!(applied.items.len(), items + made.nodes.len());
+}
+
+#[test]
+fn a_missing_mesh_and_a_missing_rules_file_are_problems() {
+    let mut yard = Yard::new();
+    let named = SCENE.replace("foliage/lawn", "foliage/none");
+    let (_, made) = yard.make(&named, Target::Pc);
+    assert!(
+        made.problems[0].message.contains("none.foliage.ron"),
+        "{:?}",
+        made.problems
+    );
+    yard.models.remove("models/tuft");
+    let (_, made) = yard.make(SCENE, Target::Pc);
+    assert!(
+        made.problems[0].message.contains("models/tuft"),
+        "{:?}",
+        made.problems
+    );
+    assert!(made.blobs.is_empty());
+}
+
+/// [`quad`] leaning: `y = k * x`.
+fn slope(w: f32, d: f32, k: f32) -> Vec<u8> {
+    let (x, z) = (w / 2.0, d / 2.0);
+    let len = (1.0 + k * k).sqrt();
+    MeshData {
+        positions: vec![
+            [-x, -k * x, -z],
+            [x, k * x, -z],
+            [x, k * x, z],
+            [-x, -k * x, z],
+        ],
+        normals: vec![[-k / len, 1.0 / len, 0.0]; 4],
+        colors: vec![[200, 200, 200, 255]; 4],
+        indices: vec![0, 2, 1, 0, 3, 2],
+        ..MeshData::default()
+    }
+    .encode()
+    .expect("slope")
+}
+
+/// A closed box of `w` by `h` by `d` metres standing on its origin.
+fn house(w: f32, h: f32, d: f32) -> Vec<u8> {
+    let (x, z) = (w / 2.0, d / 2.0);
+    let positions = (0..8)
+        .map(|i| {
+            [
+                if i & 1 == 0 { -x } else { x },
+                if i & 2 == 0 { 0.0 } else { h },
+                if i & 4 == 0 { -z } else { z },
+            ]
+        })
+        .collect();
+    let faces: [[u16; 4]; 6] = [
+        [0, 1, 3, 2],
+        [4, 6, 7, 5],
+        [0, 4, 5, 1],
+        [2, 3, 7, 6],
+        [0, 2, 6, 4],
+        [1, 5, 7, 3],
+    ];
+    MeshData {
+        positions,
+        normals: vec![[0.0, 1.0, 0.0]; 8],
+        colors: vec![[180, 160, 140, 255]; 8],
+        indices: faces
+            .iter()
+            .flat_map(|[a, b, c, d]| [*a, *b, *c, *a, *c, *d])
+            .collect(),
+        ..MeshData::default()
+    }
+    .encode()
+    .expect("house")
+}
+
+/// A street on a slope with a house, and enough lawn for ten thousand plants.
+#[test]
+fn a_street_on_a_slope_grows_ten_thousand_plants_around_its_house() {
+    let mut yard = Yard::new();
+    let rules = yard.dir.path().join("assets/foliage/lawn.foliage.ron");
+    std::fs::write(
+        rules,
+        RULES.replace(r#"["road"]"#, r#"["road", "wall"]"#),
+    )
+    .unwrap();
+    yard.models.extend([
+        ("models/hill".to_string(), slope(60.0, 60.0, 0.1)),
+        ("models/street".to_string(), slope(4.0, 60.0, 0.1)),
+        ("models/house".to_string(), house(6.0, 3.0, 8.0)),
+    ]);
+    let scene = r#"(version: 18, name: "street", entities: [
+        (name: "hill", model: Some((path: "models/hill"))),
+        (name: "street", tags: ["road"], position: (0.0, 0.01, 0.0), model: Some((path: "models/street"))),
+        (name: "house", tags: ["wall"], position: (10.0, 0.7, 10.0), model: Some((path: "models/house"))),
+        (name: "verge", foliage: Some((rules: "foliage/lawn", area: Box((56.0, 20.0, 56.0)), density: 1.5))),
+    ])"#;
+    let (_, made) = yard.make(scene, Target::Pc);
+    assert_eq!(made.problems, []);
+    let all = plants(&made);
+    assert!(all.len() >= 10_000, "{}", all.len());
+    for p in &all {
+        assert!((p.y - 0.1 * p.x).abs() < 0.03, "off the slope: {p:?}");
+        assert!(p.x.abs() >= 2.149, "on the road: {p:?}");
+        assert!(
+            (p.x - 10.0).abs() > 3.0 || (p.z - 10.0).abs() > 4.0,
+            "in the house: {p:?}"
+        );
+    }
+}

@@ -216,11 +216,17 @@ impl World {
                 let cell = VisComponent::Cell {
                     size: [4.0; 3],
                     groups: vec!["town".into()],
+                    exterior: false,
+                    environment: None,
                 };
                 let portal = VisComponent::Portal {
                     size: [1.0; 3],
                     a: "street-0".into(),
                     b: "street-1".into(),
+                    open: true,
+                    preload: 8.0,
+                    limit: 2.0,
+                    stand_in: false,
                 };
                 e.vis = [None, Some(cell), Some(portal)][dice.roll(3)].clone();
             }

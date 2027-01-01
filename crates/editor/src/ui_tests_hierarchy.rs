@@ -1314,7 +1314,15 @@ fn save_all_saves_what_it_may_and_says_the_rest() {
     let size = [1.0; 3];
     let (a, b) = ("nowhere".to_string(), "nowhere".to_string());
     let mut door = Entity::new("door");
-    door.vis = Some(VisComponent::Portal { size, a, b });
+    door.vis = Some(VisComponent::Portal {
+        size,
+        a,
+        b,
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
+    });
     h.state_mut().doc.scene.entities.push(door);
     h.run_steps(3);
     command(&mut h, Cmd::OpenScene(first.clone()));

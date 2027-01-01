@@ -685,6 +685,14 @@ pub trait Platform {
         self.group_state(group)
     }
 
+    /// [`load_group`](Self::load_group) for something the screen waits on
+    /// (a story's panel, issue #380): its load goes before those asked the
+    /// plain way, one already half done too, which keeps what it read and
+    /// goes on after. The default is a plain load.
+    fn load_group_first(&mut self, group: crate::GroupId) -> crate::LoadState {
+        self.load_group(group)
+    }
+
     /// Free an asset group's memory (a load in progress is cancelled). It
     /// reads as `Unloaded` at once and its assets stop drawing; the memory
     /// is back before the next frame's update. `boot` stays.

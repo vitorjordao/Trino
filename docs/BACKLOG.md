@@ -132,6 +132,14 @@ shipping a 3D game first**, then by cost:
     applied, but only a game's own options page sets it).
   - ~~A scissor for partly visible children in a `Scroll`~~: **done** on the PC and the
     Web (ADR 0062). The consoles still draw a child whole or not at all.
+- **Story scene follow-ups (#380, ADR 0136)** (S–M each).
+  - A recap over the old street's load (#361) has one long frame on the PC: the group's
+    first load step takes about 83 ms of an 8 ms budget, with or without a story
+    (`story_priority.rs::the_recap_covers_the_old_street_load`). The loader needs a step it
+    can split. The street has no interior group of its own, and the consoles are measured
+    with a stand-in level group only.
+  - Azahar goldens `tests/golden/3ds/story{,_bottom}.png` (`test 3ds --bless`).
+  - Text-only panels on the N64 with more than two layers (merged at bake time).
 - **2D text, scissor and triangles on the consoles (#196, ADR 0062)** (M). The hardware
   has a scissor, rotated sprites and triangles; nothing wires them up yet, because the
   N64 code is at the 4 MB limit (#210).
@@ -283,6 +291,8 @@ shipping a 3D game first**, then by cost:
     TSCN v9's physics section). Left: TSCN chunks per cell (the scene's nodes still load
     whole), a distance trigger for exteriors, castle64's interior split into grouped rooms
     on the consoles.
+    From #377 (ADR 0133): a level holds 64 cells (a `u64` mask), one per house; a street
+    of many houses wants a 128-bit mask on the PC, or one cell per house placed often.
 12. **Audio**: Doppler and occlusion through portals, only if a game needs them. From
     #53 (ADR 0021 follow-ups): tracker music (XM/MOD; libdragon's `xm64`) on every target;
     Opus on the PC and the Web; ~~stereo masters~~ **done** for music on the PC and the Web (#197, ADR 0074);

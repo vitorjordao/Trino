@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::bake_model_tmdl;
+use trino_core::debug_view::DebugView;
 use trino_core::foliage::{CASTING_PARAMS, Foliage, FoliageView, PLANT_PARAMS};
 use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
@@ -243,8 +244,8 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     let total: usize = copies.values().map(Vec::len).sum();
     assert_eq!(total, foliage.plant_count());
 
-    let mut sent = 0;
-    let mut frame = |r: &mut PcRenderer, wind: Option<&Wind>, as_a_game: bool| {
+    let sent = std::cell::Cell::new(0);
+    let frame = |r: &mut PcRenderer, wind: Option<&Wind>, as_a_game: bool| {
         r.begin_frame(Color::rgb(150, 185, 220));
         r.set_camera(&Camera3 {
             eye: Vec3::new(-16.0, 2.2, 0.0),
@@ -274,7 +275,7 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
                 far: f32::MAX / 2.0,
                 ..FoliageView::new(eye)
             };
-            sent = bounded.draw(r, &everything) as usize;
+            sent.set(bounded.draw(r, &everything) as usize);
         } else {
             for (species, copies) in &copies {
                 let s = foliage.species(usize::from(*species)).unwrap();
@@ -297,6 +298,7 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     let diff =
         tnl_oracle::compare(&mut r, |r| frame(r, Some(&Wind::BREEZE), true)).expect("the GPU path");
     let stats = r.stats();
+    let sent = sent.get();
     eprintln!(
         "street frame: {} of {} copies, mean {:.3}/255, {:.4} far, cpu tris {}",
         sent, total, diff.mean, diff.far_share, stats.tris
@@ -316,6 +318,36 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
         e.write_header().unwrap().write_image_data(rgba).unwrap();
     }
     diff.assert_within("the street");
+    // The views of a surface (issue #362) sway the same plants: the wind
+    // moves them there too, and both paths agree.
+    for view in [DebugView::Normals, DebugView::Lod, DebugView::Overdraw] {
+        assert!(r.set_debug_view(view), "{view:?}");
+        let still = frame(&mut r, None, true);
+        let diff = tnl_oracle::compare(&mut r, |r| frame(r, Some(&Wind::BREEZE), true))
+            .expect("the GPU path");
+        assert_ne!(diff.gpu, still, "{view:?}: the wind moved nothing");
+        let (w, h, side) = diff.side_by_side();
+        let mut e = png::Encoder::new(
+            std::fs::File::create(dir.join(format!("view_{}.png", view.key()))).unwrap(),
+            w,
+            h,
+        );
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header().unwrap().write_image_data(&side).unwrap();
+        eprintln!(
+            "street {}: mean {:.3}/255, {:.4} far",
+            view.key(),
+            diff.mean,
+            diff.far_share
+        );
+        // (Overdraw counts what each path draws and in which order: the CPU
+        // and GPU paths differ there with or without plants or wind.)
+        if view != DebugView::Overdraw {
+            diff.assert_within(view.key());
+        }
+    }
+    r.set_debug_view(DebugView::Off);
 }
 
 /// Bare flat ground for the walk back.

@@ -847,6 +847,129 @@ fn an_import_with_an_error_writes_nothing_and_a_folder_without_trino_toml_is_ref
     assert_eq!(std::fs::read_dir(&bare).unwrap().count(), 0);
 }
 
+/// URP's normal, metallic / smoothness and occlusion maps (ADR 0121, #365).
+#[test]
+fn the_maps_of_a_material_become_its_surface() {
+    // Three textures of the fixture hold the maps; `edit` gets the folder.
+    const NORMAL: &str = "f23e97557bcb61642b126c7359afbe85";
+    const METAL: &str = "f2c318c17d8d57c34b6c4f61ba148724";
+    const OPEN: &str = "ecfeccd9602a5aba7bbc2a43a8f36b41";
+    let file = |dir: &Path, guid: &str, ext: &str| {
+        let all = std::fs::read_dir(dir).unwrap().map(|f| f.unwrap().path());
+        let end = format!("{guid}.{ext}");
+        all.into_iter()
+            .find(|f| f.to_string_lossy().ends_with(&end))
+            .unwrap()
+    };
+    // (Each at the size the export's document and its sprites have.)
+    let save = |path: &Path, px: &dyn Fn(u32, u32) -> [u8; 4]| {
+        let (w, h) = image::image_dimensions(path).unwrap();
+        let img = image::RgbaImage::from_fn(w, h, |x, y| image::Rgba(px(x, y)));
+        img.save(path).unwrap();
+    };
+    let import_of = |name: &str, normal_type: &str| {
+        let e = export_copy(name);
+        let textures = e.join("textures");
+        save(&file(&textures, NORMAL, "png"), &|x, _| {
+            [if x < 4 { 90 } else { 166 }, 128, 250, 255]
+        });
+        // Metal in the left half, smooth in the upper one; open at half size.
+        save(&file(&textures, METAL, "png"), &|x, y| {
+            let (m, s) = (if x < 32 { 255 } else { 0 }, if y < 16 { 204 } else { 51 });
+            [m, 9, 9, s]
+        });
+        save(&file(&textures, OPEN, "png"), &|x, _| {
+            [9, if x == 31 { 55 } else { 255 }, 9, 255]
+        });
+        let json = file(&textures, NORMAL, "json");
+        let was = std::fs::read_to_string(&json).unwrap();
+        let now = was.replace(
+            "\"type\": \"default\",\n    \"wrap_u\"",
+            &format!("\"type\": \"{normal_type}\",\n    \"wrap_u\""),
+        );
+        assert!(was != now || normal_type == "default");
+        std::fs::write(&json, now).unwrap();
+        let to = |guid: &str| {
+            format!(
+                "{{\n          \"file_id\": \"2800000\",\n          \"guid\": \"{guid}\",\n          \
+                 \"type\": \"UnityEngine.Texture2D\"\n        }}"
+            )
+        };
+        let material = file(
+            &e.join("materials"),
+            "d451ad532c6f96e6886542331d6ff432",
+            "json",
+        );
+        let was = std::fs::read_to_string(&material).unwrap();
+        let mut now = was.clone();
+        for (field, value) in [
+            ("normal_map\": null", to(NORMAL)),
+            ("metallic_gloss_map\": null", to(METAL)),
+            ("occlusion_map\": null", to(OPEN)),
+            ("occlusion_strength\": 1", "0.5".into()),
+            ("bump_scale\": 1", "1.5".into()),
+            ("smoothness\": 0.5", "0.8".into()),
+        ] {
+            let key = field.split('"').next().unwrap();
+            assert!(now.contains(&format!("\"{field}")), "{field}");
+            now = now.replace(&format!("\"{field}"), &format!("\"{key}\": {value}"));
+        }
+        std::fs::write(&material, now).unwrap();
+        let p = project(name);
+        let o = import(&e, &p, &[]);
+        assert!(o.status.success(), "{}", out(&o));
+        p
+    };
+
+    let p = import_of("maps", "normal_map");
+    let t = text(&p, "assets/materials/casetextured.material.ron");
+    let def = trino_scene::MaterialDef::from_ron(&t).unwrap();
+    let maps = def.maps.clone().unwrap();
+    assert_eq!(maps.normal, "sprites/packagepixel", "{t}");
+    assert_eq!(maps.normal_scale, 1.5);
+    assert_eq!(maps.orm, "sprites/sheetbig-spritesheet-s50-orm");
+    // URP multiplies the map's smoothness by the slider's, and a metallic
+    // map stands for the other slider.
+    assert!(
+        (maps.gloss - 0.8).abs() < 1.0 / 255.0 && maps.metal == 1.0,
+        "{t}"
+    );
+    assert_eq!(def.gloss, 204, "what a console draws with");
+    assert!(def.texture.is_some());
+    let png = p.join("assets/shared/sprites/sheetbig-spritesheet-s50-orm.png");
+    let (w, h, rgba) = trino_asset_pipeline::decode_png(&png).unwrap();
+    assert_eq!((w, h), (64, 32));
+    let at = |x: usize, y: usize| &rgba[(y * 64 + x) * 4..][..3];
+    // Occlusion at half strength, roughness, metal.
+    assert_eq!(at(0, 0), [255, 51, 255]);
+    assert_eq!(at(63, 0), [155, 51, 0]);
+    assert_eq!(at(0, 31), [255, 204, 255]);
+    let manifest = text(&p, "assets/manifest.toml");
+    for (name, kind) in [
+        ("packagepixel", "normal"),
+        ("sheetbig-spritesheet-s50-orm", "orm"),
+    ] {
+        let entry = format!("[sprites.{name}]\nfile = \"sprites/{name}.png\"\nkind = \"{kind}\"");
+        assert!(manifest.contains(&entry), "{manifest}");
+    }
+    let report = text(&p, "assets/unity-import/report.txt");
+    assert!(!report.contains("normal_map"), "{report}");
+
+    // A texture Unity itself would not read as directions.
+    let p = import_of("maps-plain", "default");
+    let t = text(&p, "assets/materials/casetextured.material.ron");
+    let maps = trino_scene::MaterialDef::from_ron(&t)
+        .unwrap()
+        .maps
+        .unwrap();
+    assert!(maps.normal.is_empty() && !maps.orm.is_empty(), "{t}");
+    let report = text(&p, "assets/unity-import/report.txt");
+    assert!(
+        report.contains("`packagepixel` is no normal map"),
+        "{report}"
+    );
+}
+
 #[test]
 fn a_texture_clamped_both_ways_clamps_its_materials() {
     let clamped = |name: &str, wrap_v: &str| {

@@ -157,6 +157,8 @@ fields the engine evaluates the same way on every target:
 | Transparent / Additive | Tint alpha below 255, or `blend: Add` |
 | Smoothness | `gloss` (highlights from local lights) |
 | Metallic | `metal` (PC and Web) |
+| Normal map | `maps: (normal: ..)`, a sprite with `kind = "normal"` (PC and Web) |
+| Metallic map with smoothness, occlusion map | One picture, `maps: (orm: ..)`, `kind = "orm"` (PC and Web) |
 | Detail map | `detail` |
 | Offset animated by a script | `uv_scroll` |
 | Wrap Mode: Clamp | `wrap: Clamp` |

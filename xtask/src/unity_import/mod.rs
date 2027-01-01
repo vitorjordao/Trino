@@ -19,6 +19,7 @@
 mod assets;
 mod audit;
 mod convert;
+mod maps;
 mod math;
 mod mesh;
 mod names;
@@ -740,6 +741,9 @@ fn manifest_block(sh: &Shared, scenes: &[(String, String)]) -> String {
         s.push_str(&format!(
             "\n[sprites.{name}]\nfile = \"sprites/{name}.png\"\n"
         ));
+        if let Some(kind) = sh.assets.sprite_kinds.get(name) {
+            s.push_str(&format!("kind = \"{kind}\"\n"));
+        }
     }
     s.push_str(&format!("\n{END}\n"));
     s

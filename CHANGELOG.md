@@ -286,7 +286,8 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   `TRINO_VIEW=normals` in a game's window on the PC, `cargo xtask scene shot --view <view> --probe x,y --json`
   with no display, and View › Surface view in the editor with the value under the pointer. A game that
   picks LOD levels by itself says each draw's with `Renderer::set_draw_lod` to have them in the `lod` view;
-  scenes, `EntityStore` and impostors do. Nothing changes while none is on.
+  scenes, `EntityStore` and impostors do. A surface with maps shows what its maps say (the bent normal, the
+  gloss, the metal, the occlusion). Nothing changes while none is on.
 - **A material at its real size in the editor** (ADR 0119 §6): on a plane, a cylinder, a sphere and an
   outside corner, beside a figure of 1.8 m and a rule, in the scene's light and in the consoles' looks.
 - **`scene shot` draws impostors** at the distances where a scene shows them; it left them out before.

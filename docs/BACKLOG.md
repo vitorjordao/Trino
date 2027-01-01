@@ -240,10 +240,8 @@ shipping a 3D game first**, then by cost:
   - The N64 profile draws the master of a `bake_light` sprite whose N64 override has another size.
   - Toon, water and liquid draws take no maps.
   - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
-- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
-  cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
-  `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
-  `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
+  cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
   leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
   warning out.
@@ -373,11 +371,11 @@ shipping a 3D game first**, then by cost:
 
 | What | Where it is checked |
 |---|---|
-| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before |
+| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before; a wall with maps in `surface_maps.rs`, a liquid in `liquid.rs` |
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-Left for the issues that bring them: `density` (#363), a surface's own occlusion (#365), `steps` (#366), the
+Left for the issues that bring them: `density` (#363), `steps` (#366), the
 dirt and index channels of `masks` (#367).
 
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)

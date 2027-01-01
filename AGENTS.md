@@ -2246,8 +2246,11 @@ since #122.
   - A second pass over the frame's own draw calls (`renderer/debug_view.rs`, `debug_view*.wgsl`), single
     sampled, each pixel a value and not a color. Nothing of it exists before the first frame with a view.
   - `base` multiplies as the draw's light does (`debug_view::base_color`): decoded under the linear tier.
-  - **Another view:** an entry and a row in the core, a case of `sample_value`, a function and a case in
-    `debug_view.wgsl`. Nothing else names them.
+  - **Another view:** the places are listed at the top of `core/src/debug_view.rs` and in ADR 0119 §1 (the core's
+    enum, table and `sample_value`; `debug_view.wgsl`; `xtask/tests/view_cli.rs`; a golden; `docs/PLATFORMS.md`).
+  - A surface with maps takes another module and a larger texture group there (`PipeKey::maps`,
+    `debug_view_maps.wgsl`), read by `surf_pixel` itself. The draw's tag is in a copy of the instance's `misc`
+    (`gpu_tnl.rs::view_misc`): vertex location 15 is not the views'.
   - `Renderer::set_draw_lod(LodTag)` says a draw's level (not compiled for the consoles).
   - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
   - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
@@ -2708,10 +2711,6 @@ cargo test --workspace
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
   and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
-- **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
-  (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
-  tinted red is photographed in its own color. The scene player and the editor draw it. Judge
-  per-part materials there.
 - **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
   ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
   --drop x,y,z`.

@@ -22,9 +22,22 @@ line, the editor's menus and their legends are made from that table and name no 
 The core is also the reference of the values: `sample_value` is what a view writes for a surface,
 `view_color` the picture of a value, `read_value` and `legend` what a person reads.
 
-**Another view** (`density` in #363, `steps` in #366) is one entry of the enum, one row of the
-table, one case of `sample_value`, and one function of `debug_view.wgsl` with its case in
-`view_value`. A new *kind* of value also needs its color in `view_color` and `fs_show`.
+**Another view** (`density` in #363, `steps` in #366) is written in these places:
+
+| Place | What |
+|---|---|
+| `crates/core/src/debug_view.rs` | the entry of `DebugView`, its row in `VIEW_INFO` and that table's length, its case in `sample_value` |
+| `crates/render-wgpu/src/renderer/debug_view.wgsl` | the function `view_<key>` and its case in `view_value` (a unit test looks for both) |
+| `xtask/tests/view_cli.rs` | its arm in the match, which does not compile without it |
+| `tests/golden/pc/` | `view_<key>.png`, and `view_<key>_n64.png` and `_3ds.png` if a console's look has it |
+| `docs/PLATFORMS.md`, §3 here | its row |
+
+If it shows something no view has shown yet, also: a field of `DebugSample` and of the shader's
+`ViewSurface` and `ViewRead`, filled by both `view_read` functions (`debug_view_plain.wgsl`, and
+`debug_view_maps.wgsl` for a surface with maps). What only the draw knows travels in `ViewVertex` and
+`ViewTri` on the CPU path and in `gpu_tnl.rs::view_misc` on the GPU path. A new *kind* of value also
+needs `ViewKind::id`, `view_color`, `read_value`, `legend`, a `DebugProbe` and a case in
+`debug_view_show.wgsl`.
 
 ### 2. A second pass over the frame's own draw calls
 
@@ -45,8 +58,14 @@ What follows from it:
   and they go with it. The lit pass isn't touched.
 - **Both T&L paths.** The CPU path's triangles carry a `ViewVertex` beside each `TriVertex`, made
   by `tessellate_surface`, which gives the same triangles as the lit tessellation. The GPU path's
-  instances carry a tag in a third vertex buffer, and the vertex stage is the lit one's own
-  function. Nothing is added to `ModelParams`, `TriVertex` or `GpuInstance`.
+  instances are read with their `misc` from a third vertex buffer, a copy of the instance's with
+  the draw's tag in the bits no view shows (`view_misc`), and the vertex stage is the lit one's own
+  function. Nothing is added to `ModelParams`, `TriVertex` or `GpuInstance`, and a view takes no
+  vertex attribute: location 15, the last one WebGL2 has, stays free for the mesh's own streams.
+- **Surfaces with maps (ADR 0121) have pipelines of their own in a view too** (`PipeKey::maps`): their
+  group of textures is larger, and the module reads them through `surface.wgsl`'s `surf_pixel`, the
+  function the light uses. The place a map is read is that function's answer as well, so that a
+  parallax (#366) moves the views with the light.
 - **No MSAA in a view**, whatever the lit frame has: an average of two normals, or of two draw
   calls' numbers, is the value of neither.
 - **At the picture's resolution,** not the render scale's.
@@ -67,18 +86,19 @@ What follows from it:
 
 | View | Value | Notes |
 |---|---|---|
-| `base` | color before light | texture, detail, layers, palette and tint, multiplied as the draw's light does (`debug_view::base_color`): the linear light (ADR 0067) multiplies them decoded, and the same material is up to 7/255 darker or lighter there |
-| `normals` | world-space normal | the one the light reads: layer relief and water's waves included |
+| `base` | color before light | texture, detail, layers, a liquid's tones, palette and tint, multiplied as the draw's light does (`debug_view::base_color`): the linear light (ADR 0067) multiplies them decoded, and the same material is up to 7/255 darker or lighter there |
+| `normals` | world-space normal | the one the light reads: normal and height maps, layer relief and water's waves included. A liquid's is the one its highlights read |
 | `depth` | meters along the view | white at the near end of the range, black at the far one (0 to 50 m unless asked) |
-| `gloss`, `metal` | 0 to 1 | the material's; the frame's wetness is not in it |
-| `occlusion` | 0 to 1 | the surface's own times the screen's, when the scene asks for it. No material has its own yet (#365): it is 1 |
+| `gloss`, `metal` | 0 to 1 | the occlusion / roughness / metalness map's where the surface has one, else the material's; the frame's wetness is not in it |
+| `occlusion` | 0 to 1 | the surface's own (its map's, else 1) times the screen's, when the scene asks for it |
 | `masks` | three weights | a layered surface's control (times the vertex color of a weighted one), else the vertex color as baked. The dirt and index channels of #367 don't exist yet |
 | `lod` | the level picked | §4 |
 | `batches` | the draw call's number | copies merged into one call have one color |
 | `overdraw` | how many times the pixel was shaded | counts the 3D, shadows once each, and the holes of a cut texture (they were shaded). An upper bound: the GPU may skip more |
 | `wire` | the triangles' edges | over the lit frame |
 
-A toon outline's hull is no surface and no view draws it.
+A toon outline's hull is no surface and no view draws it. The ring of a ripple in a console's look is
+light on the water: the views show the water under it, and `wire` shows its edges.
 
 **Per look:** the PC's native profile and the Web have all of them. A console's look has `base`,
 `masks`, `lod` and `wire`: its light is worked out per vertex, and its surfaces have no gloss or
@@ -95,7 +115,7 @@ where it picks. A field in `ModelParams` would have been paid by every draw on e
 ### 5. Three ways in
 
 - `TRINO_VIEW=<view>[:near,far]` in a game's window on the PC, `?view=` in a page. A name that is no
-  view, or one the look doesn't have, is said in the log. `apps/pc` starts in the N64's look, which
+  view, or one the look doesn't have, is said in the log, and so is the view that is on. `apps/pc` starts in the N64's look, which
   has four of them: `TRINO_SIM=native` for the rest. A run without a window (`TRINO_HEADLESS`, the
   tests) doesn't read it, so that no machine's environment changes a golden: `scene shot` is for that.
 - `cargo xtask scene shot <scene> --view <view> [--range near,far] [--probe x,y].. [--json]`, with

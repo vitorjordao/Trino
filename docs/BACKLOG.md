@@ -253,6 +253,9 @@ shipping a 3D game first**, then by cost:
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call
   `item.draw_with`); it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
+  - Parallax (#366) and palettes (#367) have their fields in the set and no shader yet.
+- **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Three gaps that
+  cost whoever builds a place: it bakes every asset at each call (`bake_all_with`, not `bake_if_stale`); `cargo xtask scene`'s
   usage line for it leaves out `--camera` and `--time`; and `scene check` asks for a model on every console even when `trino.toml` `[project] platforms`
   leaves it out. The skill and AGENTS.md's pitfalls warn about them: whoever fixes one takes its
   warning out.
@@ -324,9 +327,12 @@ shipping a 3D game first**, then by cost:
     - Engine: an RSP draw that misses the N64 memo spends ~110 µs before its T&L stage
       (key, mesh lookups, `rsp_check_mv`). A cheaper miss path would help every game
       with moving models.
-    - The PC's SSAO over the multisampled depth costs 4.5 ms at 1080p on an AMD iGPU
-      (2.7 ms single-sampled): a cheaper depth for the AO (a resolve in the scene pass)
-      or a separate AO setting.
+    - ~~The PC's SSAO over the multisampled depth costs 4.5 ms against 2.7 single-sampled~~:
+      **done** (#310, ADR 0137: one copy of the depth for the occlusion's passes). The
+      match's frame was not measured again.
+    - Engine: under MSAA the atmosphere and the sun shafts still read the multisampled depth.
+      Reading the occlusion's copy saved 0.3 to 0.6 ms at a middle GPU clock (ADR 0137 §6); it
+      needs a third variant of the atmosphere's pass.
     - The console heads show the hair on the top and the back only (one 14-triangle
       wedge); the PC's styles have no console counterpart beyond dark, light and shaved.
     - A check that no pitch line runs through a player's screen box in the menus' 3D
@@ -369,6 +375,15 @@ shipping a 3D game first**, then by cost:
     - Real-hardware numbers for the rollback cost (Azahar doesn't time the 3DS's
       clocks).
 
+21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).
+    - The old street (#361) built with `kits/old_town.kit.ron`.
+    - Parts inside a prefab instance offer no sockets in the editor's Kit tab.
+    - Runs that follow a mesh terrain (today: box and ramp colliders tagged or layered
+      `ground`), with the ground service of #375.
+    - A corner part placed by itself where a run bends past `max_turn` (today it is
+      reported).
+    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
+
 ## Engineering hygiene (ongoing)
 
 - Keep `docs/adr/` current: every format change gets a version bump, a migration and
@@ -378,6 +393,22 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
+
+The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,
+sheet swapping and a doorway with two sheets (`xtask/tests/trim_*.rs`). Left: the shipped
+materials do not draw the normal map (the color has the relief); the doorway is not in the
+old street scene (#361).
+## Done — debug views and a material's preview at its real size (2027-01-01, GitHub #362, ADR 0119)
+
+| What | Where it is checked |
+|---|---|
+| `DebugView`, `PcRenderer::set_debug_view`, `TRINO_VIEW`, `?view=`: eleven views on both T&L paths, four of them in a console's look | `crates/platform-pc/tests/debug_view.rs`: each against a ray cast of the scene, goldens `view_*.png`, and none on is the frame of before; a wall with maps in `surface_maps.rs`, a liquid in `liquid.rs` |
+| `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
+| The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
+
+Left for the issues that bring them: `density` (#363), `steps` (#366), the
+dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 
 `lods` on a model bakes lighter meshes within an error in metres, by our own simplifier
@@ -391,6 +422,29 @@ impostor; an impostor of a prefab; the editor's Model page and LOD section start
 the PC's mesh even where the console has a master of its own (`model inspect` and `scene budget` don't);
 `simplify` has no cancel, which a bake of large merged meshes will want (#378); a small open part may
 go whole even where its borders are locked.
+## Running — environment art: the ground (2027-01-01, #375, ADR 0131)
+
+| What | Where it is checked |
+|---|---|
+| `conform` and `road` over a ground mesh in Blender (`tools/blender/ground_tools.py`), and `cargo xtask scene path` for the engine's paths | `tools/blender/smoke_ground.py`, `xtask/tests/scene_path.rs` |
+
+The owner's to decide: whether the terrain stays "not planned" (ADR 0131 proposes it does). Left: the
+height field, brushes, tiles with levels of detail and holes of #375 are not built; the helpers have no
+editor button; the consoles' ground is a second mesh they are not run on; scene and material files cannot
+name the layers the weights are for (#188).
+
+## Running — environment art (epic GitHub #381), step 1: the old street (2027-01-01, #361, ADR 0118)
+
+| What | Where it is checked |
+|---|---|
+| The reference place with the engine as it was: one kit, seven houses, a room, six cameras, on the PC and the consoles' looks | `xtask/tests/old_street_shots.rs`, `docs/OLD_STREET.md` |
+
+Left: no PC view meets 16.6 ms at 1080p High on the reference integrated GPU (63 ms in the street, 30 to 40
+elsewhere), and the time by pass is not measured yet; the consoles and the browser have no host that plays the scene, so the N64's and the 3DS's frames are
+estimates and WebGL2 is not measured; nobody walks through the door yet (#377); a person has not compared
+the targets' pictures. Found on the way: the scene
+player (`TRINO_SCENE`) never loads the asset groups a scene `requires`, so this scene is empty there; and the PC's bake encodes the 3DS preview of a texture from the PC's
+master even where `assets/3ds/` has its own (the N64's format already follows the N64's).
 
 ## Done — character art by process (2026-12-31, epic GitHub #405, #387–#404, ADRs 0114–0117)
 

@@ -13,6 +13,7 @@
 
 use std::collections::HashMap;
 
+use trino_core::debug_view::{DebugSample, base_color};
 use trino_core::layers::{self, MAX_LAYERS, Texel};
 use trino_core::lit::{self, Ambient, LinearLight, LinearScene, LinearSurface};
 use trino_core::math3d;
@@ -193,6 +194,29 @@ struct Hit {
     uv: Vec2,
 }
 
+/// What a pixel is made of, before any light.
+struct Made {
+    at: Hit,
+    /// The direction under every slope on it.
+    normal: Vec3,
+    /// The color under the layers, and the detail layer's.
+    texel: Vec3,
+    detail: Vec3,
+    shaded: set::Shaded,
+    has_orm: bool,
+    /// Where the surface is read (a parallax moves it from `at`'s).
+    uv: Vec2,
+    /// What the relief's own shadow leaves of the sun.
+    shadow: f32,
+}
+
+/// The core's march at a `surface` level.
+fn march_at(
+    level: SurfaceSetting,
+) -> impl Fn(&dyn Fn(Vec2) -> f32, Vec2, &set::Frame, Vec3, &Parallax, f32) -> set::Hit {
+    move |h, uv, f, v, p, dist| set::march(h, uv, f, v, p, dist, level)
+}
+
 fn vec3(c: [f32; 3]) -> Vec3 {
     Vec3::new(c[0], c[1], c[2])
 }
@@ -366,9 +390,7 @@ impl RefScene {
         at: (u32, u32),
         level: SurfaceSetting,
     ) -> Option<[f32; 3]> {
-        let march = move |h: &dyn Fn(Vec2) -> f32, uv, f: &set::Frame, v, p: &Parallax, dist| {
-            set::march(h, uv, f, v, p, dist, level)
-        };
+        let march = march_at(level);
         self.expect_with(size, at, level, &march)
     }
 
@@ -377,10 +399,64 @@ impl RefScene {
     pub fn expect_with(
         &self,
         size: (u32, u32),
-        (x, y): (u32, u32),
+        at: (u32, u32),
         level: SurfaceSetting,
         march: &March,
     ) -> Option<[f32; 3]> {
+        let m = self.made(size, at, level, march)?;
+        let p = &self.panels[m.at.panel];
+        Some(match &self.linear {
+            Some(l) => {
+                let texel = mul(decoded(m.texel), decoded(m.detail));
+                self.linear_pixel(l, p, &m.at, m.normal, texel, &m.shaded, m.shadow)
+            }
+            None => {
+                let texel = mul(m.texel, m.detail);
+                let n = p.normal();
+                self.base_pixel(p, &m.at, n, m.normal, texel, &m.shaded, m.has_orm, m.shadow)
+            }
+        })
+    }
+
+    /// The alpha of the base's picture there.
+    pub fn alpha(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<f32> {
+        let at = self.hit(size, x, y)?;
+        Some(self.read(self.panels[at.panel].base, at.uv)?.a)
+    }
+
+    /// What a debug view (ADR 0119) finds there.
+    pub fn sample(&self, size: (u32, u32), at: (u32, u32)) -> Option<DebugSample> {
+        let level = SurfaceSetting::Medium;
+        let m = self.made(size, at, level, &march_at(level))?;
+        let p = &self.panels[m.at.panel];
+        let list = |v: Vec3| [v.x, v.y, v.z];
+        let factors = [list(rgb(p.params.tint)), list(m.texel), list(m.detail)];
+        let front = (self.camera.target - self.camera.eye).normalized();
+        let control = p.surface.layers.as_ref().map(|l| {
+            let k = l.mask_scale_256 as f32 / 256.0;
+            self.read(l.mask, Vec2::new(m.uv.x * k, m.uv.y * k))
+                .expect("a control")
+                .rgb
+        });
+        Some(DebugSample {
+            base: base_color(&factors, self.linear.is_some()),
+            normal: m.normal,
+            view_z: (m.at.world - self.camera.eye).dot(front),
+            gloss: m.shaded.gloss,
+            metal: m.shaded.metal,
+            occlusion: m.shaded.occlusion,
+            masks: control.unwrap_or([1.0; 3]),
+            ..DebugSample::default()
+        })
+    }
+
+    fn made(
+        &self,
+        size: (u32, u32),
+        (x, y): (u32, u32),
+        level: SurfaceSetting,
+        march: &March,
+    ) -> Option<Made> {
         let at = self.hit(size, x, y)?;
         let same = |h: &Hit| h.panel == at.panel;
         // One step to the right and one down, within the block of four.
@@ -432,23 +508,22 @@ impl RefScene {
         }
         let nr = set::normal(n, &slopes);
         let orm = self.read(maps.orm, uv).map(|t| t.rgb);
-        let s = set::shaded(maps, orm, p.params.gloss, p.params.metal);
+        let shaded = set::shaded(maps, orm, p.params.gloss, p.params.metal);
         let (texel, _) = self.layered(p, uv);
         let detail = p.surface.detail.or(p.params.detail).map_or(Vec3::ONE, |d| {
             let k = f32::from(1u16 << d.scale_log2);
             let uv = Vec2::new(uv.x * k, uv.y * k);
             vec3(self.read(d.sprite, uv).expect("a detail").rgb)
         });
-        let texel = vec3(texel.rgb);
-        Some(match &self.linear {
-            Some(l) => {
-                let texel = mul(decoded(texel), decoded(detail));
-                self.linear_pixel(l, p, &at, nr, texel, &s, shadow)
-            }
-            None => {
-                let texel = mul(texel, detail);
-                self.base_pixel(p, &at, n, nr, texel, &s, orm.is_some(), shadow)
-            }
+        Some(Made {
+            at,
+            uv,
+            shadow,
+            normal: nr,
+            texel: vec3(texel.rgb),
+            detail,
+            shaded,
+            has_orm: orm.is_some(),
         })
     }
 

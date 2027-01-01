@@ -288,6 +288,7 @@ TRINO_EDITOR_SCREENSHOT=target/launcher.png TRINO_EDITOR_SCREENSHOT_FRAME=10 car
 | `TRINO_EDITOR_TEXTURE=sprites/x\|fonts/x[@pc\|n64\|3ds\|web[,zoom]]` | open the texture inspector on that sprite or font, its preview tab on that platform at that zoom (1–8); with `TRINO_EDITOR_INSPECT=texture` its formats scroll into view |
 | `TRINO_EDITOR_AO=game\|on\|off\|mask` | the Scene view's ambient occlusion mode (as the scene sets it, forced on, off, the occlusion alone) |
 | `TRINO_EDITOR_POST=game\|on\|off\|bloom` | the Scene view's post-processing mode (issue #64: as the scene sets it, forced on, off, the bloom alone); `TRINO_EDITOR_INSPECT=post` scrolls to Scene settings › Post-processing |
+| `TRINO_EDITOR_VIEW=<view>[:near,far]` | a surface view in the Scene and Game views (see "Surface views"); the meters are `depth`'s range |
 | `TRINO_EDITOR_SHADOWS=tier\|off\|debug` | the Scene view's shadow mode (as the tier draws them, none, debug: magenta shadows with every receiver and caster outlined) |
 | `TRINO_EDITOR_RIPPLE=1` | keep a ripple ringing on the selected entity's water surface: one drops once the scene resolved, and another whenever it has faded (the inspector's "Drop a ripple"; screenshots of ripple rings) |
 | `TRINO_EDITOR_LOD_PREVIEW=<m>` | preview the selected entity's LOD at that distance (both views) |
@@ -572,6 +573,9 @@ WAYLAND_DISPLAY=wayland-1 grim shot.png        # what it shows
 | `changes.rs`, `kept.rs`, `index.rs`, `overlay.rs`, `later.rs` | what keeps a large scene fast: noted writes and patches, the resolved scene kept between frames, lookups, the marks as a picture, work on a thread (see "Large scenes") |
 | `viewport.rs` | Scene/Game views through the real `PcRenderer`, overlays, drag-and-drop |
 | `viewport/picking.rs` | what a click takes: the index's boxes choose, the triangles decide, a click again goes behind. The paths kept between frames (`Taken`) are moved by `Cmd`'s own path translation as instances open and close (`Parts::each_other_path`): a new one has to be registered there. The pointer's thing is kept while what found it is the same (`HoverKey`) |
+| `viewport/surface_view.rs` | the surface views' menu, button, legend and the value under the pointer |
+| `material_preview.rs` | a material on four shapes at its real size, in the Inspector or a window of its own |
+| `ui_tests_surface.rs` | the surface views and the material preview driven through the UI |
 | `viewport/choice.rs` | the Scene view's switches (level lights, pins), kept in `target/editor/view.txt` of the project (a person's start only) |
 | `gizmo.rs` | orbit camera (fly, dolly, axis snaps, near-orthographic `RenderCam`), projection (same math as `tessellate`), rays, the axis widget |
 | `tools/` | the transform tools (ADR 0101; the table is in `tools/mod.rs`): `snap.rs` steps and grid, `handle.rs` a draggable point, `turn.rs` rotations, `group.rs` a selection as one body, `gizmo.rs` + `drag.rs` the handles, `knobs.rs` + `volume.rs` + `prop_gizmo.rs` the Shape tool (ADR 0102), `points.rs` a path (ADR 0108), `targets.rs` vertices and surfaces, `wire.rs` the wireframe, `ui.rs` the toggles |
@@ -678,6 +682,9 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
   What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
   edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+  What a job reads is taken on the UI thread, in the frame that finds the scene still: take the library
+  with `lib.shared()`, never a copy. Four jobs copied it whole, and the street's prefabs brought such a
+  frame of a drag to 6.85 MB where the limit is 6 (`a_thread_is_given_the_library_not_a_copy_of_it`).
 - **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
   the item is made from it.
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go
@@ -705,6 +712,44 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   nothing; what walks `doc.scene` and shows or selects asks `Doc::is_away`. It changes `Doc::rev` with no edit. It hides
   and does not unload: the part is in memory, is saved, and `App::away` keeps its problems.
 - The last check names a problem by the part's file and its index there: `Doc::root_of`.
+
+## Surface views (issue #362, ADR 0119)
+
+When a picture looks wrong, look at what the surface is made of before changing it. The same views
+are in a game, on the command line and here:
+
+| View | Look at it when |
+|---|---|
+| `base` | a color is off: is it the texture and the tint, or the light? |
+| `normals` | light falls the wrong way, a seam shows, relief is missing |
+| `depth` | things fight for the same depth, or fog and occlusion start at the wrong place |
+| `gloss`, `metal` | highlights are missing or where they should not be |
+| `occlusion` | corners are too dark or not dark at all (1 everywhere unless the scene asks for occlusion) |
+| `masks` | a layer is in the wrong place, or vertex colors were not exported |
+| `lod` | a level switches too early, or the impostor never comes |
+| `batches` | there are too many draw calls: one color is one call |
+| `overdraw` | the GPU is the slow part (the `profiling` skill) |
+| `wire` | triangles are wasted, or too few for a curve |
+
+- **In a game's window on the PC:** `TRINO_VIEW=normals`, `TRINO_VIEW=depth:0,20`, with `TRINO_SIM=native`
+  for `apps/pc`, which starts in the N64's look. A headless run doesn't read it. In a page: `?view=depth:0,20`.
+- **With no display, as numbers:** `cargo xtask scene shot scenes/x.scene.ron --view depth --probe
+  320,180 --json` gives `value` and `text` for each `--probe`, and the legend. Ask for the number
+  instead of guessing it from the picture.
+- **Here:** View › Surface view (the Scene view's), View › Surface view in the Game view, or the
+  button in either view's toolbar. The legend says the value under the pointer.
+- A console's look has `base`, `masks`, `lod` and `wire`; for another the legend says "not in this
+  look" and the lit picture stays. The wireframe and colliders looks draw no surface view: picking one
+  goes back to the shaded look.
+- The Scene view's near-orthographic camera is far off over a small world (`RenderCam`): `Space` in
+  `surface_view.rs` turns depths back to meters. Anything else read from the picture there needs it.
+- What changes the picture of a view goes in `Viewport::surface_rendered`, or a still view keeps the old
+  one.
+
+**A material at its real size:** select it in Assets; "At its real size" is under the thumbnail. Plane,
+cylinder, sphere and outside corner, unwrapped in meters, beside a figure of 1.8 m and a rule of two
+meters. Judge a texture's scale there, against the rule's bands of 10 cm. "Texture repeat" is the
+preview's own and is not written to the material.
 
 ## Water (ADR 0015)
 
@@ -1132,10 +1177,13 @@ the modes too: a kittest click on "Deuteranopia" must pick the first match.
   ui_tests -- --ignored --test-threads=1`: they set the cwd and env). They open a temp
   copy of a scene, so they
   never write repository files. A flow that runs file-writing `Cmd`s (save, prefabs,
-  materials, fake objects, new scene) copies `assets/`, `scenes/`, `prefabs/` and the
-  platformer level into a temp dir and runs the `App` there
-  (`commands_edit_save_and_export_in_a_temp_project`); push `Cmd`s into
-  `h.state_mut().cmds` and step two frames.
+  materials, fake objects, new scene) runs the `App` in a copy of the engine's content
+  (`temp_project_app`); push `Cmd`s into `h.state_mut().cmds` and step two frames.
+- **A test's project starts baked** (`ui_tests::engine_content`): the engine's content without the
+  old street is copied and baked once for the process, and each project copies the baked folder with
+  its record, so it bakes only what the test changed. Never copy the repository's `assets/` into a
+  project by hand: one big asset group, baked again by each test, took the suite on macOS past its
+  60 minutes (2027-01-01).
 - **A layout audit judges a settled frame** (GitHub #72). Background work (a rebake, a
   file reload, a worker's measurement) lands in whatever frame it finishes in, and
   egui sizes some layouts from the frame before, so that one frame can mix two layouts;

@@ -13,6 +13,10 @@ use showcase::panel::{self, Toggle};
 use trino_core::{Color, Game, Renderer, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 /// Renderers are created one at a time (the RADV flake in `test-all`).
 static GPU: Mutex<()> = Mutex::new(());
 
@@ -31,14 +35,8 @@ fn root() -> PathBuf {
 /// A headless renderer on `profile` with every baked asset. `None` (skip)
 /// without a GPU.
 fn renderer(profile: SimProfile) -> Option<PcRenderer> {
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root().join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root(), trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(profile)) {
         Ok(r) => r,
         Err(e) => {

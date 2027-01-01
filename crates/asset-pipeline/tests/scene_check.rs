@@ -1874,3 +1874,169 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
         p.message
     );
 }
+
+/// Issue #381: a project is checked for the platforms it builds
+/// (`trino.toml [project] platforms`), the engine's own folder, which has no
+/// `trino.toml`, for all.
+#[test]
+fn only_the_platforms_a_project_builds_are_asked_for() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.big]\nfile = \"big.glb\"\nplatforms = [\"pc\", \"n64\"]\n",
+    );
+    write(
+        root,
+        "scenes/yard.scene.ron",
+        r#"(version: 11, name: "yard", entities: [
+            (name: "big", model: Some((path: "models/big"))),
+            (name: "web-only", platforms: (web: Some((material: Some("materials/gone")))),
+             model: Some((path: "models/big"))),
+        ])"#,
+    );
+    let said = |root: &Path| {
+        let r = check(root);
+        let all: Vec<String> = r.problems.iter().map(|p| p.message.clone()).collect();
+        all.join("\n")
+    };
+    let all = said(root);
+    assert!(all.contains("on 3DS") && all.contains("[web]"), "{all}");
+
+    let toml = |platforms: &str| format!("[project]\nname = \"p\"\ntitle = \"P\"\n{platforms}");
+    write(root, "trino.toml", &toml("platforms = [\"pc\", \"n64\"]\n"));
+    assert_eq!(said(root), "", "neither the 3DS nor the Web is built");
+
+    write(root, "trino.toml", &toml(""));
+    let three = said(root);
+    assert!(
+        three.contains("on 3DS") && !three.contains("[web]"),
+        "without the field: pc, n64 and 3ds: {three}"
+    );
+
+    write(root, "trino.toml", &toml("platforms = [\"web\"]\n"));
+    let web = said(root);
+    assert!(web.contains("[web]") && !web.contains("3DS"), "{web}");
+}
+
+/// Issue #381: a camera under the ground photographs a house in the air
+/// (a surface seen from behind is not drawn), and nothing said so.
+#[test]
+fn a_camera_under_the_ground_or_inside_a_solid_is_named() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        root,
+        "assets/manifest.toml",
+        "version = 1\n[models.ground]\nfile = \"models/ground.prim.ron\"\n\
+         [models.rock]\nfile = \"models/rock.prim.ron\"\n",
+    );
+    write(
+        root,
+        "assets/shared/models/ground.prim.ron",
+        "(shape: Plane(size: (20.0, 20.0)))",
+    );
+    write(
+        root,
+        "assets/shared/models/rock.prim.ron",
+        "(shape: Box(size: (4.0, 4.0, 4.0)))",
+    );
+    write(
+        root,
+        "assets/materials/both.material.ron",
+        "(version: 1, double_sided: true)",
+    );
+
+    let ground =
+        |more: &str| format!(r#"(name: "terrain", model: Some((path: "models/ground"{more})))"#);
+    let warnings = |eye: &str, entities: &str| -> Vec<(Option<Vec<usize>>, String)> {
+        write(
+            root,
+            "scenes/yard.scene.ron",
+            &format!(
+                r#"(version: 11, name: "yard",
+                    environment: (camera: (eye: {eye}, target: (0.0, 0.0, 5.0), fov: 60.0)),
+                    entities: [{entities}])"#
+            ),
+        );
+        let r = check(root);
+        let errors: Vec<_> = r.errors().map(|p| p.message.clone()).collect();
+        assert_eq!(errors, Vec::<String>::new());
+        r.warnings()
+            .map(|p| (p.entity.clone(), p.message.clone()))
+            .collect()
+    };
+    let none: Vec<(Option<Vec<usize>>, String)> = Vec::new();
+
+    // Under the ground, and above it.
+    let got = warnings("(0.0, -2.0, 0.0)", &ground(""));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, Some(vec![0]));
+    assert!(
+        got[0].1.starts_with("terrain: the scene's camera"),
+        "{got:?}"
+    );
+    assert!(got[0].1.contains("under it"), "{got:?}");
+    assert_eq!(warnings("(0.0, 2.0, 0.0)", &ground("")), none);
+    // Beside the ground there is nothing over the camera.
+    assert_eq!(warnings("(30.0, -2.0, 0.0)", &ground("")), none);
+    // A surface drawn from both sides hides nothing.
+    let both = r#", material: Some("materials/both")"#;
+    assert_eq!(warnings("(0.0, -2.0, 0.0)", &ground(both)), none);
+
+    // A room: a floor, and a ceiling that looks down. And a roof seen only
+    // from outside over a floor is a house with no ceiling, not the
+    // underground.
+    let ceiling = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "ceiling", transform: (pos: (0.0, 3.0, 0.0), rot: (180.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/ground")))"#
+    );
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &ceiling), none);
+    let roof = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "roof", transform: (pos: (0.0, 3.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/ground")))"#
+    );
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &roof), none);
+
+    // Inside a closed model.
+    let rock = r#"(name: "rock", model: Some((path: "models/rock")))"#;
+    let got = warnings("(0.0, 0.0, 0.0)", rock);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(got[0].1.starts_with("rock: the scene's camera"), "{got:?}");
+    assert_eq!(warnings("(0.0, 3.0, 0.0)", rock), none);
+
+    // Inside a solid, which need not be drawn; a trigger is no solid.
+    let wall = |more: &str| {
+        format!(r#"(name: "wall", collider: Some((shape: Box(size: (2.0, 2.0, 2.0)){more})))"#)
+    };
+    let got = warnings("(0.0, 0.5, 0.0)", &wall(""));
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert_eq!(got[0].0, Some(vec![0]));
+    assert!(got[0].1.contains("inside its collider"), "{got:?}");
+    assert_eq!(warnings("(0.0, 0.5, 0.0)", &wall(", trigger: true")), none);
+    assert_eq!(warnings("(0.0, 1.5, 0.0)", &wall("")), none);
+
+    // A camera entity too, but not inside the body that carries it.
+    let head = |parent: &str| {
+        format!(
+            r#"(name: "{parent}", collider: Some((shape: Box(size: (1.0, 2.0, 1.0)))), children: [
+                (name: "eye", transform: (pos: (0.0, 0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0)))])"#
+        )
+    };
+    assert_eq!(warnings("(0.0, 5.0, -8.0)", &head("player")), none);
+    let buried = format!(
+        "{}, {}",
+        ground(""),
+        r#"(name: "cctv", transform: (pos: (0.0, -1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: 60.0)))"#
+    );
+    let got = warnings("(0.0, 5.0, -8.0)", &buried);
+    assert_eq!(got.len(), 1, "{got:?}");
+    assert!(
+        got[0].1.starts_with("terrain: the camera `cctv`"),
+        "{got:?}"
+    );
+}

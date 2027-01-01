@@ -166,6 +166,8 @@ fields the engine evaluates the same way on every target:
 | Wrap Mode: Clamp | `wrap: Clamp` |
 | Decal | `decal: true` on a quad in the surface's plane |
 | Water shader | `water:` (flow, swell, ripples; a tier per platform) |
+| Scene view draw modes | View › Surface view: base color, normals, depth, LOD, overdraw, wireframe |
+| Material preview | The material's page: four shapes at real size, in each console's look |
 
 Select an entity, open **Material** in the Inspector and edit it in place, or press the
 **+** beside it to create one. Vertex colors carry most of the look: paint them in

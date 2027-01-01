@@ -92,6 +92,12 @@ write the notes file in the same PR.
   `trino-n64` (libdragon, ~10 min cold) and `trino-ares` (ares built from source).
   Changing a Dockerfile means one slow cold run.
 - **Emulator timeout:** `TRINO_EMU_TIMEOUT=900` in CI (300 s is the local default).
+- **The browsers' limit (`TRINO_WEB_TIMEOUT`, 1500 s for one browser's run) is for a hang.** The
+  harness prints each run's slowest steps (`[web-test] chromium-webgpu: slowest steps: ..`, all of them
+  in `results.json`). On GitHub's machines WebGPU is SwiftShader, which compiles slowly: 534 of its
+  711 s are `linear blend precompile` (36 warm-up jobs, about 15 s each; 4 s in WebGL2) and 98 s the
+  surface maps' first draw. A new pipeline in the linear warm-up costs there, so read that line
+  before and after.
   With `--cpus 4`, ares on lavapipe measured ~95 s and Azahar ~15 s.
 - **Display-dependent tests** run under `xvfb-run`. A test that opens a window must
   skip without `DISPLAY`/`WAYLAND_DISPLAY`, unless `TRINO_REQUIRE_GPU=1` says the

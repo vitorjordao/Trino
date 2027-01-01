@@ -635,6 +635,37 @@ fn shadow_casters_are_counted_per_tier_like_the_renderer() {
     );
     scene.environment.shadows = Some(ShadowsDef::default());
 
+    // No receiver under them (a slope, a floor that does not receive):
+    // nothing is drawn, and nothing is counted as drawn.
+    let mut bare_floor = scene.clone();
+    bare_floor.entities[0].shadow = None;
+    let n64_bare = estimate(&bare_floor, &lib, &meshes, Target::N64);
+    let s0 = n64_bare.shadows;
+    assert_eq!(
+        (s0.casters, s0.blobs, s0.planar, s0.receivers),
+        (6, 0, 0, 0)
+    );
+    assert_eq!((s0.undrawn, s0.over_budget), (5, 1), "{s0:?}");
+    let bare_line = budget::shadow_line(&n64_bare).unwrap();
+    assert!(
+        bare_line.contains("5 with no receiver under them"),
+        "{bare_line}"
+    );
+    let s0 = estimate(&bare_floor, &lib, &meshes, Target::N3ds).shadows;
+    assert_eq!((s0.planar, s0.undrawn), (0, 6), "{s0:?}");
+    assert_eq!(
+        estimate(&bare_floor, &lib, &meshes, Target::Pc)
+            .shadows
+            .mapped,
+        6,
+        "the shadow map needs no receiver"
+    );
+    // One caster below the receiving floor, as on a slope that runs under it.
+    let mut slope = scene.clone();
+    slope.entities[1].transform.pos[1] = -3.0;
+    let s1 = estimate(&slope, &lib, &meshes, Target::N64).shadows;
+    assert_eq!((s1.blobs, s1.planar, s1.undrawn), (2, 2, 1), "{s1:?}");
+
     // The PC renderer's N64 profile plans the same frame.
     if let Ok(mut r) = pollster::block_on(PcRenderer::new_headless(SimProfile::N64)) {
         for (id, blob) in &meshes {

@@ -13,6 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
+use crate::products::{MeshSource, SourceMeshes};
 use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -147,6 +148,11 @@ pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
     manifest: Option<Manifest>,
+    /// The models the camera check baked, for the next scene.
+    camera_bakes: crate::products::Bakes,
+    /// What the scenes resolve for: the builds the project lists
+    /// ([`crate::ship::built_platforms`]) and their hardware tiers.
+    targets: Vec<Target>,
     /// A kind's keys have one type in the whole project, not only in one
     /// scene.
     kinds: KindTypes,
@@ -465,10 +471,17 @@ impl<'a> Checker<'a> {
                 say(Level::Warning, note);
             }
         }
+        let built = crate::ship::built_platforms(root);
+        let targets = Target::EVERY
+            .into_iter()
+            .filter(|t| built.contains(&Platform::of(*t)))
+            .collect();
         let mut check = Checker {
             root,
             lib,
             manifest,
+            camera_bakes: Default::default(),
+            targets,
             kinds: KindTypes::default(),
             uvs: HashMap::new(),
             levels: None,
@@ -739,6 +752,22 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// A camera inside a solid or under a surface it then does not see.
+    fn cameras(&mut self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
+        let assets = self.root.join("assets");
+        let kept = std::mem::take(&mut self.camera_bakes);
+        let meshes = self
+            .manifest
+            .as_ref()
+            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m).with(kept));
+        let source = meshes.as_ref().map(|m| m as &dyn MeshSource);
+        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, source);
+        self.camera_bakes = meshes.map(SourceMeshes::into_bakes).unwrap_or_default();
+        for (at, w) in wrong {
+            found.say(Level::Warning, Some(at), w);
+        }
+    }
+
     /// `scene`, which `file` has or will have.
     pub fn scene(&mut self, file: &Path, scene: &Scene) {
         self.look(file);
@@ -767,7 +796,7 @@ impl<'a> Checker<'a> {
                 carried.extend(trino_scene::carried_problems(e, name))
             });
         });
-        for t in Target::EVERY.into_iter().filter(|t| *t != Target::Pc) {
+        for &t in self.targets.iter().filter(|t| **t != Target::Pc) {
             // Only what the platform's variants add to the PC's list.
             let there = resolve_for(scene, lib, 0.0, t);
             for (i, w) in there.warnings.iter().enumerate() {
@@ -797,10 +826,11 @@ impl<'a> Checker<'a> {
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {
-            platform_problems(scene, lib, manifest, &mut found);
-            product_problems(self.root, lib, manifest, &mut found);
+            platform_problems(scene, lib, manifest, &self.targets, &mut found);
+            product_problems(self.root, lib, manifest, &self.targets, &mut found);
             unread_maps(self.root, &r.items, manifest, &mut self.uvs, &mut found);
         }
+        self.cameras(scene, &r, &mut found);
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -809,6 +839,8 @@ impl<'a> Checker<'a> {
                 found.error(Some(&at), w);
             }
         }
+        floating(lib, &r, &mut found);
+        cut_limits(scene, lib, &mut found);
         self.undeclared(&mut found);
         self.notes(&mut found);
         self.written(&mut found, &drawn);
@@ -998,16 +1030,118 @@ fn unread_maps(
     }
 }
 
+/// `loosen` limits past what the kit's parts hide: applied cut, and said
+/// (issue #370).
+fn cut_limits(scene: &Scene, lib: &Library, found: &mut FileProblems) {
+    let mut cuts: Vec<(Vec<usize>, String)> = Vec::new();
+    each(
+        &scene.entities,
+        &mut Vec::new(),
+        "",
+        &mut |path, name, e| {
+            if let Some(l) = trino_scene::kit::scene::loosen_cut(lib, e) {
+                let message = format!(
+                    "{name}: `loosen` cut to turn {}, offset {}, scale {}: more would part it \
+                     from its neighbors",
+                    l.turn, l.offset, l.scale
+                );
+                cuts.push((path.to_vec(), message));
+            }
+        },
+    );
+    for (path, message) in cuts {
+        found.say(Level::Warning, Some(path), message);
+    }
+}
+
+/// The foundations of placed kit parts that stand above the ground (issue
+/// #370): the four corners of the footprint at the model's lowest point,
+/// against the entities that are the ground. A scene with none has nothing to
+/// stand on and nothing is said.
+fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
+    use trino_scene::kit::ground::{FLOAT, corners};
+    use trino_scene::kit::scene::{ground_solids, height, lowest_drawn};
+    let mut ground = None;
+    // (A part inside a prefab too: a house is a prefab of kit parts.)
+    for (at, item) in r.items.iter().enumerate() {
+        let Some(of) = item.art.as_ref().and_then(|a| a.kit.as_ref()) else {
+            continue;
+        };
+        let Some(kit) = lib.kits.get(&of.kit) else {
+            found.error(
+                Some(&item.owner),
+                format!("{}: unknown kit `{}`", item.name, of.kit),
+            );
+            continue;
+        };
+        let Some(part) = kit.part(&of.part) else {
+            let message = format!("{}: kit `{}` has no part `{}`", item.name, of.kit, of.part);
+            found.error(Some(&item.owner), message);
+            continue;
+        };
+        if part.kind != "foundation" {
+            continue;
+        }
+        let ground = ground.get_or_insert_with(|| ground_solids(lib, &r.items));
+        // (Nothing to float over; the other kit parts are still looked at.)
+        if ground.is_empty() {
+            continue;
+        }
+        let Some(low) = lowest_drawn(lib, &r.items, at) else {
+            continue;
+        };
+        let half = [
+            kit.footprint[0] * part.cells[0] as f32 * 0.5,
+            kit.footprint[2] * part.cells[2] as f32 * 0.5,
+        ];
+        // The corner farthest above what is under it; one over nothing
+        // floats by all there is.
+        let mut worst: Option<(Option<f32>, [f32; 2])> = None;
+        for mut c in corners(&item.matrix, half, 0.0) {
+            c.y = low;
+            let by = height(ground, c).map(|y| c.y - y);
+            if by.is_some_and(|by| by <= FLOAT) {
+                continue;
+            }
+            let worse = worst.is_none_or(|(w, _)| match (w, by) {
+                (Some(w), Some(by)) => by > w,
+                (Some(_), None) => true,
+                (None, _) => false,
+            });
+            if worse {
+                worst = Some((by, [c.x, c.z]));
+            }
+        }
+        if let Some((by, [x, z])) = worst {
+            let how = match by {
+                Some(by) => format!("{by:.2} m above the ground"),
+                None => "over no ground".to_string(),
+            };
+            let message = format!(
+                "{}: the foundation floats, its corner at ({x:.1}, {z:.1}) is {how}",
+                item.name
+            );
+            found.error(Some(&item.owner), message);
+        }
+    }
+}
+
 /// Models a platform draws that its manifest does not bake for it (the
 /// draw would silently show nothing there).
-fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
+fn platform_problems(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
     let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
-    for target in Target::EVERY {
+    for &target in targets {
         let r = resolve_for(scene, lib, 0.0, target);
         for item in &r.items {
             let levels = item.lod.iter().filter_map(|l| match &l.draw {
@@ -1046,15 +1180,21 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
 /// What a scene's products (issue #381) refuse, on each platform that makes
 /// some, from that platform's own meshes, baked here from the masters (no
 /// baked folder to be missing or stale).
-fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
-    use crate::products::{self, Request, SourceMeshes, Stages};
+fn product_problems(
+    root: &Path,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
+    use crate::products::{self, Request, Stages};
     let path = found.places.file;
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
     let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
-    for target in Target::EVERY {
+    for &target in targets {
         let resolved = resolve_for(found.scene, lib, 0.0, target);
         if !products::wanted(&resolved) {
             continue;

@@ -384,7 +384,15 @@ fn corpus(args: &[&str], json: bool) -> ExitCode {
     }
     // 3. The authored text and recordings.
     let mut authored = Vec::new();
-    for d in ["scenes", "prefabs", "ui", "assets", "examples", "templates"] {
+    for d in [
+        "scenes",
+        "prefabs",
+        "kits",
+        "ui",
+        "assets",
+        "examples",
+        "templates",
+    ] {
         walk(&root.join(d), &mut authored);
     }
     let mut by_target: BTreeMap<&'static str, Vec<Vec<u8>>> = BTreeMap::new();

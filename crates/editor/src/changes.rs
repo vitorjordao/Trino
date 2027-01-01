@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 
 use trino_scene::{Entity, Environment, Scene, Transform, tally};
 
@@ -23,22 +24,30 @@ pub fn new_rev() -> u64 {
 /// whoever took it and whatever they did. What is made from the value keeps
 /// the revision to know when to be made again, so a panel that shows it on
 /// every frame reads it, and asks to write only when it has a change.
+///
+/// A thread that works from it takes it [`shared`](Noted::shared), not a copy.
 #[derive(Debug)]
 pub struct Noted<T> {
-    value: T,
+    value: Arc<T>,
     rev: u64,
 }
 
 impl<T> Noted<T> {
     pub fn new(value: T) -> Noted<T> {
         Noted {
-            value,
+            value: Arc::new(value),
             rev: new_rev(),
         }
     }
 
     pub fn rev(&self) -> u64 {
         self.rev
+    }
+
+    /// The value as it is now, whatever is written after. Only a write while
+    /// somebody still holds it makes a copy.
+    pub fn shared(&self) -> Arc<T> {
+        self.value.clone()
     }
 }
 
@@ -49,10 +58,10 @@ impl<T> Deref for Noted<T> {
     }
 }
 
-impl<T> DerefMut for Noted<T> {
+impl<T: Clone> DerefMut for Noted<T> {
     fn deref_mut(&mut self) -> &mut T {
         self.rev = new_rev();
-        &mut self.value
+        Arc::make_mut(&mut self.value)
     }
 }
 
@@ -1567,6 +1576,11 @@ mod tests {
         names.push("b");
         assert_ne!(names.rev(), rev);
         assert_ne!(names.rev(), Noted::new(names.clone()).rev());
+        // What a thread was given stays as it was.
+        let given = names.shared();
+        assert!(std::ptr::eq(&*given, &*names), "no copy");
+        names.push("c");
+        assert_eq!((given.len(), names.len()), (2, 3));
     }
 
     fn scene() -> Scene {

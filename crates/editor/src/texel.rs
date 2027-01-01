@@ -18,6 +18,7 @@ use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::texel_density::Verdict;
 use trino_scene::{Library, Scene, Target};
 
+use crate::changes::Noted;
 use crate::kept::Content;
 use crate::later::Later;
 
@@ -86,7 +87,7 @@ pub struct Asked<'a> {
     /// The scene is small enough to be measured in the frame.
     pub small: bool,
     pub scene: &'a Scene,
-    pub lib: &'a Library,
+    pub lib: &'a Noted<Library>,
 }
 
 impl TexelCache {
@@ -150,7 +151,7 @@ impl TexelCache {
             }
         } else {
             let made = self.job.frame(ctx, asked.content, have, || {
-                let (scene, lib) = (asked.scene.clone(), asked.lib.clone());
+                let (scene, lib) = (asked.scene.clone(), asked.lib.shared());
                 let (path, meshes) = (asked.path.to_vec(), meshes());
                 move || rows(&art, &scene, &lib, &path, &meshes)
             });
@@ -324,7 +325,7 @@ mod tests {
             models: HashMap::from([(id.0, Arc::new(blob.clone()))]),
         };
         let ctx = egui::Context::default();
-        let lib = Library::default();
+        let lib = Noted::new(Library::default());
         let mut cache = TexelCache::default();
         let large = scene(crate::later::IN_FRAME + 1);
         let read = |cache: &mut TexelCache, scene: &Scene, rev: u64, small: bool| {

@@ -677,6 +677,9 @@ A frame does the work of what is in sight and of what was edited, not of the sce
   list as long as the scene goes through `theme::rows`. (Drawing a view again does go through the items.)
   What needs whole resolves goes to a thread (`later::Later`), and a thread that needs the scene on every
   edit keeps its own and is sent `changes::copied` (`autosave.rs`).
+  What a job reads is taken on the UI thread, in the frame that finds the scene still: take the library
+  with `lib.shared()`, never a copy. Four jobs copied it whole, and the street's prefabs brought such a
+  frame of a drag to 6.85 MB where the limit is 6 (`a_thread_is_given_the_library_not_a_copy_of_it`).
 - **A new field of an item** does not compile until `DrawItem::gives_way` says whether something outside
   the item is made from it.
 - `ui_tests_large.rs` fails when a frame of ten thousand entities does more: it counts what walks go

@@ -436,6 +436,7 @@ pub fn scene_shot_cmd(root: &Path, args: &[&str]) -> ExitCode {
                     "glows": stats.glows,
                     "graded_models": stats.graded_models,
                     "graded_environment": stats.graded_env,
+                    "bake": if stats.bake_skipped { "up to date" } else { "baked" },
                 })
             );
         } else {
@@ -466,6 +467,8 @@ pub struct ShotStats {
     pub glows: u32,
     pub graded_models: u32,
     pub graded_env: bool,
+    /// The bake was left as it was: nothing it reads had changed.
+    pub bake_skipped: bool,
 }
 
 /// How long a scene's effects have played in a shot, seconds: a still picture
@@ -563,6 +566,22 @@ fn shot_products(
     }
 }
 
+/// The bake a shot draws from: skipped when nothing it reads or wrote
+/// changed since this program's last (`bake_if_stale`, as the editor opens
+/// a project), everything with `TRINO_BAKE=full`. True when it was skipped.
+fn bake(root: &Path, platform: Platform, out: &Path) -> Result<bool, String> {
+    use trino_asset_pipeline::{BakeMode, Baked};
+    let assets = root.join("assets");
+    let made = if BakeMode::from_env() == BakeMode::Full {
+        trino_asset_pipeline::bake_and_stamp(&assets, platform, out).map(|_| false)
+    } else {
+        let threads = crate::threads::build();
+        trino_asset_pipeline::bake_if_stale_on(&assets, platform, out, threads)
+            .map(|b| matches!(b, Baked::UpToDate { .. }))
+    };
+    made.map_err(|e| e.to_string())
+}
+
 /// Render one or more in-memory scenes through the exact `scene shot`
 /// pipeline (`PcRenderer::new_headless`, manifest assets plus optional
 /// `extras`, `resolve_for(..., time, target)`, lights, effects, 3-frame draw).
@@ -589,17 +608,12 @@ pub fn shot_scenes(
     }
     r.set_post_view(view);
     let mut base_graded_models = 0u32;
+    let mut bake_skipped = false;
     let (mut lib, defs) = if root.join("assets/manifest.toml").is_file() {
         let baked = root
             .join("target/assets")
             .join(format!("post-{}", family.key()));
-        trino_asset_pipeline::bake_all_with(
-            &root.join("assets"),
-            platform,
-            &baked,
-            crate::threads::build(),
-        )
-        .map_err(|e| e.to_string())?;
+        bake_skipped = bake(root, platform, &baked)?;
         let assets = trino_asset_pipeline::load_dir(&baked, None)?;
         let m = manifest(root)?;
         for s in assets.sprites {
@@ -640,6 +654,7 @@ pub fn shot_scenes(
     for scene in scenes {
         let mut stats = ShotStats {
             graded_models: base_graded_models,
+            bake_skipped,
             ..Default::default()
         };
         let mut resolved = trino_scene::resolve_for(scene, &lib, time, target);

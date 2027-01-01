@@ -81,7 +81,8 @@ editor (and a running `TRINO_SCENE` player) reloads them live. Formats are docum
   (`Resolved::cell_streamer`) keep the cells in view, and a doorway further, loaded.
   `cargo xtask assets check` fails when a scene draws an asset none of its groups load
   (`cargo xtask assets group <asset> <group>` moves it), and checks each tier's RAM.
-  Versions 1–5 migrate to 6 on save.
+  Versions 1–5 migrate to 6 on save. The `TRINO_SCENE` player loads them too, and its
+  cells' as its camera sees them.
 
 ### A level in several files: `parts` (scene v17, issue #337, ADR 0105)
 
@@ -114,7 +115,7 @@ digit).
     model: Some((path: "models/tree", material: Some("materials/leaf"))),
     platforms: (
         n64: Some((model: Some("models/tree-low"), material: Some("materials/leaf-flat"), scale: Some((0.9, 0.9, 0.9)))),
-        n3ds: Some((visible: Some(false))),     // hidden there (subtree too)
+        n3ds: Some((visible: Some(false))),     // not drawn there (subtree too), still solid
         // pc: Some((disabled: true)),          // not on PC at all: no draw, collider or node
     ),
 ),
@@ -122,6 +123,10 @@ digit).
 
 - `model` / `material` replace the `model` component's; `scale` replaces the scale of this
   entity's own model (or instanced prefab) — its children keep theirs.
+- **`visible: Some(false)` hides the look alone**: the collider, trigger, character, props and
+  cells stay, as a node without a model. `disabled` removes the entity. The entity's own
+  `visible: false` (the hierarchy's eye) leaves it out of every platform. Ask a platform's
+  collision with `cargo xtask physics check|query --platform n64`.
 - **Variants are a look.** The collider keeps the PC model's bounds and scale (gameplay is
   the same on every target); only `disabled` removes it.
 - Who resolves them: the editor's Game view (its N64/3DS/PC profile), Play here,
@@ -129,7 +134,11 @@ digit).
   the `[scenes.*]` bake of each platform (`bake_scene_for`).
 - `cargo xtask scene check` resolves every scene for each platform and fails when a
   platform draws a model the manifest doesn't bake for it (`platforms = ["pc"]`): give the
-  entity a variant for that console.
+  entity a variant for that console. Only the platforms of `trino.toml [project]
+  platforms` are checked (all of them in a folder without a `trino.toml`).
+- It also warns when the scene's camera, or a camera entity, is inside a solid collider or
+  under a surface it then does not see (a terrain from below). `--json` prints the scenes,
+  errors and warnings.
 - In the editor: Inspector › **Platforms** (PC / N64 / 3DS columns; "= PC" is "same as
   PC"; the N64 column shows the variant's estimated N64 time per draw).
 
@@ -213,7 +222,8 @@ rules in mind:
   its center draws nothing. A big receiver box above the floor (a bridge's collider)
   catches every shadow under it: give such entities a tight collider or no `receive`.
   `cargo xtask scene budget` prints each platform's `shadows:` line (casters, blobs,
-  planar, mapped, over budget, receivers).
+  planar, mapped, over budget, receivers; blobs and planar are the ones drawn from the
+  scene's camera, the rest are counted as drawing none).
 - **Coplanar surfaces z-fight.** Give a mark's material `decal: true` (ADR 0066). Water can't
   be a decal: keep it several cm above the ground (the N64's 16-bit z); the showcase pond sits
   at 10 cm.
@@ -386,7 +396,7 @@ props: Some((
   `find` sees them). Inside a prefab instance the path goes through the instance and the
   prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
   instance, `.` its root. `""` is unset. An unknown name, an ambiguous one, an entity the scene
-  does not export (sprite-only, hidden, or left out on a platform) is an error, and reads as
+  does not export (sprite-only, hidden by its own `visible: false`, left out with `disabled`, or hidden there with nothing to simulate) is an error, and reads as
   unset (element by element in a list) wherever a tool shows the scene anyway; `scene check`,
   the bake and `scene export` refuse it. Inside a prefab write `./x`, never a path from the
   scene root (it would point every instance at one entity: an error naming the prefab).

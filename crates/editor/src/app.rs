@@ -1379,20 +1379,25 @@ impl App {
             wgpu::Queue::clone(&render_state.queue),
         );
 
+        // The watchers' threads wake the window: an idle one draws no frame
+        // until it gets input, and would show a changed file only then.
         // Asset pipeline watcher: masters → rebake → changed handles.
         let (tx, asset_events) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
         let watcher = pipeline::watch::watch(
             project.assets_dir(),
             pipeline::Platform::Pc,
             project.baked_dir(),
             move |changed| {
                 let _ = tx.send(changed);
+                wake.request_repaint();
             },
         )
         .expect("failed to start asset watcher");
 
         // Text sources: scenes, prefabs, materials, the platformer level.
         let (ftx, file_events) = std::sync::mpsc::channel();
+        let wake = ctx.clone();
         let mut file_watcher = notify_debouncer_full::new_debouncer(
             std::time::Duration::from_millis(200),
             None,
@@ -1408,6 +1413,7 @@ impl App {
                         .collect();
                     if !paths.is_empty() {
                         let _ = ftx.send(paths);
+                        wake.request_repaint();
                     }
                 }
             },

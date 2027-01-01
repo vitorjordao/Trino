@@ -84,6 +84,29 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
+  drew the change at its next input. The file watchers ask for the frame; an idle editor still
+  draws none.
+- **The scene player (`TRINO_SCENE`) loads the scene's asset groups** (GitHub #381): what it
+  `requires`, and its cells' as they come into view. A grouped model drew nothing there.
+- **`cargo xtask scene budget` counts the blob and planar shadows the frame draws** (GitHub
+  #381). A caster with no receiver under it (a slope) or whose shadow is out of sight was
+  counted, and on the N64 charged, though the consoles draw nothing for it. `--json` has
+  `shadows.undrawn`.
+- **A variant's `visible: Some(false)` takes an entity's look, not its collider** (GitHub #381,
+  [ADR 0009](docs/adr/0009-platform-aware-authoring.md) §1: only `disabled` removes gameplay).
+  Until now the platform lost the collider, character, props and cells too, and a floor hidden on
+  the N64 let the player fall. What is hidden there now stays as a node without a model. To take
+  it all away as before, use `disabled: true`. An entity's own `visible: false` is unchanged: it
+  is out everywhere.
+- **`cargo xtask scene check` checks the platforms the project builds** (GitHub #381):
+  `trino.toml [project] platforms`, pc, n64 and 3ds without that field. A project for the PC and
+  the N64 is no longer asked for 3DS variants, and a model for `platforms = ["pc"]` needs no
+  `disabled` on the others. The editor's Problems tab follows. A folder without a `trino.toml`
+  (the engine's own) is checked for all.
+- **`cargo xtask scene shot` bakes only what changed** (GitHub #381). It baked every asset, and
+  measured every `auto` texture, at each call. It now skips an unchanged bake as the editor does;
+  `--json` says `"bake": "up to date"` or `"baked"`, and `TRINO_BAKE=full` bakes it all.
 - **A pipeline is built at its first use, not with its whole family** (PC and Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). The picture doesn't change. A
   renderer is made with two pipelines instead of some twenty, and a frame builds what it draws. A
@@ -271,6 +294,14 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **`cargo xtask scene check` says when a camera sees nothing of what it is under or in**
+  (GitHub #381): a warning names the entity whose surface the camera is below (a terrain from
+  underneath, the inside of a model) or whose solid collider it is inside. A camera over a
+  floor is taken to be in a room. `scene check --json` prints the scenes, errors and warnings
+  as JSON; the editor's Problems tab lists the warnings too.
+- **`cargo xtask physics check|query --platform pc|n64|3ds|web|n64_expanded|n3ds_new`** (GitHub
+  #381): the collision as that platform resolves and bakes it. `check` also names an entity whose
+  collider is on the PC and not on a console the project builds.
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the
   cells of portals, in one undo step, with the count in the log. An edit that would change what a

@@ -13,6 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
+use crate::products::{MeshSource, SourceMeshes};
 use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -147,6 +148,9 @@ pub struct Checker<'a> {
     root: &'a Path,
     lib: &'a Library,
     manifest: Option<Manifest>,
+    /// What the scenes resolve for: the builds the project lists
+    /// ([`crate::ship::built_platforms`]) and their hardware tiers.
+    targets: Vec<Target>,
     /// A kind's keys have one type in the whole project, not only in one
     /// scene.
     kinds: KindTypes,
@@ -453,10 +457,16 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        let built = crate::ship::built_platforms(root);
+        let targets = Target::EVERY
+            .into_iter()
+            .filter(|t| built.contains(&Platform::of(*t)))
+            .collect();
         let mut check = Checker {
             root,
             lib,
             manifest,
+            targets,
             kinds: KindTypes::default(),
             levels: None,
             asked: HashSet::new(),
@@ -726,6 +736,20 @@ impl<'a> Checker<'a> {
         });
     }
 
+    /// A camera inside a solid or under a surface it then does not see.
+    fn cameras(&self, scene: &Scene, r: &Resolved, found: &mut FileProblems) {
+        let assets = self.root.join("assets");
+        let meshes = self
+            .manifest
+            .as_ref()
+            .map(|m| SourceMeshes::new(&assets, Platform::Pc, m));
+        let meshes = meshes.as_ref().map(|m| m as &dyn MeshSource);
+        let wrong = crate::camera_check::problems(&scene.environment, r, self.lib, meshes);
+        for (at, w) in wrong {
+            found.say(Level::Warning, Some(at), w);
+        }
+    }
+
     /// `scene`, which `file` has or will have.
     pub fn scene(&mut self, file: &Path, scene: &Scene) {
         self.look(file);
@@ -754,7 +778,7 @@ impl<'a> Checker<'a> {
                 carried.extend(trino_scene::carried_problems(e, name))
             });
         });
-        for t in Target::EVERY.into_iter().filter(|t| *t != Target::Pc) {
+        for &t in self.targets.iter().filter(|t| **t != Target::Pc) {
             // Only what the platform's variants add to the PC's list.
             let there = resolve_for(scene, lib, 0.0, t);
             for (i, w) in there.warnings.iter().enumerate() {
@@ -784,9 +808,10 @@ impl<'a> Checker<'a> {
             found.out.last_mut().expect("just said").resolved = true;
         }
         if let Some(manifest) = &self.manifest {
-            platform_problems(scene, lib, manifest, &mut found);
-            product_problems(self.root, lib, manifest, &mut found);
+            platform_problems(scene, lib, manifest, &self.targets, &mut found);
+            product_problems(self.root, lib, manifest, &self.targets, &mut found);
         }
+        self.cameras(scene, &r, &mut found);
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
         }
@@ -817,14 +842,20 @@ impl<'a> Checker<'a> {
 
 /// Models a platform draws that its manifest does not bake for it (the
 /// draw would silently show nothing there).
-fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
+fn platform_problems(
+    scene: &Scene,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
     let mut said: HashSet<(Vec<usize>, String)> = HashSet::new();
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
-    for target in Target::EVERY {
+    for &target in targets {
         let r = resolve_for(scene, lib, 0.0, target);
         for item in &r.items {
             let levels = item.lod.iter().filter_map(|l| match &l.draw {
@@ -863,15 +894,21 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
 /// What a scene's products (issue #381) refuse, on each platform that makes
 /// some, from that platform's own meshes, baked here from the masters (no
 /// baked folder to be missing or stale).
-fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
-    use crate::products::{self, Request, SourceMeshes, Stages};
+fn product_problems(
+    root: &Path,
+    lib: &Library,
+    manifest: &Manifest,
+    targets: &[Target],
+    found: &mut FileProblems,
+) {
+    use crate::products::{self, Request, Stages};
     let path = found.places.file;
     let file = path.strip_prefix(root).unwrap_or(path);
     let file = file.to_string_lossy().into_owned();
     let assets = root.join("assets");
     let mut baked = BTreeMap::new();
     let mut said = HashSet::new();
-    for target in Target::EVERY {
+    for &target in targets {
         let resolved = resolve_for(found.scene, lib, 0.0, target);
         if !products::wanted(&resolved) {
             continue;

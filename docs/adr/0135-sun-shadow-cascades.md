@@ -33,7 +33,10 @@ uniforms and goldens (`cascades_off.rs` holds the pipeline counts and the two fr
 base engine drew). Everything below is built by the first frame that splits the map, or
 ahead by a warm-up: one that asks (`PrecompileRequest::with_cascades`, the runner's
 `RunConfig::warm_cascades`), or any warm-up once a frame's shadows asked for cascades, at
-this preset or another (`cascades: 0` on Low, raised to High by the player).
+this preset or another (`cascades: 0` on Low, raised to High by the player). The linear
+tier's cascade variants are many, and a warm-up takes them in only once such a frame had
+linear light: without that split the browsers' self-test compiled 16 and 12 more pipelines
+in one warm-up and its WebGPU run passed its time limit.
 
 ### 3. The splits and the fits (`trino_core::shadow_cascades`)
 
@@ -118,34 +121,42 @@ AMD Radeon Graphics (RADV RENOIR), Vulkan, 1920 x 1080, release build with the t
 one `trun --bench` run (January 2027).
 
 **The old street of #361** (`env/street`'s scene and assets, High, its `distance` of 60 m
-and 2048 maps, 4x MSAA), camera `street`. GPU frame in ms, median of 5 rounds (min to max),
-the variants in the other order every other round, the GPU clock between 1.26 and 1.60 GHz:
+and 2048 maps, linear light, 4x MSAA), camera `street`. GPU frame in ms. Three builds of 4
+passes of 2 rounds each were timed in turns (the committed shader and the two tried below);
+the table pools the rounds in which the GPU clock stayed at 1.3 GHz or more (16 of 24
+standing, 9 walking; the machine was loaded):
 
 | | standing | walking |
 |---|---|---|
-| no shadows | 27.75 | 28.15 |
-| one map | 30.12 (30.00 to 30.53) | 30.44 (30.42 to 31.20) |
-| 2 maps | 32.01 (31.30 to 33.05) | 32.79 (31.67 to 33.64) |
-| 3 maps | 31.33 (30.89 to 31.98) | 31.90 (31.62 to 33.68) |
+| no shadows | 27.87 | 27.27 |
+| one map | 30.24 | 30.43 |
+| 3 maps | 30.55 | 32.35 |
+| the sun's shadow, one map | 2.42 | 2.96 |
+| the sun's shadow, 3 maps | 2.69 | 4.93 |
+| ratio | 1.11 | 1.66 |
 
-- The sun's shadow (frame with it minus frame without) goes from 2.4 ms to 3.6 ms standing
-  (1.5 times) and from 2.3 ms to 3.8 ms walking (1.6 times). On the whole frame 3 maps add
-  1.2 ms standing and 1.4 ms walking. **#379 asks for at most 1.5 times walking and about 1
-  time standing: not met.**
-- The map passes get cheaper (1.77 to 1.17 ms standing): the near map holds fewer casters.
-  The added time is in the scene pass, which reads the maps (15.60 to 17.45 ms). Where in
-  the read it goes was not investigated.
-- From the `birdseye` camera 3 maps cost 0.2 to 0.8 ms less than one (the near map holds
-  nothing there).
-- CPU (draws and `end_frame`) moves by 0.1 ms at most.
+- The two rows of "the sun's shadow" are medians of each round's frame with it minus frame
+  without. **#379 asks for at most 1.5 times walking and about 1 time standing: standing is
+  met (1.11), walking is not** (1.66 on the GPU frame; 1.49 on the wall time of the frame,
+  which also holds the CPU's part). 3 maps add 0.3 ms standing and 1.9 ms walking.
+- Standing, no map is drawn (one map draws 1.76 ms of them every frame); walking, about one
+  a frame.
+- What is left is in the scene pass, which reads the maps: 18.4 ms against 15.9 (standing)
+  and 18.6 against 16.4 (walking).
+- Tried for that read, and left out for no measured gain: a lookup that picks its map
+  first and filters outside any loop (scene pass 18.40 walking against 18.63, inside the
+  spread), and the same with a blend band of 10 % instead of 15 % (17.83 against 18.35
+  standing, but no gain in the frame and none walking).
+- CPU (draws and `end_frame`) moves by 0.4 ms at most.
 
-**A generated street** (`cascades_by_zone`: 220 m, no MSAA, linear light off), mean ms of
-two runs, walking at 3 m/s:
+**A generated street** (`cascades_by_zone`: 220 m, no MSAA, linear light off), mean ms,
+walking at 3 m/s:
 
 | | map passes | `shadow apply` | all GPU zones |
 |---|---|---|---|
-| one map | 0.21 | 1.15 to 1.21 | 3.71 to 3.86 |
-| 3 maps | 0.59 | 1.53 to 1.60 | 5.27 to 5.41 |
+| one map, walking | 0.21 | 1.14 | 3.69 |
+| 3 maps, walking | 0.58 | 1.62 | 5.40 |
+| 3 maps, standing | 0.01 | 1.67 | 4.38 |
 
 The 1080p walk of `a_walk_at_1080p_shows_what_fresh_maps_show` draws 1.02 maps a frame.
 

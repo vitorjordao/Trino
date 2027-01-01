@@ -332,8 +332,8 @@ shipping a 3D game first**, then by cost:
       (the preset chooses); the linear tier has no contact hardening (as with one map);
       underground foundation faces are left out once #370 marks them in the bake.
     - Cascades' cost on the street of #361 (ADR 0135, Measured): 3 maps make the sun's
-      shadow 1.5 times one map's standing and 1.6 times walking (+1.2 to +1.4 ms of
-      30 ms), over #379's target; the time is in the scene pass's read of the maps.
+      shadow 1.11 times one map's standing and 1.66 times walking (+1.9 ms of 30 ms),
+      over #379's 1.5 walking; the time is in the scene pass's read of the maps.
     - With one map, light leaks along creases (an eave against a wall): the offset and
       bias are a texel wide (ADR 0135, Consequences). The base composite also leaves the
       picture's top row and left column unshadowed.

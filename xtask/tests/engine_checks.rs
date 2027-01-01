@@ -300,10 +300,11 @@ fn the_linear_sky_step_probes_the_native_profile_only() {
 }
 
 /// The `cascades` step (ADR 0135): the native profile shows a shadow near
-/// and one far on both T&L paths; the console profiles have one map or none.
+/// and one far on both T&L paths, under the linear tier too; the console
+/// profiles have one map or none.
 #[test]
 fn the_cascades_step_probes_the_native_profile_only() {
-    use castle64::selftest::{DynamicProbe, cascades};
+    use castle64::selftest::{DynamicProbe, cascades, cascades_frame, check_cascades};
     let save_dir = tempfile::tempdir().unwrap();
     for profile in [SimProfile::Native, SimProfile::N64, SimProfile::N3ds] {
         let Some((mut renderer, _)) = pc_target(profile, save_dir.path()) else {
@@ -317,6 +318,14 @@ fn the_cascades_step_probes_the_native_profile_only() {
         for gpu in [true, false] {
             renderer.set_hw_tnl(gpu);
             assert_eq!(cascades(&mut renderer), Ok(want), "GPU path {gpu}");
+            if profile == SimProfile::Native {
+                for _ in 0..3 {
+                    cascades_frame(&mut renderer, true);
+                }
+                let size = renderer.internal_size();
+                let read = |x, y| trino_core::Renderer::read_pixel(&mut renderer, x, y);
+                assert_eq!(check_cascades(size, read), Ok(true), "linear, GPU {gpu}");
+            }
         }
     }
 }

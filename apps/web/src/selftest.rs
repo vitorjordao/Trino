@@ -92,6 +92,9 @@ const LAMP_SHADOWS: [&str; castle64::selftest::LAMP_SHADOW_FRAMES.len()] =
     ["lamp shadow", "lamp shadow kept", "lamp shadow drawn again"];
 /// The sun's cascades over far maps kept in the atlas (ADR 0135).
 const CASCADES: &str = "cascades";
+/// The same under the linear tier, drawn last: its pipelines are built by
+/// the frame itself.
+const CASCADES_LINEAR: &str = "cascades linear";
 /// The golden frames' size (the Web profile's starting picture).
 pub const GOLDEN: (u32, u32) = (640, 480);
 /// Simulation time per animation frame for the long stages (ms).
@@ -773,8 +776,7 @@ impl Run {
                     let request = PrecompileRequest::EVERYTHING
                         .with_linear(LinearPasses::default().with_lamp_shadows())
                         .with_linear_blend(LinearBlend::ALL)
-                        .with_precision(precision)
-                        .with_cascades();
+                        .with_precision(precision);
                     let jobs = host.renderer.precompile(&request).total;
                     js::log(&format!(
                         "TRINO_STEP:linear blend precompile {precision:?} jobs={jobs}"
@@ -890,7 +892,7 @@ impl Run {
                         reads.push((name, Some(host.renderer.start_read_offscreen())));
                     }
                     for _ in 0..3 {
-                        castle64::selftest::cascades_frame(&mut host.renderer);
+                        castle64::selftest::cascades_frame(&mut host.renderer, false);
                         built_ahead(&host.renderer, CASCADES, &mut self.failed);
                     }
                     let drawn = host.renderer.frame_times().cascades_drawn;
@@ -902,6 +904,8 @@ impl Run {
                     reads.push((CASCADES, Some(host.renderer.start_read_offscreen())));
                     castle64::linear_sky::linear_sky_frame(&mut host.renderer);
                     reads.push((LINEAR_SKY, Some(host.renderer.start_read_offscreen())));
+                    castle64::selftest::cascades_frame(&mut host.renderer, true);
+                    reads.push((CASCADES_LINEAR, Some(host.renderer.start_read_offscreen())));
                     host.renderer.set_internal_size(saved.0, saved.1);
                     host.renderer.set_msaa(msaa);
                     return Flow::Continue;
@@ -932,7 +936,7 @@ impl Run {
                                 Ok(false) => self.failed = Some(format!("{name}: no pixels")),
                                 Err(e) => self.failed = Some(format!("{name}: {e}")),
                             }
-                        } else if *name == CASCADES {
+                        } else if *name == CASCADES || *name == CASCADES_LINEAR {
                             match castle64::selftest::check_cascades((w, h), pixel) {
                                 Ok(true) => {
                                     js::log(&format!("TRINO_STEP:{name} probed on a read back"))

@@ -882,6 +882,9 @@ pub struct PcRenderer {
     /// A frame's shadows asked for cascades, at this preset or another: a
     /// warm-up takes their pipelines in.
     cascades_asked: bool,
+    /// And under the linear tier, whose variants are many more: a warm-up
+    /// takes those in only then.
+    cascades_lit: bool,
     /// The composites over cascades, by samples and color format.
     cascade_maps: Vec<shadow_map::CascadeMap>,
     /// The parts of the casters, the sun's and the lamps', that their textures
@@ -3462,6 +3465,7 @@ impl PcRenderer {
             sun_casters: Default::default(),
             cascade_atlas: None,
             cascades_asked: false,
+            cascades_lit: false,
             cascade_maps: Vec::new(),
             map_cuts: Vec::new(),
             sprite_rev: 0,
@@ -4142,7 +4146,6 @@ impl PcRenderer {
         };
         for &(mut request) in &self.asked {
             request.linear_blend = request.linear_blend.or(self.blend_drawn);
-            request.cascades |= self.cascades_asked;
             all.all_settings |= request.all_settings;
             all.toon |= request.toon;
             all.cascades |= request.cascades;
@@ -4382,7 +4385,9 @@ impl PcRenderer {
                 jobs.push(J::Ao(true));
             }
         }
-        if self.caps.shadow_tier == ShadowTier::Map && request.cascades {
+        let cascades = request.cascades || self.cascades_asked;
+        let lit_cascades = request.cascades || self.cascades_lit;
+        if self.caps.shadow_tier == ShadowTier::Map && cascades {
             if self.cascade_atlas.is_none() {
                 jobs.push(J::CascadeAtlas);
             }
@@ -4546,7 +4551,7 @@ impl PcRenderer {
                     ms,
                 };
                 if (maps.lamps && !marks)
-                    || (maps.cascades && !request.cascades)
+                    || (maps.cascades && !lit_cascades)
                     || (hdr && !post)
                     || (ms && !want_ms)
                 {
@@ -4581,7 +4586,7 @@ impl PcRenderer {
                     Some(maps) => {
                         light.is_some()
                             && (!maps.lamps || marks)
-                            && (!maps.cascades || request.cascades)
+                            && (!maps.cascades || lit_cascades)
                     }
                 };
                 let blends = linear_blend.is_some_and(|b| b.scene);
@@ -4620,6 +4625,8 @@ impl PcRenderer {
         use blend::Part;
         use precompile::{Effect, JobKind as J};
         let lit = request.linear.filter(|_| self.caps.linear_light);
+        let cascades = request.cascades || self.cascades_asked;
+        let lit_cascades = request.cascades || self.cascades_lit;
         for (hdr, ms) in [(false, false), (false, true), (true, false), (true, true)] {
             if (hdr && !post) || (ms && !want_ms) {
                 continue;
@@ -4633,7 +4640,7 @@ impl PcRenderer {
                 let terms = linear::Terms::asked(l);
                 let marks = l.lamp_shadows && self.caps.max_shadowed_lights > 0;
                 for maps in linear::Maps::ALL {
-                    let wanted = (!maps.lamps || marks) && (!maps.cascades || request.cascades);
+                    let wanted = (!maps.lamps || marks) && (!maps.cascades || lit_cascades);
                     parts.push((wanted, Part::Linear(terms, maps)));
                 }
             }
@@ -4666,7 +4673,7 @@ impl PcRenderer {
                     ),
                     (
                         Effect::Cascades,
-                        self.caps.shadow_tier == ShadowTier::Map && request.cascades,
+                        self.caps.shadow_tier == ShadowTier::Map && cascades,
                         self.cascade_maps
                             .iter()
                             .any(|c| c.is_for(ms, over.float) && c.has_over()),
@@ -12877,6 +12884,16 @@ impl Renderer for PcRenderer {
         self.flush();
         self.free_doomed_textures();
         self.times.submit_us += micros(t0);
+        if !self.cascades_lit
+            && self.linear.is_some()
+            && self.caps.shadow_tier == ShadowTier::Map
+            && self.shadow_game.is_some_and(|s| s.cascades != 1)
+        {
+            self.cascades_lit = true;
+            if !self.asked.is_empty() {
+                self.follow_ups = 2;
+            }
+        }
         self.warm_step();
         let built = self
             .pipe_entry

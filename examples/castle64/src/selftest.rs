@@ -5102,7 +5102,7 @@ pub fn cascades(renderer: &mut dyn Renderer) -> Result<DynamicProbe, &'static st
         return Ok(DynamicProbe::NoneHere);
     }
     for _ in 0..3 {
-        cascades_frame(renderer);
+        cascades_frame(renderer, false);
     }
     let size = (caps.screen_width.into(), caps.screen_height.into());
     Ok(
@@ -5132,7 +5132,7 @@ const CASCADES_PROBES: [(Vec3, Vec3); 2] = [
 /// A floor under two sheets, one near and one far, each throwing its shadow
 /// aside of itself, with three cascades.
 #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-pub fn cascades_frame(renderer: &mut dyn Renderer) {
+pub fn cascades_frame(renderer: &mut dyn Renderer, linear: bool) {
     use trino_core::{DynVertex, DynamicMesh, Mat34};
     let quad = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)]
         .map(|(x, z)| DynVertex::new(Vec3::new(x, 0.0, z), Vec3::new(0.0, 1.0, 0.0), Color::WHITE));
@@ -5145,6 +5145,9 @@ pub fn cascades_frame(renderer: &mut dyn Renderer) {
         ambient: 0.4,
         ..Light::DEFAULT
     });
+    if linear {
+        renderer.set_linear_light(Some(&trino_core::lit::LinearLight::DEFAULT));
+    }
     renderer.set_shadows(Some(&ShadowSettings {
         distance: 60.0,
         cascades: 3,

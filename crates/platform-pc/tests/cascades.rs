@@ -1235,28 +1235,39 @@ fn the_linear_tier_is_the_core_s_visibility() {
 }
 
 /// A game whose cascades are the preset's, on a preset of one map, then
-/// raised: the warm-up took their pipelines in, and no frame compiles.
+/// raised: the warm-up took their pipelines in, and no frame compiles. With
+/// the linear tier too.
 #[test]
 fn cascades_asked_of_a_frame_are_warmed() {
     let _gpu = gpu();
-    let Some(mut r) = headless() else { return };
-    let blocks = street();
-    upload(&mut r, &blocks);
-    r.precompile(&PrecompileRequest::EVERYTHING.blocking());
-    let preset = settings(0);
-    draw(&mut r, &blocks, Shot::with(Some(&preset)));
-    assert_eq!(r.frame_times().cascades_drawn, 0, "one map on this preset");
-    for _ in 0..2000 {
-        draw(&mut r, &blocks, Shot::with(Some(&preset)));
-        if r.precompile_status().is_done() {
-            break;
+    for linear in [false, true] {
+        let Some(mut r) = headless() else { return };
+        let blocks = street();
+        upload(&mut r, &blocks);
+        let mut request = PrecompileRequest::EVERYTHING;
+        if linear {
+            request = request.with_linear(Default::default());
         }
-        std::thread::sleep(std::time::Duration::from_millis(5));
+        r.precompile(&request.blocking());
+        let shot = |shadows| Shot {
+            linear,
+            ..Shot::with(shadows)
+        };
+        let preset = settings(0);
+        draw(&mut r, &blocks, shot(Some(&preset)));
+        assert_eq!(r.frame_times().cascades_drawn, 0, "one map on this preset");
+        for _ in 0..4000 {
+            draw(&mut r, &blocks, shot(Some(&preset)));
+            if r.precompile_status().is_done() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert!(r.precompile_status().is_done());
+        draw(&mut r, &blocks, shot(Some(&settings(3))));
+        let t = r.frame_times();
+        assert_eq!((t.cascades_drawn, t.pipelines), (3, 0), "linear {linear}");
     }
-    assert!(r.precompile_status().is_done());
-    draw(&mut r, &blocks, Shot::with(Some(&settings(3))));
-    let t = r.frame_times();
-    assert_eq!((t.cascades_drawn, t.pipelines), (3, 0));
 }
 
 /// A sheet of holes in a far map, and a see-through pane that takes shadows

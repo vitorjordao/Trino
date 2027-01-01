@@ -799,6 +799,8 @@ impl Run {
                     for g in &story_groups()[..3] {
                         host.platform.load_group(*g);
                     }
+                    // (And the decals' corner: a frame of it is kept below.)
+                    host.platform.load_group(castle64::selftest::DECALS_GROUP);
                     self.stage = Stage::StoryWarm(0);
                 }
             }
@@ -806,12 +808,15 @@ impl Run {
                 *frames += 1;
                 host.pump_groups();
                 let states = story_groups().map(|g| host.platform.group_state(g));
+                let corner = host.platform.group_state(castle64::selftest::DECALS_GROUP);
                 let panels = &states[..3];
                 if panels.contains(&trino_core::LoadState::Failed) || *frames > GROUP_WAIT_FRAMES {
                     self.fail(format!(
                         "story golden: its bundles did not come ({panels:?})"
                     ));
-                } else if panels.iter().all(|s| *s == trino_core::LoadState::Ready) {
+                } else if panels.iter().all(|s| *s == trino_core::LoadState::Ready)
+                    && corner == trino_core::LoadState::Ready
+                {
                     self.stage = Stage::Golden(Vec::new());
                 }
             }

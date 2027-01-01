@@ -1,0 +1,428 @@
+//! Surface palettes (issue #367, ADR 0123) through the bake: the `TPAL`
+//! table and its layers on the PC and the Web, `SURF` from a model's
+//! surface attributes or its second color set, the consoles' mean colors
+//! and tint slots, and the messages.
+
+mod common;
+
+use std::path::{Path, PathBuf};
+
+use common::*;
+use trino_asset_pipeline::record::BakeMode;
+use trino_asset_pipeline::texture::bc::{BcFormat, BlockSprite};
+use trino_asset_pipeline::texture::ktx2;
+use trino_asset_pipeline::{
+    LoadedAssets, ModelOptions, Platform, bake_all, bake_model, bake_recorded, load_dir,
+};
+use trino_core::palette::SurfacePalette;
+use trino_core::{Color, Mesh, asset_id};
+
+const SIDE: u32 = 16;
+
+/// Vertex `k` sits at x = k, so a baked vertex names its source vertex.
+/// Surfaces: 0 plaster, 1 brick.
+const ENTRIES: [u8; 6] = [0, 0, 1, 1, 0, 1];
+const DIRT: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0];
+const OCCLUSION: [f32; 6] = [1.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+
+/// Two triangles listed high vertices first (the bake renumbers them), white
+/// `COLOR_0`. `attributes` writes `_ENTRY`, `_DIRT` and `_OCCL`; `color1`
+/// writes the same as a second color set.
+fn write_wall(path: &Path, attributes: bool, color1: bool) {
+    let mut g = Gltf::new();
+    let positions: Vec<f32> = (0..6)
+        .flat_map(|k| [k as f32, (k % 2) as f32, 0.0])
+        .collect();
+    let p = g.f32s("VEC3", &positions);
+    let n = g.f32s("VEC3", &[0.0, 0.0, 1.0].repeat(6));
+    let white = g.f32s("VEC4", &[1.0; 24]);
+    let i = g.u16s("SCALAR", &[5, 3, 4, 0, 1, 2]);
+    let mut extra = String::new();
+    if attributes {
+        let e = g.f32s("SCALAR", &ENTRIES.map(|e| e as f32));
+        let d = g.f32s("SCALAR", &DIRT);
+        let o = g.f32s("SCALAR", &OCCLUSION);
+        extra += &format!(r#", "_ENTRY": {e}, "_DIRT": {d}, "_OCCL": {o}"#);
+    }
+    if color1 {
+        let colors: Vec<f32> = (0..6)
+            .flat_map(|k| [OCCLUSION[k], ENTRIES[k] as f32 * 16.0 / 255.0, DIRT[k], 1.0])
+            .collect();
+        let c = g.f32s("VEC4", &colors);
+        extra += &format!(r#", "COLOR_1": {c}"#);
+    }
+    g.write(
+        path,
+        &format!(
+            r#""scene": 0, "scenes": [{{"nodes": [0]}}], "nodes": [{{"mesh": 0}}],
+"meshes": [{{"primitives": [{{"attributes":
+  {{"POSITION": {p}, "NORMAL": {n}, "COLOR_0": {white}{extra}}}, "indices": {i}}}]}}]"#
+        ),
+    );
+}
+
+const PLASTER: [u8; 4] = [200, 180, 160, 255];
+const BRICK: [u8; 4] = [160, 60, 40, 255];
+
+const PALETTE: &str = r##"(
+    version: 1,
+    span_m: 1.5,
+    entries: [
+        (name: "plaster", color: "sprites/plaster", tint: "walls",
+         normal: "sprites/flat_n", orm: "sprites/orm", height: "sprites/h"),
+        (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh", gloss: 0.5),
+    ],
+    tints: [(name: "walls", color: "#e8d9b0")],
+    dirt: "sprites/dirt",
+    vary: (brightness: 0.1),
+)"##;
+
+/// A project with one palette and the walls that name it.
+fn project(dir: &Path) -> PathBuf {
+    let root = dir.join("assets");
+    let sprite = |name: &str, color: [u8; 4]| {
+        write_png(
+            &root.join(format!("shared/sprites/{name}.png")),
+            SIDE,
+            SIDE,
+            color,
+        );
+    };
+    sprite("plaster", PLASTER);
+    sprite("brick", BRICK);
+    sprite("brick_nrh", [100, 150, 200, 250]);
+    sprite("flat_n", [120, 130, 255, 255]);
+    sprite("orm", [255, 90, 0, 255]);
+    sprite("h", [60, 60, 60, 255]);
+    // Black dirt, fully there.
+    sprite("dirt", [0, 0, 0, 255]);
+    write_wall(&root.join("shared/models/wall.gltf"), true, false);
+    write_wall(&root.join("shared/models/witcher.gltf"), false, true);
+    write_wall(&root.join("shared/models/plain.gltf"), false, false);
+    std::fs::create_dir_all(root.join("surfaces")).unwrap();
+    std::fs::write(root.join("surfaces/town.palette.ron"), PALETTE).unwrap();
+    std::fs::write(root.join("manifest.toml"), manifest("")).unwrap();
+    root
+}
+
+fn manifest(extra: &str) -> String {
+    let only = [
+        "plaster",
+        "brick",
+        "brick_nrh",
+        "flat_n",
+        "orm",
+        "h",
+        "dirt",
+    ]
+    .map(|n| format!("[sprites.{n}]\nfile = \"sprites/{n}.png\"\npalette_only = true\n"))
+    .concat();
+    format!(
+        "version = 1\n{only}\
+         [palettes.town]\nfile = \"surfaces/town.palette.ron\"\n\
+         [models.wall]\nfile = \"models/wall.gltf\"\npalette = \"surfaces/town\"\n\
+         [models.witcher]\nfile = \"models/witcher.gltf\"\npalette = \"surfaces/town\"\n\
+         surf = \"color1\"\n\
+         [models.plain]\nfile = \"models/plain.gltf\"\n{extra}"
+    )
+}
+
+fn bake(root: &Path, dir: &Path, platform: Platform) -> LoadedAssets {
+    let out = dir.join(format!("{platform:?}"));
+    bake_all(root, platform, &out).unwrap_or_else(|e| panic!("{e}"));
+    load_dir(&out, None).unwrap()
+}
+
+fn blob<'a>(loaded: &'a LoadedAssets, logical: &str) -> &'a [u8] {
+    let id = asset_id(logical);
+    let found = loaded.blobs.iter().find(|b| b.id == id);
+    &found.unwrap_or_else(|| panic!("no blob {logical}")).bytes
+}
+
+fn model<'a>(loaded: &'a LoadedAssets, name: &str) -> &'a trino_asset_pipeline::LoadedModel {
+    let id = asset_id(&format!("models/{name}"));
+    loaded.models.iter().find(|m| m.id == id).expect("a model")
+}
+
+/// `(source vertex, surface values or None, color, slot)` of a baked model.
+fn vertices(tmdl: &[u8]) -> Vec<(usize, Option<[u8; 4]>, Color, u8)> {
+    let mesh = Mesh::from_tmdl(tmdl).unwrap();
+    (0..mesh.vertex_count)
+        .map(|i| {
+            (
+                mesh.position(i).x as usize,
+                mesh.surf(i),
+                mesh.color(i),
+                mesh.slot(i),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn the_pc_bake_writes_the_table_and_every_layer() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+
+    let palette = SurfacePalette::parse(blob(&loaded, "surfaces/town")).unwrap();
+    assert_eq!(
+        (palette.len(), palette.layers(), palette.size()),
+        (2, 2, (SIDE, SIDE))
+    );
+    assert_eq!(palette.span_m(), 1.5);
+    assert_eq!(palette.vary().brightness, 0.1);
+    assert_eq!(palette.tints()[0], Color::rgb(0xe8, 0xd9, 0xb0));
+    assert_eq!(palette.tints()[1], Color::WHITE);
+    assert_eq!(palette.dirt().unwrap().0, asset_id("surfaces/town/dirt"));
+    let dirt = BlockSprite::parse(blob(&loaded, "surfaces/town/dirt")).unwrap();
+    assert_eq!((dirt.width, dirt.height), (SIDE, SIDE));
+    let plaster = palette.entry(0).unwrap();
+    // A solid image's mean is its color.
+    assert_eq!(plaster.mean, Color::rgb(200, 180, 160));
+    assert_eq!((plaster.tint, plaster.gloss), (1, 1.0));
+    assert_eq!(palette.entry(1).unwrap().tint, 0);
+    assert_eq!(palette.entry(1).unwrap().gloss, 0.5);
+
+    // Normal x and y, roughness from the ORM's green, height.
+    for (layer, texel) in [(0, [120u8, 130, 90, 60]), (1, [100, 150, 200, 250])] {
+        let id = palette.maps_layer(layer).unwrap().0;
+        assert_eq!(id, asset_id(&format!("surfaces/town/maps/{layer}")));
+        let file = blob(&loaded, &format!("surfaces/town/maps/{layer}"));
+        let sprite = BlockSprite::parse(file).expect("a TBCS layer");
+        assert_eq!((sprite.width, sprite.height), (SIDE, SIDE));
+        assert_eq!(sprite.format, BcFormat::Bc7);
+        assert!(sprite.traits.chain.is_some(), "layers carry mips");
+        assert_eq!(
+            sprite.blocks.len() as u64,
+            BcFormat::Bc7.chain_bytes(SIDE, SIDE)
+        );
+        let mut first = [0u8; 16 * 4];
+        bcdec_rs::bc7(&sprite.blocks[..16], &mut first, 16);
+        for c in 0..4 {
+            assert!(
+                first[c].abs_diff(texel[c]) <= 2,
+                "layer {layer}: {:?} for {texel:?}",
+                &first[..4]
+            );
+        }
+    }
+    assert!(
+        loaded.sprites.is_empty(),
+        "a `palette_only` sprite is not baked as a sprite"
+    );
+}
+
+#[test]
+fn a_one_surface_palette_has_two_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    std::fs::write(
+        root.join("surfaces/town.palette.ron"),
+        r##"(version: 1, entries: [(name: "plaster", color: "sprites/plaster")],
+             color_format: "BC1")"##,
+    )
+    .unwrap();
+    std::fs::remove_file(root.join("shared/models/wall.gltf")).unwrap();
+    for name in ["wall", "witcher"] {
+        write_wall(
+            &root.join(format!("shared/models/{name}.gltf")),
+            false,
+            false,
+        );
+    }
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let palette = SurfacePalette::parse(blob(&loaded, "surfaces/town")).unwrap();
+    assert_eq!(palette.layers(), 2);
+    assert_eq!(palette.color_layer(0), palette.color_layer(1));
+    let color = blob(&loaded, "surfaces/town/color/0");
+    assert_eq!(BlockSprite::parse(color).unwrap().format, BcFormat::Bc1);
+}
+
+#[test]
+fn the_web_bake_writes_ktx2_layers() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Web);
+    assert!(SurfacePalette::parse(blob(&loaded, "surfaces/town")).is_ok());
+    for layer in ["color/0", "color/1", "maps/0", "maps/1"] {
+        let info = ktx2::parse(blob(&loaded, &format!("surfaces/town/{layer}"))).unwrap();
+        assert_eq!((info.width, info.height), (SIDE, SIDE), "{layer}");
+        assert_eq!(info.mode, trino_asset_pipeline::texture::Ktx2Mode::Uastc);
+    }
+}
+
+#[test]
+fn surface_values_bake_into_surf_through_the_reordering() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    for name in ["wall", "witcher"] {
+        let mut moved = 0;
+        for (i, (source, surf, color, slot)) in
+            vertices(&model(&loaded, name).tmdl).into_iter().enumerate()
+        {
+            moved += usize::from(source != i);
+            let want = [
+                ENTRIES[source],
+                (DIRT[source] * 255.0) as u8,
+                (OCCLUSION[source] * 255.0) as u8,
+            ];
+            let surf = surf.expect("a palette model has SURF");
+            assert_eq!(surf[..3], want, "{name}: source vertex {source}");
+            // The PC keeps the painted color; no slot.
+            assert_eq!((color, slot), (Color::WHITE, 0), "{name}");
+        }
+        assert!(moved > 0, "the bake reordered vertices");
+    }
+    assert!(
+        vertices(&model(&loaded, "plain").tmdl)
+            .iter()
+            .all(|v| v.1.is_none()),
+        "a model without a palette has no SURF"
+    );
+}
+
+/// The color a console's vertex takes: the surface's mean, darkened by the
+/// (black) dirt and the occlusion.
+fn console_color(source: usize) -> Color {
+    let mean = [PLASTER, BRICK][ENTRIES[source] as usize];
+    if DIRT[source] > 0.0 || OCCLUSION[source] == 0.0 {
+        return Color::rgb(0, 0, 0);
+    }
+    Color::rgb(mean[0], mean[1], mean[2])
+}
+
+#[test]
+fn a_console_takes_mean_colors_and_tint_slots() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let pc = bake(&root, dir.path(), Platform::Pc);
+    let n64 = bake(&root, dir.path(), Platform::N64);
+    assert!(
+        !n64.blobs.iter().any(|b| b.logical.starts_with("surfaces/")),
+        "a console holds no palette"
+    );
+    for name in ["wall", "witcher"] {
+        let twin = model(&pc, name).graded.as_deref().expect("a console twin");
+        for tmdl in [&model(&n64, name).tmdl[..], twin] {
+            for (source, surf, color, slot) in vertices(tmdl) {
+                assert_eq!(surf, None, "{name}: no SURF on a console");
+                assert_eq!(color, console_color(source), "{name}: vertex {source}");
+                // Plaster is in the first tint group, brick in none.
+                let want = u8::from(ENTRIES[source] == 0);
+                assert_eq!(slot, want, "{name}: vertex {source}");
+            }
+        }
+    }
+    assert!(model(&pc, "plain").graded.is_none());
+}
+
+#[test]
+fn a_model_without_a_palette_bakes_as_without_any() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let loaded = bake(&root, dir.path(), Platform::Pc);
+    let alone = bake_model(
+        &root.join("shared/models/plain.gltf"),
+        &ModelOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(model(&loaded, "plain").tmdl, alone);
+    // And a palette's surface attributes are ignored without one.
+    let wall = bake_model(
+        &root.join("shared/models/wall.gltf"),
+        &ModelOptions::default(),
+    )
+    .unwrap();
+    assert!(!Mesh::from_tmdl(&wall).unwrap().has_surf());
+}
+
+#[test]
+fn a_changed_texture_bakes_the_palette_and_the_console_colors_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let out = dir.path().join("pc");
+    let bake = || {
+        bake_recorded(&root, Platform::Pc, &out, 2, BakeMode::Changed)
+            .unwrap_or_else(|e| panic!("{e}"));
+        load_dir(&out, None).unwrap()
+    };
+    let mean = |a: &LoadedAssets| {
+        let p = SurfacePalette::parse(blob(a, "surfaces/town")).unwrap();
+        p.entry(0).unwrap().mean
+    };
+    let before = bake();
+    assert_eq!(mean(&before), Color::rgb(200, 180, 160));
+    write_png(
+        &root.join("shared/sprites/plaster.png"),
+        SIDE,
+        SIDE,
+        [10, 20, 30, 255],
+    );
+    let after = bake();
+    assert_eq!(mean(&after), Color::rgb(10, 20, 30));
+    let twin = model(&after, "wall").graded.as_deref().unwrap();
+    assert!(vertices(twin).iter().any(|v| v.2 == Color::rgb(10, 20, 30)));
+}
+
+fn error(root: &Path, dir: &Path) -> String {
+    bake_all(root, Platform::Pc, &dir.join("out"))
+        .expect_err("the bake fails")
+        .to_string()
+}
+
+#[test]
+fn the_messages_name_what_is_wrong() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = project(dir.path());
+    let palette = |text: &str| {
+        std::fs::write(root.join("surfaces/town.palette.ron"), text).unwrap();
+    };
+
+    // A vertex names a surface the palette does not have.
+    palette(r##"(version: 1, entries: [(name: "plaster", color: "sprites/plaster")])"##);
+    let e = error(&root, dir.path());
+    assert!(e.contains("models/wall"), "{e}");
+    assert!(e.contains("1 (3 vertices)"), "{e}");
+    assert!(e.contains("it has 1 (0 to 0)"), "{e}");
+
+    // A texture of another size names its entry.
+    palette(PALETTE);
+    write_png(
+        &root.join("shared/sprites/brick.png"),
+        SIDE * 2,
+        SIDE * 2,
+        BRICK,
+    );
+    let e = error(&root, dir.path());
+    assert!(e.contains("entries[1] `brick` color"), "{e}");
+    assert!(e.contains("32×32") && e.contains("16×16"), "{e}");
+
+    // The file's own values.
+    palette(r##"(version: 1, entries: [(name: "a", color: "plaster", tint: "roof")])"##);
+    let e = error(&root, dir.path());
+    assert!(e.contains("entries[0].color is `plaster`"), "{e}");
+    assert!(e.contains("entries[0].tint `roof`"), "{e}");
+
+    // The manifest's.
+    palette(PALETTE);
+    for (extra, said) in [
+        (
+            "[models.bad]\nfile = \"models/plain.gltf\"\npalette = \"surfaces/none\"\n",
+            "palette `surfaces/none`",
+        ),
+        (
+            "[models.bad]\nfile = \"models/plain.gltf\"\nsurf = \"color1\"\n",
+            "surf needs `palette`",
+        ),
+        (
+            "[models.bad]\nfile = \"models/plain.gltf\"\ntexture = \"sprites/brick\"\n",
+            "`palette_only`",
+        ),
+    ] {
+        std::fs::write(root.join("manifest.toml"), manifest(extra)).unwrap();
+        let e = error(&root, dir.path());
+        assert!(e.contains(said), "{said}: {e}");
+    }
+}

@@ -142,6 +142,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "tpal"
+path = "fuzz_targets/tpal.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tlut"
 path = "fuzz_targets/tlut.rs"
 test = false

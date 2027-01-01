@@ -433,6 +433,25 @@ pub struct MeshData {
     /// Per-vertex welded smooth normals (`[nx, ny, nz]` snorm `i8`) -> `TOON`
     /// with `TOON_FLAG_NORMALS` (PC and Web only, opt-in `outline_normals`).
     pub toon_normals: Vec<[i8; 3]>,
+    /// Surface values per vertex of a model with a palette (`[entry, dirt,
+    /// occlusion, free]`, issue #367) -> `SURF` (PC and Web only). Empty
+    /// without one.
+    pub surf: Vec<[u8; 4]>,
+    /// Where `surf` was read from (`model inspect`).
+    pub surf_facts: SurfFacts,
+}
+
+/// Where a palette model's surface values came from, in vertices.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SurfFacts {
+    /// `_ENTRY` (and `_DIRT`, `_OCCL`, `_WET`) or `_SURF`.
+    pub attributes: usize,
+    /// `COLOR_1` (`surf = "color1"`).
+    pub color1: usize,
+    /// Nothing: entry 0, no dirt, no occlusion.
+    pub none: usize,
+    /// `COLOR_1` green values between two entries; the fraction is dropped.
+    pub fractions: usize,
 }
 
 /// One submesh of a [`MeshData`]: the triangles of one material.
@@ -591,6 +610,7 @@ impl MeshData {
         permute(&mut self.slots, &order);
         permute(&mut self.toon_attrs, &order);
         permute(&mut self.toon_normals, &order);
+        permute(&mut self.surf, &order);
         if let Some(skel) = &mut self.skeleton {
             permute(&mut skel.joint_of_vertex, &order);
         }
@@ -745,6 +765,9 @@ impl MeshData {
             for i in 0..base_v {
                 self.toon_normals.push(self.toon_normals[i]);
             }
+        }
+        if self.surf.len() == base_v {
+            self.surf.extend_from_within(..);
         }
         if let Some(skel) = &mut self.skeleton {
             skel.joint_of_vertex.reserve(base_v);
@@ -1158,6 +1181,20 @@ impl MeshData {
             section(&mut blob, b"TOON", &body);
         }
 
+        if !self.surf.is_empty() {
+            let v = self.positions.len();
+            if self.surf.len() != v {
+                return Err(format!(
+                    "{} surface values for {v} vertices",
+                    self.surf.len()
+                ));
+            }
+            let mut body = Vec::with_capacity(4 + v * 4);
+            body.extend_from_slice(&0u32.to_le_bytes());
+            body.extend_from_slice(self.surf.as_flattened());
+            section(&mut blob, b"SURF", &body);
+        }
+
         // Bounds over the bind pose and every sampled frame, evaluated by
         // the engine's own pose code (what the runtime will draw).
         let (center, radius, sub_spheres) = {
@@ -1439,6 +1476,11 @@ pub struct ModelOptions {
     /// Grade the vertex colors through this `TLUT` blob (the consoles'
     /// color grading, [`crate::lut`]), after the AO.
     pub grading: Option<Vec<u8>>,
+    /// The surface palette the model names (issue #367,
+    /// [`crate::palette`]): its surface values are read, and baked as
+    /// `SURF` or, for a console, into the vertex colors and slots (before
+    /// `grading`).
+    pub palette: Option<crate::palette::PaletteBake>,
     /// Mirror right-handed glTF geometry, skeleton and clips across X
     /// (`S = diag(-1, 1, 1)`, issue #171) so models match Blender in Trino's
     /// left-handed world. Default `false`. A fake object (`.prim.ron`) is
@@ -1489,6 +1531,7 @@ impl Default for ModelOptions {
             smooth: false,
             ao: None,
             grading: None,
+            palette: None,
             root_motion: Vec::new(),
             events: Default::default(),
             anim_compression: None,
@@ -1658,6 +1701,9 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
     if let Some(ao) = &opts.ao {
         crate::ao::bake_vertex_ao(&mut data, ao);
     }
+    if let Some(palette) = &opts.palette {
+        apply_palette(&mut data, palette).map_err(|e| err(&e))?;
+    }
     if let Some(blob) = &opts.grading {
         let lut = trino_core::Lut::parse(blob).map_err(|e| err(&format!("grading: {e:?}")))?;
         crate::lut::grade_mesh(&mut data, &lut);
@@ -1685,6 +1731,69 @@ pub fn bake_model(path: &Path, opts: &ModelOptions) -> Result<Vec<u8>, String> {
         data.toon_normals.clear();
     }
     data.encode().map_err(|e| err(&e))
+}
+
+/// Check a palette model's surface values against the palette and, for a
+/// console, fold them into the vertex colors and color slots.
+fn apply_palette(data: &mut MeshData, palette: &crate::palette::PaletteBake) -> Result<(), String> {
+    let v = data.positions.len();
+    // A fake object has no attributes: entry 0.
+    if data.surf.is_empty() {
+        data.surf = vec![[0, 0, 255, 0]; v];
+        data.surf_facts.none = v;
+    }
+    if data.surf.len() != v {
+        return Err(format!(
+            "{} surface values for {v} vertices",
+            data.surf.len()
+        ));
+    }
+    let mut missing = std::collections::BTreeMap::new();
+    for s in &data.surf {
+        if s[0] >= palette.entries {
+            *missing.entry(s[0]).or_insert(0usize) += 1;
+        }
+    }
+    if !missing.is_empty() {
+        let list: Vec<String> = missing
+            .iter()
+            .map(|(e, n)| format!("{e} ({n} vertices)"))
+            .collect();
+        return Err(format!(
+            "vertices name surfaces the palette does not have: {}; it has {} (0 to {})",
+            list.join(", "),
+            palette.entries,
+            palette.entries - 1
+        ));
+    }
+    if let Some(console) = &palette.console {
+        data.slots.clear();
+        data.slots.reserve(v);
+        for (color, surf) in data.colors.iter_mut().zip(&data.surf) {
+            let (c, slot) = console.apply(*color, *surf);
+            *color = c;
+            data.slots.push(slot);
+        }
+        data.surf.clear();
+    }
+    Ok(())
+}
+
+/// Where a palette model's surface values come from (`model inspect`).
+pub fn surf_facts(path: &Path, opts: &ModelOptions) -> Result<SurfFacts, String> {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let mut data = if name.ends_with(".prim.ron") {
+        crate::primitive::Primitive::load(path)?.build()
+    } else {
+        load_gltf(path, opts)?
+    };
+    if data.surf.is_empty() {
+        data.surf_facts.none = data.positions.len();
+    }
+    Ok(data.surf_facts)
 }
 
 /// A master's triangles as the bake reads them (glTF node transforms
@@ -2189,16 +2298,42 @@ fn read_slots<'s>(
     buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
     count: usize,
 ) -> Result<Vec<u8>, String> {
-    use gltf::accessor::{DataType, Dimensions, Iter};
-    let Some(acc) = primitive.get(&gltf::Semantic::Extras("SLOT".into())) else {
+    let Some(vals) = read_whole_numbers(primitive, "SLOT", "slot", buf, count)? else {
         return Ok(vec![0; count]);
     };
+    vals.iter()
+        .map(|&v| {
+            let r = v.round();
+            if (0.0..=MAX_SLOT as f64).contains(&r) {
+                Ok(r as u8)
+            } else {
+                Err(format!("`_SLOT` value {v} is out of range 0..={MAX_SLOT}"))
+            }
+        })
+        .collect()
+}
+
+/// A scalar custom attribute holding a whole number per vertex (`_SLOT`,
+/// `_ENTRY`), as stored; `None` when the primitive has none.
+fn read_whole_numbers<'s>(
+    primitive: &gltf::Primitive,
+    extra: &str,
+    what: &str,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Option<Vec<f64>>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras(extra.into())) else {
+        return Ok(None);
+    };
     if acc.dimensions() != Dimensions::Scalar {
-        return Err("`_SLOT` must be a SCALAR attribute (one slot per vertex)".into());
+        return Err(format!(
+            "`_{extra}` must be a SCALAR attribute (one {what} per vertex)"
+        ));
     }
     if acc.count() != count {
         return Err(format!(
-            "`_SLOT` has {} values for {count} vertices",
+            "`_{extra}` has {} values for {count} vertices",
             acc.count()
         ));
     }
@@ -2216,17 +2351,99 @@ fn read_slots<'s>(
         DataType::I16 => ints::<i16>(acc, buf),
         DataType::U32 => ints::<u32>(acc, buf),
     }
-    .ok_or("`_SLOT` accessor has no readable data")?;
-    vals.iter()
-        .map(|&v| {
-            let r = v.round();
-            if (0.0..=MAX_SLOT as f64).contains(&r) {
-                Ok(r as u8)
-            } else {
-                Err(format!("`_SLOT` value {v} is out of range 0..={MAX_SLOT}"))
-            }
-        })
-        .collect()
+    .ok_or_else(|| format!("`_{extra}` accessor has no readable data"))?;
+    Ok(Some(vals))
+}
+
+/// A surface entry number as a byte; a vertex names one of 16.
+fn entry_number(v: f64, from: &str) -> Result<u8, String> {
+    let r = v.round();
+    if (0.0..=15.0).contains(&r) {
+        Ok(r as u8)
+    } else {
+        Err(format!("`{from}` entry {v} is out of range 0..=15"))
+    }
+}
+
+/// `_SURF` as a four-component attribute: entry (a whole number), then
+/// dirt, occlusion and the free value in 0..=1 (floats) or 0..=255 (bytes).
+fn read_surf_vector<'s>(
+    primitive: &gltf::Primitive,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    count: usize,
+) -> Result<Option<Vec<[u8; 4]>>, String> {
+    use gltf::accessor::{DataType, Dimensions, Iter};
+    let Some(acc) = primitive.get(&gltf::Semantic::Extras("SURF".into())) else {
+        return Ok(None);
+    };
+    if acc.dimensions() != Dimensions::Vec4 || acc.count() != count {
+        return Err(format!(
+            "`_SURF` must be a VEC4 attribute (entry, dirt, occlusion, free) of {count} vertices"
+        ));
+    }
+    let unit = |v: f32| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    let out: Option<Vec<Result<[u8; 4], String>>> = match acc.data_type() {
+        DataType::F32 => Iter::<[f32; 4]>::new(acc, buf).map(|it| {
+            it.map(|[e, d, o, w]| Ok([entry_number(e as f64, "_SURF")?, unit(d), unit(o), unit(w)]))
+                .collect()
+        }),
+        DataType::U8 => Iter::<[u8; 4]>::new(acc, buf).map(|it| {
+            it.map(|[e, d, o, w]| Ok([entry_number(e as f64, "_SURF")?, d, o, w]))
+                .collect()
+        }),
+        _ => return Err("`_SURF` holds floats or bytes".into()),
+    };
+    let out = out.ok_or("`_SURF` accessor has no readable data")?;
+    out.into_iter().collect::<Result<_, _>>().map(Some)
+}
+
+/// A primitive's surface values: `_ENTRY` with `_DIRT`, `_OCCL` and `_WET`,
+/// else `_SURF`, else `COLOR_1` (`color1`, red occlusion, green entry in 16
+/// steps of 16, blue dirt), else entry 0.
+fn read_surf<'s>(
+    primitive: &gltf::Primitive,
+    buf: impl Clone + Fn(gltf::Buffer) -> Option<&'s [u8]>,
+    color1: Option<Vec<[u8; 4]>>,
+    count: usize,
+    facts: &mut SurfFacts,
+) -> Result<Vec<[u8; 4]>, String> {
+    if let Some(entries) = read_whole_numbers(primitive, "ENTRY", "entry", buf.clone(), count)? {
+        let dirt = read_toon_scalar(primitive, "DIRT", 0, buf.clone(), count)?;
+        let occlusion = read_toon_scalar(primitive, "OCCL", 255, buf.clone(), count)?;
+        let free = read_toon_scalar(primitive, "WET", 0, buf, count)?;
+        facts.attributes += count;
+        return entries
+            .iter()
+            .enumerate()
+            .map(|(i, &e)| Ok([entry_number(e, "_ENTRY")?, dirt[i], occlusion[i], free[i]]))
+            .collect();
+    }
+    if let Some(surf) = read_surf_vector(primitive, buf, count)? {
+        facts.attributes += count;
+        return Ok(surf);
+    }
+    if let Some(colors) = color1 {
+        if colors.len() != count {
+            return Err(format!(
+                "`COLOR_1` has {} values for {count} vertices",
+                colors.len()
+            ));
+        }
+        facts.color1 += count;
+        return Ok(colors
+            .into_iter()
+            .map(|[r, g, b, _]| {
+                let entry = ((g as u16 + 8) >> 4).min(15) as u8;
+                // One step of a byte is rounding, not a blend.
+                if g.abs_diff(entry * 16) > 1 {
+                    facts.fractions += 1;
+                }
+                [entry, b, r, 0]
+            })
+            .collect());
+    }
+    facts.none += count;
+    Ok(vec![[0, 0, 255, 0]; count])
 }
 
 /// Read a per-vertex `0..=1` float or `0..=255` byte scalar custom attribute
@@ -2536,6 +2753,21 @@ fn load_gltf(path: &Path, opts: &ModelOptions) -> Result<MeshData, String> {
                 .map_err(|e| err(&e))?;
             let prim_line = read_toon_scalar(&primitive, "LINE", 255, buf, prim_pos.len())
                 .map_err(|e| err(&e))?;
+            if let Some(palette) = &opts.palette {
+                let color1: Option<Vec<[u8; 4]>> = reader
+                    .read_colors(1)
+                    .filter(|_| palette.color1)
+                    .map(|c| c.into_rgba_u8().collect());
+                let surf = read_surf(
+                    &primitive,
+                    buf,
+                    color1,
+                    prim_pos.len(),
+                    &mut data.surf_facts,
+                )
+                .map_err(|e| err(&e))?;
+                data.surf.extend(surf);
+            }
 
             // Joint per vertex.
             if rigged {

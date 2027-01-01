@@ -171,6 +171,11 @@ pub struct Manifest {
     /// Logical paths are `luts/<name>`.
     #[serde(default)]
     pub luts: BTreeMap<String, BlobDecl>,
+    /// Surface palettes (issue #367, `crate::palette`): the surfaces one
+    /// material holds. Logical paths are `surfaces/<name>`; `file` is
+    /// relative to `assets/` (`surfaces/<name>.palette.ron`).
+    #[serde(default)]
+    pub palettes: BTreeMap<String, PaletteDecl>,
     /// Tuning tables (issue #184, `crate::tuning`): RON files written as
     /// Rust constants and, with `live = true`, baked for the PC to
     /// `tuning/<name>` blobs a running game follows.
@@ -196,6 +201,18 @@ pub struct Manifest {
     /// without one.
     #[serde(skip)]
     pub left_out: crate::profile::LeftOut,
+}
+
+/// One `[palettes.<name>]` table.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PaletteDecl {
+    /// The `.palette.ron`, relative to `assets/`.
+    pub file: String,
+    /// Where this asset came from (`crate::origin`, issue #403). Read by
+    /// tools only: never affects baked bytes or the bake record.
+    #[serde(default)]
+    pub origin: crate::origin::OriginField,
 }
 
 #[derive(Debug, Deserialize)]
@@ -368,6 +385,17 @@ pub struct ModelDecl {
     /// triangles (rigid joints kept); ignored on PC and Web.
     #[serde(default)]
     pub outline_hull: Option<crate::model::OutlineHullDecl>,
+    /// A surface palette (`surfaces/<name>`, issue #367): each vertex names
+    /// one of its entries (`_ENTRY`, or `COLOR_1` with `surf = "color1"`),
+    /// baked into the PC's and the Web's `SURF`. The consoles get each
+    /// entry's mean color in the vertex colors and its tint group in `SLOT`.
+    #[serde(default)]
+    pub palette: Option<String>,
+    /// `"color1"`: read entry, dirt and occlusion from the glTF's second
+    /// color set (red occlusion, green entry, blue dirt) when it has no
+    /// `_ENTRY`. Needs `palette`.
+    #[serde(default)]
+    pub surf: Option<String>,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -492,6 +520,11 @@ pub struct SpriteDecl {
     /// mask on an opaque surface. Needs `mipmaps = true`.
     #[serde(default)]
     pub mip_alpha: Option<String>,
+    /// Only feeds surface palettes (issue #367): not baked as a sprite on
+    /// any platform, so its pixels don't take memory twice and a large
+    /// master never reaches a console.
+    #[serde(default)]
+    pub palette_only: bool,
     /// Where this sprite came from (`crate::origin`, issue #403). Read by
     /// tools only: never affects baked bytes or the bake record.
     #[serde(default)]
@@ -734,6 +767,7 @@ impl Manifest {
         }
         manifest
             .check_grading()
+            .and_then(|_| manifest.check_palettes())
             .map_err(|e| format!("{}: {e}", path.display()))?;
         manifest
             .check_groups()
@@ -792,6 +826,76 @@ impl Manifest {
 }
 
 impl Manifest {
+    /// Models name declared palettes, and a `palette_only` sprite is named
+    /// by nothing that draws it.
+    fn check_palettes(&self) -> Result<(), String> {
+        for name in self.palettes.keys() {
+            if name.is_empty() || name.contains('/') {
+                return Err(format!(
+                    "`palettes.{name}`: a palette's name has no `/` and is not empty"
+                ));
+            }
+        }
+        let only = |sprite: &str| {
+            sprite
+                .strip_prefix("sprites/")
+                .is_some_and(|n| self.sprites.get(n).is_some_and(|d| d.palette_only))
+        };
+        for (name, m) in &self.models {
+            if let Some(p) = &m.palette
+                && !p
+                    .strip_prefix("surfaces/")
+                    .is_some_and(|n| self.palettes.contains_key(n))
+            {
+                return Err(format!(
+                    "`models/{name}`: palette `{p}` is not a palette of the manifest \
+                     (`surfaces/<name>`)"
+                ));
+            }
+            if let Some(s) = &m.surf {
+                if s != "color1" {
+                    return Err(format!("`models/{name}`: surf `{s}` (only `color1`)"));
+                }
+                if m.palette.is_none() {
+                    return Err(format!("`models/{name}`: surf needs `palette`"));
+                }
+            }
+            if m.palette.is_some() && !m.textures.is_empty() {
+                return Err(format!(
+                    "`models/{name}`: a palette model draws one base texture (`texture`), not \
+                     `textures` per material"
+                ));
+            }
+            if let Some(s) = m
+                .texture
+                .iter()
+                .chain(m.textures.values())
+                .find(|s| only(s))
+            {
+                return Err(format!(
+                    "`models/{name}`: `{s}` is `palette_only`: it is not baked as a sprite"
+                ));
+            }
+        }
+        for (name, d) in &self.sprites {
+            if let Some(icon) = &d.cvd_icon
+                && only(icon)
+            {
+                return Err(format!(
+                    "`sprites/{name}`: cvd_icon `{icon}` is `palette_only`: it is not baked as \
+                     a sprite"
+                ));
+            }
+            if d.palette_only && (d.cvd_icon.is_some() || !d.groups.is_empty()) {
+                return Err(format!(
+                    "`sprites/{name}`: a `palette_only` sprite has no `groups` and no `cvd_icon`: \
+                     nothing draws it"
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Every `grading` names a declared LUT; `bake_grading` is on scenes
     /// only.
     fn check_grading(&self) -> Result<(), String> {

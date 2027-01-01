@@ -340,7 +340,8 @@ pub fn plan_of_the_rest(
         )?;
         Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
     };
-    for name in manifest.sprites.keys() {
+    // A `palette_only` sprite is not baked; its palette is counted below.
+    for (name, _) in manifest.sprites.iter().filter(|(_, d)| !d.palette_only) {
         let logical = format!("sprites/{name}");
         add(
             &logical,
@@ -348,6 +349,14 @@ pub fn plan_of_the_rest(
             MemoryCategory::Textures,
             texture(&logical)?,
         );
+    }
+    // A surface palette's arrays (issue #367): the PC and the Web hold them.
+    if matches!(platform, Platform::Pc | Platform::Web) {
+        for name in manifest.palettes.keys() {
+            let logical = format!("surfaces/{name}");
+            let bytes = crate::palette::texture_bytes(assets_root, &manifest, platform, &logical)?;
+            add(&logical, "palette", MemoryCategory::Textures, bytes);
+        }
     }
     for (name, decl) in &manifest.fonts {
         let logical = format!("fonts/{name}");
@@ -392,8 +401,11 @@ pub fn plan_of_the_rest(
             Some(_) => {}
         }
         let source = crate::resolve_source(assets_root, platform, &decl.file)?;
-        let blob = crate::bake_model(&source, &decl.options_for(platform, name))
+        let mut opts = decl.options_for(platform, name);
+        opts.palette = manifest
+            .palette_bake(assets_root, platform, decl)
             .map_err(|e| format!("`{logical}`: {e}"))?;
+        let blob = crate::bake_model(&source, &opts).map_err(|e| format!("`{logical}`: {e}"))?;
         if let Some(b) = crate::model::tmdl_bounds(&blob) {
             bounds.insert(logical.clone(), b);
         }

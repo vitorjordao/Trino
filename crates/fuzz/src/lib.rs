@@ -179,6 +179,13 @@ pub const TARGETS: &[Target] = &[
         seeds: Seeds::Committed,
     },
     Target {
+        name: "tpal",
+        formats: &["TPAL"],
+        run: c::tpal,
+        max_len: 1 << 10,
+        seeds: Seeds::Committed,
+    },
+    Target {
         name: "tlut",
         formats: &["TLUT"],
         run: c::tlut,
@@ -342,6 +349,7 @@ pub const TARGETS: &[Target] = &[
             "i18n RON",
             "achievements RON",
             "tuning RON",
+            "palette RON",
         ],
         run: host_targets::ron,
         max_len: 1 << 15,

@@ -67,6 +67,7 @@ pub fn tmdl(data: &[u8]) {
         keep(mesh.normal(i));
         keep(mesh.color(i));
         keep(mesh.slot(i));
+        keep(mesh.surf(i));
         keep(mesh.joint_of_vertex(i));
         keep(mesh.blend_of(i));
         keep(mesh.wide_raw(i));
@@ -1094,6 +1095,21 @@ pub fn tfac(data: &[u8]) {
     face.life(false);
     face.look_ahead();
     face.update(&rig, &head, 0.05);
+}
+
+/// TPAL: every surface and layer of a palette.
+pub fn tpal(data: &[u8]) {
+    let Ok(p) = trino_core::palette::SurfacePalette::parse(data) else {
+        return;
+    };
+    keep((p.size(), p.span_m(), p.blend(), p.dirt_scale(), p.vary()));
+    keep((p.dirt(), p.tints()));
+    for i in 0..=p.len() {
+        keep(p.entry(i));
+    }
+    for i in 0..=p.layers() {
+        keep((p.color_layer(i), p.maps_layer(i)));
+    }
 }
 
 /// TLUT: the grade, applied to a few colors.

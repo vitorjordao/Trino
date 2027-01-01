@@ -162,6 +162,24 @@ pub fn generated_host() -> Vec<(&'static str, String, Vec<u8>)> {
         "zeros".to_string(),
         trino_asset_pipeline::lz4::compress(&[0u8; 2000]),
     ));
+    // The table of a surface palette (issue #367), as the bake writes it.
+    {
+        use trino_asset_pipeline::palette;
+        const PALETTE: &str = r##"(version: 1, entries: [
+            (name: "plaster", color: "sprites/plaster", tint: "walls"),
+            (name: "brick", color: "sprites/brick", maps: "sprites/brick_nrh"),
+        ], tints: [(name: "walls", color: "#e8d9b0")], dirt: "sprites/dirt")"##;
+        let def = trino_scene::palette::PaletteDef::from_ron(PALETTE).expect("a palette");
+        let textures = palette::Textures {
+            width: 4,
+            height: 4,
+            color: vec![vec![200; 64]; 2],
+            maps: vec![vec![128; 64]; 2],
+            dirt: Some((4, 4, vec![90; 64])),
+        };
+        let blob = palette::blob("surfaces/seed", &def, &textures);
+        out.push(("tpal", "two".to_string(), blob));
+    }
     // A sprite as its BC blocks alone (issue #309), which only a package's bake
     // writes: the PC loader's kind byte, then a mipmapped `TBCS` file.
     {

@@ -50,6 +50,7 @@ pub mod library;
 pub mod liquid;
 mod listed;
 pub mod material;
+pub mod palette;
 pub mod physics;
 pub mod platform;
 pub mod prefab;

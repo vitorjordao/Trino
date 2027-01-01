@@ -135,6 +135,7 @@ impl FontDecl {
             groups: self.groups.clone(),
             cvd_icon: None,
             grading: None,
+            palette_only: false,
             origin: crate::origin::OriginField::default(),
         }
     }

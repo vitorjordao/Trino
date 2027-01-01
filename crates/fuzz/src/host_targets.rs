@@ -206,6 +206,7 @@ pub fn ron(data: &[u8]) {
     keep(s::services::lock_from_text(t));
     keep(s::access::PalettesDef::from_ron(t).is_ok());
     keep(s::physics::PhysicsSettings::from_ron(t).is_ok());
+    keep(s::palette::PaletteDef::from_ron(t).is_ok());
     keep(s::anim::AnimGraphDef::from_ron(t).is_ok());
     keep(s::anim::ScriptDef::from_ron(t).is_ok());
     if let Ok(d) = s::tuning::TuningDef::from_ron(t) {

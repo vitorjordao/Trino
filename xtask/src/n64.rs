@@ -237,6 +237,10 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
     let mut groups = crate::console_groups::GroupIndex::new(Platform::N64);
 
     for (name, decl) in &manifest.sprites {
+        // A surface palette's texture only: a console has the colors.
+        if decl.palette_only {
+            continue;
+        }
         let logical = format!("sprites/{name}");
         let id = trino_core::asset_id(&logical);
         let source = resolve_source(&root.join("assets"), Platform::N64, &decl.file)?;
@@ -393,6 +397,7 @@ pub fn bake_assets(p: &Project, test_mode: bool) -> Result<(), String> {
         // TMDL is portable: same blob on every platform, no container tool;
         // a `grading` LUT is baked into its colors here (issue #64).
         let mut opts = decl.options_for(Platform::N64, name);
+        opts.palette = manifest.palette_bake(&root.join("assets"), Platform::N64, decl)?;
         opts.grading = manifest.console_grading(
             &root.join("assets"),
             Platform::N64,

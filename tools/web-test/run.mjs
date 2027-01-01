@@ -49,6 +49,33 @@ const page_query = opt("--page", null);
 const shot = opt("--shot", null);
 const timeoutMs = Number(process.env.TRINO_WEB_TIMEOUT || 900) * 1000;
 
+// How long each of the self-test's steps took, from its `TRINO_STEP:` lines:
+// a step lasts until the line of another. A line that starts with the step's
+// own name (`save recovery 2/7`, `ribbon hash=..`) is still that step.
+function stepTimes() {
+  const total = new Map();
+  let now = null;
+  const close = () => {
+    if (now) total.set(now.name, (total.get(now.name) || 0) + Date.now() - now.at);
+    now = null;
+  };
+  return {
+    mark(text) {
+      const line = /TRINO_STEP:([^\n]*?)(?: color:#.*)?$/.exec(text);
+      const name = line && line[1].trim();
+      if (!name || (now && `${name} `.startsWith(`${now.name} `))) return;
+      close();
+      now = { name, at: Date.now() };
+    },
+    // In seconds, the slowest first.
+    seconds() {
+      close();
+      const all = [...total].sort((a, b) => b[1] - a[1]);
+      return Object.fromEntries(all.map(([name, ms]) => [name, Math.round(ms / 100) / 10]));
+    },
+  };
+}
+
 // Keep the value `__trino.info[key]` has and every one it takes from now on
 // (the page writes it only when it changes). Calling again starts over.
 const watch = (page, key) =>
@@ -561,6 +588,7 @@ for (const run of plan) {
   const started = Date.now();
   const r = { name: run.name, browser: run.browser, backend: run.backend, pass: false };
   const log = [];
+  const steps = stepTimes();
   let browser;
   try {
     browser = await engines[run.browser].launch({
@@ -584,7 +612,10 @@ for (const run of plan) {
     r.version = browser.version();
     const context = await browser.newContext({ viewport: { width: 800, height: 600 }, deviceScaleFactor: 1 });
     const page = await context.newPage();
-    page.on("console", (m) => log.push(`[${m.type()}] ${m.text()}`));
+    page.on("console", (m) => {
+      log.push(`[${m.type()}] ${m.text()}`);
+      steps.mark(m.text());
+    });
     page.on("pageerror", (e) => log.push(`[pageerror] ${e.message}`));
     // The tabs the page opens (`Platform::open_url`, issue #200). The address
     // answers from here: the harness's server has no such file.
@@ -955,10 +986,13 @@ for (const run of plan) {
   }
   r.ms = Date.now() - started;
   fs.writeFileSync(path.join(dir, "console.log"), log.join("\n") + "\n");
+  r.steps = steps.seconds();
   const verdict = r.pass ? "PASS" : r.skipped ? "SKIP" : "FAIL";
   console.log(`[web-test] ${run.name} (${r.version || "?"}): ${verdict} in ${(r.ms / 1000).toFixed(1)} s` +
     (r.info ? ` · ${r.info.adapter || ""} · textures ${r.info.texture_target || "?"}` : "") +
     (r.error ? ` · ${r.error}` : ""));
+  const slow = Object.entries(r.steps).slice(0, 10).map(([name, t]) => `${name} ${t} s`);
+  if (slow.length) console.log(`[web-test] ${run.name}: slowest steps: ${slow.join(", ")}`);
   if (r.audio_codecs) console.log(`[web-test] ${run.name}: ${r.audio_codecs}`);
   for (const l of r.audio_lines || []) console.log(`[web-test] ${run.name}: ${l}`);
   results.runs.push(r);

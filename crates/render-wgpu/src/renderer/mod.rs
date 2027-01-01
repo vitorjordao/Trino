@@ -12760,6 +12760,7 @@ impl Renderer for PcRenderer {
     fn set_lod_fade(&mut self, fade: Option<trino_core::LodFade>) -> bool {
         let fades = self.profile.is_native();
         self.fading = Fading::of(fade.filter(|_| fades));
+        self.view.set_share(self.fading.share());
         fades
     }
 

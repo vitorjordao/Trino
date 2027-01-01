@@ -21,7 +21,7 @@ use trino_core::render3d::{
 use trino_core::{AmbientOcclusion, Color, Mat34, Mesh, ModelParams, Vec3};
 
 use super::batch::{Segment, TexKey, TriKind};
-use super::cut::{self, Cut};
+use super::cut::{self, Cut, Share};
 use super::gpu_tnl::{self, Faces};
 use super::{OFFSCREEN_FORMAT, PcRenderer, TriVertex, ao, depth_as_float, pipes, surface};
 
@@ -34,13 +34,15 @@ const PLAIN: &str = include_str!("debug_view_plain.wgsl");
 const MAPS: &str = include_str!("debug_view_maps.wgsl");
 
 /// The first alpha a blended draw shows in a view: a tenth.
-const SHOWS: u32 = 26;
+const SHOWS: u8 = 26;
 
 /// What a draw says of itself while a view is on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ViewNote {
     /// [`LodTag::slot`].
     slot: u8,
+    /// The first alpha it shows, if it blends ([`Views::set_share`]).
+    pub shows: u8,
     /// Its vertices are its triangles' corners, three each: the edges need
     /// to tell them apart.
     pub corners: bool,
@@ -62,12 +64,13 @@ pub fn tag(params: &ModelParams, note: ViewNote, painted: bool, water: Option<u3
 pub const CALL: u32 = (1 << 19) - 1;
 
 /// `ViewVary::tag.y` of a draw that leaves `cut` out: some of its texels, and
-/// the pixels the other level has while its detail changes (ADR 0132).
-pub fn cut_tag(opaque: bool, cut: Option<Cut>) -> u32 {
+/// the pixels the other level has while its detail changes (ADR 0132). One
+/// that blends leaves out what is under `shows` ([`ViewNote::shows`]).
+pub fn cut_tag(opaque: bool, cut: Option<Cut>, shows: u8) -> u32 {
     (match (opaque, cut) {
         (true, None) => 0,
         (true, Some(cut)) => cut.bits() as u32,
-        (false, _) => SHOWS,
+        (false, _) => shows as u32,
     }) << 19
 }
 
@@ -83,6 +86,8 @@ pub struct ViewTri {
     tint: Color,
     /// The camera's place.
     eye: Vec3,
+    /// [`ViewNote::shows`].
+    shows: u8,
     what: What,
 }
 
@@ -109,6 +114,7 @@ impl ViewTri {
             tag: 0,
             tint: Color::WHITE,
             eye: Vec3::ZERO,
+            shows: SHOWS,
             what: What::Surface,
         }
     }
@@ -116,6 +122,7 @@ impl ViewTri {
     pub fn card(tri: &ScreenTri, note: ViewNote) -> ViewTri {
         ViewTri {
             tag: tag(&ModelParams::DEFAULT, note, false, None),
+            shows: note.shows,
             ..ViewTri::of(tri)
         }
     }
@@ -190,6 +197,7 @@ pub fn trace(ctx: &TnlContext, scratch: &mut SurfaceScratch, d: &Traced, out: &m
             tag,
             tint: if d.linear { p.tint } else { Color::WHITE },
             eye: ctx.camera().eye,
+            shows: d.note.shows,
             ..ViewTri::of(&tri)
         });
     });
@@ -248,7 +256,7 @@ impl ViewVertex {
             pos: v.pos,
             depth: [v.depth, v.w],
             uv: v.uv,
-            tag: [0, cut_tag(false, None)],
+            tag: [0, cut_tag(false, None, SHOWS)],
             ..ViewVertex::NOWHERE
         }
     }
@@ -261,6 +269,8 @@ pub struct Views {
     /// This frame's: what was asked when it began.
     now: DebugView,
     lod: LodTag,
+    /// The first alpha that what blends shows now.
+    shows: u8,
     /// Beside the batch's pending triangles, as long as the last draw that
     /// said something.
     pending: Vec<ViewTri>,
@@ -279,6 +289,7 @@ impl Default for Views {
             range: reference::DEFAULT_RANGE,
             now: DebugView::Off,
             lod: LodTag::BASE,
+            shows: SHOWS,
             pending: Vec::new(),
             verts: Vec::new(),
             gpu: None,
@@ -298,6 +309,7 @@ impl Views {
     pub fn begin_frame(&mut self) {
         self.now = self.asked;
         self.lod = LodTag::BASE;
+        self.shows = SHOWS;
         self.pending.clear();
         self.verts.clear();
         self.in_target = false;
@@ -323,6 +335,13 @@ impl Views {
         self.lod = lod;
     }
 
+    /// The draws from here on have this share of a change of detail. What
+    /// blends fades by its opacity then, and is shown by the one it had
+    /// before: the first alpha shown fades with it.
+    pub fn set_share(&mut self, share: Option<Share>) {
+        self.shows = share.map_or(SHOWS, |s| s.faded_alpha(SHOWS));
+    }
+
     /// A render target begins or ends: its picture is never drawn twice.
     pub fn target(&mut self, open: bool) {
         self.in_target = open;
@@ -334,6 +353,7 @@ impl Views {
     pub fn note(&self) -> Option<ViewNote> {
         self.on().then(|| ViewNote {
             slot: self.lod.slot(),
+            shows: self.shows,
             corners: self.now.kind() == ViewKind::Edge,
         })
     }
@@ -433,7 +453,7 @@ impl Views {
         };
         let tex = [mode | (card as u16) << 2, detail];
         // A card is cut whether it blends or not.
-        let cut = cut_tag(opaque || card, cut);
+        let cut = cut_tag(opaque || card, cut, t.shows);
         for i in 0..3 {
             let (w, n, c) = (t.world[i], t.normal[i], t.base[i]);
             self.verts.push(ViewVertex {
@@ -1325,6 +1345,7 @@ mod tests {
     fn a_tag_holds_what_the_shader_takes_out_of_it() {
         let note = ViewNote {
             slot: 4,
+            shows: SHOWS,
             corners: false,
         };
         let p = ModelParams {

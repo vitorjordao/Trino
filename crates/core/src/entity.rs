@@ -146,16 +146,6 @@ impl Entity {
         self.lod.pick_biased(self.model, d.dot(d), bias)
     }
 
-    /// Which level `pick` is of this entity ([`crate::Lods::tag_of`]; its
-    /// own model is the base).
-    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-    pub fn lod_tag(&self, pick: LodPick) -> crate::LodTag {
-        if pick.model().is_some() && pick.model() == self.model {
-            return crate::LodTag::BASE;
-        }
-        self.lod.tag_of(pick)
-    }
-
     pub fn has_tag(&self, tag: &str) -> bool {
         self.tags.contains(tag)
     }

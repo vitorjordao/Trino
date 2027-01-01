@@ -2125,7 +2125,7 @@ fn view_misc(key: &DrawKey<'_>, inst: &GpuInstance, note: ViewNote) -> [u32; 4] 
         | (key.linear.is_some() as u32) << 23;
     [
         x,
-        debug_view::cut_tag(key.pass == MeshPass::Opaque, cut),
+        debug_view::cut_tag(key.pass == MeshPass::Opaque, cut, note.shows),
         z & !0x0FFF_FF00 | held,
         w,
     ]

@@ -2307,7 +2307,9 @@ since #122.
     its prefabs. `tools/old_street_textures.py` fetches the CC0 texture sets. All in the asset group
     `old_street`, which only that scene requires; projects made from a demo don't get it.
   - **Pictures and numbers:** `cargo test -p xtask --test old_street_shots -- --ignored --nocapture`
-    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`.
+    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`:
+    every feature the street adopts moves them, so a branch leaves them alone and whoever merges the wave
+    blesses them once (ADR 0118 §6).
   - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
     Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
 
@@ -2629,6 +2631,9 @@ cargo test --workspace
   eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
   preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC
   (`compression = { pc = "none" }`: 15 s more).
+- **A test that bakes the engine's `assets/` does it through `xtask/tests/support/engine_assets.rs`:** one bake
+  for the whole binary, without the old street. `engine_checks` baked once for each of its tests, so what one
+  asset group adds to a bake was paid about 85 times.
 - **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
   ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
 - **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a

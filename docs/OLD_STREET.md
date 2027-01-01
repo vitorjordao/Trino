@@ -20,7 +20,26 @@ TRINO_STREET=pc:street,wall TRINO_STREET_SIZE=960x540 \
   cargo test -p xtask --test old_street_shots pictures -- --ignored --nocapture
 # the frame's time at 1080p High (run it alone on the machine)
 cargo test -p xtask --test old_street_shots numbers -- --ignored --nocapture
+# what the street adds to a clean bake: CPU time and bytes, PC and Web (minutes of CPU)
+cargo test -p xtask --test old_street_shots bake_cost -- --ignored --nocapture
 ```
+
+This page's own pictures come from the first command's, with ImageMagick 7:
+
+```sh
+cd target/evidence/old-street && M=../../../docs/media/old-street
+for c in street wall roof threshold inside birdseye; do
+  magick pc_$c.png -strip -quality 86 -sampling-factor 4:4:4 $M/pc_$c.jpg
+done
+magick montage 3ds_{street,roof,birdseye,threshold,inside,wall}.png \
+  -filter point -resize 400x240 -tile 3x -geometry 400x240+3+3 row_3ds.png
+magick montage n64_{street,roof,birdseye,threshold,inside,wall}.png \
+  -filter point -tile 3x -geometry 400x300+3+3 row_n64.png
+magick row_3ds.png row_n64.png -append -strip -quality 88 $M/consoles.jpg
+```
+
+The pictures and the goldens are blessed once per wave of the epic, by whoever merges it
+([ADR 0118](adr/0118-old-street.md) §6).
 
 `TRINO_SCENE=scenes/old-street.scene.ron` does not show the street today: the scene player uploads the
 boot assets and never asks for the groups of the scene's `requires` (read in the code, 2027-01-01).
@@ -47,8 +66,8 @@ outside, `inside` shows a light room with the street in the doorway.
 
 ## Numbers
 
-Draw calls and triangles are what `old_street_shots` counts at each camera; "asked" is the number of
-draws the scene makes before culling.
+Draw calls and triangles are what `old_street_shots` counts at each camera (`pictures`, `draws.md`); "asked" is
+the number of draws the scene makes before culling.
 
 | Camera | PC: asked | draw calls | triangles | 3DS: triangles | N64: triangles |
 |---|---|---|---|---|---|
@@ -100,8 +119,8 @@ What the file costs:
 
 | | |
 |---|---|
-| In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.2 MB of goldens and 2.1 MB of pictures |
-| On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains |
+| In the repository | 12.5 MB (11.9 MiB): texture sets 9.2, models 2.7, the consoles' small textures 0.4, prefabs and scene 0.2; besides, 1.0 MB of goldens and 2.1 MB of pictures |
+| On the PC | 12 textures, 6.1 MB of BC1/BC3 with their mip chains. In a bake folder 145 MB: 72.7 in loose files and 72.7 in the group's bundle, which is not compressed (ADR 0118 §4) |
 | On the 3DS | 12 textures at most 256², 1.5 MB with the models in RAM |
 | On the N64 | 12 CI4 textures at 64², 112 KB with the models in RAM |
 
@@ -120,6 +139,13 @@ functions of the distance along the street). One change of height, until the pic
 | Bake, what changed | 0.4 s |
 | Load the street's assets again | 0.9 s |
 | **From the saved script to the picture** | **about 3.5 s** |
+
+```sh
+# after a change of a height in `ground()` of tools/blender/old_street_layout.py
+time cargo xtask blender old-street --only street_ground
+# it prints the bake and the load; run it once before the change, so that only the ground bakes
+TRINO_STREET=pc:birdseye cargo test -p xtask --test old_street_shots pictures -- --ignored --nocapture
+```
 
 Two changes, one each way. The picture is the harness's, which starts again each time: a live reload was
 not timed, because the scene player does not load this scene's group. On a machine busy with other builds

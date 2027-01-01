@@ -5,11 +5,15 @@
 //! cargo test -p xtask --test old_street_shots -- --ignored --nocapture
 //! ```
 //!
-//! draws the scene's six cameras on the PC's native profile and on its N64
-//! and 3DS looks into `target/evidence/old-street/<platform>_<camera>.png`,
-//! and writes `numbers.md` beside them: draws, triangles, texture memory and
-//! the frame's time at 1080p on the High preset. For one picture while
-//! working: `TRINO_STREET=pc:street,wall` and `TRINO_STREET_SIZE=960x540`.
+//! writes into `target/evidence/old-street/`:
+//! - `pictures`: the scene's six cameras on the PC's native profile and on its
+//!   N64 and 3DS looks (`<platform>_<camera>.png`), and `draws.md`: draws and
+//!   triangles. For one picture while working: `TRINO_STREET=pc:street,wall`
+//!   and `TRINO_STREET_SIZE=960x540`. It prints the textures' bytes and how
+//!   long the bake and the load took;
+//! - `numbers`: `times.md`, the frame's time at 1080p on the High preset;
+//! - `bake_cost`: `bakes.md`, the CPU time and the bytes of a clean bake with
+//!   the street and without it, for the PC and the Web (minutes of CPU).
 //!
 //! A frame here is the scene player's: the runner's textures (blocks, mip
 //! chains), cells and portals, 4x MSAA, materials per range. `scene shot`
@@ -20,7 +24,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Instant;
 
-use trino_asset_pipeline::{Manifest, Platform};
+use trino_asset_pipeline::profile::{Profile, select};
+use trino_asset_pipeline::{Manifest, Platform, bake_all};
 use trino_core::{
     Color, LightPicker, LightView, ModelId, NodeAccess, QualitySettings, Renderer, Vec2,
 };
@@ -198,6 +203,17 @@ impl Street {
         r.end_frame();
     }
 
+    /// The draws of the last frame as the budgets of issue #361 count them:
+    /// the PC's calls after instancing, and a console's models one by one
+    /// (the PC renderer merges those of its console looks into a few
+    /// batches, which no console does).
+    fn draws(&self) -> u32 {
+        match self.target {
+            Target::Pc => self.r.frame_times().draw_calls,
+            _ => self.r.stats().models,
+        }
+    }
+
     fn picture(&mut self, camera: &str) -> (u32, u32, Vec<u8>) {
         let resolved = self.resolved();
         for _ in 0..2 {
@@ -243,7 +259,7 @@ fn pictures() {
         .ok()
         .map(|s| parse_size(&s));
     let mut table = String::from(
-        "| Target | Camera | Models asked | Draw calls | Triangles | On the GPU path | Shadow draws |\n|---|---|---|---|---|---|---|\n",
+        "| Target | Camera | Models asked | Draws | Triangles | On the GPU path | Shadow draws |\n|---|---|---|---|---|---|---|\n",
     );
     for look in &LOOKS {
         let cameras = wanted(look);
@@ -261,7 +277,12 @@ fn pictures() {
             writeln!(
                 table,
                 "| {} | {camera} | {} | {} | {} | {} | {} |",
-                look.name, s.models, t.draw_calls, s.tris, s.tnl.pc_gpu_draws, t.caster_draws,
+                look.name,
+                s.models,
+                street.draws(),
+                s.tris,
+                s.tnl.pc_gpu_draws,
+                t.caster_draws,
             )
             .unwrap();
         }
@@ -302,10 +323,10 @@ fn the_street_matches_its_goldens() {
         for camera in cameras {
             let picture = street.picture(camera);
             // The budget of issue #361, for the view of the whole street.
-            let draws = street.r.frame_times().draw_calls;
+            let draws = street.draws();
             assert!(
                 *camera != "street" || draws <= most_draws,
-                "{}: {draws} draw calls",
+                "{}: {draws} draws of at most {most_draws}",
                 look.name
             );
             let name = format!("old_street_{camera}_{}", look.name);
@@ -359,4 +380,74 @@ fn numbers() {
     let dir = root().join("target/evidence/old-street");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("times.md"), table).unwrap();
+}
+
+/// What the street adds to a clean bake, and to the folder it writes.
+#[test]
+#[ignore = "a measurement, minutes of CPU: run with --ignored --nocapture"]
+fn bake_cost() {
+    let _turn = BAKE.lock().unwrap_or_else(|e| e.into_inner());
+    let assets = root().join("assets");
+    let mut others = Manifest::load(&assets.join("manifest.toml"))
+        .unwrap()
+        .group_names();
+    others.retain(|g| g != GROUP);
+    let without = Profile {
+        name: "no-street".into(),
+        groups: others,
+    };
+    let mut table = String::from(
+        "| Clean bake | CPU s | Wall s | Folder MB | The street's bundle MB |\n|---|---|---|---|---|\n",
+    );
+    for platform in [Platform::Pc, Platform::Web] {
+        for (name, profile) in [("without the street", Some(&without)), ("everything", None)] {
+            let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("old-street-bake");
+            let _ = std::fs::remove_dir_all(&out);
+            select(profile.cloned());
+            let (cpu, wall) = (cpu_seconds(), Instant::now());
+            bake_all(&assets, platform, &out).unwrap_or_else(|e| panic!("{e}"));
+            let (cpu, wall) = (cpu_seconds() - cpu, wall.elapsed().as_secs_f64());
+            select(None);
+            let bundle = std::fs::metadata(out.join(format!("groups/{GROUP}.tbnd")));
+            writeln!(
+                table,
+                "| {}, {name} | {cpu:.1} | {wall:.1} | {:.1} | {:.1} |",
+                platform.key(),
+                bytes_in(&out) as f64 / 1e6,
+                bundle.map_or(0, |m| m.len()) as f64 / 1e6,
+            )
+            .unwrap();
+            std::fs::remove_dir_all(&out).unwrap();
+        }
+    }
+    println!("{table}");
+    let dir = root().join("target/evidence/old-street");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("bakes.md"), table).unwrap();
+}
+
+fn bytes_in(dir: &Path) -> u64 {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|f| match f.path().is_dir() {
+            true => bytes_in(&f.path()),
+            false => f.metadata().unwrap().len(),
+        })
+        .sum()
+}
+
+/// The CPU time of this process and of the children it waited for (Linux:
+/// 100 ticks a second; 0 elsewhere).
+fn cpu_seconds() -> f64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap_or_default();
+    let ticks: u64 = stat
+        .rsplit_once(')')
+        .map_or("", |(_, fields)| fields)
+        .split_whitespace()
+        .skip(11)
+        .take(4)
+        .filter_map(|n| n.parse::<u64>().ok())
+        .sum();
+    ticks as f64 / 100.0
 }

@@ -204,7 +204,14 @@ fn every_changed_file_is_named_from_the_projects_folder() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let assets = root.join("assets");
-    for d in ["scenes/world", "prefabs", "levels", "other"] {
+    for d in [
+        "scenes/world",
+        "prefabs",
+        "levels",
+        "other",
+        "paint",
+        "kits",
+    ] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     write_png(&assets.join("shared/a.png"), 1, 1, [9, 0, 0, 255]);
@@ -242,6 +249,11 @@ fn every_changed_file_is_named_from_the_projects_folder() {
     std::fs::write(root.join("levels/one.bin"), [1, 2]).unwrap();
     assert_eq!(told("levels/one.bin").ids, [0u32; 0]);
     assert!(!stamp.exists(), "it is not the bake's to read");
+    // What the scenes' products read (issue #381).
+    std::fs::write(root.join("paint/a.tpnt"), [1]).unwrap();
+    assert_eq!(told("paint/a.tpnt").ids, [0u32; 0]);
+    std::fs::write(root.join("kits/a.kit.ron"), "()").unwrap();
+    assert_eq!(told("kits/a.kit.ron").ids, [0u32; 0]);
     // A master that no longer decodes fails the bake, and is told.
     std::fs::write(assets.join("shared/a.png"), b"\x89PNG trunc").unwrap();
     assert_eq!(told("assets/shared/a.png").ids, [0u32; 0]);

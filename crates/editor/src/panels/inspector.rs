@@ -576,11 +576,14 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                 }
             }
             // Distance LOD: lighter meshes, an impostor, or nothing, far away.
-            let open = !m.lod.is_empty() || focus.as_deref() == Some("lod");
+            let open = !m.lod.is_default() || focus.as_deref() == Some("lod");
             let lod_top = ui.cursor().min;
+            let levels = match &m.lod {
+                trino_scene::art::LodChain::Auto(_) => "Auto".to_string(),
+                chain => chain.len().to_string(),
+            };
             egui::CollapsingHeader::new(
-                RichText::new(format!("{}  LOD ({})", icon::STACK, m.lod.len()))
-                    .color(c::TEXT_WEAK),
+                RichText::new(format!("{}  LOD ({levels})", icon::STACK)).color(c::TEXT_WEAK),
             )
             .id_salt("model-lod")
             .default_open(open)
@@ -591,16 +594,27 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     .as_ref()
                     .filter(|(p, _)| p.as_slice() == path)
                     .map(|(_, d)| *d);
-                crate::panels::lod::ui(
-                    ui,
-                    &mut m.lod,
-                    &crate::panels::lod::Choices {
-                        models: &model_infos,
-                        impostors: &impostor_names,
-                        base,
-                    },
-                    &mut preview,
-                );
+                match &mut m.lod {
+                    trino_scene::art::LodChain::Levels(levels) => {
+                        crate::panels::lod::ui(
+                            ui,
+                            levels,
+                            &crate::panels::lod::Choices {
+                                models: &model_infos,
+                                impostors: &impostor_names,
+                                base,
+                            },
+                            &mut preview,
+                        );
+                    }
+                    // (Looking at it must not turn it into an empty list.)
+                    trino_scene::art::LodChain::Auto(_) => {
+                        ui.label("Levels from the model's bake.");
+                        if ui.button("Set levels by hand").clicked() {
+                            m.lod = Default::default();
+                        }
+                    }
+                }
                 *lod_preview = preview.map(|d| (path.to_vec(), d));
             });
             if focus.as_deref() == Some("lod") {

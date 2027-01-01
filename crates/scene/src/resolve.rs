@@ -10,6 +10,7 @@ use trino_core::{
     SpriteId, Vec3, VisVolume,
 };
 
+use crate::art::{ArtItem, DecalOn, MergeDef};
 use crate::prefab::Around;
 use crate::{Entity, Library, ModelComponent, Scene, Target, Variant};
 
@@ -90,6 +91,9 @@ pub struct DrawItem {
     /// Whole-model alpha cutoff (`0..=255`, ADR 0085 §6), on the PC and the
     /// Web (`Caps::draw_modes`); `None` on the consoles and when unset.
     pub alpha_cutoff: Option<u8>,
+    /// What it says about how it is built (issue #381): `None` for an entity
+    /// with none of those fields, its own or inherited.
+    pub art: Option<Box<crate::art::ArtItem>>,
 }
 
 impl DrawItem {
@@ -446,6 +450,10 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
+    /// What the entities being visited inherit (issue #381).
+    art: Inherited,
+    /// Where `out.items` begins in the scene's list ([`resolve_part`]).
+    base: usize,
     /// Name paths of the cells so far, in index order.
     cells: Vec<String>,
     /// Portals waiting for cell names: (item index, a, b).
@@ -482,6 +490,8 @@ impl<'a> Ctx<'a> {
             out: Resolved::default(),
             around: Around::default(),
             cell: NO_CELL,
+            art: Inherited::default(),
+            base: 0,
             cells: Vec::new(),
             portals: Vec::new(),
             scope: None,
@@ -489,6 +499,94 @@ impl<'a> Ctx<'a> {
             said: HashSet::new(),
         }
     }
+}
+
+/// What an entity hands down to what is under it.
+#[derive(Clone, Copy, Default)]
+struct Inherited {
+    /// `static`.
+    fixed: bool,
+    merge: MergeDef,
+    /// Item index of the proxy's root above.
+    proxy_root: Option<u32>,
+}
+
+impl Inherited {
+    /// With what `e`, drawn with `variant`, says of it.
+    fn with(mut self, e: &Entity, variant: Option<&Variant>) -> Inherited {
+        self.fixed = e.fixed.unwrap_or(self.fixed);
+        self.merge = variant
+            .and_then(|v| v.merge)
+            .or(e.merge)
+            .unwrap_or(self.merge);
+        self
+    }
+}
+
+/// The item's [`ArtItem`], and what is wrong with the entity's fields, said
+/// where it stands. `ctx.art` already holds what the entity hands down.
+fn art_of(
+    ctx: &mut Ctx,
+    e: &Entity,
+    name: &str,
+    variant: Option<&Variant>,
+    above: Inherited,
+) -> Option<Box<ArtItem>> {
+    let mut problems = crate::art::problems_at(e, ctx.lib, name);
+    let Inherited { fixed, merge, .. } = ctx.art;
+    // (Its own `static: true` is checked with its other fields.)
+    if fixed && e.fixed.is_none() {
+        let moving = crate::art::moving(e).into_iter();
+        problems.extend(moving.map(|what| format!("{name}: `static` (inherited) with {what}")));
+    }
+    if e.proxy.is_some() {
+        if !fixed && e.fixed.is_none() {
+            problems.push(format!("{name}: `proxy` on an entity that is not `static`"));
+        }
+        if above.proxy_root.is_some() {
+            problems.push(format!("{name}: `proxy` inside another proxy"));
+        }
+    }
+    if e.foliage.is_some() && ctx.cell != NO_CELL {
+        problems.push(format!("{name}: `foliage` under an interior cell"));
+    }
+    ctx.out.warnings.extend(problems);
+
+    let proxy = e
+        .proxy
+        .clone()
+        .filter(|_| variant.and_then(|v| v.proxy) != Some(false));
+    if proxy.is_some() && above.proxy_root.is_none() {
+        ctx.art.proxy_root = Some((ctx.base + ctx.out.items.len()) as u32);
+    }
+    let decal = e
+        .decal
+        .clone()
+        .filter(|_| variant.and_then(|v| v.decal) != Some(DecalOn::Off));
+    let masks = variant.and_then(|v| v.masks) != Some(false);
+    let density = variant.and_then(|v| v.foliage).unwrap_or(1.0);
+    let foliage = e.foliage.clone().filter(|_| density > 0.0).map(|mut f| {
+        f.density *= density;
+        f
+    });
+    let art = ArtItem {
+        fixed,
+        merge,
+        burn: decal.is_some() && variant.and_then(|v| v.decal) == Some(DecalOn::Burn),
+        decal,
+        paint: e.paint.clone().filter(|_| masks),
+        auto_masks: if masks {
+            e.auto_masks.clone()
+        } else {
+            Vec::new()
+        },
+        foliage,
+        proxy,
+        proxy_root: ctx.art.proxy_root,
+        run: None,
+        kit: e.kit.clone(),
+    };
+    (art != ArtItem::default()).then(|| Box::new(art))
 }
 
 #[derive(Clone, Copy)]
@@ -626,10 +724,12 @@ pub fn resolve_part(
     let (&at, above) = path.split_last()?;
     let mut list = &scene.entities;
     let (mut parent, mut p2, mut name) = (Mat34::IDENTITY, Parent2D::ROOT, String::new());
+    let mut art = Inherited::default();
     for &i in above {
         let e = list.get(i)?;
         parent = parent.mul(&e.transform.matrix());
         p2 = p2.place(&e.transform);
+        art = art.with(e, e.platforms.get(target));
         if !name.is_empty() {
             name.push('/');
         }
@@ -638,6 +738,10 @@ pub fn resolve_part(
     }
     let mut ctx = Ctx::new(lib, time, target);
     ctx.cell = first.cell;
+    // (A proxy's root above is left unknown: its items then differ, and all
+    // is resolved again.)
+    ctx.art = art;
+    ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
     if !out.warns_the_same(path, &ctx) {
@@ -707,6 +811,7 @@ impl DrawItem {
             from_prefab,
             props,
             more_props,
+            art,
             tags: _,
             matrix: _,
             model: _,
@@ -737,6 +842,8 @@ impl DrawItem {
         // others.)
         (owner, name, cell, from_prefab) == (&new.owner, &new.name, &new.cell, &new.from_prefab)
             && (props, more_props) == (&new.props, &new.more_props)
+            // (`static`, `merge` and a proxy are inherited.)
+            && art == &new.art
             && (vis, &new.vis) == (&None, &None)
             && self.exported() == new.exported()
             && self.casts() == new.casts()
@@ -1256,7 +1363,7 @@ fn visit(
         flip_y: s.flip_y,
     });
     let mut lod: Vec<LodItem> = Vec::new();
-    for l in model_c.map(|m| m.lod.as_slice()).unwrap_or_default() {
+    for l in model_c.into_iter().flat_map(|m| m.lod.iter()) {
         let Some(distance) = l.distance_on(ctx.target) else {
             continue;
         };
@@ -1380,6 +1487,9 @@ fn visit(
         ctx.out.warnings.push(format!("{name}: {problem}"));
     }
     ctx.out.warnings.extend(crate::carried_problems(e, &name));
+    let outer_art = ctx.art;
+    ctx.art = outer_art.with(e, variant);
+    let art = art_of(ctx, e, &name, variant, outer_art);
     ctx.out.items.push(DrawItem {
         owner: owner.to_vec(),
         name: name.clone(),
@@ -1415,6 +1525,7 @@ fn visit(
         liquid,
         toon,
         alpha_cutoff,
+        art,
     });
 
     if let Some(inst) = &e.prefab {
@@ -1493,6 +1604,7 @@ fn visit(
         ctx.around.back(out);
     }
     ctx.cell = outer_cell;
+    ctx.art = outer_art;
 }
 
 /// Undo a variant's scale on a collider: `ratio` is base scale / variant

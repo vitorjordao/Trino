@@ -601,11 +601,11 @@ fn the_scene_view_takes_a_material_where_it_shows_one() {
         platforms: Default::default(),
     };
     let mut over = painted("over", "models/slab", [0.0, 61.0, 0.0], &["red", "red"]);
-    over.model.as_mut().unwrap().lod = vec![far(None)];
+    over.model.as_mut().unwrap().lod = vec![far(None)].into();
     let under = || slab(&["blue", "blue"]);
     assert!(blue(look("culled", above, vec![over.clone(), under()])));
     let m = over.model.as_mut().unwrap();
-    m.lod = vec![far(Some("models/sheet"))];
+    m.lod = vec![far(Some("models/sheet"))].into();
     m.materials.clear();
     m.material = Some("materials/red".into());
     let lighter = look("a lighter model", above, vec![over.clone(), under()]);
@@ -946,7 +946,8 @@ fn a_drop_that_would_not_show_is_refused_with_the_reason() {
                 path: path.map(String::from),
                 impostor: impostor.map(String::from),
                 platforms: Default::default(),
-            }];
+            }]
+            .into();
         });
     };
     far(&mut h, None, Some("models/sheet"));

@@ -36,6 +36,7 @@ mod n3ds_cia;
 mod n3ds_saves;
 mod n64;
 mod net;
+mod old_street;
 mod package;
 mod particles;
 mod pc_goldens;
@@ -358,6 +359,7 @@ commands:
                        character -> export -> model inspect gates); skips
                        when Blender is not installed
   blender lamplighter [pc] [3ds] [n64] [--sheet | --shots [--out <dir>]]
+  blender old-street [--only a,b] [--layout] [--paint]
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
                        every picture of its page

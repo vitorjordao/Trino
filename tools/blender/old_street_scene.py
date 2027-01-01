@@ -1,0 +1,373 @@
+# The old street's prefabs and scene as text (issue #361), written from the tables in
+# `old_street_layout.py`. They are sources like any other afterwards: the editor and people
+# change them by hand, and only `cargo xtask blender old-street --layout` writes them again.
+import math
+import os
+
+import old_street_layout as plan
+from old_street_kit import BAND, CELL, HALF, HOLD, PARTS
+from old_street_layout import BY_NAME, EDGE, HOUSES, PLACED, TIER, WALL_END, STAIR_S, along, at, ground, heading, rise
+from old_street_mesh import MATERIALS, PLAIN, spread, steps
+
+NO_CONSOLE = "platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))"
+ONLY_CONSOLE = "platforms: (pc: Some((disabled: true)), web: Some((disabled: true)))"
+# Small things cast no shadow worth its draw.
+NO_SHADOW = {"lantern_glow", "embers", "floor", "band", "roof_edge", "plank", "table", "stool", "hearth", "grass_card", "kerb"}
+LEAVES = {"ivy_card", "grass_card", "tree", "bush"}
+SHADOW = "shadow: Some((cast: Mesh))"
+_used = {}
+
+
+def n(v):
+    v = round(float(v), 3)
+    return f"{0.0 if v == 0 else v}"
+
+
+def pose(x, y, z, deg=0.0, pitch=0.0, size=1.0):
+    """A plan place as an entity's transform. The plan's (x, y, z) is the scene's (x, z, y)."""
+    return f"transform: (pos: ({n(x)}, {n(z)}, {n(y)}), rot: ({n(pitch)}, {n((-deg + 180) % 360 - 180)}, 0.0), scale: ({n(size)}, {n(size)}, {n(size)}))"
+
+
+def pose_on_slope(x, y, z, deg, s, size=1.0):
+    """`pose` of what lies on the street at `s`: leaned with its slope."""
+    a, g, h = math.radians(deg), math.atan(plan.grade(s)), math.radians(heading(s))
+    ux, uy, lean_c, lean_s = math.cos(h), math.sin(h), math.cos(g), math.sin(g)
+
+    def lean(v):   # about the level line across the street
+        along_, over = v[0] * ux + v[1] * uy, v[0] * -uy + v[1] * ux
+        along_, up = along_ * lean_c - v[2] * lean_s, along_ * lean_s + v[2] * lean_c
+        return (along_ * ux - over * uy, along_ * uy + over * ux, up)
+    X, Y, Z = lean((math.cos(a), math.sin(a), 0)), lean((-math.sin(a), math.cos(a), 0)), lean((0, 0, 1))
+    # The scene's axes are the plan's x, z, y; its angles are about X, then Y, then Z.
+    m = [[X[0], Z[0], Y[0]], [X[2], Z[2], Y[2]], [X[1], Z[1], Y[1]]]
+    b = math.asin(max(-1.0, min(1.0, -m[2][0])))
+    rx, rz = math.atan2(m[2][1], m[2][2]), math.atan2(m[1][0], m[0][0])
+    rot = ", ".join(n(math.degrees(v)) for v in (rx, b, rz))
+    return f"transform: (pos: ({n(x)}, {n(z)}, {n(y)}), rot: ({rot}), scale: ({n(size)}, {n(size)}, {n(size)}))"
+
+
+def materials(part, swap):
+    """`materials` of a part whose plaster is another one: a file for each range."""
+    if part not in _used:
+        have = {f[1] for f in PARTS[part]().faces}
+        _used[part] = [k for k in MATERIALS if k in {MATERIALS_OF(x) for x in have}]
+    if not any(k in swap for k in _used[part]):
+        return ""
+    return ", materials: [" + ", ".join(f'"{swap.get(k, "materials/old-street/as-painted")}"' for k in _used[part]) + "]"
+
+
+def MATERIALS_OF(x):
+    return "plain" if x in PLAIN else x
+
+
+def indented(entities, by="    "):
+    return ",\n".join(by + e.replace("\n", "\n" + by) for e in entities)
+
+
+def ent(name, where, *fields, children=()):
+    inner = ", ".join([f'name: "{name}"', where] + [f for f in fields if f])
+    if children:
+        return f"({inner}, children: [\n{indented(children)},\n])"
+    return f"({inner})"
+
+
+def part(name, kind, x, y, z, deg=0.0, size=1.0, swap={}, extra="", material="", pitch=0.0, on_slope=None):
+    material = material or (LEAF if kind in LEAVES else "")
+    own = f', material: Some("{material}")' if material else ""
+    model = f'model: Some((path: "models/street_{kind}"{own}{materials(kind, swap)}))'
+    where = pose(x, y, z, deg, pitch, size) if on_slope is None else pose_on_slope(x, y, z, deg, on_slope, size)
+    return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra)
+
+
+def numbered():
+    seen = {}
+
+    def name(kind):
+        seen[kind] = seen.get(kind, 0) + 1
+        return f"{kind}-{seen[kind]}"
+    return name
+
+
+def prefab(name, children, note):
+    body = indented(children, "        ")
+    return f"// {note}\n(\n    version: 2,\n    root: (name: \"{name}\", children: [\n{body},\n    ]),\n)\n"
+
+
+LEAF, GLOW = "materials/old-street/leaf", "materials/old-street/glow"
+
+
+def house(h):
+    """A house from its table: the kit's parts for the PC and the Web, a light copy for the consoles."""
+    swap = {} if h["plaster"] == "lime" else {"plaster": f"materials/old-street/plaster-{h['plaster']}"}
+    name, kit = numbered(), []
+    for kind, x, y, z, deg in plan.parts_of(h):
+        kit.append(part(name(kind), kind, x, y, z, deg, swap=swap))
+    w, d = h["w"], h["d"]
+    door = h["ground"]["front"].index("wall_door")
+    dx = -w * HALF + HALF + CELL * door
+    front = -d * HALF
+    leaf = 96.0 if h.get("open") else 0.0
+    kit.append(part("door", "door_leaf", dx - 0.58, front + 0.17, 0.05, leaf))
+    low = ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))', ONLY_CONSOLE)
+    out = [ent("kit", pose(0, 0, 0), NO_CONSOLE, children=kit), low]
+    if h.get("open"):
+        out += room(h, dx, front, name)
+    return out
+
+
+def room(h, dx, front, name):
+    """The room behind the door: a cell 6 x 6 m, one doorway, and the light in it."""
+    swap = {}
+    deep = 2 * CELL
+    mid = front + deep / 2
+    inside = []
+    for i in range(h["w"]):
+        for j in range(2):
+            x, y = -h["w"] * HALF + HALF + CELL * i, front + HALF + CELL * j
+            inside.append(part(name("floor"), "floor", x, y - mid, 0.0))
+            inside.append(part(name("floor"), "floor", x, y - mid, CELL + BAND))
+    for i, kind in enumerate(("wall_a", "wall_c")):
+        inside.append(part(name("inner-wall"), kind, -HALF + CELL * i, deep / 2 - 0.02, 0.0))
+    inside += [
+        part("hearth", "hearth", 0.0, deep / 2 - 0.04, 0.0),
+        ent("embers", pose(0.0, deep / 2 - 0.02, 0.0), f'model: Some((path: "models/street_embers", material: Some("{GLOW}")))',
+            children=[ent("fire", pose(0.0, -0.55, 0.45), "light: Some((color: (255, 158, 88), intensity: 1.7, radius: 5.5))")]),
+        part("table", "table", 1.25, -0.9, 0.0, 84.0),
+        part("stool-1", "stool", 0.55, -0.85, 0.0, 82.0), part("stool-2", "stool", 1.95, -1.0, 0.0, 91.0),
+        part("barrel-1", "barrel", 2.25, 2.0, 0.0, 20.0), part("barrel-2", "barrel", 1.72, 2.25, 0.0, 65.0, size=0.82),
+        part("barrel-3", "barrel", -2.2, 2.1, 0.0, 130.0, size=0.9),
+        ent("candle", pose(1.25, -0.9, 1.10), "light: Some((color: (255, 204, 150), intensity: 1.1, radius: 4.0))"),
+    ]
+    room_low = ent("room-light", pose(0, mid, 0), 'model: Some((path: "models/street_room_low"))', ONLY_CONSOLE)
+    cell = ent("room", pose(0, mid, 1.55), "vis: Some(Cell(size: (6.0, 3.1, 6.0)))",
+               children=[ent("inside", pose(0, 0, -1.55), NO_CONSOLE, children=inside)])
+    porch = ent("porch", pose(dx, front - 0.9, 1.2), "vis: Some(Cell(size: (1.6, 2.6, 1.8)))")
+    way = ent("doorway", pose(dx, front + 0.17, 1.12), 'vis: Some(Portal(size: (1.24, 2.3, 0.5), a: "room", b: "porch"))')
+    lamp = lantern("lantern", dx + 1.02, front - 0.02, 2.05, 0.0)
+    steps_ = part("steps", "stair", dx, front - 0.06 - 2.4 + 0.36, -1.5 + 0.02, 0.0, extra=NO_CONSOLE)
+    return [cell, porch, way, room_low, lamp, steps_]
+
+
+def lantern(name, x, y, z, deg):
+    return ent(name, pose(x, y, z, deg), 'model: Some((path: "models/street_lantern"))', NO_CONSOLE, children=[
+        ent("glass", pose(0, 0, 0), f'model: Some((path: "models/street_lantern_glow", material: Some("{GLOW}")))'),
+        ent("light", pose(0, -0.42, -0.05), "light: Some((color: (255, 176, 92), intensity: 1.2, radius: 3.6))")])
+
+
+def edges():
+    """Kerbs along both sides of the cobbles, following the path."""
+    out, name = [], numbered()
+    for d in (plan.ROAD, -plan.ROAD):
+        for s, x, y, deg in along(d, -13.0, 1.455, 43.0):
+            # A kerb's street side is its -y: it looks at the middle of the road.
+            turn = deg if d < 0 else deg + 180.0
+            out.append(part(name("kerb"), "kerb", x, y, rise(s) + 0.02, turn + spread(-1.2, 1.2, s * 10, d * 10), on_slope=s))
+    return out
+
+
+def tilt_of(s):
+    return math.degrees(math.atan(plan.grade(s)))
+
+
+def retaining():
+    """The wall that holds the gardens on the left, in three steps, its stair, and the garden
+    wall after it."""
+    out, name = [], numbered()
+    k = 0
+    for i, (a, b, top) in enumerate(TIER):
+        out.append(part(name("end"), "retaining_end", *at(a, -EDGE), top - HOLD, heading(a)))
+        for s, x, y, deg in along(-EDGE, a, 1.485, b):
+            out.append(part(name("wall"), ("retaining_a", "retaining_b")[k % 2], x, y, top - HOLD, deg))
+            out.append(part(name("cap"), "retaining_cap", x, y, top, deg))
+            k += 1
+    out.append(part(name("end"), "retaining_end", *at(STAIR_S - 0.92, -EDGE - 0.1), TIER[2][2] - HOLD, heading(STAIR_S)))
+    out.append(part(name("end"), "retaining_end", *at(STAIR_S + 0.98, -EDGE - 0.1), TIER[2][2] - HOLD + 0.1, heading(STAIR_S)))
+    out.append(part("stair", "stair", *at(STAIR_S, -EDGE + 0.25), rise(STAIR_S) + 0.06, heading(STAIR_S)))
+    for s, x, y, deg in along(-EDGE - 0.2, STAIR_S + 1.3, 2.97, 19.0):
+        out.append(part(name("garden"), "garden_wall", x, y, ground(s, -EDGE - 0.1) + 0.06, deg))
+    return out
+
+
+def garden():
+    """The low wall on the right, before the first house, and its corners."""
+    out, name = [], numbered()
+    run = along(EDGE + 0.1, -12.0, 2.97, 2.2)
+    for s, x, y, deg in run:
+        out.append(part(name("wall"), "garden_wall", x, y, rise(s) + 0.10, deg))
+    for s, d in ((-12.1, EDGE + 0.1),):
+        out.append(part(name("corner"), "garden_corner", *at(s, d), rise(s) + 0.2, heading(s)))
+    for i in range(3):   # the wall turns in behind the garden's corner
+        x, y = at(-12.1, EDGE + 0.1 + 1.75 + 3.0 * i)
+        out.append(part(name("back"), "garden_wall", x, y, ground(-12.1, EDGE + 2 + 3 * i) + 0.05, heading(-12.0) - 90.0))
+    return out
+
+
+def planting():
+    """Ivy on the walls, grass at their feet, bushes and trees."""
+    out, name = [], numbered()
+    tuft = lambda s, d, size=1.0: out.append(part(name("grass"), "grass_card", *at(s, d), ground(s, d) if abs(d) > 2.3 else rise(s), spread(0, 360, s * 31, d * 17), size=size))
+    for i in range(46):   # the feet of the walls, and between kerb and wall
+        s = -13.0 + 56.0 * (i + spread(0, 0.8, i, 1)) / 46
+        tuft(s, 2.80 + spread(-0.12, 0.06, i, 2), spread(0.55, 1.05, i, 3))
+        s = -13.0 + 56.0 * (i + spread(0, 0.8, i, 4)) / 46
+        if abs(s - STAIR_S) > 1.0:
+            tuft(s, -2.68 + spread(-0.05, 0.12, i, 5), spread(0.55, 1.05, i, 6))
+    for i in range(60):   # the gardens
+        s, d = spread(-12, 2, i, 7), spread(3.6, 9.0, i, 8)
+        tuft(s, d, spread(0.8, 1.5, i, 9))
+        s, d = spread(-12, 12, i, 10), spread(-3.9, -7.0, i, 11)
+        tuft(s, d, spread(0.8, 1.5, i, 12))
+    for s, d, top in ((-9.6, -EDGE, TIER[0][2]), (-8.5, -EDGE, TIER[0][2]), (0.4, -EDGE, TIER[1][2]), (6.2, -EDGE, TIER[2][2]), (7.2, -EDGE, TIER[2][2])):
+        x, y = at(s, d + 0.10)
+        out.append(part(name("ivy"), "ivy_card", x, y, top - 2.15, heading(s), size=1.0))
+    for s, d, size in ((-7.5, 6.6, 0.95), (-10.5, -8.2, 1.1), (9.4, -7.6, 0.85), (15.5, -8.5, 1.05), (30.0, -7.5, 1.1), (21.0, 14.5, 1.2), (31.0, 13.5, 1.25),
+                       (12.0, 13.5, 1.15), (-2.0, 13.0, 1.2), (41.5, -6.5, 1.2), (44.0, 9.5, 1.3), (36.0, -13.0, 1.3), (-4.0, -14.0, 1.25)):
+        x, y = at(s, d)
+        out.append(part(name("tree"), "tree", x, y, ground(s, d), spread(0, 360, s * 7, d * 3), size=size))
+    for s, d, size in ((2.0, 5.2, 1.0), (1.2, 6.6, 1.25), (-4.4, 4.4, 0.8), (-5.0, -5.0, 1.0), (8.8, -5.2, 0.9), (13.6, -5.0, 1.1), (17.6, -5.4, 1.2), (28.6, -4.6, 1.1)):
+        x, y = at(s, d)
+        out.append(part(name("bush"), "bush", x, y, ground(s, d), spread(0, 360, s * 9, 1), size=size))
+    for i in range(26):   # a hedge where the gardens end
+        s = -13.0 + 1.25 * i
+        if s < 1.0 or s > 21.0:
+            x, y = at(s, 14.6 + spread(-0.4, 0.4, i, 40))
+            out.append(part(name("hedge"), "bush", x, y, ground(s, 14.6) - 0.05, spread(0, 360, i, 41), size=spread(1.0, 1.35, i, 42)))
+        x, y = at(s * 0.95 + 1.0, -15.2 + spread(-0.4, 0.4, i, 43))
+        out.append(part(name("hedge"), "bush", x, y, ground(s * 0.95 + 1.0, -15.2) - 0.05, spread(0, 360, i, 44), size=spread(1.0, 1.35, i, 45)))
+    for i in range(70):   # woods on the hills
+        a, r = spread(20, 175, i, 30), spread(48, 130, i, 31)
+        x, y = r * math.cos(math.radians(a)), 20 + r * math.sin(math.radians(a))
+        if math.hypot(x - PLACED["house-g"][0], y - PLACED["house-g"][1]) > 12:
+            out.append(part(name("wood"), "tree", x, y, plan.hills(x, y) - 0.4, spread(0, 360, i, 32), size=spread(1.3, 2.1, i, 33)))
+    return out
+
+
+def yard():
+    """Barrels by the door, planks against a wall, the cart."""
+    out = []
+    a = PLACED["house-a"]
+    lx = lambda s, d, z=0.0: (*at(s, d), ground(s, d) + z)
+    out.append(part("barrel-1", "barrel", *lx(4.55, 2.62), 12.0))
+    out.append(part("barrel-2", "barrel", *lx(3.85, 2.58), 77.0, size=0.9))
+    out.append(part("barrel-3", "barrel", *lx(16.9, 2.72), 40.0))
+    out.append(part("cart", "cart", *at(0.2, 1.05), rise(0.2) + 0.06, heading(0.2) + 196.0, on_slope=0.2))
+    for i in range(4):
+        s = 18.2 + 0.28 * i
+        x, y = at(s, 2.86)
+        out.append(ent(f"plank-{i + 1}", f"transform: (pos: ({n(x)}, {n(ground(s, 2.8) + 1.02)}, {n(y)}), rot: (0.0, {n(-(heading(s) + 90))}, {n(78 + 3 * i)}), scale: (1.0, 1.0, 1.0))",
+                       'model: Some((path: "models/street_plank"))'))
+    out.append(part("barrel-4", "barrel", *lx(21.6, -2.72), 10.0))
+    out.append(part("barrel-5", "barrel", *lx(-11.0, 3.9), 50.0))
+    return out
+
+
+def camera(name, eye, target, fov):
+    """An entity that looks along its +Z at a target. Places are the plan's."""
+    dx, dy, dz = target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]
+    yaw = math.degrees(math.atan2(dx, dy))
+    pitch = -math.degrees(math.atan2(dz, math.hypot(dx, dy)))
+    return f'(name: "{name}", transform: (pos: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), rot: ({n(pitch)}, {n(yaw)}, 0.0), scale: (1.0, 1.0, 1.0)), camera: Some((fov: {n(fov)}, near: 0.1, far: Some(500.0))))'
+
+
+def on(s, d, up):
+    return (*at(s, d), rise(s) + up)
+
+
+def in_house(h, x, y, z):
+    px, py, pz, deg = PLACED[h]
+    a = math.radians(deg)
+    return (px + x * math.cos(a) - y * math.sin(a), py + x * math.sin(a) + y * math.cos(a), pz + z)
+
+
+def cameras():
+    a = "house-a"
+    return [
+        camera("street", on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6), 52.0),
+        camera("wall", in_house(a, 2.55, -5.6, 1.55), in_house(a, 0.75, -4.5, 1.35), 50.0),
+        camera("roof", in_house(a, 8.2, -7.0, 6.2), in_house(a, 1.2, -2.0, 7.9), 46.0),
+        camera("threshold", in_house(a, -1.1, -7.4, 1.35), in_house(a, -1.0, 0.0, 1.05), 50.0),
+        camera("inside", in_house(a, 2.35, -0.2, 1.6), in_house(a, -1.6, -3.9, 1.1), 62.0),
+        camera("birdseye", (-26.0, -20.0, 30.0), (4.0, 15.0, 3.0), 44.0),
+    ]
+
+
+def scene():
+    az, el = (math.radians(v) for v in plan.SUN)
+    ray = (-math.cos(el) * math.cos(az), -math.sin(el), -math.cos(el) * math.sin(az))   # the way the light goes: (x, up, y)
+    worlds = []
+    for m, fields in (("street_ground", ""), ("street_cobbles", ""), ("street_far", "")):
+        worlds.append(ent(m.replace("street_", ""), pose(0, 0, 0), f'model: Some((path: "models/{m}"))', NO_CONSOLE))
+    worlds.append(ent("sky", pose(0, 0, 0), 'model: Some((path: "models/street_sky", material: Some("materials/old-street/sky")))', NO_CONSOLE))
+    for i in range(len(plan.STRETCHES)):
+        worlds.append(ent(f"stretch-{i}", pose(0, 0, 0), f'model: Some((path: "models/street_low_{i}"))', ONLY_CONSOLE))
+    worlds.append(ent("far-light", pose(0, 0, 0), 'model: Some((path: "models/street_far_low"))', ONLY_CONSOLE))
+    homes = []
+    for h in HOUSES:
+        x, y, z, deg = PLACED[h["name"]]
+        homes.append(ent(h["name"], pose(x, y, z, deg), f'prefab: Some((path: "prefabs/old-street/{h["name"]}"))'))
+    sets = [ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
+            for name in ("edges", "retaining", "garden", "planting", "yard")]
+    body = indented(worlds + homes + sets + cameras(), "        ")
+    eye, target = on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6)
+    return f"""// A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
+// the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
+// on a 15 degree slope. Six cameras: `cargo xtask scene shot scenes/old-street.scene.ron
+// --camera street`. The consoles draw a light copy of each house and of each stretch of
+// the street. Written by `cargo xtask blender old-street --layout`, then a source like any other.
+(
+    version: 15,
+    name: "old-street",
+    requires: ["boot", "old_street"],
+    environment: (
+        clear: (226, 206, 180),
+        camera: (eye: ({n(eye[0])}, {n(eye[2])}, {n(eye[1])}), target: ({n(target[0])}, {n(target[2])}, {n(target[1])}), fov: 52.0),
+        light: (dir: ({n(ray[0])}, {n(ray[1])}, {n(ray[2])}), color: (255, 222, 176), ambient: 0.42, ambient_color: (150, 170, 205), ground_color: (128, 108, 86)),
+        fog: Some((color: (224, 204, 180), near: 24.0, far: 520.0)),
+        ao: Some((radius: 0.55, intensity: 1.0)),
+        linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),
+        shadows: Some((distance: 60.0, map_size: 2048)),
+        post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)))),
+    ),
+    entities: [
+{body},
+    ],
+)
+"""
+
+
+MATERIAL_FILES = {
+    "as-painted": "(version: 1)",
+    "glow": "(version: 1, tint: (255, 176, 84, 255), shading: Unlit, emissive: (60, 26, 4))",
+    "leaf": "(version: 1, double_sided: true, alpha_cutoff: 0.4)",
+    "sky": "(version: 1, shading: Unlit)",
+}
+
+
+def files():
+    """Every text file, by its path in the repository."""
+    out = {"scenes/old-street.scene.ron": scene()}
+    for h in HOUSES:
+        if h.get("far"):
+            out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], [
+                ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))')], "The house on the hill: always its light copy.")
+            continue
+        out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], house(h), f"{h['w']} x {h['d']} cells, {len(h['upper']) + 1} storeys: the kit's parts, and a light copy for the consoles.")
+    notes = {"edges": (edges, "The kerbs of the street."), "retaining": (retaining, "The wall that holds the gardens, its stair, and the garden wall after it."),
+             "garden": (garden, "The low wall before the first house."), "planting": (planting, "Ivy, grass, bushes and trees."), "yard": (yard, "Barrels, planks and the cart.")}
+    for name, (make, note) in notes.items():
+        out[f"prefabs/old-street/{name}.prefab.ron"] = prefab(name, make(), note)
+    for name, tint in plan.PLASTER.items():
+        rgb = ", ".join(str(round(v * 255)) for v in tint)
+        out[f"assets/materials/old-street/plaster-{name}.material.ron"] = f"(version: 1, tint: ({rgb}, 255))\n"
+    for name, text in MATERIAL_FILES.items():
+        out[f"assets/materials/old-street/{name}.material.ron"] = text + "\n"
+    return out
+
+
+def write(root):
+    for path, text in files().items():
+        path = os.path.join(root, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+    return sorted(files())

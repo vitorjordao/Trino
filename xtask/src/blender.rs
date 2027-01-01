@@ -14,6 +14,10 @@
 //! reference character (issue #387): its models, its sheet or every picture of
 //! its page (`lamplighter.rs`).
 //!
+//! `cargo xtask blender old-street [--only a,b] [--layout] [--paint]` — the reference
+//! street (issue #361): its kit, its ground and, when asked, its prefabs and
+//! scene (`old_street.rs`).
+//!
 //! `cargo xtask blender smoke [--no-render]` — run the toolkit's smoke scripts
 //! headless and print one report: `smoke_test.py` builds a static prop and a
 //! rigid-part character, exports them and gates them with the engine's own bake
@@ -79,9 +83,10 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
         ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
+        ["old-street", rest @ ..] => crate::old_street::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots] | old-street [--only a,b] [--layout] [--paint]"
             );
             ExitCode::FAILURE
         }

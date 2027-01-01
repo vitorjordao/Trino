@@ -526,9 +526,6 @@ pub struct NodeOpts<'a> {
     pub lod: LodStates<'a>,
     /// The maps of the materials ([`draw_nodes_surfaced`]).
     pub sets: crate::SurfaceSets<'a>,
-    /// Painted instances (issue #372): (node, its mask blob), ascending by
-    /// node, as the scene's `PNTM` chunk holds them ([`BakedScene::masks`]).
-    pub masks: &'a [[u8; 8]],
 }
 
 impl NodeOpts<'_> {
@@ -538,7 +535,6 @@ impl NodeOpts<'_> {
             access: &NodeAccess::NONE,
             lod: LodStates::none(),
             sets: crate::SurfaceSets::NONE,
-            masks: &[],
         }
     }
 }
@@ -593,6 +589,12 @@ pub struct SceneNode {
     /// scene's lights (the exported `LIGHTS`, [`BakedScene::lights`]), 0 for
     /// most nodes ([`crate::SceneLights::of`]).
     pub light: u16,
+    /// A painted instance's mask (issue #372, ADR 0128): the blob the host
+    /// uploaded, drawn over `model` by every draw of the node on the PC and
+    /// the Web. The consoles' painted instance is a model of its own, so
+    /// their nodes have no such field. (Blob ids are hashes, never 0.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub mask: Option<core::num::NonZeroU32>,
 }
 
 /// Bytes of one submesh's surface in a [`SceneNode::surfaces`] block:
@@ -2607,6 +2609,8 @@ impl BakedScene {
             None
         };
         SceneNode {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            mask: mask_of(self.masks(), i).and_then(core::num::NonZeroU32::new),
             surfaces,
             light: node_light(d, at),
             name,
@@ -2887,10 +2891,8 @@ fn draw_each<const REMEMBER: bool>(
         }
         let placed = (&matrix, &params, plain, eye);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        let mask = mask_of(opts.masks, i);
-        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if mask.is_some() {
-            renderer.set_draw_mask(mask);
+        if node.mask.is_some() {
+            renderer.set_draw_mask(node.mask.map(core::num::NonZeroU32::get));
         }
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if let Some(f) = from {
@@ -2906,7 +2908,7 @@ fn draw_each<const REMEMBER: bool>(
             renderer.set_lod_fade(None);
         }
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
-        if mask.is_some() {
+        if node.mask.is_some() {
             renderer.set_draw_mask(None);
         }
         if let Some(glow) = &node.glow {
@@ -2999,6 +3001,7 @@ mod tests {
             access: None,
             surfaces: None,
             light: 0,
+            mask: None,
         },
         SceneNode {
             name: "spawn",
@@ -3023,6 +3026,7 @@ mod tests {
             access: None,
             surfaces: None,
             light: 0,
+            mask: None,
         },
     ];
 

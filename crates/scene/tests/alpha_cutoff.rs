@@ -366,7 +366,8 @@ fn draw_nodes_and_resolve_bracket_only_cutoff_draws() {
     #[cfg(target_pointer_width = "64")]
     {
         assert_eq!(std::mem::size_of::<trino_core::ModelParams>(), 144);
-        assert_eq!(std::mem::size_of::<trino_core::SceneNode>(), 400);
-        assert_eq!(std::mem::size_of::<trino_core::Entity>(), 352);
+        // (408 and 360 since issue #372: a painted mask id, host and Web only.)
+        assert_eq!(std::mem::size_of::<trino_core::SceneNode>(), 408);
+        assert_eq!(std::mem::size_of::<trino_core::Entity>(), 360);
     }
 }

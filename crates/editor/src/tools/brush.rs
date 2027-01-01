@@ -174,6 +174,13 @@ impl Brush {
         !self.stroke.is_empty()
     }
 
+    /// Whether the view still draws the brush's own masks over the
+    /// products', for tests.
+    #[cfg(test)]
+    pub fn previewing(&self) -> bool {
+        !self.previews.is_empty()
+    }
+
     /// The renderer lost what it held (another profile): send it again.
     pub fn forget(&mut self) {
         self.previews.clear();

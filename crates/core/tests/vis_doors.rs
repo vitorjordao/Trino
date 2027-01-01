@@ -391,6 +391,7 @@ fn node(matrix: Mat34, vis: VisVolume) -> SceneNode {
         access: None,
         surfaces: None,
         light: 0,
+        mask: None,
     }
 }
 

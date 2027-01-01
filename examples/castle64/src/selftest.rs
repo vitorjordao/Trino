@@ -13,7 +13,7 @@ use trino_core::HwTier;
 use trino_core::Mat34;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};
-use trino_core::scene::{draw_nodes, mask_of};
+use trino_core::scene::draw_nodes;
 use trino_core::{AlphaKey, ColorKey, Gradient, GradientMode, ParticleLook};
 use trino_core::{
     BakedScene, BillboardParams, Blend, BlobId, Camera3, Cells, Color, DEFAULT_LIGHT,
@@ -8481,15 +8481,15 @@ pub fn painted_masks(
     renderer.begin_frame(Color::BLACK);
     renderer.set_camera(&camera);
     renderer.set_light(&DEFAULT_LIGHT);
-    // What `draw_nodes_opts` does with the scene's masks. Not that call: on
-    // the base N64 nothing else links it (18 KB of the self-test's heap), and
-    // a console's masks are in its copy of the model.
-    for (i, node) in [plain, painted].iter().enumerate() {
-        renderer.set_draw_mask(mask_of(scene.masks(), i));
-        let node = core::slice::from_ref(node);
-        draw_nodes(renderer, node, &Mat34::IDENTITY, 0.0, camera.eye);
-    }
-    renderer.set_draw_mask(None);
+    // The scene's masks ride on its nodes: `draw_nodes` hands each to the
+    // renderer. A console's are in its copy of the model.
+    draw_nodes(
+        renderer,
+        &[plain, painted],
+        &Mat34::IDENTITY,
+        0.0,
+        camera.eye,
+    );
     renderer.end_frame();
     if renderer.stats().models != 2 {
         return Err("paint: a card was not drawn");

@@ -95,3 +95,38 @@ fn a_brush_stroke_is_one_step_and_paints_every_selected_instance() {
     assert_eq!(read(), before, "the stroke alone went back");
     leave_temp_project(&repo);
 }
+
+/// Once the products have the paint, the view draws it from them (the
+/// brush's own mask is gone): not as it drew the unpainted crate.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_view_draws_a_painted_instance_from_the_products() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    let bare = h.state().scene_view.pixels();
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    drag(&mut h, &[top(-0.2), top(0.2)]);
+    wait_for(&mut h, "the products to have the paint", |app| {
+        let brush = &app.scene_view.brush;
+        !brush.painting() && !brush.previewing()
+    });
+    h.run_steps(3);
+    assert!(paint_of(tmp.path(), "Left").is_some());
+    let painted = h.state().scene_view.pixels();
+    assert!(painted != bare, "the view draws the products' mask");
+    h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    wait_for(&mut h, "the bare crate again", |app| {
+        app.scene_view.pixels() == bare
+    });
+    leave_temp_project(&repo);
+}

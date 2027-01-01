@@ -55,6 +55,9 @@ pub struct Entity {
     /// The light it carries, as its node's ([`SceneNode::light`]; 0 = none):
     /// it follows `matrix` ([`EntityStore::light_sources`]).
     pub light: u16,
+    /// Its node's painted mask ([`SceneNode::mask`], issue #372): PC and Web.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub mask: Option<core::num::NonZeroU32>,
     /// Game-defined payload.
     pub user: u32,
 }
@@ -74,6 +77,8 @@ impl Entity {
         visible: true,
         glow: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
         user: 0,
     };
 
@@ -100,6 +105,8 @@ impl Entity {
             sound: node.sound,
             glow: node.glow,
             light: node.light,
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            mask: node.mask,
             cell: node.cell,
             visible: true,
             user: 0,
@@ -562,6 +569,10 @@ impl<const N: usize> EntityStore<N> {
             }
             let matrix = root.mul(&e.matrix);
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if e.mask.is_some() {
+                renderer.set_draw_mask(e.mask.map(core::num::NonZeroU32::get));
+            }
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             if let Some(f) = from {
                 renderer.set_lod_fade(Some(f.fade(true)));
                 f.pick.draw(renderer, &matrix, &params, eye);
@@ -571,6 +582,10 @@ impl<const N: usize> EntityStore<N> {
             #[cfg(not(any(target_os = "none", target_os = "horizon")))]
             if from.is_some() {
                 renderer.set_lod_fade(None);
+            }
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            if e.mask.is_some() {
+                renderer.set_draw_mask(None);
             }
             if let Some(glow) = &e.glow {
                 let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);
@@ -605,6 +620,7 @@ mod tests {
             access: None,
             surfaces: None,
             light: 0,
+            mask: None,
         }
     }
 

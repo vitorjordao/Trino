@@ -9,10 +9,10 @@ use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::{ModelOptions, bake_model};
 use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{self, MapMeshes, Request, Stages};
-use trino_core::scene::{BakedScene, NodeAccess, NodeOpts, SceneNode, draw_nodes_opts};
+use trino_core::scene::{BakedScene, NodeAccess, NodeView, SceneNode, draw_nodes};
 use trino_core::{
-    Camera3, Color, DEFAULT_LIGHT, Eye, Mat34, Material, ModelId, Renderer, StereoSettings, Vec3,
-    asset_id,
+    Camera3, Color, DEFAULT_LIGHT, EntityStore, Eye, Mat34, Material, ModelId, Renderer,
+    StereoSettings, Vec3, asset_id,
 };
 use trino_platform_pc::StereoView;
 use trino_platform_pc::{PcRenderer, SimProfile};
@@ -125,25 +125,34 @@ fn editor_player_and_bake_draw_the_same() {
         })
     };
     let player = resolved_frame(&mut r, true);
-    // As a game draws its baked scene.
-    let nodes: Vec<SceneNode> = baked.nodes().collect();
-    let game = frame(&mut r, &|r| {
-        draw_nodes_opts(
-            r,
-            &nodes,
-            &Mat34::IDENTITY,
-            0.0,
-            camera.eye,
-            u64::MAX,
-            &mut NodeOpts {
-                access: &NodeAccess::NONE,
-                masks: baked.masks(),
-                ..NodeOpts::none()
-            },
-        );
-    });
     let differ = |a: &[u8], b: &[u8]| a.iter().zip(b).filter(|(a, b)| a != b).count();
-    assert_eq!(differ(&player, &game), 0, "bytes that differ");
+    // As a game draws its baked scene, by each call that does it: none is told
+    // of the masks. (The painted nodes are not the first: a table looked up by
+    // a one-node slice's index would paint the ground.)
+    let nodes: Vec<SceneNode> = baked.nodes().collect();
+    let mut store: EntityStore<8> = EntityStore::new();
+    assert_eq!(store.spawn_nodes(&nodes), 3);
+    let view = NodeView {
+        root: &Mat34::IDENTITY,
+        time: 0.0,
+        eye: camera.eye,
+        visible: u64::MAX,
+        access: &NodeAccess::NONE,
+    };
+    type Call<'a> = (&'a str, &'a dyn Fn(&mut PcRenderer));
+    let calls: [Call; 3] = [
+        ("BakedScene::draw", &|r| baked.draw(r, &view)),
+        ("draw_nodes", &|r| {
+            draw_nodes(r, &nodes, &Mat34::IDENTITY, 0.0, camera.eye)
+        }),
+        ("EntityStore::draw", &|r| {
+            store.draw(r, &Mat34::IDENTITY, 0.0, camera.eye)
+        }),
+    ];
+    for (call, draw) in calls {
+        let game = frame(&mut r, draw);
+        assert_eq!(differ(&player, &game), 0, "{call}: bytes that differ");
+    }
     // And the masks are on the picture.
     let plain = resolved_frame(&mut r, false);
     assert!(

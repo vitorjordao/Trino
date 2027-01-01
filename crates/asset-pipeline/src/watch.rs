@@ -188,11 +188,15 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         assets_name.join("materials"),
         PathBuf::from("scenes"),
         PathBuf::from("prefabs"),
+        PathBuf::from("paint"),
+        PathBuf::from("kits"),
     ];
     let bakes = [
         assets_name,
         PathBuf::from("scenes"),
         PathBuf::from("prefabs"),
+        PathBuf::from("paint"),
+        PathBuf::from("kits"),
         PathBuf::from(crate::ui::UI_DIR),
         PathBuf::from(trino_scene::story::STORY_DIR),
     ];
@@ -294,6 +298,8 @@ pub fn watch_project<F: Fn(Changed) + Send + 'static>(
         for dir in [
             "scenes",
             "prefabs",
+            "paint",
+            "kits",
             crate::ui::UI_DIR,
             trino_scene::story::STORY_DIR,
         ] {

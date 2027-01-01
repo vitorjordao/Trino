@@ -6,14 +6,14 @@ use trino_asset_pipeline::{Manifest, Platform, story};
 
 #[test]
 fn two_stories_of_one_name_are_refused_and_one_bakes_past_a_broken_one() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../target/test-projects/story-names");
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/test-projects/story-names");
     let _ = std::fs::remove_dir_all(&root);
     std::fs::create_dir_all(root.join("stories")).unwrap();
     std::fs::create_dir_all(root.join("assets/shared")).unwrap();
     std::fs::write(
         root.join("assets/manifest.toml"),
-        "[sprites.a]\nfile = \"a.png\"\n",
+        "version = 1\n[sprites.a]\nfile = \"a.png\"\n",
     )
     .unwrap();
     let file = std::fs::File::create(root.join("assets/shared/a.png")).unwrap();

@@ -165,8 +165,9 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
     }
     let hash = hash.value();
     let behind_after = behind_after.unwrap_or(false);
-    // A console reads it from the cartridge for several frames.
-    if cfg!(any(target_os = "none", target_os = "horizon")) && !behind_after {
+    // The N64 reads it from the cartridge for several frames (a 3DS, and a
+    // PC on its usual budget, can finish both in one).
+    if cfg!(target_os = "none") && !behind_after {
         return Err("story: the first panel waited for the group behind");
     }
     let platform = host.parts().1;

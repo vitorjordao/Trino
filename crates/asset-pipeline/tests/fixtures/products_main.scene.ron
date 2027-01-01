@@ -1,0 +1,27 @@
+// A scene with none of issue #381's fields, frozen: what main (88fe6c0c) bakes
+// of it is stored in `products.rs`.
+(
+    version: 17,
+    name: "main",
+    environment: (
+        camera: (eye: (1.0, 1.6, 4.0), target: (0.0, 1.0, 0.0), fov: 60.0),
+        light: (dir: (0.3, -0.8, 0.5), color: (255, 236, 210), ambient: 0.45, ambient_color: (170, 160, 210)),
+    ),
+    entities: [
+        (name: "ground", tags: ["ground"], model: Some((path: "models/ground", tint: Some((100, 150, 90, 255)))),
+            collider: Some((shape: Box(size: (8.0, 1.0, 8.0)), offset: (0.0, -0.5, 0.0)))),
+        (name: "house", transform: (pos: (2.0, 0.0, -1.0), rot: (0.0, 30.0, 0.0), scale: (1.5, 1.5, 1.5)), children: [
+            (name: "door", transform: (pos: (0.0, 0.0, 1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+                model: Some((path: "models/door",
+                    lod: [(distance: 12.0, path: Some("models/door-far")), (distance: 40.0)]))),
+            (name: "roof", model: Some((path: "models/roof")),
+                platforms: (n64: Some((disabled: true)), n3ds: Some((model: Some("models/roof-low"))),
+                    web: Some((scale: Some((2.0, 2.0, 2.0)))))),
+        ]),
+        (name: "room", transform: (pos: (10.0, 2.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            vis: Some(Cell(size: (8.0, 4.0, 8.0))), children: [
+            (name: "crate", model: Some((path: "models/crate"))),
+        ]),
+        (name: "marker"),
+    ],
+)

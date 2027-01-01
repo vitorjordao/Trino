@@ -177,6 +177,10 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
         "stories",
         &|_| true,
     )?;
+    // What the scenes' products read beside the meshes (issue #381).
+    for dir in ["paint", "kits"] {
+        list.walk(&project.join(dir), dir, &|_| true)?;
+    }
     list.file(&project.join("trino.toml"), "trino.toml");
     // The quality presets may live anywhere in the project.
     let quality = crate::quality::ProjectQuality::load(project).ok()?;

@@ -177,9 +177,12 @@ impl Checked {
     }
 }
 
+/// Screen sizes, in pixels.
+type Screens = &'static [(f32, f32)];
+
 /// The screens a target shows captions on (3DS: the touch screen), and the
 /// screens its layers cover.
-fn screens(platform: Platform) -> (&'static [(f32, f32)], &'static [(f32, f32)]) {
+fn screens(platform: Platform) -> (Screens, Screens) {
     const CONSOLE: &[(f32, f32)] = &[(320.0, 240.0)];
     const N3DS_TOP: &[(f32, f32)] = &[(400.0, 240.0)];
     const WINDOWS: &[(f32, f32)] = &[(640.0, 480.0), (1280.0, 720.0), (2560.0, 1080.0)];

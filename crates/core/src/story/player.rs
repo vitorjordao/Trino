@@ -232,6 +232,9 @@ pub struct StoryPlayer {
     held: [u32; 2],
     voice: Option<VoiceId>,
     voice_sound: u32,
+    /// The panel's voice and music still to start: one that showed while
+    /// paused starts them when it goes on.
+    sound_due: bool,
     music: u32,
 }
 
@@ -252,6 +255,7 @@ impl StoryPlayer {
             held: [0; 2],
             voice: None,
             voice_sound: 0,
+            sound_due: false,
             music: 0,
         }
     }
@@ -416,19 +420,17 @@ impl StoryPlayer {
             }
         }
         // Loads go on while paused (a `seek` from a pause shows its panel).
-        if self.state == StoryState::Loading {
-            let panel = story.panel(self.panel as usize);
-            if self.poll_panel(story, platform) {
-                self.state = StoryState::Playing;
-                self.start_sound(story, &panel, audio, env.lang);
-                if self.paused {
-                    self.audio_paused = false;
-                    self.pause_audio(audio);
-                }
-                if event == StoryEvent::None && self.t == 0.0 {
-                    event = StoryEvent::Panel(self.panel);
-                }
+        if self.state == StoryState::Loading && self.poll_panel(story, platform) {
+            self.state = StoryState::Playing;
+            self.sound_due = true;
+            if event == StoryEvent::None && self.t == 0.0 {
+                event = StoryEvent::Panel(self.panel);
             }
+        }
+        if self.sound_due && self.state == StoryState::Playing && !self.paused {
+            self.sound_due = false;
+            let panel = story.panel(self.panel as usize);
+            self.start_sound(story, &panel, audio, env.lang);
         }
         if self.state == StoryState::Waiting && !self.paused && behind {
             self.finish(platform, audio);
@@ -481,23 +483,34 @@ impl StoryPlayer {
                 renderer.set_layer_depth(LayerDepth(layer.stereo));
                 let scale = r.size.x / layer.width as f32;
                 // A console whose texture memory (16-bit texels) holds less
-                // than a layer draws it in strips that fit, one load each.
+                // than a layer, or whose textures are narrower, draws it in
+                // tiles that fit, one load each.
                 let (w, h) = (layer.width.max(1) as u32, layer.height as u32);
-                let rows = (renderer.caps().texture_memory_bytes / 2 / w).clamp(1, h.max(1));
+                let caps = renderer.caps();
+                let most = (caps.max_texture_dim as u32).max(1);
+                let across = w.min(most);
+                let down = (caps.texture_memory_bytes / 2 / across).clamp(1, most);
                 let mut top = 0;
                 while top < h {
-                    let n = if h - top < rows { h - top } else { rows };
-                    renderer.draw_sprite(
-                        layer.sprite,
-                        Vec2::new(r.pos.x, r.pos.y + top as f32 * scale),
-                        &SpriteParams {
-                            scale: Vec2::new(scale, scale),
-                            filter: crate::render::TexFilter::Bilinear,
-                            region: (rows < h)
-                                .then(|| Rect::new(0.0, top as f32, w as f32, n as f32)),
-                            ..SpriteParams::DEFAULT
-                        },
-                    );
+                    let n = (h - top).min(down);
+                    let mut left = 0;
+                    while left < w {
+                        let m = (w - left).min(across);
+                        let whole = across == w && down >= h;
+                        renderer.draw_sprite(
+                            layer.sprite,
+                            Vec2::new(r.pos.x + left as f32 * scale, r.pos.y + top as f32 * scale),
+                            &SpriteParams {
+                                scale: Vec2::new(scale, scale),
+                                filter: crate::render::TexFilter::Bilinear,
+                                region: (!whole).then(|| {
+                                    Rect::new(left as f32, top as f32, m as f32, n as f32)
+                                }),
+                                ..SpriteParams::DEFAULT
+                            },
+                        );
+                        left += m;
+                    }
                     top += n;
                 }
             }
@@ -719,9 +732,7 @@ impl StoryPlayer {
             }
             // The story's to free: one it already has, or one nobody asked
             // for yet.
-            if self.held.contains(&g)
-                || platform.group_state(GroupId(g)) == LoadState::Unloaded
-            {
+            if self.held.contains(&g) || platform.group_state(GroupId(g)) == LoadState::Unloaded {
                 held[i] = g;
             }
             let state = platform.load_group_first(GroupId(g));

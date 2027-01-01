@@ -62,14 +62,8 @@ impl Game for Recap {
         let blob = self.story.get_or_insert_with(|| StoryBlob::new("recap"));
         if let Some(story) = blob.get(platform) {
             let env = StoryEnv::new(&NoText, LangId::new("en-US"), platform.access());
-            self.player.update(
-                story,
-                platform,
-                audio,
-                StoryButtons::default(),
-                &env,
-                dt,
-            );
+            self.player
+                .update(story, platform, audio, StoryButtons::default(), &env, dt);
         }
         if self.shown.is_none() && self.player.state() == StoryState::Playing {
             self.shown = Some(self.step);
@@ -106,7 +100,7 @@ fn project() -> PathBuf {
         .write_image_data(&[255; 16 * 16 * 4])
         .unwrap();
     let mut manifest =
-        String::from("[groups.level]\n[groups.recap_p1]\n[groups.recap_p2]\n");
+        String::from("version = 1\n[groups.level]\n[groups.recap_p1]\n[groups.recap_p2]\n");
     let mut sprite = |name: &str, group: &str| {
         write!(
             manifest,
@@ -162,8 +156,14 @@ fn the_first_panel_shows_before_the_level_behind_it_is_ready() {
         game.ready.expect("the level loaded"),
     );
     let at_start = game.level[START as usize];
-    assert!(at_start > 0 && at_start < 100, "the level was part way: {at_start} %");
-    assert!(shown < ready, "shown at step {shown}, level ready at {ready}");
+    assert!(
+        at_start > 0 && at_start < 100,
+        "the level was part way: {at_start} %"
+    );
+    assert!(
+        shown < ready,
+        "shown at step {shown}, level ready at {ready}"
+    );
     assert!(shown <= START + 3, "the panel waited: step {shown}");
     // Set aside and taken up again, never started over.
     assert!(

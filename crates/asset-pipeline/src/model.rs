@@ -929,6 +929,53 @@ impl MeshData {
         Ok(body)
     }
 
+    /// The static geometry of a baked TMDL, as the scene products read it
+    /// (ADR 0129): positions, normals, colors, UVs, indices, the default
+    /// texture, the submeshes and the color slots. Skeleton, clips and the
+    /// other sections are left behind (no stage reads a mesh that moves).
+    pub fn from_tmdl(bytes: &[u8]) -> Result<MeshData, String> {
+        let mesh = Mesh::from_tmdl(bytes).map_err(|e| format!("TMDL: {e:?}"))?;
+        let n = mesh.vertex_count;
+        let three = |v: Vec3| [v.x, v.y, v.z];
+        let mut out = MeshData {
+            positions: (0..n).map(|i| three(mesh.position(i))).collect(),
+            normals: (0..n).map(|i| three(mesh.normal(i))).collect(),
+            colors: (0..n)
+                .map(|i| {
+                    let c = mesh.color(i);
+                    [c.r, c.g, c.b, c.a]
+                })
+                .collect(),
+            indices: (0..mesh.index_count)
+                .map(|i| mesh.index(i) as u32)
+                .collect(),
+            texture: mesh.default_texture().map(|t| t.0),
+            ..MeshData::default()
+        };
+        if mesh.has_uvs() {
+            out.uvs = (0..n)
+                .map(|i| {
+                    let uv = mesh.uv(i);
+                    [uv.x, uv.y]
+                })
+                .collect();
+        }
+        if mesh.slots_used() != 0 {
+            out.slots = (0..n).map(|i| mesh.slot(i)).collect();
+        }
+        out.submeshes = (0..mesh.submesh_count())
+            .filter_map(|i| mesh.submesh(i))
+            .map(|s| SubmeshData {
+                first_index: s.first_index,
+                index_count: s.index_count,
+                texture: s.texture.map(|t| t.0),
+                material: s.material,
+                name: None,
+            })
+            .collect();
+        Ok(out)
+    }
+
     /// Serialize to TMDL (base arrays + `SKEL`/`ANIM` + `BNDS`).
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         if self.positions.is_empty() {
@@ -2907,6 +2954,23 @@ pub fn bake_scene_with_bounds(
 ) -> Result<Vec<u8>, String> {
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let scene = trino_scene::Scene::load(&project.join(file))?;
+    let lib = scene_library(assets_root, file, bounds, submeshes)?;
+    let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
+    if let Some(w) = warnings.first() {
+        return Err(format!("scene `{file}`: {w}"));
+    }
+    Ok(blob)
+}
+
+/// The prefabs and materials a bake resolves the scene `file` against, with
+/// the models' facts.
+pub(crate) fn scene_library(
+    assets_root: &Path,
+    file: &str,
+    bounds: ModelBoundsMap,
+    submeshes: SubmeshCounts,
+) -> Result<trino_scene::Library, String> {
+    let project = assets_root.parent().unwrap_or(Path::new(""));
     let mut lib = trino_scene::Library::load(project);
     if let Some(e) = lib.errors.first() {
         return Err(format!("scene `{file}`: library error: {e}"));
@@ -2914,11 +2978,7 @@ pub fn bake_scene_with_bounds(
     lib.model_bounds = bounds;
     lib.model_submeshes = submeshes;
     lib.impostors = crate::impostor::baked(assets_root);
-    let (blob, warnings) = trino_scene::bake::to_tscn_for(&scene, &lib, target.into());
-    if let Some(w) = warnings.first() {
-        return Err(format!("scene `{file}`: {w}"));
-    }
-    Ok(blob)
+    Ok(lib)
 }
 
 /// [`bake_scene_for`] as a console bake does it (issue #64): with

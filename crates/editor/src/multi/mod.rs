@@ -67,6 +67,17 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
         camera,
         character,
         outline,
+        fixed,
+        merge,
+        proxy,
+        decal,
+        paint,
+        auto_masks,
+        kit,
+        run,
+        loosen,
+        foliage,
+        ground,
         anim_graph,
         props: _,
         blocks: _,
@@ -82,6 +93,13 @@ pub fn write(was: &Entity, now: &Entity, to: &mut Entity, said: &[At]) {
     }
     fields::write_set(&was.tags, tags, &mut to.tags, at("tags"), said);
     each! { transform visible sprite model prefab collider sound vis shadow glow light particles camera character platforms }
+    // (`static` is the entity's `fixed`.)
+    Fields::write(&was.fixed, fixed, &mut to.fixed, at("static"), said);
+    each! { merge proxy decal auto_masks kit run loosen foliage ground }
+    // Paint is over one model's vertices: only those that draw it take it.
+    if to.model.as_ref().map(|m| &m.path) == now.model.as_ref().map(|m| &m.path) {
+        Fields::write(&was.paint, paint, &mut to.paint, at("paint"), said);
+    }
     // An outline is around a model, and a graph moves the one it is made for:
     // no other gets one, and one that has a graph of its own keeps it.
     if to.outline.is_some() || to.model.is_some() {
@@ -124,6 +142,17 @@ pub fn differ(a: &Entity, b: &Entity, out: &mut dyn FnMut(At)) {
         camera,
         character,
         outline,
+        fixed,
+        merge,
+        proxy,
+        decal,
+        paint,
+        auto_masks,
+        kit,
+        run,
+        loosen,
+        foliage,
+        ground,
         anim_graph,
         props: _,
         blocks: _,
@@ -140,8 +169,9 @@ pub fn differ(a: &Entity, b: &Entity, out: &mut dyn FnMut(At)) {
     fields::differ_set(tags, &b.tags, at("tags"), out);
     each! {
         transform visible sprite model prefab collider sound vis shadow glow light particles camera character
-        outline anim_graph platforms
+        outline anim_graph platforms merge proxy decal paint auto_masks kit run loosen foliage ground
     }
+    Fields::differ(fixed, &b.fixed, at("static"), out);
     blocks::differ(a, b, out);
 }
 

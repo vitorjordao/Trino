@@ -513,6 +513,30 @@ mod tests {
     }
 
     #[test]
+    fn a_group_asked_first_goes_ahead_and_the_other_is_taken_up_where_it_was() {
+        let mut p = Page::new(vec![Ok(bundle_of(LEVEL)), Ok(bundle_of(OTHER))]);
+        p.b.add(OTHER.0, "level2", Some("assets/g.pak"));
+        let one = |p: &mut Page| match p.b.next(HwTier::Base) {
+            Some(Step::Asset { group, asset, .. }) => (group, asset.id),
+            Some(Step::Ready(g)) => (g, 0),
+            _ => (GroupId::BOOT, 0),
+        };
+        p.load(LEVEL);
+        p.arrive();
+        assert_eq!(one(&mut p), (LEVEL, 7));
+        // Asked first, its bytes on the way: the level goes on meanwhile.
+        p.load(OTHER);
+        p.b.table.request_load_first(OTHER);
+        assert_eq!(one(&mut p), (LEVEL, 9));
+        p.arrive();
+        assert_eq!(one(&mut p), (OTHER, 7));
+        assert_eq!(one(&mut p), (OTHER, 9));
+        assert_eq!(one(&mut p), (OTHER, 0));
+        // Nothing of the level is decoded twice.
+        assert_eq!(one(&mut p), (LEVEL, 0));
+    }
+
+    #[test]
     fn a_group_whose_download_failed_loads_again() {
         let mut p = Page::new(vec![lost(), Ok(bundle_of(LEVEL))]);
         assert_eq!(p.settle(LEVEL), LoadState::Failed);

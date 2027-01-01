@@ -543,6 +543,9 @@ impl ApplicationHandler for App {
                         .apply_access(&trino_core::Platform::access(&ctx.platform));
                     player.set_access(&ctx.platform);
                     player.update(&input, dt);
+                    for (id, tmdl) in player.take_uploads() {
+                        ctx.renderer.upload_mesh(id, tmdl);
+                    }
                     player.render(&mut ctx.renderer);
                 } else if let Some(game) = &mut ctx.showcase {
                     trino_runner_pc::frame::game_frame(

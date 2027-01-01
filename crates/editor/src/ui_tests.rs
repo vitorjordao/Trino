@@ -22,7 +22,7 @@ use crate::app::App;
 
 /// The app moves by value through eframe's and the tests' closures, several
 /// copies in one frame of a debug build, on a test thread's 2 MB. Its
-/// renderers (25 KB each) are on the heap.
+/// renderers (25 KB each) and its two views (10 KB each) are on the heap.
 #[test]
 fn the_app_is_small_enough_to_move() {
     let size = std::mem::size_of::<App>();
@@ -1021,7 +1021,8 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
                     },
                     ..Default::default()
                 },
-            ],
+            ]
+            .into(),
             ..trino_scene::ModelComponent::new("models/c64_boar")
         });
         h.state_mut().cmds.push(Cmd::Create {

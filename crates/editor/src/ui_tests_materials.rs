@@ -1273,5 +1273,22 @@ fn a_decal_material_dropped_on_a_surface_is_a_new_projector() {
         mark.transform.pos
     );
     assert_eq!(model(&h, "slab").material, None);
+    // The slab was not static, and a decal is cut from static surfaces: it
+    // is now, in the same step.
+    let slab = |h: &Harness<'static, App>| {
+        let found = h
+            .state()
+            .doc
+            .scene
+            .entities
+            .iter()
+            .find(|e| e.name == "slab");
+        found.unwrap().fixed
+    };
+    assert_eq!(slab(&h), Some(true));
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Z);
+    h.run_steps(4);
+    assert_eq!(h.state().doc.scene.entities.len(), before);
+    assert_eq!(slab(&h), None);
     leave_temp_project(&repo);
 }

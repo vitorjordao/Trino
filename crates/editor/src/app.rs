@@ -159,6 +159,8 @@ pub enum AssetSel {
 pub enum Cmd {
     Select(Option<Vec<usize>>),
     SelectAsset(AssetSel),
+    /// A dropped decal: the projector, and the entity it makes `static`.
+    AddDecal(Box<Entity>, Option<Vec<usize>>),
     Create {
         parent: Option<Vec<usize>>,
         entity: Box<Entity>,
@@ -3125,6 +3127,22 @@ impl App {
                 }
                 self.doc.select_only(Some(path));
                 self.asset_sel = None;
+            }
+            Cmd::AddDecal(entity, make_static) => {
+                // (Before the projector goes in: the path is of the scene as
+                // it is. One undo step, both.)
+                if let Some(path) = make_static {
+                    let e = self.doc.scene.get_mut(&path).ok_or("the surface is gone")?;
+                    e.fixed = Some(true);
+                    self.log.info(format!("{} is now static", e.name));
+                }
+                self.run(
+                    Cmd::Create {
+                        parent: None,
+                        entity,
+                    },
+                    ctx,
+                )?;
             }
             Cmd::Delete(path) => {
                 if self.doc.is_root(&path) {
@@ -7756,10 +7774,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::PutMaterial(target, material) => {
                 app.cmds.push(Cmd::PutMaterial(target, material))
             }
-            ViewAction::AddEntity(entity) => app.cmds.push(Cmd::Create {
-                parent: None,
-                entity,
-            }),
+            ViewAction::AddDecal(entity, make_static) => {
+                app.cmds.push(Cmd::AddDecal(entity, make_static))
+            }
             ViewAction::Refused(why) => app.log.toast(Level::Error, why),
             ViewAction::ToggleAnimate => app.animate = !app.animate,
             ViewAction::ToggleEffects => app.effects = !app.effects,

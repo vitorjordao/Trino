@@ -125,6 +125,15 @@ impl AssetPayload {
     }
 }
 
+/// A decal material dropped on a surface.
+pub(crate) struct DecalDrop {
+    pub entity: trino_scene::Entity,
+    /// The draw item it lands on.
+    pub on: String,
+    /// The entity that has to become `static` for it to show.
+    pub make_static: Option<Vec<usize>>,
+}
+
 /// What of a view's picture is under a point.
 struct SurfaceHit<'a> {
     /// Along the ray, in its own length.
@@ -269,8 +278,9 @@ pub enum ViewAction {
     Drop(AssetPayload, Vec3),
     /// This material goes on that model.
     PutMaterial(crate::dress::Target, String),
-    /// A decal material dropped on a surface: a new projector there.
-    AddEntity(Box<trino_scene::Entity>),
+    /// A decal material dropped on a surface: a new projector there, and the
+    /// entity to make `static`, where the surface is not.
+    AddDecal(Box<trino_scene::Entity>, Option<Vec<usize>>),
     /// It was dropped on something that takes none: why.
     Refused(String),
     ToggleAnimate,
@@ -1516,17 +1526,33 @@ impl Viewport {
         input: &ViewInput,
         pos: Pos2,
         material: &str,
-    ) -> Option<Result<(trino_scene::Entity, String), String>> {
+    ) -> Option<Result<DecalDrop, String>> {
         let hit = match self.hit_at(proj, input, pos)? {
             Ok(hit) => hit,
             Err(why) => return Some(Err(why)),
         };
+        let item = hit.item;
+        // A decal is cut from `static` surfaces alone: the one it is dropped
+        // on becomes one, or it would show nothing.
+        let make_static = match item.art.as_ref().is_some_and(|a| a.fixed) {
+            true => None,
+            false => {
+                if let Some(why) = crate::dress::not_static(input.scene, input.lib, &item.owner) {
+                    return Some(Err(format!(
+                        "no decal shows on `{}`, which cannot be `static` ({why})",
+                        item.name
+                    )));
+                }
+                Some(item.owner.clone())
+            }
+        };
         let (o, d) = proj.ray(pos);
         let at = o + d * hit.distance;
-        Some(Ok((
-            crate::dress::projector(material, at, hit.normal),
-            hit.item.name.clone(),
-        )))
+        Some(Ok(DecalDrop {
+            entity: crate::dress::projector(material, at, hit.normal),
+            on: item.name.clone(),
+            make_static,
+        }))
     }
 
     /// The surface this view shows under `pos`.
@@ -2384,14 +2410,20 @@ impl Viewport {
                     false => self.decal_at(&proj, input, m, l),
                 };
                 match on {
-                    Some(Ok((entity, on))) => {
+                    Some(Ok(drop)) => {
+                        let also = match drop.make_static {
+                            Some(_) => ", which becomes static",
+                            None => "",
+                        };
+                        let on = &drop.on;
                         note(
                             m,
-                            format!("{} decal {l} on {on}", icon::PALETTE),
+                            format!("{} decal {l} on {on}{also}", icon::PALETTE),
                             c::ACCENT_TEXT,
                         );
                         if dropped {
-                            actions.push(ViewAction::AddEntity(Box::new(entity)));
+                            let entity = Box::new(drop.entity);
+                            actions.push(ViewAction::AddDecal(entity, drop.make_static));
                         }
                     }
                     Some(Err(why)) => {

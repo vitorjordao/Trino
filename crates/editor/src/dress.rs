@@ -318,6 +318,19 @@ pub fn projector(material: &str, at: Vec3, out: Vec3) -> Entity {
     e
 }
 
+/// What keeps the entity at `path`, or one under it, from being `static`:
+/// what of it moves or is the game's.
+pub fn not_static(scene: &Scene, lib: &Library, path: &[usize]) -> Option<String> {
+    fn find(e: &Entity, lib: &Library) -> Option<String> {
+        let mut alone = e.clone();
+        alone.fixed = Some(true);
+        let said = trino_scene::art::problems(&alone, lib);
+        let moving = said.into_iter().find(|p| p.contains("`static` with"));
+        moving.or_else(|| e.children.iter().find_map(|c| find(c, lib)))
+    }
+    find(scene.get(path)?, lib)
+}
+
 /// The decal a dropped material makes, and what a reset puts back.
 pub(crate) fn new_decal(material: &str) -> DecalDef {
     DecalDef {

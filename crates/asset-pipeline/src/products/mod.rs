@@ -48,7 +48,7 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
-pub const PRODUCTS_VERSION: u32 = 1;
+pub const PRODUCTS_VERSION: u32 = 2;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -247,8 +247,9 @@ pub struct GenModel {
 pub struct GenNode {
     pub name: String,
     pub matrix: Mat34,
-    /// Into [`Products::models`].
-    pub model: usize,
+    /// Into [`Products::models`]; `None`: nothing until a level says so (a
+    /// proxy, from its distance).
+    pub model: Option<usize>,
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
@@ -260,6 +261,14 @@ pub struct GenNode {
     pub lod: Vec<(f32, f32, Option<usize>)>,
     /// Into [`Products::blobs`].
     pub blob: Option<usize>,
+    /// [`DrawItem::alpha_cutoff`].
+    pub alpha_cutoff: Option<u8>,
+    /// The `proxy` item a cluster stands under: what the proxies stage reads
+    /// (an item index of the scene before [`apply`]).
+    pub root: Option<u32>,
+    /// A proxy that is an authored model of the manifest
+    /// (`proxy: Model(..)`): from this distance, this model.
+    pub authored: Option<(f32, String)>,
 }
 
 impl GenNode {
@@ -301,6 +310,9 @@ pub enum Edit {
     /// It draws its own model with `blobs[blob]` as its mask stream (PC,
     /// Web): hosts read it from [`Products::edits`].
     Mask { blob: usize },
+    /// It is culled from `distance` on (a proxy takes its place), its levels
+    /// before that stay. `reach` as [`LodItem::reach`].
+    Cull { distance: f32, reach: f32 },
 }
 
 /// What one stage did.
@@ -511,11 +523,11 @@ fn finish(p: &mut Products, resolved: &Resolved) {
         match e {
             Edit::Model { model: m, .. } => *m = at(&model, *m),
             Edit::Mask { blob: b } => *b = at(&blob, *b),
-            Edit::Drop | Edit::NoModel => {}
+            Edit::Drop | Edit::NoModel | Edit::Cull { .. } => {}
         }
     }
     for n in &mut p.nodes {
-        n.model = at(&model, n.model);
+        n.model = n.model.map(|m| at(&model, m));
         n.blob = n.blob.map(|b| at(&blob, b));
         for (_, m) in &mut n.lod {
             *m = m.map(|m| at(&model, m));
@@ -599,6 +611,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 }
             }
             Edit::Mask { .. } => {}
+            Edit::Cull { distance, reach } => cull_at(&mut item.lod, *distance, *reach),
         }
     }
     // Node indices after, for what the props refer to.
@@ -648,10 +661,8 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
         });
     }
     for node in &products.nodes {
-        let Some(m) = products.models.get(node.model) else {
-            continue;
-        };
-        let lod = node
+        let model = node.model.and_then(|i| products.models.get(i));
+        let mut lod: Vec<LodItem> = node
             .lod
             .iter()
             .map(|&(distance, reach, model)| LodItem {
@@ -663,10 +674,30 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 },
             })
             .collect();
-        resolved
-            .items
-            .push(generated(node, (m.id, m.name.clone()), lod));
+        if let Some((distance, name)) = &node.authored {
+            lod.push(LodItem {
+                distance: *distance,
+                reach: 0.0,
+                draw: LodDraw::Model(ModelId(asset_id(name)), name.clone()),
+            });
+        }
+        if model.is_none() && lod.is_empty() {
+            continue;
+        }
+        let model = model.map(|m| (m.id, m.name.clone()));
+        resolved.items.push(generated(node, model, lod));
     }
+}
+
+/// [`Edit::Cull`] on an item's levels: those past `distance` go, and from it
+/// on nothing is drawn.
+pub fn cull_at(lod: &mut Vec<LodItem>, distance: f32, reach: f32) {
+    lod.retain(|l| l.distance + l.reach < distance + reach);
+    lod.push(LodItem {
+        distance,
+        reach,
+        draw: LodDraw::Cull,
+    });
 }
 
 fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
@@ -688,13 +719,13 @@ fn remap(fields: &mut [PropField<u32>], moved: &dyn Fn(u32) -> u32) {
 }
 
 /// The draw item of a generated node: a model and nothing else.
-fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> DrawItem {
+fn generated(node: &GenNode, model: Option<(ModelId, String)>, lod: Vec<LodItem>) -> DrawItem {
     DrawItem {
         owner: Vec::new(),
         name: node.name.clone(),
         tags: Vec::new(),
         matrix: node.matrix,
-        model: Some(model),
+        model,
         params: node.params,
         material: node.material.clone(),
         sprite: None,
@@ -719,7 +750,7 @@ fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> Dra
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
-        alpha_cutoff: None,
+        alpha_cutoff: node.alpha_cutoff,
         art: None,
     }
 }

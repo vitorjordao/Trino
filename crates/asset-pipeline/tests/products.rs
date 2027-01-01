@@ -128,12 +128,15 @@ fn made(drop: u32) -> Products {
         nodes: vec![GenNode {
             name,
             matrix: Mat34::IDENTITY,
-            model: 0,
+            model: Some(0),
             cell: trino_core::NO_CELL,
             material: None,
             params: ModelParams::DEFAULT,
             lod: Vec::new(),
             blob: None,
+            alpha_cutoff: None,
+            root: None,
+            authored: None,
         }],
         ..Products::default()
     }

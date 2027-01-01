@@ -1,5 +1,1112 @@
-//! Static merging: clusters of what never moves (issue #378).
+//! Static merging: clusters of what never moves (issue #378, ADR 0134).
+//!
+//! Each `static` item is cut into *parts* (one per submesh it draws). Parts of
+//! the same cell (and proxy root, or square outside) and the same material
+//! state become one mesh with the transforms baked in, up to the target's
+//! [`Limits`]. What the target would draw is what is baked: the matrix places
+//! the vertices, and the normals and windings follow the target's own rules
+//! ([`baked`]), so the picture is the same merged or not.
 
-use super::{Input, Products};
+use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) fn run(_input: &Input<'_, '_>, _out: &mut Products) {}
+use trino_core::math3d::sqrt;
+use trino_core::shadow::{ShadowCast, ShadowTier};
+use trino_core::{
+    Blend, DrawFlags, LayersId, Mat34, Mesh, ModelParams, NO_CELL, SpriteAlpha, SpriteId, Vec3,
+    asset_id,
+};
+use trino_scene::art::MergeDef;
+use trino_scene::{DrawItem, LodDraw, Target};
+
+use super::{
+    Edit, GenModel, GenNode, Input, Kind, MeshSource, Products, Request, StageReport, gen_name,
+    groups_for, held_by, key,
+};
+use crate::model::MeshData;
+
+/// How far a cluster reaches, per target (design §7.5): small enough that
+/// culling still works, and on the N64 that the whole-mesh sphere still
+/// removes it and it stays on the RSP.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Limits {
+    /// Side of the grid square outside every cell and proxy, metres.
+    pub square: f32,
+    /// Half-diagonal of a cluster's box, metres.
+    pub radius: f32,
+    pub vertices: usize,
+}
+
+pub fn limits(target: Target) -> Limits {
+    let (square, radius, vertices) = match target.base() {
+        Target::N64 => (8.0, 8.0, 1_536),
+        Target::N3ds => (16.0, 16.0, 8_192),
+        _ => (16.0, 24.0, u16::MAX as usize),
+    };
+    Limits {
+        square,
+        radius,
+        vertices,
+    }
+}
+
+/// The most times one mesh may be in a PC or Web cluster: past it, its copies
+/// already draw as one instanced call, and merging them only costs memory.
+const MOST_COPIES: u32 = 8;
+
+/// The console budget of merged copies, KB (`[products] merge_kb` of
+/// `trino.toml`), by tier.
+fn default_merge_kb(target: Target) -> u64 {
+    match target {
+        Target::N64 => 64,
+        Target::N64Expanded => 256,
+        _ => 512,
+    }
+}
+
+/// `[products] merge_kb` of the project's `trino.toml`: one number for every
+/// console, or a table by target (`n64`, `n64_expanded`, `3ds`, `n3ds_new`).
+pub(crate) fn merge_kb(meshes: &dyn MeshSource, target: Target) -> Result<u64, String> {
+    let default = default_merge_kb(target);
+    let Some(text) = meshes.side("trino.toml") else {
+        return Ok(default);
+    };
+    let text = std::str::from_utf8(&text).map_err(|e| format!("trino.toml: {e}"))?;
+    let table: toml::Table = toml::from_str(text).map_err(|e| format!("trino.toml: {e}"))?;
+    let Some(value) = table.get("products").and_then(|p| p.get("merge_kb")) else {
+        return Ok(default);
+    };
+    let bad =
+        || format!("trino.toml: `[products] merge_kb` must be a whole number or a table of them");
+    let number = |v: &toml::Value| {
+        v.as_integer()
+            .and_then(|n| u64::try_from(n).ok())
+            .ok_or_else(bad)
+    };
+    match value.as_table() {
+        None => number(value),
+        Some(by) => {
+            const KEYS: [&str; 4] = ["n64", "n64_expanded", "3ds", "n3ds_new"];
+            if let Some(unknown) = by.keys().find(|k| !KEYS.contains(&k.as_str())) {
+                return Err(format!(
+                    "trino.toml: `[products] merge_kb` has no target `{unknown}` (n64, n64_expanded, 3ds, n3ds_new)"
+                ));
+            }
+            match by.get(target.key()) {
+                Some(v) => number(v),
+                None => Ok(default),
+            }
+        }
+    }
+}
+
+/// The textures an item's own params name: what the key hashes with
+/// [`mesh_textures`].
+pub(crate) fn textures_of(item: &DrawItem, out: &mut BTreeSet<u32>) {
+    out.extend(item.params.texture.map(|t| t.0));
+    out.extend(item.surfaces.iter().filter_map(|s| s.texture.map(|t| t.0)));
+}
+
+/// The textures a model was baked with.
+pub(crate) fn mesh_textures(mesh: &Mesh<'_>, out: &mut BTreeSet<u32>) {
+    out.extend(mesh.default_texture().map(|t| t.0));
+    let subs = (0..mesh.submesh_count()).filter_map(|i| mesh.submesh(i));
+    out.extend(subs.filter_map(|s| s.texture.map(|t| t.0)));
+}
+
+/// The bytes of the master the sprite `id` is drawn from on the target.
+/// `None`: no sprite of the manifest has that handle.
+pub(crate) fn texture_source(req: &Request<'_>, id: u32) -> Option<Vec<u8>> {
+    let (_, decl) = req
+        .manifest
+        .sprites
+        .iter()
+        .find(|(name, _)| asset_id(&format!("sprites/{name}")) == id)?;
+    let platform = crate::Platform::of(req.target);
+    let chain = std::iter::once(platform).chain(platform.fallback());
+    let mut places: Vec<String> = chain
+        .map(|p| format!("assets/{}/{}", p.key(), decl.file))
+        .collect();
+    places.push(format!("assets/shared/{}", decl.file));
+    places
+        .iter()
+        .find_map(|p| req.meshes.side(p))
+        .map(|b| b.into_owned())
+}
+
+/// Whether the texture `id` blends (so the draws that sample it are drawn
+/// back to front and can't be joined). One whose master can't be read is
+/// taken to.
+fn texture_blends(req: &Request<'_>, id: u32, seen: &mut BTreeMap<u32, bool>) -> bool {
+    *seen.entry(id).or_insert_with(|| {
+        let alpha = texture_source(req, id).and_then(|bytes| {
+            let (_, _, rgba) = crate::bake::decode_png_bytes(&bytes, "texture").ok()?;
+            Some(SpriteAlpha::of_rgba(&rgba))
+        });
+        !matches!(alpha, Some(SpriteAlpha::Opaque | SpriteAlpha::Cutout))
+    })
+}
+
+/// A model of the stage: its bytes and its parsed mesh.
+pub(super) struct Source {
+    pub(super) bytes: Vec<u8>,
+    pub(super) data: MeshData,
+}
+
+#[derive(Default)]
+pub(super) struct Sources(BTreeMap<String, Option<Source>>);
+
+impl Sources {
+    pub(super) fn load(&mut self, req: &Request<'_>, name: &str) {
+        self.0.entry(name.to_string()).or_insert_with(|| {
+            let bytes = req.meshes.tmdl(name)?.into_owned();
+            let data = MeshData::from_tmdl(&bytes).ok()?;
+            Some(Source { bytes, data })
+        });
+    }
+
+    pub(super) fn get(&self, name: &str) -> Option<&Source> {
+        self.0.get(name)?.as_ref()
+    }
+}
+
+/// The index range of submesh `sub` (`None`: all of it).
+pub(super) fn range(data: &MeshData, sub: Option<usize>) -> (usize, usize) {
+    match sub.and_then(|s| data.submeshes.get(s)) {
+        Some(s) => (s.first_index as usize, s.index_count as usize),
+        None if sub.is_none() || sub == Some(0) => (0, data.indices.len()),
+        None => (0, 0),
+    }
+}
+
+/// The texture a part of `data` would sample, by [`ModelParams::texture`]'s
+/// rule: the draw's, else the submesh's, else the model's; none without UVs.
+fn effective_texture(data: &MeshData, sub: Option<usize>, draw: Option<SpriteId>) -> Option<u32> {
+    if data.uvs.is_empty() {
+        return None;
+    }
+    let own = sub
+        .and_then(|s| data.submeshes.get(s))
+        .and_then(|s| s.texture);
+    draw.map(|t| t.0).or(own).or(data.texture)
+}
+
+/// One level of a part past its first: what it draws there.
+#[derive(Clone)]
+struct Level {
+    /// `lod: Auto` (its start follows the picture).
+    auto: bool,
+    distance: f32,
+    reach: f32,
+    /// The model and the submesh of it; `None`: culled.
+    mesh: Option<(String, Option<usize>)>,
+    texture: Option<u32>,
+}
+
+/// One part of a static item: a submesh it draws, with its state.
+#[derive(Clone)]
+struct Part {
+    item: u32,
+    sub: Option<usize>,
+    mesh: String,
+    texture: Option<u32>,
+    levels: Vec<Level>,
+    /// The state with the texture out of it (the merged mesh carries it).
+    params: ModelParams,
+    cutoff: Option<u8>,
+    always: bool,
+    /// Everything that keeps two parts apart, written out.
+    state: String,
+    /// The part's own box in the world, at its first level.
+    lo: Vec3,
+    hi: Vec3,
+    vertices: usize,
+}
+
+/// The place of the item, what LOD distances are measured from.
+pub(super) fn origin(m: &Mat34) -> Vec3 {
+    Vec3::new(m.m[0][3], m.m[1][3], m.m[2][3])
+}
+
+/// Whether the target draws a mirrored or stretched mesh with its normals
+/// along the inverse transpose and its winding put right (`Caps::any_scale`:
+/// the PC and the Web), or as the matrix turns them (the consoles, which show
+/// a mirrored mesh inside out: a merged one must too).
+pub(super) fn any_scale(target: Target) -> bool {
+    trino_scene::budget::caps_of(target).any_scale
+}
+
+/// Whether a cast shadow of the target would change when its casters are
+/// joined: the consoles' blob and planar tiers take one receiver and one
+/// sphere per caster. A shadow map takes the triangles.
+fn merges_casters(target: Target) -> bool {
+    trino_scene::budget::caps_of(target).shadow_tier == ShadowTier::Map
+}
+
+/// The vertices of one part placed in the world as the target would draw
+/// them: positions, normals and the winding.
+pub(super) struct Baked {
+    pub(super) positions: Vec<[f32; 3]>,
+    pub(super) normals: Vec<[f32; 3]>,
+    pub(super) colors: Vec<[u8; 4]>,
+    pub(super) uvs: Vec<[f32; 2]>,
+    pub(super) slots: Vec<u8>,
+    pub(super) indices: Vec<u32>,
+}
+
+impl Baked {
+    fn push(&mut self, o: Baked) {
+        let first = self.positions.len() as u32;
+        self.indices.extend(o.indices.iter().map(|i| i + first));
+        self.positions.extend(o.positions);
+        self.normals.extend(o.normals);
+        self.colors.extend(o.colors);
+        self.uvs.extend(o.uvs);
+        self.slots.extend(o.slots);
+    }
+
+    fn empty() -> Baked {
+        Baked {
+            positions: Vec::new(),
+            normals: Vec::new(),
+            colors: Vec::new(),
+            uvs: Vec::new(),
+            slots: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+}
+
+/// `source`'s submesh `sub` under `matrix`, its positions relative to
+/// `pivot`. `textured` keeps UVs (a part without them in a textured cluster
+/// can't happen: its state says no texture); `slots` keeps color slots.
+pub(super) fn baked(
+    source: &Source,
+    sub: Option<usize>,
+    matrix: &Mat34,
+    pivot: Vec3,
+    target: Target,
+    textured: bool,
+    slots: bool,
+) -> Baked {
+    let data = &source.data;
+    let (first, count) = range(data, sub);
+    let any = any_scale(target);
+    let mirror = any && matrix.mirrors();
+    // (What the PC's renderer asks of the original before it takes the
+    // inverse transpose: `Mesh::skewed_by`.)
+    let skewed = any && Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.skewed_by(matrix));
+    let map = matrix.normal_map();
+    let mut out = Baked::empty();
+    let mut of_old: Vec<u32> = vec![u32::MAX; data.positions.len()];
+    for tri in data.indices[first..first + count].as_chunks::<3>().0 {
+        let mut tri = *tri;
+        if mirror {
+            tri.swap(1, 2);
+        }
+        for v in tri {
+            let v = v as usize;
+            if of_old[v] == u32::MAX {
+                of_old[v] = out.positions.len() as u32;
+                let p = data.positions[v];
+                let p = matrix.transform_point(Vec3::new(p[0], p[1], p[2])) - pivot;
+                out.positions.push([p.x, p.y, p.z]);
+                let n = data.normals[v];
+                let n = Vec3::new(n[0], n[1], n[2]);
+                let n = if skewed {
+                    map.apply(n)
+                } else {
+                    matrix.transform_dir(n)
+                };
+                let len2 = n.dot(n);
+                let n = if len2 > 0.0 {
+                    n * (1.0 / sqrt(len2))
+                } else {
+                    Vec3::ZERO
+                };
+                out.normals.push([n.x, n.y, n.z]);
+                out.colors.push(data.colors[v]);
+                if textured {
+                    out.uvs.push(data.uvs.get(v).copied().unwrap_or_default());
+                }
+                if slots {
+                    out.slots.push(data.slots.get(v).copied().unwrap_or(0));
+                }
+            }
+            out.indices.push(of_old[v]);
+        }
+    }
+    out
+}
+
+/// The vertices submesh `sub` of `data` uses, and their box under `matrix`.
+fn extent(data: &MeshData, sub: Option<usize>, matrix: &Mat34) -> Option<(Vec3, Vec3, usize)> {
+    let (first, count) = range(data, sub);
+    let used: BTreeSet<u32> = data.indices[first..first + count].iter().copied().collect();
+    let mut lo = Vec3::new(f32::MAX, f32::MAX, f32::MAX);
+    let mut hi = Vec3::new(f32::MIN, f32::MIN, f32::MIN);
+    for &v in &used {
+        let p = data.positions[v as usize];
+        let p = matrix.transform_point(Vec3::new(p[0], p[1], p[2]));
+        lo = Vec3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z));
+        hi = Vec3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
+    }
+    (!used.is_empty()).then_some((lo, hi, used.len()))
+}
+
+/// Whether every vertex the submesh uses is opaque.
+fn opaque(data: &MeshData, sub: Option<usize>) -> bool {
+    let (first, count) = range(data, sub);
+    data.indices[first..first + count]
+        .iter()
+        .all(|&v| data.colors[v as usize][3] == 255)
+}
+
+/// The submeshes of `data` an item draws with `surfaces`, by the renderer's
+/// rule ([`trino_core::Renderer::draw_model_submeshes`]).
+pub(super) fn drawn_subs(item: &DrawItem, data: &MeshData) -> Vec<(Option<usize>, ModelParams)> {
+    let subs = data.submeshes.len();
+    if !item.surfaces.is_empty() {
+        return item
+            .surfaces
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i < subs.max(1))
+            .map(|(i, s)| {
+                // (The renderer casts the whole model from the first draw;
+                // clusters cast each their own triangles, so every part
+                // keeps the item's.)
+                (Some(i).filter(|_| subs > 0), s.over(&item.params))
+            })
+            .collect();
+    }
+    let p = item.params;
+    match p.submesh {
+        0 if subs >= 2 => (0..subs).map(|i| (Some(i), p)).collect(),
+        0 => vec![(None, p)],
+        n => {
+            let i = n as usize - 1;
+            if i < subs {
+                vec![(Some(i), p)]
+            } else if subs == 0 && i == 0 {
+                vec![(None, p)]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// The parts of a static item, or why it stays as it is.
+fn parts_of(
+    item: &DrawItem,
+    index: u32,
+    req: &Request<'_>,
+    sources: &mut Sources,
+    textures: &mut BTreeMap<u32, bool>,
+) -> Result<Vec<Part>, &'static str> {
+    let art = item.art.as_ref().ok_or("is not static")?;
+    let Some((_, model)) = &item.model else {
+        return Err("has no model");
+    };
+    let moving =
+        item.params.anim.is_some() || item.anim_graph.is_some() || item.character.is_some();
+    let why = [
+        (art.merge == MergeDef::Never, "`merge: Never`"),
+        (moving, "moves"),
+        (item.params.water.is_some(), "is water"),
+        (item.liquid.is_some(), "is a liquid"),
+        (item.toon.is_some(), "has a toon surface"),
+        (item.outline.is_some(), "has an outline"),
+        (item.semantic != [0; 4], "has semantic colors"),
+        (
+            item.glow.is_some() && !item.lod.is_empty(),
+            "glows and has levels of detail",
+        ),
+    ];
+    if let Some((_, why)) = why.iter().find(|(is, _)| *is) {
+        return Err(why);
+    }
+    sources.load(req, model);
+    let Some(source) = sources.get(model) else {
+        return Err("has a model that does not bake");
+    };
+    if Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.joint_count() > 0) {
+        return Err("has a skeleton");
+    }
+    // (A caster casts its whole model, whatever submesh it draws.)
+    let one_of_many =
+        item.surfaces.is_empty() && item.params.submesh != 0 && source.data.submeshes.len() >= 2;
+    if one_of_many && item.params.shadow != ShadowCast::None {
+        return Err("casts the shadow of submeshes it does not draw");
+    }
+    if Mesh::from_tmdl(&source.bytes).is_ok_and(|m| m.marker_count() > 0) {
+        return Err("has markers, which a game asks for by the node's model");
+    }
+    let drawn = drawn_subs(item, &source.data);
+    if drawn.is_empty() {
+        return Err("draws no submesh");
+    }
+    // The levels past the first: which model, what kind.
+    let mut levels: Vec<(bool, f32, f32, Option<(String, bool)>)> = Vec::new();
+    for l in &item.lod {
+        let draw = match &l.draw {
+            LodDraw::Cull => None,
+            LodDraw::Impostor(..) => return Err("has an impostor level"),
+            LodDraw::Model(id, name) => Some((name.clone(), item.is_own(*id))),
+        };
+        if let Some((_, own)) = &draw
+            && !item.surfaces.is_empty()
+            && !*own
+        {
+            return Err("has materials per submesh and a level of another model");
+        }
+        levels.push((l.reach > 0.0, l.distance, l.reach, draw));
+    }
+    let limit = limits(req.target);
+    let mut out = Vec::new();
+    for (sub, params) in drawn {
+        let mut params = params;
+        if params.blend != Blend::Alpha {
+            return Err("blends");
+        }
+        if params.flags.contains(DrawFlags::DECAL) {
+            return Err("is a decal");
+        }
+        if params.layers != LayersId::NONE {
+            return Err("has texture layers");
+        }
+        let source = sources.get(model).ok_or("has a model that does not bake")?;
+        if params.tint.a < 255 || !opaque(&source.data, sub) {
+            return Err("is translucent");
+        }
+        let texture = effective_texture(&source.data, sub, params.texture);
+        if let Some(t) = texture
+            && texture_blends(req, t, textures)
+        {
+            return Err("samples a texture that blends");
+        }
+        if params.shadow != ShadowCast::None && !merges_casters(req.target) {
+            return Err("casts a shadow");
+        }
+        if matches!(params.shadow, ShadowCast::Blob { .. }) {
+            return Err("casts a blob, one a caster");
+        }
+        let Some((lo, hi, vertices)) = extent(&source.data, sub, &item.matrix) else {
+            return Err("draws no triangles");
+        };
+        let half = (hi - lo) * 0.5;
+        if sqrt(half.dot(half)) > limit.radius || vertices > limit.vertices {
+            return Err("is too big to merge");
+        }
+        let draw_texture = params.texture;
+        let mut most = vertices;
+        let mut part_levels = Vec::with_capacity(levels.len());
+        for (auto, distance, reach, draw) in &levels {
+            let (mesh, texture) = match draw {
+                None => (None, None),
+                Some((name, own)) => {
+                    sources.load(req, name);
+                    let Some(level) = sources.get(name) else {
+                        return Err("has a level that does not bake");
+                    };
+                    // A level of the bake keeps the model's submeshes; a level
+                    // of another model draws whole, with the entity's params.
+                    let lsub = if *own {
+                        sub
+                    } else if sub.is_some() && item.surfaces.is_empty() {
+                        sub.filter(|&s| s < level.data.submeshes.len())
+                    } else {
+                        None
+                    };
+                    if !*own && sub.is_some() && lsub.is_none() {
+                        return Err("has a level with other submeshes");
+                    }
+                    if !opaque(&level.data, lsub) {
+                        return Err("has a translucent level");
+                    }
+                    let t = effective_texture(&level.data, lsub, draw_texture);
+                    if let Some(t) = t
+                        && texture_blends(req, t, textures)
+                    {
+                        return Err("samples a texture that blends");
+                    }
+                    most = most.max(extent(&level.data, lsub, &item.matrix).map_or(0, |e| e.2));
+                    (Some((name.clone(), lsub)), t)
+                }
+            };
+            part_levels.push(Level {
+                auto: *auto,
+                distance: *distance,
+                reach: *reach,
+                mesh,
+                texture,
+            });
+        }
+        if most > limit.vertices {
+            return Err("is too big to merge");
+        }
+        params.texture = None;
+        params.submesh = 0;
+        params.anim = None;
+        let always = art.merge == MergeDef::Always;
+        let shape: Vec<(bool, bool, Option<u32>)> = part_levels
+            .iter()
+            .map(|l| (l.auto, l.mesh.is_some(), l.texture))
+            .collect();
+        let state = format!(
+            "{params:?}{texture:?}{:?}{shape:?}{always}",
+            item.alpha_cutoff
+        );
+        out.push(Part {
+            item: index,
+            sub,
+            mesh: model.clone(),
+            texture,
+            levels: part_levels,
+            params,
+            cutoff: item.alpha_cutoff,
+            always,
+            state,
+            lo,
+            hi,
+            vertices: most,
+        });
+    }
+    Ok(out)
+}
+
+/// Where a cluster belongs: a proxy root, else a cell, else a square.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    Root(u32),
+    Cell(u8),
+    Square(i32, i32),
+}
+
+fn place_of(part: &Part, item: &DrawItem, limit: &Limits) -> Place {
+    if let Some(root) = item.art.as_ref().and_then(|a| a.proxy_root) {
+        return Place::Root(root);
+    }
+    if item.cell != NO_CELL {
+        return Place::Cell(item.cell);
+    }
+    let c = (part.lo + part.hi) * 0.5;
+    let square = |v: f32| (v / limit.square).floor() as i32;
+    Place::Square(square(c.x), square(c.z))
+}
+
+/// Interleaved bits of a position in metres: parts near in the world are near
+/// in the order.
+fn morton(c: Vec3) -> u64 {
+    let axis = |v: f32| ((v.floor() as i64).clamp(-32_768, 32_767) + 32_768) as u64;
+    let spread = |mut v: u64| {
+        v &= 0xffff;
+        v = (v | (v << 16)) & 0x0000_ffff_0000_ffff;
+        v = (v | (v << 8)) & 0x00ff_00ff_00ff_00ff;
+        v = (v | (v << 4)) & 0x0f0f_0f0f_0f0f_0f0f;
+        v = (v | (v << 2)) & 0x3333_3333_3333_3333;
+        (v | (v << 1)) & 0x5555_5555_5555_5555
+    };
+    spread(axis(c.x)) | (spread(axis(c.z)) << 1)
+}
+
+/// A cluster: indices into the parts of one place and state, in order.
+struct Cluster {
+    place: Place,
+    parts: Vec<usize>,
+    /// Its place in the group of its place and state.
+    nth: usize,
+}
+
+/// Parts of one place and state, packed in Morton order while the box and the
+/// vertices stay under the limits.
+fn pack(parts: &[Part], items: &[DrawItem], skip: &BTreeSet<u32>, limit: &Limits) -> Vec<Cluster> {
+    let mut groups: BTreeMap<(Place, &str), Vec<usize>> = BTreeMap::new();
+    for (i, p) in parts.iter().enumerate() {
+        if skip.contains(&p.item) {
+            continue;
+        }
+        let place = place_of(p, &items[p.item as usize], limit);
+        groups.entry((place, &p.state)).or_default().push(i);
+    }
+    let mut out = Vec::new();
+    for ((place, _), mut group) in groups {
+        group.sort_by_key(|&i| {
+            let p = &parts[i];
+            let c = (p.lo + p.hi) * 0.5;
+            (morton(c), (c.y * 16.0).floor() as i64, p.item, p.sub)
+        });
+        let mut nth = 0;
+        let mut now: Vec<usize> = Vec::new();
+        let mut bounds = (Vec3::ZERO, Vec3::ZERO);
+        let mut verts = 0;
+        for i in group {
+            let p = &parts[i];
+            let (lo, hi) = match now.is_empty() {
+                true => (p.lo, p.hi),
+                false => (
+                    Vec3::new(
+                        bounds.0.x.min(p.lo.x),
+                        bounds.0.y.min(p.lo.y),
+                        bounds.0.z.min(p.lo.z),
+                    ),
+                    Vec3::new(
+                        bounds.1.x.max(p.hi.x),
+                        bounds.1.y.max(p.hi.y),
+                        bounds.1.z.max(p.hi.z),
+                    ),
+                ),
+            };
+            let half = (hi - lo) * 0.5;
+            let full = !now.is_empty()
+                && (sqrt(half.dot(half)) > limit.radius || verts + p.vertices > limit.vertices);
+            if full {
+                out.push(Cluster {
+                    place: place.clone(),
+                    parts: std::mem::take(&mut now),
+                    nth,
+                });
+                nth += 1;
+                bounds = (p.lo, p.hi);
+                verts = p.vertices;
+            } else {
+                bounds = (lo, hi);
+                verts += p.vertices;
+            }
+            now.push(i);
+        }
+        out.push(Cluster {
+            place,
+            parts: now,
+            nth,
+        });
+    }
+    out
+}
+
+/// What a cluster is baked into.
+struct Made {
+    models: Vec<GenModel>,
+    node: GenNode,
+    bytes: u64,
+    identity: String,
+}
+
+fn box_of(parts: &[Part], c: &Cluster) -> (Vec3, Vec3) {
+    c.parts.iter().fold(
+        (
+            Vec3::new(f32::MAX, f32::MAX, f32::MAX),
+            Vec3::new(f32::MIN, f32::MIN, f32::MIN),
+        ),
+        |(lo, hi), &i| {
+            let p = &parts[i];
+            (
+                Vec3::new(lo.x.min(p.lo.x), lo.y.min(p.lo.y), lo.z.min(p.lo.z)),
+                Vec3::new(hi.x.max(p.hi.x), hi.y.max(p.hi.y), hi.z.max(p.hi.z)),
+            )
+        },
+    )
+}
+
+/// The cluster's meshes and node.
+fn build(
+    c: &Cluster,
+    parts: &[Part],
+    input: &Input<'_, '_>,
+    sources: &Sources,
+) -> Result<Made, String> {
+    let resolved = input.resolved;
+    let req = input.req;
+    let first = &parts[c.parts[0]];
+    // Under a proxy every cluster shares its root's place, so that they all
+    // switch on the same frame (design §7.7); else the middle of the box, on
+    // a 1/16 m step.
+    let pivot = match c.place {
+        Place::Root(root) => resolved
+            .items
+            .get(root as usize)
+            .map_or(Vec3::ZERO, |r| origin(&r.matrix)),
+        _ => {
+            let (lo, hi) = box_of(parts, c);
+            let step = |v: f32| (v * 16.0).floor() / 16.0;
+            let m = (lo + hi) * 0.5;
+            Vec3::new(step(m.x), step(m.y), step(m.z))
+        }
+    };
+    let (place, cell) = match c.place {
+        Place::Root(root) => (
+            resolved
+                .items
+                .get(root as usize)
+                .map_or_else(String::new, |r| r.name.clone()),
+            resolved.items[first.item as usize].cell,
+        ),
+        Place::Cell(cell) => (format!("cell{cell}"), cell),
+        Place::Square(x, z) => (format!("sq:{x},{z}"), NO_CELL),
+    };
+    let identity = format!("{place}|{:08x}|{}", asset_id(&first.state), c.nth);
+    let scene = format!("scenes/{}", req.scene);
+    let groups = groups_for(req.manifest, &scene, &resolved.cell_groups, Some(cell));
+    let slots = first.params.palette.is_some();
+    let items: BTreeSet<u32> = c.parts.iter().map(|&i| parts[i].item).collect();
+    let mut models = Vec::new();
+    let mut bytes = 0;
+    // Level `k`: 0 is the first mesh, then one a level of the chain.
+    let mut mesh_of = |k: usize, texture: Option<u32>| -> Result<usize, String> {
+        let mut all = Baked::empty();
+        for &i in &c.parts {
+            let p = &parts[i];
+            let (name, sub) = match k.checked_sub(1) {
+                None => (&p.mesh, p.sub),
+                Some(l) => match &p.levels[l].mesh {
+                    Some((name, sub)) => (name, *sub),
+                    None => continue,
+                },
+            };
+            let source = sources.get(name).ok_or("a level's model was not loaded")?;
+            let matrix = &resolved.items[p.item as usize].matrix;
+            all.push(baked(
+                source,
+                sub,
+                matrix,
+                pivot,
+                req.target,
+                texture.is_some(),
+                slots,
+            ));
+        }
+        let data = MeshData {
+            positions: all.positions,
+            normals: all.normals,
+            colors: all.colors,
+            uvs: all.uvs,
+            indices: all.indices,
+            texture,
+            slots: all.slots,
+            ..MeshData::default()
+        };
+        let tmdl = data
+            .encode()
+            .map_err(|e| format!("cluster {identity}: {e}"))?;
+        let name = match k {
+            0 => gen_name(req.scene, Kind::Cluster, &identity),
+            k => gen_name(req.scene, Kind::Cluster, &format!("{identity}|lod{k}")),
+        };
+        let mut h = key::Fnv::new();
+        h.bytes(&tmdl);
+        bytes += tmdl.len() as u64;
+        models.push(GenModel {
+            id: trino_core::ModelId(asset_id(&name)),
+            name,
+            kind: Kind::Cluster,
+            hash: h.0,
+            tris: (data.indices.len() / 3) as u32,
+            from: items.len() as u32,
+            tmdl,
+            groups: groups.clone(),
+        });
+        Ok(models.len() - 1)
+    };
+    let base = mesh_of(0, first.texture)?;
+    let mut lod = Vec::new();
+    for (l, level) in first.levels.iter().enumerate() {
+        let mut distance = 0.0f32;
+        let mut reach = 0.0f32;
+        for &i in &c.parts {
+            let p = &parts[i];
+            let at = &p.levels[l];
+            // How far the item stands from where the cluster is measured.
+            let d = origin(&resolved.items[p.item as usize].matrix) - pivot;
+            let away = sqrt(d.dot(d));
+            if level.auto {
+                distance = distance.max(at.distance);
+                reach = reach.max(at.reach + away);
+            } else {
+                distance = distance.max(at.distance + away);
+            }
+        }
+        let mesh = match &level.mesh {
+            Some(_) => Some(mesh_of(l + 1, level.texture)?),
+            None => None,
+        };
+        lod.push((distance, reach, mesh));
+    }
+    let material = {
+        let mut names = c
+            .parts
+            .iter()
+            .map(|&i| &resolved.items[parts[i].item as usize].material);
+        let first = names.next().cloned().flatten();
+        names.all(|m| *m == first).then_some(first).flatten()
+    };
+    let node = GenNode {
+        name: format!("gen/cluster-{:08x}", asset_id(&identity)),
+        matrix: Mat34::from_translation(pivot),
+        model: Some(base),
+        cell,
+        material,
+        params: first.params,
+        lod,
+        blob: None,
+        alpha_cutoff: first.cutoff,
+        root: match c.place {
+            Place::Root(root) => Some(root),
+            _ => None,
+        },
+        authored: None,
+    };
+    Ok(Made {
+        models,
+        node,
+        bytes,
+        identity,
+    })
+}
+
+/// Whether a cluster is baked (`None`: one part outside every proxy, which
+/// is baked only beside the rest of its item), and what to say of it.
+fn decide(
+    made: &[(Cluster, Made)],
+    parts: &[Part],
+    req: &Request<'_>,
+    budget: u64,
+) -> Vec<(Option<bool>, String)> {
+    let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
+    let us =
+        (req.target.base() == Target::N64).then_some(trino_core::perf::N64_COST.us_per_rsp_draw);
+    let describe = |m: &Made, n: usize| {
+        let mut s = format!(
+            "{}: {n} parts into 1 draw, {:.1} KB",
+            m.identity,
+            m.bytes as f64 / 1024.0
+        );
+        if let Some(us) = us {
+            s += &format!(", saves {:.0} us of N64 CPU", us * (n - 1) as f32);
+        }
+        s
+    };
+    let mut out: Vec<(Option<bool>, String)> = made
+        .iter()
+        .map(|(c, m)| {
+            let n = c.parts.len();
+            // Under a proxy every part is baked about the root, so that the
+            // building leaves on one frame.
+            if matches!(c.place, Place::Root(_)) {
+                return (
+                    Some(true),
+                    format!("merged {} (under a proxy)", describe(m, n)),
+                );
+            }
+            if n < 2 {
+                return (None, String::new());
+            }
+            if parts[c.parts[0]].always {
+                let said = format!("merged {} (`merge: Always`)", describe(m, n));
+                return (Some(true), said);
+            }
+            if console {
+                // (Decided below, in the order of what they buy.)
+                return (Some(false), describe(m, n));
+            }
+            let mut copies: BTreeMap<(&str, Option<usize>), u32> = BTreeMap::new();
+            for &i in &c.parts {
+                *copies.entry((&parts[i].mesh, parts[i].sub)).or_default() += 1;
+            }
+            let most = copies.values().copied().max().unwrap_or(0);
+            if copies.len() < 2 || most > MOST_COPIES {
+                let why = if copies.len() < 2 {
+                    "copies of one mesh already draw as one instanced call"
+                } else {
+                    "a mesh is in it more than 8 times and already instances"
+                };
+                return (Some(false), format!("kept apart {}: {why}", describe(m, n)));
+            }
+            (Some(true), format!("merged {}", describe(m, n)))
+        })
+        .collect();
+    if console {
+        let mut order: Vec<usize> = (0..made.len())
+            .filter(|&i| made[i].0.parts.len() >= 2 && out[i].0 == Some(false))
+            .collect();
+        // Most draws saved per byte first.
+        order.sort_by(|&a, &b| {
+            let rate =
+                |i: usize| (made[i].0.parts.len() - 1) as f64 / made[i].1.bytes.max(1) as f64;
+            rate(b)
+                .total_cmp(&rate(a))
+                .then_with(|| made[a].1.identity.cmp(&made[b].1.identity))
+        });
+        let mut used: u64 = made
+            .iter()
+            .zip(&out)
+            .filter(|(_, v)| v.0 == Some(true))
+            .map(|((_, m), _)| m.bytes)
+            .sum();
+        for i in order {
+            let bytes = made[i].1.bytes;
+            let said = std::mem::take(&mut out[i].1);
+            out[i] = if used + bytes <= budget * 1024 {
+                used += bytes;
+                (Some(true), format!("merged {said}"))
+            } else {
+                let said = format!("kept apart {said}: over the {budget} KB merge budget");
+                (Some(false), said)
+            };
+        }
+    }
+    out
+}
+
+pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
+    let resolved = input.resolved;
+    let req = input.req;
+    let budget = match merge_kb(req.meshes, req.target) {
+        Ok(kb) => kb,
+        Err(message) => {
+            out.problems.push(super::Problem {
+                owner: Vec::new(),
+                message,
+            });
+            return;
+        }
+    };
+    let mut sources = Sources::default();
+    let mut textures = BTreeMap::new();
+    let mut parts = Vec::new();
+    let mut alone: BTreeMap<&'static str, u32> = BTreeMap::new();
+    let mut candidates = 0u32;
+    // Draws the candidates make as they are.
+    let mut before = 0u32;
+    let mut tris_in = 0u64;
+    for (i, item) in resolved.items.iter().enumerate() {
+        let Some(art) = &item.art else { continue };
+        if !art.fixed || item.model.is_none() {
+            continue;
+        }
+        candidates += 1;
+        match parts_of(item, i as u32, req, &mut sources, &mut textures) {
+            Ok(found) => {
+                before += found.len() as u32;
+                for p in &found {
+                    if let Some(s) = sources.get(&p.mesh) {
+                        tris_in += range(&s.data, p.sub).1 as u64 / 3;
+                    }
+                }
+                parts.extend(found);
+            }
+            Err(why) => {
+                *alone.entry(why).or_default() += 1;
+                before += 1;
+            }
+        }
+    }
+    if candidates == 0 {
+        return;
+    }
+    let limit = limits(req.target);
+    let mut skip: BTreeSet<u32> = BTreeSet::new();
+    let mut said = Vec::new();
+    let (made, verdicts, merged) = loop {
+        let mut made = Vec::new();
+        for cluster in pack(&parts, &resolved.items, &skip, &limit) {
+            match build(&cluster, &parts, input, &sources) {
+                Ok(m) => made.push((cluster, m)),
+                Err(message) => {
+                    out.problems.push(super::Problem {
+                        owner: Vec::new(),
+                        message,
+                    });
+                    return;
+                }
+            }
+        }
+        let verdicts = decide(&made, &parts, req, budget);
+        // An item is merged whole or not at all: one with a part in a cluster
+        // that stays apart leaves, and the rest are packed again.
+        let mut merged: BTreeSet<u32> = BTreeSet::new();
+        let mut out_of: BTreeSet<u32> = BTreeSet::new();
+        for ((c, _), (yes, _)) in made.iter().zip(&verdicts) {
+            let items = c.parts.iter().map(|&i| parts[i].item);
+            match yes {
+                Some(true) => merged.extend(items),
+                Some(false) => out_of.extend(items),
+                None => {}
+            }
+        }
+        if out_of.is_empty() {
+            break (made, verdicts, merged);
+        }
+        // (The rejected clusters' lines are said once, before they leave.)
+        said.extend(
+            verdicts
+                .into_iter()
+                .filter(|(yes, _)| *yes == Some(false))
+                .map(|(_, line)| line),
+        );
+        skip.extend(out_of);
+    };
+    let mut report = StageReport {
+        stage: "merge".into(),
+        decisions: said,
+        ..StageReport::default()
+    };
+    report.inputs = candidates;
+    report.tris_in = tris_in;
+    report.draws_before = before;
+    let mut draws_merged = 0u32;
+    let mut items_merged: BTreeSet<u32> = BTreeSet::new();
+    let referred = key::referred(resolved);
+    for ((cluster, m), (yes, line)) in made.into_iter().zip(verdicts) {
+        // A cluster of one part is baked only for an item that is merged.
+        let alone = yes.is_none() && !merged.contains(&parts[cluster.parts[0]].item);
+        if alone {
+            continue;
+        }
+        if !line.is_empty() {
+            report.decisions.push(line);
+        }
+        draws_merged += 1;
+        items_merged.extend(cluster.parts.iter().map(|&i| parts[i].item));
+        let base = out.models.len();
+        report.bytes += m.bytes;
+        report.tris_out += m.models.first().map_or(0, |g| g.tris as u64);
+        out.models.extend(m.models);
+        let mut node = m.node;
+        node.model = node.model.map(|m| m + base);
+        for (_, _, level) in &mut node.lod {
+            *level = level.map(|l| l + base);
+        }
+        out.nodes.push(node);
+    }
+    // What stays as it was: the parts of items that aren't merged.
+    let apart = parts
+        .iter()
+        .filter(|p| !items_merged.contains(&p.item))
+        .count() as u32;
+    report.draws_after = draws_merged + apart + alone.values().sum::<u32>();
+    for &i in &items_merged {
+        let item = &resolved.items[i as usize];
+        let edit = match held_by(item, referred.contains(&(i as usize))) {
+            None => Edit::Drop,
+            Some(_) => Edit::NoModel,
+        };
+        out.edits.push((i, edit));
+    }
+    for (why, n) in &alone {
+        report.decisions.push(format!(
+            "left alone: {n} static entit{} {why}",
+            if *n == 1 { "y" } else { "ies" }
+        ));
+    }
+    report.decisions.insert(
+        0,
+        format!(
+            "{} of {candidates} static entities merged: {} draws into {}, {:.1} KB",
+            items_merged.len(),
+            report.draws_before,
+            report.draws_after,
+            report.bytes as f64 / 1024.0
+        ),
+    );
+    out.report.stages.push(report);
+}

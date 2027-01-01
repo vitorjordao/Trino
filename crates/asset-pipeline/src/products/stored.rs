@@ -201,6 +201,10 @@ enum SavedEdit {
     Mask {
         blob: usize,
     },
+    Cull {
+        distance: f32,
+        reach: f32,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -208,12 +212,15 @@ enum SavedEdit {
 struct Node {
     name: String,
     matrix: [[f32; 4]; 3],
-    model: usize,
+    model: Option<usize>,
     cell: u8,
     material: Option<String>,
     params: Params,
     lod: Vec<(f32, f32, Option<usize>)>,
     blob: Option<usize>,
+    alpha_cutoff: Option<u8>,
+    root: Option<u32>,
+    authored: Option<(f32, String)>,
 }
 
 /// A generated model's name and id: what an edit or a node points at.
@@ -305,6 +312,10 @@ pub fn save(p: &Products) -> Result<String, String> {
                             .collect(),
                     },
                     Edit::Mask { blob } => SavedEdit::Mask { blob: *blob },
+                    Edit::Cull { distance, reach } => SavedEdit::Cull {
+                        distance: *distance,
+                        reach: *reach,
+                    },
                 };
                 (*item, e)
             })
@@ -321,6 +332,9 @@ pub fn save(p: &Products) -> Result<String, String> {
                 params: Params::of(&n.params),
                 lod: n.lod.clone(),
                 blob: n.blob,
+                alpha_cutoff: n.alpha_cutoff,
+                root: n.root,
+                authored: n.authored.clone(),
             })
             .collect(),
         chunks: p.chunks.iter().map(|(tag, b)| (tag, b.to_vec())).collect(),
@@ -401,6 +415,7 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
                 Edit::Model { model, lod: levels }
             }
             SavedEdit::Mask { blob } => Edit::Mask { blob },
+            SavedEdit::Cull { distance, reach } => Edit::Cull { distance, reach },
         };
         edits.push((item, e));
     }
@@ -417,6 +432,9 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
                 params: n.params.params()?,
                 lod: n.lod,
                 blob: n.blob,
+                alpha_cutoff: n.alpha_cutoff,
+                root: n.root,
+                authored: n.authored,
             })
         })
         .collect::<Result<Vec<_>, String>>()?;

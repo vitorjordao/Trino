@@ -512,7 +512,7 @@ pub fn plan_of_the_rest(
     let root = assets_root.parent().unwrap_or(assets_root);
     let console = matches!(platform, Platform::N64 | Platform::N3ds);
     for b in crate::ui::bake(root, &manifest, platform)? {
-        // An animation graph rides its model's groups on the consoles.
+        // A graph and a collision mesh ride their model's groups on the consoles.
         let follows = b.follows.as_deref().filter(|_| console);
         assets_of(
             &b.logical,

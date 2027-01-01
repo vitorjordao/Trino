@@ -221,8 +221,7 @@ def near_ground(name="street_ground", s0=-30.0, s1=58.0, coarse=False, mesh=None
 
 def walk_ground(name="street_walk", s0=-14.0, s1=43.0):
     """What a walker stands on (issue #370): the cobbles and the ground beside them, about 2 m
-    a step, the collision of `street_ground`. A collision mesh is resident on every console,
-    so it is kept small."""
+    a step, the collision of `street_ground`."""
     m = Mesh(name)
     ss = sorted(set(steps(s0, s1, round((s1 - s0) / 2.0))
                     + [TIER[0][0] - 0.02, TIER[0][0], STAIR_S - 0.76, STAIR_S - 0.73, STAIR_S + 0.73, STAIR_S + 0.76, WALL_END + 0.02]))

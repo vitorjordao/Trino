@@ -372,6 +372,27 @@ mod tests {
     }
 
     #[test]
+    fn a_blob_that_follows_a_grouped_model_goes_into_its_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("manifest.toml");
+        std::fs::write(
+            &path,
+            "version = 1\n[groups.level]\n[models.a]\nfile = \"a.glb\"\ngroups = [\"level\"]\n",
+        )
+        .unwrap();
+        let m = Manifest::load(&path).unwrap();
+        // What the stagers route for a collision mesh (`UiBlob::follows`).
+        let blob = "0000000c\tblob\t0000000c.blob\n";
+        for platform in [Platform::N64, Platform::N3ds] {
+            let mut g = GroupIndex::new(platform);
+            let mut index = String::new();
+            g.route(&m, "models/a", blob, &mut index).unwrap();
+            assert_eq!(index, "");
+            assert!(g.index_lines().ends_with("\tgroup\tgroups/level.tbnd\n"));
+        }
+    }
+
+    #[test]
     fn a_compressed_boot_is_packed_on_the_3ds_and_compressed_in_place_on_the_n64() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("manifest.toml");

@@ -1307,8 +1307,9 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
     }
 }
 
-/// Models a platform draws that its manifest does not bake for it (the
-/// draw would silently show nothing there).
+/// Models a platform draws, or collides with, that its manifest does not
+/// bake for it (the draw would silently show nothing there, and a body
+/// would fall through).
 fn platform_problems(
     scene: &Scene,
     lib: &Library,
@@ -1320,6 +1321,17 @@ fn platform_problems(
     // (target, entity, model) already reported: a tier drawing what its
     // console draws is that console's problem, reported once.
     let mut missing: HashSet<(Target, Vec<usize>, String, String)> = HashSet::new();
+    // A mesh collider names its blob by id.
+    let meshes: HashMap<u32, String> = manifest
+        .models
+        .iter()
+        .filter(|(_, d)| d.collision.is_some())
+        .map(|(name, _)| {
+            let model = format!("models/{name}");
+            let blob = trino_scene::collision_blob_path(&model);
+            (trino_core::asset_id(&blob), model)
+        })
+        .collect();
     // The hardware tiers too: an `n64_expanded` variant may draw a model
     // only that tier has (issue #54).
     for &target in targets {
@@ -1329,13 +1341,21 @@ fn platform_problems(
                 trino_scene::LodDraw::Model(_, p) => Some(p),
                 _ => None,
             });
-            for path in item.model.iter().map(|(_, p)| p).chain(levels) {
+            let solid = item.collider.and_then(|c| match c.shape {
+                trino_core::physics::Shape::Mesh { mesh, .. } => meshes.get(&mesh),
+                _ => None,
+            });
+            let drawn = item.model.iter().map(|(_, p)| p).chain(levels);
+            let uses = drawn
+                .map(|p| (p.as_str(), "draws"))
+                .chain(solid.map(|p| (p.as_str(), "collides with")));
+            for (path, verb) in uses {
                 let name = path.strip_prefix("models/").unwrap_or(path);
                 let Some(decl) = manifest.models.get(name).filter(|d| !d.bakes_for(target)) else {
                     continue;
                 };
                 let of = |target| {
-                    let (entity, model) = (item.name.to_string(), path.to_string());
+                    let (entity, model) = (item.name.to_string(), format!("{verb} {path}"));
                     (target, item.owner.clone(), entity, model)
                 };
                 if target.base() != target && missing.contains(&of(target.base())) {
@@ -1343,7 +1363,7 @@ fn platform_problems(
                 }
                 missing.insert(of(target));
                 let message = format!(
-                    "{}: draws `{path}` on {}, but the manifest bakes it only for {} (give the \
+                    "{}: {verb} `{path}` on {}, but the manifest bakes it only for {} (give the \
                      entity a {} variant)",
                     item.name,
                     target.label(),

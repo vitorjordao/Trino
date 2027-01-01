@@ -88,6 +88,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Caps`, `QualitySettings` and `PrecompileRequest` have one more field each** (`surface_maps`, `surface`,
   `surfaces`; ADR 0121). A literal that names every field ends in `..` a default now. The picture doesn't
   change.
+- **A model's collision mesh follows its model** (consoles,
+  [ADR 0035](docs/adr/0035-physics-2.md)). `collision/<name>` is baked only where the model is
+  (its `platforms`), and on the N64 and the 3DS it rides the model's asset groups: a grouped
+  model's is read with `Platform::group_blob` once the group is loaded, and `Platform::blob`
+  finds only a boot model's. A scene whose mesh collider is on a platform the model is not
+  baked for is now a `scene check` error.
 
 ### Changed
 

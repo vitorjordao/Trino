@@ -1,7 +1,10 @@
 //! Collision meshes (issue #66 phase 3): a manifest model's `collision` key
 //! bakes a `TCOL` blob (`trino_core::physics::MeshCollider`: triangles and
-//! a BVH) at `collision/<name>`, on every target — collision is gameplay,
-//! so a model's per-platform variants never change it.
+//! a BVH) at `collision/<name>` on every platform the model is baked for
+//! (its `platforms`); a model's per-platform variants never change it. On the
+//! consoles the blob rides its model's asset groups, as an animation graph
+//! does: a grouped model's is read with `Platform::group_blob` once the group
+//! is loaded, and `Platform::blob` reads only the boot ones.
 //!
 //! ```toml
 //! [models.castle]
@@ -338,8 +341,16 @@ pub fn blobs(
     manifest: &Manifest,
     platform: Platform,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
-    blobs_through(root, manifest, platform, None)
+    let blobs = blobs_through(root, manifest, platform, None)?;
+    Ok(blobs
+        .into_iter()
+        .map(|(logical, bytes, _)| (logical, bytes))
+        .collect())
 }
+
+/// A collision blob or the layer matrix, and the grouped model it goes with
+/// (`None`: resident from boot).
+pub(crate) type FollowedBlob = (String, Vec<u8>, Option<String>);
 
 /// [`blobs`], keeping the meshes the bake record vouches for.
 pub(crate) fn blobs_through(
@@ -347,16 +358,21 @@ pub(crate) fn blobs_through(
     manifest: &Manifest,
     platform: Platform,
     session: Option<&Session>,
-) -> Result<Vec<(String, Vec<u8>)>, String> {
+) -> Result<Vec<FollowedBlob>, String> {
     let assets = root.join("assets");
-    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut out: Vec<FollowedBlob> = Vec::new();
     let mut errors = Vec::new();
     for (name, decl) in &manifest.models {
         let Some(key) = &decl.collision else {
             continue;
         };
+        if crate::tier::model_tier(decl, platform).is_none() {
+            continue;
+        }
+        let model = format!("models/{name}");
+        let follows = (!manifest.bundles_of(&model).is_empty()).then(|| model.clone());
         let make = || Ok(bake_model(&assets, platform, name, decl)?.map(|m| m.bytes));
-        let logical = trino_scene::collision_blob_path(&format!("models/{name}"));
+        let logical = trino_scene::collision_blob_path(&model);
         let blob = match session {
             None => make(),
             Some(s) => {
@@ -370,7 +386,7 @@ pub(crate) fn blobs_through(
             }
         };
         match blob {
-            Ok(Some(bytes)) => out.push((logical, bytes)),
+            Ok(Some(bytes)) => out.push((logical, bytes, follows)),
             Ok(None) => {}
             Err(e) => errors.push(e),
         }
@@ -383,6 +399,7 @@ pub(crate) fn blobs_through(
         out.push((
             trino_scene::physics::LAYERS_BLOB_PATH.to_string(),
             s.to_blob(),
+            None,
         ));
     }
     Ok(out)

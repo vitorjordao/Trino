@@ -2190,7 +2190,7 @@ file = "models/old_street/street_ground.glb"
 mirror_x = true
 submeshes = true
 textures = { grass = "sprites/street_grass" }
-# What a walker stands on: 2 m a step, resident on every console as all collision is.
+# What a walker stands on: 2 m a step.
 collision = "models/old_street/street_walk.glb"
 platforms = ["pc", "web"]
 groups = ["old_street"]

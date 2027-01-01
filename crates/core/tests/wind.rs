@@ -14,9 +14,11 @@ const WIND: Wind = Wind {
 
 #[test]
 fn only_the_native_and_web_tables_sway() {
-    assert!(Caps::PC.wind_sway && Caps::WEB.wind_sway);
-    assert!(!Caps::N64.wind_sway && !Caps::N64_EXPANDED.wind_sway);
-    assert!(!Caps::N3DS.wind_sway && !Caps::N3DS_NEW.wind_sway);
+    const {
+        assert!(Caps::PC.wind_sway && Caps::WEB.wind_sway);
+        assert!(!Caps::N64.wind_sway && !Caps::N64_EXPANDED.wind_sway);
+        assert!(!Caps::N3DS.wind_sway && !Caps::N3DS_NEW.wind_sway);
+    }
 }
 
 #[test]

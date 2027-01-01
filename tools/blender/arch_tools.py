@@ -7,8 +7,9 @@
 #
 # Order of use: model -> foundation -> loops -> age -> stitch_corner / density -> soft_edges
 # -> masks -> export (and `variant` for the consoles). `roof_edges` works on the roof
-# before or after soft_edges. A helper that changes topology drops the mesh's masks
-# (run `masks` last) and refuses a chamfered mesh where the order matters. The masks are the
+# before or after soft_edges, and so does `stitch_corner`. A helper that changes topology
+# drops the mesh's masks (run `masks` last) and refuses a chamfered mesh where the order
+# matters. Vertex groups are kept; a mesh with shape keys is refused. The masks are the
 # point-for-point ones of the surface palette (issue #367): `_ENTRY`, `_DIRT`, `_OCCL`, `_WET`.
 #
 #   foundation("Wall", depth=4.0)              # lower border straight down, UVs continue
@@ -30,6 +31,7 @@
 #   arch_under    face bool: below ground (no texel density, no console variant)
 #   arch_chamfer  face bool: a soft_edges strip
 #   arch_src, arch_off   point: where a chamfer vertex came from (for `variant`)
+#   arch_flat     face bool: was flat-shaded before soft_edges (for `variant`)
 #   _ENTRY, _DIRT, _OCCL, _WET   corner float: palette entry (an integer 0..15), dirt,
 #                 occlusion (1 = open) and the free channel (wet, moss), each 0..1
 # Space: Blender's (Z up, front -Y), meters, ground at z = 0, object rotation and scale applied.
@@ -41,6 +43,8 @@ from mathutils.kdtree import KDTree
 
 ARCH_UNDER = "arch_under"
 ARCH_CHAMFER = "arch_chamfer"
+ARCH_FLAT = "arch_flat"
+ARCH_VARIANT = "arch_variant"
 ARCH_SRC = "arch_src"
 ARCH_OFF = "arch_off"
 ARCH_ROOF_EDGE = "arch_roof_edge"
@@ -62,6 +66,12 @@ def _arch_applied(o):
     m = o.matrix_basis.to_3x3()
     if any(abs(m[i][j] - (i == j)) > 1e-6 for i in range(3) for j in range(3)):
         raise ValueError(f"{o.name}: apply its rotation and scale first (Ctrl+A)")
+
+
+def _arch_no_shape_keys(o):
+    if o.data.shape_keys is not None:
+        raise ValueError(f"{o.name}: it has shape keys, which rebuilding the mesh would lose or override; "
+                         "apply or remove them first")
 
 
 def _arch_single(o):
@@ -133,7 +143,8 @@ def _arch_finish(o, bm, report, dry_run):
 def _arch_canon(o):
     """The same mesh with its vertices, faces and loops in an order that depends only on the
     geometry: Blender's own order after bevel or bisect may differ between two runs, and
-    then so would the exported bytes."""
+    then so would the exported bytes. So may the last bit of the UVs and colors the bevel
+    mixes, so those are put on a grid of 1/65536."""
     me = o.data
     nv = len(me.vertices)
     co = np.empty(nv * 3, np.float32)
@@ -168,11 +179,15 @@ def _arch_canon(o):
         field, dtype, ch = kinds[a.data_type]
         data = np.empty(len(a.data) * ch, dtype)
         a.data.foreach_get(field, data)
+        if a.data_type in ('FLOAT2', 'FLOAT_COLOR'):
+            data = (np.round(data.astype(np.float64) * 65536.0) / 65536.0).astype(np.float32)
         saved.append((a.name, a.data_type, a.domain, field, data.reshape(len(a.data), ch)))
     weights = [[(g.group, g.weight) for g in v.groups] for v in me.vertices]
     uv_active = me.uv_layers.active.name if me.uv_layers.active else None
     color_active = me.color_attributes.active_color.name if me.color_attributes.active_color else None
     materials = list(me.materials)
+    groups = [(g.name, g.lock_weight) for g in o.vertex_groups]
+    group_active = o.vertex_groups.active_index
 
     new = bpy.data.meshes.new(me.name)
     # Smooth unless `sharp_face` (restored below) says otherwise; the default is all flat.
@@ -206,10 +221,16 @@ def _arch_canon(o):
     o.data = new
     bpy.data.meshes.remove(me)
     new.name = name
-    if o.vertex_groups:
+    if groups:
+        for name_, locked in groups:
+            g = o.vertex_groups.get(name_) or o.vertex_groups.new(name=name_)
+            g.lock_weight = False
         for i, old in enumerate(order):
             for group, weight in weights[old]:
                 o.vertex_groups[group].add([i], weight, 'REPLACE')
+        for name_, locked in groups:
+            o.vertex_groups[name_].lock_weight = locked
+        o.vertex_groups.active_index = group_active
     if normals is not None:
         new.normals_split_custom_set(normals)
     new.update()
@@ -294,11 +315,12 @@ def _arch_sockets(o):
 # ---- foundation ----------------------------------------------------------------
 def foundation(obj, depth=4.0, eps=0.01, gap=2.5, dry_run=False):
     """Extend the lower border straight down `depth` metres, so a house stands on any slope.
-    Faces at the very bottom that look down (a box's underside) go first. An opening in the
-    border up to `gap` metres wide, in line with the walls on both sides (a door), is closed
-    underground. UVs continue with the texture's scale; the new faces are marked `arch_under`."""
+    Faces at the very bottom that look down (a box's underside) go first. An opening up to
+    `gap` metres wide (a door) is closed underground: in a single sheet the border goes on
+    across it, in a wall with a thickness a sill on the ground line joins the two reveals. UVs continue with the texture's scale; the new faces are marked `arch_under`."""
     o = _arch_obj(obj)
     _arch_applied(o)
+    _arch_no_shape_keys(o)
     _arch_no_chamfer(o, "add the foundation")
     report = {"helper": "foundation", "object": o.name, "depth_m": depth, "did": []}
     if _arch_attr_bools(o.data, ARCH_UNDER).any():
@@ -321,6 +343,11 @@ def foundation(obj, depth=4.0, eps=0.01, gap=2.5, dry_run=False):
     under = _arch_new_face_flag(bm, ARCH_UNDER)
     uvs = list(bm.loops.layers.uv.values())
     colors = list(bm.loops.layers.float_color.values()) + list(bm.loops.layers.color.values())
+    bm.normal_update()
+    sills = _arch_sills(bm, border, gap, uvs, colors)
+    if sills:
+        report["did"].append(f"laid {sills} sill(s) between the sides of an opening in a thick wall")
+        border = [e for e in bm.edges if e.is_boundary and all(v.co.z <= zmin + eps for v in e.verts)]
     down = Vector((0.0, 0.0, -depth))
     lower = {}
     border.sort(key=lambda e: sorted(tuple(round(c, 5) for c in v.co) for v in e.verts))
@@ -352,6 +379,70 @@ def foundation(obj, depth=4.0, eps=0.01, gap=2.5, dry_run=False):
         report["did"].append(f"closed {len(bridges)} opening(s) underground")
     report["faces_added"] = len(border) + len(bridges)
     return _arch_finish(o, bm, report, dry_run)
+
+
+def _arch_sills(bm, border, gap, uvs, colors):
+    """Doorways through a wall with a thickness: the two reveals face each other and their
+    lower edges lie in the border, with the wall going away from the opening at all four
+    ends. A face on the ground line between them makes the inner and the outer border two
+    rings that go down on their own. Returns how many were laid."""
+    at = {}
+    for e in border:
+        for v in e.verts:
+            at.setdefault(v, []).append(e)
+
+    def goes(v, e, toward):
+        """Whether the border leaves `v` (not along `e`) along `toward`."""
+        others = [x for x in at[v] if x is not e]
+        return len(others) == 1 and (others[0].other_vert(v).co - v.co).normalized().dot(toward) > 0.99
+
+    order = lambda e: sorted(tuple(round(c, 5) for c in v.co) for v in e.verts)
+    border = sorted(border, key=order)
+    used, laid = set(), 0
+    for e in border:
+        n = e.link_faces[0].normal.copy()
+        if e in used or abs(n.z) > 0.3:
+            continue
+        a, b = e.verts
+        for other in border:
+            if other is e or other in used or other.link_faces[0].normal.dot(n) > -0.99:
+                continue
+            mid = (other.verts[0].co + other.verts[1].co - a.co - b.co) / 2.0
+            d = mid.dot(n)
+            if not 1e-4 < d <= gap or (mid - n * d).length > 1e-3:
+                continue
+            across = {v: next((w for w in other.verts if (w.co - v.co - n * d).length < 1e-3), None)
+                      for v in (a, b)}
+            if None in across.values():
+                continue
+            if not all(goes(v, e, -n) and goes(across[v], other, n) for v in (a, b)):
+                continue
+            face = e.link_faces[0]
+            la = e.link_loops[0]
+            lb = la.link_loop_next
+            p, q = la.vert, lb.vert
+            new = bm.faces.new((q, p, across[p], across[q]), face)
+            new.normal_update()
+            if new.normal.z < 0:
+                new.normal_flip()
+            # The corners on this side as the reveal has them; across, as if it went on down.
+            far = {across[p]: la, across[q]: lb}
+            coeffs = _arch_along(face, Vector((0.0, 0.0, -d)))
+            for nl in new.loops:
+                src = far[nl.vert] if nl.vert in far else (la if nl.vert is p else lb)
+                for layer in colors:
+                    nl[layer] = src[layer]
+                for layer in uvs:
+                    uv = src[layer].uv.copy()
+                    if nl.vert in far and coeffs is not None:
+                        (i0, i1, i2), (s, t) = coeffs
+                        c = face.loops
+                        uv += (c[i1][layer].uv - c[i0][layer].uv) * s + (c[i2][layer].uv - c[i0][layer].uv) * t
+                    nl[layer].uv = uv
+            used |= {e, other}
+            laid += 1
+            break
+    return laid
 
 
 def _arch_gaps(segments, gap):
@@ -404,6 +495,7 @@ def loops(obj, max_len=0.5, axes="xyz", dry_run=False):
     Underground faces ask for none (they are cut only where a neighbour's loop runs on)."""
     o = _arch_obj(obj)
     _arch_applied(o)
+    _arch_no_shape_keys(o)
     _arch_no_chamfer(o, "add loops")
     if max_len <= 0:
         raise ValueError("max_len must be positive")
@@ -434,7 +526,8 @@ def loops(obj, max_len=0.5, axes="xyz", dry_run=False):
             faces = [f for f in bm.faces
                      if min(v.co[axis] for v in f.verts) < c - 1e-5 < max(v.co[axis] for v in f.verts) - 2e-5
                      and (max(v.co[axis] for v in f.verts) - min(v.co[axis] for v in f.verts)) > 1e-4]
-            geom = list({e for f in faces for e in f.edges}) + list({v for f in faces for v in f.verts}) + faces
+            geom = list(dict.fromkeys(e for f in faces for e in f.edges)) \
+                + list(dict.fromkeys(v for f in faces for v in f.verts)) + faces
             normal = Vector((0.0, 0.0, 0.0))
             normal[axis] = 1.0
             bmesh.ops.bisect_plane(bm, geom=geom, plane_co=normal * c, plane_no=normal, dist=1e-5)
@@ -451,10 +544,12 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
     """Bend and lean a part a little: low-frequency noise (`scale` metres across), up to
     `amount` metres at the foot and `top * amount` at the top. Locked vertices don't move, and
     the movement fades in over `falloff` metres from them. `lock`: any of "borders" (open
-    edges), "sockets" (near `snap.*` empties), "x"/"y"/"z" (the two ends of the part along an
-    axis) and vertex group names."""
+    edges), "sockets" (near `snap.*` empties, and the whole end face of the part that a
+    socket sits on), "x"/"y"/"z" (the two ends of the part along an axis) and vertex group
+    names."""
     o = _arch_obj(obj)
     _arch_applied(o)
+    _arch_no_shape_keys(o)
     report = {"helper": "age", "object": o.name, "amount_m": amount, "seed": seed, "did": []}
     me = o.data
     n = len(me.vertices)
@@ -473,8 +568,19 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
                         locked[v.index] = True
             bm.free()
         elif what == "sockets":
+            lo, hi = co.min(0), co.max(0)
             for p in _arch_sockets(o):
-                locked |= np.linalg.norm(co - np.array(p), axis=1) <= socket_radius
+                p = np.array(p)
+                locked |= np.linalg.norm(co - p, axis=1) <= socket_radius
+                # The end face it sits on must keep its shape, or the neighbour no longer
+                # meets it: the plane across the longest of the level axes it ends.
+                ends = [a for a in range(3) if hi[a] - lo[a] > 0.1
+                        and min(abs(p[a] - lo[a]), abs(hi[a] - p[a])) <= 0.05]
+                ends = [a for a in ends if a < 2] or ends
+                if ends:
+                    a = max(ends, key=lambda a: hi[a] - lo[a])
+                    side = lo[a] if abs(p[a] - lo[a]) <= abs(hi[a] - p[a]) else hi[a]
+                    locked |= np.abs(co[:, a] - side) <= 0.01
         elif what in ("x", "y", "z"):
             a = "xyz".index(what)
             locked |= (co[:, a] <= co[:, a].min() + 0.01) | (co[:, a] >= co[:, a].max() - 0.01)
@@ -507,6 +613,9 @@ def age(obj, amount=0.04, scale=1.5, seed=0, lock=("borders", "sockets"), fallof
     move[:, 0] += math.cos(lean) * 0.5 * (1.0 - t)
     move[:, 1] += math.sin(lean) * 0.5 * (1.0 - t)
     move *= (strength * weight)[:, None]
+    # The noise and the lean add up: cut each vertex back to its own share of `amount`.
+    length = np.linalg.norm(move, axis=1)
+    move *= np.minimum(1.0, strength * weight / np.maximum(length, 1e-12))[:, None]
     moved = np.linalg.norm(move, axis=1)
     third = t < 1.0 / 3.0
     report["max_move_m"] = round(float(moved.max()), 4)
@@ -529,6 +638,7 @@ def soft_edges(obj, width=0.02, angle=30.0, dry_run=False):
     which the engine bakes."""
     o = _arch_obj(obj)
     _arch_applied(o)
+    _arch_no_shape_keys(o)
     _arch_no_chamfer(o, "chamfer once")
     report = {"helper": "soft_edges", "object": o.name, "width_m": width, "did": []}
     bm = _arch_bm(o)
@@ -536,21 +646,35 @@ def soft_edges(obj, width=0.02, angle=30.0, dry_run=False):
     report["triangles_before"] = sum(len(f.verts) - 2 for f in bm.faces)
     sharp = [e for e in bm.edges if e.is_manifold and e.calc_face_angle(0.0) > math.radians(angle)]
     report["edges"] = len(sharp)
-    src = bm.verts.layers.int.get(ARCH_SRC) or bm.verts.layers.int.new(ARCH_SRC)
-    orig = []
-    for i, v in enumerate(bm.verts):
-        v[src] = i + 1
-        orig.append(v.co.copy())
+    bm.verts.index_update()
+    orig = [v.co.copy() for v in bm.verts]
+    beveled = sorted({v.index for e in sharp for v in e.verts})
+    flat = _arch_new_face_flag(bm, ARCH_FLAT)
+    for f in bm.faces:
+        f[flat] = not f.smooth
     chamfer = _arch_new_face_flag(bm, ARCH_CHAMFER)
     if sharp:
         made = bmesh.ops.bevel(bm, geom=sharp, offset=width, offset_type='OFFSET', segments=1,
                                profile=0.5, affect='EDGES', clamp_overlap=True)
         for f in made["faces"]:
             f[chamfer] = True
+    # Which original vertex each one came from: itself when it didn't move, else the
+    # nearest of those on a sharp edge (the bevel's own attributes mix several).
+    everywhere, turned = KDTree(len(orig)), KDTree(max(len(beveled), 1))
+    for i, p in enumerate(orig):
+        everywhere.insert(p, i)
+    for i in beveled:
+        turned.insert(orig[i], i)
+    everywhere.balance()
+    turned.balance()
     off = bm.verts.layers.float_vector.get(ARCH_OFF) or bm.verts.layers.float_vector.new(ARCH_OFF)
-    src = bm.verts.layers.int.get(ARCH_SRC)
+    src = bm.verts.layers.int.get(ARCH_SRC) or bm.verts.layers.int.new(ARCH_SRC)
     for v in bm.verts:
-        v[off] = orig[v[src] - 1] - v.co if v[src] > 0 else Vector()
+        _, i, away = everywhere.find(v.co)
+        if away > 1e-6 and beveled:
+            _, i, _ = turned.find(v.co)
+        v[src] = i + 1
+        v[off] = orig[i] - v.co
     for f in bm.faces:
         f.smooth = True
     report["did"].append(f"chamfered {len(sharp)} edge(s)")
@@ -728,34 +852,64 @@ def roof_edges(roof, tile, rows=1, seed=0, ridge_tile=None, dry_run=False):
 
 # ---- stitched corners -------------------------------------------------------------
 def stitch_corner(obj, edges=None, span_m=None, px_per_m=512, texture_px=1024, fit=True, dry_run=False):
-    """Unwrap the walls around corners as one run: U grows along the walls and continues
-    across each corner, V is the height. One texture repeat covers `span_m` metres
-    (`texture_px / px_per_m` when not given). `edges`: corner edge indices that name the walls
-    to stitch (default: every wall). A closed run has one seam at its first corner; `fit`
-    stretches it by less than half a repeat so the seam matches."""
+    """Unwrap the upright faces around corners as one run: U grows along the walls and goes
+    on across each corner, V is the height. One texture repeat covers `span_m` metres
+    (`texture_px / px_per_m` when not given). A run that closes on itself is cut along a
+    corner line, followed edge by edge, so a bent wall still matches; a wall with a
+    thickness is cut once for each way round it. `fit` stretches a run by up to a quarter so
+    that a cut is a whole number of repeats, which a tiling texture doesn't show; a cut
+    that can't be (the reveal of a door in a thick wall) is named in `breaks`. `edges`:
+    corner edge indices; only the walls that meet at them are unwrapped."""
     o = _arch_obj(obj)
     _arch_applied(o)
-    _arch_no_chamfer(o, "stitch the corners")
+    _arch_no_shape_keys(o)
     span = span_m or texture_px / px_per_m
     report = {"helper": "stitch_corner", "object": o.name, "span_m": round(span, 4), "runs": 0,
-              "corners": 0, "closed": 0, "max_break_uv": 0.0, "max_stretch": 0.0, "did": []}
+              "corners": 0, "closed": 0, "seams": 0, "max_break_uv": 0.0, "max_stretch": 0.0,
+              "breaks": [], "did": []}
     bm = _arch_bm(o)
     bm.normal_update()
-    walls = [f for f in bm.faces if abs(f.normal.z) < 0.3]
+
+    def place(v):
+        return tuple(round(c, 4) + 0.0 for c in v.co)
+
+    def face_key(f):
+        return tuple(round(c, 4) + 0.0 for c in f.calc_center_median())
+
+    def edge_key(e):
+        return tuple(sorted(place(v) for v in e.verts))
+
+    walls = sorted((f for f in bm.faces if abs(f.normal.z) < 0.3), key=face_key)
     wall_set = set(walls)
     up = Vector((0, 0, 1))
     tangent = {f: up.cross(f.normal).normalized() for f in walls}
-
-    def key(f):
-        c = f.calc_center_median()
-        return (round(c.x, 4), round(c.y, 4), round(c.z, 4))
-
-    walls.sort(key=key)
-    wanted = None
+    # The edges two upright faces share, and those among them where the wall turns.
+    pairs = {}
+    for f in walls:
+        for e in f.edges:
+            faces = [g for g in e.link_faces if g in wall_set]
+            if len(faces) == 2:
+                pairs[e] = faces
+    corner = {e for e, (f, g) in pairs.items() if f.normal.dot(g.normal) < 0.9}
     if edges is not None:
-        wanted = {f for i in edges for f in bm.edges[i].link_faces if f in wall_set}
-    seen = set()
+        named = [bm.edges[i] for i in edges]
+        chain = _arch_chains(corner)
+        picked = {chain[e] for e in named if e in chain}
+        seeds = [e for e in corner if chain[e] in picked] + [e for e in named if e not in chain]
+        keep, stack = set(), [f for e in seeds for f in e.link_faces if f in wall_set]
+        while stack:
+            f = stack.pop()
+            if f in keep:
+                continue
+            keep.add(f)
+            stack += [g for e in f.edges if e in pairs and e not in corner for g in pairs[e]]
+        walls = [f for f in walls if f in keep]
+        wall_set = keep
+        pairs = {e: fs for e, fs in pairs.items() if fs[0] in keep and fs[1] in keep}
+        corner = {e for e in corner if e in pairs}
     layer = bm.loops.layers.uv.active or bm.loops.layers.uv.new("UVMap")
+
+    seen = set()
     for first in walls:
         if first in seen:
             continue
@@ -765,74 +919,40 @@ def stitch_corner(obj, edges=None, span_m=None, px_per_m=512, texture_px=1024, f
             f = stack.pop()
             comp.append(f)
             for e in f.edges:
-                for g in e.link_faces:
-                    if g in wall_set and g not in seen:
+                for g in pairs.get(e, ()):
+                    if g not in seen:
                         seen.add(g)
                         stack.append(g)
-        if wanted is not None and not wanted.intersection(comp):
-            continue
+        comp.sort(key=face_key)
         inside = set(comp)
-        corners = {}
-        for f in comp:
-            for e in f.edges:
-                for g in e.link_faces:
-                    if g is not f and g in inside and f.normal.dot(g.normal) < 0.9:
-                        corners[e] = True
-        # The seam of a closed run: its first corner line in (x, y) order.
-        seam = None
-        if corners:
-            seam = min((round(e.verts[0].co.x, 3), round(e.verts[0].co.y, 3)) for e in corners)
-
-        def on_seam(e):
-            return seam is not None and all((round(v.co.x, 3), round(v.co.y, 3)) == seam for v in e.verts)
-
-        # Is it closed? Only then is the seam cut; an open run is walked whole.
-        closed = _arch_loop_closed(comp, on_seam)
-        start = min(comp, key=key)
-        if closed:
-            # The face to the right of the seam, so U starts at it.
-            right = [f for f in comp for e in f.edges if on_seam(e)
-                     and min(v.co.dot(tangent[f]) for v in f.verts) >= e.verts[0].co.dot(tangent[f]) - 1e-4]
-            if right:
-                start = min(right, key=key)
-        s0 = {start: -min(v.co.dot(tangent[start]) for v in start.verts)}
-        queue = [start]
-        while queue:
-            f = queue.pop(0)
-            for e in sorted(f.edges, key=lambda e: tuple(sorted(tuple(round(c, 4) for c in v.co) for v in e.verts))):
-                if closed and on_seam(e):
-                    continue
-                for g in e.link_faces:
-                    if g in inside and g not in s0:
-                        a = e.verts[0].co
-                        s0[g] = s0[f] + a.dot(tangent[f]) - a.dot(tangent[g])
-                        queue.append(g)
-        total = 0.0
-        if closed:
-            far = max(s0[f] + v.co.dot(tangent[f]) for f in s0 for v in f.verts)
-            total = far
-        scale = 1.0
-        if closed and fit and total > span * 0.5:
-            scale = max(1, round(total / span)) * span / total
-        report["max_stretch"] = round(max(report["max_stretch"], abs(scale - 1.0)), 4)
+        here = {e: fs for e, fs in pairs.items() if fs[0] in inside}
+        turns = sorted((e for e in here if e in corner), key=edge_key)
+        chain = _arch_chains(turns)
+        report["corners"] += len(set(chain.values()))
+        cuts = _arch_corner_cuts(comp, here, turns, chain, face_key)
+        _arch_round_cuts(comp, here, tangent, cuts, edge_key)
+        solved = _arch_run_u(comp, here, tangent, cuts, span, fit)
+        u, cut_t = solved["u"], solved["t"]
+        cut_edges = {e for edges_, t in zip(cuts, cut_t) if t != 0.0 for e in edges_}
         report["runs"] += 1
-        report["closed"] += int(closed)
-        report["corners"] += len({(round(e.verts[0].co.x, 3), round(e.verts[0].co.y, 3)) for e in corners})
-        for f in s0:
+        report["closed"] += int(bool(cut_edges))
+        report["seams"] += sum(1 for t in cut_t if t != 0.0)
+        report["max_stretch"] = round(max(report["max_stretch"], solved["stretch"]), 4)
+        for edges_, t in zip(cuts, cut_t):
+            repeats = t / span
+            if abs(repeats - round(repeats)) > 1e-3:
+                v = min((v for e in edges_ for v in e.verts), key=lambda v: (v.co.z < 0.0, place(v)))
+                report["breaks"].append({"at": [round(v.co.x, 3), round(v.co.y, 3)], "repeats": round(repeats, 3)})
+        for f in comp:
             for l in f.loops:
-                u = (s0[f] + l.vert.co.dot(tangent[f])) * scale
-                l[layer].uv = (u / span, l.vert.co.z / span)
-        for f in s0:
-            for e in f.edges:
-                if closed and on_seam(e):
-                    continue
-                for g in e.link_faces:
-                    if g is f or g not in s0:
-                        continue
-                    for v in e.verts:
-                        uf = next(l[layer].uv for l in f.loops if l.vert is v)
-                        ug = next(l[layer].uv for l in g.loops if l.vert is v)
-                        report["max_break_uv"] = round(max(report["max_break_uv"], (uf - ug).length), 6)
+                l[layer].uv = (u[(f, l.vert)] / span, l.vert.co.z / span)
+        for e, (f, g) in here.items():
+            if e in cut_edges:
+                continue
+            for v in e.verts:
+                uf = next(l[layer].uv for l in f.loops if l.vert is v)
+                ug = next(l[layer].uv for l in g.loops if l.vert is v)
+                report["max_break_uv"] = round(max(report["max_break_uv"], (uf - ug).length), 6)
     report["did"].append(f"unwrapped {report['runs']} wall run(s) across {report['corners']} corner(s)")
     if dry_run:
         bm.free()
@@ -844,25 +964,248 @@ def stitch_corner(obj, edges=None, span_m=None, px_per_m=512, texture_px=1024, f
     return report
 
 
-def _arch_loop_closed(comp, on_seam):
-    """A run is closed when cutting its seam line still leaves its faces joined, and the seam
-    line has faces on both sides."""
-    sides = [(f, e) for f in comp for e in f.edges if on_seam(e)]
-    return len({f for f, _ in sides}) >= 2 and _arch_joined(comp, on_seam)
+def _arch_root(parent, i):
+    while parent[i] != i:
+        parent[i] = parent[parent[i]]
+        i = parent[i]
+    return i
 
 
-def _arch_joined(comp, on_seam):
-    inside, seen, stack = set(comp), {comp[0]}, [comp[0]]
-    while stack:
-        f = stack.pop()
-        for e in f.edges:
-            if on_seam(e):
+def _arch_chains(edges):
+    """{edge: chain number} of the edges that touch, numbered in the order given."""
+    edges = list(edges)
+    parent = list(range(len(edges)))
+    at = {}
+    for i, e in enumerate(edges):
+        for v in e.verts:
+            if v in at:
+                parent[_arch_root(parent, i)] = _arch_root(parent, at[v])
+            else:
+                at[v] = i
+    return {e: _arch_root(parent, i) for i, e in enumerate(edges)}
+
+
+def _arch_corner_cuts(comp, pairs, turns, chain, face_key):
+    """The corner lines that close a way round the walls, as lists of edges: a spanning
+    forest over the flat panels keeps the other ones. Short lines are kept first (a door's
+    reveal), then those farthest from the middle, so a cut falls inside."""
+    panel = {f: i for i, f in enumerate(comp)}
+    parent = list(range(len(comp)))
+    turning = set(turns)
+    for e, (f, g) in pairs.items():
+        if e not in turning:
+            parent[_arch_root(parent, panel[f])] = _arch_root(parent, panel[g])
+    links = {}
+    for e in turns:
+        f, g = pairs[e]
+        ends = tuple(sorted((_arch_root(parent, panel[f]), _arch_root(parent, panel[g]))))
+        links.setdefault((chain[e], ends), []).append(e)
+    pts = np.array([v.co[:2] for f in comp for v in f.verts])
+    middle = (pts.min(0) + pts.max(0)) / 2.0
+
+    def rank(item):
+        line = [v for e in item[1] for v in e.verts]
+        z = [v.co.z for v in line]
+        xy = np.array([v.co[:2] for v in line]).mean(0)
+        return (round(max(z) - min(z), 1), -round(float(np.linalg.norm(xy - middle)) * 4.0),
+                -round(float(xy[0]), 1), -round(float(xy[1]), 1), -round(min(z), 1))
+
+    cuts = []
+    for (_, (a, b)), line in sorted(links.items(), key=rank):
+        ra, rb = _arch_root(parent, a), _arch_root(parent, b)
+        if ra == rb:
+            cuts.append(line)
+        else:
+            parent[ra] = rb
+    cuts.reverse()
+    return cuts
+
+
+def _arch_round_cuts(comp, pairs, tangent, cuts, edge_key):
+    """A round wall has no corner to cut: where walking it two ways still disagrees by more
+    than a bend would, cut an upright line of the way round. Adds to `cuts`."""
+    upright = [e for e in sorted(pairs, key=edge_key)
+               if abs(e.verts[0].co.z - e.verts[1].co.z) > 0.7 * e.calc_length()]
+    lines = _arch_chains(upright)
+    for _ in range(len(lines) + 1):
+        cut = {e for line in cuts for e in line}
+        mid = {e: (e.verts[0].co + e.verts[1].co) / 2.0 for e in pairs}
+        s0, came = {}, {}
+        worst = None
+        for start in comp:
+            if start in s0:
                 continue
-            for g in e.link_faces:
-                if g in inside and g not in seen:
-                    seen.add(g)
-                    stack.append(g)
-    return len(seen) == len(inside)
+            s0[start], came[start] = 0.0, None
+            queue = [start]
+            for f in queue:
+                for e in f.edges:
+                    if e not in pairs or e in cut:
+                        continue
+                    g = pairs[e][0] if pairs[e][1] is f else pairs[e][1]
+                    at = s0[f] + mid[e].dot(tangent[f]) - mid[e].dot(tangent[g])
+                    if g not in s0:
+                        s0[g], came[g] = at, (f, e)
+                        queue.append(g)
+                    elif abs(s0[g] - at) > 0.25 and (worst is None or abs(s0[g] - at) > worst[0] + 1e-4):
+                        worst = (abs(s0[g] - at), f, g, e)
+        if worst is None:
+            return
+
+        def path(f):
+            out = []
+            while came[f] is not None:
+                f, e = came[f]
+                out.append(e)
+            return out
+
+        _, f, g, last = worst
+        loop = set(path(f)) ^ set(path(g)) | {last}
+        across = sorted((e for e in loop if e in lines), key=edge_key)
+        cuts.append([e for e in upright if lines[e] == lines[across[0]] and e not in cut] if across else [last])
+
+
+def _arch_cg(rows, cols, vals, rhs, n):
+    """The least squares answer of a sparse system (conjugate gradient on the normal
+    equations). The dot products are summed exactly: BLAS adds in an order that depends on
+    where the arrays sit in memory, and two runs then differ in their last bit."""
+    dot = lambda a, b: math.fsum((a * b).tolist())
+    mul = lambda x: np.bincount(rows, vals * x[cols], len(rhs))
+    back = lambda y: np.bincount(cols, vals * y[rows], n)
+    diag = np.bincount(cols, vals * vals, n)
+    scale = 1.0 / np.where(diag > 0.0, diag, 1.0)
+    x = np.zeros(n)
+    r = back(rhs)
+    z = scale * r
+    p = z.copy()
+    rz = dot(r, z)
+    done = 1e-24 * max(rz, 1.0)
+    for _ in range(20 * n + 100):
+        if rz <= done:
+            break
+        q = back(mul(p))
+        pq = dot(p, q)
+        if pq <= 0.0:
+            break
+        a = rz / pq
+        x += a * p
+        r -= a * q
+        z = scale * r
+        rz, old = dot(r, z), rz
+        p = z + (rz / old) * p
+    return x
+
+
+def _arch_run_u(comp, pairs, tangent, cuts, span, fit):
+    """U in metres for every (face, vertex) of one run: along each face's edges U grows by
+    the edge's length along the wall, and across a cut by that cut's own jump."""
+    m = len(cuts)
+    cut_of = {e: k for k, line in enumerate(cuts) for e in line}
+    # Around each vertex, the faces that a cut doesn't part read the same U; the others are
+    # off by the jumps of the cuts between them.
+    around = {}
+    for f in comp:
+        for v in f.verts:
+            around.setdefault(v, []).append(f)
+    off = {}
+    zero = np.zeros(m)
+    for v, faces in around.items():
+        parent = {f: f for f in faces}
+        split = []
+        for e in v.link_edges:
+            if e not in pairs:
+                continue
+            f, g = pairs[e]
+            if e in cut_of:
+                split.append(e)
+            else:
+                parent[_arch_root(parent, f)] = _arch_root(parent, g)
+        jumps = {}
+        for e in split:
+            f, g = pairs[e]
+            mid = (e.verts[0].co + e.verts[1].co) / 2.0
+            # The face behind the cut (along the wall) is where the run ends.
+            if (f.calc_center_median() - mid).dot(tangent[f]) > (g.calc_center_median() - mid).dot(tangent[g]):
+                f, g = g, f
+            a, b = _arch_root(parent, f), _arch_root(parent, g)
+            if a != b:
+                unit = np.zeros(m)
+                unit[cut_of[e]] = 1.0
+                jumps.setdefault(a, []).append((b, -unit))
+                jumps.setdefault(b, []).append((a, unit))
+        known = {}
+        for f in faces:
+            r = _arch_root(parent, f)
+            if r in known:
+                continue
+            known[r] = zero
+            queue = [r]
+            for a in queue:
+                for b, step in jumps.get(a, ()):
+                    if b not in known:
+                        known[b] = known[a] + step
+                        queue.append(b)
+        for f in faces:
+            off[(f, v)] = known[_arch_root(parent, f)]
+
+    index = {v: i for i, v in enumerate(around)}
+    n = len(index)
+    rows, cols, vals, rhs, jump_rows, weight = [], [], [], [], [], []
+    for f in comp:
+        for l in f.loops:
+            a, b = l.vert, l.link_loop_next.vert
+            r = len(rhs)
+            rhs.append((b.co - a.co).dot(tangent[f]))
+            rows += [r, r]
+            cols += [index[a], index[b]]
+            vals += [-1.0, 1.0]
+            jump_rows.append(off[(f, b)] - off[(f, a)])
+            # Error in proportion to length: a run that must stretch does it evenly, and a
+            # short edge is not pulled out of shape.
+            weight.append(1.0 / math.sqrt(max((b.co - a.co).length, 0.01)))
+    rows, cols = np.array(rows), np.array(cols)
+    weight = np.array(weight)
+    vals = np.array(vals) * weight[rows]
+    rhs = np.array(rhs) * weight
+    jump = np.array(jump_rows).reshape(len(rhs), m) * weight[:, None]
+
+    def solve(fixed):
+        free = [k for k in range(m) if k not in fixed]
+        r2, c2, v2 = [rows], [cols], [vals]
+        for j, k in enumerate(free):
+            hit = np.flatnonzero(jump[:, k])
+            r2.append(hit)
+            c2.append(np.full(len(hit), n + j))
+            v2.append(jump[hit, k])
+        target = rhs - sum((jump[:, k] * t for k, t in fixed.items()), np.zeros(len(rhs)))
+        x = _arch_cg(np.concatenate(r2), np.concatenate(c2), np.concatenate(v2), target, n + len(free))
+        t = np.zeros(m)
+        for k, value in fixed.items():
+            t[k] = value
+        t[free] = x[n:]
+        return x[:n], t
+
+    u, t = solve({})
+    fixed, natural = {}, {}
+    for k in range(m):
+        if abs(t[k]) < 0.25:  # no way round here, only a bend
+            fixed[k] = 0.0
+        elif fit:
+            whole = math.copysign(max(1, round(abs(t[k]) / span)) * span, t[k])
+            if abs(whole / t[k] - 1.0) <= 0.25:
+                fixed[k], natural[k] = whole, t[k]
+    if fixed:
+        u, t = solve(fixed)
+    corners = {key: float(u[index[key[1]]]) + math.fsum((off[key] * t).tolist()) for key in off}
+    closing = [k for k in range(m) if t[k] != 0.0]
+    if closing:
+        low = min((v for e in cuts[closing[0]] for v in e.verts),
+                  key=lambda v: (round(v.co.z, 3), round(v.co.x, 3), round(v.co.y, 3)))
+        zero_at = min(value for key, value in corners.items() if key[1] is low)
+    else:
+        zero_at = min(corners.values())
+    stretch = max((abs(fixed[k] / was - 1.0) for k, was in natural.items()), default=0.0)
+    return {"u": {key: value - zero_at for key, value in corners.items()},
+            "t": [float(x) for x in t], "stretch": float(stretch)}
 
 
 # ---- texel density ---------------------------------------------------------------
@@ -971,6 +1314,8 @@ def density(obj, px_per_m=None, texture_px=1024, dry_run=False):
     report["islands"] = len(members)
     report["after"] = numbers(new)
     if not dry_run:
+        _arch_single(o)
+        me = o.data
         me.uv_layers.active.data.foreach_set("uv", new.astype(np.float32).ravel())
         me.update()
         report["did"].append(f"scaled {len(members)} island(s) to {px_per_m:g} px/m")
@@ -1034,13 +1379,15 @@ def masks(obj, dirt=None, ao=None, index_by="material", entries=None, free=0.0, 
     names = [_arch_material_name(s.material) for s in o.material_slots]
     if index_by not in ("material", None):
         raise ValueError("masks: index_by is 'material' or None")
-    entry = np.zeros(len(me.polygons))
-    used = {}
-    for p in me.polygons:
-        if index_by == "material":
-            name = names[p.material_index] if p.material_index < len(names) else None
+
+    def entry_of(mesh, own):
+        out = np.zeros(len(mesh.polygons))
+        for p in mesh.polygons:
+            if index_by != "material":
+                continue
+            name = own[p.material_index] if p.material_index < len(own) else None
             if entries is None:
-                k = p.material_index
+                k = names.index(name) if name in names else p.material_index
             elif isinstance(entries, dict):
                 if name not in entries:
                     raise ValueError(f"{o.name}: material {name!r} has no entry (known: {sorted(entries)})")
@@ -1049,13 +1396,24 @@ def masks(obj, dirt=None, ao=None, index_by="material", entries=None, free=0.0, 
                 if name not in entries:
                     raise ValueError(f"{o.name}: material {name!r} is not in entries {list(entries)}")
                 k = list(entries).index(name)
-        else:
-            k = 0
-        if not 0 <= k < 16:
-            raise ValueError(f"{o.name}: entry {k} is outside 0..15")
-        entry[p.index] = k
+            if not 0 <= k < 16:
+                raise ValueError(f"{o.name}: entry {k} is outside 0..15")
+            out[p.index] = k
+        return out
+
+    entry = entry_of(me, names)
+    used = {}
+    for k in entry:
         used[int(k)] = used.get(int(k), 0) + 1
     report["faces_per_entry"] = {str(k): used[k] for k in sorted(used)}
+    # The pieces `roof_edges` put on it share one mesh: they get their entry, no dirt and
+    # the open sky.
+    pieces = {}
+    for child in o.children:
+        if ARCH_ROOF_EDGE in child:
+            mesh = child.data
+            pieces[mesh] = entry_of(mesh, [_arch_material_name(m) for m in mesh.materials])
+    report["roof_edge_meshes"] = len(pieces)
 
     co = [v.co.copy() for v in me.vertices]
     world = o.matrix_world
@@ -1126,6 +1484,12 @@ def masks(obj, dirt=None, ao=None, index_by="material", entries=None, free=0.0, 
         _arch_single(o)
         _arch_write_surf(o.data, out)
         o.data.update()
+        for mesh, ids in pieces.items():
+            values = np.zeros((len(mesh.loops), 4))
+            for p in mesh.polygons:
+                values[p.loop_start:p.loop_start + p.loop_total] = (ids[p.index], 0.0, 1.0, free)
+            _arch_write_surf(mesh, values)
+            mesh.update()
         report["did"].append(f"wrote {', '.join(ARCH_MASKS)} on {len(o.data.loops)} corners")
     return report
 
@@ -1381,6 +1745,7 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
     if tier not in ("n64", "n3ds"):
         raise ValueError(f"variant: tier is n64 or n3ds, not {tier!r}")
     o = _arch_obj(obj)
+    _arch_no_shape_keys(o)
     me = o.data
     report = {"helper": "variant", "object": o.name, "tier": tier, "did": [],
               "triangles_before": sum(len(p.vertices) - 2 for p in me.polygons),
@@ -1416,9 +1781,21 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
                 c = c * (1.0 - ao_strength * (1.0 - occ))
                 c = c + (dirt_linear - c) * min(grime * dirt_strength, 1.0)
             rgba[li, :3] = np.clip(c, 0.0, 1.0)
+    wanted = f"{o.name}_{tier}"
+    stale = bpy.data.objects.get(wanted)
+    if stale is not None and stale.get(ARCH_VARIANT) != o.name:
+        raise ValueError(f"{wanted}: an object of that name is not a variant of {o.name}; rename it")
+    if stale is not None and not dry_run:
+        mesh = stale.data
+        for c in list(stale.children):
+            bpy.data.objects.remove(c, do_unlink=True)
+        bpy.data.objects.remove(stale, do_unlink=True)
+        if mesh.users == 0:
+            bpy.data.meshes.remove(mesh)
     copy = o.copy()
     copy.data = me.copy()
-    copy.name = f"{o.name}_{tier}"
+    copy[ARCH_VARIANT] = o.name
+    copy.name = wanted
     copy.data.name = copy.name
     bpy.context.scene.collection.objects.link(copy)
     new = copy.data
@@ -1455,11 +1832,13 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
         bmesh.ops.remove_doubles(bm, verts=targets, dist=1e-5)
         bmesh.ops.dissolve_degenerate(bm, dist=1e-5, edges=bm.edges[:])
         report["chamfer_faces_dropped"] = before - len(bm.faces)
-    for f in bm.faces:
-        f.smooth = False
+    flat = _arch_face_flag(bm, ARCH_FLAT)
+    if flat is not None:  # soft_edges smoothed everything: back to how it was modeled
+        for f in bm.faces:
+            f.smooth = not f[flat]
     bm.to_mesh(new)
     bm.free()
-    for name in (ARCH_SRC, ARCH_OFF, ARCH_CHAMFER, ARCH_UNDER, "custom_normal"):
+    for name in (ARCH_SRC, ARCH_OFF, ARCH_CHAMFER, ARCH_FLAT, ARCH_UNDER, "custom_normal"):
         a = new.attributes.get(name)
         if a is not None:
             new.attributes.remove(a)
@@ -1480,6 +1859,6 @@ def variant(obj, tier="n64", entry_colors=None, dirt_color=(52, 40, 28), dirt_st
         bpy.data.objects.remove(copy, do_unlink=True)
         bpy.data.meshes.remove(gone)
     else:
-        report["did"].append(f"made {o.name}_{tier}")
+        report["did"].append(f"{'replaced' if stale is not None else 'made'} {wanted}")
         report["variant"] = copy.name
     return report

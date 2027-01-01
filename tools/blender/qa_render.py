@@ -874,8 +874,7 @@ def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
     for o in others:
         o.hide_render = True
     added = []
-    for o in meshes:
-        me = o.data
+    for me in dict.fromkeys(o.data for o in meshes):  # instances share a mesh
         under = [False] * len(me.polygons)
         if "arch_under" in me.attributes:
             me.attributes["arch_under"].data.foreach_get("value", under)
@@ -902,10 +901,12 @@ def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
                         layers[f"_qa_m{k}"][li, :3] = surf[li, k]
         active = me.color_attributes.active_color.name if me.color_attributes.active_color else None
         render = me.color_attributes.render_color_index
+        made = []
         for name, data in layers.items():
             a = me.color_attributes.new(name, 'FLOAT_COLOR', 'CORNER')
             a.data.foreach_set("color", data.ravel())
-        added.append((o, tuple(layers), active, render))
+            made.append(a.name)
+        added.append((me, made, active, render))
 
     def ground(tile, el):
         row = int(round(res * (0.5 + target[2] / ortho)))
@@ -928,8 +929,7 @@ def part_sheet(path, obj, views=((0.0, 0.0), (35.0, 20.0)), res=320):
         view_mode(None)
         for o in others:
             o.hide_render = False
-        for o, names, active, render in added:
-            me = o.data
+        for me, names, active, render in added:
             for name in names:
                 a = me.color_attributes.get(name)
                 if a is not None:

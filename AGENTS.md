@@ -2303,7 +2303,11 @@ since #122.
   `blender-asset` skill, `references/buildings.md`. `masks` writes #367's `_ENTRY`, `_DIRT`,
   `_OCCL`, `_WET`. `cargo xtask blender arch-smoke [--json]` runs them on a small house
   twice (same bytes), gates it with `model inspect` and checks the bake keeps the chamfers'
-  custom normals.
+  custom normals. After the review of PR #441 it also runs the whole chain on a house with
+  thick walls and a door: `foundation` lays a sill in such a doorway, `stitch_corner` solves
+  U over the whole run (bent walls match; one reveal edge keeps a break it names), `age`
+  holds a kit part's end faces and never passes `amount`, vertex groups survive and shape
+  keys are refused.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2628,6 +2632,20 @@ cargo test --workspace
   every face tilted a box's flat faces 5 degrees.
 - **`Mesh.from_pydata` makes every face flat** unless told `shade_flat=False` (Blender 5.2):
   a tool that rebuilds a mesh must pass it, then restore `sharp_face`.
+- **A vertex group's names live on the mesh** (Blender 5.2): swap an object's mesh for a
+  rebuilt one and its groups are gone, so `if o.vertex_groups:` is false and nothing
+  fails. Save the names before; shape keys go the same way.
+- **`bmesh.ops.bevel` mixes the custom attributes of several vertices**: a source index
+  stored on each vertex names the wrong one once the mesh has loops. Take the source from
+  positions after the bevel.
+- **`bmesh.ops.bevel` is not bit-for-bit repeatable:** the UVs it interpolates differ in
+  their last bit between two Blender runs. A tool whose exports must repeat rounds them.
+- **numpy's dot products are not the same bytes twice** (BLAS picks its summation order by
+  where an array sits in memory): an iterative solver in a tool whose output must repeat
+  sums them with `math.fsum`.
+- **A gate per helper misses what the chain does:** 45 green gates hid 13 faults that a
+  review found by running the helpers in the documented order on walls with a thickness,
+  aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
 
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the

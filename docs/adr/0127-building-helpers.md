@@ -37,8 +37,10 @@ the tint.
 and `variant` skip them. The engine has no such flag. A tool on the engine side can take
 faces below `y = 0` as underground.
 
-An opening in the lower border (a door) that is straight with the walls on both sides and
-no wider than 2.5 m is closed underground, or a slope shows a slot under the step.
+A door no wider than 2.5 m is closed underground, or a slope shows a slot under the step.
+In a single sheet the border goes on across an opening that is straight with the walls on
+both sides. In a wall with a thickness the lower border runs through the reveals, so a sill
+face on the ground line joins them and the inner and outer rings go down on their own.
 
 ### 4. Chamfer normals
 
@@ -51,7 +53,9 @@ Against a six-segment bevel with the exact normals of the rounded box (radius 0.
 with Blender's plain smooth normals on the same 44 triangles. The custom normals go through the engine's bake
 unchanged.
 
-The chamfer costs 32 triangles per box. Consoles drop it (`variant`).
+The chamfer costs 32 triangles per box. Consoles drop it (`variant`). Where each chamfer
+vertex came from is taken from the nearest original vertex after the bevel: the bevel mixes
+the custom attributes of several vertices.
 
 ### 5. Baked maps
 
@@ -74,6 +78,21 @@ the high mesh (12.1 and 13.0 without the map).
 `variant(obj, tier="n64")` drops underground faces, chamfers and roof edges and bakes the
 masks into vertex colors. For a model with a surface palette, `colors=False` only strips the
 geometry: the engine's console bake makes the colors from the masks and keeps the tint slots.
+
+### 7. Corner unwrap
+
+U is solved over the whole run as a least-squares fit (edge by edge, the error weighted by
+the edge's length), not carried face by face: a bent wall has no exact unwrap, and walking
+it accumulates error into a visible break. Cuts follow corner lines edge by edge, chosen
+over the flat panels so that each way round the walls is opened once. A cut is made a whole
+number of texture repeats when that stretches the run by a quarter at most. A thick wall
+with a door has three ways round; the third is geometry (twice the wall's thickness minus
+the door's width), so one reveal edge keeps a fractional break, which the report names.
+
+### 8. What a helper keeps
+
+Vertex groups are recreated on the rebuilt mesh. Meshes with shape keys are refused. A mesh
+shared between objects is copied before it is written.
 
 ## Consequences
 

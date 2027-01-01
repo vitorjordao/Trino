@@ -7,7 +7,7 @@
 # Writes house.glb, house_n64.glb, the chamfered and the six-segment boxes, the baked maps,
 # the part sheet and the rendered pairs into <out_dir>, and prints one JSON line
 # `TRINO_BLENDER_SMOKE {...}`.
-import bmesh, bpy, json, math, os, re, struct, sys
+import bmesh, bpy, json, math, os, re, struct, sys, traceback
 import numpy as np
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
@@ -123,6 +123,64 @@ def cube(name, size=1.0, location=(0, 0, 0)):
     bm.to_mesh(o.data)
     bm.free()
     return o
+
+
+# ---- a house whose walls have a thickness (the review of PR #441) ---------------
+T, DOOR, DOOR_H = 0.3, 0.45, 2.0
+
+
+def faced(bm, points, mat, toward):
+    """A quad whose normal points `toward`, with UVs in meters times 0.5."""
+    f = bm.faces.new([bm.verts.new(p) for p in points])
+    f.normal_update()
+    if f.normal.dot(Vector(toward)) < 0:
+        f.normal_flip()
+    f.material_index = mat
+    uv = bm.loops.layers.uv.verify()
+    n = f.normal
+    for l in f.loops:
+        co = l.vert.co
+        if abs(n.z) > 0.5:
+            l[uv].uv = (co.x * 0.5, co.y * 0.5)
+        else:
+            t = Vector((0, 0, 1)).cross(n).normalized()
+            l[uv].uv = (co.dot(t) * 0.5, co.z * 0.5)
+    return f
+
+
+def make_thick(name="House", mats=(PLASTER, BRICK)):
+    """A 3 m square house with walls `T` thick, a door on the front, a lintel, a cap on the
+    walls and faces under them."""
+    bm = bmesh.new()
+    h, i = W / 2, W / 2 - T
+    levels = (0.0, 1.0, DOOR_H, H)
+    for z0, z1 in zip(levels, levels[1:]):
+        low = 1 if z0 < 0.5 else 0
+        front = [(-h, -DOOR), (DOOR, h)] + ([(-DOOR, DOOR)] if z0 >= DOOR_H else [])
+        for x0, x1 in front:
+            faced(bm, [(x0, -h, z0), (x1, -h, z0), (x1, -h, z1), (x0, -h, z1)], low, (0, -1, 0))
+        faced(bm, [(h, -h, z0), (h, h, z0), (h, h, z1), (h, -h, z1)], low, (1, 0, 0))
+        faced(bm, [(h, h, z0), (-h, h, z0), (-h, h, z1), (h, h, z1)], low, (0, 1, 0))
+        faced(bm, [(-h, h, z0), (-h, -h, z0), (-h, -h, z1), (-h, h, z1)], low, (-1, 0, 0))
+        inner = [(-i, -DOOR), (DOOR, i)] + ([(-DOOR, DOOR)] if z0 >= DOOR_H else [])
+        for x0, x1 in inner:
+            faced(bm, [(x0, -i, z0), (x1, -i, z0), (x1, -i, z1), (x0, -i, z1)], 0, (0, 1, 0))
+        faced(bm, [(i, -i, z0), (i, i, z0), (i, i, z1), (i, -i, z1)], 0, (-1, 0, 0))
+        faced(bm, [(i, i, z0), (-i, i, z0), (-i, i, z1), (i, i, z1)], 0, (0, -1, 0))
+        faced(bm, [(-i, i, z0), (-i, -i, z0), (-i, -i, z1), (-i, i, z1)], 0, (1, 0, 0))
+        if z1 <= DOOR_H:
+            for x, toward in ((-DOOR, (1, 0, 0)), (DOOR, (-1, 0, 0))):
+                faced(bm, [(x, -h, z0), (x, -i, z0), (x, -i, z1), (x, -h, z1)], 0, toward)
+    faced(bm, [(-DOOR, -h, DOOR_H), (DOOR, -h, DOOR_H), (DOOR, -i, DOOR_H), (-DOOR, -i, DOOR_H)], 0, (0, 0, -1))
+    for z, toward, fronts in ((0.0, (0, 0, -1), False), (H, (0, 0, 1), True)):
+        faced(bm, [(-h, -h, z), (-DOOR, -h, z), (-DOOR, -i, z), (-i, -i, z)], 0, toward)
+        faced(bm, [(DOOR, -h, z), (h, -h, z), (i, -i, z), (DOOR, -i, z)], 0, toward)
+        if fronts:
+            faced(bm, [(-DOOR, -h, z), (DOOR, -h, z), (DOOR, -i, z), (-DOOR, -i, z)], 0, toward)
+        faced(bm, [(h, -h, z), (h, h, z), (i, i, z), (i, -i, z)], 0, toward)
+        faced(bm, [(h, h, z), (-h, h, z), (-i, i, z), (i, i, z)], 0, toward)
+        faced(bm, [(-h, h, z), (-h, -h, z), (-i, -i, z), (-i, i, z)], 0, toward)
+    return link(name, bm, list(mats))
 
 
 # ---- reading a .glb back ----------------------------------------------------------
@@ -277,6 +335,366 @@ def dry_runs_change_nothing(report, name, calls):
     for call in calls:
         call()
     report.gate(name, scene_hash() == before, f"{len(calls)} dry run(s)")
+
+
+def face_keys(o, skip_under=False):
+    """The faces of a mesh as sets of positions: what stays the same whatever the order."""
+    under = arch["_arch_attr_bools"](o.data, "arch_under")
+    return sorted(tuple(sorted(tuple(round(c, 4) + 0.0 for c in o.data.vertices[i].co) for i in p.vertices))
+                  for p in o.data.polygons if not (skip_under and under[p.index]))
+
+
+def wall_seams(o, span):
+    """Every edge between two upright faces, read from the file's own UVs: how far from a
+    whole repeat the worst jump is, how many edges jump at all, and how much the U run is
+    squeezed or stretched against the wall's own length."""
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bm.normal_update()
+    uv = bm.loops.layers.uv.active
+    off, cut, squash, most = 0.0, 0, 1.0, 1.0
+    broken = set()
+    up = Vector((0, 0, 1))
+    for f in bm.faces:
+        if abs(f.normal.z) >= 0.3:
+            continue
+        t = up.cross(f.normal).normalized()
+        for l in f.loops:
+            step = l.link_loop_next.vert.co - l.vert.co
+            run = step.dot(t)
+            if abs(run) > 0.05 and abs(run) > 0.7 * step.length:  # level edges: U runs along them
+                ratio = (l.link_loop_next[uv].uv.x - l[uv].uv.x) * span / run
+                squash, most = min(squash, ratio), max(most, ratio)
+    for e in bm.edges:
+        faces = [f for f in e.link_faces if abs(f.normal.z) < 0.3]
+        if len(faces) != 2:
+            continue
+        jumped = False
+        for v in e.verts:
+            a, b = (next(l[uv].uv for l in f.loops if l.vert is v) for f in faces)
+            du, dv = a.x - b.x, a.y - b.y
+            off = max(off, abs(du - round(du)), abs(dv))
+            if max(abs(du - round(du)), abs(dv)) > 1e-3:
+                x = sum(w.co.x for w in e.verts) / 2
+                y = sum(w.co.y for w in e.verts) / 2
+                broken.add((round(x, 1), round(y, 1)))
+            jumped |= abs(du) > 0.5 or abs(dv) > 0.5
+        cut += jumped
+    bm.free()
+    return {"off_a_whole_repeat": round(off, 5), "edges_cut": cut, "broken_at": sorted(broken),
+            "u_over_length": [round(squash, 3), round(most, 3)]}
+
+
+def seamless(m, reveal=False):
+    """No break but whole repeats, and no squeezed wall. With `reveal` (a door in a thick
+    wall) one upright edge of the reveal may keep a break."""
+    where = m["broken_at"]
+    ok = not where or (reveal and all(abs(abs(x) - DOOR) < 0.15 and W / 2 - T - 0.15 < -y < W / 2 + 0.15
+                                      and abs(x - where[0][0]) < 0.25 and abs(y - where[0][1]) < 0.25
+                                      for x, y in where))
+    return ok and m["u_over_length"][0] > 0.75 and m["u_over_length"][1] < 1.3
+
+
+def review_gates(out_dir, render, report):
+    """What a review of PR #441 found in headless Blender, each as a gate: the helpers run
+    in the order the skill teaches, on walls with a thickness."""
+    foundation, loops, age, soft_edges = (arch[n] for n in ("foundation", "loops", "age", "soft_edges"))
+    stitch, density, masks, variant = (arch[n] for n in ("stitch_corner", "density", "masks", "variant"))
+
+    def gate(name, fn):
+        clear_scene()
+        try:
+            ok, detail = fn()
+        except Exception as err:
+            traceback.print_exc()
+            ok, detail = False, f"{type(err).__name__}: {err}"
+        report.gate(name, ok, detail)
+
+    def copy_after_chamfer():
+        o = make_walls()
+        foundation(o)
+        loops(o, max_len=0.5)
+        before = face_keys(o, skip_under=True)
+        soft_edges(o, width=0.02)
+        data = np.empty(len(o.data.vertices) * 3, np.float32)
+        o.data.attributes["arch_off"].data.foreach_get("vector", data)
+        far = float(np.linalg.norm(data.reshape(-1, 3), axis=1).max())
+        v = bpy.data.objects[variant(o)["variant"]]
+        after = face_keys(v)
+        low = min(p.co.z for p in v.data.vertices)
+        return far < 0.03 and after == before and low > -1e-4, {
+            "farthest_from_its_source_m": round(far, 4), "lowest_m": round(float(low), 3),
+            "faces": [len(before), len(after)], "faces_that_differ": len(set(before) ^ set(after))}
+
+    gate("variant_after_chamfer", copy_after_chamfer)
+
+    def aged_seams():
+        found = {}
+        for name, make in (("sheet", make_walls), ("thick", make_thick)):
+            o = make(name)
+            foundation(o)
+            loops(o, max_len=0.5)
+            age(o, amount=0.1, seed=1)
+            r = stitch(o, px_per_m=256, texture_px=512)
+            found[name] = {**wall_seams(o, 2.0), "closed": r["closed"], "reported": r["max_break_uv"],
+                           "breaks": r.get("breaks")}
+        ok = (seamless(found["sheet"]) and seamless(found["thick"], reveal=True)
+              and len(found["thick"]["breaks"] or []) == 1
+              and all(m["closed"] >= 1 and m["reported"] < 1e-4 for m in found.values()))
+        return ok, found
+
+    gate("stitch_aged", aged_seams)
+
+    def round_tower():
+        ring = lambda z: [(1.5 * math.cos(2 * math.pi * k / 16), 1.5 * math.sin(2 * math.pi * k / 16), z)
+                          for k in range(16)]
+        o = link("Tower", tube([ring(0.0), ring(1.0), ring(2.0)]), [PLASTER])
+        r = stitch(o, px_per_m=256, texture_px=512)
+        m = wall_seams(o, 2.0)
+        return seamless(m) and r["closed"] == 1 and r["max_break_uv"] < 1e-4, {**m, "closed": r["closed"]}
+
+    gate("stitch_round", round_tower)
+
+    def only_named():
+        o = make_walls(door=False)
+        loops(o, max_len=0.5)
+        uv = o.data.uv_layers.active.data
+        for u in uv:
+            u.uv = (7.0, 7.0)
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        bm.normal_update()
+        bm.edges.ensure_lookup_table()
+        at = Vector((W / 2, -W / 2, 0.0))
+        named = next(e.index for e in bm.edges if all((v.co.xy - at.xy).length < 1e-4 for v in e.verts))
+        bm.free()
+        r = stitch(o, edges=[named], px_per_m=256, texture_px=512)
+        uv = o.data.uv_layers.active.data
+        touched = set()
+        for p in o.data.polygons:
+            if any(abs(uv[li].uv.x - 7.0) + abs(uv[li].uv.y - 7.0) > 1e-4 for li in p.loop_indices):
+                touched.add(tuple(round(c) for c in p.normal))
+        jumps = uv_break_at_corners(o)
+        here = jumps[(round(at.x, 2), round(at.y, 2))]
+        return (touched == {(0, -1, 0), (1, 0, 0)} and r["corners"] == 1 and here < 1e-4), {
+            "walls_unwrapped": sorted(touched), "corners": r["corners"], "break_at_the_corner": round(here, 5)}
+
+    gate("stitch_named_edges", only_named)
+
+    def groups_and_keys():
+        o = make_walls()
+        low = [v.index for v in o.data.vertices if v.co.z < 1e-4]
+        o.vertex_groups.new(name="foot").add(low, 1.0, 'REPLACE')
+        o.vertex_groups.new(name="half").add(low[:1], 0.5, 'REPLACE')
+        at = tuple(o.data.vertices[low[0]].co)
+        lost = []
+        steps = [("foundation", lambda: foundation(o)), ("loops", lambda: loops(o, max_len=0.5)),
+                 ("stitch_corner", lambda: stitch(o)), ("soft_edges", lambda: soft_edges(o))]
+        for name, step in steps:
+            step()
+            if [g.name for g in o.vertex_groups] != ["foot", "half"]:
+                lost.append(name)
+                break
+            g = o.vertex_groups["half"].index
+            weights = [(v.co, x.weight) for v in o.data.vertices for x in v.groups if x.group == g]
+            # A chamfer mixes weights; the others leave the vertex's own.
+            if name != "soft_edges" and not any(
+                    (co - Vector(at)).length < 1e-4 and abs(w - 0.5) < 1e-6 for co, w in weights):
+                lost.append(f"weights after {name}")
+        if not lost:
+            copy = bpy.data.objects[variant(o)["variant"]]
+            if [g.name for g in copy.vertex_groups] != ["foot", "half"]:
+                lost.append("variant")
+        said = {}
+        keyed = make_walls("Keyed")
+        keyed.shape_key_add(name="Basis")
+        keyed.shape_key_add(name="lean").data[0].co.x += 0.5
+        for name, step in (("foundation", foundation), ("loops", loops), ("age", age),
+                           ("stitch_corner", stitch), ("soft_edges", soft_edges), ("variant", variant)):
+            try:
+                step(keyed)
+                said[name] = "no error"
+            except ValueError as err:
+                said[name] = str(err)
+        kept = keyed.data.shape_keys is not None and len(keyed.data.shape_keys.key_blocks) == 2
+        ok = not lost and kept and all("shape key" in m for m in said.values())
+        return ok, {"groups_lost_in": lost, "shape_keys_kept": kept,
+                    "not_refused": sorted(k for k, m in said.items() if "shape key" not in m)}
+
+    gate("keeps_groups_and_keys", groups_and_keys)
+
+    def kit_box():
+        o = add_box("KitWall", (4.0, 0.3, 3.0), (0, 0, 0))
+        o.data.transform(Matrix.Translation((0, 0, 1.5)))
+        for x in (-2.0, 2.0):
+            e = bpy.data.objects.new("snap.wall", None)
+            bpy.context.scene.collection.objects.link(e)
+            e.parent = o
+            e.location = (x, 0.0, 1.5)
+        bpy.context.view_layer.update()
+        loops(o, max_len=0.5)
+        base = coords(o)
+        age(o, amount=0.1, seed=1)
+        now = coords(o)
+        moved = np.linalg.norm(now - base, axis=1)
+        ends = np.abs(np.abs(base[:, 0]) - 2.0) < 1e-4
+        return ends.sum() > 8 and moved[ends].max() < 1e-6 and moved[~ends].max() > 0.01, {
+            "end_vertices": int(ends.sum()), "ends_moved_m": round(float(moved[ends].max()), 4),
+            "inside_moved_m": round(float(moved[~ends].max()), 4)}
+
+    gate("age_kit_ends", kit_box)
+
+    def up_to():
+        o = make_walls(door=False)
+        loops(o, max_len=0.25)
+        co = coords(o)
+        t = np.clip(co[:, 2] / H, 0.0, 1.0)
+        bound = 0.1 * (0.3 + 0.7 * (1.0 - t) ** 2)
+        worst, over = 0.0, 0.0
+        mesh = o.data.copy()
+        for seed in range(8):
+            o.data = mesh.copy()
+            age(o, amount=0.1, seed=seed, lock=())
+            moved = np.linalg.norm(coords(o) - co, axis=1)
+            worst = max(worst, float(moved.max()))
+            over = max(over, float((moved - bound).max()))
+        return worst <= 0.1 + 1e-5 and over <= 1e-5, {"amount_m": 0.1, "moved_m": round(worst, 4),
+                                                      "over_the_height_profile_m": round(over, 4)}
+
+    gate("age_up_to_amount", up_to)
+
+    def shared_density():
+        a = cube("SharedA", 1.0)
+        b = bpy.data.objects.new("SharedB", a.data)
+        bpy.context.scene.collection.objects.link(b)
+        bpy.context.view_layer.update()
+        density(a, 256, texture_px=512)
+        got = [density(x, texture_px=512)["before"]["median"] for x in (a, b)]
+        return abs(got[0] - 256) < 1 and abs(got[1] - 512) < 1, {"set": got[0], "the_other": got[1]}
+
+    gate("density_shared_mesh", shared_density)
+
+    def thick_door():
+        o = make_thick()
+        r = foundation(o, depth=4.0)
+        tree = BVHTree.FromObject(o, bpy.context.evaluated_depsgraph_get())
+        outside = tree.ray_cast(Vector((0.0, -5.0, -2.0)), Vector((0.0, 1.0, 0.0)))[0]
+        inside = tree.ray_cast(Vector((0.0, 0.0, -2.0)), Vector((0.0, -1.0, 0.0)))[0]
+        bm = bmesh.new()
+        bm.from_mesh(o.data)
+        open_above = sum(1 for e in bm.edges if e.is_boundary and max(v.co.z for v in e.verts) > -3.9)
+        bm.free()
+        ys = [None if hit is None else round(hit.y, 3) for hit in (outside, inside)]
+        return ys == [-W / 2, -W / 2 + T] and open_above == 0, {
+            "hit_from_outside_and_inside_y": ys, "open_edges_above_the_bottom": open_above, "did": r["did"]}
+
+    gate("foundation_thick_door", thick_door)
+
+    def every_tile_masked():
+        roof, tile = make_roof(), make_tile()
+        arch["roof_edges"](roof, tile, rows=1, seed=2)
+        r = masks(roof, entries={ROOF: 2})
+        path = os.path.join(out_dir, "roof.glb")
+        arch["export_glb"](["Roof"], path, animations=False)
+        prims = primitives(path)
+        bare = sum(1 for p in prims if "_ENTRY" not in p or "_OCCL" not in p)
+        entries = sorted({int(round(float(v))) for p in prims if "_ENTRY" in p for v in p["_ENTRY"][:, 0]})
+        return len(prims) > 1 and bare == 0 and entries == [2], {
+            "primitives": len(prims), "without_masks": bare, "entries": entries}
+
+    gate("masks_roof_tiles", every_tile_masked)
+
+    def copied_twice():
+        o = make_walls()
+        variant(o)
+        meshes = len(bpy.data.meshes)
+        objects = len(bpy.data.objects)
+        r = variant(o)
+        names = sorted(x.name for x in bpy.data.objects if x.name.startswith("Walls_n64"))
+        return (names == ["Walls_n64"] and r["variant"] == "Walls_n64" and len(bpy.data.meshes) == meshes
+                and len(bpy.data.objects) == objects and r["did"][-1] == "replaced Walls_n64"), {
+            "copies": names, "meshes": [meshes, len(bpy.data.meshes)], "objects": [objects, len(bpy.data.objects)]}
+
+    gate("variant_replaces", copied_twice)
+
+    def flags_kept():
+        o = cube("SmoothBeam", 1.0)
+        for p in o.data.polygons:
+            p.use_smooth = p.normal.z < 0.5
+        soft_edges(o, width=0.05)
+        v = bpy.data.objects[variant(o, colors=False)["variant"]]
+        got = sorted((p.use_smooth, p.normal.z < 0.5) for p in v.data.polygons)
+        return got == [(False, False)] + [(True, True)] * 5, {"smooth_and_not_the_top": got}
+
+    gate("variant_keeps_shading", flags_kept)
+
+    def other_seed():
+        o = make_walls()
+        loops(o, max_len=0.5)
+        masks(o, seed=4)
+        first = arch["_arch_read_surf"](o.data).copy()
+        masks(o, seed=5)
+        changed = float(np.abs(arch["_arch_read_surf"](o.data) - first).max())
+        return changed > 1.0 / 255.0, {"largest_change": round(changed, 4)}
+
+    gate("masks_seed", other_seed)
+
+    def drawings_dry():
+        front = os.path.join(out_dir, "front_drawing.png")
+        before = scene_hash()
+        r = arch["elevations"](front, 3.6, side=front, dry_run=True)
+        return scene_hash() == before and r["views"]["front"]["px_per_m"] > 0, r["views"]
+
+    gate("elevations_dry", drawings_dry)
+
+    def whole_chain():
+        o = make_thick()
+        foundation(o, depth=4.0)
+        loops(o, max_len=0.5)
+        aged = age(o, amount=0.1, seed=3)
+        before = face_keys(o, skip_under=True)
+        soft_edges(o, width=0.02)
+        r = stitch(o, px_per_m=256, texture_px=512)
+        seams = wall_seams(o, 2.0)
+        points = {p for f in before for p in f}
+        texels = density(o, texture_px=512)["before"]
+        marked = masks(o, entries=[PLASTER, BRICK], seed=3)
+        copy = variant(o, entry_colors={BRICK: (150, 70, 55)})
+        v = bpy.data.objects[copy["variant"]]
+        after = face_keys(v)
+        # The same vertices, and every face of the copy a face of the house or half of one.
+        stray = [f for f in after if not any(set(f) <= set(g) for g in before)]
+        lost = [g for g in before if not any(set(f) <= set(g) for f in after)]
+        same = {p for f in after for p in f} == points and not stray and not lost
+        path = os.path.join(out_dir, "thick_house.glb")
+        arch["export_glb"](["House"], path, animations=False)
+        console = os.path.join(out_dir, "thick_house_n64.glb")
+        arch["export_glb"]([v.name], console, animations=False)
+        masked = all("_ENTRY" in p for p in primitives(path))
+        colored = all("COLOR_0" in p for p in primitives(console))
+        if render:
+            arch["part_sheet"](os.path.join(out_dir, "thick_sheet.png"), o)
+        ok = (aged["max_move_m"] <= 0.1 + 1e-5 and r["closed"] >= 1 and seamless(seams, reveal=True)
+              and abs(texels["median"] - 256) < 13 and marked["dirt_max"] > 0.5 and same
+              and masked and colored)
+        return ok, {"aged_m": aged["max_move_m"], "seams": seams, "px_per_m": texels["median"],
+                    "dirt_max": marked["dirt_max"], "console_stray_faces": len(stray), "console_lost_faces": len(lost),
+                    "triangles": [copy["triangles_before"], copy["triangles_after"]],
+                    "masks_exported": masked, "console_colored": colored}
+
+    gate("chain_thick_house", whole_chain)
+
+    if render:
+        def sheet_of_instances():
+            roof, tile = make_roof(), make_tile()
+            arch["roof_edges"](roof, tile, rows=1, seed=2)
+            before = sorted(a.name for a in tile.data.attributes)
+            arch["part_sheet"](os.path.join(out_dir, "roof_sheet.png"), roof, res=128)
+            left = sorted(a.name for a in tile.data.attributes)
+            return left == before, {"left_on_the_tile": len(left) - len(before)}
+
+        gate("part_sheet_instances", sheet_of_instances)
+    clear_scene()
 
 
 def main(out_dir, render, report):
@@ -526,7 +944,7 @@ def main(out_dir, render, report):
     prims = primitives(house)
     names = ("_ENTRY", "_DIRT", "_OCCL", "_WET")
     masked = [p for p in prims if "_ENTRY" in p]
-    ok = bool(masked) and all(n in p and p[n].dtype == np.float32 and p[n].shape == (len(p["POSITION"]), 1)
+    ok = len(masked) == len(prims) > 0 and all(n in p and p[n].dtype == np.float32 and p[n].shape == (len(p["POSITION"]), 1)
                               and p[n].min() >= 0.0 for p in masked for n in names)
     entries = sorted({int(round(float(v))) for p in masked for v in p["_ENTRY"][:, 0]})
     dirt = max(float(p["_DIRT"].max()) for p in masked) if ok else 0.0
@@ -688,6 +1106,8 @@ def main(out_dir, render, report):
         "no_masks": (any("_ENTRY" in p for p in p64), False, None),
         "vertex_colors": (all("COLOR_0" in p for p in p64), True, None),
         "sockets_kept": (len([c for c in walls64.children if c.name.startswith("snap.")]), 2, None)})
+
+    review_gates(out_dir, render, report)
 
     # ---- the skill's examples, as written ----------------------------------------------
     clear_scene()

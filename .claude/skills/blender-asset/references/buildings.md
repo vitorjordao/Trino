@@ -24,14 +24,15 @@ never shows.
 3. `loops`, then `age`. Give joining parts `snap.<type>` empties; `age` leaves them and the
    open borders still.
 4. UVs: `stitch_corner` for walls, `density` to read and set px/m.
-5. `soft_edges` (once, after the unwrap).
+5. `soft_edges` (once, after the unwrap; `stitch_corner` may also run again after it).
 6. `roof_edges`.
 7. `masks` last: any topology change drops them.
 8. `part_sheet`, export (`export_glb`), `model inspect`.
 9. `variant` for the console file.
 
 Every helper takes `dry_run=True` and answers a report without changing anything. The same
-input and seed give the same mesh and the same exported bytes.
+input and seed give the same mesh and the same exported bytes. Vertex groups survive the
+helpers; a mesh with shape keys is refused (a rebuilt mesh would lose them).
 
 ## Each helper, with an example that runs
 
@@ -73,8 +74,10 @@ bpy.data.objects["Tile"].hide_render = True
 ```
 
 `foundation(obj, depth=4.0)` extends the lower border straight down, so the house stands on
-any slope. A door's opening is closed underground. The UVs continue; the new faces are
-`arch_under` (no density, no console variant):
+any slope. A door's opening (up to `gap`, 2.5 m) is closed underground; in a wall with a
+thickness a sill on the ground line joins the two reveals, so the inner and the outer wall
+each go down whole. The UVs continue; the new faces below are `arch_under` (no density, no
+console variant):
 
 ```python
 report = foundation("Wall", depth=4.0)
@@ -88,9 +91,10 @@ report = loops("Beam", max_len=0.5)
 assert report["cuts"] == {"x": 7}, report
 ```
 
-`age(obj, amount, scale, seed, lock)` bends and leans a part a little, more at the foot.
-`lock` takes `"borders"`, `"sockets"`, `"x"`/`"y"`/`"z"` (the two ends) or vertex group
-names, so kit parts still join:
+`age(obj, amount, scale, seed, lock)` bends and leans a part a little, more at the foot,
+never more than `amount` metres. `lock` takes `"borders"`, `"sockets"`, `"x"`/`"y"`/`"z"`
+(the two ends) or vertex group names, so kit parts still join. A `snap.*` socket on an end
+of a part locks that whole end face, so a solid wall part meets its neighbour after aging:
 
 ```python
 report = age("Beam", amount=0.03, scale=1.2, seed=7, lock=("x",))
@@ -98,7 +102,12 @@ assert report["locked"] > 0 and report["max_move_m"] > 0, report
 ```
 
 `stitch_corner(obj, edges=None)` unwraps walls so one U runs around their corners. One
-repeat covers `texture_px / px_per_m` meters:
+repeat covers `texture_px / px_per_m` meters. A closed run is cut along a corner line (a
+round wall along an upright line), and `fit` stretches the run by up to a quarter so each
+cut is a whole number of repeats. A wall with a thickness is cut once for each way round it:
+the outside, the inside and, with a door, one edge of the reveal, which can't be a whole
+number and is named in `breaks`. `edges=[i]` unwraps only the walls that meet at that
+corner edge:
 
 ```python
 report = stitch_corner("Wall", px_per_m=512, texture_px=1024)
@@ -130,7 +139,8 @@ assert report["eaves"] > 0 and report["verge"] > 0, report
 
 `masks(obj, dirt, ao, entries)` writes the four vertex masks of a surface palette, as the
 float attributes the engine's bake reads: `_ENTRY` (the material's place in `entries`),
-`_DIRT` (near the ground, in cavities, in shade), `_OCCL` (1 open) and `_WET` (free):
+`_DIRT` (near the ground, in cavities, in shade), `_OCCL` (1 open) and `_WET` (free). The
+tiles `roof_edges` put on a part get their entry too, with no dirt (they share one mesh):
 
 ```python
 loops("Wall", max_len=0.5)  # masks are per vertex: give them vertices first
@@ -174,7 +184,8 @@ assert report["views"]["front"]["px_per_m"] == 100.0, report
 ```
 
 `variant(obj, tier="n64")` is the console copy: no underground faces, no chamfers, no roof
-edges, the masks baked into vertex colors. For a model with a surface palette pass
+edges, the masks baked into vertex colors, shaded smooth or flat as it was modeled. A second
+call replaces the copy. For a model with a surface palette pass
 `colors=False`: the engine's bake makes the console colors from the masks itself:
 
 ```python

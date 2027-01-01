@@ -792,6 +792,26 @@ fn a_burned_decal_colors_the_receivers_and_makes_no_mesh() {
     );
 }
 
+/// A burn colors the full mesh alone, and says so of a receiver with levels.
+#[test]
+fn a_burn_on_a_receiver_with_levels_of_detail_is_said() {
+    let dir = project();
+    let mark = "(name: \"mark\", static: true, transform: (pos: (0.0, 0.0, 2.0), \
+                rot: (0.0, 90.0, 0.0), scale: (1.0, 1.0, 1.0)), decal: Some((material: \"materials/red\", \
+                size: (5.0, 0.5, 0.4))), platforms: (n64: Some((decal: Some(Burn))))),";
+    let levelled = ROOM.replace(
+        "model: Some((path: \"models/side\"))",
+        "model: Some((path: \"models/side\", lod: [(path: None, distance: 40.0)]))",
+    );
+    let m = made_for(dir.path(), &format!("{levelled}{mark}"), Target::N64);
+    assert_eq!(said(&m), [""; 0]);
+    assert!(
+        matches!(&m.out.warnings[..], [w] if w.message.starts_with("mark: `side` has levels of detail: the burn")),
+        "{:?}",
+        m.out.warnings
+    );
+}
+
 /// The Web takes the PC's override of a picture, as its bake does.
 #[test]
 fn a_burn_on_the_web_reads_the_picture_the_web_bakes() {

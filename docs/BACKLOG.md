@@ -379,6 +379,7 @@ shipping a 3D game first**, then by cost:
 - The editor cuts a dragged decal with the whole product job, so the picture is a job
   behind the box (about 21 ms of job on 10,000 entities).
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
+- A `Burn` colors the receiver's full mesh only, not its lighter levels (`scene check` warns).
 - A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
   parallax (a warning for that waits for #366).
 21. **Modular kits follow-ups** (S–M each, from #370, ADR 0126).

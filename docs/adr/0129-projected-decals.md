@@ -66,7 +66,8 @@ A decal may cut 256 triangles, 64 on the N64, whose decals are CPU draws.
 texel at each receiver vertex in the box, times the tint, alpha and fade, is multiplied
 into the receiver's colors, and a painted copy of the receiver is written. It costs no draw
 and no texture, and its detail is the receiver's vertices: a wall of four corners shows
-nothing. `scene check` says so when no vertex changes.
+nothing. `scene check` says so when no vertex changes. A receiver's levels of detail keep
+their own colors, so the burn goes at a lighter level: `scene check` warns.
 
 ### 5. What `scene check` says
 

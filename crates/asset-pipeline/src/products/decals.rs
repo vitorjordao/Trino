@@ -469,7 +469,8 @@ pub(super) fn master(req: &super::Request<'_>, path: &str) -> Option<(String, Ve
 }
 
 /// Multiply the decal's texel at each receiver vertex in its box into that
-/// vertex's color. The number of vertices it changed.
+/// vertex's color. The number of vertices it changed, and a changed receiver
+/// that has levels of detail (they keep their own colors).
 fn burn(
     world: &World<'_>,
     matrix: &Mat34,
@@ -478,9 +479,10 @@ fn burn(
     picture: Option<&Picture>,
     tint: [u8; 4],
     burns: &mut Burns,
-) -> usize {
+) -> (usize, Option<u32>) {
     let at = Projector::new(matrix, decal);
     let mut changed = 0;
+    let mut levelled = None;
     for item in receivers(world, &at, &decal.on, layers) {
         let it = &world.resolved().items[item as usize];
         if !fixed(it) {
@@ -516,9 +518,12 @@ fn burn(
         }
         if changed > before {
             burns.insert(item, new);
+            if !it.lod.is_empty() {
+                levelled = levelled.or(Some(item));
+            }
         }
     }
-    changed
+    (changed, levelled)
 }
 
 /// The meshes of one node.
@@ -642,7 +647,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 continue;
             }
             let tint = material.tint;
-            let changed = burn(
+            let (changed, levelled) = burn(
                 input.world,
                 &item.matrix,
                 decal,
@@ -657,6 +662,17 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                      (subdivide them, or say `Cut`)"
                         .into(),
                 );
+            }
+            if let Some(i) = levelled {
+                let other = &input.resolved.items[i as usize].name;
+                out.warnings.push(Problem {
+                    owner: item.owner.clone(),
+                    message: format!(
+                        "{}: `{other}` has levels of detail: the burn is in its full mesh only, \
+                         and goes at a lighter level",
+                        item.name
+                    ),
+                });
             }
             continue;
         }

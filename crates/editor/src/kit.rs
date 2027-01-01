@@ -48,7 +48,14 @@ pub struct KitState {
     /// Each prefab's geometry in its own space, and the bake it is of.
     geoms: HashMap<String, Result<Rc<PartGeom>, String>>,
     of: Option<(u64, u64)>,
+    /// The chosen kit's parts standing in the scene, and what they were read
+    /// from.
+    standing: Option<(Read, Rc<[Here]>)>,
 }
+
+/// What the standing parts were read from: the document and its revision, the
+/// bake, the library's revision and the kit.
+type Read = (u64, u64, u64, u64, String);
 
 impl KitState {
     pub fn disarm(&mut self) {
@@ -83,6 +90,7 @@ pub fn chosen(app: &App) -> Option<&Kit> {
 pub fn changed(app: &mut App) {
     app.kit.geoms.clear();
     app.kit.of = None;
+    app.kit.standing = None;
     app.kit.ghost = None;
 }
 
@@ -229,9 +237,16 @@ fn geom(app: &mut App, prefab: &str) -> Result<Rc<PartGeom>, String> {
 /// The turn and place of `m`, when it is a move and a turn about Y only.
 fn upright(m: &Mat34) -> Option<Placement> {
     let y = [m.m[0][1], m.m[1][1], m.m[2][1]];
+    // (A mirror is no turn: its sockets would be looked for on the wrong side.)
+    let mirrored = m.m[0][0] * m.m[2][2] - m.m[0][2] * m.m[2][0] < 0.0;
     let length = |x: usize| (m.m[0][x].powi(2) + m.m[2][x].powi(2)).sqrt();
     let is = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    (is(y[0], 0.0) && is(y[1], 1.0) && is(y[2], 0.0) && is(length(0), 1.0) && is(length(2), 1.0))
+    (!mirrored
+        && is(y[0], 0.0)
+        && is(y[1], 1.0)
+        && is(y[2], 0.0)
+        && is(length(0), 1.0)
+        && is(length(2), 1.0))
         .then(|| Placement {
             cos: m.m[0][0],
             sin: m.m[0][2],
@@ -264,25 +279,53 @@ fn parts_in<'a>(scene: &'a [Entity], kit: &'a Kit) -> Vec<(&'a Part, &'a str, Pl
     out
 }
 
-/// A part of the scene: where it stands, and its geometry in its own space.
-struct Here<'k> {
-    part: &'k Part,
+/// A part of the scene: which of the kit's it is, where it stands, its
+/// geometry in its own space and its box in the world.
+struct Here {
+    part: usize,
     geom: Rc<PartGeom>,
     at: Placement,
+    min: Vec3,
+    max: Vec3,
 }
 
-fn here<'k>(app: &mut App, kit: &'k Kit) -> Vec<Here<'k>> {
+/// The chosen kit's parts standing in the scene. The whole scene is walked
+/// once per change of it, not on every move of the pointer.
+fn here(app: &mut App, kit: &Kit) -> Rc<[Here]> {
+    // (A part placed a moment ago is part of the scene.)
+    app.doc.sync();
+    let read: Read = (
+        app.doc.id(),
+        app.doc.rev(),
+        app.project.generation,
+        app.lib.rev(),
+        chosen_key(app).unwrap_or_default(),
+    );
+    if let Some((of, standing)) = &app.kit.standing
+        && *of == read
+    {
+        return standing.clone();
+    }
     let mut out = Vec::new();
     for (part, prefab, at) in parts_in(&app.doc.scene.entities, kit) {
-        let Some(part) = kit.part(&part.name) else {
+        let Some(part) = kit.parts.iter().position(|p| p.name == part.name) else {
             continue;
         };
         let lib = (&*app.lib, app.lib.rev());
         if let Ok(geom) = cached(&mut app.kit, &app.project, lib, prefab) {
-            out.push(Here { part, geom, at });
+            let (min, max) = around(&geom, &at);
+            out.push(Here {
+                part,
+                geom,
+                at,
+                min,
+                max,
+            });
         }
     }
-    out
+    let standing: Rc<[Here]> = out.into();
+    app.kit.standing = Some((read, standing.clone()));
+    standing
 }
 
 /// The box of `geom`'s box where `at` puts it.
@@ -356,10 +399,10 @@ fn hit(here: &[Here], from: Vec3, dir: Vec3) -> Option<Vec3> {
 
 /// The parts that can matter to one placed at `pointer`: those within `reach`
 /// of it, in the world. Only these are turned into the world.
-fn near<'k>(here: &[Here<'k>], pointer: Vec3, reach: f32) -> Vec<Standing<'k>> {
+fn near<'k>(kit: &'k Kit, here: &[Here], pointer: Vec3, reach: f32) -> Vec<Standing<'k>> {
     here.iter()
         .filter(|h| {
-            let (min, max) = around(&h.geom, &h.at);
+            let (min, max) = (h.min, h.max);
             let d = |v: f32, lo: f32, hi: f32| (lo - v).max(v - hi).max(0.0);
             let (x, y, z) = (
                 d(pointer.x, min.x, max.x),
@@ -369,7 +412,7 @@ fn near<'k>(here: &[Here<'k>], pointer: Vec3, reach: f32) -> Vec<Standing<'k>> {
             x * x + y * y + z * z <= reach * reach
         })
         .map(|h| Standing {
-            part: h.part,
+            part: &kit.parts[h.part],
             geom: placed(&h.geom, &h.at),
         })
         .collect()
@@ -397,7 +440,7 @@ fn snapped(app: &mut App, kit: &Kit, here: &[Here], pointer: Vec3) -> Option<Sna
     let reach = kit.snap + across.dot(across).sqrt() + 1.0;
     Some(snap_to(
         kit,
-        &near(here, pointer, reach),
+        &near(kit, here, pointer, reach),
         kit.part(&part.name)?,
         &local,
         pointer,

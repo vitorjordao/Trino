@@ -1691,20 +1691,125 @@ fn place_run(
         .extend(said.map(|p| format!("{name}: {p}")));
     ctx.out.warn_of(owner);
     let outer = ctx.art;
-    ctx.art.run = Some(at);
+    // (An index into the whole list, also when only a part of it is resolved.)
+    ctx.art.run = Some(ctx.base as u32 + at);
     ctx.art.hide = ctx.lib.kits.get(&run.kit).map(crate::kit::Kit::hide);
-    for (i, piece) in expanded.pieces.into_iter().enumerate() {
-        let kind = match piece.kind {
-            crate::run::PieceKind::Segment => "segment",
-            crate::run::PieceKind::Cap => "cap",
-            crate::run::PieceKind::End => "end",
+    let (mut segments, mut ends) = (0, 0);
+    // How the last segment was loosened: its cap goes with it.
+    let mut moved = None;
+    for piece in expanded.pieces {
+        let (kind, i) = match piece.kind {
+            crate::run::PieceKind::Segment => {
+                segments += 1;
+                ("segment", segments - 1)
+            }
+            crate::run::PieceKind::Cap => ("cap", segments - 1),
+            crate::run::PieceKind::End => {
+                ends += 1;
+                ("end", ends - 1)
+            }
         };
         let mut one = Entity::new(format!("{kind}-{i}"));
         one.prefab = Some(crate::PrefabInstance::new(piece.prefab));
-        one.loosen = e.loosen;
-        visit(ctx, &one, owner, &piece.matrix, Parent2D::ROOT, name, true);
+        let mut matrix = piece.matrix;
+        if let Some(def) = &e.loosen {
+            if piece.kind != crate::run::PieceKind::Cap || moved.is_none() {
+                let path = format!("{name}/{}", one.name);
+                let hide = ctx.art.hide;
+                moved = Some(crate::kit::scene::loosening(
+                    ctx.lib, &one, &path, def, hide,
+                ));
+            }
+            if let Some((seed, limits)) = &moved {
+                matrix = crate::kit::loosen::loosen(&matrix, *seed, limits);
+            }
+        }
+        let from = ctx.out.items.len();
+        visit(ctx, &one, owner, &matrix, Parent2D::ROOT, name, true);
+        upright_colliders(ctx, from);
     }
     ctx.art = outer;
+}
+
+/// Give the run piece resolved from item `from` on boxes that collide as
+/// they are drawn ([`crate::kit::scene::upright_box`]). An item that draws
+/// nothing takes the upright matrix itself; one that draws keeps its sheared
+/// matrix and hands its collider to an item of its own, `<name>#collider`,
+/// after the piece's, so no index into the list moves.
+fn upright_colliders(ctx: &mut Ctx, from: usize) {
+    let mut boxes = Vec::new();
+    for item in &mut ctx.out.items[from..] {
+        let Some(collider) = item.collider else {
+            continue;
+        };
+        let Shape::Box { half } = collider.shape else {
+            continue;
+        };
+        let Some((matrix, half)) =
+            crate::kit::scene::upright_box(&item.matrix, collider.offset, half)
+        else {
+            continue;
+        };
+        let collider = Collider {
+            shape: Shape::Box { half },
+            offset: Vec3::ZERO,
+            ..collider
+        };
+        if item.model.is_none() && item.sprite.is_none() {
+            item.matrix = matrix;
+            item.collider = Some(collider);
+            continue;
+        }
+        item.collider = None;
+        boxes.push(collider_item(item, matrix, collider));
+    }
+    ctx.out.items.extend(boxes);
+}
+
+/// The collider of `of` as an item of its own at `matrix`: it collides and
+/// is found by `of`'s tags, and draws nothing.
+fn collider_item(of: &DrawItem, matrix: Mat34, collider: Collider) -> DrawItem {
+    DrawItem {
+        owner: of.owner.clone(),
+        name: format!("{}#collider", of.name),
+        tags: of.tags.clone(),
+        matrix,
+        model: None,
+        params: ModelParams::DEFAULT,
+        material: None,
+        sprite: None,
+        collider: Some(collider),
+        lod: Vec::new(),
+        sound: None,
+        cell: of.cell,
+        vis: None,
+        receiver: None,
+        glow: None,
+        light: None,
+        particles: None,
+        camera: None,
+        character: None,
+        anim_graph: None,
+        from_prefab: true,
+        semantic: [0; 4],
+        semantic_names: Default::default(),
+        outline: None,
+        props: None,
+        more_props: Vec::new(),
+        surfaces: Vec::new(),
+        liquid: None,
+        toon: None,
+        alpha_cutoff: None,
+        art: of.art.as_ref().map(|a| {
+            Box::new(ArtItem {
+                fixed: a.fixed,
+                merge: a.merge,
+                proxy_root: a.proxy_root,
+                run: a.run,
+                ..ArtItem::default()
+            })
+        }),
+    }
 }
 
 /// Undo a variant's scale on a collider: `ratio` is base scale / variant

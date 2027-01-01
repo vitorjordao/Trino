@@ -107,13 +107,7 @@ pub fn check<'m>(
                     Ok(geom) => {
                         rows.entry((part.name.clone(), prefab.clone()))
                             .or_default()
-                            .push(Cost {
-                                target,
-                                tris: geom.tris.len() as u32,
-                                draws: geom.draws,
-                                materials: geom.materials.iter().cloned().collect(),
-                                textures: geom.textures.len() as u32,
-                            });
+                            .push(cost(target, &geom));
                         geoms.push(Some(geom.clone()));
                         made.push(Made { part, prefab, geom });
                     }
@@ -128,6 +122,18 @@ pub fn check<'m>(
                 }
             }
         }
+        for run in &kit.runs {
+            for prefab in run.segments.iter().chain(&run.cap).chain(&run.ends) {
+                // (What does not load is `runs`' to say.)
+                let geom = part_geom(lib, prefab, target, &of).ok();
+                if let Some(geom) = &geom {
+                    rows.entry((run.name.clone(), prefab.clone()))
+                        .or_default()
+                        .push(cost(target, geom));
+                }
+                geoms.push(geom);
+            }
+        }
         if seen.contains(&geoms) {
             continue;
         }
@@ -138,10 +144,16 @@ pub fn check<'m>(
         joins(kit, &made, &tag, &mut report);
         runs(kit, lib, target, &of, &tag, &mut report);
     }
-    report.variants = kit
+    let parts = kit
         .parts
         .iter()
-        .flat_map(|p| p.prefabs.iter().map(move |f| (p.name.clone(), f.clone())))
+        .flat_map(|p| p.prefabs.iter().map(move |f| (p.name.clone(), f.clone())));
+    let runs = kit.runs.iter().flat_map(|r| {
+        let pieces = r.segments.iter().chain(&r.cap).chain(&r.ends);
+        pieces.map(move |f| (r.name.clone(), f.clone()))
+    });
+    report.variants = parts
+        .chain(runs)
         .map(|key| Variant {
             costs: rows.get(&key).cloned().unwrap_or_default(),
             part: key.0,
@@ -149,6 +161,16 @@ pub fn check<'m>(
         })
         .collect();
     report
+}
+
+fn cost(target: Target, geom: &PartGeom) -> Cost {
+    Cost {
+        target,
+        tris: geom.tris.len() as u32,
+        draws: geom.draws,
+        materials: geom.materials.iter().cloned().collect(),
+        textures: geom.textures.len() as u32,
+    }
 }
 
 fn who(m: &Made) -> String {
@@ -213,6 +235,26 @@ fn part_alone(kit: &Kit, m: &Made, tag: &str, report: &mut Report) {
             &part.name,
             format!(
                 "{tag}{}: no `snap.<type>` socket, so nothing snaps to it",
+                who(m)
+            ),
+        );
+    }
+    // A socket no join names is a socket nothing snaps to.
+    let reached = |kind: &str| {
+        kit.joins.iter().flat_map(|(a, b)| [a, b]).any(|side| {
+            kit.join_side(side)
+                .is_some_and(|(parts, s)| s == kind && parts.iter().any(|p| p.name == part.name))
+        })
+    };
+    let mut kinds: Vec<&str> = geom.sockets.iter().map(|s| s.kind.as_str()).collect();
+    kinds.sort_unstable();
+    kinds.dedup();
+    for kind in kinds.into_iter().filter(|k| !reached(k)) {
+        report.say(
+            Level::Warning,
+            &part.name,
+            format!(
+                "{tag}{}: no join reaches its socket `snap.{kind}`, so nothing snaps there",
                 who(m)
             ),
         );

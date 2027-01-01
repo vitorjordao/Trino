@@ -200,11 +200,11 @@ pub struct ViewInput<'a> {
         &'a trino_scene::access::PalettesDef,
         trino_core::access::AccessSettings,
     ),
-    /// The audio inspector's caption preview (issue #96): the queue, the
-    /// string tables and the language the editor previews in.
     /// The Kit tab's picked part (issue #370): the box it would go in, as
     /// line segments. A click places it instead of selecting.
     pub kit: Option<&'a [[Vec3; 2]]>,
+    /// The audio inspector's caption preview (issue #96): the queue, the
+    /// string tables and the language the editor previews in.
     pub captions: Option<(
         &'a crate::access::CaptionPreview,
         &'a trino_scene::i18n::Langs,

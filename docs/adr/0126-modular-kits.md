@@ -33,8 +33,11 @@ glTF (Blender's -Y). Side sockets mate turning the part so they face each other;
 `kit::check::check(kit, library, targets, meshes)` takes the baked bytes from the caller, so it
 checks what a console draws, not the glTF, and needs no file access. Per variant: the box against
 the footprint (origin = middle of the floor), sockets on the socket grid, a foundation's depth,
-its own coplanar faces. Per join: the two parts are placed socket on socket and (a) the open
-edges each leaves in the shared plane must have the same profile (Hausdorff distance, 1 cm),
+its own coplanar faces, and a socket no join names (a warning). A side of a join names every
+part of that name or kind. Per join: the two parts are placed socket on socket and (a) the
+border each leaves in the shared plane (open edges, and the edges where a face lying in the plane
+meets one that does not, so a closed end has its outline too) must have the same profile
+(Hausdorff distance, 1 cm; a part that stops short of the plane has none, and that is said),
 (b) no two faces of the two may lie within 1 cm of one plane, face the same way and overlap.
 Mutation tests move a vertex, move an origin, shorten a foundation and add a coplanar face, and
 each must fail naming the part.
@@ -59,8 +62,18 @@ reaches from one point of the path to the next. On a slope a segment is sheared,
 vertical and meet face to face; in steps it stays level. At a turn the two ends are lengthened by
 half the depth times `tan(turn / 2)`, which closes the wedge on the outside. A corner of a
 straight path sharper than `max_turn` splits the path into spans and is reported: it needs a
-corner part. Variants come from the seed and never repeat beside themselves. The resolve turns
-the pieces into ordinary items, so later stages cannot tell a run from a row placed by hand.
+corner part, and a doubled point does the same on a smooth path. Two ends that reach past a
+joint share a plane on top: past 5 cm of it (or the run's `max_gap`, if wider) that is said. A
+run is laid with at most 1024 segments, and a point that is not a number is refused. A segment's
+thickness is the run's `depth`, else its model's bounds; a platform that has neither is warned,
+since its corners would differ. Variants come from the seed and never repeat beside themselves.
+The resolve turns the pieces into ordinary items, so later stages cannot tell a run from a row
+placed by hand.
+
+A sheared box collides as its world bounds, which would make a wall heading at 45 degrees as
+thick as a segment is long. So a piece whose box is sheared hands its collider to an item of its
+own, `<name>#collider`, turned about Y only and as tall as the segment plus its rise. The drawn
+item keeps the shear. No new field: a collider without a model is what a scene already has.
 
 The ground a run follows is the scene's own: the solids of the entities tagged `ground`, or on
 the `ground` layer of `assets/physics.ron`. The resolve walks the scene once, collects them, and
@@ -102,7 +115,7 @@ limits cut to what the part's kit hides, and "Take loosening off" removes it.
 
 - A kit part must be modeled to its footprint with borders left untouched; `kit check` says when
   it is not.
-- Borders are compared by their open edges: a part whose ends are closed by faces has no profile
-  to compare, and only the coplanar test sees it.
+- Borders are compared as outlines in the socket's plane: two parts with the same outline and
+  different surfaces behind it pass.
 - Snapping considers parts standing at any yaw that are not scaled; a tilted or scaled instance
   has no sockets to snap to.

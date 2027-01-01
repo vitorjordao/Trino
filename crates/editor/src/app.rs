@@ -1113,7 +1113,7 @@ pub struct App {
     pub profiler: crate::profiler::ProfilerState,
     /// The Net tab (issue #67).
     pub net: crate::net::NetPanel,
-    pub kit: crate::kit::KitState,
+    pub kit: Box<crate::kit::KitState>,
     pub saves: crate::panels::saves::SavesPanel,
     /// Its overlay preview (the engine's list and popup).
     pub shipping_preview: Option<crate::preview::Preview>,
@@ -2597,6 +2597,21 @@ impl App {
                         format!("{} {} reloaded", icon::ARROWS_CLOCKWISE, p.display()),
                     ),
                 }
+            } else if s.ends_with(trino_scene::kit::KIT_EXT) {
+                // A kit (issue #370): the tab and every run follow it. Before
+                // the products' folders, which `kits/` is one of.
+                match self.lib.reload_file(Path::new(""), &p) {
+                    Ok(Some(logical)) => {
+                        self.project.generation += 1;
+                        crate::kit::changed(self);
+                        self.log.toast(
+                            Level::Ok,
+                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
+                        );
+                    }
+                    Ok(None) => {}
+                    Err(e) => self.log.toast(Level::Error, e),
+                }
             } else if PRODUCT_DIRS
                 .iter()
                 .any(|d| s.strip_prefix(d).is_some_and(|r| r.starts_with('/')))
@@ -2689,19 +2704,6 @@ impl App {
                     Err(e) => self
                         .log
                         .toast(Level::Error, format!("{}: {e}", p.display())),
-                }
-            } else if s.ends_with(trino_scene::kit::KIT_EXT) {
-                // A kit (issue #370): the tab and every run follow it.
-                match self.lib.reload_file(Path::new(""), &p) {
-                    Ok(Some(logical)) => {
-                        crate::kit::changed(self);
-                        self.log.toast(
-                            Level::Ok,
-                            format!("{} {logical} updated", icon::ARROWS_CLOCKWISE),
-                        );
-                    }
-                    Ok(None) => {}
-                    Err(e) => self.log.toast(Level::Error, e),
                 }
             } else if s.ends_with(".material.ron") || s.ends_with(".prefab.ron") {
                 match self.lib.reload_file(Path::new(""), &p) {
@@ -6582,7 +6584,7 @@ impl App {
             }
             // The Kit tab's (issue #370): of the picked part, else of the
             // selected ones. Without a kit read they are nobody's.
-            if self.kit.chosen.is_some() {
+            if crate::kit::chosen_key(self).is_some() {
                 use crate::kit::KitCmd;
                 for (key, cmd) in [
                     (Key::OpenBracket, KitCmd::Turn(-1)),

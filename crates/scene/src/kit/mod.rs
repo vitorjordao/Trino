@@ -169,6 +169,16 @@ pub struct Run {
         skip_serializing_if = "Option::is_none"
     )]
     pub length: Option<f32>,
+    /// A segment's thickness along Z, meters, for the joints at a turn
+    /// (default: its model's). Say it when a platform bakes no model of the
+    /// first segment, so every platform turns its corners alike.
+    #[serde(
+        default,
+        deserialize_with = "bare",
+        serialize_with = "bare_ser",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub depth: Option<f32>,
     /// The widest gap at a joint, meters.
     #[serde(default = "max_gap")]
     pub max_gap: f32,
@@ -244,14 +254,15 @@ impl Kit {
         parts.chain(runs).map(String::as_str).collect()
     }
 
-    /// The parts a join side (`wall.side`) means: those of that name, else of
-    /// that kind, and the socket type.
+    /// The parts a join side (`wall.side`) means: every part of that name or
+    /// of that kind, and the socket type.
     pub fn join_side<'a>(&'a self, side: &'a str) -> Option<(Vec<&'a Part>, &'a str)> {
         let (who, socket) = side.rsplit_once('.')?;
-        let mut parts: Vec<&Part> = self.parts.iter().filter(|p| p.name == who).collect();
-        if parts.is_empty() {
-            parts = self.parts.iter().filter(|p| p.kind == who).collect();
-        }
+        let parts: Vec<&Part> = self
+            .parts
+            .iter()
+            .filter(|p| p.name == who || p.kind == who)
+            .collect();
         if parts.is_empty() || socket.is_empty() {
             return None;
         }
@@ -334,6 +345,9 @@ impl Kit {
             if r.length.is_some_and(|v| !positive(v)) {
                 out.push(format!("{at}: `length` is a positive number"));
             }
+            if r.depth.is_some_and(|v| !positive(v)) {
+                out.push(format!("{at}: `depth` is a positive number"));
+            }
             if !(r.max_gap.is_finite() && r.max_gap >= 0.0) {
                 out.push(format!("{at}: `max_gap` is 0 or more"));
             }
@@ -347,16 +361,22 @@ impl Kit {
 
 /// `kits/<name>.kit.ron` of a project, by name.
 pub fn kit_files(root: &Path) -> Vec<(String, PathBuf)> {
-    let mut out: Vec<(String, PathBuf)> = std::fs::read_dir(root.join(KITS_DIR))
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let name = e.file_name();
-            let name = name.to_str()?.strip_suffix(KIT_EXT)?.to_string();
-            Some((name, e.path()))
-        })
-        .collect();
+    let top = root.join(KITS_DIR);
+    let mut out = Vec::new();
+    let mut folders = vec![top.clone()];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path.strip_prefix(&top).ok().and_then(|r| r.to_str());
+            if let Some(name) = name.and_then(|r| r.strip_suffix(KIT_EXT)) {
+                out.push((name.replace('\\', "/"), path.clone()));
+            }
+        }
+    }
     out.sort();
     out
 }
@@ -410,13 +430,14 @@ mod tests {
     fn join_sides_mean_a_name_or_a_kind() {
         let kit = Kit::from_ron(KIT).unwrap();
         let (walls, socket) = kit.join_side("wall.side").unwrap();
-        // `wall` is a part's name: only that one, not the other wall.
-        assert_eq!(walls.len(), 1);
+        // `wall` is a part's name and a kind: every wall, the door's too.
+        assert_eq!(walls.len(), 2);
         assert_eq!(socket, "side");
         let door = kit.part("wall_door").unwrap();
         let corner = kit.part("corner_out").unwrap();
         assert!(kit.may_join(corner, "side", &kit.parts[0], "side"));
-        assert!(!kit.may_join(door, "side", corner, "side"));
+        assert!(kit.may_join(door, "side", corner, "side"));
+        assert!(!kit.may_join(corner, "side", corner, "side"));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //! to loosen a part, read from the library alone, without a mesh.
 
 use trino_core::path::PathShape;
-use trino_core::physics::{Aabb, Solid, raycast_solids};
+use trino_core::physics::{Aabb, BoxTurn, Solid, box_turn, raycast_solids};
 use trino_core::{Mat34, Vec3};
 
 use crate::art::{LoosenDef, RunDef, RunGround};
@@ -158,6 +158,42 @@ pub fn lowest_drawn(lib: &Library, items: &[DrawItem], at: usize) -> Option<f32>
         .reduce(f32::min)
 }
 
+/// The box a run piece's collider becomes when its matrix cannot carry it
+/// exactly. A segment on a slope is sheared, and a sheared (or sheared and
+/// stretched) box would collide as its world bounds: a wall heading at 45
+/// degrees would be as thick as it is long. This is the box turned about Y
+/// that holds the drawn one: the same footprint along the segment, and as
+/// tall as the segment plus its rise. Returns its matrix and half extents,
+/// or None when `world` already gives an aligned or turned box.
+pub fn upright_box(world: &Mat34, offset: Vec3, half: Vec3) -> Option<(Mat34, Vec3)> {
+    if !matches!(box_turn(world, half), BoxTurn::Tilted | BoxTurn::Sheared) {
+        return None;
+    }
+    let m = &world.m;
+    let column = |c: usize| Vec3::new(m[0][c], m[1][c], m[2][c]);
+    let flat = Vec3::new(m[0][0], 0.0, m[2][0]);
+    let u = match flat.dot(flat) > 1e-12 {
+        true => flat.normalized(),
+        false => Vec3::new(1.0, 0.0, 0.0),
+    };
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    let v = Vec3::new(-u.z, 0.0, u.x);
+    let reach = |axis: Vec3| {
+        absf(column(0).dot(axis)) * half.x
+            + absf(column(1).dot(axis)) * half.y
+            + absf(column(2).dot(axis)) * half.z
+    };
+    let c = world.transform_point(offset);
+    let upright = Mat34 {
+        m: [
+            [u.x, 0.0, v.x, c.x],
+            [u.y, 1.0, v.y, c.y],
+            [u.z, 0.0, v.z, c.z],
+        ],
+    };
+    Some((upright, Vec3::new(reach(u), reach(up), reach(v))))
+}
+
 /// The eight corners of what `entity` draws, from its own origin, its scale
 /// and turn applied: none when no model's bounds are known.
 pub fn corners(lib: &Library, entity: &Entity) -> Vec<Vec3> {
@@ -253,32 +289,67 @@ pub fn run_pieces(
     let Some((points, shape, closed)) = path(lib, entity, &run.points, world) else {
         return Ok(Expanded::default());
     };
-    // How thick a segment is, for the joints at a turn.
-    let depth = def
-        .segments
-        .first()
-        .map(|p| {
-            let mut b = None;
-            prefab_under(lib, &PrefabInstance::new(p), &Mat34::IDENTITY, 0, &mut b);
-            b
-        })
-        .and_then(|b| b.map(|b| b.max.z - b.min.z))
-        .unwrap_or(kit.footprint[2]);
-    let under = |p: Vec3| height(ground, p);
+    // How thick a piece is along Z, by its model.
+    let thickness = |prefab: &String| {
+        let mut b = None;
+        let inst = PrefabInstance::new(prefab);
+        prefab_under(lib, &inst, &Mat34::IDENTITY, 0, &mut b);
+        b.map(|b| b.max.z - b.min.z)
+    };
+    // The run's word, else the first segment's model. With neither (no model
+    // of it is baked for this platform) the footprint's depth stands in, and
+    // the corners of this platform differ from the others'.
+    let measured = def
+        .depth
+        .or_else(|| def.segments.first().and_then(thickness));
+    let depth = measured.unwrap_or(kit.footprint[2]);
+    let cap_depth = def.cap.as_ref().and_then(thickness).unwrap_or(0.0);
+    // The first point of the path with no ground under it.
+    let missed = std::cell::Cell::new(None);
+    let under = |p: Vec3| {
+        let found = height(ground, p);
+        if found.is_none() && missed.get().is_none() {
+            missed.set(Some(p));
+        }
+        found
+    };
     let follow = match run.ground {
         RunGround::None => Follow::Path,
         RunGround::Step => Follow::Step,
         RunGround::Slope => Follow::Slope,
     };
-    Ok(expand(&RunInput {
+    let mut out = expand(&RunInput {
         points: &points,
         shape,
         closed,
         run: def,
         length: def.length.unwrap_or(kit.footprint[0]),
         depth,
+        cap_depth,
         seed: run.seed,
         follow,
         ground: Some(&under),
-    }))
+    });
+    if measured.is_none() && !out.pieces.is_empty() {
+        out.problems.push(format!(
+            "run `{}`: its first segment has no model bounds here, so its corners assume \
+             {depth} m of thickness: give the run a `depth`",
+            def.name
+        ));
+    }
+    if follow != Follow::Path
+        && let Some(p) = missed.get()
+    {
+        let what = match run.ground {
+            RunGround::Step => "Step",
+            _ => "Slope",
+        };
+        out.problems.push(format!(
+            "run `{}`: `ground: {what}` but there is no ground under ({:.1}, {:.1}), so the \
+             path's own height is used there: tag what it stands on `{GROUND}` (a mesh \
+             collider is not sampled)",
+            def.name, p.x, p.z
+        ));
+    }
+    Ok(out)
 }

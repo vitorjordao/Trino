@@ -4021,10 +4021,13 @@ cargo test --workspace
   it from the export (lights are not recognised, the `gltf` crate's punctual-lights
   feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
   is that joint's own matrix.
-- **A kit part's borders are compared by their open edges** (ADR 0126): a part whose end is
-  closed by faces has no profile to compare, so only the coplanar test sees it. A socket
+- **A kit part's border is its outline in the socket's plane** (ADR 0126): open edges, or
+  where an end face meets the sides; a part that stops short of the socket has none. A socket
   faces its empty's Blender -Y (glTF +Z): one turned the other way mates the part inside
   out.
+- **A sheared matrix makes a box collide as its world bounds** (`box_turn`): anything that
+  shears a piece with a collider (a run on a slope) must give physics an upright, turned box
+  of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web

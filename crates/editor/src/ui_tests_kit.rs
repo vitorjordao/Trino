@@ -13,7 +13,7 @@ use trino_scene::Scene;
 
 use crate::app::{Cmd, Tab};
 use crate::gizmo::OrbitCam;
-use crate::ui_tests::{click, leave_temp_project, temp_project_app_with};
+use crate::ui_tests::{click, leave_temp_project, temp_project_app_with, wait_for};
 use crate::ui_tests_picking::{click_at, on_screen};
 
 /// Each entity's prefab, place and yaw.
@@ -134,6 +134,81 @@ fn a_room_of_eight_parts_is_placed_replaced_and_undone() {
     for left in (0..8).rev() {
         assert_eq!(undo(&mut h), built[..left]);
     }
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_kit_edited_outside_is_read_again() {
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, move |_, project| {
+        kit_fixture::grey_kit(project, kit_fixture::Mutation::None);
+    }) else {
+        return;
+    };
+    h.run_steps(3);
+    let snap = |app: &crate::app::App| app.lib.kits["kits/grey"].snap;
+    assert_eq!(snap(h.state()), 1.5);
+    let text = std::fs::read_to_string("kits/grey.kit.ron").unwrap();
+    assert!(text.contains("snap: 1.5"), "{text}");
+    let generation = h.state().project.generation;
+    std::fs::write("kits/grey.kit.ron", text.replace("snap: 1.5", "snap: 1.25")).unwrap();
+    // `kits/` is also one of the products' folders: the library must follow,
+    // not only what is made from it.
+    wait_for(&mut h, "the kit to be read again", |app| snap(app) == 1.25);
+    assert!(h.state().project.generation > generation);
+    drop(h);
+    leave_temp_project(&repo);
+}
+
+/// What a move of the pointer costs among 10,000 parts (printed, and held to
+/// one frame at 60 fps once the scene has been walked).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_pointer_moves_over_ten_thousand_parts() {
+    let mut scene = Scene::new("walls");
+    for i in 0..10_000 {
+        let mut e = trino_scene::Entity::new(format!("wall-{i}"));
+        e.prefab = Some(trino_scene::PrefabInstance::new("prefabs/grey/wall_a"));
+        // Rows of walls side by side, 6 m apart.
+        e.transform.pos = [(i % 100) as f32 * 3.0, 0.0, (i / 100) as f32 * 6.0];
+        scene.entities.push(e);
+    }
+    let text = scene.to_ron();
+    let size = egui::vec2(1600.0, 940.0);
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(size, move |_, project| {
+        kit_fixture::grey_kit(project, kit_fixture::Mutation::None);
+        std::fs::write(project.join("scenes/showcase.scene.ron"), text).unwrap();
+    }) else {
+        return;
+    };
+    h.run_steps(3);
+    assert_eq!(h.state().doc.scene.entities.len(), 10_000);
+    h.state_mut()
+        .cmds
+        .push(Cmd::Kit(crate::kit::KitCmd::Arm("wall".into(), 0)));
+    h.run_steps(3);
+    let mut moves = Vec::new();
+    let mut first = 0.0;
+    for i in 0..101 {
+        // Down at a free spot past the end of a row.
+        let from = Vec3::new(150.0, 30.0, 270.0);
+        let to = Vec3::new(300.2 + (i % 5) as f32 * 0.1, 0.0, 300.0);
+        let dir = (to - from).normalized();
+        let start = std::time::Instant::now();
+        let (at, snap) = crate::kit::aim(h.state_mut(), from, dir);
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert!(at.is_some() && snap.is_some());
+        match i {
+            0 => first = ms,
+            _ => moves.push(ms),
+        }
+    }
+    moves.sort_by(f64::total_cmp);
+    let (median, worst) = (moves[50], moves[99]);
+    println!("KIT_POINTER: first {first:.2} ms, then median {median:.2} ms, worst {worst:.2} ms");
+    assert!(median < 16.6, "{median}");
     drop(h);
     leave_temp_project(&repo);
 }

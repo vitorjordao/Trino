@@ -858,8 +858,9 @@ fn floating(lib: &Library, r: &Resolved, found: &mut FileProblems) {
             continue;
         }
         let ground = ground.get_or_insert_with(|| ground_solids(lib, &r.items));
+        // (Nothing to float over; the other kit parts are still looked at.)
         if ground.is_empty() {
-            return;
+            continue;
         }
         let Some(low) = lowest_drawn(lib, &r.items, at) else {
             continue;

@@ -956,3 +956,52 @@ fn a_kits_sockets_do_not_keep_a_piece_apart() {
         assert_eq!(taken(&made, &resolved).len(), want, "{model}");
     }
 }
+
+/// Pieces that leave the export come before a shut door in the tree: the door
+/// is still on its portal's node, and neither the doorway's `stand_in` nor the
+/// leaf is merged (issues #377, #378).
+#[test]
+fn a_merged_piece_before_a_door_leaves_the_door_on_its_node() {
+    let door = r#"
+        (name: "front", static: true, transform: (pos: (0.0, 1.0, -4.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/a")),
+            vis: Some(Portal(size: (1.2, 2.0, 0.2), a: "hall", b: "street", open: false, stand_in: true))),
+        (name: "leaf", static: true, tags: ["leaf:front"], transform: (pos: (0.5, 1.0, -3.9), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            model: Some((path: "models/b"))),"#;
+    let rooms = r#"
+        (name: "street", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+        (name: "hall", transform: (pos: (0.0, 1.5, -6.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            vis: Some(Cell(size: (4.0, 3.0, 4.0)))),"#;
+    let pieces = [piece("p0", "a", 1.0, ""), piece("p1", "b", 2.1, "")].concat();
+    let apart = scene(&format!("{pieces}{rooms}{door}"));
+    let proxied = scene(&format!(
+        r#"{rooms}
+        (name: "house", static: true, proxy: At(30.0), children: [{pieces}{door}]),"#
+    ));
+    let models = models();
+    for (name, scene) in [("cluster", &apart), ("proxy", &proxied)] {
+        for target in Target::EVERY {
+            let resolved = resolve_for(scene, &Library::default(), 0.0, target);
+            assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+            let made = run(&resolved, target, &models, &repo());
+            let mut applied = resolved.clone();
+            products::apply(&mut applied, &made);
+            let s = baked(scene, &applied);
+            assert!(
+                s.nodes().all(|n| n.name != "p0"),
+                "{name} {target:?}: {:?}",
+                made.report
+            );
+            let door = s.doors().next().expect("a door");
+            let node = s.nodes().nth(door.item as usize).expect("its node");
+            assert_eq!(node.name, "front", "{name} {target:?}");
+            for kept in ["front", "leaf"] {
+                let node = s.nodes().find(|n| n.name == kept).expect(kept);
+                assert!(node.model.is_some(), "{name} {target:?}: {kept}");
+            }
+            let front = s.nodes().find(|n| n.name == "front").expect("front");
+            assert!(front.lod.is_empty(), "{name} {target:?}: {:?}", front.lod);
+        }
+    }
+}

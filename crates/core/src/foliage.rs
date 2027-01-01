@@ -155,6 +155,44 @@ pub const MAX_WIDEN: f32 = 2.0;
 /// Plants sent in one instanced draw.
 const BATCH: usize = 64;
 
+/// Runs of one species handed to a renderer that keeps plants, in one call.
+const RUNS: usize = 32;
+
+/// The plants waiting for one instanced draw.
+struct Waiting<'a, 'b> {
+    foliage: &'a Foliage<'b>,
+    batch: [Instance; BATCH],
+    len: usize,
+    species: u16,
+}
+
+impl Waiting<'_, '_> {
+    fn push<R: Renderer + ?Sized>(&mut self, renderer: &mut R, species: u16, instance: Instance) {
+        if self.species != species || self.len == BATCH {
+            self.flush(renderer);
+            self.species = species;
+        }
+        self.batch[self.len] = instance;
+        self.len += 1;
+    }
+
+    fn flush<R: Renderer + ?Sized>(&mut self, renderer: &mut R) {
+        let batch = &self.batch[..core::mem::take(&mut self.len)];
+        let Some(s) = self.foliage.species(self.species.into()) else {
+            return;
+        };
+        if !batch.is_empty() {
+            renderer.set_sway(f32::from(s.wind) / 255.0);
+            let params = if s.shadow {
+                &CASTING_PARAMS
+            } else {
+                &PLANT_PARAMS
+            };
+            renderer.draw_model_instances(s.model, batch, params);
+        }
+    }
+}
+
 /// How many of a blob's plants one view draws.
 ///
 /// Up to `near` metres from the eye a share `density` of them; from there the
@@ -293,31 +331,28 @@ impl Foliage<'_> {
         view: &FoliageView,
         world: Option<&Mat34>,
     ) -> u32 {
-        let mut batch = [Instance::new(Mat34::IDENTITY); BATCH];
-        let mut len = 0;
-        let mut current = None;
-        let mut drawn = 0;
-        let flush = |renderer: &mut R, species: Option<u16>, batch: &[Instance]| {
-            let Some(s) = species.and_then(|i| self.species(i.into())) else {
-                return;
-            };
-            if !batch.is_empty() {
-                renderer.set_sway(f32::from(s.wind) / 255.0);
-                let params = if s.shadow {
-                    &CASTING_PARAMS
-                } else {
-                    &PLANT_PARAMS
-                };
-                renderer.draw_model_instances(s.model, batch, params);
-            }
+        let mut waiting = Waiting {
+            foliage: self,
+            batch: [Instance::new(Mat34::IDENTITY); BATCH],
+            len: 0,
+            species: 0,
         };
+        let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
+        // Where the renderer may keep plants (they stand where the blob
+        // says), the species that cast nothing go run by run.
+        let keeps = world.is_none();
+        let mut drawn = 0;
+        if keeps {
+            for index in 0..self.species_count() {
+                drawn += self.draw_runs(renderer, view, index, &mut waiting);
+            }
+        }
         for patch in self.patches() {
             let (mut min, mut max) = self.patch_box(&patch);
             if let Some(world) = world {
                 (min, max) = moved_box(world, min, max);
             }
             let seen = renderer.box_in_view(min, max);
-            let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
             if !seen && !patch.runs().any(|r| casts(r.species)) {
                 continue;
             }
@@ -325,48 +360,92 @@ impl Foliage<'_> {
                 continue;
             };
             for run in patch.runs() {
-                if !seen && !casts(run.species) {
+                if (keeps && !casts(run.species)) || (!seen && !casts(run.species)) {
                     continue;
                 }
-                // Where the renderer keeps plants, the run is one draw.
-                if world.is_none()
-                    && !casts(run.species)
-                    && let Some(species) = self.species(run.species.into())
-                {
-                    let count = run.shown(limit);
-                    if count == 0 {
-                        continue;
-                    }
-                    renderer.set_sway(f32::from(species.wind) / 255.0);
-                    let kept = renderer.draw_plant_run(&PlantRun {
-                        model: species.model,
-                        run,
-                        count,
-                        centre: (patch.min + patch.max) * 0.5,
-                        view: *view,
-                    });
-                    if kept {
-                        drawn += count;
-                        continue;
-                    }
-                }
-                visit_run(&run, limit, view, &mut |species, mut instance| {
-                    if let Some(world) = world {
-                        instance.matrix = world.mul(&instance.matrix);
-                    }
-                    if current != Some(species) || len == BATCH {
-                        flush(renderer, current, &batch[..len]);
-                        len = 0;
-                        current = Some(species);
-                    }
-                    batch[len] = instance;
-                    len += 1;
+                visit_run(
+                    &run,
+                    run.shown(limit),
+                    view,
+                    &mut |species, mut instance| {
+                        if let Some(world) = world {
+                            instance.matrix = world.mul(&instance.matrix);
+                        }
+                        waiting.push(renderer, species, instance);
+                        drawn += 1;
+                    },
+                );
+            }
+        }
+        waiting.flush(renderer);
+        renderer.set_sway(0.0);
+        drawn
+    }
+
+    /// The runs of species `index` in view, [`RUNS`] at a time to
+    /// [`Renderer::draw_plant_runs`]; plant by plant through `waiting` where
+    /// it keeps none. Nothing for a species that casts shadows.
+    fn draw_runs<R: Renderer + ?Sized>(
+        &self,
+        renderer: &mut R,
+        view: &FoliageView,
+        index: usize,
+        waiting: &mut Waiting<'_, '_>,
+    ) -> u32 {
+        let Some(species) = self.species(index).filter(|s| !s.shadow) else {
+            return 0;
+        };
+        let mut drawn = 0;
+        let mut send = |renderer: &mut R, runs: &[PlantRun<'_>]| {
+            // (What waits was drawn under another species' sway.)
+            waiting.flush(renderer);
+            renderer.set_sway(f32::from(species.wind) / 255.0);
+            if renderer.draw_plant_runs(runs) {
+                drawn += runs.iter().map(|r| r.count).sum::<u32>();
+                return;
+            }
+            for r in runs {
+                visit_run(&r.run, r.count, view, &mut |species, instance| {
+                    waiting.push(renderer, species, instance);
                     drawn += 1;
                 });
             }
+        };
+        let mut runs: Option<[PlantRun<'_>; RUNS]> = None;
+        let mut len = 0;
+        for patch in self.patches() {
+            let Some(run) = patch.runs().find(|r| usize::from(r.species) == index) else {
+                continue;
+            };
+            let (min, max) = self.patch_box(&patch);
+            if !renderer.box_in_view(min, max) {
+                continue;
+            }
+            let Some(count) = patch_limit(&patch, view).map(|l| run.shown(l)) else {
+                continue;
+            };
+            if count == 0 {
+                continue;
+            }
+            let run = PlantRun {
+                model: species.model,
+                run,
+                count,
+                centre: (patch.min + patch.max) * 0.5,
+                view: *view,
+            };
+            runs.get_or_insert([run; RUNS])[len] = run;
+            len += 1;
+            if len == RUNS {
+                if let Some(runs) = &runs {
+                    send(renderer, runs);
+                }
+                len = 0;
+            }
         }
-        flush(renderer, current, &batch[..len]);
-        renderer.set_sway(0.0);
+        if let Some(runs) = runs.as_ref().filter(|_| len > 0) {
+            send(renderer, &runs[..len]);
+        }
         drawn
     }
 }
@@ -377,7 +456,7 @@ fn visit_patch(patch: &Patch<'_>, view: &FoliageView, f: &mut impl FnMut(u16, In
         return;
     };
     for run in patch.runs() {
-        visit_run(&run, limit, view, f);
+        visit_run(&run, run.shown(limit), view, f);
     }
 }
 
@@ -388,13 +467,10 @@ fn patch_limit(patch: &Patch<'_>, view: &FoliageView) -> Option<f32> {
     (nearest < view.far).then(|| view.rank_limit(nearest))
 }
 
-/// Each plant of `run` below `limit` that `view` draws, as an instance.
-fn visit_run(run: &Run<'_>, limit: f32, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
-    for plant in run.plants() {
-        // (A run is by rank: nothing after this one shows.)
-        if plant.rank as f32 >= limit {
-            break;
-        }
+/// Each of `run`'s first `count` plants ([`Run::shown`]) that `view` draws,
+/// as an instance.
+fn visit_run(run: &Run<'_>, count: u32, view: &FoliageView, f: &mut impl FnMut(u16, Instance)) {
+    for plant in run.plants().take(count as usize) {
         let to = plant.pos - view.eye;
         let d = math3d::sqrt(to.dot(to));
         if let Some((wide, tall)) = view.plant(d, plant.rank) {
@@ -406,7 +482,7 @@ fn visit_run(run: &Run<'_>, limit: f32, view: &FoliageView, f: &mut impl FnMut(u
 }
 
 /// One species' plants of one patch, for a renderer that keeps them
-/// ([`Renderer::draw_plant_run`]).
+/// ([`Renderer::draw_plant_runs`]).
 #[derive(Clone, Copy, Debug)]
 pub struct PlantRun<'a> {
     pub model: ModelId,

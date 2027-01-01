@@ -1963,11 +1963,12 @@ pub trait Renderer {
         true
     }
 
-    /// Draw a patch's plants of one species from instances this renderer
-    /// keeps, thinning them there ([`crate::foliage`], the sway set as
-    /// for any draw). `false`, as here: the caller sends them one by one.
-    fn draw_plant_run(&mut self, run: &crate::foliage::PlantRun<'_>) -> bool {
-        let _ = run;
+    /// Draw patches' plants of one species (`runs` share a model) from
+    /// instances this renderer keeps, thinning them there
+    /// ([`crate::foliage`], the sway set as for any draw). `false`, as
+    /// here: nothing was drawn, and the caller sends them one by one.
+    fn draw_plant_runs(&mut self, runs: &[crate::foliage::PlantRun<'_>]) -> bool {
+        let _ = runs;
         false
     }
 

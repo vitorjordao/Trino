@@ -294,7 +294,7 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
     frame(&mut r, Some(&Wind::BREEZE), true);
     assert_eq!(r.frame_times().plant_upload_bytes, 0, "written again");
     // Dropping the patches out of view changes nothing in the picture, and
-    // neither does the renderer keeping them (`draw_plant_run`) but for the
+    // neither does the renderer keeping them (`draw_plant_runs`) but for the
     // odd pixel of an edge: its view positions round another way.
     let moved = all.iter().zip(&seen).map(|(a, b)| a.abs_diff(*b));
     let (edges, sum) = moved.fold((0u64, 0u64), |(n, s), d| {

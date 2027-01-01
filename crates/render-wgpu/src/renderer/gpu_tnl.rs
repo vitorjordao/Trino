@@ -540,6 +540,13 @@ fn mesh_ctx(ctx: &TnlContext) -> MeshCtx {
     }
 }
 
+/// How one plant was drawn ([`GpuTnl::take_probe`]): the draw, and what its
+/// instance says that every kept plant says too.
+pub(super) struct Probe {
+    draw: GpuDraw,
+    words: (u32, u32, [u32; 4]),
+}
+
 /// One patch's plants of one species, written once and drawn from.
 struct PlantBuf {
     buf: wgpu::Buffer,
@@ -1700,34 +1707,36 @@ impl GpuTnl {
         self.pending.len()
     }
 
-    /// Point the draw added since `mark` (one plant drawn to learn how) at
-    /// `run`'s plants, kept under `key` and written here when they are new or
-    /// what they all say changed. `false`, that draw undone, when what was
-    /// added is not one plain opaque draw.
-    pub fn adopt(
+    /// Take back the draw added since `mark` (one plant drawn to learn how);
+    /// `None` when what was added is not one plain opaque draw.
+    pub(super) fn take_probe(&mut self, mark: usize) -> Option<Probe> {
+        let draw = *self.pending.get(mark)?;
+        let words = self.pending_inst.get(draw.first as usize).copied();
+        let one = self.pending.len() == mark + 1
+            && draw.count == 1
+            && draw.pass == MeshPass::Opaque
+            && !(draw.toon || draw.outline || draw.mirrored)
+            && self.view.is_none();
+        self.pending.truncate(mark);
+        self.pending_inst.truncate(draw.first as usize);
+        let words = words.filter(|_| one)?;
+        let words = (words.misc[2], words.misc[3], words.palette);
+        Some(Probe { draw, words })
+    }
+
+    /// Draw `run`'s plants as `probe` was drawn, from their own buffer,
+    /// kept under `key` and written here when they are new or what they all
+    /// say changed. Returns the bytes written.
+    pub(super) fn push_plants(
         &mut self,
         (device, queue): (&wgpu::Device, &wgpu::Queue),
-        mark: usize,
+        probe: &Probe,
         key: u64,
         run: &trino_core::foliage::PlantRun<'_>,
         depth: f32,
-    ) -> bool {
-        if self.pending.len() <= mark {
-            return false;
-        }
-        let d = self.pending[mark];
-        let words = self.pending_inst.get(d.first as usize).copied();
-        let one = self.pending.len() == mark + 1
-            && d.count == 1
-            && d.pass == MeshPass::Opaque
-            && !(d.toon || d.outline || d.mirrored)
-            && self.view.is_none();
-        self.pending.truncate(mark);
-        self.pending_inst.truncate(d.first as usize);
-        let Some(probe) = words.filter(|_| one) else {
-            return false;
-        };
-        let words = (probe.misc[2], probe.misc[3], probe.palette);
+    ) -> u32 {
+        let (d, words) = (probe.draw, probe.words);
+        let mut sent = 0;
         if self.plants.get(&key).is_none_or(|k| k.words != words) {
             let plants: Vec<GpuInstance> = run
                 .run
@@ -1746,6 +1755,7 @@ impl GpuTnl {
                 mapped_at_creation: false,
             });
             queue.write_buffer(&buf, 0, bytemuck::cast_slice(&plants));
+            sent = buf.size() as u32;
             let used = self.frame;
             self.plants.insert(key, PlantBuf { buf, words, used });
         }
@@ -1768,7 +1778,7 @@ impl GpuTnl {
             kept: Some(key),
             ..d
         });
-        true
+        sent
     }
 
     /// Whether the run under `key` is on the GPU already.

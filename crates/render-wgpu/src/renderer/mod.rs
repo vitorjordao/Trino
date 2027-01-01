@@ -695,7 +695,7 @@ pub struct PcRenderer {
     alpha_cutoff: Option<u8>,
     back_faces: bool,
     /// The draw under way is one plant drawn to learn how a run is
-    /// (`draw_plant_run`): nothing of it goes to the CPU path.
+    /// (`draw_plant_runs`): nothing of it goes to the CPU path.
     probing: bool,
     /// [`PcRenderer::set_kept_plants`].
     kept_plants: bool,
@@ -13238,7 +13238,7 @@ impl Renderer for PcRenderer {
         }
     }
 
-    fn draw_plant_run(&mut self, run: &trino_core::foliage::PlantRun<'_>) -> bool {
+    fn draw_plant_runs(&mut self, runs: &[trino_core::foliage::PlantRun<'_>]) -> bool {
         // Per-pixel lamps light copies one by one; a debug view tags them.
         let lamps = self.caps.light_tier == LightTier::PerPixel && !self.locals.is_empty();
         if !self.kept_plants
@@ -13250,58 +13250,64 @@ impl Renderer for PcRenderer {
         {
             return false;
         }
-        let near = self.camera.near_plane();
-        let depth = {
-            let Some((tmdl, layout)) = self.meshes.get(&run.model.0) else {
-                return false;
-            };
-            if layout.submesh_count() > 0 {
-                return false;
-            }
-            let at = Mat34::from_trs(
-                run.centre,
-                trino_core::math3d::Quat::IDENTITY,
-                Vec3::new(1.0, 1.0, 1.0),
-            );
-            let mesh = Mesh::from_layout(tmdl, layout);
-            trino_core::render3d::pc_sort_depth(&mesh, &self.camera.view().mul(&at), near)
+        let Some(model) = runs.first().map(|r| r.model) else {
+            return true;
         };
-        let key = run_key(run);
-        let bytes = run.run.len() * core::mem::size_of::<gpu_tnl::GpuInstance>();
-        let kept = self.gpu.as_ref().is_some_and(|g| g.keeps_plants(key));
-        if !kept && !self.memory.admits(bytes as u32, &mut self.times) {
+        let Some(gpu) = self.gpu.as_ref() else {
+            return false;
+        };
+        let bytes: usize = (runs.iter().map(|r| (r, run_key(r))))
+            .filter(|(_, key)| !gpu.keeps_plants(*key))
+            .map(|(r, _)| r.run.len() * core::mem::size_of::<gpu_tnl::GpuInstance>())
+            .sum();
+        if bytes > 0 && !self.memory.admits(bytes as u32, &mut self.times) {
             return false;
         }
+        let tris = match self.meshes.get(&model.0) {
+            Some((tmdl, layout)) if layout.submesh_count() == 0 => {
+                (Mesh::from_layout(tmdl, layout).index_count / 3) as u32
+            }
+            _ => return false,
+        };
+        let near = self.camera.near_plane();
         // One plant in front of the camera, drawn the usual way, decides the
-        // pipeline, the texture, the light and the context; its draw is then
-        // pointed at the run's own buffer.
+        // pipeline, the texture, the light and the context; each run's draw
+        // is then that one pointed at the run's own buffer.
         let ahead = (self.camera.target - self.camera.eye).normalized();
         let at = self.camera.eye + ahead * (near * 4.0).max(2.0);
-        let probe = [Instance::new(Mat34::from_trs(
-            at,
-            trino_core::math3d::Quat::IDENTITY,
-            Vec3::new(1.0, 1.0, 1.0),
-        ))];
+        let one = Vec3::new(1.0, 1.0, 1.0);
+        let turn = trino_core::math3d::Quat::IDENTITY;
+        let probe = [Instance::new(Mat34::from_trs(at, turn, one))];
         let mark = self.gpu.as_ref().map_or(0, |g| g.waiting());
         self.probing = true;
-        self.draw_model_instances_with(run.model, &probe, &[], &trino_core::foliage::PLANT_PARAMS);
+        self.draw_model_instances_with(model, &probe, &[], &trino_core::foliage::PLANT_PARAMS);
         self.probing = false;
-        let Some(gpu) = self.gpu.as_mut() else {
+        let (Some(gpu), Some((tmdl, layout))) = (self.gpu.as_mut(), self.meshes.get(&model.0))
+        else {
             return false;
         };
-        if !gpu.adopt((&self.device, &self.queue), mark, key, run, depth) {
+        let Some(probe) = gpu.take_probe(mark) else {
             return false;
-        }
-        if !kept {
-            self.times.plant_upload_bytes += bytes as u32;
+        };
+        let mesh = Mesh::from_layout(tmdl, layout);
+        let view = self.camera.view();
+        let mut drawn = 0;
+        for run in runs {
+            let place = view.mul(&Mat34::from_trs(run.centre, turn, one));
+            let depth = trino_core::render3d::pc_sort_depth(&mesh, &place, near);
+            let sent = gpu.push_plants(
+                (&self.device, &self.queue),
+                &probe,
+                run_key(run),
+                run,
+                depth,
+            );
+            self.times.plant_upload_bytes += sent;
+            drawn += run.count;
         }
         // The probe counted one copy.
-        let more = run.count.saturating_sub(1);
-        let tris = self
-            .meshes
-            .get(&run.model.0)
-            .map_or(0, |(t, l)| (Mesh::from_layout(t, l).index_count / 3) as u32);
-        self.draw_report.copies(run.model.0, more, tris);
+        let more = drawn.saturating_sub(1);
+        self.draw_report.copies(model.0, more, tris);
         self.frame_stats.models += more;
         self.frame_stats.tnl.instanced += more;
         self.frame_stats.tnl.pc_gpu_draws += more;

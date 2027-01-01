@@ -664,7 +664,7 @@ pub fn resolve_without_into(
     target: Target,
     away: &[u16],
 ) {
-    let walk = |ctx: &mut Ctx, items: Vec<DrawItem>| {
+    let walk = |ctx: &mut Ctx, items: Vec<DrawItem>, away: &[u16]| {
         ctx.out = settings(scene);
         ctx.out.items = items;
         ctx.out.items.clear();
@@ -678,15 +678,22 @@ pub fn resolve_without_into(
         }
     };
     let mut ctx = Ctx::new(lib, time, target);
-    walk(&mut ctx, std::mem::take(&mut out.items));
+    walk(&mut ctx, std::mem::take(&mut out.items), away);
     // A run that follows the ground needs the ground, which is whatever the
     // items say it is: walk again with it.
     if ctx.wants_ground {
-        let items = std::mem::take(&mut ctx.out.items);
+        let mut items = std::mem::take(&mut ctx.out.items);
+        // The ground is the whole scene's, the parts put away too: putting a
+        // file away moves no run of another.
+        if !away.is_empty() {
+            let mut all = Ctx::new(lib, time, target);
+            walk(&mut all, items, &[]);
+            items = std::mem::take(&mut all.out.items);
+        }
         let ground = crate::kit::scene::ground_solids(lib, &items);
         ctx = Ctx::new(lib, time, target);
         ctx.ground = Some(ground);
-        walk(&mut ctx, items);
+        walk(&mut ctx, items, away);
         ctx.out.follows_ground = true;
     }
     let alone = ctx.out.warnings.len();

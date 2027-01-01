@@ -7,6 +7,7 @@ use trino_core::{Mat34, Vec3};
 use trino_scene::kit::Kit;
 use trino_scene::{
     DrawItem, Library, ModelBounds, Prefab, Resolved, Scene, Target, resolve, resolve_part,
+    resolve_without_into,
 };
 
 const KIT: &str = r#"(
@@ -258,6 +259,26 @@ fn a_body_beside_a_run_up_a_slope_clears_its_boxes_and_meets_them_on_the_path() 
         }
         assert!(touched(0.0, a).is_some(), "a hole in the wall at {a}");
     }
+}
+
+#[test]
+fn putting_the_grounds_file_away_moves_no_run() {
+    let lib = lib();
+    let mut scene = scene(&format!("{}, {SLOPE}", wall("Slope")));
+    // The hill is another file's of the level.
+    scene.entities[1].part = 1;
+    let pieces = |away: &[u16]| {
+        let mut out = Resolved::default();
+        resolve_without_into(&mut out, &scene, &lib, 0.0, Target::Pc, away);
+        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
+        let runs = out.items.into_iter();
+        runs.filter(|i| i.name.starts_with("rw/"))
+            .map(|i| (i.name, i.matrix))
+            .collect::<Vec<_>>()
+    };
+    let all = pieces(&[]);
+    assert!(all.iter().any(|(_, m)| m.m[1][3] > 1.0), "up the hill");
+    assert_eq!(pieces(&[1]), all);
 }
 
 #[test]

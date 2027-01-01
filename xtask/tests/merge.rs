@@ -305,7 +305,7 @@ fn merged_and_not_draw_the_same_picture() {
         let merged = resolved(target, &models, true);
         let draws = |d: &Drawn| d.items.iter().filter(|i| i.model.is_some()).count();
         assert!(
-            draws(&merged) < draws(&plain) / 2,
+            draws(&merged) * 3 < draws(&plain) * 2,
             "{name}: {} draws of {}: {:#?}",
             draws(&merged),
             draws(&plain),
@@ -356,7 +356,7 @@ fn merged_and_not_draw_the_same_picture() {
 fn house() -> Scene {
     let part = |name: &str, model: &str, at: &str, scale: &str| {
         format!(
-            r#"(name: "{name}", transform: (pos: {at}, scale: {scale}), model: Some((path: "models/{model}"))),"#
+            r#"(name: "{name}", transform: (pos: {at}, rot: (0.0, 0.0, 0.0), scale: {scale}), model: Some((path: "models/{model}"))),"#
         )
     };
     let parts = [

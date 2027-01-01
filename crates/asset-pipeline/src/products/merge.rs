@@ -75,8 +75,9 @@ pub(crate) fn merge_kb(meshes: &dyn MeshSource, target: Target) -> Result<u64, S
     let Some(value) = table.get("products").and_then(|p| p.get("merge_kb")) else {
         return Ok(default);
     };
-    let bad =
-        || format!("trino.toml: `[products] merge_kb` must be a whole number or a table of them");
+    let bad = || {
+        "trino.toml: `[products] merge_kb` must be a whole number or a table of them".to_string()
+    };
     let number = |v: &toml::Value| {
         v.as_integer()
             .and_then(|n| u64::try_from(n).ok())
@@ -392,7 +393,7 @@ pub(super) fn drawn_subs(item: &DrawItem, data: &MeshData) -> Vec<(Option<usize>
                 // (The renderer casts the whole model from the first draw;
                 // clusters cast each their own triangles, so every part
                 // keeps the item's.)
-                (Some(i).filter(|_| subs > 0), s.over(&item.params))
+                ((subs > 0).then_some(i), s.over(&item.params))
             })
             .collect();
     }
@@ -464,7 +465,7 @@ fn parts_of(
         return Err("draws no submesh");
     }
     // The levels past the first: which model, what kind.
-    let mut levels: Vec<(bool, f32, f32, Option<(String, bool)>)> = Vec::new();
+    let mut levels: Vec<PastFirst> = Vec::new();
     for l in &item.lod {
         let draw = match &l.draw {
             LodDraw::Cull => None,
@@ -607,6 +608,10 @@ fn parts_of(
     }
     Ok(out)
 }
+
+/// A level past the first: whether the bake placed it, its distance and reach,
+/// and the model with whether it is the item's own (`None`: culled).
+type PastFirst = (bool, f32, f32, Option<(String, bool)>);
 
 /// Where a cluster belongs: a proxy root, else a cell, else a square.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]

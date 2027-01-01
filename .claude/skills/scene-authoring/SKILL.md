@@ -117,6 +117,9 @@ A kit names parts that snap into levels. A scene places them as ordinary prefab 
 ```
 
 Assembling as text:
+- A part whose ends differ names two socket types (`snap.left`, `snap.right`); the one that
+  closes a row (a verge) is declared `end_piece: true` and has one of the two only.
+- A run's cap is exactly as long as its segments; its end starts where the run stops.
 - A part's origin is the middle of its footprint's floor, so a level is built on the `snap` grid:
   with a 3 m footprint, walls in a row are at x = 0, 3, 6 and their ends at ±1.5 of each.
 - `rot: (0, 90, 0)` turns a part; kits are built for quarter turns.

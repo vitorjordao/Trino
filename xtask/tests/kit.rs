@@ -117,6 +117,24 @@ fn a_foundation_too_short_fails() {
 }
 
 #[test]
+fn a_cap_shorter_than_a_segment_fails() {
+    fails(
+        Mutation::ShortCap,
+        "retaining_wall",
+        "the cap's -x end is 1.40 m from its origin",
+    );
+}
+
+#[test]
+fn a_run_end_that_leaves_a_gap_fails() {
+    fails(
+        Mutation::LooseEnd,
+        "retaining_wall",
+        "the end reaches from x 0.20 to 0.60 m",
+    );
+}
+
+#[test]
 fn two_coplanar_faces_fail() {
     fails(Mutation::Coplanar, "wall", "they will z-fight");
 }

@@ -122,6 +122,10 @@ pub struct Part {
     /// How far it may reach past its box, meters (a roof's eave).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub overhang: f32,
+    /// It closes a row (a roof's verge): in a lateral join of two socket types
+    /// it has one of the two only. Any other part is told when one is missing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub end_piece: bool,
 }
 
 fn one_cell() -> [u32; 3] {

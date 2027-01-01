@@ -302,9 +302,10 @@ fn joins(kit: &Kit, made: &[Made], tag: &str, report: &mut Report) {
                 if !parts.iter().any(|p| p.name == m.part.name) {
                     continue;
                 }
-                // An end piece of a lateral join of two socket types (a roof
-                // with a verge) takes part from its one end only.
-                let end_piece = other != kind
+                // A declared end piece of a lateral join of two socket types (a
+                // roof's verge) takes part from its one end only.
+                let end_piece = m.part.end_piece
+                    && other != kind
                     && others.iter().any(|p| p.name == m.part.name)
                     && m.geom.sockets.iter().any(|s| s.kind == other && is_side(s));
                 if m.geom.sockets.iter().any(|s| s.kind == kind) {
@@ -436,8 +437,12 @@ fn reach(kit: &Kit, part: &Part) -> f32 {
     x.max(z) / 2.0 + part.overhang
 }
 
-/// A run's segments: as long as the run says, and any two of them meet end to
-/// end with the same border and no face in another's.
+/// How far back over the last segment a run's end piece may reach, meters.
+const END_LIP: f32 = 0.05;
+
+/// A run's segments and cap: as long as the run says; any two segments meet
+/// end to end with the same border and no face in another's; an end starts
+/// where the run stops.
 fn runs<'m>(
     kit: &Kit,
     lib: &Library,
@@ -461,14 +466,9 @@ fn runs<'m>(
                 None
             }
         };
-        for prefab in run.cap.iter().chain(&run.ends) {
-            load(prefab, report);
-        }
-        let mut segments = Vec::new();
-        for prefab in &run.segments {
-            let Some(geom) = load(prefab, report) else {
-                continue;
-            };
+        // A segment and the cap over it are placed alike, so both must be
+        // exactly as long as the run's segments: a short one opens every joint.
+        let as_long = |what: &str, prefab: &str, geom: &PartGeom, report: &mut Report| {
             let half = length / 2.0;
             for (end, reach) in [("-x", -geom.min.x), ("+x", geom.max.x)] {
                 if (reach - half).abs() > TOL {
@@ -476,13 +476,43 @@ fn runs<'m>(
                         Level::Error,
                         &run.name,
                         format!(
-                            "{tag}{at} ({prefab}): its {end} end is {reach:.2} m from its origin, \
-                             a segment of {length} m ends {half:.2} m from it"
+                            "{tag}{at} ({prefab}): the {what}'s {end} end is {reach:.2} m from \
+                             its origin, a segment of {length} m ends {half:.2} m from it"
                         ),
                     );
                 }
             }
+        };
+        let mut segments = Vec::new();
+        for prefab in &run.segments {
+            let Some(geom) = load(prefab, report) else {
+                continue;
+            };
+            as_long("segment", prefab, &geom, report);
             segments.push((prefab, geom));
+        }
+        if let Some(prefab) = &run.cap
+            && let Some(geom) = load(prefab, report)
+        {
+            as_long("cap", prefab, &geom, report);
+        }
+        // An end starts where the last segment stops (a lip of a few
+        // centimeters over it is fine) and is no longer than a segment.
+        if let Some(prefab) = &run.ends
+            && let Some(geom) = load(prefab, report)
+        {
+            let (from, to) = (geom.min.x, geom.max.x);
+            if from > TOL || from < -END_LIP || to > length + TOL {
+                report.say(
+                    Level::Error,
+                    &run.name,
+                    format!(
+                        "{tag}{at} ({prefab}): the end reaches from x {from:.2} to {to:.2} m; it \
+                         starts at its origin (at most {END_LIP} m back over the segment) and \
+                         is no longer than a segment of {length} m"
+                    ),
+                );
+            }
         }
         let socket = |x: f32, facing: f32| Socket {
             kind: "run".into(),
@@ -767,11 +797,12 @@ mod tests {
     }
 
     #[test]
-    fn an_end_piece_needs_the_socket_of_its_one_end_only() {
+    fn only_a_declared_end_piece_may_lack_the_socket_of_one_end() {
         let kit = Kit::from_ron(
             "(footprint: (3.0, 3.0, 3.0), snap: 1.5, foundation: 0.0, parts: [\
              (name: \"roof\", kind: \"roof\", prefabs: [\"p\"]), \
-             (name: \"verge\", kind: \"roof\", prefabs: [\"q\"])], \
+             (name: \"verge\", kind: \"roof\", prefabs: [\"q\"], end_piece: true), \
+             (name: \"broken\", kind: \"roof\", prefabs: [\"r\"])], \
              joins: [(\"roof.right\", \"roof.left\"), (\"roof.top\", \"roof.bottom\")])",
         )
         .unwrap();
@@ -810,6 +841,12 @@ mod tests {
                 prefab: "q",
                 geom: geom(vec![both[1].clone(), both[3].clone()]),
             },
+            // A middle part that lost `snap.right`: no end piece, so said.
+            Made {
+                part: &kit.parts[2],
+                prefab: "r",
+                geom: geom(vec![both[1].clone(), both[2].clone(), both[3].clone()]),
+            },
         ];
         let mut report = Report::default();
         joins(&kit, &made, "", &mut report);
@@ -819,9 +856,16 @@ mod tests {
             .filter(|p| p.message.contains("needs a socket"))
             .map(|p| p.message.as_str())
             .collect();
-        // The side it lacks is an end; the top it lacks is a mistake.
-        assert_eq!(missing.len(), 1, "{missing:#?}");
-        assert!(missing[0].contains("`snap.top`") && missing[0].contains("verge"));
+        // The side the verge lacks is its end; the top it lacks is a mistake, and
+        // so is the side the middle part lacks.
+        let of = |part: &str, socket: &str| {
+            missing
+                .iter()
+                .any(|m| m.contains(part) && m.contains(socket))
+        };
+        assert_eq!(missing.len(), 2, "{missing:#?}");
+        assert!(of("verge", "`snap.top`"), "{missing:#?}");
+        assert!(of("broken", "`snap.right`"), "{missing:#?}");
     }
 
     #[test]

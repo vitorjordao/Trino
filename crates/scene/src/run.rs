@@ -285,7 +285,9 @@ pub fn expand(input: &RunInput) -> Expanded {
     let joints = if input.closed { n } else { n - 1 };
     // How far each end reaches past its joint, so that two pieces that turn
     // meet at the outer corner: by a piece's own depth, so segments and caps
-    // each have their own.
+    // each have their own. Their tops overlap there by `depth * tan(turn / 2)`:
+    // what a bend of `max_turn` overlaps is what the kit accepts, and a
+    // sharper one is reported.
     let miter = |depth: f32| {
         let mut extend = vec![[0.0f32; 2]; n];
         for i in 0..joints {
@@ -355,17 +357,6 @@ pub fn expand(input: &RunInput) -> Expanded {
                 "run `{}`: a bend of {turn:.0} degrees at ({:.1}, {:.1}, {:.1}) needs a corner \
                  part (max_turn {})",
                 run.name, at.x, at.y, at.z, run.max_turn
-            ));
-        }
-        // A turn is closed by two ends that reach past the joint: their tops
-        // lie in one plane there.
-        let overlap = extend[i][1].max(cap_extend[i][1]) * 2.0;
-        if turn <= run.max_turn + 0.5 && overlap > run.max_gap.max(0.05) {
-            out.problems.push(format!(
-                "run `{}`: a bend of {turn:.0} degrees at ({:.1}, {:.1}, {:.1}) overlaps its \
-                 two segments by {overlap:.2} m in one plane (z-fighting): add points or a \
-                 corner part",
-                run.name, at.x, at.y, at.z
             ));
         }
         if gap > run.max_gap {
@@ -580,6 +571,33 @@ mod tests {
             e.joints.iter().all(|j| j.gap <= r.max_gap),
             "{:?}",
             e.joints
+        );
+    }
+
+    #[test]
+    fn a_bend_just_under_max_turn_passes_and_just_over_does_not() {
+        // The shipped `garden_wall`: 0.4 m segments, a 0.54 m cap, 12 degrees.
+        let r = run(&["a", "b"]);
+        let bent = |degrees: f32| {
+            let a = degrees.to_radians();
+            let (s, c) = (trino_core::math3d::sin(a), trino_core::math3d::cos(a));
+            let points = [
+                Vec3::ZERO,
+                Vec3::new(6.0, 0.0, 0.0),
+                Vec3::new(6.0 + 6.0 * c, 0.0, 6.0 * s),
+            ];
+            let mut i = input(&points, &r, 1);
+            i.shape = PathShape::Straight;
+            (i.depth, i.cap_depth) = (0.4, 0.54);
+            expand(&i)
+        };
+        let under = bent(11.8);
+        assert!(under.problems.is_empty(), "{:?}", under.problems);
+        assert!(under.joints.iter().any(|j| j.turn > 11.0), "{under:?}");
+        let over = bent(13.0).problems;
+        assert!(
+            over.iter().any(|p| p.contains("needs a corner part")),
+            "{over:?}"
         );
     }
 

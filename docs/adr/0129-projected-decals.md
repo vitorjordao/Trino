@@ -36,15 +36,17 @@ through a `BTreeMap`, and given UVs from the projection. Normals and vertex colo
 receiver's. Points are placed with `world::place`, as every product places them, so a decal
 and its receiver coincide bit for bit and the depth bias works. No offset is added.
 
-A receiver is `static`, opaque, not water and not a decal. Only originals are cut, never a
-cluster, a proxy or foliage. What is not static is skipped, and `scene check` warns; a
+A receiver is `static`, opaque, not water and not a decal. A door's leaf (a `leaf:<portal>`
+tag) is never `static`, whatever it or its house says: it moves, and a mark cut from it would
+stay in the doorway. Only originals are cut, never a cluster, a proxy or foliage. What is not static is skipped, and `scene check` warns; a
 decal with nothing else under it is refused. Boxes smaller than a quarter unit (a world
 drawn at 1/64) weld and drop slivers in proportion.
 
 ### 3. One mesh per order, material and cell
 
 Decals of one `order`, material and cell are one mesh and one node, drawn with
-`DrawFlags::DECAL | BLEND | CLAMP`. The cell is the receiver's, not the projector's: a
+`DrawFlags::DECAL | BLEND | CLAMP`. `products::apply` moves a door's item index with the
+items it drops. The cell is the receiver's, not the projector's: a
 decal is culled and loaded with what it lies on, wherever the entity sits (the editor
 drops it at the root). A projector inside one cell that cuts a surface of another gets a
 warning.
@@ -77,12 +79,19 @@ vertex or cannot read the texture. Warned: a part of it over something not `stat
 receiver with levels of detail; a receiver in another cell than the projector's. Each is
 judged per platform, from that platform's own meshes.
 
+A material's textures count among a scene's assets, decals' materials included: a texture in
+a group the scene does not require (or stream by a cell) is an error of `scene check` and
+`assets check`, since the mark would draw white.
+
 ### 6. The editor
 
 A material with `decal: true` dropped from Assets on a surface makes a projector there,
 facing it. A surface that is not `static` becomes it in the same undo step, and the view
 says so before the drop; one that cannot (it is animated, or the game's) refuses. With
-Shift the material goes on the model, as any other. Add component has **Decal**, and the Inspector edits every field. The products
+Shift the material goes on the model, as any other. The drop also adds the group of the
+material's texture to the scene's `requires`, in the same undo step. With a decal in the
+scene the platform budgets come from a thread, since each platform cuts its own meshes, and
+the manifest they read is read again when a master changes. Add component has **Decal**, and the Inspector edits every field. The products
 are made off the UI thread; while only a projector moves, the last cut stays drawn until
 the next one is ready, so a drag is followed a job behind. The job keeps its copy of the
 resolved scene and the next one copies into it only the items that changed: a whole copy
@@ -108,7 +117,9 @@ everywhere: 64 × 128 on the 3DS (`RGBA4`) and 32 × 64 on the N64 (`CI4`). A te
 the N64 is alpha tested, not blended, so the marks have hard dithered edges there.
 
 `sprites/decals` (64 × 64, `tools/decal_sheet.py`, material `materials/grime`) stays as the
-self-test's sheet.
+self-test's sheet. Its step (`decals`, every target) draws the corner of two walls and a
+sill with one mark over all three (`scenes/selftest-decals`) and probes each face; ares and
+the browsers keep the frame as a golden, `decals_corner`.
 
 ## What doesn't work
 

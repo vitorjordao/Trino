@@ -459,9 +459,10 @@ impl<'a> Checker<'a> {
         lib.errors
             .iter()
             .filter(|e| {
-                !stones.iter().flatten().any(|file| {
-                    e.starts_with(file) && e.ends_with(MapsDef::RELIEF_BESIDE_NORMAL)
-                })
+                !stones
+                    .iter()
+                    .flatten()
+                    .any(|file| e.starts_with(file) && e.ends_with(MapsDef::RELIEF_BESIDE_NORMAL))
             })
             .cloned()
             .for_each(&mut project);

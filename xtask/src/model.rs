@@ -158,6 +158,7 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
                 r.add_compression(&path, &opts);
             }
             r.add_levels(root, file);
+            r.add_relief(root, file, &path, &opts);
             r
         })
         .and_then(|mut r| {
@@ -342,6 +343,22 @@ pub struct Report {
     /// The levels of detail the bake makes of it (the manifest's `lods`,
     /// issue #376). Empty for a file, and for a model without any.
     pub levels: Vec<trino_asset_pipeline::lods::LevelReport>,
+    /// The strip along the sharp edges (the manifest's `relief_edges`, issue
+    /// #368). `None` for a model without one.
+    pub relief: Option<ReliefReport>,
+}
+
+/// What `relief_edges` did to the model `model inspect` baked.
+pub struct ReliefReport {
+    /// Triangles the strip added to the PC's bake.
+    pub added: usize,
+    /// The model's triangles without it.
+    pub without: usize,
+    /// White over black of the material's height, in metres.
+    pub depth: f32,
+    pub width: f32,
+    /// The strip's cuts per platform; 0: none there.
+    pub divisions: Vec<(&'static str, u8)>,
 }
 
 /// One submesh of a model, as `model inspect` lists it.
@@ -417,6 +434,44 @@ fn pose(root: &Path, model: &str, rest: &[&str]) -> ExitCode {
 }
 
 impl Report {
+    /// What the strip of `relief_edges` added: the model baked once more
+    /// without it.
+    pub fn add_relief(&mut self, root: &Path, file: &str, path: &Path, opts: &ModelOptions) {
+        use trino_asset_pipeline::{Manifest, Platform};
+        let (Some(relief), Some(name)) = (&opts.relief, file.strip_prefix("models/")) else {
+            return;
+        };
+        let manifest = Manifest::load(&root.join("assets/manifest.toml"));
+        let Ok(manifest) = manifest else { return };
+        let Some(edges) = manifest
+            .models
+            .get(name)
+            .and_then(|d| d.relief_edges.as_ref())
+        else {
+            return;
+        };
+        let plain = ModelOptions {
+            relief: None,
+            ..opts.clone()
+        };
+        match bake_model(path, &plain) {
+            Ok(blob) => {
+                let without = trino_asset_pipeline::model::tmdl_tris(&blob);
+                self.relief = Some(ReliefReport {
+                    added: self.tris.saturating_sub(without),
+                    without,
+                    depth: relief.depth(),
+                    width: relief.width,
+                    divisions: Platform::ALL
+                        .into_iter()
+                        .map(|p| (p.key(), edges.divisions_on(p)))
+                        .collect(),
+                });
+            }
+            Err(e) => self.errors.push(format!("relief_edges: {e}")),
+        }
+    }
+
     /// The levels the manifest asks for of `models/<name>`.
     pub fn add_levels(&mut self, root: &Path, file: &str) {
         let Some(name) = file.strip_prefix("models/") else {
@@ -539,6 +594,24 @@ impl Report {
             })
             .collect();
         let levels = levels.join(",");
+        let relief = match &self.relief {
+            Some(r) => {
+                let divisions: Vec<String> = r
+                    .divisions
+                    .iter()
+                    .map(|(p, n)| format!("\"{p}\":{n}"))
+                    .collect();
+                format!(
+                    "\"relief_edges\":{{\"added_triangles\":{},\"triangles_without\":{},\"width_m\":{},\"depth_m\":{},\"divisions\":{{{}}}}},",
+                    r.added,
+                    r.without,
+                    r.width,
+                    r.depth,
+                    divisions.join(",")
+                )
+            }
+            None => String::new(),
+        };
         let boxes: Vec<String> = self
             .joint_bounds
             .iter()
@@ -685,7 +758,7 @@ impl Report {
             format!("\"texel_density\":{},", texel_json(t))
         });
         format!(
-            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]}}",
+            "{{\"ok\":{},\"file\":{},\"bytes\":{},\"anmc\":{},\"compression\":{compression},\"vertices\":{},\"triangles\":{},\"joints\":{},\"joint_names\":[{}]{humanoid},\"markers\":[{}],\"joint_bounds\":[{}],\"blended_vertices\":{},\"slot_vertices\":{},\"clips\":[{}],\"size\":[{},{},{}],\"min\":[{},{},{}],\"radius\":{},\"levels\":[{levels}],{relief}\"submeshes\":[{}],\"gltf_maps\":[{}],\"n64_draw_us\":{},\"n64_frame_percent\":{:.1},\"topology\":{topology},\"anim\":{anim},{texel}\"warnings\":[{}],\"errors\":[{}]}}",
             self.errors.is_empty(),
             quote(&self.file),
             self.bytes,
@@ -783,6 +856,25 @@ impl Report {
                 };
                 s += &format!("    [{tag}] {}: {}\n", f.check.as_str(), f.message);
             }
+        }
+        if let Some(r) = &self.relief {
+            let divisions: Vec<String> = r
+                .divisions
+                .iter()
+                .map(|(p, n)| match n {
+                    0 => format!("{p} none"),
+                    n => format!("{p} {n}"),
+                })
+                .collect();
+            s += &format!(
+                "  relief edges: +{} triangles ({} without it), {:.2} m wide, {:.0} mm deep; \
+                 divisions: {}\n",
+                r.added,
+                r.without,
+                r.width,
+                r.depth * 1000.0,
+                divisions.join(", ")
+            );
         }
         if !self.levels.is_empty() {
             s += "  levels of detail (`lod: Auto` in a scene; from where, at the model's own \
@@ -1133,6 +1225,7 @@ pub fn inspect_with_topology(
         show_topology,
         strict,
         levels: Vec::new(),
+        relief: None,
     })
 }
 

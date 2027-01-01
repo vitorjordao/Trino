@@ -1896,7 +1896,11 @@ impl ModelSources {
         if let Some(source) = self.of.get(Self::whole(manifest, name))
             && source.left.fetch_sub(1, Ordering::AcqRel) == 1
         {
-            source.mesh.lock().unwrap_or_else(|p| p.into_inner()).clear();
+            source
+                .mesh
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clear();
         }
     }
 }

@@ -690,11 +690,10 @@ impl<'a> Strip<'a> {
                 [_] => lock == ReliefLock::Sockets,
                 [one, two] => {
                     let (t1, t2) = (self.tris[*one as usize], self.tris[*two as usize]);
-                    let far = t2
-                        .w
-                        .iter()
-                        .map(|&w| self.of[w as usize])
-                        .find(|&p| p != a && p != b);
+                    let far =
+                        t2.w.iter()
+                            .map(|&w| self.of[w as usize])
+                            .find(|&p| p != a && p != b);
                     // Convex: the other face falls away behind this one.
                     let convex = far.is_some_and(|p| {
                         let d = sub(self.points[p as usize], self.points[a as usize]);
@@ -1012,7 +1011,10 @@ impl<'a> Strip<'a> {
             let old = cross(sub(b, a), sub(c, a));
             let new = cross(sub(y, x), sub(z, x));
             for p in p {
-                match sums[p].iter_mut().find(|s| dot(s.0, tri.normal) >= self.turn) {
+                match sums[p]
+                    .iter_mut()
+                    .find(|s| dot(s.0, tri.normal) >= self.turn)
+                {
                     Some(s) => {
                         s.1 = add(s.1, old);
                         s.2 = add(s.2, new);
@@ -1160,18 +1162,27 @@ mod tests {
             m.normals.extend([n; 4]);
             m.colors.extend([[255; 4]; 4]);
             m.uvs.extend(uv);
-            m.indices
-                .extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
         };
         quad(
             &mut m,
-            [[x0, 0.0, 0.0], [x1, 0.0, 0.0], [x1, 1.0, 0.0], [x0, 1.0, 0.0]],
+            [
+                [x0, 0.0, 0.0],
+                [x1, 0.0, 0.0],
+                [x1, 1.0, 0.0],
+                [x0, 1.0, 0.0],
+            ],
             [0.0, 0.0, 1.0],
             [[x0, 1.0], [x1, 1.0], [x1, 0.0], [x0, 0.0]],
         );
         quad(
             &mut m,
-            [[x0, 1.0, 0.0], [x1, 1.0, 0.0], [x1, 1.0, -0.5], [x0, 1.0, -0.5]],
+            [
+                [x0, 1.0, 0.0],
+                [x1, 1.0, 0.0],
+                [x1, 1.0, -0.5],
+                [x0, 1.0, -0.5],
+            ],
             [0.0, 1.0, 0.0],
             [[x0, 0.0], [x1, 0.0], [x1, -0.5], [x0, -0.5]],
         );

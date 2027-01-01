@@ -39,7 +39,10 @@ fn project(more: &str) -> tempfile::TempDir {
     }
     std::fs::write(assets.join("shared/models/block.prim.ron"), BLOCK).unwrap();
     height_png(&assets.join("shared/sprites/stone_h.png"));
-    material(dir.path(), "maps: (height: \"sprites/stone_h\", relief_mm: 40)");
+    material(
+        dir.path(),
+        "maps: (height: \"sprites/stone_h\", relief_mm: 40)",
+    );
     let text = format!(
         "version = 1\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n\
          [models.block]\nfile = \"models/block.prim.ron\"\n{more}\n"
@@ -87,7 +90,12 @@ fn positions(bytes: &[u8]) -> Vec<[f32; 3]> {
 fn the_strip_breaks_the_blocks_edges_without_opening_it() {
     let plain = &models(project("").path(), Platform::Pc)["models/block"];
     let cut = &models(project(LINE).path(), Platform::Pc)["models/block"];
-    assert!(tris(cut) > tris(plain) * 10, "{} {}", tris(cut), tris(plain));
+    assert!(
+        tris(cut) > tris(plain) * 10,
+        "{} {}",
+        tris(cut),
+        tris(plain)
+    );
 
     // Inward only: nothing leaves the block, and its corners are gone.
     let at = positions(cut);
@@ -102,7 +110,8 @@ fn the_strip_breaks_the_blocks_edges_without_opening_it() {
     assert_eq!(corners, 0, "a corner stayed");
     // The middle of a face did not move.
     assert!(
-        at.iter().any(|p| p[1] == 1.0 && p[0].abs() < 0.2 && p[2].abs() < 0.2),
+        at.iter()
+            .any(|p| p[1] == 1.0 && p[0].abs() < 0.2 && p[2].abs() < 0.2),
         "the top's middle left its face"
     );
 
@@ -128,7 +137,11 @@ fn the_strip_breaks_the_blocks_edges_without_opening_it() {
         }
     }
     let open: Vec<_> = edges.iter().filter(|(_, n)| **n != 2).collect();
-    assert!(open.is_empty(), "{} edges are not shared by two", open.len());
+    assert!(
+        open.is_empty(),
+        "{} edges are not shared by two",
+        open.len()
+    );
 }
 
 #[test]
@@ -160,7 +173,10 @@ fn without_the_key_and_where_there_is_no_strip_the_bytes_are_the_same() {
     );
     let n64 = models(named.path(), Platform::N64);
     assert_ne!(n64, models(plain.path(), Platform::N64));
-    let (low, high) = (&n64["models/block"], &models(named.path(), Platform::Pc)["models/block"]);
+    let (low, high) = (
+        &n64["models/block"],
+        &models(named.path(), Platform::Pc)["models/block"],
+    );
     assert!(tris(low) < tris(high));
 }
 
@@ -187,11 +203,17 @@ fn a_change_of_the_height_or_the_material_rebakes_the_model() {
     };
     assert!(changed());
     assert!(!changed());
-    material(dir.path(), "maps: (height: \"sprites/stone_h\", relief_mm: 60)");
+    material(
+        dir.path(),
+        "maps: (height: \"sprites/stone_h\", relief_mm: 60)",
+    );
     assert!(changed(), "the material's span");
     std::fs::write(assets.join("shared/sprites/stone_h.png"), b"not a picture").unwrap();
     let e = bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed);
-    assert!(e.is_err(), "an unreadable height must not keep the old strip");
+    assert!(
+        e.is_err(),
+        "an unreadable height must not keep the old strip"
+    );
     height_png(&assets.join("shared/sprites/stone_h.png"));
     assert!(!changed(), "the same picture back bakes the same model");
 }
@@ -228,10 +250,7 @@ fn what_is_wrong_says_what_to_do() {
     fails(dir.path(), "there is no");
     for (body, want) in [
         ("shading: Gouraud", "has no maps.height"),
-        (
-            "maps: (height: \"sprites/stone_h\")",
-            "has no relief_mm",
-        ),
+        ("maps: (height: \"sprites/stone_h\")", "has no relief_mm"),
         (
             "maps: (height: \"sprites/none\", relief_mm: 40)",
             "not in the manifest",
@@ -240,4 +259,5 @@ fn what_is_wrong_says_what_to_do() {
         let dir = project(LINE);
         material(dir.path(), body);
         fails(dir.path(), want);
-    }}
+    }
+}

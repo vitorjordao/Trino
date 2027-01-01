@@ -177,9 +177,15 @@ pub const LOD_FADE_SECONDS: f32 = 0.25;
 /// for half the lines, more through a narrow lens. What a backend answers in
 /// [`Renderer::lod_view`].
 pub fn lod_view(lines: f32, fov_y: f32) -> f32 {
+    // (A lens of no angle sees everything near, and no infinity.)
+    lod_view_of(crate::render3d::focal_length(fov_y, lines)).min(1e3)
+}
+
+/// [`lod_view`] of a picture whose focal length, in pixels, is known
+/// ([`crate::TnlContext::focal`]): a console has worked its sine out already.
+pub fn lod_view_of(focal: f32) -> f32 {
     const TAN_30: f32 = 0.577_350_26;
-    let half = fov_y * 0.5;
-    lines / LOD_LINES * TAN_30 * crate::math3d::cos(half) / crate::math3d::sin(half).max(1e-3)
+    focal * (2.0 * TAN_30 / LOD_LINES)
 }
 
 /// Where a level starts: its distance in this picture (`scales` are the
@@ -270,7 +276,7 @@ impl Lods {
     /// [`crate::Renderer::lod_bias`] reports): above 1 detail stays
     /// farther out. A bias of 1 picks exactly what `pick` does.
     pub fn pick_biased(&self, base: Option<ModelId>, dist_sq: f32, bias: f32) -> LodPick {
-        self.pick_from(base, dist_sq, bias, 1.0, None).0
+        self.walk::<false>(base, dist_sq, (bias, 1.0), 0).0
     }
 
     /// What to draw and which level it is (0 = `base`, `k` = level `k - 1`),
@@ -286,13 +292,28 @@ impl Lods {
         view: f32,
         last: Option<u8>,
     ) -> (LodPick, u8) {
+        self.walk::<true>(base, dist_sq, (bias, view), last.unwrap_or(0) as usize)
+    }
+
+    /// [`pick_from`](Self::pick_from) with level `last` drawn. Code that never
+    /// remembers one (`REMEMBER` false) has nothing of it: the N64's image
+    /// pays for what a game calls.
+    ///
+    /// (Out of line there: every picker shares one copy.)
+    #[cfg_attr(target_os = "none", inline(never))]
+    fn walk<const REMEMBER: bool>(
+        &self,
+        base: Option<ModelId>,
+        dist_sq: f32,
+        scales: (f32, f32),
+        last: usize,
+    ) -> (LodPick, u8) {
         let mut pick = base.map_or(LodPick::None, LodPick::Model);
         let mut drawn = 0;
-        let last = last.unwrap_or(0) as usize;
         let mut before = 0.0f32;
         for (i, level) in self.iter().enumerate() {
             let reach = self.reach(i);
-            let mut start = lod_start(level.distance, reach, (bias, view), last > i);
+            let mut start = lod_start(level.distance, reach, scales, REMEMBER && last > i);
             if reach > 0.0 {
                 start = start.max(before);
                 before = start;
@@ -312,11 +333,11 @@ impl Lods {
     /// is, and what it still fades from ([`LodState::step`]; without a state
     /// the distance alone decides). `scales` are the renderer's `lod_bias` and
     /// `lod_view`.
-    pub(crate) fn step_at(
+    pub(crate) fn step_at<const REMEMBER: bool>(
         &self,
         base: Option<ModelId>,
         away: Vec3,
-        (bias, view): (f32, f32),
+        scales: (f32, f32),
         state: Option<&mut LodState>,
         (fades, dt): (bool, f32),
     ) -> (LodPick, u8, Option<LodFrom>) {
@@ -325,9 +346,9 @@ impl Lods {
         }
         let d = away.dot(away);
         match state {
-            Some(s) => s.step(self, base, d, (bias, view), dt, fades),
-            None => {
-                let (pick, level) = self.pick_from(base, d, bias, view, None);
+            Some(s) if REMEMBER => s.step(self, base, d, scales, dt, fades),
+            _ => {
+                let (pick, level) = self.walk::<false>(base, d, scales, 0);
                 (pick, level, None)
             }
         }
@@ -2728,7 +2749,7 @@ pub fn draw_nodes_with(
         access,
         ..NodeOpts::none()
     };
-    draw_nodes_opts(renderer, nodes, root, time, eye, visible, &mut opts);
+    draw_each::<false>(renderer, nodes, root, time, eye, visible, &mut opts);
 }
 
 /// How a scene's nodes are seen: what [`draw_nodes_with`] takes one by one.
@@ -2759,7 +2780,7 @@ pub fn draw_nodes_surfaced(
         ..NodeOpts::none()
     };
     let (root, time, eye) = (view.root, view.time, view.eye);
-    draw_nodes_opts(renderer, nodes, root, time, eye, view.visible, &mut opts);
+    draw_each::<false>(renderer, nodes, root, time, eye, view.visible, &mut opts);
 }
 
 /// The mask blob of node `node` among a `PNTM` chunk's records.
@@ -2784,15 +2805,35 @@ pub fn draw_nodes_opts(
     visible: u64,
     opts: &mut NodeOpts,
 ) {
+    draw_each::<true>(renderer, nodes, root, time, eye, visible, opts);
+}
+
+/// [`draw_nodes_opts`]; what draws without states calls it with `REMEMBER`
+/// false, and an image where nothing passes any has no code for them.
+fn draw_each<const REMEMBER: bool>(
+    renderer: &mut dyn Renderer,
+    nodes: &[SceneNode],
+    root: &Mat34,
+    time: f32,
+    eye: Vec3,
+    visible: u64,
+    opts: &mut NodeOpts,
+) {
     let access = opts.access;
     // (No code for the sets on the consoles: their scenes hold none.)
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     let sets = opts.sets;
     // The quality's LOD bias (1 on the consoles), read once per call.
     let scales = (renderer.lod_bias(), renderer.lod_view());
-    let fade = opts.lod.fade(renderer);
+    let fade = match REMEMBER {
+        true => opts.lod.fade(renderer),
+        false => (false, 0.0),
+    };
     for (i, node) in nodes.iter().enumerate() {
-        let state = opts.lod.levels.get_mut(i);
+        let state = match REMEMBER {
+            true => opts.lod.levels.get_mut(i),
+            false => None,
+        };
         if !crate::vis::in_view(node.cell, visible) {
             if let Some(state) = state {
                 *state = LodState::NEW;
@@ -2801,7 +2842,7 @@ pub fn draw_nodes_opts(
         }
         let (pick, level, from) =
             node.lod
-                .step_at(node.model, node.position() - eye, scales, state, fade);
+                .step_at::<REMEMBER>(node.model, node.position() - eye, scales, state, fade);
         // Culled by distance; a marker without a model may still glow.
         if pick == LodPick::None && from.is_none() && (node.model.is_some() || node.glow.is_none())
         {

@@ -48,6 +48,9 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
+///
+/// 2: a stored node's level of detail has its reach (issue #376).
+/// 5: painted instances have masks (issue #372; 3 and 4 are other lanes').
 pub const PRODUCTS_VERSION: u32 = 5;
 
 /// Where a stage's meshes and side files come from.

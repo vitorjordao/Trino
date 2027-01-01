@@ -1314,6 +1314,9 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     let first = first.map_or(material_names[0].clone(), |(n, _)| n.clone());
                     let up = trino_core::Vec3::new(0.0, 1.0, 0.0);
                     e.decal = crate::dress::projector(&first, Default::default(), up).decal;
+                    if let Some(decal) = &mut e.decal {
+                        crate::dress::take_strip(decal, lib, &trims);
+                    }
                     e.fixed = Some(true);
                 }
                 if !fixed && e.glow.is_none() && ui.button(format!("{}  Glow", icon::SUN)).clicked()

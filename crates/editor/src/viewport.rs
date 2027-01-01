@@ -1608,8 +1608,12 @@ impl Viewport {
         };
         let (o, d) = proj.ray(pos);
         let at = o + d * hit.distance;
+        let mut entity = crate::dress::projector(material, at, hit.normal);
+        if let Some(decal) = &mut entity.decal {
+            crate::dress::take_strip(decal, input.lib, &input.project.trims);
+        }
         Some(Ok(DecalDrop {
-            entity: crate::dress::projector(material, at, hit.normal),
+            entity,
             on: item.name.clone(),
             make_static,
         }))

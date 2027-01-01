@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::MeshData;
 use trino_asset_pipeline::products::{
     self, Edit, GenModel, Kind, Products, Request, SourceMeshes, Stages, World,
 };
+use trino_asset_pipeline::{Manifest, Platform};
 use trino_core::{DrawFlags, Vec3};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
@@ -868,4 +868,52 @@ fn a_decal_carries_its_materials_maps() {
     assert_eq!(again.nodes, pc.out.nodes);
     let n64 = made_for(dir.path(), &scene, Target::N64);
     assert_eq!(n64.out.nodes[0].surface, None);
+}
+
+/// The six starter marks (`assets/trims/decals.trim.ron`): the layout's check
+/// passes on every platform, and each sheet has the six marks, clear at the
+/// strip's edges, so no decal of a whole strip shows one.
+#[test]
+fn the_starter_marks_are_a_trim_with_clear_edges() {
+    use trino_asset_pipeline::trim::{View, check};
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for platform in [Platform::Pc, Platform::N64, Platform::N3ds, Platform::Web] {
+        let report = check(&root, platform, View::default());
+        let said = |m: &&String| m.contains("trim `decals`");
+        let errors: Vec<_> = report.errors.iter().filter(said).collect();
+        assert!(errors.is_empty(), "{platform:?}: {errors:?}");
+    }
+    let sheet = root.join("assets/shared/sprites/decal_marks.png");
+    let file = std::io::BufReader::new(std::fs::File::open(sheet).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut pixels = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut pixels).unwrap();
+    let (w, h) = (info.width as usize, info.height as usize);
+    assert_eq!((w, h, info.color_type), (1024, 2048, png::ColorType::Rgba));
+    let alpha = |x: usize, y: usize| pixels[(y * w + x) * 4 + 3];
+    for (y, rows) in [
+        (0, 512),
+        (512, 384),
+        (896, 384),
+        (1280, 256),
+        (1536, 256),
+        (1792, 256),
+    ] {
+        let marked = (y..y + rows).any(|row| (0..w).any(|x| alpha(x, row) > 128));
+        assert!(marked, "no mark in the strip at {y}");
+        for row in y..y + rows {
+            assert_eq!(
+                (alpha(0, row), alpha(w - 1, row)),
+                (0, 0),
+                "sides, row {row}"
+            );
+        }
+        for x in 0..w {
+            assert_eq!(
+                (alpha(x, y), alpha(x, y + rows - 1)),
+                (0, 0),
+                "ends, column {x}"
+            );
+        }
+    }
 }

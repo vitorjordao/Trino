@@ -4,6 +4,7 @@
 use trino_core::render3d::{Mesh, POSE_JOINTS};
 use trino_core::{AnimRef, Mat34, SubmeshSurface, Vec3};
 use trino_scene::art::DecalDef;
+use trino_scene::trim::{Strip, TrimLayout};
 use trino_scene::{Entity, Library, ModelComponent, Override, Scene, Variant};
 
 /// Whose model a material goes on.
@@ -342,6 +343,33 @@ pub(crate) fn new_decal(material: &str) -> DecalDef {
         on: Vec::new(),
         rect: None,
     }
+}
+
+/// A mark of a trim sheet takes its strip: a material `<name>-<strip>` whose
+/// texture is a sheet of a layout with that strip. The rect is the strip and
+/// the box as long and as high as the strip is on the sheet. Any other
+/// material leaves the decal as it is.
+pub(crate) fn take_strip(decal: &mut DecalDef, lib: &Library, trims: &[(String, TrimLayout)]) {
+    let material = lib.materials.get(&decal.material);
+    let Some(texture) = material.and_then(|m| m.texture.as_deref()) else {
+        return;
+    };
+    let named = |s: &&Strip| {
+        let rest = decal.material.strip_suffix(s.name.as_str());
+        rest.is_some_and(|r| r.ends_with('-'))
+    };
+    let sheets = trims.iter().filter(|(_, l)| l.sheet_of(texture).is_some());
+    let found = sheets
+        .flat_map(|(_, l)| l.strips.iter().map(move |s| (l, s)))
+        .find(|(_, s)| named(s));
+    let Some((layout, strip)) = found else {
+        return;
+    };
+    let (w, h) = layout.size;
+    let v = |y: u32| y as f32 / h as f32;
+    decal.rect = Some([0.0, v(strip.y), 1.0, v(strip.y + strip.h)]);
+    let metres = |texels: u32| texels as f32 / layout.density;
+    decal.size = [metres(w), metres(strip.h), decal.size[2]];
 }
 
 /// Where the ray meets what is drawn of a mesh: the distance and the submesh.
@@ -742,6 +770,33 @@ mod tests {
 
     /// Of the faces under the pointer the nearest one is meant, wherever it is
     /// in the file.
+    /// The starter marks (issue #373): a mark's material takes its strip of
+    /// the sheet, in the strip's own shape.
+    #[test]
+    fn a_mark_of_a_trim_sheet_takes_its_strip() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = Library::load(&root);
+        let (trims, errors) = trino_scene::trim::load_layouts(&root);
+        assert!(errors.is_empty(), "{errors:?}");
+        for (name, v, size) in [
+            ("leak", [0.0, 0.25], [2.0, 1.0]),
+            ("damp", [0.25, 0.4375], [2.0, 0.75]),
+            ("soot", [0.4375, 0.625], [2.0, 0.75]),
+            ("crack", [0.625, 0.75], [2.0, 0.5]),
+            ("moss", [0.75, 0.875], [2.0, 0.5]),
+            ("wear", [0.875, 1.0], [2.0, 0.5]),
+        ] {
+            let mut decal = new_decal(&format!("materials/decal-{name}"));
+            take_strip(&mut decal, &lib, &trims);
+            assert_eq!(decal.rect, Some([0.0, v[0], 1.0, v[1]]), "{name}");
+            assert_eq!(decal.size, [size[0], size[1], 0.5], "{name}");
+        }
+        // A material of no sheet stays as it was.
+        let mut plain = new_decal("materials/grime");
+        take_strip(&mut plain, &lib, &trims);
+        assert_eq!(plain, new_decal("materials/grime"));
+    }
+
     #[test]
     fn a_dropped_projector_looks_into_the_face() {
         let (up, side) = (Vec3::new(0.0, 1.0, 0.0), Vec3::new(1.0, 0.0, 0.0));

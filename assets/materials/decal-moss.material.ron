@@ -1,0 +1,9 @@
+// The starter moss mark (issue #373): the `moss` strip of
+// assets/trims/decals.trim.ron. On a decal:
+// rect: (0.0, 0.75, 1.0, 0.875), size: (2.0, 0.5, 0.3).
+(
+    version: 1,
+    texture: Some("sprites/decal_marks"),
+    maps: (normal: "sprites/decal_marks_n"),
+    decal: true,
+)

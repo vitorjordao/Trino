@@ -7,6 +7,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::Platform;
+
 /// The keys `set` accepts, with what each takes.
 pub const KEYS: [(&str, &str); 10] = [
     (
@@ -59,6 +61,27 @@ pub struct Ship {
 
 pub fn path(root: &Path) -> PathBuf {
     root.join("trino.toml")
+}
+
+/// The platforms the project at `root` builds: `trino.toml [project]
+/// platforms`, and pc, n64 and 3ds without that field. A folder with no
+/// `trino.toml` (the engine's own), or one that says nothing readable, is
+/// held to all of them.
+pub fn built_platforms(root: &Path) -> Vec<Platform> {
+    let Ok(ship) = std::fs::read_to_string(path(root))
+        .and_then(|t| Ship::parse(&t).map_err(std::io::Error::other))
+    else {
+        return Platform::ALL.to_vec();
+    };
+    let listed = |p: &Platform| match ship.platforms.is_empty() {
+        true => *p != Platform::Web,
+        false => ship.platforms.iter().any(|n| n == p.key()),
+    };
+    let built: Vec<Platform> = Platform::ALL.into_iter().filter(listed).collect();
+    match built.is_empty() {
+        true => Platform::ALL.to_vec(),
+        false => built,
+    }
 }
 
 impl Ship {

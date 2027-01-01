@@ -7010,3 +7010,67 @@ fn animation_helpers_and_springs_controls_and_layout() {
         leave_temp_project(&repo);
     }
 }
+
+/// Issue #381: a window nobody touches showed a file changed on disk only at
+/// its next input. The watcher's thread asks for the frame itself, and the
+/// editor stays idle until then.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn an_outside_write_wakes_the_idle_window() {
+    use std::time::{Duration, Instant};
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    for dir in ["assets", "scenes"] {
+        std::fs::create_dir_all(root.join(dir)).unwrap();
+    }
+    std::fs::write(root.join("assets/manifest.toml"), "version = 1\n").unwrap();
+    let scene = |name: &str| format!(r#"(version: 11, name: "one", entities: [(name: "{name}")])"#);
+    std::fs::write(root.join("scenes/one.scene.ron"), scene("before")).unwrap();
+    let back = std::env::current_dir().unwrap();
+    std::env::set_current_dir(root).unwrap();
+    // SAFETY: --ignored --test-threads=1 only (module docs).
+    unsafe { std::env::set_var("TRINO_EDITOR_SCENE", "scenes/one.scene.ron") };
+
+    let built = std::panic::catch_unwind(|| {
+        Harness::builder()
+            .with_size(egui::vec2(1600.0, 1000.0))
+            .wgpu()
+            .build_eframe(|cc| App::new(cc))
+    });
+    let mut h = match built {
+        Ok(h) => h,
+        Err(e) => {
+            leave_temp_project(&back);
+            assert!(
+                std::env::var("TRINO_REQUIRE_GPU").is_err(),
+                "TRINO_REQUIRE_GPU set but the editor could not start"
+            );
+            eprintln!("skipping editor UI test (no GPU adapter): {e:?}");
+            return;
+        }
+    };
+    // Frames until it asks for none: the window is idle.
+    let started = Instant::now();
+    loop {
+        h.step();
+        std::thread::sleep(Duration::from_millis(20));
+        if !h.ctx.has_requested_repaint() {
+            break;
+        }
+        assert!(started.elapsed() < Duration::from_secs(60), "never idle");
+    }
+
+    std::fs::write("scenes/one.scene.ron", scene("after")).unwrap();
+    // No frame is drawn meanwhile: only another thread can ask for one.
+    let written = Instant::now();
+    while !h.ctx.has_requested_repaint() {
+        assert!(
+            written.elapsed() < Duration::from_secs(10),
+            "nobody asked for a frame"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    h.run_steps(2);
+    assert_eq!(h.state().doc.scene.entities[0].name, "after");
+    leave_temp_project(&back);
+}

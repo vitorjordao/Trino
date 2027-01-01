@@ -256,6 +256,8 @@ pub const VIEW_INFO: [DebugViewInfo; 14] = [
         "The samples of the height a parallax's march took, none where none runs",
         false,
         ViewKind::Count(32),
+    ),
+    row(
         DebugView::Density,
         "density",
         "Texel density",

@@ -1,0 +1,1369 @@
+//! The sun's map in cascades on the PC (ADR 0135, issue #379): a 220 m
+//! street with a 10 cm beam near the camera and a tower 150 m away. The
+//! GPU against the core's reference (`CascadeLookup`), a pan without
+//! crawling, no seam where the maps meet, the kept maps, both T&L paths,
+//! the linear tier, MSAA, the warm-up, and one cascade as one map.
+//! Golden: `tests/golden/pc/cascades_street.png` (`cargo xtask test
+//! --bless`).
+//!
+//! `TRINO_SHADOW_SHOTS=<dir>` also writes the frames, for review.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use trino_asset_pipeline::{Pivot, Primitive, Shape};
+use trino_core::lamp_shadow::LightShadow;
+use trino_core::lit::{LinearLight, ShadowLookup};
+use trino_core::render3d::{Camera3, Light};
+use trino_core::shadow::{box_fit, caster_sphere, light_axes};
+use trino_core::shadow_cascades::{CascadeLookup, MAX_CASCADES, Splits};
+use trino_core::{
+    Color, DynVertex, DynamicMesh, LinearPasses, LocalLight, Material, ModelId, ModelParams,
+    PrecompileRequest, Renderer, ShadowCast, ShadowSettings, SpriteId, TextureImage, Transform3,
+    Vec2, Vec3, math3d, math3d::Mat34,
+};
+use trino_platform_pc::{PcRenderer, ShadowView, SimProfile};
+
+/// One GPU test at a time in this binary (see `local_lights.rs`).
+static GPU: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn gpu() -> std::sync::MutexGuard<'static, ()> {
+    GPU.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn headless() -> Option<PcRenderer> {
+    match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            if std::env::var("TRINO_REQUIRE_GPU").is_ok() {
+                panic!("TRINO_REQUIRE_GPU set but no adapter: {e}");
+            }
+            eprintln!("skipping: no GPU adapter ({e})");
+            None
+        }
+    }
+}
+
+// --- the street ---------------------------------------------------------------
+
+/// A box of the street, by its corners.
+#[derive(Clone, Copy)]
+struct Block {
+    min: Vec3,
+    max: Vec3,
+    color: [u8; 4],
+    casts: bool,
+}
+
+impl Block {
+    fn new(center: [f32; 3], size: [f32; 3], color: [u8; 4], casts: bool) -> Block {
+        let c = Vec3::new(center[0], center[1], center[2]);
+        let half = Vec3::new(size[0], size[1], size[2]) * 0.5;
+        Block {
+            min: c - half,
+            max: c + half,
+            color,
+            casts,
+        }
+    }
+
+    fn size(&self) -> [f32; 3] {
+        let s = self.max - self.min;
+        [s.x, s.y, s.z]
+    }
+
+    fn center(&self) -> Vec3 {
+        (self.min + self.max) * 0.5
+    }
+
+    /// Where the ray enters: the distance along `d` and the face's normal.
+    fn hit(&self, o: Vec3, d: Vec3) -> Option<(f32, Vec3)> {
+        let (o, d) = ([o.x, o.y, o.z], [d.x, d.y, d.z]);
+        let (lo, hi) = (
+            [self.min.x, self.min.y, self.min.z],
+            [self.max.x, self.max.y, self.max.z],
+        );
+        let (mut near, mut far, mut axis) = (f32::MIN, f32::MAX, 0);
+        for i in 0..3 {
+            if d[i].abs() < 1e-9 {
+                if o[i] < lo[i] || o[i] > hi[i] {
+                    return None;
+                }
+                continue;
+            }
+            let (a, b) = ((lo[i] - o[i]) / d[i], (hi[i] - o[i]) / d[i]);
+            if a.min(b) > near {
+                (near, axis) = (a.min(b), i);
+            }
+            far = far.min(a.max(b));
+        }
+        let mut n = [0.0; 3];
+        n[axis] = -d[axis].signum();
+        (near <= far && far > 0.0).then_some((near, Vec3::new(n[0], n[1], n[2])))
+    }
+}
+
+const GROUND: [u8; 4] = [210, 200, 175, 255];
+const STONE: [u8; 4] = [170, 120, 100, 255];
+
+/// The beam's middle: 5 m in front of the eye, 1.2 m up.
+const BEAM: [f32; 3] = [0.0, 1.2, 3.0];
+/// The tower's foot, 150 m from the eye.
+const TOWER_Z: f32 = 148.0;
+/// The wall behind the tower, that takes its shadow: its front face.
+const WALL_Z: f32 = 150.5;
+
+/// The ground (10 cm thick per meter of street is far under a texel, so one
+/// box), the beam, posts every 12 m on both sides, the tower and the wall.
+fn street() -> Vec<Block> {
+    let mut out = vec![
+        Block::new([0.0, -0.5, 95.0], [30.0, 1.0, 210.0], GROUND, false),
+        Block::new(BEAM, [3.0, 0.1, 0.1], STONE, true),
+        Block::new([0.0, 5.0, TOWER_Z], [3.0, 10.0, 3.0], STONE, true),
+        Block::new([5.5, 5.0, WALL_Z + 0.25], [9.0, 10.0, 0.5], GROUND, false),
+    ];
+    for i in 0..11 {
+        let z = 9.0 + 12.0 * i as f32;
+        for x in [-6.0, 6.0] {
+            out.push(Block::new([x, 1.5, z], [0.4, 3.0, 0.4], STONE, true));
+        }
+    }
+    out
+}
+
+/// A person's height and a half, looking down the street: the beam and its
+/// shadow are on screen.
+const CAMERA: Camera3 = Camera3 {
+    eye: Vec3::new(0.0, 3.0, -2.0),
+    target: Vec3::new(0.0, 1.0, 22.0),
+    fov_y: 55.0 * core::f32::consts::PI / 180.0,
+    ..Camera3::DEFAULT
+};
+
+fn sun(dir: [f32; 3]) -> Light {
+    Light {
+        dir: Vec3::new(dir[0], dir[1], dir[2]),
+        ambient: 0.45,
+        color: Color::rgb(255, 246, 228),
+        ambient_color: Color::rgb(190, 205, 240),
+        fog: trino_core::Fog::NONE,
+        ..Light::DEFAULT
+    }
+}
+
+const SUN: [f32; 3] = [0.35, -0.8, 0.45];
+
+fn settings(cascades: u8) -> ShadowSettings {
+    ShadowSettings {
+        distance: 220.0,
+        color: Color::rgba(0, 0, 0, 200),
+        cascades,
+        ..ShadowSettings::DEFAULT
+    }
+}
+
+fn model(i: usize) -> ModelId {
+    ModelId(0x6000 + i as u32)
+}
+
+fn upload(r: &mut PcRenderer, blocks: &[Block]) {
+    for (i, b) in blocks.iter().enumerate() {
+        let mesh = Primitive {
+            shape: Shape::Box { size: b.size() },
+            color: b.color,
+            pivot: Pivot::Center,
+            ..Primitive::default()
+        }
+        .build()
+        .encode()
+        .unwrap();
+        r.upload_mesh(model(i), mesh);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Shot<'a> {
+    camera: Camera3,
+    sun: [f32; 3],
+    shadows: Option<&'a ShadowSettings>,
+    linear: bool,
+    /// Lamps that light and cast (the linear tier).
+    lamps: &'a [LocalLight],
+}
+
+impl<'a> Shot<'a> {
+    fn with(shadows: Option<&'a ShadowSettings>) -> Shot<'a> {
+        Shot {
+            camera: CAMERA,
+            sun: SUN,
+            shadows,
+            linear: false,
+            lamps: &[],
+        }
+    }
+}
+
+fn draw(r: &mut PcRenderer, blocks: &[Block], s: Shot<'_>) {
+    r.begin_frame(Color::rgb(140, 175, 220));
+    r.set_camera(&s.camera);
+    r.set_light(&sun(s.sun));
+    r.set_shadows(s.shadows);
+    if s.linear {
+        r.set_linear_light(Some(&LinearLight::DEFAULT));
+    }
+    if !s.lamps.is_empty() {
+        r.set_local_lights(s.lamps);
+        let marks: Vec<LightShadow> = s.lamps.iter().map(LightShadow::of).collect();
+        r.set_light_shadows(&marks);
+    }
+    for (i, b) in blocks.iter().enumerate() {
+        let shadow = if b.casts {
+            ShadowCast::Mesh
+        } else {
+            ShadowCast::None
+        };
+        let at = Transform3 {
+            position: b.center(),
+            ..Default::default()
+        };
+        let params = ModelParams {
+            shadow,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model(model(i), &at, Material::VertexLit, &params);
+    }
+    r.end_frame();
+}
+
+fn frame(r: &mut PcRenderer, blocks: &[Block], s: Shot<'_>) -> Vec<u8> {
+    draw(r, blocks, s);
+    r.read_offscreen()
+}
+
+fn shot_out(r: &PcRenderer, img: &[u8], name: &str) {
+    let Ok(dir) = std::env::var("TRINO_SHADOW_SHOTS") else {
+        return;
+    };
+    let (w, h) = r.internal_size();
+    save_png(&PathBuf::from(dir).join(format!("{name}.png")), img, w, h);
+}
+
+fn save_png(path: &std::path::Path, img: &[u8], w: u32, h: u32) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let file = std::fs::File::create(path).unwrap();
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    enc.write_header().unwrap().write_image_data(img).unwrap();
+}
+
+fn golden(r: &PcRenderer, img: &[u8], name: &str) {
+    let (w, h) = r.internal_size();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/pc")
+        .join(format!("{name}.png"));
+    if std::env::var("TRINO_BLESS").is_ok() {
+        save_png(&path, img, w, h);
+        return;
+    }
+    let file = std::io::BufReader::new(
+        std::fs::File::open(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+    );
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!((info.width, info.height), (w, h), "{name}");
+    // (A GPU's edges differ a little; a shadow that moved does not.)
+    let far = img
+        .chunks_exact(4)
+        .zip(buf.chunks_exact(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
+        .count();
+    let limit = (w * h) as usize / 200;
+    assert!(far <= limit, "{name}: {far} pixels differ (limit {limit})");
+}
+
+// --- geometry -----------------------------------------------------------------
+
+/// The renderer's focal length (the core's sine and cosine).
+fn focal(camera: &Camera3, h: u32) -> f32 {
+    let half = camera.fov_y * 0.5;
+    math3d::cos(half) / math3d::sin(half) * h as f32 * 0.5
+}
+
+/// The block and point each pixel shows, with its normal and view depth.
+struct Seen {
+    block: usize,
+    pos: Vec3,
+    n: Vec3,
+    z: f32,
+}
+
+fn seen(camera: &Camera3, (w, h): (u32, u32), blocks: &[Block]) -> Vec<Option<Seen>> {
+    let view = camera.view().m;
+    let focal = focal(camera, h);
+    let axis = |i: usize| Vec3::new(view[i][0], view[i][1], view[i][2]);
+    let mut out = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let d = axis(0) * ((x as f32 + 0.5 - w as f32 * 0.5) / focal)
+                + axis(1) * (-(y as f32 + 0.5 - h as f32 * 0.5) / focal)
+                + axis(2);
+            out.push(
+                blocks
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, b)| b.hit(camera.eye, d).map(|(t, n)| (i, t, n)))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    .map(|(block, t, n)| Seen {
+                        block,
+                        pos: camera.eye + d * t,
+                        n,
+                        z: t,
+                    }),
+            );
+        }
+    }
+    out
+}
+
+/// The pixel of world point `p`.
+fn project(camera: &Camera3, (w, h): (u32, u32), p: Vec3) -> (u32, u32) {
+    let v = camera.view().transform_point(p);
+    let f = focal(camera, h);
+    let x = w as f32 * 0.5 + v.x * f / v.z;
+    let y = h as f32 * 0.5 - v.y * f / v.z;
+    (x as u32, y as u32)
+}
+
+fn luma(p: &[u8]) -> f32 {
+    0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32
+}
+
+/// How much darker than `lit` the point shows in `img`, 0..1 of what the
+/// shadow color takes away.
+fn shade(r: &PcRenderer, camera: &Camera3, lit: &[u8], img: &[u8], p: Vec3) -> f32 {
+    let (w, h) = r.internal_size();
+    let (x, y) = project(camera, (w, h), p);
+    assert!(x < w && y < h, "{p:?} off screen");
+    let i = ((y * w + x) * 4) as usize;
+    (1.0 - luma(&img[i..i + 4]) / luma(&lit[i..i + 4])) / (200.0 / 255.0)
+}
+
+/// Where a point of a caster's shadow falls on the ground.
+fn on_ground(p: Vec3, dir: [f32; 3]) -> Vec3 {
+    let d = Vec3::new(dir[0], dir[1], dir[2]);
+    p + d * (p.y / -d.y)
+}
+
+// --- the reference ------------------------------------------------------------
+
+/// The shadows the core predicts for `shot`: each receiver pixel's expected
+/// color and how many pixels are left out (a caster's edge crosses a texel
+/// the rasterizer may round either way, or an outline).
+fn reference(
+    r: &mut PcRenderer,
+    blocks: &[Block],
+    camera: &Camera3,
+    dir: [f32; 3],
+    s: &ShadowSettings,
+    lit: &[u8],
+) -> (Vec<Option<[f32; 3]>>, u32) {
+    let (w, h) = r.internal_size();
+    let light = Vec3::new(dir[0], dir[1], dir[2]).normalized();
+    let mut spheres = Vec::new();
+    for (i, b) in blocks.iter().enumerate().filter(|(_, b)| b.casts) {
+        let at = Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 1.0),
+            b.center(),
+        );
+        r.inspect_model(model(i), &mut |m| {
+            spheres.push(caster_sphere(m.bounds(), &at));
+        });
+    }
+    let tile = 2048u32;
+    let aspect = w as f32 / h as f32;
+    let splits = Splits::new(
+        camera.near_plane(),
+        s.distance,
+        s.cascade_count(0),
+        s.split_factor(),
+    );
+    let axes = light_axes(light).unwrap();
+    let fits: Vec<_> = (0..splits.count)
+        .map(|i| {
+            let (c, radius) = splits.sphere(camera, aspect, i);
+            box_fit(axes, c, radius * splits.margin(i), tile as u16, &spheres)
+        })
+        .collect();
+    let look = CascadeLookup {
+        splits,
+        look: core::array::from_fn(|i| {
+            let fit = &fits[i.min(fits.len() - 1)];
+            ShadowLookup::new(fit, tile, s.softness, 3, s.distance)
+        }),
+    };
+    let casters: Vec<Block> = blocks.iter().copied().filter(|b| b.casts).collect();
+    let cache: RefCell<HashMap<(usize, i32, i32), (f32, bool)>> = RefCell::default();
+    let tie = Cell::new(false);
+    let depth = |c: usize, x: i32, y: i32| {
+        let (d, tied) = *cache.borrow_mut().entry((c, x, y)).or_insert_with(|| {
+            let fit = &fits[c];
+            let m = &fit.matrix.m;
+            let row = |i: usize| Vec3::new(m[i][0], m[i][1], m[i][2]);
+            // The world point at map depth 0 under a texel's center.
+            let near = |x: f32, y: f32| {
+                let mx = (x + 0.5) / tile as f32 * 2.0 - 1.0;
+                let my = 1.0 - (y + 0.5) / tile as f32 * 2.0;
+                [mx, my, 0.0]
+                    .iter()
+                    .enumerate()
+                    .fold(Vec3::ZERO, |p, (i, v)| {
+                        p + row(i) * ((v - m[i][3]) / row(i).dot(row(i)))
+                    })
+            };
+            let o = near(x as f32, y as f32);
+            let e = 1.0 / 128.0;
+            let tied = casters.iter().any(|b| {
+                let covers = |dx: f32, dy: f32| {
+                    b.hit(near(x as f32 + dx * e, y as f32 + dy * e), light)
+                        .is_some()
+                };
+                let c = covers(-1.0, -1.0);
+                [(1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)]
+                    .iter()
+                    .any(|(dx, dy)| covers(*dx, *dy) != c)
+            });
+            // The pipeline's slope bias on top.
+            let d = casters
+                .iter()
+                .filter_map(|b| {
+                    let (t, n) = b.hit(o, light)?;
+                    let face = o + light * t;
+                    let plane = |o: Vec3| (face - o).dot(n) / light.dot(n);
+                    let slope = (plane(near(x as f32 + 1.0, y as f32)) - t)
+                        .abs()
+                        .max((plane(near(x as f32, y as f32 + 1.0)) - t).abs());
+                    Some((t + 1.5 * slope) / fit.depth)
+                })
+                .fold(1.0, f32::min);
+            (d, tied)
+        });
+        tie.set(tie.get() || tied);
+        d
+    };
+    let hits = seen(camera, (w, h), blocks);
+    let mut want = vec![None; hits.len()];
+    let mut left_out = 0;
+    for y in 1..h - 1 {
+        for x in 1..w - 1 {
+            let at = (y * w + x) as usize;
+            let Some(p) = &hits[at] else { continue };
+            if blocks[p.block].casts {
+                continue;
+            }
+            // (The composite rebuilds the normal from the neighbors' depths.)
+            let same = [at - 1, at + 1, at - w as usize, at + w as usize]
+                .iter()
+                .all(|&q| {
+                    (hits[q].as_ref()).is_some_and(|q| q.block == p.block && q.n.dot(p.n) > 0.9)
+                });
+            tie.set(false);
+            let vis = look.visibility(
+                p.pos,
+                p.n,
+                light * -1.0,
+                p.z,
+                s.color.a as f32 / 255.0,
+                &depth,
+            );
+            if !same || tie.get() {
+                left_out += 1;
+                continue;
+            }
+            let i = at * 4;
+            want[at] = Some([0, 1, 2].map(|c| lit[i + c] as f32 * vis));
+        }
+    }
+    (want, left_out)
+}
+
+/// Pixels farther than `tolerance` from the reference, and how many were
+/// compared and shadowed.
+fn compare(img: &[u8], want: &[Option<[f32; 3]>], lit: &[u8], tolerance: f32) -> (u32, u32, u32) {
+    let (mut far, mut compared, mut shadowed) = (0, 0, 0);
+    for (i, want) in want.iter().enumerate() {
+        let Some(want) = want else { continue };
+        compared += 1;
+        shadowed += (want[0] < lit[i * 4] as f32 - 8.0) as u32;
+        let off = (0..3).any(|c| (img[i * 4 + c] as f32 - want[c]).abs() > tolerance);
+        far += off as u32;
+    }
+    (far, compared, shadowed)
+}
+
+// --- the tests ------------------------------------------------------------------
+
+#[test]
+fn the_street_is_the_core_s_cascades_on_both_tnl_paths() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let lit = frame(&mut r, &blocks, Shot::with(None));
+    let s = settings(3);
+    let mut frames = Vec::new();
+    for hw in [true, false] {
+        r.set_hw_tnl(hw);
+        // (A frame of one map lets the atlas go: every map is drawn anew.)
+        frame(&mut r, &blocks, Shot::with(Some(&settings(1))));
+        let img = frame(&mut r, &blocks, Shot::with(Some(&s)));
+        let times = r.frame_times();
+        assert_eq!((times.cascades_drawn, times.cascades_kept), (3, 0));
+        let (want, left_out) = reference(&mut r, &blocks, &CAMERA, SUN, &s, &lit);
+        let (far, compared, shadowed) = compare(&img, &want, &lit, 2.0);
+        eprintln!(
+            "hw tnl {hw}: {compared} compared, {shadowed} shadowed, {left_out} left out, {far} \
+             past 2/255"
+        );
+        shot_out(&r, &img, &format!("cascades_street_hw{}", hw as u8));
+        assert!(shadowed > 500, "{shadowed} shadowed pixels");
+        assert!(far * 1000 <= compared, "{far} of {compared} past 2/255");
+        frames.push(img);
+    }
+    r.set_hw_tnl(true);
+    let differ = frames[0]
+        .chunks_exact(4)
+        .zip(frames[1].chunks_exact(4))
+        .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 2))
+        .count();
+    assert!(differ * 200 <= frames[0].len() / 4, "{differ} differ");
+    golden(&r, &frames[0], "cascades_street");
+}
+
+/// The beam's shadow, a few texels of the first map wide, is whole: dark all
+/// along, lit on both sides. The tower's, 150 m away, falls on the wall.
+#[test]
+fn a_thin_beam_and_a_far_tower_both_cast() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let lit = frame(&mut r, &blocks, Shot::with(None));
+    for cascades in [1u8, 3] {
+        let s = settings(cascades);
+        let img = frame(&mut r, &blocks, Shot::with(Some(&s)));
+        shot_out(&r, &img, &format!("cascades_beam_{cascades}"));
+        // Along the beam's shadow: its bottom and far faces give its width.
+        let row: Vec<f32> = (0..40)
+            .map(|i| {
+                let x = -1.3 + 2.6 * i as f32 / 39.0;
+                let p = on_ground(Vec3::new(x, BEAM[1], BEAM[2]), SUN);
+                shade(&r, &CAMERA, &lit, &img, p)
+            })
+            .collect();
+        let dark = row.iter().filter(|s| **s > 0.6).count();
+        eprintln!("{cascades} cascades: beam {dark}/40 dark, {row:.2?}");
+        if cascades == 1 {
+            continue;
+        }
+        assert_eq!(dark, 40, "the beam's shadow is broken: {row:?}");
+        for dz in [-0.45, 0.45] {
+            let p = on_ground(Vec3::new(0.0, BEAM[1], BEAM[2]), SUN) + Vec3::new(0.0, 0.0, dz);
+            let s = shade(&r, &CAMERA, &lit, &img, p);
+            assert!(s < 0.05, "beside the beam's shadow: {s}");
+        }
+        // The tower's shadow on the wall: a point its left half covers,
+        // seen past the tower's right side, and one past it.
+        let dir = Vec3::new(SUN[0], SUN[1], SUN[2]);
+        let t = (WALL_Z - TOWER_Z) / dir.z;
+        let cast = |x: f32, y: f32| Vec3::new(x, y, TOWER_Z) + dir * t;
+        let inside = cast(0.9, 7.0);
+        let beside = inside + Vec3::new(2.5, 0.0, 0.0);
+        let (a, b) = (
+            shade(&r, &CAMERA, &lit, &img, inside),
+            shade(&r, &CAMERA, &lit, &img, beside),
+        );
+        assert!(
+            a > 0.9 && b < 0.05,
+            "the tower at 150 m: {a} in, {b} past it"
+        );
+    }
+}
+
+/// A camera sliding sideways past a wall facing it, one pixel a step: the
+/// wall's shadows move a pixel a step and keep their edges.
+#[test]
+fn a_slow_pan_does_not_crawl() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let (w, h) = r.internal_size();
+    let depth = 24.0;
+    let camera = |x: f32| Camera3 {
+        eye: Vec3::new(x, 4.0, 0.0),
+        target: Vec3::new(x, 4.0, depth),
+        ..CAMERA
+    };
+    let mut blocks = vec![Block::new(
+        [0.0, 5.0, depth + 0.5],
+        [60.0, 12.0, 1.0],
+        GROUND,
+        false,
+    )];
+    // Beams and posts in front of the wall, out of the picture's top.
+    for i in -8..=8 {
+        let x = i as f32 * 2.3;
+        blocks.push(Block::new(
+            [x, 9.5 + (i & 1) as f32, depth - 5.0],
+            [0.2, 0.2, 3.0],
+            STONE,
+            true,
+        ));
+        blocks.push(Block::new(
+            [x + 1.0, 9.0, depth - 4.0],
+            [1.3, 0.07, 0.07],
+            STONE,
+            true,
+        ));
+    }
+    upload(&mut r, &blocks);
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let light = [0.15, -0.8, 0.55];
+    let step = depth / focal(&camera(0.0), h);
+    let mut masks: Vec<Vec<u8>> = Vec::new();
+    for k in 0..24 {
+        let c = camera(k as f32 * step);
+        let shot = |shadows| Shot {
+            camera: c,
+            sun: light,
+            shadows,
+            linear: false,
+            lamps: &[],
+        };
+        // (Lit first: the renderer keeps its far maps across it.)
+        let lit = frame(&mut r, &blocks, shot(None));
+        let img = frame(&mut r, &blocks, shot(Some(&s)));
+        if k == 0 {
+            shot_out(&r, &img, "cascades_pan");
+        }
+        masks.push(
+            img.chunks_exact(4)
+                .zip(lit.chunks_exact(4))
+                .map(|(a, b)| (luma(b) - luma(a)).max(0.0) as u8)
+                .collect(),
+        );
+    }
+    // The wall fills the picture below the casters' heights.
+    let (top, bottom) = (h / 4, h - 4);
+    let shadowed = (top..bottom)
+        .flat_map(|y| (0..w).map(move |x| (y * w + x) as usize))
+        .filter(|&i| masks[0][i] > 60)
+        .count();
+    assert!(shadowed > 200, "{shadowed} shadowed pixels on the wall");
+    // Which way the wall slides on screen as the camera moves.
+    let on_wall = Vec3::new(0.0, 4.0, depth);
+    let first = project(&camera(0.0), (w, h), on_wall).0;
+    let later = project(&camera(20.0 * step), (w, h), on_wall).0;
+    let way: i32 = if later < first { 1 } else { -1 };
+    assert!(first.abs_diff(later).abs_diff(20) <= 1, "{first} {later}");
+    let mut worst = (0u32, 0usize);
+    for k in 1..masks.len() {
+        let mut moved = 0;
+        for y in top..bottom {
+            for x in 28..w - 28 {
+                let now = masks[k][(y * w + x) as usize];
+                let from = x.saturating_add_signed(way * k as i32);
+                let was = masks[0][(y * w + from) as usize];
+                moved += (now.abs_diff(was) > 12) as u32;
+            }
+        }
+        worst = worst.max((moved, k));
+    }
+    eprintln!("{shadowed} shadowed, worst step {worst:?}");
+    assert!(
+        worst.0 as usize * 100 <= shadowed,
+        "step {}: {} pixels of the shadow's mask changed",
+        worst.1,
+        worst.0
+    );
+}
+
+/// Under a low sun: open ground stays clean across the splits (no seam, no
+/// acne), and a long shadow runs across them unbroken.
+#[test]
+fn no_seam_where_the_cascades_meet() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = vec![
+        Block::new([0.0, -0.5, 60.0], [60.0, 1.0, 140.0], GROUND, false),
+        // A long thin wall along the street, casting to its right.
+        Block::new([-2.0, 0.75, 40.0], [0.3, 1.5, 76.0], STONE, true),
+    ];
+    upload(&mut r, &blocks);
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 7.0, -2.0),
+        target: Vec3::new(0.0, 0.0, 20.0),
+        ..CAMERA
+    };
+    // 14 degrees above the horizon, across the street.
+    let light = [0.94, -0.25, 0.23];
+    let shot = |shadows| Shot {
+        camera,
+        sun: light,
+        shadows,
+        linear: false,
+        lamps: &[],
+    };
+    let lit = frame(&mut r, &blocks, shot(None));
+    let s = ShadowSettings {
+        distance: 70.0,
+        ..settings(4)
+    };
+    let img = frame(&mut r, &blocks, shot(Some(&s)));
+    shot_out(&r, &img, "cascades_seam");
+    let splits = Splits::new(camera.near_plane(), s.distance, 4, s.split_factor());
+    eprintln!("splits {:?}", &splits.end[..4]);
+    let (w, h) = r.internal_size();
+    let hits = seen(&camera, (w, h), &blocks);
+    // The wall's shadow on the ground: x from its face to its top's.
+    let reach = 1.5 * light[0] / -light[1] - 1.85;
+    let mut acne = 0;
+    let mut open = 0;
+    let mut holes = 0;
+    let mut inside = 0;
+    for (i, p) in hits.iter().enumerate() {
+        let Some(p) = p else { continue };
+        if p.block != 0 || p.z >= 0.75 * s.distance || p.pos.z > 70.0 || p.pos.z < 6.0 {
+            continue;
+        }
+        let dark = (luma(&lit[i * 4..]) - luma(&img[i * 4..])).max(0.0);
+        if p.pos.x > reach + 0.5 {
+            open += 1;
+            acne += (dark > 2.0) as u32;
+        } else if p.pos.x > -1.6 && p.pos.x < reach - 1.5 {
+            // (Under a sun this low the filter's soft edge reaches 1.5
+            // meters on the ground.)
+            inside += 1;
+            holes += (dark < 0.9 * luma(&lit[i * 4..]) * 200.0 / 255.0) as u32;
+        }
+    }
+    eprintln!("open {open} with acne {acne}; shadow {inside} with holes {holes}");
+    assert!(open > 5000 && inside > 2000);
+    assert_eq!((acne, holes), (0, 0));
+}
+
+#[test]
+fn far_maps_are_kept_and_drawn_one_a_frame() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let mut blocks = street();
+    upload(&mut r, &blocks);
+    let s = settings(4);
+    let count = |r: &mut PcRenderer, blocks: &[Block], camera: Camera3| {
+        draw(
+            r,
+            blocks,
+            Shot {
+                camera,
+                ..Shot::with(Some(&s))
+            },
+        );
+        let t = r.frame_times();
+        assert_eq!(t.cascades_drawn + t.cascades_kept, 4);
+        assert_eq!(t.shadow_maps, 1);
+        t.cascades_drawn
+    };
+    assert_eq!(count(&mut r, &blocks, CAMERA), 4);
+    // Standing still: only the nearest.
+    for _ in 0..5 {
+        assert_eq!(count(&mut r, &blocks, CAMERA), 1);
+    }
+    // Walking: at most one far map a frame besides it.
+    let mut most = 0;
+    for i in 1..200 {
+        let d = Vec3::new(0.0, 0.0, i as f32 * 0.12);
+        let camera = Camera3 {
+            eye: CAMERA.eye + d,
+            target: CAMERA.target + d,
+            ..CAMERA
+        };
+        most = most.max(count(&mut r, &blocks, camera));
+    }
+    assert!(most <= 2, "{most} drawn in one frame");
+    // Back, then a caster far away moves: it is drawn again, then kept.
+    for _ in 0..8 {
+        count(&mut r, &blocks, CAMERA);
+    }
+    assert_eq!(count(&mut r, &blocks, CAMERA), 1);
+    let tower = &mut blocks[2];
+    let d = Vec3::new(1.0, 0.0, 0.0);
+    (tower.min, tower.max) = (tower.min + d, tower.max + d);
+    let after: Vec<u32> = (0..6).map(|_| count(&mut r, &blocks, CAMERA)).collect();
+    assert!(
+        after.iter().all(|&n| n <= 2) && after.contains(&2) && after.ends_with(&[1]),
+        "{after:?}"
+    );
+}
+
+#[test]
+fn one_cascade_is_one_map() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let as_before = ShadowSettings {
+        distance: 220.0,
+        color: Color::rgba(0, 0, 0, 200),
+        ..ShadowSettings::DEFAULT
+    };
+    let plain = frame(&mut r, &blocks, Shot::with(Some(&as_before)));
+    // The same through a run of cascades and back.
+    frame(&mut r, &blocks, Shot::with(Some(&settings(3))));
+    let after = frame(&mut r, &blocks, Shot::with(Some(&settings(1))));
+    let t = r.frame_times();
+    assert_eq!((t.cascades_drawn, t.cascades_kept), (0, 0));
+    assert_eq!(plain, after);
+}
+
+/// The linear tier reads the same cascades: its shadows are where the base
+/// tier's are, with and without MSAA.
+#[test]
+fn the_linear_tier_and_msaa_read_the_cascades() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let s = settings(3);
+    for msaa in [false, true] {
+        r.set_msaa(msaa);
+        let mask = |r: &mut PcRenderer, linear: bool| {
+            let shot = |shadows| Shot {
+                linear,
+                ..Shot::with(shadows)
+            };
+            let lit = frame(r, &blocks, shot(None));
+            let img = frame(r, &blocks, shot(Some(&s)));
+            let t = r.frame_times();
+            let maps = t.cascades_drawn + t.cascades_kept;
+            assert_eq!(maps, 3, "linear {linear} msaa {msaa}");
+            shot_out(
+                r,
+                &img,
+                &format!("cascades_linear{}_msaa{}", linear as u8, msaa as u8),
+            );
+            img.chunks_exact(4)
+                .zip(lit.chunks_exact(4))
+                .map(|(a, b)| luma(b) - luma(a) > 12.0)
+                .collect::<Vec<bool>>()
+        };
+        let base = mask(&mut r, false);
+        let linear = mask(&mut r, true);
+        let shadowed = base.iter().filter(|s| **s).count();
+        // The two tiers filter edges their own way: a pixel counts when the
+        // other has its answer nowhere around it.
+        let (w, h) = r.internal_size();
+        let (w, h) = (w as usize, h as usize);
+        let found = |m: &[bool], i: usize, v: bool| {
+            let (x, y) = (i % w, i / w);
+            (y.saturating_sub(1)..=(y + 1).min(h - 1))
+                .any(|y| (x.saturating_sub(1)..=(x + 1).min(w - 1)).any(|x| m[y * w + x] == v))
+        };
+        let differ = (0..w * h)
+            .filter(|&i| !found(&base, i, linear[i]) || !found(&linear, i, base[i]))
+            .count();
+        eprintln!("msaa {msaa}: {shadowed} shadowed, {differ} differ");
+        assert!(shadowed > 500);
+        assert!(differ * 20 <= shadowed, "{differ} of {shadowed}");
+    }
+    r.set_msaa(false);
+}
+
+/// The debug view paints each map's part its own color, and the preset's
+/// count caps the game's.
+#[test]
+fn the_debug_view_colors_the_cascades() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let s = settings(3);
+    let plain = frame(&mut r, &blocks, Shot::with(Some(&s)));
+    r.set_shadow_view(ShadowView::Debug);
+    let debug = frame(&mut r, &blocks, Shot::with(Some(&s)));
+    r.set_shadow_view(ShadowView::Game);
+    shot_out(&r, &debug, "cascades_debug");
+    let dim = r.internal_size();
+    let splits = Splits::new(CAMERA.near_plane(), s.distance, 3, s.split_factor());
+    let mut channels = Vec::new();
+    // A lit ground point in the middle of each map's part.
+    for i in 0..3 {
+        let z = (splits.start[i] + splits.end[i]) * 0.5;
+        let p = Vec3::new(3.0, 0.0, CAMERA.eye.z + z);
+        let (x, y) = project(&CAMERA, dim, p);
+        let at = ((y * dim.0 + x) * 4) as usize;
+        let gain: Vec<i32> = (0..3)
+            .map(|c| debug[at + c] as i32 - plain[at + c] as i32)
+            .collect();
+        channels.push((0..3).max_by_key(|&c| gain[c]).unwrap());
+    }
+    assert_eq!(channels, [0, 1, 2], "red, green, blue");
+    assert_eq!(MAX_CASCADES, 4);
+}
+
+/// The street walked at 1080p with thin casters, posts passing behind the
+/// camera and casting forward, and contact hardening or lamps that cast: the
+/// kept maps show what maps drawn anew show.
+#[test]
+fn a_walk_at_1080p_shows_what_fresh_maps_show() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    let mut blocks = street();
+    // Thin casters: cables over the street and railings beside it.
+    for i in 0..8 {
+        let z = 2.0 + 5.0 * i as f32;
+        blocks.push(Block::new([0.0, 3.4, z], [12.0, 0.06, 0.06], STONE, true));
+        blocks.push(Block::new(
+            [-3.0, 0.5, z + 1.0],
+            [0.08, 1.0, 0.08],
+            STONE,
+            true,
+        ));
+    }
+    for r in [&mut kept, &mut fresh] {
+        r.set_internal_size(1920, 1080);
+        upload(r, &blocks);
+    }
+    let lamps = [
+        LocalLight::point(Vec3::new(-2.0, 2.5, 12.0), Color::rgb(255, 214, 170), 9.0)
+            .with_intensity(3.0),
+        LocalLight::point(Vec3::new(3.0, 2.5, 22.0), Color::rgb(170, 214, 255), 9.0)
+            .with_intensity(3.0),
+    ];
+    let s = ShadowSettings {
+        soft_growth: 0.15,
+        fade_distance: 30.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    for (lamps, linear) in [(&[][..], false), (&lamps[..], true)] {
+        let (mut drawn, mut frames, mut worst, mut faces) = (0, 0, 0, 0);
+        for f in 0..192u32 {
+            // 6 m/s at 60 frames a second.
+            let d = Vec3::new(0.0, 0.0, f as f32 * 0.1);
+            let shot = |shadows| Shot {
+                camera: Camera3 {
+                    eye: CAMERA.eye + d,
+                    target: CAMERA.target + d,
+                    ..CAMERA
+                },
+                linear,
+                lamps,
+                ..Shot::with(shadows)
+            };
+            draw(&mut kept, &blocks, shot(Some(&s)));
+            drawn += kept.frame_times().cascades_drawn;
+            faces += kept.frame_times().lamp_faces;
+            frames += 1;
+            if f % 16 != 15 {
+                continue;
+            }
+            let a = kept.read_offscreen();
+            frame(&mut fresh, &blocks, shot(Some(&one)));
+            let b = frame(&mut fresh, &blocks, shot(Some(&s)));
+            assert_eq!(fresh.frame_times().cascades_drawn, 3);
+            let far = a
+                .chunks_exact(4)
+                .zip(b.chunks_exact(4))
+                .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
+                .count();
+            worst = worst.max(far);
+            if f == 127 {
+                shot_out(&kept, &a, &format!("cascades_walk_linear{}", linear as u8));
+            }
+        }
+        let mean = drawn as f32 / frames as f32;
+        eprintln!("linear {linear}: {mean:.2} maps a frame, worst {worst} pixels past 8/255");
+        assert!(mean < 2.0, "{mean} maps a frame");
+        assert!(lamps.is_empty() || faces > 0, "no lamp cast");
+        assert!(worst * 500 <= 1920 * 1080, "{worst} pixels differ");
+    }
+}
+
+/// A sheet of holes in a far map, and a see-through pane that takes shadows
+/// (the linear tier): the holes cast as holes, new holes reach a kept map,
+/// and the pane is shaded.
+#[test]
+fn cutouts_and_translucent_receivers_read_the_cascades() {
+    let _gpu = gpu();
+    let (Some(mut kept), Some(mut fresh)) = (headless(), headless()) else {
+        return;
+    };
+    const SHEET: ModelId = ModelId(0x6100);
+    const PANE: ModelId = ModelId(0x6101);
+    let holes = SpriteId::from_path("runtime/cascade-holes");
+    let flat = |size: f32, textured: bool| {
+        let v = [(0.0, 0.0), (0.0, 1.0), (1.0, 1.0), (1.0, 0.0)].map(|(a, b)| DynVertex {
+            uv: Vec2::new(a, b),
+            ..DynVertex::new(
+                Vec3::new((a - 0.5) * size, 0.0, (b - 0.5) * size),
+                Vec3::new(0.0, 1.0, 0.0),
+                Color::WHITE,
+            )
+        });
+        let i = [0u16, 1, 2, 0, 2, 3];
+        let mesh = DynamicMesh::new(&v, &i);
+        let mesh = if textured { mesh.textured(holes) } else { mesh };
+        let mut blob = vec![0; mesh.tmdl_len().unwrap()];
+        mesh.write_tmdl(&mut blob).unwrap();
+        blob
+    };
+    // Columns of holes, `bits` of eight open.
+    let write = |r: &mut PcRenderer, bits: u8, version: u64| {
+        let rgba: Vec<u8> = (0..64u32)
+            .flat_map(|k| [90, 160, 60, if bits >> (k % 8) & 1 == 1 { 255 } else { 0 }])
+            .collect();
+        let image = TextureImage {
+            width: 8,
+            height: 8,
+            rgba: &rgba,
+        };
+        r.write_texture(holes, &image, version).unwrap();
+    };
+    let ground = [Block::new(
+        [0.0, -0.5, 30.0],
+        [30.0, 1.0, 70.0],
+        GROUND,
+        false,
+    )];
+    for r in [&mut kept, &mut fresh] {
+        upload(r, &ground);
+        r.upload_mesh(SHEET, flat(4.0, true));
+        r.upload_mesh(PANE, flat(4.0, false));
+        write(r, 0b0000_1111, 1);
+    }
+    let camera = Camera3 {
+        eye: Vec3::new(0.0, 9.0, 0.0),
+        target: Vec3::new(0.0, 0.0, 14.0),
+        ..CAMERA
+    };
+    let at = |x: f32, y: f32, z: f32| {
+        Mat34::from_rotation_scale_translation(
+            Vec3::ZERO,
+            Vec3::new(1.0, 1.0, 1.0),
+            Vec3::new(x, y, z),
+        )
+    };
+    let shot = |r: &mut PcRenderer, s: Option<&ShadowSettings>, linear: bool| {
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&camera);
+        // A low sun across the street: the shadows fall beside the sheets.
+        r.set_light(&sun([1.5, -1.0, 0.0]));
+        r.set_shadows(s);
+        if linear {
+            r.set_linear_light(Some(&LinearLight::DEFAULT));
+            r.set_translucent_shadows(true);
+        }
+        let v = Material::VertexLit;
+        let b = &ground[0];
+        r.draw_model_matrix(
+            model(0),
+            &at(b.center().x, b.center().y, b.center().z),
+            v,
+            &ModelParams::DEFAULT,
+        );
+        r.set_alpha_cutoff(Some(0.5));
+        let leaf = ModelParams {
+            texture: Some(holes),
+            filter: trino_core::TexFilter::Point,
+            shadow: ShadowCast::Mesh,
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(SHEET, &at(-3.0, 4.0, 16.0), v, &leaf);
+        r.set_alpha_cutoff(None);
+        // A glass floor with a solid sheet over it.
+        let solid = ModelParams {
+            shadow: ShadowCast::Mesh,
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(PANE, &at(-9.0, 2.0, 22.0), v, &solid);
+        let glass = ModelParams {
+            tint: Color::rgba(160, 200, 255, 160),
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model_matrix(PANE, &at(-6.0, 0.05, 22.0), v, &glass);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let s = ShadowSettings {
+        distance: 60.0,
+        ..settings(3)
+    };
+    let one = settings(1);
+    let splits = Splits::new(camera.near_plane(), s.distance, 3, s.split_factor());
+    assert!(splits.end[0] < 14.0, "the sheet is past the first map");
+    let (w, h) = kept.internal_size();
+    // Ground points in the sheet's shadow: shaded under a solid column, lit
+    // under a hole.
+    let under = |img: &[u8]| -> Vec<f32> {
+        (0..32)
+            .map(|i| {
+                let x = 1.0 + 4.0 * (i as f32 + 0.5) / 32.0;
+                let (x, y) = project(&camera, (w, h), Vec3::new(x, 0.0, 16.0));
+                luma(&img[((y * w + x) * 4) as usize..])
+            })
+            .collect()
+    };
+    let mut before = Vec::new();
+    for _ in 0..3 {
+        before = shot(&mut kept, Some(&s), false);
+    }
+    write(&mut kept, 0b1010_0101, 2);
+    write(&mut fresh, 0b1010_0101, 2);
+    let mut after = Vec::new();
+    for _ in 0..4 {
+        after = shot(&mut kept, Some(&s), false);
+    }
+    shot(&mut fresh, Some(&one), false);
+    let want = shot(&mut fresh, Some(&s), false);
+    shot_out(&kept, &after, "cascades_cutout");
+    let (a, b, c) = (under(&before), under(&after), under(&want));
+    let moved = a
+        .iter()
+        .zip(&b)
+        .filter(|(a, b)| (**a - **b).abs() > 20.0)
+        .count();
+    let wrong = b
+        .iter()
+        .zip(&c)
+        .filter(|(a, b)| (**a - **b).abs() > 8.0)
+        .count();
+    let spread = |v: &[f32]| {
+        v.iter().fold(0.0f32, |m, &x| m.max(x)) - v.iter().fold(255.0f32, |m, &x| m.min(x))
+    };
+    eprintln!(
+        "cutout: holes {:.0} apart, {moved} changed, {wrong} stale",
+        spread(&b)
+    );
+    assert!(spread(&b) > 40.0, "no hole shows: {b:?}");
+    assert!(
+        moved >= 4,
+        "the new holes did not reach the map: {a:?} {b:?}"
+    );
+    assert_eq!(wrong, 0, "{b:?} {c:?}");
+    // The glass in the solid sheet's shadow.
+    let (x, y) = project(&camera, (w, h), Vec3::new(-6.0, 0.05, 22.0));
+    let i = ((y * w + x) * 4) as usize;
+    let lit = shot(&mut fresh, None, true);
+    let shaded = shot(&mut fresh, Some(&s), true);
+    shot_out(&fresh, &shaded, "cascades_glass");
+    let drop = luma(&lit[i..]) - luma(&shaded[i..]);
+    eprintln!("glass: {drop:.0} darker in shade");
+    assert!(drop > 20.0, "the glass takes no shadow: {drop}");
+}
+
+#[test]
+fn a_warm_up_with_cascades_leaves_nothing_to_compile() {
+    let _gpu = gpu();
+    let Some(mut r) = headless() else { return };
+    let blocks = street();
+    upload(&mut r, &blocks);
+    let status = r.precompile(
+        &PrecompileRequest::EVERYTHING
+            .with_linear(LinearPasses::default())
+            .with_cascades()
+            .blocking(),
+    );
+    assert!(status.is_done() && status.total > 0, "{status:?}");
+    let built = r.pipeline_counts().render_thread;
+    let s = settings(3);
+    for linear in [false, true] {
+        for msaa in [false, true] {
+            r.set_msaa(msaa);
+            let shot = Shot {
+                linear,
+                ..Shot::with(Some(&s))
+            };
+            draw(&mut r, &blocks, shot);
+            assert_eq!(
+                r.frame_times().cascades_drawn + r.frame_times().cascades_kept,
+                3
+            );
+        }
+    }
+    r.set_msaa(false);
+    assert_eq!(
+        r.pipeline_counts().render_thread,
+        built,
+        "compiled during frames"
+    );
+}
+
+// --- the cost -----------------------------------------------------------------
+
+/// A street to time: a block and a round prop every 3 m on both sides, out
+/// to 200 m.
+fn busy_street(r: &mut PcRenderer) -> Vec<(ModelId, Vec3)> {
+    let mesh = |shape, color, pivot| {
+        Primitive {
+            shape,
+            color,
+            pivot,
+            segments: 24,
+            ..Primitive::default()
+        }
+        .build()
+        .encode()
+        .unwrap()
+    };
+    let (ground, block, prop) = (ModelId(0x6100), ModelId(0x6101), ModelId(0x6102));
+    let size = [40.0, 1.0, 220.0];
+    r.upload_mesh(ground, mesh(Shape::Box { size }, GROUND, Pivot::Center));
+    let size = [4.0, 7.0, 2.4];
+    r.upload_mesh(block, mesh(Shape::Box { size }, STONE, Pivot::Bottom));
+    r.upload_mesh(
+        prop,
+        mesh(Shape::Sphere { radius: 0.5 }, STONE, Pivot::Bottom),
+    );
+    let mut out = vec![(ground, Vec3::new(0.0, -0.5, 100.0))];
+    for i in 0..66 {
+        let z = 3.0 * i as f32;
+        for side in [-1.0, 1.0] {
+            out.push((block, Vec3::new(9.0 * side, 0.0, z)));
+            out.push((prop, Vec3::new(4.0 * side, 0.0, z + 1.5)));
+        }
+    }
+    out
+}
+
+/// ```text
+/// cargo test --release -p trino-platform-pc --features trino-core/trace \
+///     --test cascades -- --ignored --nocapture
+/// ```
+/// `TRINO_POWER=low` for the integrated GPU. The shadow's cost by zone, one
+/// map and 2, 3 and 4 cascades, walking and standing, in turns.
+#[test]
+#[ignore = "a measurement: run it by hand, in release"]
+fn cascades_by_zone() {
+    use trino_core::trace::{TracePlatform, track};
+    use trino_platform_pc::trace_host::TraceHost;
+    let _gpu = gpu();
+    if !trino_core::trace::ENABLED {
+        println!("no zones: build with --features trino-core/trace");
+        return;
+    }
+    let Some(mut r) = headless() else { return };
+    r.set_internal_size(1920, 1080);
+    r.set_hw_tnl(true);
+    let street = busy_street(&mut r);
+    println!("{} at 1920x1080", r.adapter_info());
+    const FRAMES: usize = 120;
+    const ROUNDS: usize = 5;
+    let turns: Vec<(u8, bool)> = [1u8, 2, 3, 4]
+        .into_iter()
+        .flat_map(|n| [(n, true), (n, false)])
+        .collect();
+    // Per turn: each frame's zones (ms) and wall time (ms).
+    let mut zones: Vec<Vec<(String, f64)>> = vec![Vec::new(); turns.len()];
+    let mut wall: Vec<Vec<f64>> = vec![Vec::new(); turns.len()];
+    let mut drawn = vec![0u32; turns.len()];
+    for round in 0..ROUNDS {
+        for k in 0..turns.len() {
+            let k = if round % 2 == 0 {
+                k
+            } else {
+                turns.len() - 1 - k
+            };
+            let (cascades, walking) = turns[k];
+            let s = settings(cascades);
+            let lines = std::rc::Rc::new(RefCell::new(String::new()));
+            let sink = lines.clone();
+            let mut host = TraceHost::start(
+                TracePlatform::Pc,
+                "cascades",
+                Box::new(move |l: &str| sink.borrow_mut().push_str(l)),
+            )
+            .expect("the ring installs");
+            for f in 0..FRAMES {
+                // 3 m/s at 60 frames a second.
+                let d = if walking { f as f32 * 0.05 } else { 0.0 };
+                let camera = Camera3 {
+                    eye: Vec3::new(0.0, 1.7, d),
+                    target: Vec3::new(0.0, 1.4, d + 10.0),
+                    fov_y: CAMERA.fov_y,
+                    ..Camera3::DEFAULT
+                };
+                let t0 = std::time::Instant::now();
+                r.begin_frame(Color::rgb(140, 175, 220));
+                r.set_camera(&camera);
+                r.set_light(&sun(SUN));
+                r.set_shadows(Some(&s));
+                for &(id, at) in &street {
+                    let at = Transform3 {
+                        position: at,
+                        ..Default::default()
+                    };
+                    let params = ModelParams {
+                        shadow: if id.0 == 0x6100 {
+                            ShadowCast::None
+                        } else {
+                            ShadowCast::Mesh
+                        },
+                        ..ModelParams::DEFAULT
+                    };
+                    r.draw_model(id, &at, Material::VertexLit, &params);
+                }
+                r.end_frame();
+                r.wait_gpu();
+                // (The first round and each turn's first frames warm up.)
+                if round > 0 && f >= 10 {
+                    wall[k].push(t0.elapsed().as_secs_f64() * 1000.0);
+                    drawn[k] += r.frame_times().cascades_drawn;
+                }
+                host.frame();
+            }
+            host.finish();
+            if round == 0 {
+                continue;
+            }
+            let t = trino_trace::collect(&lines.borrow()).unwrap();
+            let session = t.session("cascades").unwrap();
+            for z in session.zones.iter().filter(|z| z.track == track::GPU) {
+                zones[k].push((session.name_of(z.name).to_string(), z.dur as f64 / 1000.0));
+            }
+        }
+    }
+    println!(
+        "{:<22}{:>10}{:>10}{:>10}{:>10}{:>8}",
+        "ms a frame (mean)", "maps", "apply", "all GPU", "wall p50", "drawn"
+    );
+    for (k, (cascades, walking)) in turns.iter().enumerate() {
+        let frames = wall[k].len() as f64;
+        let sum = |want: &dyn Fn(&str) -> bool| {
+            let total: f64 = zones[k].iter().filter(|z| want(&z.0)).map(|z| z.1).sum();
+            // (The zones of the warm-up frames of each turn are in too.)
+            total / ((ROUNDS - 1) * FRAMES) as f64
+        };
+        wall[k].sort_by(f64::total_cmp);
+        println!(
+            "{:<22}{:>10.3}{:>10.3}{:>10.3}{:>10.3}{:>8.2}",
+            format!(
+                "{cascades} {}",
+                if *walking { "walking" } else { "standing" }
+            ),
+            sum(&|n| n == "sun map" || n.starts_with("cascade ")),
+            sum(&|n| n == "shadow apply"),
+            sum(&|_| true),
+            wall[k][wall[k].len() / 2],
+            drawn[k] as f64 / frames,
+        );
+    }
+}

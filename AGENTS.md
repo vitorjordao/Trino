@@ -2360,7 +2360,8 @@ since #122.
   with `decal: true` dropped on a wall in the editor make a projector. Starter sheet
   `sprites/decals` (`tools/decal_sheet.py`, four strips picked by `rect`), material
   `materials/grime`; self-test step `decals`. Not done: run-time decals, characters,
-  receivers' LODs and surface maps.
+  receivers' LODs and surface maps (the decal's own material's maps go on its mesh, PC and
+  Web, through `GenNode::surface`).
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the

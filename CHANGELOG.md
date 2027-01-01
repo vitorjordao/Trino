@@ -284,6 +284,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Projected decals** ([ADR 0129](docs/adr/0129-projected-decals.md), GitHub #373).
+  `decal: Some((material: "materials/x", size: (w, h, d)))` on an entity cuts the material onto the
+  `static` models inside that box when the scene is resolved: one mesh for each order, material and
+  cell, on every target, with no projection at run time. A `decal: true` material dropped on a wall
+  in the editor makes the entity. Decals born while the game runs and decals on moving things are
+  not there. A scene without `decal` bakes the same bytes.
+
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

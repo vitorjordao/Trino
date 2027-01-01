@@ -604,6 +604,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
             .with(DrawFlags::BLEND)
             .with_order(order);
         let texture = params.texture.map(|t: SpriteId| t.0);
+        let maps = matches!(req.target, Target::Pc | Target::Web);
         let identity = format!("{path}|{}|{order}", cell_name(input, cell));
         let groups_of = super::groups_for(
             req.manifest,
@@ -645,6 +646,8 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) -> Burns {
                 cell,
                 material: Some(path.to_string()),
                 params,
+                // (No console draws a surface with maps.)
+                surface: material.surface().filter(|_| maps),
                 lod: Vec::new(),
                 blob: None,
             });

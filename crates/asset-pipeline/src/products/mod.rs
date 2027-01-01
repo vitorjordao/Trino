@@ -49,7 +49,7 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
-pub const PRODUCTS_VERSION: u32 = 1;
+pub const PRODUCTS_VERSION: u32 = 2;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {
@@ -253,6 +253,8 @@ pub struct GenNode {
     pub cell: u8,
     pub material: Option<String>,
     pub params: ModelParams,
+    /// Its maps and layers (PC, Web), by name: an id is a renderer's own.
+    pub surface: Option<trino_core::Surface>,
     /// `(distance, reach, model)`, the model into [`Products::models`] (`None`
     /// = cull). A level worked out from its error has the reach of its object
     /// ([`LodItem::reach`]), which the picker needs to move it with the lines of
@@ -734,7 +736,7 @@ fn generated(node: &GenNode, model: (ModelId, String), lod: Vec<LodItem>) -> Dra
         surfaces: Vec::new(),
         liquid: None,
         toon: None,
-        surface: None,
+        surface: node.surface,
         sets: Vec::new(),
         alpha_cutoff: None,
         art: None,

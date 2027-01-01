@@ -512,3 +512,26 @@ fn cut_time_on_ten_thousand_entities() {
     );
     assert!(tris > 0);
 }
+
+/// The decal's own maps go on its node where surfaces are drawn with them,
+/// and stay there through the side file of the bake's record.
+#[test]
+fn a_decal_carries_its_materials_maps() {
+    let dir = project();
+    write(
+        dir.path(),
+        "assets/materials/mark.material.ron",
+        "(version: 1, maps: (normal: \"sprites/red\"))",
+    );
+    let mark = decal("mark", [2.0, 2.0, 0.0], [0.0, 0.0], [0.5, 0.5, 0.6], "");
+    let scene = format!("{ROOM}{mark}");
+    let pc = made(dir.path(), &scene);
+    assert_eq!(said(&pc), [""; 0]);
+    let maps = pc.out.nodes[0].surface.expect("the PC draws the maps");
+    assert!(!maps.maps.is_none());
+    let text = products::save_text(&pc.out).unwrap();
+    let again = products::load_saved(&text, &pc.resolved).unwrap();
+    assert_eq!(again.nodes, pc.out.nodes);
+    let n64 = made_for(dir.path(), &scene, Target::N64);
+    assert_eq!(n64.out.nodes[0].surface, None);
+}

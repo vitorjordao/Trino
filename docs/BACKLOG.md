@@ -365,7 +365,7 @@ shipping a 3D game first**, then by cost:
 - The editor cuts a dragged decal with the whole product job; `cut_one` on a kept `World`
   would follow the box frame by frame.
 - Overlapping decals of different `order` can swap on the painter-sorted targets.
-- A decal does not follow its receiver's LODs, carry its surface maps, or march its
+- A decal does not follow its receiver's LODs, carry its receiver's surface maps, or march its
   parallax (a warning for that waits for #366).
 
 ## Engineering hygiene (ongoing)

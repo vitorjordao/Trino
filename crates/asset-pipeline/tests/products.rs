@@ -136,6 +136,7 @@ fn made(drop: u32) -> Products {
             cell: trino_core::NO_CELL,
             material: None,
             params: ModelParams::DEFAULT,
+            surface: None,
             lod: Vec::new(),
             blob: None,
         }],

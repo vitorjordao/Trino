@@ -89,7 +89,8 @@ On the N64 the sheet is `CI4`. A textured draw there is alpha tested, not blende
   lighter levels.
 - **Dynamic, skinned and moving receivers** get nothing.
 - **Soft edges on the N64**: `fade` and a translucent tint don't blend there.
-- **The receiver's surface maps** (#365) are not carried by the decal's mesh.
+- **The receiver's surface maps** (#365): the decal's mesh carries its own material's maps and
+  layers (PC, Web), not the receiver's, so a normal map under a decal is not seen through it.
 - **Parallax** (#366) is not in the engine yet. A flat decal over a marched surface would
   float by up to its depth.
 - **Burn** needs vertices where the mark is.

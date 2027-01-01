@@ -212,6 +212,8 @@ struct Node {
     cell: u8,
     material: Option<String>,
     params: Params,
+    /// [`trino_core::Surface::pack`].
+    surface: Option<Vec<u8>>,
     lod: Vec<(f32, f32, Option<usize>)>,
     blob: Option<usize>,
 }
@@ -250,6 +252,12 @@ struct Saved {
     chunks: Vec<([u8; 4], Vec<u8>)>,
     report: Report,
     problems: Vec<(Vec<usize>, String)>,
+}
+
+fn surface(bytes: &[u8]) -> Result<trino_core::Surface, String> {
+    <&[u8; trino_core::surface_set::SURFACE_SET_BYTES]>::try_from(bytes)
+        .map(trino_core::Surface::unpack)
+        .map_err(|_| format!("products: a surface of {} bytes", bytes.len()))
 }
 
 /// The side file's text. The models' and blobs' bytes are their own files.
@@ -323,6 +331,7 @@ pub fn save(p: &Products) -> Result<String, String> {
                 cell: n.cell,
                 material: n.material.clone(),
                 params: Params::of(&n.params),
+                surface: n.surface.map(|s| s.pack().to_vec()),
                 lod: n.lod.clone(),
                 blob: n.blob,
             })
@@ -419,6 +428,7 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
                 cell: n.cell,
                 material: n.material,
                 params: n.params.params()?,
+                surface: n.surface.as_deref().map(surface).transpose()?,
                 lod: n.lod,
                 blob: n.blob,
             })

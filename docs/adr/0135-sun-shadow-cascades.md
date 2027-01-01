@@ -50,7 +50,9 @@ cube trap, ADR 0084 §2). A tile is the map size, clamped so the atlas fits the 
 
 ### 5. Far cascades are kept
 
-- The first cascade is drawn every frame.
+- The first cascade follows the view: it is kept only while its box, the sun and what
+  casts into it are exactly the last frame's. Standing still with nothing moving near,
+  no map is drawn.
 - A far cascade's box is 20 % wider than its slice needs (`FAR_MARGIN`), and the map is
   kept while it stays valid.
 - It is **lost**, and drawn at once, when the box no longer holds the slice, the sun

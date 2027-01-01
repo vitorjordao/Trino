@@ -788,9 +788,9 @@ fn far_maps_are_kept_and_drawn_one_a_frame() {
         t.cascades_drawn
     };
     assert_eq!(count(&mut r, &blocks, CAMERA), 4);
-    // Standing still: only the nearest.
+    // Standing still: none.
     for _ in 0..5 {
-        assert_eq!(count(&mut r, &blocks, CAMERA), 1);
+        assert_eq!(count(&mut r, &blocks, CAMERA), 0);
     }
     // Walking: at most one far map a frame besides it.
     let mut most = 0;
@@ -808,14 +808,14 @@ fn far_maps_are_kept_and_drawn_one_a_frame() {
     for _ in 0..8 {
         count(&mut r, &blocks, CAMERA);
     }
-    assert_eq!(count(&mut r, &blocks, CAMERA), 1);
+    assert_eq!(count(&mut r, &blocks, CAMERA), 0);
     let tower = &mut blocks[2];
     let d = Vec3::new(1.0, 0.0, 0.0);
     (tower.min, tower.max) = (tower.min + d, tower.max + d);
     let after: Vec<u32> = (0..6).map(|_| count(&mut r, &blocks, CAMERA)).collect();
     // The map of its part at once, then the others that hold it.
     assert!(
-        after[0] >= 2 && after[1..].iter().all(|&n| n <= 2) && after.ends_with(&[1]),
+        after[0] >= 1 && after.iter().all(|&n| n <= 2) && after.ends_with(&[0]),
         "{after:?}"
     );
 }

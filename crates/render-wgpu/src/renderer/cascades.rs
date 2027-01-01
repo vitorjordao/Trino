@@ -1,7 +1,9 @@
 //! The sun's cascades on the GPU (ADR 0135): which boxes are drawn again
 //! this frame ([`Cache::plan`]) and the atlas they live in ([`Atlas`]).
 //!
-//! The first cascade is drawn every frame. The others are **kept**: their box
+//! The first cascade is drawn when its box, the sun or a caster in it is not
+//! what the last frame's was: standing still, no map is drawn. The others are
+//! **kept**: their box
 //! is [`trino_core::shadow_cascades::FAR_MARGIN`] wider than their part of
 //! the view, so the camera moves inside it for a while. A kept map is *stale*
 //! when the camera used half of that margin, the sun turned, or a caster in
@@ -218,13 +220,25 @@ impl Cache {
         let mut waiting: Option<(u64, usize)> = None;
         for (i, kept) in self.kept.iter().enumerate().take(key.count) {
             let part = splits.sphere(camera, key.aspect, i);
-            let Some(k) = kept.filter(|_| i > 0) else {
+            let Some(k) = *kept else {
                 redraw |= 1 << i;
                 if i > 0 {
                     lost |= 1 << i;
                 }
                 continue;
             };
+            // The first map follows the view: kept only while nothing of it
+            // would change.
+            if i == 0 {
+                let radius = part.1 * splits.margin(0);
+                let same = k.light == forward
+                    && box_fit(axes, part.0, radius, key.tile as u16, &spheres) == k.fit
+                    && casters_over(&k.fit, seen) == k.casters;
+                if !same {
+                    redraw |= 1;
+                }
+                continue;
+            }
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
             if spent > 1.0 || turned > TURN_LOST {
@@ -694,7 +708,7 @@ mod tests {
     }
 
     #[test]
-    fn standing_still_draws_the_first_map_alone() {
+    fn standing_still_draws_no_map() {
         let mut cache = Cache::default();
         let still = run(
             &mut cache,
@@ -702,7 +716,7 @@ mod tests {
             |_| camera(0.0, 0.0),
             |_| vec![caster(0.0, 8.0, 1), caster(3.0, 90.0, 2)],
         );
-        assert_eq!(still, [0b111, 1, 1, 1, 1, 1]);
+        assert_eq!(still, [0b111, 0, 0, 0, 0, 0]);
     }
 
     #[test]
@@ -772,6 +786,7 @@ mod tests {
         for (f, r) in drawn.iter().enumerate().skip(1) {
             assert_eq!((r & !1).count_ones(), 1, "frame {f}: {r:b}");
         }
+        assert!(drawn.iter().all(|r| r & 1 != 0), "the first map: {drawn:?}");
         assert!(drawn.iter().skip(1).any(|r| *r == 0b011));
         assert!(drawn.iter().skip(1).any(|r| *r == 0b101));
     }

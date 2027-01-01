@@ -486,8 +486,8 @@ struct Ctx<'a> {
     around: Around,
     /// Cell the entities being visited belong to.
     cell: u8,
-    /// A platform's variant hides what is being visited: its look is left
-    /// out, what it does stays.
+    /// A platform's variant hides what is being visited: its colliders and
+    /// characters stay, nothing else does.
     unseen: bool,
     /// What the entities being visited inherit (issue #381).
     art: Inherited,
@@ -899,19 +899,27 @@ impl DrawItem {
             && self.casts() == new.casts()
     }
 
-    /// Is there something here for a game, seen or not: a collider, a
-    /// character, props, a cell or a portal?
-    fn plays(&self) -> bool {
-        self.collider.is_some()
-            || self.character.is_some()
-            || self.props.is_some()
-            || self.vis.is_some()
-    }
-
     /// Does its light throw shadows?
     fn casts(&self) -> bool {
         self.light.is_some_and(|l| l.shadow.strength > 0.0)
     }
+}
+
+/// What a platform that hides an entity keeps of it: its place, its
+/// collision and what is under it. The model stays for the bounds of an
+/// `Auto` collider, and is not drawn.
+fn collision_only(e: &Entity) -> Entity {
+    let mut bare = Entity::new(e.name.as_str());
+    bare.visible = e.visible;
+    bare.tags = e.tags.clone();
+    bare.transform = e.transform;
+    bare.platforms = e.platforms.clone();
+    bare.model = e.model.clone();
+    bare.collider = e.collider.clone();
+    bare.character = e.character.clone();
+    bare.prefab = e.prefab.clone();
+    bare.children = e.children.clone();
+    bare
 }
 
 /// World half extents of a local box (`size` = full size) under `m`: the
@@ -1216,8 +1224,9 @@ fn visit(
 ) {
     let variant = e.platforms.get(ctx.target);
     // The eye and `disabled` leave an entity out. A platform's `visible:
-    // Some(false)` takes away its look alone: what a game simulates stays
-    // (ADR 0009 §1), for the entity and what it holds.
+    // Some(false)` takes away its look, not its collision (ADR 0009 §1): the
+    // entity and what it holds stay as far as they have a collider or a
+    // character.
     let shown = Variant::shows(variant, e.visible);
     if !shown && (!e.visible || variant.is_some_and(|v| v.disabled)) {
         return;
@@ -1225,6 +1234,13 @@ fn visit(
     let outer_unseen = ctx.unseen;
     let unseen = outer_unseen || !shown;
     ctx.unseen = unseen;
+    let bare;
+    let e = if unseen {
+        bare = collision_only(e);
+        &bare
+    } else {
+        e
+    };
     let mut transform = e.transform;
     if let Some(scale) = variant.and_then(|v| v.scale) {
         transform.scale = scale;
@@ -1440,7 +1456,7 @@ fn visit(
         }
         params.palette = Some(palette);
     }
-    let outline = match (e.outline.as_ref().filter(|_| !unseen), &model) {
+    let outline = match (&e.outline, &model) {
         (Some(o), Some((_, path))) => {
             let bounds = ctx.lib.model_bounds.get(path);
             let (center, radius) = match (o.radius, bounds) {
@@ -1474,7 +1490,7 @@ fn visit(
         }
         _ => None,
     };
-    let sprite = e.sprite.as_ref().filter(|_| !unseen).map(|s| SpriteDraw {
+    let sprite = e.sprite.as_ref().map(|s| SpriteDraw {
         id: s.sprite_id(),
         path: s.path.clone(),
         pos: own.pos,
@@ -1523,7 +1539,7 @@ fn visit(
     // A receiver's box: its collider (where things stand), else its
     // model's bounds as drawn.
     let receiver = match &e.shadow {
-        Some(s) if s.receive && !unseen => {
+        Some(s) if s.receive => {
             let bounds = model_c.and_then(|m| ctx.lib.model_bounds.get(&m.path));
             let world = match (&collider, bounds) {
                 (Some(c), _) => Some(c.world_aabb(&base_matrix)),
@@ -1634,22 +1650,18 @@ fn visit(
         sprite,
         collider,
         lod,
-        sound: e
-            .sound
-            .as_ref()
-            .filter(|_| !unseen)
-            .map(|s| trino_core::SoundSource {
-                sound: trino_core::SoundId::from_path(&s.path),
-                radius: s.radius,
-                volume: s.volume,
-            }),
+        sound: e.sound.as_ref().map(|s| trino_core::SoundSource {
+            sound: trino_core::SoundId::from_path(&s.path),
+            radius: s.radius,
+            volume: s.volume,
+        }),
         cell: ctx.cell,
         vis,
         receiver,
-        glow: e.glow.as_ref().filter(|_| !unseen).map(|g| g.core()),
-        light: e.light.as_ref().filter(|_| !unseen).map(|l| l.core()),
-        particles: e.particles.clone().filter(|_| !unseen),
-        camera: e.camera.filter(|_| !unseen).map(|c| c.core(0)),
+        glow: e.glow.as_ref().map(|g| g.core()),
+        light: e.light.as_ref().map(|l| l.core()),
+        particles: e.particles.clone(),
+        camera: e.camera.map(|c| c.core(0)),
         character: e.character.as_ref().map(|c| c.to_core()),
         anim_graph,
         from_prefab,
@@ -1664,8 +1676,8 @@ fn visit(
         alpha_cutoff,
         art,
     };
-    // (What is not seen is an item only for what it does.)
-    if !unseen || item.plays() {
+    // (What is not seen is an item only for its collision.)
+    if !unseen || item.collider.is_some() || item.character.is_some() {
         ctx.out.items.push(item);
     }
 

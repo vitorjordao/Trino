@@ -123,8 +123,9 @@ digit).
 
 - `model` / `material` replace the `model` component's; `scale` replaces the scale of this
   entity's own model (or instanced prefab) — its children keep theirs.
-- **`visible: Some(false)` hides the look alone**: the collider, trigger, character, props and
-  cells stay, as a node without a model. `disabled` removes the entity. The entity's own
+- **`visible: Some(false)` keeps the collision**: a collider, trigger or character stays, as a
+  node without a model; cells, portals, props, lights and sounds leave with the look.
+  `disabled` removes the entity. The entity's own
   `visible: false` (the hierarchy's eye) leaves it out of every platform. Ask a platform's
   collision with `cargo xtask physics check|query --platform n64`.
 - **Variants are a look.** The collider keeps the PC model's bounds and scale (gameplay is
@@ -396,7 +397,7 @@ props: Some((
   `find` sees them). Inside a prefab instance the path goes through the instance and the
   prefab root: `lamp-1/lamp/bulb`. In a prefab, `./post` is the part of the same
   instance, `.` its root. `""` is unset. An unknown name, an ambiguous one, an entity the scene
-  does not export (sprite-only, hidden by its own `visible: false`, left out with `disabled`, or hidden there with nothing to simulate) is an error, and reads as
+  does not export (sprite-only, hidden, or left out on a platform) is an error, and reads as
   unset (element by element in a list) wherever a tool shows the scene anyway; `scene check`,
   the bake and `scene export` refuse it. Inside a prefab write `./x`, never a path from the
   scene root (it would point every instance at one entity: an error naming the prefab).

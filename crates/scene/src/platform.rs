@@ -329,9 +329,8 @@ pub struct Variant {
     /// Replaces the transform's scale.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scale: Option<[f32; 3]>,
-    /// Overrides `visible` (false takes away the look of the entity and its
-    /// subtree; colliders and the rest a game simulates stay, which
-    /// `disabled` removes).
+    /// Overrides `visible` (false hides the entity and its subtree; their
+    /// colliders and characters stay, which `disabled` removes).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visible: Option<bool>,
     /// Not on this platform at all: the entity and everything under it are

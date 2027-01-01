@@ -2659,10 +2659,9 @@ cargo test --workspace
   review found by running the helpers in the documented order on walls with a thickness,
   aged (PR #441). Test the chain on a solid, bent fixture, not each move on a fresh one.
 - **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
-  Some((visible: Some(false))))` leaves a node with its collider, character, props and cell and
-  nothing drawn; `disabled` leaves nothing. Anything new that `resolve.rs::visit` puts on a
-  `DrawItem` is a look or something a game simulates: gate a look on `unseen`, and add the rest to
-  `DrawItem::plays`, or a hidden entity draws it or loses it.
+  Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
+  `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
+  portals and props leave with the look (`prefab_told`, `follow_random` hold that).
 - **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge

@@ -391,11 +391,12 @@ fn the_web_resolves_like_the_pc_unless_it_has_its_own_variant() {
     assert_eq!(old.version, SCENE_VERSION);
 }
 
-/// Issue #381: a variant that hides an entity takes its look there, not what
-/// a game simulates (ADR 0009 §1: only `disabled` removes that). The eye
-/// (`visible: false`) leaves it out everywhere, as before.
+/// Issue #381: a variant that hides an entity takes its look there, not its
+/// collision (ADR 0009 §1: only `disabled` removes that). Props, cells and
+/// the rest leave with the look, and the eye (`visible: false`) leaves all of
+/// it out everywhere, as before.
 #[test]
-fn a_hidden_variant_keeps_what_a_game_simulates() {
+fn a_hidden_variant_keeps_its_collision() {
     let s = Scene::from_ron(
         r#"(version: 11, name: "yard", entities: [
             (name: "ground", model: Some((path: "models/tree")),
@@ -429,7 +430,7 @@ fn a_hidden_variant_keeps_what_a_game_simulates() {
             let there = pc.items.iter().find(|i| i.name == item.name).unwrap();
             assert_eq!(item.collider, there.collider, "{}", item.name);
             assert_eq!(item.matrix, there.matrix, "{}", item.name);
-            assert_eq!(item.props, there.props, "{}", item.name);
+            assert!(item.props.is_none(), "{}", item.name);
             assert!(item.model.is_none() && item.lod.is_empty(), "{}", item.name);
         }
         // The exported level has the nodes, with their colliders.

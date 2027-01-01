@@ -120,6 +120,11 @@ fn every(s: &Scene, lib: &Library) -> Vec<Named> {
 /// An entity known by its one tag.
 fn entity(random: &mut Random, i: usize) -> Entity {
     let mut e = tagged(&random.name(), &format!("t{i}"));
+    // (Some are solid: hidden by a variant, such a one is still there to be
+    // named, issue #381.)
+    if i % 2 == 0 {
+        e.collider = Some(Default::default());
+    }
     e.visible = !random.often(20);
     if random.often(20) {
         let mut v = Variant::default();

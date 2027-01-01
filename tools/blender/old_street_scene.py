@@ -7,7 +7,7 @@ import tomllib
 
 import old_street_layout as plan
 from old_street_kit import BAND, CELL, HALF, HOLD, PARTS
-from old_street_layout import BY_NAME, EDGE, HOUSES, PLACED, TIER, WALL_END, STAIR_S, along, at, ground, heading, rise
+from old_street_layout import BY_NAME, EDGE, HOUSES, PLACED, TIER, WALL_END, STAIR_S, along, at, ground, heading, joints, rise
 from old_street_mesh import MATERIALS, PLAIN, spread, steps
 
 NO_CONSOLE = "platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))"
@@ -84,7 +84,58 @@ def part(name, kind, x, y, z, deg=0.0, size=1.0, swap={}, extra="", material="",
     own += ", lod: Auto" if kind in LEVELS else ""
     model = f'model: Some((path: "models/street_{kind}"{own}{materials(kind, swap)}))'
     where = pose(x, y, z, deg, pitch, size) if on_slope is None else pose_on_slope(x, y, z, deg, on_slope, size)
-    return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra)
+    of = f'kit: Some((kit: "{KIT}", part: "{KIT_PARTS[kind]}"))' if kind in KIT_PARTS else ""
+    return ent(name, where, model, "" if kind in NO_SHADOW else SHADOW, extra, of)
+
+
+KIT = "kits/old_street"
+# The parts of `kits/old_street.kit.ron`: a model's kind to its part's name there.
+KIT_PARTS = {kind: name for name, kinds in {
+    "wall": ("wall_a", "wall_b", "wall_c"), "wall_window": ("wall_window",),
+    "stone_wall": ("wall_stone_a", "wall_stone_b"), "stone_window": ("wall_stone_window",), "stone_door": ("wall_door",),
+    "corner_stone": ("corner_stone",), "corner_timber": ("corner_timber",),
+    "footing": ("foundation",), "footing_corner": ("foundation_corner",),
+    "band": ("band",), "beams": ("beams",), "floor": ("floor",), "gable": ("gable",),
+    "roof": ("roof_a", "roof_b"), "roof_edge": ("roof_edge",), "verge_left": ("roof_verge_b",), "verge_right": ("roof_verge_a",),
+    "ridge": ("roof_ridge",), "ridge_left": ("ridge_end_b",), "ridge_right": ("ridge_end_a",), "chimney": ("chimney",),
+    "stair": ("stair",), "kerb": ("kerb",), "retaining_pier": ("retaining_end",), "garden_pier": ("garden_corner",),
+}.items() for kind in kinds}
+# The pieces of the kit's runs, and how high each stands over the run's path.
+RUN_PIECES = {"retaining_a": 0.0, "retaining_b": 0.0, "retaining_cap": HOLD, "garden_wall": 0.0}
+
+
+def kit_prefabs():
+    """One prefab a piece of the kit, which the kit names."""
+    return {f"prefabs/old-street/parts/{kind}.prefab.ron": prefab(kind, [part("piece", kind, 0, 0, RUN_PIECES.get(kind, 0.0), extra=NO_CONSOLE)],
+                                                                  "A piece of `kits/old_street.kit.ron`.")
+            for kind in sorted([*KIT_PARTS, *RUN_PIECES])}
+
+
+def run(name, of, points, seed):
+    """A wall that follows a path, of the kit's pieces."""
+    path = ", ".join(f"({n(x)}, {n(z)}, {n(y)})" for x, y, z in points)
+    return ent(name, pose(0, 0, 0), f'props: Some((kind: "line", fields: [(key: "points", value: Vec3s([{path}]))]))',
+               f'run: Some((kit: "{KIT}", name: "{of}", seed: {seed}))')
+
+
+def house_ground(h):
+    """The ground a house stands on, for `scene check` to hold its foundations against: a box
+    under it and a foundation's reach around it, its top the lowest ground there."""
+    x, y, _, deg = PLACED[h["name"]]
+    hw, hd = h["w"] * HALF + HALF + 0.25, h["d"] * HALF + HALF + 0.25
+    a = math.radians(-deg)
+    low = None
+    for i in range(-40, 101):
+        for j in range(-28, 29):
+            s, d = i * 0.5, j * 0.5
+            px, py = at(s, d)
+            lx = (px - x) * math.cos(a) - (py - y) * math.sin(a)
+            ly = (px - x) * math.sin(a) + (py - y) * math.cos(a)
+            if abs(lx) <= hw and abs(ly) <= hd:
+                z = ground(s, d) if abs(d) > 2.3 else rise(s)
+                low = z if low is None else min(low, z)
+    return ent(f"{h['name']}-ground", pose(x, y, low - 0.5, deg), 'tags: ["ground"]',
+               f"collider: Some((shape: Box(size: ({n(2 * hw)}, 1.0, {n(2 * hd)}))))", NO_CONSOLE)
 
 
 def numbered():
@@ -190,32 +241,27 @@ def retaining():
     """The wall that holds the gardens on the left, in three steps, its stair, and the garden
     wall after it."""
     out, name = [], numbered()
-    k = 0
     for i, (a, b, top) in enumerate(TIER):
         out.append(part(name("end"), "retaining_end", *at(a, -EDGE), top - HOLD, heading(a)))
-        for s, x, y, deg in along(-EDGE, a, 1.485, b):
-            out.append(part(name("wall"), ("retaining_a", "retaining_b")[k % 2], x, y, top - HOLD, deg))
-            out.append(part(name("cap"), "retaining_cap", x, y, top, deg))
-            k += 1
+        out.append(run(name("wall"), "retaining_wall", [(*at(s, -EDGE), top - HOLD) for s in joints(-EDGE, a, 1.485, b)], i + 1))
     out.append(part(name("end"), "retaining_end", *at(STAIR_S - 0.92, -EDGE - 0.1), TIER[2][2] - HOLD, heading(STAIR_S)))
     out.append(part(name("end"), "retaining_end", *at(STAIR_S + 0.98, -EDGE - 0.1), TIER[2][2] - HOLD + 0.1, heading(STAIR_S)))
     out.append(part("stair", "stair", *at(STAIR_S, -EDGE + 0.25), rise(STAIR_S) + 0.06, heading(STAIR_S)))
-    for s, x, y, deg in along(-EDGE - 0.2, STAIR_S + 1.3, 2.97, 19.0):
-        out.append(part(name("garden"), "garden_wall", x, y, ground(s, -EDGE - 0.1) + 0.06, deg))
+    d = -EDGE - 0.2
+    out.append(run(name("garden"), "garden_wall",
+                   [(*at(s, d), ground(s, -EDGE - 0.1) + 0.06) for s in joints(d, STAIR_S + 1.3, 2.97, 19.0)], 4))
     return out
 
 
 def garden():
     """The low wall on the right, before the first house, and its corners."""
     out, name = [], numbered()
-    run = along(EDGE + 0.1, -12.0, 2.97, 2.2)
-    for s, x, y, deg in run:
-        out.append(part(name("wall"), "garden_wall", x, y, rise(s) + 0.10, deg))
+    out.append(run(name("wall"), "garden_wall",
+                   [(*at(s, EDGE + 0.1), rise(s) + 0.10) for s in joints(EDGE + 0.1, -12.0, 2.97, 2.2)], 5))
     for s, d in ((-12.1, EDGE + 0.1),):
         out.append(part(name("corner"), "garden_corner", *at(s, d), rise(s) + 0.2, heading(s)))
-    for i in range(3):   # the wall turns in behind the garden's corner
-        x, y = at(-12.1, EDGE + 0.1 + 1.75 + 3.0 * i)
-        out.append(part(name("back"), "garden_wall", x, y, ground(-12.1, EDGE + 2 + 3 * i) + 0.05, heading(-12.0) - 90.0))
+    behind = [EDGE + 0.35 + 3.0 * i for i in range(4)]   # the wall turns in behind the garden's corner
+    out.append(run(name("back"), "garden_wall", [(*at(-12.1, d), ground(-12.1, d) + 0.05) for d in behind], 6))
     return out
 
 
@@ -324,7 +370,8 @@ def scene():
         homes.append(ent(h["name"], pose(x, y, z, deg), f'prefab: Some((path: "prefabs/old-street/{h["name"]}"))'))
     sets = [ent(name, pose(0, 0, 0), f'prefab: Some((path: "prefabs/old-street/{name}"))', "" if name == "x" else NO_CONSOLE)
             for name in ("edges", "retaining", "garden", "planting", "yard")]
-    body = indented(worlds + homes + sets + cameras(), "        ")
+    stands = [house_ground(h) for h in HOUSES if not h.get("far")]
+    body = indented(worlds + homes + stands + sets + cameras(), "        ")
     eye, target = on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6)
     return f"""// A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
 // the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
@@ -368,6 +415,7 @@ def files():
                 ent("light", pose(0, 0, 0), f'model: Some((path: "models/street_{h["name"].replace("-", "_")}_low"))')], "The house on the hill: always its light copy.")
             continue
         out[f"prefabs/old-street/{h['name']}.prefab.ron"] = prefab(h["name"], house(h), f"{h['w']} x {h['d']} cells, {len(h['upper']) + 1} storeys: the kit's parts, and a light copy for the consoles.")
+    out.update(kit_prefabs())
     notes = {"edges": (edges, "The kerbs of the street."), "retaining": (retaining, "The wall that holds the gardens, its stair, and the garden wall after it."),
              "garden": (garden, "The low wall before the first house."), "planting": (planting, "Ivy, grass, bushes and trees."), "yard": (yard, "Barrels, planks and the cart.")}
     for name, (make, note) in notes.items():

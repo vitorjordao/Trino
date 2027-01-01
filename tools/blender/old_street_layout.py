@@ -505,6 +505,21 @@ def turn_dir(place, v):
 PLASTER = {"lime": (1.0, 0.96, 0.88), "ochre": (0.98, 0.83, 0.60), "rose": (0.96, 0.76, 0.66), "sage": (0.84, 0.86, 0.74), "cream": (1.0, 0.91, 0.72)}
 
 
+def joints(d, s0, length_, far):
+    """The s of every joint of a wall laid along the line `d` in pieces of `length_`: what
+    `along` puts a piece between, for a run's path."""
+    out, s = [s0], s0
+    while True:
+        a = at(s, d)
+        e = s
+        while math.hypot(at(e, d)[0] - a[0], at(e, d)[1] - a[1]) < length_:
+            e += 0.01
+        if e > far + 0.4:
+            return out
+        out.append(e)
+        s = e
+
+
 def along(d, s0, length_, far=None):
     """Places every `length_` metres along the line `d`, from s0 to `far`: (s, x, y, degrees),
     each in the middle of its stretch."""

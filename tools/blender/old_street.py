@@ -106,8 +106,12 @@ def build(m):
         bpy.context.scene.collection.objects.link(e)
         e.parent = obj
         e.location = (-p[0], -p[1], p[2])
-        # A socket looks along its +x in the plan: away from its part.
-        e.rotation_euler = (0.0, 0.0, math.radians(deg + 180.0))
+        # What a marker faces is its -y here (the file's and the engine's +z): away from its
+        # part, level at `deg` degrees from +x of the plan, or straight up or down.
+        if deg in ("up", "down"):
+            e.rotation_euler = (math.radians(-90.0 if deg == "up" else 90.0), 0.0, 0.0)
+        else:
+            e.rotation_euler = (0.0, 0.0, math.radians(deg - 90.0))
     return obj, layered
 
 

@@ -20,6 +20,8 @@ foundation reaches, the parts (name, kind, variant prefabs, size in cells), whic
 and the runs. Parts are prefabs, so materials, colliders, LOD and per-console variants are what
 they already are. Nothing of a kit reaches a console: a scene holds ordinary instances (or a run
 entity the resolve expands on the host), so the consoles' image, frame and formats are unchanged.
+A kit whose consoles draw something else (the old street's light houses, ADR 0118) says
+`platforms: ["pc", "web"]`: `kit check` judges and budgets those builds only.
 
 ### 2. Sockets are glTF empties `snap.<type>`, read as markers
 

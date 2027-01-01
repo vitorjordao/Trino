@@ -122,8 +122,14 @@ class Mesh:
         self.lift = None     # fn(point) -> point, for a part placed inside another's mesh
 
     def socket(self, kind, p, deg=0.0):
-        n = sum(1 for s in self.sockets if s[0].split(".")[1] == kind)
+        """A `snap.<kind>` socket of the kit, facing `deg` degrees counter-clockwise from +x,
+        or "up" / "down"."""
+        n = sum(1 for s in self.sockets if s[0].split(".")[:2] == ["snap", kind])
         self.sockets.append((f"snap.{kind}" if n == 0 else f"snap.{kind}.{n + 1}", p, deg))
+
+    def mark(self, name, p, deg=0.0):
+        """A marker that is not a kit socket: a hinge, a doorway, a flame."""
+        self.sockets.append((name, p, deg))
 
     def face(self, pts, mat, uv=None, col=(1.0, 1.0, 1.0), smooth=True, out=None, at=(0.0, 0.0)):
         """A polygon. `out` flips it to face that way; `uv` is a list, or None for a
@@ -264,8 +270,10 @@ class Mesh:
             t = i / seg
             arch = 4.0 * t * (1.0 - t)
             m = add(lerp(a, b, t), add(mul(side, bend[0] * arch), mul(up, bend[1] * arch)))
-            g = (1.0 + (taper - 1.0) * t) * (1.0 + spread(-0.05, 0.05, seed, i, 1))
-            dx, dz = spread(-rough, rough, seed, i, 2), spread(-rough, rough, seed, i, 4)
+            # A beam with open ends meets the next part's: its two end rings have no bumps.
+            bumps = 0.0 if not ends and i in (0, seg) else 1.0
+            g = (1.0 + (taper - 1.0) * t) * (1.0 + bumps * spread(-0.05, 0.05, seed, i, 1))
+            dx, dz = bumps * spread(-rough, rough, seed, i, 2), bumps * spread(-rough, rough, seed, i, 4)
             rows.append([add(m, add(mul(side, p[0] * g + dx), mul(up, p[1] * g + dz))) for p in ring])
         T = TILE[mat]
         for i in range(seg):

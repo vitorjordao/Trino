@@ -59,6 +59,8 @@ pub struct Bundles {
     /// Groups whose bundle was here, whole.
     seen: HashSet<u32>,
     current: Option<Cursor>,
+    /// Loads set aside for one asked first, as far as they got.
+    parked: Vec<Cursor>,
     /// Every bundle that arrived stays ([`Bundles::set_keep`]).
     keep: bool,
 }
@@ -212,6 +214,7 @@ impl Bundles {
         if self.current.as_ref().is_some_and(|c| c.group == g) {
             self.current = None;
         }
+        self.parked.retain(|c| c.group != g);
         // (One asked for again meanwhile starts over from the same bytes.)
         if !self.keep
             && self.table.state(g) == LoadState::Unloaded
@@ -260,8 +263,27 @@ impl Bundles {
     /// there is nothing to do until another frame.
     #[allow(clippy::should_implement_trait)]
     pub fn next(&mut self, tier: HwTier) -> Option<Step> {
+        let want = self.table.current_load();
+        if let Some(want) = want
+            && self.current.as_ref().is_some_and(|c| c.group != want)
+        {
+            // It goes ahead once its bytes are here; meanwhile this one
+            // goes on.
+            let parked = self.parked.iter().any(|c| c.group == want);
+            if (parked || self.download(want).is_some())
+                && let Some(c) = self.current.take()
+            {
+                self.parked.push(c);
+            }
+        }
         if self.current.is_none() {
-            let g = self.table.current_load()?;
+            let g = want?;
+            if let Some(i) = self.parked.iter().position(|c| c.group == g) {
+                self.current = Some(self.parked.swap_remove(i));
+            }
+        }
+        if self.current.is_none() {
+            let g = want?;
             match self.download(g)? {
                 Err(e) => {
                     self.fail(g);

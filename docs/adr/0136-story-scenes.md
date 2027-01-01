@@ -38,17 +38,33 @@ done, showing a progress bar. `state_hash` maps loading onto playing and waiting
 and holds the panel, its time, the skip, the pause and the skipped flag. A game that
 records must hash only frames whose panel time moved, or accept that load frames differ.
 
-The player loads the current panel's group, preloads the next one and unloads the others.
-It never unloads the group it waits for.
+The player loads the current panel's group, preloads the next one and unloads the ones it
+loaded. It never unloads the group it waits for, nor one the game had asked for before.
+
+A story covers a load, so its own groups must not queue behind it. The panels' groups are
+asked with `Platform::load_group_first` (a default method; no `GAME_API_VERSION` bump).
+`trino_core::group::GroupTable` serves those before plain requests, and each host's loader
+sets the bundle it was reading aside, keeps its position and what it installed, and takes
+it up afterwards. Nothing is read twice.
+
+The limit: a recording stores buttons by frame and no loads. A skip or an A pressed while
+something loads can land on another step on a slower machine. `TREC` was not changed for
+it.
 
 ### 3. Buttons and the player's settings
 
 A (or a click or tap) ends a panel after 0.3 s. Start pauses. Holding B for 0.8 s skips a
 `skippable` story; with hold-to-toggle on, one press starts the skip and another stops it.
-A change of language restarts the panel's voice and seeks to where it was.
+A change of language restarts the panel's voice, and seeks it to where the panel is on the
+backends that can (`set_voice_position`). The N64 and the 3DS cannot seek, and the N64
+cannot pause a bus either: there the voice starts again from its beginning, after a
+language change or a pause, while the panel's time goes on. The timeline stays the same on
+every target; the picture and the voice may end apart by what had already played.
 
-A voiced panel's caption is a subtitle and follows `AccessSettings::captions`. A silent
-panel's text is the story's only words and always shows. With `reduce_motion` the camera
+A caption whose voice speaks the player's language is a subtitle and follows
+`AccessSettings::captions`. A silent panel's text, and one whose voice speaks another
+language, always shows. The story says what its default voices speak (`voice_language`,
+else the project's default language), baked into the blob's header. With `reduce_motion` the camera
 stays at its first key and a panel whose camera would move fades in over at least 0.4 s.
 
 ### 4. Tiers

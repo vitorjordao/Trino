@@ -29,6 +29,10 @@
 //! done. Waiting freezes the panel clock, so the hashed state
 //! ([`StoryPlayer::state_hash`]) does not count those frames.
 //!
+//! **Limit.** A recording holds buttons by frame and no loads: how many frames
+//! a group takes differs by machine, so a button pressed during a load (a
+//! skip) can land elsewhere on a slower one and the replay diverges.
+//!
 //! **Drawing.** Sprites, rectangles and text only: every backend has them.
 //!
 //! **Buttons.** A advances a panel, Start pauses, holding B skips the story

@@ -17,6 +17,9 @@ use crate::selftest::GroupHost;
 pub const STORY_HASH: u64 = 0;
 
 const DT: f32 = 1.0 / 60.0;
+/// The group the story plays over: the demo's own character and faces, big
+/// enough to take several frames on a console.
+const BEHIND: GroupId = GroupId::from_name("lamplighter");
 /// Frames the whole story may take, loads included.
 const FRAMES: u32 = 60 * 60;
 
@@ -48,6 +51,9 @@ pub struct StoryReport {
     pub max_us: u32,
     /// Frames spent waiting for a group.
     pub load_frames: u32,
+    /// Whether the group behind was still loading when the first panel
+    /// showed.
+    pub behind_after: bool,
 }
 
 /// The story, its player and what it is shown with.
@@ -126,14 +132,22 @@ impl Show {
 #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
     let mut show = Show::new(host);
-    let behind = crate::selftest::LEVEL2;
-    show.player.start(Some(behind));
+    show.player.start(Some(BEHIND));
     let mut hash = StateHasher::new();
     let (mut frames, mut max_us, mut load_frames, mut panels) = (0, 0, 0, 0);
+    let mut behind_after = None;
     while !show.player.is_done() {
         let (event, us) = show.frame(host, StoryButtons::default())?;
         frames += 1;
         max_us = max_us.max(us);
+        // The panels' groups go ahead of the one behind: it is never ready
+        // while the first panel still waits.
+        let ready = host.parts().1.group_state(BEHIND) == trino_core::LoadState::Ready;
+        if show.player.state() == StoryState::Playing {
+            behind_after.get_or_insert(!ready);
+        } else if ready && behind_after.is_none() {
+            return Err("story: the group behind loaded before the first panel");
+        }
         match show.player.state() {
             StoryState::Playing if show.player.time() > 0.0 => show.player.state_hash(&mut hash),
             StoryState::Loading => load_frames += 1,
@@ -150,14 +164,19 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
         }
     }
     let hash = hash.value();
+    let behind_after = behind_after.unwrap_or(false);
+    // A console reads it from the cartridge for several frames.
+    if cfg!(any(target_os = "none", target_os = "horizon")) && !behind_after {
+        return Err("story: the first panel waited for the group behind");
+    }
     let platform = host.parts().1;
     if panels != 3 || show.player.was_skipped() {
         return Err("story: three panels, none skipped");
     }
-    if platform.group_state(behind) == trino_core::LoadState::Unloaded {
-        return Err("story: the group behind it was freed");
+    if platform.group_state(BEHIND) != trino_core::LoadState::Ready {
+        return Err("story: the group behind it is not loaded");
     }
-    platform.unload_group(behind);
+    platform.unload_group(BEHIND);
     for name in ["story_p1", "story_p2", "story_p3"] {
         if platform.group_state(GroupId::from_name(name)) == trino_core::LoadState::Ready {
             return Err("story: a panel's group is still loaded");
@@ -215,7 +234,8 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
     if !skipped || !show.player.was_skipped() {
         return Err("story: a held B did not skip");
     }
-    if max_us > FRAME_BUDGET_US {
+    // The consoles' gate: a PC or a browser shares its frame with others.
+    if cfg!(any(target_os = "none", target_os = "horizon")) && max_us > FRAME_BUDGET_US {
         return Err("story: a frame over 33 ms behind the load");
     }
     let report = StoryReport {
@@ -223,6 +243,7 @@ pub fn run(host: &mut dyn GroupHost) -> Result<StoryReport, &'static str> {
         hash,
         max_us,
         load_frames,
+        behind_after,
     };
     log(host.parts().1, &report);
     if hash != STORY_HASH {
@@ -261,12 +282,12 @@ pub fn release(platform: &mut dyn Platform) {
 }
 
 fn log(platform: &mut dyn Platform, r: &StoryReport) {
-    let mut line = TextBuf::<128>::new();
+    let mut line = TextBuf::<160>::new();
     let _ = core::fmt::Write::write_fmt(
         &mut line,
         format_args!(
-            "TRINO_STORY: frames={} load_frames={} max_us={} hash={:016x}\n",
-            r.frames, r.load_frames, r.max_us, r.hash
+            "TRINO_STORY: frames={} load_frames={} behind_after={} max_us={} hash={:016x}\n",
+            r.frames, r.load_frames, r.behind_after, r.max_us, r.hash
         ),
     );
     platform.log(line.as_str());

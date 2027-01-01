@@ -46,18 +46,16 @@ pub fn bake(
     manifest: &Manifest,
     platform: Platform,
 ) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let mut out = Vec::new();
+    let mut out: Vec<(String, Vec<u8>)> = Vec::new();
     let mut errors = Vec::new();
     for path in story_files(root) {
-        match StoryDef::load(&path) {
-            Ok(def) => {
-                let size = |s: &str| crate::ui::sprite_size(root, manifest, platform, s);
-                let seconds = |s: &str| sound_seconds(root, manifest, s);
-                match to_tsto(&def, family(platform), &size, &seconds) {
-                    Ok(bytes) => out.push((trino_scene::story::blob_path(&def.name), bytes)),
-                    Err(e) => errors.push(format!("{}:\n  {}", path.display(), e.join("\n  "))),
-                }
-            }
+        match bake_one(root, manifest, platform, &path) {
+            Ok(story) if out.iter().any(|(blob, _)| *blob == story.0) => errors.push(format!(
+                "{}: another story is already named {}",
+                path.display(),
+                story.0.trim_start_matches("stories/")
+            )),
+            Ok(story) => out.push(story),
             Err(e) => errors.push(e),
         }
     }
@@ -66,6 +64,28 @@ pub fn bake(
     } else {
         Err(errors.join("\n"))
     }
+}
+
+/// One story file baked for `platform`: a tool previews it whatever state the
+/// project's other stories are in.
+pub fn bake_one(
+    root: &Path,
+    manifest: &Manifest,
+    platform: Platform,
+    file: &Path,
+) -> Result<(String, Vec<u8>), String> {
+    let mut def = StoryDef::load(file)?;
+    if def.voice_language.is_empty()
+        && let Ok(langs) = crate::ui::langs(root)
+        && let Some(lang) = langs.default_lang()
+    {
+        def.voice_language = lang.to_string();
+    }
+    let size = |s: &str| crate::ui::sprite_size(root, manifest, platform, s);
+    let seconds = |s: &str| sound_seconds(root, manifest, s);
+    to_tsto(&def, family(platform), &size, &seconds)
+        .map(|bytes| (trino_scene::story::blob_path(&def.name), bytes))
+        .map_err(|e| format!("{}:\n  {}", file.display(), e.join("\n  ")))
 }
 
 /// A picture a preview uploads under a logical path.
@@ -163,10 +183,18 @@ fn screens(platform: Platform) -> (&'static [(f32, f32)], &'static [(f32, f32)])
     const CONSOLE: &[(f32, f32)] = &[(320.0, 240.0)];
     const N3DS_TOP: &[(f32, f32)] = &[(400.0, 240.0)];
     const WINDOWS: &[(f32, f32)] = &[(640.0, 480.0), (1280.0, 720.0), (2560.0, 1080.0)];
+    // A browser is a phone held upright too.
+    const WEB: &[(f32, f32)] = &[
+        (360.0, 640.0),
+        (640.0, 480.0),
+        (1280.0, 720.0),
+        (2560.0, 1080.0),
+    ];
     match platform {
         Platform::N64 => (CONSOLE, CONSOLE),
         Platform::N3ds => (CONSOLE, N3DS_TOP),
-        Platform::Pc | Platform::Web => (WINDOWS, WINDOWS),
+        Platform::Pc => (WINDOWS, WINDOWS),
+        Platform::Web => (WEB, WEB),
     }
 }
 
@@ -335,6 +363,13 @@ fn check_strings(def: &StoryDef, langs: &Langs, issues: &mut Issues) {
                 issues.error(format!("panel {}: {lang} has no string {}", i + 1, p.text));
             }
         }
+    }
+    let spoken = &def.voice_language;
+    if !spoken.is_empty() && !langs.tables.is_empty() && !langs.tables.contains_key(spoken) {
+        issues.warn(format!(
+            "voice_language {spoken}: the project has no assets/i18n/{spoken}.ron, so every \
+             player reads the captions"
+        ));
     }
     for (i, p) in def.panels.iter().enumerate() {
         for (lang, _) in &p.voices {

@@ -13,7 +13,7 @@
 //! | 16 | 4 | music (`MusicId`, 0 = none) |
 //! | 20 | 4 | caption font (`FontId`) |
 //! | 24 | 4 | string pool length |
-//! | 28 | 4 | reserved |
+//! | 28 | 4 | the default voices' language (`LangId`, 0 = no voice) |
 //! | 32 | | panels ([`PANEL`] each), layers ([`LAYER`]), keys ([`KEY`]), voices ([`VOICE`]), pool |
 //!
 //! **Panel** (32 bytes): first layer u16, layer count u8, hold u8 (0 time,
@@ -132,6 +132,8 @@ pub struct Story<'a> {
     pub skippable: bool,
     pub music: MusicId,
     pub font: FontId,
+    /// The language the default voices speak.
+    pub voice_lang: LangId,
     layers_at: usize,
     keys_at: usize,
     voices_at: usize,
@@ -187,6 +189,7 @@ impl<'a> Story<'a> {
             skippable: rd16(bytes, 6) & 1 != 0,
             music: MusicId(rd32(bytes, 16)),
             font: FontId(rd32(bytes, 20)),
+            voice_lang: LangId(rd32(bytes, 28)),
             layers_at,
             keys_at,
             voices_at,
@@ -309,6 +312,13 @@ impl<'a> Story<'a> {
             }
         }
         panel.voice
+    }
+
+    /// Whether `panel` has a voice that speaks `lang`.
+    #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
+    pub fn speaks(&self, panel: &StoryPanel<'_>, lang: LangId) -> bool {
+        let voice = self.voice(panel, lang);
+        voice.0 != 0 && (voice != panel.voice || lang == self.voice_lang)
     }
 
     /// The seconds of every `Time` and `Voice` panel added up (the length of

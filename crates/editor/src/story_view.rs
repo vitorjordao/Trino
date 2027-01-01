@@ -124,12 +124,7 @@ fn bake(root: &Path, file: &Path, key: Content, platform: usize) -> Result<Loade
     let def = StoryDef::load(file)?;
     let manifest = Manifest::load(&root.join("assets").join("manifest.toml"))?;
     let target = PLATFORMS[platform].1;
-    let blob = trino_scene::story::blob_path(&def.name);
-    let bytes = pipeline::bake(root, &manifest, target)?
-        .into_iter()
-        .find(|(logical, _)| *logical == blob)
-        .map(|(_, bytes)| bytes)
-        .ok_or_else(|| format!("{} is not in the project's stories/", def.name))?;
+    let (_, bytes) = pipeline::bake_one(root, &manifest, target, file)?;
     Story::parse(&bytes).map_err(|e| format!("the baked story: {e:?}"))?;
     let langs = trino_asset_pipeline::ui::langs(root)?;
     let langs = trino_asset_pipeline::i18n::with_remaps(langs, &manifest, target);
@@ -211,11 +206,14 @@ impl StoryView {
             .map_or(0.0, |s| s.panel(self.panel).seconds.max(0.1))
     }
 
+    /// What `loaded` holds, if it is the story and platform chosen.
+    fn chosen(&self) -> Option<&Loaded> {
+        let shown = (self.file as u64) << 8 | self.platform as u64;
+        self.loaded.as_ref().filter(|l| l.key.1 == shown)
+    }
+
     pub fn story(&self) -> Option<Story<'_>> {
-        let l = self
-            .loaded
-            .as_ref()
-            .filter(|l| l.platform == self.platform)?;
+        let l = self.chosen()?;
         let s = Story::parse(&l.bytes).ok()?;
         (self.panel < s.panels as usize).then_some(s)
     }
@@ -286,7 +284,7 @@ impl StoryView {
         let platform = self.platform;
         let key = (
             self.rev,
-            (self.file as u64) << 8 | platform as u64,
+            (self.file as u64) << 8 | self.platform as u64,
             generation,
         );
         let Some((abs_root, file)) = self.paths(root) else {
@@ -313,7 +311,8 @@ impl StoryView {
                 }
             }
         }
-        let Some(l) = self.loaded.as_ref().filter(|l| l.platform == platform) else {
+        let shown = (self.file as u64) << 8 | self.platform as u64;
+        let Some(l) = self.loaded.as_ref().filter(|l| l.key.1 == shown) else {
             return;
         };
         let profile = PLATFORMS[self.platform].2;

@@ -208,3 +208,37 @@ fn the_story_looks_like_its_goldens() {
             .unwrap_or_else(|e| panic!("{e}"));
     }
 }
+
+#[test]
+fn reduced_motion_draws_one_picture_all_panel_long() {
+    let shot = |at: &str, reduce: bool, name: &str| {
+        let out = root().join(format!("target/story-test/{name}.png"));
+        let mut args = vec![
+            "story",
+            "shot",
+            "lamplighter",
+            "--panel",
+            "2",
+            "--at",
+            at,
+            "--out",
+            out.to_str().unwrap(),
+        ];
+        if reduce {
+            args.push("--reduce-motion");
+        }
+        let o = xtask(&args);
+        if gpu_missing(&o) {
+            return None;
+        }
+        assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+        Some(std::fs::read(&out).unwrap())
+    };
+    let Some(early) = shot("1.5", true, "still_early") else {
+        return;
+    };
+    assert!(early == shot("4", true, "still_late").unwrap());
+    // The same two moments differ when the camera may move.
+    let moving = shot("1.5", false, "moving_early").unwrap();
+    assert!(moving != shot("4", false, "moving_late").unwrap());
+}

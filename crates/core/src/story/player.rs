@@ -227,7 +227,8 @@ pub struct StoryPlayer {
     progress: u8,
     wait: u32,
     waited: bool,
-    /// The groups the story has loaded (0 = none): the panel's and the next.
+    /// The groups the story loaded itself (0 = none), the panel's and the
+    /// next one's: one the game had asked for before is not its to free.
     held: [u32; 2],
     voice: Option<VoiceId>,
     voice_sound: u32,
@@ -262,11 +263,14 @@ impl StoryPlayer {
     pub fn start(&mut self, wait: Option<GroupId>) {
         let held = self.held;
         let (voice, music) = (self.voice, self.music);
+        let audio_paused = self.audio_paused;
         *self = StoryPlayer::new();
         // What a story already playing holds is freed by the next update.
         self.held = held;
         self.voice = voice;
         self.music = music;
+        // The next update resumes what a paused story holds.
+        self.audio_paused = audio_paused;
         self.state = StoryState::Loading;
         self.wait = wait.map_or(0, |g| g.0);
     }
@@ -333,6 +337,8 @@ impl StoryPlayer {
             return;
         }
         self.skipped = true;
+        // A skip from a pause menu goes on to the end.
+        self.paused = false;
         self.stop_voice(audio);
         self.state = StoryState::Waiting;
         self.skip = 0.0;
@@ -344,7 +350,6 @@ impl StoryPlayer {
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
     pub fn stop(&mut self, platform: &mut dyn Platform, audio: &mut dyn Audio) {
         self.paused = false;
-        self.resume_audio(audio);
         self.finish(platform, audio);
         self.state = StoryState::Idle;
     }
@@ -372,6 +377,11 @@ impl StoryPlayer {
         if buttons.pause {
             self.paused = !self.paused;
         }
+        // A panel still loading has no voice: this one is a story's that
+        // `start` or `seek` left.
+        if self.state == StoryState::Loading && self.voice.is_some() {
+            self.stop_voice(audio);
+        }
         if self.paused && !self.audio_paused {
             self.pause_audio(audio);
         } else if !self.paused && self.audio_paused {
@@ -382,6 +392,11 @@ impl StoryPlayer {
         }
         let behind = self.poll_wait(platform);
         let mut event = StoryEvent::None;
+        // A reload can give the panel on screen another group.
+        if self.state == StoryState::Playing && !self.poll_panel(story, platform) {
+            self.state = StoryState::Loading;
+            self.stop_voice(audio);
+        }
         if self.state == StoryState::Playing && !self.paused {
             let panel = story.panel(self.panel as usize);
             self.follow_language(story, &panel, audio, env.lang);
@@ -400,11 +415,16 @@ impl StoryPlayer {
                 }
             }
         }
-        if self.state == StoryState::Loading && !self.paused {
+        // Loads go on while paused (a `seek` from a pause shows its panel).
+        if self.state == StoryState::Loading {
             let panel = story.panel(self.panel as usize);
             if self.poll_panel(story, platform) {
                 self.state = StoryState::Playing;
                 self.start_sound(story, &panel, audio, env.lang);
+                if self.paused {
+                    self.audio_paused = false;
+                    self.pause_audio(audio);
+                }
                 if event == StoryEvent::None && self.t == 0.0 {
                     event = StoryEvent::Panel(self.panel);
                 }
@@ -523,8 +543,16 @@ impl StoryPlayer {
                 Color::WHITE,
             );
         }
-        if self.state == StoryState::Playing && panel.hold == Hold::Input && self.t >= ADVANCE_GRACE
-        {
+        let waits = self.state == StoryState::Playing
+            && panel.hold == Hold::Input
+            && self.t >= ADVANCE_GRACE;
+        // On two screens the caption goes below and everything for the top
+        // screen comes first; on one, the arrow goes over the caption's box.
+        let two = renderer.screen_size(Screen::Bottom).is_some();
+        if self.state == StoryState::Playing && !two {
+            self.draw_caption(renderer, story, &panel, env);
+        }
+        if waits {
             // A small arrow: the panel waits for A.
             let x = size.x - safe.right as f32 - 10.0 * unit;
             let y = size.y - safe.bottom as f32 - 12.0 * unit;
@@ -541,16 +569,22 @@ impl StoryPlayer {
                 );
             }
         }
-        if self.state == StoryState::Playing {
+        if self.state == StoryState::Playing && two {
             self.draw_caption(renderer, story, &panel, env);
         }
     }
 
-    /// Whether the panel's caption shows: a voiced one is a subtitle and
-    /// follows the player's caption setting; a silent one is the story's
-    /// only words and always shows.
-    pub fn shows_caption(panel: &StoryPanel<'_>, access: &AccessSettings) -> bool {
-        !panel.text.is_empty() && (panel.voice.0 == 0 || access.captions != CaptionMode::Off)
+    /// Whether the panel's caption shows: one whose voice speaks `lang` is a
+    /// subtitle and follows the player's caption setting; a silent one, and
+    /// one whose voice speaks another language, always shows.
+    pub fn shows_caption(
+        story: &Story<'_>,
+        panel: &StoryPanel<'_>,
+        lang: LangId,
+        access: &AccessSettings,
+    ) -> bool {
+        !panel.text.is_empty()
+            && (access.captions != CaptionMode::Off || !story.speaks(panel, lang))
     }
 
     #[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
@@ -561,7 +595,7 @@ impl StoryPlayer {
         panel: &StoryPanel<'_>,
         env: &StoryEnv<'_>,
     ) {
-        if !Self::shows_caption(panel, &env.access) {
+        if !Self::shows_caption(story, panel, env.lang, &env.access) {
             return;
         }
         // The 3DS reads it on the lower screen, where there is one.
@@ -664,7 +698,8 @@ impl StoryPlayer {
     }
 
     /// Load this panel's group and the next one's, free the others; `true`
-    /// when this panel's can be drawn.
+    /// when this panel's can be drawn. Both are asked ahead of other loads:
+    /// the story is what is on screen.
     fn poll_panel(&mut self, story: &Story<'_>, platform: &mut dyn Platform) -> bool {
         let group = |i: usize| {
             if i < story.panels as usize {
@@ -677,38 +712,50 @@ impl StoryPlayer {
         let want = [group(here), group(here + 1)];
         self.release(platform, want);
         let mut ready = true;
-        if want[0] != 0 {
-            match platform.load_group(GroupId(want[0])) {
-                LoadState::Loading { progress } => {
-                    if self.wait == 0 || self.waited {
-                        self.progress = progress;
+        let mut held = [0; 2];
+        for (i, &g) in want.iter().enumerate() {
+            if g == 0 {
+                continue;
+            }
+            // The story's to free: one it already has, or one nobody asked
+            // for yet.
+            if self.held.contains(&g)
+                || platform.group_state(GroupId(g)) == LoadState::Unloaded
+            {
+                held[i] = g;
+            }
+            let state = platform.load_group_first(GroupId(g));
+            if i == 0 {
+                match state {
+                    LoadState::Loading { progress } => {
+                        if self.wait == 0 || self.waited {
+                            self.progress = progress;
+                        }
+                        ready = false;
                     }
-                    ready = false;
+                    LoadState::Unloaded => ready = false,
+                    LoadState::Ready | LoadState::Failed => {}
                 }
-                LoadState::Unloaded => ready = false,
-                LoadState::Ready | LoadState::Failed => {}
             }
         }
-        // The next panel loads while this one shows.
-        if want[1] != 0 {
-            platform.load_group(GroupId(want[1]));
-        }
-        self.held = want;
+        self.held = held;
         ready
     }
 
-    /// Free what the story loaded and does not `keep`.
-    fn release(&mut self, platform: &mut dyn Platform, keep: [u32; 2]) {
-        for held in self.held {
-            if held != 0 && held != keep[0] && held != keep[1] && held != self.wait {
-                platform.unload_group(GroupId(held));
+    /// Free what the story loaded and no longer wants.
+    fn release(&mut self, platform: &mut dyn Platform, want: [u32; 2]) {
+        for held in &mut self.held {
+            if *held != 0 && *held != want[0] && *held != want[1] && *held != self.wait {
+                platform.unload_group(GroupId(*held));
+                *held = 0;
             }
         }
-        self.held = keep;
     }
 
     fn finish(&mut self, platform: &mut dyn Platform, audio: &mut dyn Audio) {
         self.stop_voice(audio);
+        // A paused story's bus and music are let go before they stop.
+        self.resume_audio(audio);
         if self.music != 0 {
             audio.stop_music();
             self.music = 0;

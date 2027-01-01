@@ -42,6 +42,10 @@ use trino_core::story::{MAX_KEYS, MAX_LAYERS, MAX_PANELS, MAX_VOICES};
 
 use crate::ui::Platform;
 
+/// The default voices' language when neither the story nor the project says
+/// (the bake of a project fills the project's).
+pub const DEFAULT_VOICE_LANGUAGE: &str = "en-US";
+
 /// The story format's version.
 pub const STORY_VERSION: u32 = 1;
 /// Stories live in `<project>/stories/`.
@@ -246,6 +250,11 @@ pub struct StoryDef {
     /// The captions' font.
     #[serde(default = "font", skip_serializing_if = "is_font")]
     pub font: String,
+    /// The language the default `voice`s speak (`en-US`): a player of a
+    /// language with no recording reads the caption. Left out, the project's
+    /// default language.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub voice_language: String,
     pub panels: Vec<PanelDef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub music: Option<String>,
@@ -561,7 +570,13 @@ pub fn to_tsto(
     out.extend_from_slice(&def.music.as_deref().map_or(0, id).to_le_bytes());
     out.extend_from_slice(&id(&def.font).to_le_bytes());
     out.extend_from_slice(&(pool.len() as u32).to_le_bytes());
-    out.extend_from_slice(&[0; 4]);
+    let voiced = def.panels.iter().any(|p| p.voice.is_some());
+    let voice_lang = match def.voice_language.as_str() {
+        _ if !voiced => 0,
+        "" => id(DEFAULT_VOICE_LANGUAGE),
+        tag => id(tag),
+    };
+    out.extend_from_slice(&voice_lang.to_le_bytes());
     out.extend(panels);
     out.extend(layers);
     out.extend(keys);

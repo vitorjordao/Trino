@@ -129,8 +129,13 @@ fn asset_groups_load_draw_and_unload_on_pc() {
         });
         // The demo story (issue #380) through its groups, and the frame
         // the consoles keep as their golden.
-        castle64::story_check::run(&mut host)
+        // One bundle step a frame, as a slow cartridge: the first panel
+        // shows while the group behind the story is still loading.
+        host.loader.set_budget(std::time::Duration::ZERO);
+        let story = castle64::story_check::run(&mut host)
             .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        assert!(story.behind_after, "{profile:?} {tier:?}");
+        host.loader.set_budget(std::time::Duration::from_millis(8));
         castle64::story_check::golden(&mut host)
             .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
         castle64::story_check::release(&mut host.platform);

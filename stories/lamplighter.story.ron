@@ -4,6 +4,7 @@
 (
     version: 1,
     font: "fonts/i18n",
+    voice_language: "en-US",
     panels: [
         (
             layers: [

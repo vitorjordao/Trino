@@ -312,12 +312,7 @@ fn load(
     let root = root_of(&project.root, &path);
     let manifest = crate::ui::manifest(&root)?;
     let platform = ui_render::pipeline_platform(family);
-    let blob = trino_scene::story::blob_path(&def.name);
-    let bytes = pipeline::bake(&root, &manifest, platform)?
-        .into_iter()
-        .find(|(logical, _)| *logical == blob)
-        .map(|(_, bytes)| bytes)
-        .ok_or_else(|| format!("{} is not in {}/stories", def.name, root.display()))?;
+    let (_, bytes) = pipeline::bake_one(&root, &manifest, platform, &path)?;
     let langs = trino_asset_pipeline::ui::langs(&root)?;
     let langs = trino_asset_pipeline::i18n::with_remaps(langs, &manifest, platform);
     let lang = match lang {

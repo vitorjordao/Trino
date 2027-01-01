@@ -1090,7 +1090,7 @@ pub struct App {
     pub access: crate::access::AccessState,
     /// The UI tab: the screens (`ui/*.ui.ron`), the open one, its preview.
     pub ui_screens: crate::ui_screens::UiScreens,
-    pub story: crate::story_view::StoryView,
+    pub story: Box<crate::story_view::StoryView>,
     /// The Localization tab: the string tables, the preview language.
     pub localization: crate::localization::Localization,
     /// The Project tab (issue #61): achievements and packaging.
@@ -1704,7 +1704,7 @@ impl App {
                 let mut s = crate::story_view::StoryView::load(&root);
                 // TRINO_EDITOR_LANG: the editor-wide preview language.
                 s.lang = localization.preview.clone().unwrap_or_default();
-                s
+                Box::new(s)
             },
             ui_screens: {
                 let mut s = crate::ui_screens::UiScreens::from_env(&root);
@@ -2368,6 +2368,20 @@ impl App {
                 self.log.warn(format!("cannot watch {}", folder.display()));
             }
             self.watched.folders.push(folder);
+        }
+        // A project's first story: there was no `stories/` to watch at the
+        // start (a game project gets no stray folder).
+        let stories = Path::new("stories");
+        if !self.watched.trees.iter().any(|t| t == stories)
+            && !self.watched.folders.iter().any(|f| f == stories)
+            && stories.is_dir()
+        {
+            if !(self.watch_folder)(stories) {
+                self.log.warn("cannot watch stories".to_string());
+            }
+            self.watched.folders.push(stories.to_path_buf());
+            let root = self.project.root.clone();
+            self.story.files_changed(&root);
         }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();

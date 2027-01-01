@@ -65,6 +65,7 @@ struct Loads {
     /// Frames each group takes to load.
     slow: u32,
     asked: Vec<(u32, u32)>,
+    first: Vec<u32>,
     freed: Vec<u32>,
 }
 
@@ -95,9 +96,20 @@ impl Platform for Loads {
             }
         }
     }
+    fn load_group_first(&mut self, group: GroupId) -> LoadState {
+        self.first.push(group.0);
+        self.load_group(group)
+    }
     fn unload_group(&mut self, group: GroupId) {
         self.freed.push(group.0);
         self.asked.retain(|(g, _)| *g != group.0);
+    }
+    fn group_state(&self, group: GroupId) -> LoadState {
+        match self.asked.iter().find(|(g, _)| *g == group.0) {
+            Some((_, n)) if *n >= self.slow => LoadState::Ready,
+            Some(_) => LoadState::Loading { progress: 0 },
+            None => LoadState::Unloaded,
+        }
     }
 }
 
@@ -427,11 +439,19 @@ fn skip_works_while_paused_and_while_loading() {
 
     let mut rig = Rig::new();
     rig.run(10);
-    rig.player.set_paused(true);
+    rig.heard.bus_pause = true;
+    rig.step(StoryButtons {
+        pause: true,
+        ..StoryButtons::default()
+    });
     for _ in 0..60 {
         rig.step(held);
     }
     assert!(rig.player.was_skipped());
+    assert_eq!(rig.player.state(), StoryState::Done);
+    assert!(!rig.player.is_paused());
+    assert_eq!(rig.heard.count("pause bus"), 1);
+    assert_eq!(rig.heard.count("resume bus"), 1);
 }
 
 #[test]
@@ -447,4 +467,94 @@ fn reduced_motion_moves_nothing() {
         assert_eq!(rect(k as f32 * DT, true), rect(0.0, true));
     }
     assert_ne!(rect(1.0, false), rect(0.0, false));
+}
+
+#[test]
+fn a_panel_is_asked_ahead_and_the_group_behind_is_not() {
+    let mut rig = Rig::new();
+    rig.player.start(Some(GroupId::from_name("interior")));
+    rig.run(2);
+    let first = |name: &str| rig.loads.first.contains(&GroupId::from_name(name).0);
+    assert!(first("p1") && first("p2"));
+    assert!(!first("interior"));
+}
+
+#[test]
+fn a_group_the_game_loaded_stays_loaded() {
+    let mut rig = Rig::new();
+    rig.loads.load_group(GroupId::from_name("p1"));
+    rig.run(200);
+    rig.step(advance());
+    rig.run(120);
+    assert_eq!(rig.player.state(), StoryState::Done);
+    assert_eq!(rig.loads.freed, [GroupId::from_name("p2").0]);
+}
+
+#[test]
+fn a_seek_or_a_restart_from_a_pause() {
+    let mut rig = Rig::new();
+    rig.heard.bus_pause = true;
+    rig.run(10);
+    rig.step(StoryButtons {
+        pause: true,
+        ..StoryButtons::default()
+    });
+    rig.player.seek(1, 0.0);
+    rig.step(StoryButtons::default());
+    assert_eq!(rig.player.state(), StoryState::Playing);
+    assert!(rig.player.is_paused());
+    assert_eq!(rig.player.time(), 0.0);
+
+    rig.player.start(None);
+    rig.step(StoryButtons::default());
+    assert!(!rig.player.is_paused());
+    assert!(rig.player.time() > 0.0 || rig.player.state() == StoryState::Playing);
+    let log = rig.heard.log.borrow();
+    let pauses = log.iter().filter(|l| *l == "pause bus").count();
+    let resumes = log.iter().filter(|l| *l == "resume bus").count();
+    assert_eq!(pauses, resumes, "{log:?}");
+}
+
+#[test]
+fn a_reload_that_moves_a_panel_to_another_group_loads_it() {
+    let mut rig = Rig::new();
+    rig.run(30);
+    let def = StoryDef::from_ron(&STORY.replace(r#"Some("p1")"#, r#"Some("p9")"#)).unwrap();
+    rig.bytes = bake(&def, Family::Pc);
+    rig.loads.slow = 3;
+    rig.step(StoryButtons::default());
+    assert_eq!(rig.player.state(), StoryState::Loading);
+    rig.run(10);
+    assert_eq!(rig.player.state(), StoryState::Playing);
+    let p9 = GroupId::from_name("p9").0;
+    assert!(rig.loads.asked.iter().any(|(g, _)| *g == p9));
+    let p1 = GroupId::from_name("p1").0;
+    assert!(rig.loads.freed.contains(&p1));
+}
+
+#[test]
+fn a_voice_in_another_language_always_shows_the_caption() {
+    let def = StoryDef::from_ron(STORY).unwrap();
+    let bytes = bake(&def, Family::Pc);
+    let story = Story::parse(&bytes).unwrap();
+    assert_eq!(story.voice_lang, LangId::new("en-US"));
+    let off = AccessSettings::default();
+    let shows = |i: usize, lang: &str, story: &Story<'_>| {
+        StoryPlayer::shows_caption(story, &story.panel(i), LangId::new(lang), &off)
+    };
+    // The default voice's language and a recorded one follow the setting.
+    assert!(!shows(0, "en-US", &story) && !shows(0, "pt-BR", &story));
+    assert!(shows(0, "es-ES", &story));
+    // A silent panel's words always show.
+    assert!(shows(1, "en-US", &story));
+
+    let def = StoryDef::from_ron(&STORY.replacen(
+        "panels:",
+        "voice_language: \"es-ES\",\n    panels:",
+        1,
+    ))
+    .unwrap();
+    let bytes = bake(&def, Family::Pc);
+    let story = Story::parse(&bytes).unwrap();
+    assert!(!shows(0, "es-ES", &story) && shows(0, "en-US", &story));
 }

@@ -25,12 +25,11 @@ percentiles.
 `trino_core::texel_density::triangle` is the one function. `trino_core::density`
 is the display's pixels per point, so nothing here is called `density` alone.
 
-The `density` view of #362 is not in this change (it needs that lane's
-shaders). The module's documentation gives the shader formula (screen-space
-derivatives of `uv * size` and of the world position), and
+The `density` view ([ADR 0119](0119-debug-views.md) §3) draws it: per pixel,
+from the screen-space derivatives of `uv * size` and of the world position.
 `texel_density::view_color` is its CPU reference: grey (128) within the
 tolerance, toward blue to a quarter of the target, toward red to four times it,
-linear in the density, so a shader needs no logarithm.
+linear in the density, so the shader needs no logarithm.
 
 ### 2. `[art]` in the manifest
 
@@ -170,7 +169,7 @@ declared, with `scene budget` and `texture report`:
   the manifest's); given a file path it says nothing about it.
 - The check is a gate between modelling and dressing (#364): run
   `model inspect` before placing, `scene budget` after.
-- Left: the `density` view (#362's shaders), layers authored in materials
+- Left: layers authored in materials
   (#188), trim strip names (#369), and the mask of a `liquid` material (data
   tiled by its own `repeat`, drawn on the PC and the Web), which is not
   measured.

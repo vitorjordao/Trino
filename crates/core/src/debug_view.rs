@@ -31,6 +31,7 @@
 
 use crate::math::Vec3;
 use crate::math3d::sqrt;
+use crate::texel_density;
 
 /// What the picture shows.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
@@ -64,6 +65,9 @@ pub enum DebugView {
     Overdraw = 10,
     /// The triangles' edges over the lit frame.
     Wire = 11,
+    /// Texels of the base texture per meter of surface, against the
+    /// project's target ([`texel_density`], issue #363).
+    Density = 12,
 }
 
 /// How a view's four floats are shown and read.
@@ -90,6 +94,8 @@ pub enum ViewKind {
     Count(u16),
     /// How much of an edge a pixel is, drawn over the lit frame.
     Edge,
+    /// Texels per meter, against a target ([`texel_density::view_color`]).
+    Density,
 }
 
 impl ViewKind {
@@ -105,6 +111,7 @@ impl ViewKind {
             ViewKind::Batch => 6,
             ViewKind::Count(_) => 7,
             ViewKind::Edge => 8,
+            ViewKind::Density => 9,
         }
     }
 }
@@ -143,7 +150,7 @@ const fn row(
 }
 
 /// Every view, in the order of [`DebugView`] and of the menus.
-pub const VIEW_INFO: [DebugViewInfo; 12] = [
+pub const VIEW_INFO: [DebugViewInfo; 13] = [
     row(
         DebugView::Off,
         "off",
@@ -239,6 +246,14 @@ pub const VIEW_INFO: [DebugViewInfo; 12] = [
         "The triangles' edges over the lit frame",
         true,
         ViewKind::Edge,
+    ),
+    row(
+        DebugView::Density,
+        "density",
+        "Texel density",
+        "Texels per meter against the target: grey on it, blue under, red over",
+        false,
+        ViewKind::Density,
     ),
 ];
 
@@ -387,6 +402,14 @@ pub const WIRE_COLOR: [u8; 3] = [64, 255, 170];
 /// What [`DebugView::Depth`] spreads over its greys unless told: meters.
 pub const DEFAULT_RANGE: (f32, f32) = (0.0, 50.0);
 
+/// What [`DebugView::Density`] holds a surface to unless told: texels per
+/// meter and the tolerance (a project's `[art]` says its own).
+pub const DEFAULT_DENSITY: (f32, f32) = (512.0, 0.25);
+
+/// [`DebugView::Density`] of a surface that reads no texture: it has no
+/// density, and no target to miss.
+pub const NO_TEXTURE: [u8; 3] = [64, 64, 64];
+
 /// The color of draw call `id`: hues a golden ratio apart, so neighbors in
 /// the frame are far apart in the picture.
 pub fn batch_color(id: u32) -> [f32; 3] {
@@ -436,6 +459,8 @@ pub struct DebugSample {
     pub count: u32,
     /// How much of an edge it is, 0..1.
     pub edge: f32,
+    /// Texels of the base texture per meter; `None` without a texture.
+    pub texels_per_m: Option<f32>,
 }
 
 impl Default for DebugSample {
@@ -452,6 +477,7 @@ impl Default for DebugSample {
             batch: 0,
             count: 1,
             edge: 0.0,
+            texels_per_m: None,
         }
     }
 }
@@ -529,6 +555,10 @@ pub fn sample_value(view: DebugView, s: &DebugSample) -> [f32; 4] {
             if s.count > 0 { 1.0 } else { 0.0 },
         ],
         DebugView::Wire => one(s.edge),
+        DebugView::Density => match s.texels_per_m {
+            Some(px) => [px.max(0.0), 1.0, 0.0, 1.0],
+            None => [0.0, 0.0, 0.0, 1.0],
+        },
     }
 }
 
@@ -541,8 +571,10 @@ fn unit(n: Vec3) -> Vec3 {
 }
 
 /// What the screen shows of a pixel's `value`, 0..1: [`BACKGROUND`] where
-/// nothing was drawn. `range` is [`DebugView::Depth`]'s, in meters. `lit` is
-/// the lit frame's pixel, which [`ViewKind::Edge`] and no view at all show.
+/// nothing was drawn. `range` is what the view spreads its colors over:
+/// [`DebugView::Depth`]'s meters, or [`DebugView::Density`]'s target in texels
+/// per meter and its tolerance. `lit` is the lit frame's pixel, which
+/// [`ViewKind::Edge`] and no view at all show.
 pub fn view_color(view: DebugView, value: [f32; 4], range: (f32, f32), lit: [f32; 3]) -> [f32; 3] {
     let kind = view.kind();
     if kind == ViewKind::Lit {
@@ -566,6 +598,13 @@ pub fn view_color(view: DebugView, value: [f32; 4], range: (f32, f32), lit: [f32
         ViewKind::Lod => to_floats(LOD_COLORS[(x as usize).min(LOD_COLORS.len() - 1)]),
         ViewKind::Batch => batch_color(x as u32 + ((y as u32) << 10)),
         ViewKind::Count(full) => to_floats(heat_color(x, full)),
+        ViewKind::Density => {
+            if y < 0.5 {
+                return to_floats(NO_TEXTURE);
+            }
+            let c = texel_density::view_color(x, range.0, range.1);
+            to_floats([c.r, c.g, c.b])
+        }
     }
 }
 
@@ -623,6 +662,14 @@ pub fn legend(
             add(format_args!("{full}+"), heat_color(full as f32, full));
         }
         ViewKind::Edge => add(format_args!("edge"), WIRE_COLOR),
+        ViewKind::Density => {
+            let (target, tolerance) = range;
+            for px in [target * 0.25, target, target * 4.0] {
+                let c = texel_density::view_color(px, target, tolerance);
+                add(format_args!("{px} px/m"), [c.r, c.g, c.b]);
+            }
+            add(format_args!("no texture"), NO_TEXTURE);
+        }
     }
 }
 
@@ -657,6 +704,8 @@ pub enum DebugProbe {
     Count(u32),
     /// On an edge, 0..1.
     Edge(f32),
+    /// Texels per meter; `None` on a surface without a texture.
+    Density(Option<f32>),
 }
 
 /// What the `value` of a pixel says under `view`.
@@ -677,6 +726,7 @@ pub fn read_value(view: DebugView, value: [f32; 4]) -> DebugProbe {
         ViewKind::Batch => DebugProbe::Batch(whole(x) + (whole(y) << 10)),
         ViewKind::Count(_) => DebugProbe::Count(whole(x)),
         ViewKind::Edge => DebugProbe::Edge(x),
+        ViewKind::Density => DebugProbe::Density((y >= 0.5).then_some(x)),
     }
 }
 
@@ -698,6 +748,8 @@ impl core::fmt::Display for DebugProbe {
             DebugProbe::Batch(id) => write!(f, "draw call {id}"),
             DebugProbe::Count(1) => f.write_str("1 time"),
             DebugProbe::Count(n) => write!(f, "{n} times"),
+            DebugProbe::Density(Some(px)) => write!(f, "{px:.0} px/m"),
+            DebugProbe::Density(None) => f.write_str("no texture"),
         }
     }
 }
@@ -747,6 +799,17 @@ mod tests {
         assert_eq!((depth[0].0.as_str(), depth[1].0.as_str()), ("1 m", "21 m"));
         assert_eq!(depth[0].1, shown(DebugView::Depth, [1.0, 0.0, 0.0, 1.0]));
         assert_eq!(depth[1].1, shown(DebugView::Depth, [21.0, 0.0, 0.0, 1.0]));
+        let mut rows = std::vec::Vec::new();
+        legend(DebugView::Density, (64.0, 0.25), &mut |name, color| {
+            rows.push((std::format!("{name}"), color))
+        });
+        let names: Vec<_> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert_eq!(names, ["16 px/m", "64 px/m", "256 px/m", "no texture"]);
+        for (px, row) in [16.0, 64.0, 256.0].into_iter().zip(&rows) {
+            let value = [px, 1.0, 0.0, 1.0];
+            let seen = view_color(DebugView::Density, value, (64.0, 0.25), LIT);
+            assert_eq!(row.1, to_bytes(seen));
+        }
         let up = &of(DebugView::Normals)[1];
         assert_eq!(up.0, "+Y");
         assert_eq!(up.1, shown(DebugView::Normals, [0.0, 1.0, 0.0, 1.0]));
@@ -783,6 +846,7 @@ mod tests {
             batch: 5000,
             count: 3,
             edge: 1.0,
+            texels_per_m: Some(307.5),
         };
         let read = |v| read_value(v, sample_value(v, &s));
         assert_eq!(read(DebugView::Off), DebugProbe::Background);
@@ -800,6 +864,13 @@ mod tests {
         assert_eq!(read(DebugView::Batches), DebugProbe::Batch(5000));
         assert_eq!(read(DebugView::Overdraw), DebugProbe::Count(3));
         assert_eq!(read(DebugView::Wire), DebugProbe::Edge(1.0));
+        assert_eq!(read(DebugView::Density), DebugProbe::Density(Some(307.5)));
+        let bare = DebugSample::default();
+        let value = sample_value(DebugView::Density, &bare);
+        assert_eq!(
+            read_value(DebugView::Density, value),
+            DebugProbe::Density(None)
+        );
         for v in DebugView::active() {
             assert_eq!(read_value(v, [0.0; 4]), DebugProbe::Background);
         }
@@ -838,6 +909,25 @@ mod tests {
 
     /// To a target of 16-bit floats and back, the fraction cut short as a
     /// half float's is.
+    #[test]
+    fn a_density_is_the_views_ramp_against_the_target() {
+        let at = |px: Option<f32>, target| {
+            let s = DebugSample {
+                texels_per_m: px,
+                ..DebugSample::default()
+            };
+            let value = sample_value(DebugView::Density, &s);
+            to_bytes(view_color(DebugView::Density, value, (target, 0.25), LIT))
+        };
+        let of = |c: crate::Color| [c.r, c.g, c.b];
+        assert_eq!(at(Some(512.0), 512.0), of(texel_density::VIEW_ON_TARGET));
+        assert_eq!(at(Some(128.0), 512.0), of(texel_density::VIEW_UNDER));
+        assert_eq!(at(Some(2048.0), 512.0), of(texel_density::VIEW_OVER));
+        // Collapsed UVs are a density of none at all, not a missing texture.
+        assert_eq!(at(Some(0.0), 512.0), of(texel_density::VIEW_UNDER));
+        assert_eq!(at(None, 512.0), NO_TEXTURE);
+    }
+
     #[test]
     fn a_depth_keeps_its_millimeters_in_half_floats() {
         for (meters, off) in [
@@ -910,6 +1000,8 @@ mod tests {
             (DebugProbe::Lod(4), "Impostor"),
             (DebugProbe::Count(1), "1 time"),
             (DebugProbe::Count(7), "7 times"),
+            (DebugProbe::Density(Some(511.7)), "512 px/m"),
+            (DebugProbe::Density(None), "no texture"),
         ] {
             assert_eq!(std::format!("{probe}"), text);
         }

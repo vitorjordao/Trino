@@ -17,6 +17,7 @@ use trino_core::math3d;
 use trino_core::post;
 use trino_core::render3d::{Camera3, Light};
 use trino_core::surface_set as set;
+use trino_core::texel_density;
 use trino_core::{
     Color, DynVertex, DynamicMesh, LocalLight, Mat34, Material, ModelId, ModelParams, Renderer,
     SpriteId, Surface, Vec2, Vec3,
@@ -324,6 +325,12 @@ impl RefScene {
         })
     }
 
+    /// Which panel pixel (`x`, `y`) sees, the first two of a scene told
+    /// apart.
+    pub fn panel_at(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<u8> {
+        Some(self.hit(size, x, y)?.panel as u8)
+    }
+
     /// The alpha of the base's picture there.
     pub fn alpha(&self, size: (u32, u32), (x, y): (u32, u32)) -> Option<f32> {
         let at = self.hit(size, x, y)?;
@@ -351,6 +358,14 @@ impl RefScene {
             metal: m.shaded.metal,
             occlusion: m.shaded.occlusion,
             masks: control.unwrap_or([1.0; 3]),
+            // The base texture's, over the panel's own corners (the other
+            // triangle of a parallelogram has the same).
+            texels_per_m: self.pictures.get(&p.base).and_then(|tex| {
+                let three = [p.p[0], p.p[1], p.p[2]];
+                let uv = [p.uv[0], p.uv[1], p.uv[2]];
+                let size = (tex.side, tex.side);
+                texel_density::triangle(three, uv, size).map(|d| d.px_per_m)
+            }),
             ..DebugSample::default()
         })
     }

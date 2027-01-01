@@ -148,6 +148,12 @@ fn every_view_answers_with_no_display() {
                 assert!((0.0..=1.0).contains(&numbers(&hit["value"])[0]), "{hit}");
                 continue;
             }
+            // (The box reads no texture: `density_...` below is for one.)
+            DebugView::Density => {
+                assert_eq!(hit["value"], serde_json::Value::Null, "{hit}");
+                assert_eq!(hit["text"], "no texture", "{hit}");
+                continue;
+            }
             DebugView::Off => unreachable!(),
         };
         let got = numbers(&hit["value"]);
@@ -199,4 +205,118 @@ fn a_view_is_asked_for_by_name_and_says_what_it_can_not_do() {
     let j: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON");
     assert_eq!(j["legend"][0]["label"], "2 m", "{j}");
     assert_eq!(j["legend"][1]["label"], "8 m", "{j}");
+}
+
+/// A box of 1 m whose faces each hold one repeat of a 64x64 checker, and the
+/// `[art]` that holds it to 64 px/m.
+fn textured(name: &str, art: &str) -> PathBuf {
+    let dir = project(name);
+    let write = |file: &str, text: &str| std::fs::write(dir.join(file), text).unwrap();
+    std::fs::create_dir_all(dir.join("assets/shared/textures")).unwrap();
+    let file = std::fs::File::create(dir.join("assets/shared/textures/check.png")).unwrap();
+    let mut enc = png::Encoder::new(file, 64, 64);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let rgba: Vec<u8> = (0..64 * 64)
+        .flat_map(|i| {
+            let v = if (i % 64 / 8 + i / 64 / 8) % 2 == 0 {
+                230
+            } else {
+                40
+            };
+            [v, v, v, 255]
+        })
+        .collect();
+    enc.write_header().unwrap().write_image_data(&rgba).unwrap();
+    write(
+        "assets/manifest.toml",
+        &format!(
+            "version = 1\n{art}\n[sprites.check]\nfile = \"textures/check.png\"\n\
+             [models.cube]\nfile = \"models/cube.prim.ron\"\ntexture = \"sprites/check\"\n"
+        ),
+    );
+    write(
+        "assets/shared/models/cube.prim.ron",
+        "(shape: Box(size: (1.0, 1.0, 1.0)))",
+    );
+    write(
+        "scenes/cube.scene.ron",
+        "(version: 7, name: \"cube\", environment: (
+            camera: (eye: (0.0, 0.0, -3.0), target: (0.0, 0.0, 0.0), fov: 60.0),
+         ), entities: [(name: \"cube\", model: Some((path: \"models/cube\")))])",
+    );
+    dir
+}
+
+/// The color of pixel (`x`, `y`) of the PNG at `path`.
+fn pixel(path: &Path, x: u32, y: u32) -> [u8; 3] {
+    let file = std::io::BufReader::new(std::fs::File::open(path).unwrap());
+    let mut reader = png::Decoder::new(file).read_info().unwrap();
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut rgba).unwrap();
+    let at = ((y * info.width + x) * 4) as usize;
+    [rgba[at], rgba[at + 1], rgba[at + 2]]
+}
+
+/// `--view density --probe` says texels per meter, the number the reports
+/// measure, and paints it by the project's `[art]` target (issue #363).
+#[test]
+fn density_probes_are_the_reports_texels_per_meter() {
+    let art = "[art]\ntexel_density = { pc = 64, n64 = 16 }\ntolerance = 0.25\n";
+    let dir = textured("view-cli-density", art);
+    let shot = |extra: &[&str], png: &str| {
+        let mut args = vec![
+            "scene",
+            "shot",
+            "scenes/cube.scene.ron",
+            "--view",
+            "density",
+        ];
+        args.extend(["--size", "96x54", "--probe", "48,27", "--probe", "2,2"]);
+        args.extend(["--out", png, "--json"]);
+        args.extend(extra);
+        xtask(&dir, &args)
+    };
+    let o = shot(&[], "target/density.png");
+    if gpu_missing(&o) {
+        return;
+    }
+    assert!(o.status.success(), "{}", said(&o));
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON");
+    // What `model inspect` measures of the same model.
+    let manifest = trino_asset_pipeline::Manifest::load(&dir.join("assets/manifest.toml")).unwrap();
+    let surfaces =
+        trino_asset_pipeline::texel::model(&dir.join("assets"), &manifest, "cube").unwrap();
+    let report = (surfaces.iter())
+        .find(|s| s.platform == trino_asset_pipeline::Platform::Pc)
+        .unwrap();
+    assert!((report.spread.median - 64.0).abs() < 0.5, "{report:?}");
+    let got = j["probes"][0]["value"].as_f64().expect("texels per meter") as f32;
+    assert!((got - report.spread.median).abs() < 0.3, "{got} {report:?}");
+    assert_eq!(j["probes"][0]["text"], "64 px/m", "{j}");
+    assert_eq!(j["probes"][1]["text"], "nothing", "{j}");
+    assert_eq!(j["target"].as_f64(), Some(64.0), "{j}");
+    assert_eq!(j["tolerance"].as_f64(), Some(0.25), "{j}");
+    let expect = |px: f32, target: f32| {
+        let c = trino_core::texel_density::view_color(px, target, 0.25);
+        [c.r, c.g, c.b]
+    };
+    let shown = pixel(&dir.join("target/density.png"), 48, 27);
+    assert_eq!(shown, expect(got, 64.0), "on target: grey");
+    // Held to another target it is over it, and says so in the legend.
+    let o = shot(&["--density", "16"], "target/density-16.png");
+    assert!(o.status.success(), "{}", said(&o));
+    let j: serde_json::Value = serde_json::from_slice(&o.stdout).expect("JSON");
+    assert_eq!(j["target"].as_f64(), Some(16.0), "{j}");
+    assert_eq!(j["legend"][1]["label"], "16 px/m", "{j}");
+    let over = pixel(&dir.join("target/density-16.png"), 48, 27);
+    assert_eq!(over, expect(got, 16.0));
+    assert_ne!(over, shown);
+    // A wrong one is refused.
+    let o = shot(&["--density", "0"], "target/none.png");
+    assert!(
+        !o.status.success() && said(&o).contains("--density 0"),
+        "{}",
+        said(&o)
+    );
 }

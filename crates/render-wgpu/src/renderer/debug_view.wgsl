@@ -65,6 +65,9 @@ struct ViewSurface {
     lod: f32,
     draw_call: u32,
     edge: f32,
+    // Texels of the base texture per meter, and whether there is one.
+    density: f32,
+    textured: f32,
 };
 
 fn view_corner(index: u32) -> vec3<f32> {
@@ -98,11 +101,21 @@ fn view_surface(in: ViewVary) -> ViewSurface {
     );
     let along_x = dpdx(in.uv);
     let along_y = dpdy(in.uv);
+    // `texel_density::triangle`: how many texels a pixel's step covers over
+    // how many meters. Both are linear in the surface, so perspective drops
+    // out. A white stand-in of one texel is no texture, and a card none.
+    let texels = vec2<f32>(textureDimensions(t_sprite));
+    let tx = dpdx(in.uv * texels);
+    let ty = dpdy(in.uv * texels);
+    let meters2 = length(cross(dpdx(in.world), dpdy(in.world)));
+    let textured = texels.x * texels.y > 1.5 && (mode & 4u) == 0u;
     // An edge 1.25 pixels wide at each side, whatever the triangle's size.
     let wide = max(fwidth(in.corner), vec3<f32>(1e-6));
     let off = in.corner / wide;
 
     var s: ViewSurface;
+    s.textured = f32(textured);
+    s.density = select(0.0, sqrt(abs(tx.x * ty.y - tx.y * ty.x) / meters2), textured && meters2 > 0.0);
     s.base = r.color * r.detail * in.base.rgb;
     if (in.tag.x & 0x1000000u) != 0u {
         // `debug_view::base_color`: what the linear light multiplies.
@@ -199,6 +212,10 @@ fn view_wire(s: ViewSurface) -> vec3<f32> {
     return vec3<f32>(s.edge, 0.0, 0.0);
 }
 
+fn view_density(s: ViewSurface) -> vec3<f32> {
+    return vec3<f32>(s.density, s.textured, 0.0);
+}
+
 fn view_value(s: ViewSurface) -> vec3<f32> {
     switch VIEW {
         case 1u: { return view_base(s); }
@@ -212,6 +229,7 @@ fn view_value(s: ViewSurface) -> vec3<f32> {
         case 9u: { return view_batches(s); }
         case 10u: { return view_overdraw(s); }
         case 11u: { return view_wire(s); }
+        case 12u: { return view_density(s); }
         default: { return vec3<f32>(0.0); }
     }
 }

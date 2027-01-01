@@ -98,7 +98,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |
 | Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |
-| Views of depth, normals, masks, overdraw in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
+| Views of depth, normals, masks, overdraw, texel density in the game | Yes: `scene shot --view normals` (`--probe x,y --json` for the values; `--view density` for texels per meter against `[art]`), `TRINO_VIEW` in a window on the PC, the editor's Surface view | ADR 0119 |
 | Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
 | Terrain | No. A ground mesh from Blender in tiles, `collision = "visual"` (stage 7) | #375 |
 | Lighter copies for distance | `lod`: meshes **you** make, a hard switch; an impostor (`cargo xtask impostor`, no textures) | #376 |

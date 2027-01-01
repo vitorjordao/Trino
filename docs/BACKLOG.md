@@ -11,8 +11,8 @@ shipping a 3D game first**, then by cost:
 
 ## Next — ranked
 
-- **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
-  shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+- **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
+  look and its per-model targets (ADR 0119 §3), layers
   named by materials so scenes can have them (#188), trim strip names (#369).
 
 ### P0 — blocks a real N64 release
@@ -395,7 +395,7 @@ old street scene (#361).
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-Left for the issues that bring them: `density` (#363), `steps` (#366), the
+`density` came with #363's views. Left for the issues that bring them: `steps` (#366), the
 dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 

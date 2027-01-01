@@ -341,6 +341,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   the manifest (`texel_density`, `max_texture`, `texture_budget_mb`), checked by `model inspect`, `scene check`,
   `scene budget` and `texture report`. Without `[art]` no tool says anything new, but `texture report` counts a
   texture with its mip levels.
+- **The `density` view** (GitHub #363, ADR 0119 §3): texels per meter against the project's `[art]` target,
+  grey on it, blue under it, red over it. `TRINO_VIEW=density`, `cargo xtask scene shot --view density
+  [--density px[,tolerance]] --probe x,y --json`, and the editor's Surface view. PC and Web.
 - **Building helpers in Blender** ([ADR 0127](docs/adr/0127-building-helpers.md), GitHub #371, and
   [ADR 0131](docs/adr/0131-ground-in-blender.md), GitHub #375): `arch_tools.py` (foundations, crooked beams, worn
   and soft edges, roof edges, masks) and `ground_tools.py` (`conform` levels the ground under a building, `road`

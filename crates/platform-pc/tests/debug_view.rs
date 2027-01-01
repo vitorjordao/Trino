@@ -15,6 +15,7 @@ use trino_core::debug_view::{self as reference, DebugProbe, DebugSample, DebugVi
 use trino_core::layers::{self, Texel};
 use trino_core::lit::LinearLight;
 use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Light};
+use trino_core::texel_density;
 use trino_core::water::{Ripple, WaveSet};
 use trino_core::{
     AmbientOcclusion, BillboardParams, Blend, Color, DetailTexture, DrawFlags, DynVertex,
@@ -153,6 +154,11 @@ fn holes() -> Vec<u8> {
         })
         .collect()
 }
+
+/// The density view's target in these scenes and its tolerance: the
+/// textures here are 4 texels over one to four meters, so the boxes are on
+/// it, the leaf under it and what has none a third thing.
+const DENSITY: (f32, f32) = (3.0, 0.25);
 
 const CAMERA: Camera3 = Camera3 {
     eye: Vec3::new(0.0, 2.6, -5.5),
@@ -400,6 +406,12 @@ fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
             let turned = |k: usize| it.matrix.transform_normal(tri[k].1).normalized() * w[k];
             let normal = turned(0) + turned(1) + turned(2);
             let drawn = it.params.texture.is_some();
+            let texels_per_m = drawn
+                .then(|| {
+                    let size = (TEX, TEX);
+                    texel_density::triangle(p, tri.map(|c| c.3), size).map(|d| d.px_per_m)
+                })
+                .flatten();
             let factors = [color, tint, [0, 1, 2].map(|k| texel[k] as f32 / 255.0)];
             best = Some(Hit {
                 factors,
@@ -411,6 +423,7 @@ fn cast(items: &[Item], x: f32, y: f32) -> Option<Hit> {
                     metal: it.params.metal as f32 / 255.0,
                     masks: color,
                     lod: it.lod,
+                    texels_per_m,
                     ..DebugSample::default()
                 },
                 place: (i, t, if drawn { at } else { 0 }),
@@ -440,9 +453,12 @@ fn probes(items: &[Item]) -> Vec<(u32, u32, Option<Hit>)> {
     out
 }
 
-/// How far a value may be from the reference.
-fn tolerance(view: DebugView, z: f32) -> f32 {
+/// How far a value may be from the reference, of one whose first number is
+/// `first`.
+fn tolerance(view: DebugView, z: f32, first: f32) -> f32 {
     match view {
+        // Half floats, and the derivatives of two by two pixels.
+        DebugView::Density => 0.004 * first.max(1.0),
         // Half floats, and the rasterizer's sub-pixel grid on a floor seen
         // at a low angle.
         DebugView::Depth => 0.004 * z.max(1.0),
@@ -478,7 +494,10 @@ fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
         DebugView::Occlusion,
         DebugView::Masks,
         DebugView::Lod,
+        DebugView::Density,
     ];
+    // (The textures of the scene: 4 texels over meters.)
+    r.set_debug_view_density(DENSITY.0, DENSITY.1);
     for tier in [Tier::Base, Tier::Linear] {
         for hw in [true, false] {
             r.set_hw_tnl(hw);
@@ -510,16 +529,17 @@ fn every_view_writes_what_the_core_says_on_both_paths_and_tiers() {
                         }
                         _ => (0..3).fold(0.0, |f, i| (got[i] - want[i]).abs().max(f)),
                     };
-                    worst = worst.max(far / tolerance(view, z));
+                    let most = tolerance(view, z, want[0]);
+                    worst = worst.max(far / most);
                     assert!(
-                        far <= tolerance(view, z) && got[3] == want[3],
+                        far <= most && got[3] == want[3],
                         "{} at {x},{y} ({tier:?}, gpu path {hw}): {got:?}, the core says \
                          {want:?} of {:?}",
                         view.key(),
                         hit.as_ref().map(|h| h.place)
                     );
                     // And what the screen shows of it.
-                    let range = r.debug_view_range();
+                    let range = r.debug_view_spread(view);
                     let shown = reference::view_color(view, got, range, [0.0; 3]);
                     let shown = reference::to_bytes(shown);
                     let at = ((y * W + x) * 4) as usize;
@@ -652,6 +672,11 @@ fn exact(r: &PcRenderer, view: DebugView, what: &str) {
         match view {
             DebugView::Base | DebugView::Masks | DebugView::Lod => same(view),
             DebugView::Gloss | DebugView::Metal => same(view),
+            // Neither of the two reads a texture it can be measured by.
+            DebugView::Density => {
+                let got = value_at(r, p);
+                assert_eq!(got[1..], [0.0, 0.0, 1.0], "{what}: {name}: {got:?}");
+            }
             _ => {}
         }
     }
@@ -665,15 +690,27 @@ fn exact(r: &PcRenderer, view: DebugView, what: &str) {
         let Some(hit) = hit else { continue };
         let value = match (hit.place.0, view) {
             (0, DebugView::Masks) if y > 60 => reference::sample_value(view, &hit.sample),
-            (1.., DebugView::Base | DebugView::Masks | DebugView::Lod | DebugView::Metal) => {
-                reference::sample_value(view, &hit.sample)
-            }
+            (
+                1..,
+                DebugView::Base
+                | DebugView::Masks
+                | DebugView::Lod
+                | DebugView::Metal
+                | DebugView::Density,
+            ) => reference::sample_value(view, &hit.sample),
             _ => continue,
         };
         let got = r.read_view_value(x, y).unwrap();
         // (The pool and the card lie over some of the floor.)
         let water = reference::sample_value(view, &water);
-        let near = |want: [f32; 4]| (0..4).all(|i| (got[i] - want[i]).abs() <= 2.0 / 255.0);
+        // (A density is a number of texels, not a share of one.)
+        let near = |want: [f32; 4]| {
+            let most = match view {
+                DebugView::Density => 0.004 * want[0].max(1.0),
+                _ => 2.0 / 255.0,
+            };
+            (0..4).all(|i| (got[i] - want[i]).abs() <= most)
+        };
         if hit.place.0 == 0 {
             floor += near(value) as usize;
             assert!(
@@ -705,6 +742,7 @@ fn every_view_has_its_golden() {
     {
         r.set_hw_tnl(hw);
         r.set_debug_view_range(0.0, 15.0);
+        r.set_debug_view_density(DENSITY.0, DENSITY.1);
         assert!(r.set_debug_view(view));
         let picture = full_frame(&mut r);
         // The lit frame's light differs a little between the two paths, the CPU

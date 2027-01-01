@@ -242,7 +242,8 @@ impl App {
         let live = some.start.min(said)..some.end.min(said);
         let rest = some.start.max(said)..some.end.max(said);
         let live = live.map(|i| {
-            let (level, entity, message) = match (i.checked_sub(errors), i.checked_sub(seen.len())) {
+            let (level, entity, message) = match (i.checked_sub(errors), i.checked_sub(seen.len()))
+            {
                 (Some(i), _) => {
                     let at = self.resolved.noted(i).map(<[usize]>::to_vec);
                     (Level::Warning, at, &notes[i])

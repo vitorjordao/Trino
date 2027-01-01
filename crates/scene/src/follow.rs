@@ -379,31 +379,38 @@ impl<'a> Collect<'a, '_> {
         let (said, mut nth) = (&mut self.said, 0);
         let before = said.len();
         let within = &mut Vec::new();
-        own_refs(e, name, self.scope, within, lib, &mut |text, portal, scope| {
-            let at = nth;
-            nth += 1;
-            if text.is_empty() {
-                return;
-            }
-            let own = text == "." || text.starts_with("./");
-            let (scope, whole) = match (portal.is_some(), own, scope) {
-                (true, ..) => (None, None),
-                (false, true, Some(scope)) => (Some(scope), Some(absolute(text, scope))),
-                // (Of no prefab it names nothing, and in a prefab a whole
-                // path is one of the scene it will be in.)
-                (false, true, None) => return,
-                (false, false, _) if refs == Refs::Prefab => return,
-                (false, false, _) => (None, None),
-            };
-            said.push(Said {
-                holder,
-                nth: at,
-                text,
-                portal: portal.map(<[String]>::to_vec),
-                scope: scope.map(String::from),
-                whole,
-            });
-        });
+        own_refs(
+            e,
+            name,
+            self.scope,
+            within,
+            lib,
+            &mut |text, portal, scope| {
+                let at = nth;
+                nth += 1;
+                if text.is_empty() {
+                    return;
+                }
+                let own = text == "." || text.starts_with("./");
+                let (scope, whole) = match (portal.is_some(), own, scope) {
+                    (true, ..) => (None, None),
+                    (false, true, Some(scope)) => (Some(scope), Some(absolute(text, scope))),
+                    // (Of no prefab it names nothing, and in a prefab a whole
+                    // path is one of the scene it will be in.)
+                    (false, true, None) => return,
+                    (false, false, _) if refs == Refs::Prefab => return,
+                    (false, false, _) => (None, None),
+                };
+                said.push(Said {
+                    holder,
+                    nth: at,
+                    text,
+                    portal: portal.map(<[String]>::to_vec),
+                    scope: scope.map(String::from),
+                    whole,
+                });
+            },
+        );
         if said.len() > before {
             self.holders.push(Holder {
                 path: path.clone(),
@@ -732,7 +739,11 @@ pub fn plan(scene: &Scene, edit: Reshape, refs: Refs, lib: &Library) -> Result<F
     // The entities of every path that is said, will be said, or is on the way
     // to one of those.
     let ways = Ways::new(&tops);
-    let paths: HashSet<&str> = said.iter().filter(|s| s.portal.is_none()).map(Said::path).collect();
+    let paths: HashSet<&str> = said
+        .iter()
+        .filter(|s| s.portal.is_none())
+        .map(Said::path)
+        .collect();
     let mut wanted: HashSet<String> = HashSet::new();
     for path in &paths {
         for to in ways.may_be(path) {

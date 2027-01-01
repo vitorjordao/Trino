@@ -196,7 +196,10 @@ fn a_door_of_the_scene_names_a_room_of_an_instance() {
 fn a_room_of_its_own_wins_over_one_earlier_in_the_scene() {
     let lib = lib();
     // The scene's `hall` comes before the house in the order of the tree.
-    let s = scene(vec![cell("hall", -20.0), instance("h", "prefabs/house", 0.0)]);
+    let s = scene(vec![
+        cell("hall", -20.0),
+        instance("h", "prefabs/house", 0.0),
+    ]);
     let r = resolve_for(&s, &lib, 0.0, Target::Pc);
     assert_eq!(r.notes, [""; 0]);
     assert_eq!(
@@ -222,8 +225,10 @@ fn a_name_that_fits_two_rooms_is_said() {
         assert_eq!(joins(&r)[0], pair("door", "east/hall", "yard"));
         assert_eq!(
             r.notes,
-            ["door: portal name `hall` fits the cells `east/hall`, `west/hall` — it joins \
-              `east/hall`; name one by a longer end of its path"],
+            [
+                "door: portal name `hall` fits the cells `east/hall`, `west/hall` — it joins \
+              `east/hall`; name one by a longer end of its path"
+            ],
         );
         assert_eq!(r.noted(0), Some(&[3][..]));
         assert_eq!(baked(&s, &lib, target), [[0, 2], [1, 2]]);

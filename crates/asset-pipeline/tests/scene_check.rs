@@ -1813,7 +1813,8 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
     let root = tmp.path();
     let room = |name: &str, x: f32| {
         format!(
-            "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0)), \
+            "(name: \"{name}\", transform: (pos: ({x:?}, 0.0, 0.0), \
+             rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), \
              vis: Some(Cell(size: (4.0, 4.0, 4.0))))"
         )
     };
@@ -1835,8 +1836,7 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
     };
     assert_eq!(
         (p.level, p.entity.as_deref(), p.resolved),
-        (Level::Warning, Some(&[3][..]), true),
-        "{p:?}"
+        (Level::Warning, Some(&[3][..]), true)
     );
     assert!(
         p.message.starts_with(

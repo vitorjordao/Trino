@@ -17,6 +17,7 @@
 //! ```
 
 use crate::audio::{SoundId, SoundSource};
+use crate::door::DoorDef;
 use crate::impostor::Impostor;
 use crate::liquid::LiquidSurface;
 use crate::math::{Color, Vec3};
@@ -28,7 +29,7 @@ use crate::render::{
 use crate::render3d::{Camera3, Fog, Light};
 use crate::shadow::{ShadowCast, ShadowPlane, ShadowSettings, ShadowTier};
 use crate::surface::EmissiveStrength;
-use crate::vis::VisVolume;
+use crate::vis::{CellEnv, VisFlags, VisVolume};
 
 /// An entity's tags: a static list (exported code) or a packed,
 /// `\n`-separated string borrowed from a baked scene blob.
@@ -962,7 +963,8 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// tag, `u32` offset in the data table, `u32` length), ascending by tag
 /// ([`BakedScene::chunk`]). `parse` checks the directory and that each chunk
 /// lies in the blob; what is in a chunk is checked by whoever reads it (ADR
-/// 0053). A reader ignores a tag it does not know.
+/// 0053). A chunk starts at any byte, so its reader takes its words bytewise
+/// and never casts. A reader ignores a tag it does not know.
 ///
 /// Readers take v8 to v22; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
@@ -1027,6 +1029,15 @@ pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
 pub const TSCN_ENV_V22_BYTES: usize = TSCN_ENV_V19_BYTES + TSCN_ENV_CHUNKS_BYTES;
 /// Bytes of one record of the chunk directory.
 pub const TSCN_CHUNK_RECORD_BYTES: usize = 12;
+/// The chunk of the doors (v22): per door `u16` node, `u8` portal, `u8`
+/// preload in quarter metres, `u8` limit in tenths of a second, 3 zeros.
+pub const TSCN_DOORS_TAG: [u8; 4] = *b"DOOR";
+pub const TSCN_DOOR_BYTES: usize = 8;
+/// The chunk of the cells' environments (v22): per cell that has one `u8`
+/// cell, `u8` bit 0 it has fog, 2 zeros, `f32` ambient, its color, `f32` fog
+/// near, `f32` fog far, the fog's color, `f32` exposure.
+pub const TSCN_CELL_ENV_TAG: [u8; 4] = *b"CENV";
+pub const TSCN_CELL_ENV_BYTES: usize = 28;
 /// The effects section's and the cameras section's (offset, length) at the end
 /// of a v19 environment.
 pub const TSCN_ENV_TABLES_BYTES: usize = 16;
@@ -1239,7 +1250,7 @@ fn tscn_directory(bytes: &[u8], env: usize, strings: usize) -> Result<&[u8], Sce
         return Err(SceneError::BadChunks);
     }
     let mut last = None;
-    for r in records.chunks_exact(TSCN_CHUNK_RECORD_BYTES) {
+    for r in records.as_chunks::<TSCN_CHUNK_RECORD_BYTES>().0 {
         let tag = u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
         if last.is_some_and(|l| l >= tag) || chunk_bytes(bytes, strings, r).is_none() {
             return Err(SceneError::BadChunks);
@@ -1258,7 +1269,9 @@ fn chunk_bytes<'a>(bytes: &'a [u8], strings: usize, record: &[u8]) -> Option<&'a
 fn tscn_chunk(bytes: &[u8], env: usize, strings: usize, tag: [u8; 4]) -> Option<&[u8]> {
     tscn_directory(bytes, env, strings)
         .ok()?
-        .chunks_exact(TSCN_CHUNK_RECORD_BYTES)
+        .as_chunks::<TSCN_CHUNK_RECORD_BYTES>()
+        .0
+        .iter()
         .find(|r| r[..4] == tag)
         .and_then(|r| chunk_bytes(bytes, strings, r))
 }
@@ -1658,6 +1671,53 @@ impl BakedScene {
         }
     }
 
+    /// The doors of the scene (v22), in portal order. A record cut short is
+    /// left out ([`validate_vis`](Self::validate_vis)).
+    pub fn doors(&self) -> impl Iterator<Item = DoorDef> + use<> {
+        let data = self.chunk(TSCN_DOORS_TAG).unwrap_or(&[]);
+        let records = data.as_chunks::<TSCN_DOOR_BYTES>().0;
+        records.iter().map(|r| DoorDef {
+            item: u16::from_le_bytes([r[0], r[1]]) as u32,
+            portal: r[2],
+            preload: r[3] as f32 * 0.25,
+            limit: r[4] as f32 * 0.1,
+        })
+    }
+
+    /// What `cell` changes of the environment (v22).
+    pub fn cell_env(&self, cell: u8) -> Option<CellEnv> {
+        let data = self.chunk(TSCN_CELL_ENV_TAG)?;
+        let records = data.as_chunks::<TSCN_CELL_ENV_BYTES>().0;
+        let r = records.iter().find(|r| r[0] == cell)?;
+        Some(CellEnv {
+            ambient: rd_f32(r, 4),
+            ambient_color: rd_rgba(r, 8),
+            fog: if r[1] & 1 != 0 {
+                Fog {
+                    near: rd_f32(r, 12),
+                    far: rd_f32(r, 16),
+                    color: rd_rgba(r, 20),
+                }
+            } else {
+                Fog::NONE
+            },
+            exposure: rd_f32(r, 24),
+        })
+    }
+
+    /// The chunks of the doors and of the cells' environments are whole.
+    pub fn validate_vis(&self) -> Result<(), SceneError> {
+        for (tag, bytes) in [
+            (TSCN_DOORS_TAG, TSCN_DOOR_BYTES),
+            (TSCN_CELL_ENV_TAG, TSCN_CELL_ENV_BYTES),
+        ] {
+            if self.chunk(tag).is_some_and(|d| d.len() % bytes != 0) {
+                return Err(SceneError::BadChunks);
+            }
+        }
+        Ok(())
+    }
+
     /// The chunk `tag` of a v22 blob, `None` without it. What is in it is
     /// not checked: each kind of chunk has its own reader.
     pub fn chunk(&self, tag: [u8; 4]) -> Option<&'static [u8]> {
@@ -1962,12 +2022,23 @@ impl BakedScene {
         });
         let v = b + 72;
         let half = rd_vec3(d, v + 4);
-        let vis = match d[v + 1] {
-            1 => Some(VisVolume::Cell { half }),
-            2 => Some(VisVolume::Portal {
+        // (v22: the volume's `VisFlags` are the kind's high nibble; every
+        // older writer left it 0.)
+        let said = VisFlags(d[v + 1] >> 4);
+        let ends = (d[v + 2], d[v + 3]);
+        let vis = match (d[v + 1] & 0x0F, said.0) {
+            (1, 0) => Some(VisVolume::Cell { half }),
+            (1, _) => Some(VisVolume::Room { half, flags: said }),
+            (2, 0) => Some(VisVolume::Portal {
                 half,
-                a: d[v + 2],
-                b: d[v + 3],
+                a: ends.0,
+                b: ends.1,
+            }),
+            (2, _) => Some(VisVolume::Opening {
+                half,
+                a: ends.0,
+                b: ends.1,
+                flags: said,
             }),
             _ => None,
         };
@@ -2140,6 +2211,11 @@ pub fn draw_nodes_with(
     let bias = renderer.lod_bias();
     for node in nodes {
         if !crate::vis::in_view(node.cell, visible) {
+            continue;
+        }
+        // (A doorway's stand-in is the game's to draw, while its door waits.)
+        if matches!(node.vis, Some(VisVolume::Opening { flags, .. }) if flags.has(VisFlags::STAND_IN))
+        {
             continue;
         }
         let pick = node.lod_from_biased(eye, bias);

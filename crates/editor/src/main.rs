@@ -59,6 +59,7 @@ mod game_process;
 mod gizmo;
 mod groups;
 mod index;
+mod interior;
 mod kept;
 #[cfg(test)]
 mod large_project;

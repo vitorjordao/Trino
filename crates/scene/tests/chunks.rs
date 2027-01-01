@@ -113,8 +113,8 @@ fn a_directory_that_leaves_the_blob_or_is_out_of_order_is_refused() {
 /// (`TRINO_BLESS=1` writes it again).
 #[test]
 fn the_fuzzers_seed_is_a_blob_with_a_directory() {
-    let seed = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fuzz/seeds/tscn/chunks_v22");
+    let seed =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/seeds/tscn/chunks_v22");
     let blob = chunked();
     if std::env::var_os("TRINO_BLESS").is_some() {
         std::fs::write(&seed, &blob).unwrap();

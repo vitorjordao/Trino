@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use trino_core::physics::{Aabb, Collider, Shape};
 use trino_core::{
     AnimRef, ClipId, LodPick, MAX_CELLS, Mat34, ModelId, ModelParams, NO_CELL, ShadowPlane,
-    SpriteId, Vec3, VisVolume,
+    SpriteId, Vec3, VisFlags, VisVolume,
 };
 
 use crate::art::{ArtItem, DecalOn, MergeDef};
@@ -166,6 +166,13 @@ impl DrawItem {
         }
     }
 
+    /// A doorway's `stand_in` model: the game draws it while the door is
+    /// covered, not with the scene.
+    pub fn stand_in(&self) -> bool {
+        self.vis
+            .is_some_and(|v| !v.is_cell() && v.flags().has(trino_core::VisFlags::STAND_IN))
+    }
+
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
     /// 2D-only sprites stay in the editor.
     pub fn exported(&self) -> bool {
@@ -295,6 +302,11 @@ pub struct Resolved {
     /// Per cell, in cell order: the asset groups its contents come from
     /// (`cell(groups: …)`, issue #56; empty for most).
     pub cell_groups: Vec<Vec<String>>,
+    /// What each cell changes of the environment, in cell order.
+    pub cell_envs: Vec<Option<trino_core::CellEnv>>,
+    /// The doors: the portals that say `open: false`, `stand_in`, `preload`
+    /// or `limit`. `item` is the index in `items`.
+    pub doors: Vec<trino_core::DoorDef>,
     /// The scene's shadows (`environment.shadows`, `None` when off).
     pub shadows: Option<trino_core::ShadowSettings>,
     /// The scene's stereo 3D (`environment.stereo`, `None` when off).
@@ -357,6 +369,8 @@ impl Resolved {
             noted: self.noted.clone(),
             stages: self.stages,
             cell_groups: self.cell_groups.clone(),
+            cell_envs: self.cell_envs.clone(),
+            doors: self.doors.clone(),
             shadows: self.shadows,
             stereo: self.stereo,
             post: self.post,
@@ -378,6 +392,8 @@ impl Resolved {
             noted: _,
             stages: _,
             cell_groups: _,
+            cell_envs: _,
+            doors: _,
             shadows,
             stereo,
             post,
@@ -420,11 +436,40 @@ impl Resolved {
 
     /// The scene's cells and portals (see `trino_core::vis`).
     pub fn cells(&self) -> trino_core::Cells<256> {
-        trino_core::Cells::from_volumes(
-            self.items
-                .iter()
-                .filter_map(|i| i.vis.map(|v| (i.matrix.transform_point(Vec3::ZERO), v))),
-        )
+        let mut cells = trino_core::Cells::from_placed(self.items.iter().filter_map(|i| {
+            let at = i.matrix.transform_point(Vec3::ZERO);
+            i.vis.map(|v| (at, trino_core::vis::turn_of(&i.matrix), v))
+        }));
+        for d in &self.doors {
+            cells.set_preload(d.portal, d.preload);
+        }
+        cells
+    }
+
+    /// The environment a camera at `eye` is in: `scene`'s
+    /// ([`Environment::cell_env`](crate::Environment::cell_env)) but for what
+    /// its cell says, blended over `blend` metres of an open doorway.
+    pub fn env_at(
+        &self,
+        scene: &trino_core::CellEnv,
+        eye: Vec3,
+        blend: f32,
+    ) -> trino_core::CellEnv {
+        if self.cell_envs.iter().all(Option::is_none) {
+            return *scene;
+        }
+        let cells = self.cells();
+        let of = |c: u8| {
+            self.cell_envs
+                .get(usize::from(c))
+                .copied()
+                .flatten()
+                .unwrap_or(*scene)
+        };
+        match cells.crossing(eye, blend) {
+            Some((a, b, t)) => trino_core::vis::blend_env(&of(a), &of(b), t),
+            None => cells.cell_of(eye).map_or(*scene, of),
+        }
     }
 
     /// Visibility mask from `camera` on a `screen`-sized view — what the
@@ -475,6 +520,8 @@ struct PortalAt {
     ends: [String; 2],
     /// The prefab instances it is in ([`Ctx::within`]).
     within: Vec<u32>,
+    /// What a door says: its preload and limit.
+    door: Option<(f32, f32)>,
 }
 
 struct Ctx<'a> {
@@ -490,6 +537,10 @@ struct Ctx<'a> {
     art: Inherited,
     /// The cells so far, in index order.
     cells: Vec<CellAt>,
+    /// The exterior's cell.
+    exterior: Option<u8>,
+    /// The scene's environment, what a cell's leaves out is taken from.
+    environment: trino_core::CellEnv,
     /// Portals waiting for cell names.
     portals: Vec<PortalAt>,
     /// The prefab instances the entities being visited are in, outermost
@@ -531,6 +582,8 @@ impl<'a> Ctx<'a> {
             cell: NO_CELL,
             art: Inherited::default(),
             cells: Vec::new(),
+            exterior: None,
+            environment: crate::Environment::default().cell_env(),
             portals: Vec::new(),
             within: Vec::new(),
             instances: 0,
@@ -690,6 +743,7 @@ pub fn resolve_without_into(
     away: &[u16],
 ) {
     let mut ctx = Ctx::new(lib, time, target);
+    ctx.environment = scene.environment.cell_env();
     ctx.out = settings(scene);
     ctx.out.items = std::mem::take(&mut out.items);
     ctx.out.items.clear();
@@ -704,6 +758,14 @@ pub fn resolve_without_into(
     let alone = ctx.out.warnings.len();
     link_portals(&mut ctx);
     ctx.out.stages = [alone, ctx.out.warnings.len()];
+    // With an exterior, what is in no cell is in it.
+    if let Some(exterior) = ctx.exterior {
+        for item in &mut ctx.out.items {
+            if item.cell == NO_CELL {
+                item.cell = exterior;
+            }
+        }
+    }
     link_props(&mut ctx);
     if !ctx.out.linear_light
         && let Some(first) = ctx.out.items.iter().find(|i| i.casts())
@@ -777,6 +839,7 @@ pub fn resolve_part(
         list = &e.children;
     }
     let mut ctx = Ctx::new(lib, time, target);
+    ctx.environment = scene.environment.cell_env();
     ctx.cell = first.cell;
     // (A proxy's root above is left unknown: its items then differ, and all
     // is resolved again.)
@@ -902,6 +965,42 @@ fn world_half(m: &Mat34, size: [f32; 3]) -> Vec3 {
     Vec3::new(row(0), row(1), row(2))
 }
 
+/// How a volume's box is turned.
+enum Turn {
+    /// Its world box is exact.
+    None,
+    /// About Y, by no multiple of 90°: these half extents, along its own axes.
+    About(Vec3),
+    /// Not about Y alone.
+    Tilted,
+}
+
+/// The world box that encloses a volume of `size` under `m`, and how `m`
+/// turns it.
+fn volume_box(m: &Mat34, size: [f32; 3]) -> (Vec3, Turn) {
+    const OFF: f32 = 1e-5;
+    let column = |c: usize| Vec3::new(m.m[0][c], m.m[1][c], m.m[2][c]);
+    let [x, y, z] = [0, 1, 2].map(column);
+    let [lx, ly, lz] = [x, y, z].map(|v| v.dot(v).sqrt());
+    let enclosing = world_half(m, size);
+    // A box whose every axis lies along one of the world's is its own.
+    let along = |v: Vec3, l: f32| [v.x, v.y, v.z].iter().filter(|c| c.abs() > OFF * l).count() <= 1;
+    if along(x, lx) && along(y, ly) && along(z, lz) {
+        return (enclosing, Turn::None);
+    }
+    let upright = y.y > 0.0
+        && y.x.abs() <= OFF * ly
+        && y.z.abs() <= OFF * ly
+        && x.y.abs() <= OFF * lx
+        && z.y.abs() <= OFF * lz
+        && x.dot(z).abs() <= OFF * lx * lz;
+    if !upright {
+        return (enclosing, Turn::Tilted);
+    }
+    let local = Vec3::new(size[0] * 0.5 * lx, size[1] * 0.5 * ly, size[2] * 0.5 * lz);
+    (enclosing, Turn::About(local))
+}
+
 /// Is `name` the path `full`, or its end?
 pub(crate) fn name_matches(full: &str, name: &str) -> bool {
     full == name || full.ends_with(&format!("/{name}"))
@@ -934,6 +1033,14 @@ fn link_portals(ctx: &mut Ctx) {
             .ends
             .each_ref()
             .map(|n| cells_named(&ctx.cells, &portal.within, n));
+        // A door's portal number is its place among the portals, which an
+        // ignored one before it takes nothing from.
+        let index = portal.door.map(|_| {
+            let before = ctx.out.items[..portal.item].iter();
+            before
+                .filter(|i| i.vis.is_some_and(|v| !v.is_cell()))
+                .count()
+        });
         let item = &mut ctx.out.items[portal.item];
         let [Some(&ia), Some(&ib)] = found.each_ref().map(|f| f.first()) else {
             let missing = &portal.ends[usize::from(!found[0].is_empty())];
@@ -954,6 +1061,14 @@ fn link_portals(ctx: &mut Ctx) {
             &mut item.vis
         {
             (*a, *b) = (ia as u8, ib as u8);
+        }
+        if let (Some((preload, limit)), Some(index)) = (portal.door, index) {
+            ctx.out.doors.push(trino_core::DoorDef {
+                item: portal.item as u32,
+                portal: index.min(u8::MAX as usize) as u8,
+                preload,
+                limit,
+            });
         }
         for (name, found) in portal.ends.iter().zip(&found) {
             let joined = &ctx.cells[found[0]];
@@ -1519,7 +1634,12 @@ fn visit(
     };
     let outer_cell = ctx.cell;
     let vis = match &e.vis {
-        Some(crate::VisComponent::Cell { size, groups }) => {
+        Some(crate::VisComponent::Cell {
+            size,
+            groups,
+            exterior,
+            environment,
+        }) => {
             if ctx.cells.len() < MAX_CELLS {
                 ctx.cell = ctx.cells.len() as u8;
                 ctx.cells.push(CellAt {
@@ -1527,26 +1647,95 @@ fn visit(
                     within: ctx.within.clone(),
                 });
                 ctx.out.cell_groups.push(groups.clone());
-                Some(VisVolume::Cell {
-                    half: world_half(&base_matrix, *size),
+                ctx.out
+                    .cell_envs
+                    .push(environment.map(|e| e.over(&ctx.environment)));
+                let (mut half, turn) = volume_box(&base_matrix, *size);
+                let mut flags = 0;
+                match turn {
+                    Turn::None => {}
+                    Turn::About(local) => {
+                        half = local;
+                        flags |= VisFlags::TURNED;
+                    }
+                    Turn::Tilted => {
+                        ctx.out.notes.push(format!(
+                            "{name}: a tilted cell keeps the box that encloses it: turn it \
+                             about Y only"
+                        ));
+                        ctx.out.noted.push(owner.to_vec());
+                    }
+                }
+                if *exterior {
+                    flags |= VisFlags::EXTERIOR;
+                    if !ctx.within.is_empty() {
+                        ctx.out.warnings.push(format!(
+                            "{name}: the exterior is the scene's, not a prefab's: a house \
+                             placed twice would have two"
+                        ));
+                    }
+                    if ctx.exterior.is_some() {
+                        ctx.out
+                            .warnings
+                            .push(format!("{name}: a second exterior: a scene has one"));
+                    } else {
+                        ctx.exterior = Some(ctx.cell);
+                    }
+                }
+                Some(match flags {
+                    0 => VisVolume::Cell { half },
+                    _ => VisVolume::Room {
+                        half,
+                        flags: VisFlags(flags),
+                    },
                 })
             } else {
                 ctx.out.warnings.push(format!(
-                    "{name}: more than {MAX_CELLS} cells — this one is ignored"
+                    "{name}: more than {MAX_CELLS} cells — this one is ignored (give a house \
+                     that is placed often one cell)"
                 ));
                 None
             }
         }
-        Some(crate::VisComponent::Portal { size, a, b }) => {
+        Some(crate::VisComponent::Portal {
+            size,
+            a,
+            b,
+            open,
+            preload,
+            limit,
+            stand_in,
+        }) => {
+            let door = !*open
+                || *stand_in
+                || *preload != crate::PORTAL_PRELOAD
+                || *limit != crate::PORTAL_LIMIT;
             ctx.portals.push(PortalAt {
                 item: ctx.out.items.len(),
                 ends: [a.clone(), b.clone()],
                 within: ctx.within.clone(),
+                door: door.then_some((*preload, *limit)),
             });
-            Some(VisVolume::Portal {
-                half: world_half(&base_matrix, *size),
-                a: 0,
-                b: 0,
+            let (mut half, turn) = volume_box(&base_matrix, *size);
+            let mut flags = 0;
+            if let Turn::About(local) = turn {
+                half = local;
+                flags |= VisFlags::TURNED;
+            }
+            if !*open {
+                flags |= VisFlags::CLOSED;
+            }
+            if *stand_in {
+                flags |= VisFlags::STAND_IN;
+            }
+            Some(match flags {
+                0 => VisVolume::Portal { half, a: 0, b: 0 },
+                _ => VisVolume::Opening {
+                    half,
+                    a: 0,
+                    b: 0,
+                    flags: VisFlags(flags),
+                },
             })
         }
         None => None,

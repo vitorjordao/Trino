@@ -343,7 +343,14 @@ impl ScenePlayer {
             .as_ref()
             .map_or(camera, |(item, view)| view.at(&item.matrix));
         r.set_camera(&camera);
-        r.set_light(&env.core_light());
+        // The room the camera is in (a cell's `environment`, issue #377).
+        let room = resolved.env_at(&env.cell_env(), camera.eye, 1.0);
+        r.set_light(&trino_core::Light {
+            ambient: room.ambient,
+            ambient_color: room.ambient_color,
+            fog: room.fog,
+            ..env.core_light()
+        });
         r.set_ambient_occlusion(env.core_ao().as_ref());
         r.set_linear_light(env.core_linear_light().as_ref());
         r.set_linear_blend(env.core_linear_blend().as_ref());
@@ -357,7 +364,15 @@ impl ScenePlayer {
         }
         // Post-processing (issue #64): the PC runs the stack, the console
         // profiles draw their bake's grading and the glows.
-        r.set_post(resolved.post.as_ref());
+        // A room's exposure is in stops over the scene's.
+        let post = if room.exposure != 0.0 {
+            let mut post = resolved.post.unwrap_or_default();
+            post.exposure *= room.exposure.exp2();
+            Some(post)
+        } else {
+            resolved.post
+        };
+        r.set_post(post.as_ref());
         // Shadows (ADR 0025): the target's tier, onto the scene's receivers.
         r.set_shadows(resolved.shadows.as_ref());
         r.set_shadow_receivers(&resolved.receivers());
@@ -374,6 +389,7 @@ impl ScenePlayer {
         self.lamps.apply(r);
         for item in &resolved.items {
             if !trino_core::vis::in_view(item.cell, visible)
+                || item.stand_in()
                 || through
                     .as_ref()
                     .is_some_and(|(from, view)| !item.shown_by(from, view, &self.lib.model_bounds))

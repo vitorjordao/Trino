@@ -5,9 +5,9 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
-    TSCN_CUTOFF_VERSION, TSCN_ENV_CHUNKS_BYTES,
-    TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CELL_ENV_TAG,
+    TSCN_CHUNKS_VERSION, TSCN_CUTOFF_VERSION, TSCN_DOORS_TAG, TSCN_ENV_BYTES,
+    TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
     TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC,
     TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
     TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
@@ -146,8 +146,33 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let cutoff = items.iter().any(|it| has_cutoff(it));
     let liquid = items.iter().any(|it| has_liquid(it));
     let toon = items.iter().any(|it| has_toon(it));
+    // The doors and the cells' environments are chunks.
+    let mut chunks = chunks.clone();
+    let mut doors = Vec::new();
+    for d in exported_doors(&resolved) {
+        doors.extend_from_slice(&(d.item.min(u16::MAX as u32) as u16).to_le_bytes());
+        let quarters = (d.preload * 4.0).ceil().clamp(0.0, 255.0) as u8;
+        let tenths = (d.limit * 10.0).round().clamp(0.0, 255.0) as u8;
+        doors.extend_from_slice(&[d.portal, quarters, tenths, 0, 0, 0]);
+    }
+    chunks.insert(TSCN_DOORS_TAG, doors);
+    let mut envs = Vec::new();
+    for (cell, e) in resolved.cell_envs.iter().enumerate() {
+        let Some(e) = e else { continue };
+        envs.extend_from_slice(&[cell as u8, u8::from(e.fog.enabled()), 0, 0]);
+        f32s(&mut envs, &[e.ambient]);
+        rgba(&mut envs, e.ambient_color);
+        f32s(&mut envs, &[e.fog.near, e.fog.far]);
+        rgba(&mut envs, e.fog.color);
+        f32s(&mut envs, &[e.exposure]);
+    }
+    chunks.insert(TSCN_CELL_ENV_TAG, envs);
+    // A chunk, or a volume with flags, makes the blob a v22 one.
+    let flagged = items
+        .iter()
+        .any(|it| it.vis.is_some_and(|v| v.flags().0 != 0));
     // A chunk (v22) sits behind every pointer the layouts before it have.
-    let chunked = !chunks.is_empty();
+    let chunked = flagged || !chunks.is_empty();
     // The last two sit in v12's layout, and v16's holds it.
     let v12 = chunked
         || surfaces.is_some()
@@ -548,6 +573,21 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     (out, warnings)
 }
 
+/// The doors, `item` counted among the exported items (the blob's nodes).
+pub(crate) fn exported_doors(resolved: &Resolved) -> Vec<trino_core::DoorDef> {
+    resolved
+        .doors
+        .iter()
+        .map(|d| {
+            let before = resolved.items[..d.item as usize].iter();
+            trino_core::DoorDef {
+                item: before.filter(|i| i.exported()).count() as u32,
+                ..*d
+            }
+        })
+        .collect()
+}
+
 /// The texture scroll a node stores (water has its own flow, in the same
 /// bytes).
 fn scroll_of(p: &trino_core::ModelParams) -> Option<[i16; 2]> {
@@ -852,6 +892,10 @@ mod tests {
             size: [0.2, 2.0, 1.0],
             a: "hall".into(),
             b: "house/kitchen".into(),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
         scene.entities.push(door);
         let mut bad = Entity::new("bad").at([0.0, 0.0, 0.0]);
@@ -859,6 +903,10 @@ mod tests {
             size: [1.0; 3],
             a: "hall".into(),
             b: "attic".into(),
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
         });
         scene.entities.push(bad);
         let mut house = Entity::new("house");
@@ -867,6 +915,8 @@ mod tests {
             room.vis = Some(VisComponent::Cell {
                 size: [4.0, 3.0, 4.0],
                 groups: Vec::new(),
+                exterior: false,
+                environment: None,
             });
             room.children.push(
                 Entity::new("lamp")

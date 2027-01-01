@@ -165,6 +165,9 @@ pub enum Cmd {
     },
     Delete(Vec<usize>),
     Duplicate(Vec<usize>),
+    /// GameObject › Wrap Selection in a Cell: a room around the selected
+    /// entities, its children (issue #377).
+    WrapInCell,
     Reparent {
         from: Vec<usize>,
         to: Option<Vec<usize>>,
@@ -2980,6 +2983,7 @@ impl App {
                 self.log.info(format!("deleted {}", e.name));
             }
             Cmd::Duplicate(path) => self.duplicate(vec![path], 1.0)?,
+            Cmd::WrapInCell => self.wrap_in_cell(ctx)?,
             Cmd::Reparent { from, to } => self.move_to(vec![from], to, usize::MAX)?,
             Cmd::Move { paths, to, at } => self.move_to(paths, to, at)?,
             Cmd::MoveInFile { paths, at, whose } => {
@@ -4157,7 +4161,7 @@ impl App {
     }
 
     /// Take entities to a place among the children of `to`.
-    fn move_to(
+    pub(crate) fn move_to(
         &mut self,
         paths: Vec<Vec<usize>>,
         to: Option<Vec<usize>>,
@@ -4608,6 +4612,15 @@ impl App {
                 ui.menu_button(format!("{}  Create", icon::PLUS), |ui| {
                     crate::panels::hierarchy::create_menu(self, ui, None);
                 });
+                if item(
+                    ui,
+                    sel.is_some(),
+                    icon::CUBE_TRANSPARENT,
+                    "Wrap Selection in a Cell",
+                    "",
+                ) {
+                    self.cmds.push(Cmd::WrapInCell);
+                }
                 ui.separator();
                 if item(
                     ui,
@@ -5156,6 +5169,7 @@ impl App {
                     .resolved
                     .warnings
                     .iter()
+                    .chain(&self.resolved.notes)
                     .chain(away)
                     .map(String::as_str)
                     .collect();

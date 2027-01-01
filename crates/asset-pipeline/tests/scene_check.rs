@@ -1846,3 +1846,57 @@ fn an_ambiguous_portal_name_is_a_warning_of_the_portal() {
         p.message
     );
 }
+
+#[test]
+fn a_gap_in_the_shell_of_a_house_is_refused() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let scene = |turn: f32, b_at: f32, door_at: f32| {
+        format!(
+            "(version: 18, name: \"s\", entities: [
+                (name: \"street\", transform: (pos: (0.0, 40.0, 0.0), rot: (0.0, 0.0, 0.0),
+                    scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+                (name: \"house\", transform: (pos: (3.0, 0.0, 1.0), rot: (0.0, {turn:?}, 0.0),
+                    scale: (1.0, 1.0, 1.0)), children: [
+                    (name: \"a\", vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"b\", transform: (pos: ({b_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+                    (name: \"door\", transform: (pos: ({door_at:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0),
+                        scale: (1.0, 1.0, 1.0)),
+                        vis: Some(Portal(size: (0.4, 2.0, 1.0), a: \"a\", b: \"b\"))),
+                ]),
+            ])"
+        )
+    };
+    let said = |text: String| {
+        write(root, "scenes/s.scene.ron", &text);
+        let problems = check(root).problems;
+        problems
+            .into_iter()
+            .map(|p| (p.level, p.message))
+            .collect::<Vec<_>>()
+    };
+    for turn in [0.0, 30.0, 45.0] {
+        // The boxes meet: nothing to say.
+        assert_eq!(said(scene(turn, 4.0, 2.0)), []);
+        // A wall of 0.3 m that neither box reaches into.
+        let gap = said(scene(turn, 4.3, 2.15));
+        let [(level, message)] = &gap[..] else {
+            panic!("{turn}: {gap:?}");
+        };
+        assert_eq!(*level, Level::Error);
+        assert!(
+            message.contains("the rooms `house/a` and `house/b` do not meet")
+                || message.contains("the rooms `a` and `b` do not meet"),
+            "{message}"
+        );
+    }
+    // A doorway that stops short of a room.
+    let short = said(scene(0.0, 4.0, 2.5));
+    assert!(
+        short
+            .iter()
+            .any(|(l, m)| *l == Level::Error && m.contains("does not reach the room")),
+        "{short:?}"
+    );
+}

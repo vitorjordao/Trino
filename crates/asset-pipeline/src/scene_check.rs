@@ -783,6 +783,10 @@ impl<'a> Checker<'a> {
             found.say(Level::Warning, at, n.clone());
             found.out.last_mut().expect("just said").resolved = true;
         }
+        for (level, owner, message) in shell_problems(&r) {
+            found.say(level, Some(owner), message);
+            found.out.last_mut().expect("just said").resolved = true;
+        }
         if let Some(manifest) = &self.manifest {
             platform_problems(scene, lib, manifest, &mut found);
         }
@@ -812,6 +816,134 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// The shell of a house with an interior (issue #377, ADR 0133), checked in
+/// a level with an exterior cell. Refused: a doorway that stops short of a
+/// room it joins, and two rooms a doorway joins whose boxes do not meet (an
+/// eye in that gap is in no room, so it sees only the street). Said: a
+/// doorway thinner than 10 cm, and a model of the street inside a room
+/// (indoors it would be drawn only through a door or a window).
+fn shell_problems(r: &Resolved) -> Vec<(Level, Vec<usize>, String)> {
+    use trino_core::vis::{NO_TURN, turn_of};
+    use trino_core::{Vec3, VisFlags};
+    const THIN: f32 = 0.1;
+    // What two boxes may be apart and still meet.
+    const GAP: f32 = 0.01;
+    // Cells in cell order: name, centre, half extents, turn.
+    let cells: Vec<_> = r
+        .items
+        .iter()
+        .filter(|i| i.vis.is_some_and(|v| v.is_cell()))
+        .map(|i| {
+            let v = i.vis.expect("a cell");
+            let turn = if v.flags().has(VisFlags::TURNED) {
+                turn_of(&i.matrix)
+            } else {
+                NO_TURN
+            };
+            (i, v.half(), turn, v.flags().has(VisFlags::EXTERIOR))
+        })
+        .collect();
+    let Some(exterior) = cells.iter().position(|c| c.3) else {
+        return Vec::new();
+    };
+    // `p` along cell `c`'s axes, from its centre.
+    let local = |c: usize, p: Vec3| {
+        let (item, _, turn, _) = &cells[c];
+        let d = p - item.matrix.transform_point(Vec3::ZERO);
+        Vec3::new(
+            d.x * turn[0] + d.z * turn[1],
+            d.y,
+            d.z * turn[0] - d.x * turn[1],
+        )
+    };
+    // How far `p` is past cell `c`'s box (negative: inside, by how much).
+    let past = |c: usize, p: Vec3| {
+        let (l, h) = (local(c, p), cells[c].1);
+        (l.x.abs() - h.x).max(l.y.abs() - h.y).max(l.z.abs() - h.z)
+    };
+    // Whether the boxes of cells `a` and `b` meet or overlap: no axis of
+    // either separates them.
+    let meet = |a: usize, b: usize| {
+        let (ia, ha, ta, _) = &cells[a];
+        let (ib, hb, tb, _) = &cells[b];
+        let apart = ib.matrix.transform_point(Vec3::ZERO) - ia.matrix.transform_point(Vec3::ZERO);
+        let axes = [ta, tb].map(|t| [(t[0], t[1]), (-t[1], t[0])]);
+        let reach = |h: &Vec3, t: &[f32; 2], n: (f32, f32)| {
+            h.x * (t[0] * n.0 + t[1] * n.1).abs() + h.z * (t[0] * n.1 - t[1] * n.0).abs()
+        };
+        apart.y.abs() <= ha.y + hb.y + GAP
+            && axes.as_flattened().iter().all(|&n| {
+                (apart.x * n.0 + apart.z * n.1).abs() <= reach(ha, ta, n) + reach(hb, tb, n) + GAP
+            })
+    };
+    let mut out = Vec::new();
+    for item in &r.items {
+        let origin = item.matrix.transform_point(Vec3::ZERO);
+        match item.vis.map(|v| (v, v.ends())) {
+            Some((v, Some((a, b)))) => {
+                let h = v.half();
+                let thin = h.x.min(h.y).min(h.z);
+                if thin * 2.0 < THIN - 1e-4 {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: a doorway {:.2} m thick: make the walls and the portal at least \
+                             {THIN} m, or light and shadow show through a crack",
+                            item.name,
+                            thin * 2.0
+                        ),
+                    ));
+                }
+                for end in [usize::from(a), usize::from(b)] {
+                    if end != exterior && end < cells.len() && past(end, origin) > thin + GAP {
+                        out.push((
+                            Level::Error,
+                            item.owner.clone(),
+                            format!(
+                                "{}: the portal does not reach the room `{}`: an eye in the gap \
+                                 between them is in the street",
+                                item.name, cells[end].0.name
+                            ),
+                        ));
+                    }
+                }
+                let (a, b) = (usize::from(a), usize::from(b));
+                let rooms = a != exterior && b != exterior && a.max(b) < cells.len();
+                if rooms && !meet(a, b) {
+                    out.push((
+                        Level::Error,
+                        item.owner.clone(),
+                        format!(
+                            "{}: the rooms `{}` and `{}` do not meet: an eye in the wall beside \
+                             the doorway is in no room and sees only the street — make their \
+                             boxes meet inside the wall",
+                            item.name, cells[a].0.name, cells[b].0.name
+                        ),
+                    ));
+                }
+            }
+            _ if item.model.is_some() && usize::from(item.cell) == exterior => {
+                let room = (0..cells.len()).find(|&c| c != exterior && past(c, origin) < -0.01);
+                if let Some(room) = room {
+                    out.push((
+                        Level::Warning,
+                        item.owner.clone(),
+                        format!(
+                            "{}: inside the room `{}` but the street's: indoors it is drawn only \
+                             through a door or a window — make it a child of the room if it \
+                             belongs there",
+                            item.name, cells[room].0.name
+                        ),
+                    ));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 /// Models a platform draws that its manifest does not bake for it (the

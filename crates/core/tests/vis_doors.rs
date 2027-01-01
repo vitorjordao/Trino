@@ -4,9 +4,9 @@
 use trino_core::math::{Color, Vec2, Vec3};
 use trino_core::math3d::Mat34;
 use trino_core::render3d::Fog;
-use trino_core::vis::{NO_TURN, blend_env};
 use trino_core::scene::{SceneNode, Tags};
 use trino_core::vis::NO_CELL;
+use trino_core::vis::{NO_TURN, blend_env};
 use trino_core::{
     Camera3, CellEnv, CellGroups, Cells, Door, DoorEvent, DoorState, GroupId, LoadState, Lods,
     ModelParams, Platform, StateHasher, VisFlags, VisVolume,
@@ -193,7 +193,10 @@ fn an_environment_blends_across_a_doorway() {
     assert_eq!(half.ambient_color, Color::rgb(150, 150, 150));
     // The room's fog fades out by moving off, never in from the eye.
     assert!(half.fog.enabled() && half.fog.near > 10.0 && half.fog.far > 50.0);
-    let clear = CellEnv { fog: Fog::NONE, ..street };
+    let clear = CellEnv {
+        fog: Fog::NONE,
+        ..street
+    };
     assert!(!blend_env(&clear, &room, 0.5).fog.enabled());
 }
 
@@ -626,4 +629,36 @@ fn a_volume_stays_as_small_as_it_was() {
     // stack or heap of the game that builds them.
     println!("Cells<4> {} bytes", std::mem::size_of::<Cells<4>>());
     println!("Cells<16> {} bytes", std::mem::size_of::<Cells<16>>());
+}
+
+/// A room turned by 30 degrees with a wide, thin doorway to the street, and
+/// views in which that doorway's rectangle is on the screen only because it
+/// is turned the way it is: ignoring the turn, or turning it the other way,
+/// gives the other answer in both.
+#[test]
+fn a_turned_doorway_is_where_it_is_turned_to() {
+    let flags = VisFlags(VisFlags::TURNED);
+    let room = VisVolume::Room {
+        half: Vec3::new(2.0, 1.5, 2.0),
+        flags,
+    };
+    let door = VisVolume::Opening {
+        half: Vec3::new(0.05, 1.0, 1.5),
+        a: 1,
+        b: 0,
+        flags,
+    };
+    let street = VisVolume::Room {
+        half: Vec3::ONE,
+        flags: VisFlags(VisFlags::EXTERIOR),
+    };
+    let c: Cells<4> = Cells::from_placed([
+        (Vec3::new(0.0, 100.0, 0.0), NO_TURN, street),
+        (turned(TURN_30, 2.0, 1.5, 0.0), TURN_30, room),
+        (turned(TURN_30, 0.0, 1.0, 0.0), TURN_30, door),
+    ]);
+    let on = camera(NO_TURN, (-0.5, 3.0), (3.064, 1.184));
+    assert_eq!(c.visible(&on, SCREEN), bits(&[0, 1]));
+    let off = camera(NO_TURN, (-2.0, -2.5), (2.0, -2.5));
+    assert_eq!(c.visible(&off, SCREEN), bits(&[0]));
 }

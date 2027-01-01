@@ -182,12 +182,7 @@ impl Door {
     /// it waits `delay` seconds, whatever is loaded, so the same asks at the
     /// same frames move it the same way on every machine. Nothing is covered
     /// and nothing times out; [`cover`](Door::cover) says what to draw.
-    pub fn step<const C: usize>(
-        &mut self,
-        dt: f32,
-        delay: f32,
-        cells: &mut Cells<C>,
-    ) -> DoorEvent {
+    pub fn step<const C: usize>(&mut self, dt: f32, delay: f32, cells: &mut Cells<C>) -> DoorEvent {
         if self.state == DoorState::Waiting {
             self.waited += dt;
             if self.waited >= delay {

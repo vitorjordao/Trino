@@ -500,3 +500,59 @@ fn the_copy_does_not_wait_for_a_round() {
     drop(h);
     leave_temp_project(&repo);
 }
+
+/// A portal name that fits two cells is a note, not a warning: the status
+/// bar counts it like the Problems tab does (issue #360).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn the_status_bar_counts_notes_with_the_warnings() {
+    const AMBIGUOUS: &str = r#"(version: 18, name: "two halls", entities: [
+        (name: "east", children: [(name: "hall", vis: Some(Cell(size: (4, 4, 4))))]),
+        (name: "west", transform: (pos: (8, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1)), children: [
+            (name: "hall", vis: Some(Cell(size: (4, 4, 4)))),
+        ]),
+        (name: "yard", transform: (pos: (4, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1)),
+         vis: Some(Cell(size: (4, 4, 4)))),
+        (name: "door", vis: Some(Portal(size: (1, 2, 1), a: "hall", b: "yard"))),
+    ])"#;
+    let Some((h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
+        std::fs::write(project.join("scenes/showcase.scene.ron"), AMBIGUOUS).unwrap();
+    }) else {
+        return;
+    };
+    assert_eq!(h.state().problems_count(), 1);
+    assert!(h.query_by_label_contains("1 scene issue(s)").is_some());
+    leave_temp_project(&repo);
+}
+
+/// GameObject › Wrap Selection in a Cell (issue #377): a room around what is
+/// selected, which stays where it was.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_selection_is_wrapped_in_a_cell() {
+    let Some((mut h, _tmp, repo)) = temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, _| {})
+    else {
+        return;
+    };
+    let path = find(&h.state().doc.scene, "loose-crate");
+    let at = h.state().doc.scene.get(&path).unwrap().transform.pos;
+    h.state_mut().cmds.push(Cmd::Select(Some(path)));
+    h.state_mut().cmds.push(Cmd::WrapInCell);
+    h.run_steps(3);
+    let crate_path = find(&h.state().doc.scene, "loose-crate");
+    let (cell, own) = crate_path.split_at(crate_path.len() - 1);
+    let room = h.state().doc.scene.get(cell).expect("a room over it");
+    assert!(matches!(
+        room.vis,
+        Some(trino_scene::VisComponent::Cell { .. })
+    ));
+    assert_eq!(own, [0]);
+    let local = h.state().doc.scene.get(&crate_path).unwrap().transform.pos;
+    for i in 0..3 {
+        assert!((room.transform.pos[i] + local[i] - at[i]).abs() < 1e-4);
+    }
+    // The Inspector shows the new cell: its rows, and why it is drawn.
+    let size = egui::vec2(1600.0, 1000.0);
+    crate::layout_audit::assert_clean(&mut h, size, true, "a cell in the Inspector");
+    leave_temp_project(&repo);
+}

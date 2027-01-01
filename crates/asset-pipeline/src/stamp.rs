@@ -23,8 +23,9 @@
 //! coarse clock (2 s on FAT, 1 s on some network mounts).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
-use crate::bake::{BakeError, BakeReport, bake_recorded};
+use crate::bake::{BakeError, BakeReport, bake_recorded_until};
 use crate::manifest::{Manifest, Platform};
 use crate::record::BakeMode;
 
@@ -83,7 +84,7 @@ pub fn bake_if_stale_on(
         platform,
         out_dir,
         before,
-        BakeMode::Changed,
+        (BakeMode::Changed, None),
         threads,
     )
     .map(Baked::Rebuilt)
@@ -102,7 +103,7 @@ pub fn bake_and_stamp(
         platform,
         out_dir,
         before,
-        BakeMode::Full,
+        (BakeMode::Full, None),
         threads,
     )
 }
@@ -114,6 +115,17 @@ pub fn bake_changed_and_stamp(
     platform: Platform,
     out_dir: &Path,
 ) -> Result<BakeReport, BakeError> {
+    bake_changed_until(assets_root, platform, out_dir, None)
+}
+
+/// [`bake_changed_and_stamp`] that ends early, with an error and no stamp,
+/// once `stop` is raised ([`crate::bake::bake_recorded_until`]).
+pub(crate) fn bake_changed_until(
+    assets_root: &Path,
+    platform: Platform,
+    out_dir: &Path,
+    stop: Option<&AtomicBool>,
+) -> Result<BakeReport, BakeError> {
     let before = inputs(assets_root);
     let threads = crate::par::default_threads();
     stamped(
@@ -121,7 +133,7 @@ pub fn bake_changed_and_stamp(
         platform,
         out_dir,
         before,
-        BakeMode::Changed,
+        (BakeMode::Changed, stop),
         threads,
     )
 }
@@ -134,13 +146,13 @@ fn stamped(
     platform: Platform,
     out_dir: &Path,
     before: Option<Listing>,
-    mode: BakeMode,
+    (mode, stop): (BakeMode, Option<&AtomicBool>),
     threads: u32,
 ) -> Result<BakeReport, BakeError> {
     let stamp = stamp_path(out_dir);
     // A failed or interrupted bake leaves no stamp behind.
     let _ = std::fs::remove_file(&stamp);
-    let report = bake_recorded(assets_root, platform, out_dir, threads, mode)?;
+    let report = bake_recorded_until(assets_root, platform, out_dir, threads, mode, stop)?;
     if let Some(inputs) = before
         && let Some(outputs) = Listing::of_dir(out_dir)
     {

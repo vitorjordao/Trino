@@ -21,6 +21,8 @@ shipping a 3D game first**, then by cost:
 
 - **Texel density left-overs (S–M, #363, ADR 0120):** the `density` debug view (#362's
   shaders; the formula and the CPU colors are in `trino_core::texel_density`), layers
+- **Texel density left-overs (S, #363, ADR 0120):** the `density` view in a console's
+  look and its per-model targets (ADR 0119 §3), layers
   named by materials so scenes can have them (#188), trim strip names (#369).
 
 ### P0 — blocks a real N64 release
@@ -243,8 +245,7 @@ shipping a 3D game first**, then by cost:
     citro3d shim (the PC's lit pipeline needs the same data).
 
 - **Building helpers follow-ups (#371, ADR 0127)** (S each). `model inspect` lists the
-  masks once #367 adds TMDL `SURF`; `kit check` (#370) should hold `age`'s border rule on
-  real kit parts; the engine has no underground flag, so a density tool there (#363) needs
+  masks once #367 adds TMDL `SURF`; the engine has no underground flag, so a density tool there (#363) needs
   one or takes faces below `y = 0`; `bake_maps` is Python, too slow for 1024 px maps.
 
 ### P2 — when a game asks for it
@@ -398,7 +399,7 @@ shipping a 3D game first**, then by cost:
       `ground`), with the ground service of #375.
     - A corner part placed by itself where a run bends past `max_turn` (today it is
       reported).
-    - `texel_density`, `palette` and `trims` checked by `kit check` (#363, #367, #369).
+    - `palette` checked by `kit check` (#367).
 
 ## Engineering hygiene (ongoing)
 
@@ -423,7 +424,7 @@ old street scene (#361).
 | `scene shot --view --range --probe --json` | `xtask/tests/view_cli.rs` |
 | The editor's Surface view in both views, the value under the pointer, the material preview | `crates/editor/src/ui_tests_surface.rs` |
 
-Left for the issues that bring them: `density` (#363), `steps` (#366), the
+`density` came with #363's views. Left for the issues that bring them: `steps` (#366), the
 dirt and index channels of `masks` (#367).
 ## Done — levels of detail made by the bake (2027-01-01, branch `env/lods`, GitHub #376, part of #381, ADR 0132)
 

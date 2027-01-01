@@ -1150,7 +1150,7 @@ fn editor_layout_is_clean_at_minimum_and_default_sizes() {
         // panel's group chips, the scene settings' Asset groups.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
         h.run_steps(3);
-        wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+        wait_for_plans(&mut h);
         crate::layout_audit::assert_clean(&mut h, size, true, &what("Memory tab"));
         // The Accessibility tab (issue #60): simulation, colors, checklist.
         h.state_mut().cmds.push(Cmd::FocusTab(Tab::Accessibility));
@@ -1762,7 +1762,7 @@ fn asset_groups_chips_requires_cells_and_memory() {
     // The Memory tab: every console tier, the scene's groups ticked.
     h.state_mut().cmds.push(Cmd::FocusTab(Tab::Memory));
     h.run_steps(3);
-    wait_for(&mut h, "the memory plans", |a| a.groups.measured());
+    wait_for_plans(&mut h);
     for tier in ["N64 base", "N64 expanded", "3DS base", "3DS expanded"] {
         assert!(h.query_by_label(tier).is_some(), "{tier}");
     }
@@ -4013,8 +4013,19 @@ pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(
     wait_up_to(h, 30, what, done);
 }
 
+/// Wait for the Memory tab's plans. The first ones of a process measure every
+/// texture for both consoles (25 s of a processor's time); later ones remember.
+pub(crate) fn wait_for_plans(h: &mut Harness<'static, App>) {
+    wait_up_to(h, 240, "the memory plans", |a| a.groups.measured());
+}
+
 /// [`wait_for`] with a limit of its own, in seconds.
-fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait_up_to(
+    h: &mut Harness<'static, App>,
+    limit: u64,
+    what: &str,
+    done: impl Fn(&App) -> bool,
+) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(

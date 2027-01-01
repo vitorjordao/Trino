@@ -232,3 +232,95 @@ fn bad_settings_and_missing_models_fail_with_a_reason() {
     assert!(err.contains("TMEM"), "{err}");
     assert_eq!(impostor::names(&assets), ["block", "ghost"]);
 }
+
+/// A box of two textures: the one its manifest bakes into it, and the one a
+/// material wears it with.
+fn textured_project(dir: &Path) {
+    let assets = dir.join("assets");
+    std::fs::create_dir_all(assets.join("shared/models")).unwrap();
+    std::fs::create_dir_all(assets.join("shared/textures")).unwrap();
+    std::fs::create_dir_all(assets.join("materials")).unwrap();
+    for (name, rgb) in [("red", [220, 20, 20]), ("blue", [20, 20, 220])] {
+        let path = assets.join(format!("shared/textures/{name}.png"));
+        let mut enc = png::Encoder::new(std::fs::File::create(path).unwrap(), 8, 8);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        (enc.write_header().unwrap())
+            .write_image_data(&rgb.repeat(64))
+            .unwrap();
+    }
+    std::fs::write(
+        assets.join("shared/models/block.prim.ron"),
+        "(shape: Box(size: (1.0, 2.0, 1.0)), pivot: Bottom)",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("manifest.toml"),
+        "version = 1\n[sprites.red]\nfile = \"textures/red.png\"\n\
+         [sprites.blue]\nfile = \"textures/blue.png\"\n\
+         [models.block]\nfile = \"models/block.prim.ron\"\ntexture = \"sprites/red\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        assets.join("materials/blue.material.ron"),
+        "(version: 1, texture: Some(\"sprites/blue\"))",
+    )
+    .unwrap();
+}
+
+/// The mean red and blue of what view 0 of the PC atlas draws.
+fn red_blue(assets: &Path) -> (f32, f32) {
+    let png = std::fs::File::open(assets.join("shared/impostors/block.png")).unwrap();
+    let mut reader = png::Decoder::new(std::io::BufReader::new(png))
+        .read_info()
+        .unwrap();
+    let mut rgba = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut rgba).unwrap();
+    let (mut r, mut b, mut n) = (0u64, 0u64, 0u64);
+    for p in rgba.as_chunks::<4>().0.iter().filter(|p| p[3] != 0) {
+        (r, b, n) = (r + u64::from(p[0]), b + u64::from(p[2]), n + 1);
+    }
+    assert!(n > 100, "{n}");
+    (r as f32 / n as f32, b as f32 / n as f32)
+}
+
+#[test]
+fn a_materials_texture_is_the_impostors() {
+    let tmp = tempfile::tempdir().unwrap();
+    textured_project(tmp.path());
+    let assets = tmp.path().join("assets");
+    let def = ImpostorDef {
+        views: 4,
+        tile: 32,
+        ..ImpostorDef::new("models/block")
+    };
+    impostor::save_def(&assets, "block", &def).unwrap();
+    impostor::bake(&assets, "block").unwrap();
+    let (r, b) = red_blue(&assets);
+    assert!(r > 4.0 * b, "the model's own texture: {r} {b}");
+    // Naming the material makes the bake stale, then draws its texture.
+    let worn = ImpostorDef {
+        material: Some("materials/blue".into()),
+        ..def
+    };
+    impostor::save_def(&assets, "block", &worn).unwrap();
+    assert_eq!(impostor::load_def(&assets, "block").unwrap(), worn);
+    let err = impostor::check(&assets, "block").unwrap_err();
+    assert!(err.contains("stale"), "{err}");
+    impostor::bake(&assets, "block").unwrap();
+    let (r, b) = red_blue(&assets);
+    assert!(b > 4.0 * r, "the material's texture: {r} {b}");
+    impostor::check(&assets, "block").unwrap();
+    // A tint in the material is an edit too.
+    std::fs::write(
+        assets.join("materials/blue.material.ron"),
+        "(version: 1, texture: Some(\"sprites/blue\"), tint: (255, 255, 128, 255))",
+    )
+    .unwrap();
+    let err = impostor::check(&assets, "block").unwrap_err();
+    assert!(err.contains("stale"), "{err}");
+    // A material that isn't there is named.
+    std::fs::remove_file(assets.join("materials/blue.material.ron")).unwrap();
+    let err = impostor::bake(&assets, "block").unwrap_err();
+    assert!(err.contains("materials/blue"), "{err}");
+}

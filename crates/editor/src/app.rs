@@ -1981,6 +1981,14 @@ impl App {
         }
     }
 
+    /// The manifest was written: its `lods` may ask for other levels of detail
+    /// (or none) than the project holds (`Project::follow_lods`).
+    fn follow_lods(&mut self) {
+        if self.project.follow_lods() {
+            self.lib.model_lods = self.project.model_lods();
+        }
+    }
+
     pub(crate) fn rebake(&mut self, logical: &str) {
         self.log.info(format!("re-baking (asked for {logical})"));
         let mut failed = false;
@@ -2452,6 +2460,9 @@ impl App {
                         .any(|f| self.doc.holds(f))
             {
                 self.end_typing();
+            }
+            if p == self.project.manifest_path() {
+                self.follow_lods();
             }
             if p == crate::audio::MixState::path(&self.project.assets_dir()) {
                 // The project mix, edited outside (an agent, a text editor).
@@ -3461,9 +3472,7 @@ impl App {
             }
             Cmd::SetModelLods(name, lods) => {
                 self.project.set_model_lods(&name, lods.as_ref())?;
-                if let Some(m) = self.project.models.get_mut(&format!("models/{name}")) {
-                    m.lods = lods.clone();
-                }
+                self.follow_lods();
                 self.log.toast(
                     Level::Ok,
                     match lods {

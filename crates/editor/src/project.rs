@@ -711,6 +711,28 @@ impl Project {
         })
     }
 
+    /// Take up the `lods` the manifest has now, and let go of the levels it no
+    /// longer asks for: a line taken away bakes nothing, so no handle changes
+    /// and nothing is reloaded. `true` when something was not so before. A
+    /// manifest that doesn't load changes nothing.
+    pub fn follow_lods(&mut self) -> bool {
+        let Ok(manifest) = Manifest::load(&self.manifest_path()) else {
+            return false;
+        };
+        let before = self.models.len();
+        self.models
+            .retain(|_, m| m.lod.is_none() || manifest.models.contains_key(&m.name));
+        let mut changed = self.models.len() != before;
+        for m in self.models.values_mut() {
+            let now = manifest.models.get(&m.name).and_then(|d| d.lods.clone());
+            if m.lods != now {
+                m.lods = now;
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The models somebody made: without the levels of detail the bake did.
     pub fn own_models(&self) -> impl Iterator<Item = &ModelAsset> {
         self.models.values().filter(|m| m.lod.is_none())

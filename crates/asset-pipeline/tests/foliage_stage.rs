@@ -359,3 +359,131 @@ fn a_model_the_manifest_keeps_off_a_console_is_not_planted_there() {
     let (_, made) = yard.make(SCENE, Target::Pc);
     assert_eq!(made.blobs.len(), 1);
 }
+
+/// A project on disk whose lawn a room, a collider and a layer name can reach.
+fn project(room_at: f32) -> tempfile::TempDir {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    write(
+        "assets/manifest.toml",
+        "version = 1\n\n[models.ground]\nfile = \"ground.prim.ron\"\n\n\
+         [models.tuft]\nfile = \"tuft.prim.ron\"\n\n\
+         [scenes.yard]\nfile = \"scenes/yard.scene.ron\"\n",
+    );
+    write(
+        "assets/shared/ground.prim.ron",
+        "(shape: Plane(size: (20.0, 20.0)), color: (90, 90, 90, 255))",
+    );
+    write(
+        "assets/shared/tuft.prim.ron",
+        "(shape: Box(size: (0.2, 0.4, 0.2)), color: (60, 140, 40, 255))",
+    );
+    write(
+        "assets/foliage/lawn.foliage.ron",
+        r#"(species: [(model: "models/tuft", per_m2: 3.0)], seed: 3)"#,
+    );
+    write("scenes/yard.scene.ron", &yard_with_room(room_at));
+    dir
+}
+
+fn yard_with_room(room_at: f32) -> String {
+    format!(
+        r#"(version: 18, name: "yard", entities: [
+        (name: "ground", model: Some((path: "models/ground"))),
+        (name: "room", transform: (pos: ({room_at}, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (6.0, 3.0, 6.0)))),
+        (name: "lawn", transform: (pos: (0.0, 1.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
+            foliage: Some((rules: "foliage/lawn", area: Box((12.0, 4.0, 12.0))))),
+    ])"#
+    )
+}
+
+/// A bake, a room moved over the lawn, a bake again: the plants follow.
+#[test]
+fn a_room_moved_over_a_lawn_is_baked_again() {
+    use trino_asset_pipeline::{Platform, bake_recorded, record::BakeMode};
+    let dir = project(-40.0);
+    let assets = dir.path().join("assets");
+    let out = dir.path().join("target/assets/pc");
+    let bake = || {
+        let report = bake_recorded(&assets, Platform::Pc, &out, 1, BakeMode::Changed).unwrap();
+        let blob = report.entries.iter().find(|e| e.format == "TFOL").unwrap();
+        std::fs::read(out.join(&blob.file)).unwrap()
+    };
+    let under_the_room = |bytes: &[u8]| {
+        let foliage = Foliage::parse(bytes).unwrap();
+        let mut n = 0;
+        for patch in foliage.patches() {
+            for run in patch.runs() {
+                n += run
+                    .plants()
+                    .filter(|p| p.pos.x.abs() < 3.0 && p.pos.z.abs() < 3.0)
+                    .count();
+            }
+        }
+        n
+    };
+    let open = bake();
+    assert!(under_the_room(&open) > 50, "{}", under_the_room(&open));
+    std::fs::write(dir.path().join("scenes/yard.scene.ron"), yard_with_room(0.0)).unwrap();
+    assert_eq!(under_the_room(&bake()), 0, "grass stands in the room");
+}
+
+/// Whatever the scatter reads is in the products' key.
+#[test]
+fn the_key_holds_everything_the_scatter_reads() {
+    let yard = Yard::new();
+    let key = |scene: &str, lib: &Library, manifest: &Manifest| {
+        let scene = Scene::from_ron(scene).expect("scene");
+        let resolved = resolve_for(&scene, lib, 0.0, Target::Pc);
+        let meshes = MapMeshes {
+            models: &yard.models,
+            project: yard.dir.path(),
+        };
+        products::key(
+            &resolved,
+            &Request {
+                scene: "yard",
+                target: Target::Pc,
+                lib,
+                manifest,
+                meshes: &meshes,
+                stages: Stages::ALL,
+                cancel: None,
+            },
+        )
+    };
+    let lib = Library::default();
+    let scene = |extra: &str| SCENE.replace("])", &format!("    {extra}\n])"));
+    let base = key(SCENE, &lib, &yard.manifest);
+    // A room.
+    let moved = SCENE.replace("pos: (-6.0, 1.5, -6.0)", "pos: (0.0, 1.5, 0.0)");
+    assert_ne!(key(&moved, &lib, &yard.manifest), base, "a room moved");
+    // A collider with no model that the rules keep off.
+    let fence = |x: f32| {
+        scene(&format!(
+            r#"(name: "fence", transform: (pos: ({x:?}, 0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), tags: ["road"], collider: Some((shape: Box(size: (1.0, 1.0, 1.0))))),"#
+        ))
+    };
+    assert_ne!(
+        key(&fence(2.0), &lib, &yard.manifest),
+        key(&fence(3.0), &lib, &yard.manifest),
+        "a collider moved"
+    );
+    // The names of the collision layers.
+    let mut named = Library::default();
+    named.physics.layers.push("hedge".to_string());
+    assert_ne!(key(SCENE, &named, &yard.manifest), base, "a layer name");
+    // What the manifest bakes a species for.
+    let mut kept = Yard::new().manifest;
+    let mut decl = kept.models["foliage_grass"].clone();
+    decl.platforms = None;
+    kept.models.insert("tuft".to_string(), decl.clone());
+    let everywhere = key(SCENE, &lib, &kept);
+    decl.platforms = Some(vec!["n64".to_string()]);
+    kept.models.insert("tuft".to_string(), decl);
+    assert_ne!(key(SCENE, &lib, &kept), everywhere, "the manifest's platforms");
+}

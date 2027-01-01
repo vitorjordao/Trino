@@ -1071,7 +1071,8 @@ fn marks_kept_as_a_picture_look_the_same() {
 
 /// What a decal drag costs the editor in the old street with 100 decals on its
 /// ground (issue #373): the frame of each edit, the budgets made in the frame,
-/// and the items.
+/// and the items. `TRINO_DRAG_MARKS=0` times the same drag of an entity with no
+/// decal in the scene.
 /// `cargo test --release -p trino-editor --bin trino-editor
 /// the_old_streets_decal_drag -- --ignored --nocapture --test-threads=1`.
 #[test]
@@ -1085,7 +1086,8 @@ fn the_old_streets_decal_drag() {
         let file = project.join("scenes/old-street.scene.ron");
         let scene = std::fs::read_to_string(&file).unwrap();
         let mut marks = String::new();
-        for k in 0..100 {
+        let count = std::env::var("TRINO_DRAG_MARKS").map_or(100, |n| n.parse().unwrap());
+        for k in 0..count {
             let (x, z) = (k % 10, k / 10);
             let (x, z) = (x as f32 * 0.5 - 2.25, z as f32 * 2.0 - 4.0);
             marks.push_str(&format!(
@@ -1097,11 +1099,17 @@ fn the_old_streets_decal_drag() {
         let mut scene =
             scene.replacen("    entities: [\n", &format!("    entities: [\n{marks}"), 1);
         for name in ["ground", "cobbles"] {
-            scene = scene.replacen(
-                &format!("(name: \"{name}\", "),
-                &format!("(name: \"{name}\", static: true, "),
+            // (An entity a console hides is never `static`: these are drawn
+            // everywhere here, so the marks have something to lie on.)
+            let start = scene.find(&format!("(name: \"{name}\", ")).unwrap();
+            let end = start + scene[start..].find('\n').unwrap();
+            let line = scene[start..end].replacen(
+                ", platforms: (n64: Some((disabled: true)), n3ds: Some((disabled: true)))",
+                "",
                 1,
             );
+            let line = line.replacen("\", ", "\", static: true, ", 1);
+            scene.replace_range(start..end, &line);
         }
         std::fs::write(&file, scene).unwrap();
     };
@@ -1114,13 +1122,21 @@ fn the_old_streets_decal_drag() {
         .push(Cmd::OpenScene("scenes/old-street.scene.ron".into()));
     h.run_steps(30);
     let items = h.state().resolved.items.len();
+    let decals = |i: &trino_scene::DrawItem| i.art.as_ref().is_some_and(|a| a.decal.is_some());
+    let marks = h
+        .state()
+        .resolved
+        .items
+        .iter()
+        .filter(|i| decals(i))
+        .count();
     let at = h
         .state()
         .doc
         .scene
         .entities
         .iter()
-        .position(|e| e.name == "mark0")
+        .position(|e| e.name == "mark0" || e.name == "ground")
         .unwrap();
     let median = |mut t: Vec<std::time::Duration>| {
         t.sort();
@@ -1142,7 +1158,7 @@ fn the_old_streets_decal_drag() {
         })
         .collect();
     println!(
-        "old street, 100 decals, {items} items: a dragged frame {:?}, the budgets alone {:?}",
+        "old street, marks {marks}, {items} items: a dragged frame {:?}, the budgets alone {:?}",
         median(frames),
         median(budgets)
     );

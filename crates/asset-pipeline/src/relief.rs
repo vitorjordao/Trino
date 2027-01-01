@@ -20,6 +20,8 @@
 //!   and under `lock = "sockets"` an open edge too. Under the default
 //!   `lock = "borders"` open edges are a kit's joints and stay as they are,
 //!   like the outline in the plane of a `snap.*` socket (`lods`'s rule).
+//! - **No folds**: where an edge goes back along a face's plane, the face's
+//!   vertices near it go back with it, fading out.
 //! - **Welded**: one move per position, however many normals and UV seams
 //!   meet there, so no face comes apart.
 //! - **Levels of detail** are cut from the model without the strip.
@@ -35,9 +37,12 @@ use trino_core::surface_set::below_face;
 
 use crate::manifest::{PerPlatform, Platform, SpriteDecl};
 use crate::model::MeshData;
-use crate::simplify::{SOCKET, SOCKET_PLANE, marker_facing, marker_place};
+use crate::simplify::{SOCKET, held_by_socket, marker_facing, marker_place};
 
 type V3 = [f64; 3];
+
+/// How near a sharp edge a point is on it, metres (the welding's step).
+const ON: f64 = 1e-4;
 type Edge = (u32, u32);
 
 /// The most `divisions` may ask for.
@@ -475,16 +480,35 @@ fn edge(a: u32, b: u32) -> Edge {
     (a.min(b), a.max(b))
 }
 
-/// The distance squared from `p` to the segment `a b`.
-fn to_segment(p: V3, a: V3, b: V3) -> f64 {
-    let (ab, ap) = (sub(b, a), sub(p, a));
+/// Where along `a b`, 0..=1, the point nearest `p` is.
+fn along_segment(p: V3, a: V3, b: V3) -> f64 {
+    let ab = sub(b, a);
     let len = dot(ab, ab);
-    let t = if len > 0.0 {
-        (dot(ap, ab) / len).clamp(0.0, 1.0)
+    if len > 0.0 {
+        (dot(sub(p, a), ab) / len).clamp(0.0, 1.0)
     } else {
         0.0
+    }
+}
+
+/// The move at `u` of an edge, from its points in order.
+fn moved_at(along: &[(f64, V3)], u: f64) -> Option<V3> {
+    let i = along.partition_point(|x| x.0 < u);
+    let (first, last) = (along.first()?, along.last()?);
+    if i == 0 {
+        return Some(first.1);
+    }
+    let Some(&(v, b)) = along.get(i) else {
+        return Some(last.1);
     };
-    let d = sub(ap, scale(ab, t));
+    let (w, a) = along[i - 1];
+    let t = if v > w { (u - w) / (v - w) } else { 0.0 };
+    Some(add(a, scale(sub(b, a), t)))
+}
+
+/// The distance squared from `p` to the segment `a b`.
+fn to_segment(p: V3, a: V3, b: V3) -> f64 {
+    let d = sub(sub(p, a), scale(sub(b, a), along_segment(p, a, b)));
     dot(d, d)
 }
 
@@ -536,6 +560,8 @@ struct Sharp {
     b: V3,
     min: V3,
     max: V3,
+    /// The faces it sharpens (an open edge's one face, twice).
+    faces: [V3; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -650,19 +676,17 @@ impl<'a> Strip<'a> {
             else {
                 continue;
             };
-            let on = |p: u32| dot(sub(self.points[p as usize], at), n).abs() < SOCKET_PLANE;
+            // What the levels of detail hold there, the strip holds too.
             for t in &self.tris {
                 let p = t.w.map(|w| self.of[w as usize]);
-                if p.iter().all(|&p| on(p)) {
-                    continue;
-                }
+                let held = held_by_socket(p.map(|p| self.points[p as usize]), at, n);
                 for k in 0..3 {
-                    let (a, b) = (p[k], p[(k + 1) % 3]);
-                    if on(a) {
-                        self.locked[a as usize] = true;
+                    let next = (k + 1) % 3;
+                    if held[k] {
+                        self.locked[p[k] as usize] = true;
                     }
-                    if on(a) && on(b) {
-                        locked.insert(edge(a, b));
+                    if held[k] && held[next] {
+                        locked.insert(edge(p[k], p[next]));
                     }
                 }
             }
@@ -703,10 +727,12 @@ impl<'a> Strip<'a> {
                 }
                 _ => false,
             };
-            if sharp {
+            if let (true, Some(&first), Some(&last)) = (sharp, users.first(), users.last()) {
+                let faces = [first, last].map(|t| self.tris[t as usize].normal);
                 let (a, b) = (self.points[a as usize], self.points[b as usize]);
                 let w = self.width;
                 self.sharp.push(Sharp {
+                    faces,
                     a,
                     b,
                     min: [0, 1, 2].map(|k| a[k].min(b[k]) - w),
@@ -756,12 +782,13 @@ impl<'a> Strip<'a> {
         Some(longer(longer(of(0), of(1)), of(2)))
     }
 
-    /// Too long an edge, within the strip.
+    /// Too long an edge, within the strip: longer than the diagonal of a cell,
+    /// so a face cuts to right triangles a cell on their short sides.
     fn needs(&self, t: u32) -> bool {
         let Some((len, _)) = self.longest(t) else {
             return false;
         };
-        if len <= self.cell * self.cell * 1.002 {
+        if len <= 2.0 * self.cell * self.cell * 1.002 {
             return false;
         }
         let [a, b, c] = self.corners(t).map(|p| self.points[p as usize]);
@@ -934,11 +961,69 @@ impl<'a> Strip<'a> {
             }
             if dot(v, v) > 1e-14 {
                 moved[p] = v;
-                stats.moved_points += 1;
             }
         }
+        self.squeeze(&mut moved, &around, span);
+        stats.moved_points = moved.iter().filter(|m| **m != [0.0; 3]).count();
         self.moved = moved;
         stats
+    }
+
+    /// Pull the vertices of a face back from a sharp edge as far as the edge
+    /// moved along the face's plane, fading out, so no triangle folds over.
+    fn squeeze(&self, moved: &mut [V3], around: &[Vec<u32>], span: f64) {
+        // How the points on each sharp edge moved, in order along it.
+        let along: Vec<Vec<(f64, V3)>> = self
+            .sharp
+            .iter()
+            .map(|s| {
+                let mut list: Vec<(f64, V3)> = (0..self.points.len())
+                    .filter(|&p| to_segment(self.points[p], s.a, s.b) < ON * ON)
+                    .map(|p| (along_segment(self.points[p], s.a, s.b), moved[p]))
+                    .collect();
+                list.sort_by(|x, y| x.0.total_cmp(&y.0));
+                list
+            })
+            .collect();
+        // (Over three spans a vertex never passes the one before it.)
+        let reach = (self.width * 0.5).max(3.0 * span);
+        for p in 0..self.points.len() {
+            // One face here: an edge's own points were solved for all theirs.
+            let mut normals = around[p].iter().map(|&t| self.tris[t as usize].normal);
+            let Some(n) = normals.next() else {
+                continue;
+            };
+            if self.locked[p] || normals.any(|m| dot(m, n) < self.turn) {
+                continue;
+            }
+            let at = self.points[p];
+            let mut pulls: Vec<V3> = Vec::new();
+            for (s, along) in self.sharp.iter().zip(&along) {
+                if !s.faces.iter().any(|&f| dot(f, n) >= self.turn) {
+                    continue;
+                }
+                let far = to_segment(at, s.a, s.b).sqrt();
+                if far < ON || far >= reach {
+                    continue;
+                }
+                let Some(m) = moved_at(along, along_segment(at, s.a, s.b)) else {
+                    continue;
+                };
+                let flat = sub(m, scale(n, dot(m, n)));
+                pulls.push(scale(flat, 1.0 - far / reach));
+            }
+            // The largest, and of the others what it doesn't already say: the
+            // pieces of one edge pull once, two edges of a corner both.
+            pulls.sort_by(|a, b| dot(*b, *b).total_cmp(&dot(*a, *a)));
+            let mut taken: Vec<V3> = Vec::new();
+            for pull in pulls {
+                let rest = taken.iter().fold(pull, |v, &d| sub(v, scale(d, dot(v, d))));
+                if let Some(d) = unit(rest).filter(|_| dot(rest, rest) > ON * ON) {
+                    moved[p] = add(moved[p], rest);
+                    taken.push(d);
+                }
+            }
+        }
     }
 
     /// The face of `faces` that looks as `normal` does, made if none.
@@ -1275,6 +1360,22 @@ mod tests {
         assert!(m.positions.contains(&[0.0, 0.0, 0.0]));
         let foot = m.positions.iter().filter(|p| p[1] < 0.5);
         assert!(foot.into_iter().all(|p| p[2] == 0.0));
+    }
+
+    #[test]
+    fn no_triangle_of_the_strip_folds_over() {
+        // Deeper than the strip's triangles are long: a face's vertex near the
+        // corner would pass the corner if it did not go back with it.
+        let mut m = wall(0.0);
+        let mut bake = strip(ReliefLock::Borders);
+        bake.keep_normals = true;
+        relieve(&mut m, &bake, &black(), 0.06).unwrap();
+        for t in m.indices.as_chunks::<3>().0 {
+            let [a, b, c] = t.map(|i| m.positions[i as usize].map(f64::from));
+            let face = cross(sub(b, a), sub(c, a));
+            let looks = m.normals[t[0] as usize].map(f64::from);
+            assert!(dot(face, looks) >= -1e-9, "folded at {a:?} {b:?} {c:?}");
+        }
     }
 
     #[test]

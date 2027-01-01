@@ -297,7 +297,8 @@ material's `maps.height` over `relief_mm`.
 - Model **plain boxes with UVs**; don't model the notches. The height must tile with the
   same UVs the surface uses, or the notches and the painted joints part.
 - A kit part keeps its open edges and `snap.*` socket outlines (`lock = "sockets"` moves the
-  open ones). A closed part without sockets has every edge cut, ends included.
+  open ones). A closed part without sockets has every edge cut, ends and foot included: stand
+  it into the ground by `relief_mm`, or gaps show under it.
 - Check the cost: `cargo xtask model inspect models/x` prints `relief edges: +N triangles`.
   The N64 has none unless `divisions = { pc = 6, n64 = 2 }`.
 

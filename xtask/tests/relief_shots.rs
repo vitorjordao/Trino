@@ -21,6 +21,9 @@ const TOML: &str = "[project]\nname = \"relief\"\ntitle = \"Relief\"\nplatforms 
 const RELIEF: &str =
     "relief_edges = { material = \"materials/stone\", width = 0.2, divisions = 6 }\n";
 
+/// The rest of a transform.
+const STILL: &str = "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)";
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
@@ -144,7 +147,7 @@ fn project(name: &str) -> PathBuf {
 fn stone(model: &str, pos: [f32; 3], extra: &str) -> String {
     let [x, y, z] = pos;
     format!(
-        "(name: \"{model}\", transform: (pos: ({x:?}, {y:?}, {z:?})), \
+        "(name: \"{model}\", transform: (pos: ({x:?}, {y:?}, {z:?}), {STILL}), \
          model: Some((path: \"models/{model}\", material: Some(\"materials/stone\"))){extra})"
     )
 }
@@ -186,6 +189,22 @@ fn shot(project: &Path, name: &str, text: &str) -> Option<(u32, u32, Vec<u8>)> {
     Some(read_png(&out).unwrap())
 }
 
+/// The last row of each column of `columns` that is ground in shadow: greener
+/// than the stone, darker than the lit grass.
+fn shadow_edge((w, h, rgba): &(u32, u32, Vec<u8>), columns: std::ops::Range<u32>) -> Vec<u32> {
+    columns
+        .map(|x| {
+            (0..*h)
+                .rev()
+                .find(|y| {
+                    let p = &rgba[((y * w + x) * 4) as usize..][..3];
+                    p[1] < 70 && p[1] > p[2].saturating_add(4)
+                })
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
 /// The first row of each column of `columns` that is not the sky.
 fn outline((w, h, rgba): &(u32, u32, Vec<u8>), columns: std::ops::Range<u32>) -> Vec<u32> {
     columns
@@ -205,8 +224,8 @@ fn spread(rows: &[u32]) -> u32 {
 }
 
 fn differing(a: &(u32, u32, Vec<u8>), b: &(u32, u32, Vec<u8>)) -> usize {
-    a.2.chunks_exact(4)
-        .zip(b.2.chunks_exact(4))
+    a.2.as_chunks::<4>().0.iter()
+        .zip(b.2.as_chunks::<4>().0)
         .filter(|(p, q)| p.iter().zip(*q).any(|(x, y)| x.abs_diff(*y) > 12))
         .count()
 }
@@ -214,7 +233,8 @@ fn differing(a: &(u32, u32, Vec<u8>), b: &(u32, u32, Vec<u8>)) -> usize {
 #[test]
 fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
     let dir = project("relief-shots");
-    let shadows = ", shadows: Some((tier_max: Map, softness: 40))";
+    // A hard, fine map: the shadow's edge shows what the top's does.
+    let shadows = ", shadows: Some((tier_max: Map, softness: 0, map_size: 4096, distance: 8.0))";
     let casts = ", shadow: Some((cast: Mesh))";
     let receives = ", shadow: Some((cast: None, receive: true))";
 
@@ -245,7 +265,7 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
         ),
         (
             "shadow",
-            "(eye: (0.6, 4.2, -2.6), target: (0.9, 0.0, 0.5), fov: 50.0)",
+            "(eye: (1.1, 2.4, 3.2), target: (1.1, 0.0, 1.2), fov: 30.0)",
             shadows,
             Box::new(|s| {
                 vec![
@@ -267,9 +287,10 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
             Box::new(|s| {
                 vec![
                     stone(&format!("wall{s}"), [0.0; 3], ""),
-                    "(name: \"shelf\", transform: (pos: (-0.7, 1.04, -0.32)), \
-                     model: Some((path: \"models/shelf\")))"
-                        .to_string(),
+                    format!(
+                        "(name: \"shelf\", transform: (pos: (-0.7, 1.04, -0.32), {STILL}), \
+                         model: Some((path: \"models/shelf\")))"
+                    ),
                 ]
             }),
         ),
@@ -298,6 +319,16 @@ fn the_stones_break_the_outline_and_cut_what_is_pushed_into_them() {
                 );
                 assert!(b <= 1, "the flat top is not straight: {b} rows");
                 assert!(a >= 4, "the top's outline is not broken: {a} rows");
+            }
+            // The top edge's shadow on the ground, as broken as the edge.
+            "shadow" => {
+                let columns = W / 3..2 * W / 3;
+                let (a, b) = (
+                    spread(&shadow_edge(&with, columns.clone())),
+                    spread(&shadow_edge(&flat, columns)),
+                );
+                assert!(b <= 1, "the flat shadow's edge is not straight: {b} rows");
+                assert!(a >= 3, "the shadow does not follow the outline: {a} rows");
             }
             "grazing" => {
                 goldens.check("relief_grazing", &with).unwrap();

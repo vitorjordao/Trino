@@ -62,12 +62,16 @@ because they cut the same edges.
 
 - Positions are welded (0.1 mm), whatever the normals and UVs. Cutting bisects a triangle's
   longest edge, its neighbor's first when that one is longer, until the edges within `width` of
-  a sharp edge are at most `width / divisions`. Every split cuts all the triangles of the edge,
+  a sharp edge are at most the diagonal of a cell of `width / divisions`. Every split cuts all the triangles of the edge,
   so there is never a point left on an edge.
 - One move per welded point. The faces that meet there (grouped by `angle`) each ask to sink by
   the mean height of their own vertices, and the move is the least squares of those asks, so a
   box's corner goes back along both faces and a seam never opens. The move is held to twice the
   span.
+- The vertices of a face near a sharp edge also go back along the face as far as the edge did,
+  fading over half the width (three spans at least). Without it a relief deeper than a small
+  triangle is long folds the face next to the corner over the other face. The texture is pressed a
+  little there: the UVs stay.
 - The move fades with the distance from the sharp edge: whole within half the width, none at the
   width. The middle of a face is untouched, so the strip has no step against what parallax draws
   there.
@@ -124,7 +128,10 @@ project without `relief_edges` bakes the same bytes for every platform.
 
 ## Consequences
 
-- A corner, a wall top or a column costs thousands of triangles (a 1 m block with
-  `divisions = 4`: a few thousand), so it is for the edges the player reads.
+- A corner, a wall top or a column costs thousands of triangles, so it is for the edges the
+  player reads. Counted by `model inspect` on a 1.4 m box (12 triangles), `width = 0.2`:
+  7 728 with `divisions = 4`, 14 208 with 6.
+- Every convex sharp edge is cut, a base's too: a closed box that stands on the ground shows
+  gaps under its notched foot. Stand it a span into the ground.
 - Parallax and the strip are tuned by the same `height` and `relief_mm`.
 - The outline is broken on every target that has the strip, without a line of renderer code.

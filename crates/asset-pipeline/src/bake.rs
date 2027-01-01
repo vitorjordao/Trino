@@ -328,7 +328,11 @@ fn bake_in(
         let settings = (decl, manifest.light_maps(decl).collect::<Vec<_>>());
         one_entry(session, &logical.clone(), &settings, inputs, || {
             let source = resolve_source(assets_root, platform, &decl.file)?;
-            let (w, h, rgba) = decl.decode(&source)?;
+            let (w, h, mut rgba) = decl.decode(&source)?;
+            // (What a shot of a console's look draws: `xtask scene shot`.)
+            if matches!(platform, Platform::N64 | Platform::N3ds) {
+                manifest.paint_light(assets_root, decl, w, h, &mut rgba)?;
+            }
             if decl.chain().is_some() && !trino_core::mip::chainable(w, h) {
                 return Err(format!(
                     "sprite `{logical}`: {} needs power-of-two sides of at least {} texels \

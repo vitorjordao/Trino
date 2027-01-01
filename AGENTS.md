@@ -4150,6 +4150,9 @@ cargo test --workspace
 - **A picture of numbers without its `kind` bakes as a color** (ADR 0121): its levels are averaged in linear
   light, its KTX2 is read through sRGB and `auto` takes a format that bends normals. Nothing fails; the
   light is wrong. `scene check` refuses it in a material, code that names it gets no warning.
+- **Whatever draws a resolved item calls `DrawItem::draw_with`**, never `draw_model_matrix(.., &item.params)`:
+  `scene shot` did the second, and maps, layers, toon and submeshes' materials were missing from the very
+  pictures people look at, with every test of the renderer green. Compare a shot with and without.
 - **A byte of a normal map is `(v - 128) / 127`** on every path: with `v / 255 * 2 - 1` no byte is flat, and a
   flat map tilts the light by 0.2 degrees everywhere.
 - **Edit a fragment in `SCENE_WGSL`, `shaders_tnl_lit.wgsl` or `linear.wgsl` and `renderer/surface.rs` may have

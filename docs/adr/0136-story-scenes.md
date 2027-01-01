@@ -91,7 +91,9 @@ a window, and `play --headless` prints the timeline and its hash. The editor's S
 - A story with a very long voice costs that audio in the panel's group.
 - Timing is fixed by the bake: replacing a voice needs a rebake to change the panel's
   length.
-- The player's code is linked only by games that use it (and by the engine's self-test).
+- The player's code is linked only by games that use it, and by the engine's self-test.
+  The N64 self-test ROM links it only with `TRINO_N64_STORY=1`: its ~20 KB of code is more
+  than the base console has to spare, and CI's default ROM does not run the step.
 
 ## Measured
 

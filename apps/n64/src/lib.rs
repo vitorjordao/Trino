@@ -200,6 +200,7 @@ mod n64 {
 
     /// The demo story through its asset groups (issue #380), and its
     /// golden frame.
+    #[cfg(feature = "story-check")]
     #[inline(never)]
     fn story_step(renderer: &mut N64Renderer, audio: &mut N64Audio, platform: &mut N64Platform) {
         runtime::log("TRINO_STEP:story\n");
@@ -1076,6 +1077,7 @@ mod n64 {
                         replay_step(game, renderer, audio, platform);
                         // The demo story (issue #380): its panels' groups
                         // in and out, and a golden frame.
+                        #[cfg(feature = "story-check")]
                         story_step(renderer, audio, platform);
                         // 11) Audio control (Bongo-Kart #175, #177, #179):
                         // last, since the voice channels it plays on keep

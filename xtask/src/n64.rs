@@ -612,20 +612,26 @@ fn write_wav_mono(out: &Path, rate: u32, pcm: &[i16]) -> Result<(), String> {
     w.finalize().map_err(|e| e.to_string())
 }
 
+/// Set and not `0`.
+fn env_on(name: &str) -> bool {
+    std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty())
+}
+
 /// `TRINO_N64_ENTITY_LAYOUT=1`: the engine's ROM links castle64's `entity
 /// layout` step (report only; ~26 KB of code the base console's self-test
 /// heap can't spare, so measure it with the Expansion Pak).
 /// `TRINO_N64_SCENE_LIGHTS=1`: its `scene lights` step (14 KB, the same).
+/// `TRINO_N64_STORY=1`: its `story` step and that golden (~20 KB, the same).
 fn optional_steps(p: &Project) -> Vec<String> {
     let steps = [
         ("TRINO_N64_ENTITY_LAYOUT", "trino-app-n64/entity-layout"),
         ("TRINO_N64_SCENE_LIGHTS", "trino-app-n64/scene-lights"),
         ("TRINO_N64_SPRINGS", "trino-app-n64/springs-check"),
+        ("TRINO_N64_STORY", "trino-app-n64/story-check"),
     ];
-    let on = |name: &str| std::env::var(name).is_ok_and(|v| v != "0" && !v.is_empty());
     steps
         .into_iter()
-        .filter(|(name, _)| p.is_engine && on(name))
+        .filter(|(name, _)| p.is_engine && env_on(name))
         .flat_map(|(_, feature)| ["--features".into(), feature.into()])
         .collect()
 }
@@ -1606,14 +1612,12 @@ fn engine_gates(
     // (fogged: the CPU T&L path), castle64's hub (the RSP T&L path), the
     // showcase's river (water, ADR 0015: the `showcase-river` perf scene),
     // blobs on a large floor (shadows, ADR 0025: no z-fighting out to
-    // 100 m) and the demo story's second panel (ADR 0136).
-    let names = [
-        "showcase",
-        "castle64_hub",
-        "showcase_river",
-        "shadows_far",
-        "story",
-    ];
+    // 100 m) and, with `TRINO_N64_STORY=1`, the demo story's second panel
+    // (ADR 0136).
+    let mut names = vec!["showcase", "castle64_hub", "showcase_river", "shadows_far"];
+    if env_on("TRINO_N64_STORY") {
+        names.push("story");
+    }
     for (n, name) in names.iter().enumerate() {
         let img = frames
             .get(n)

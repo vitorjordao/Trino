@@ -36,7 +36,6 @@ const WINDOW: (u32, u32) = (640, 360);
 /// A story baked for the chosen platform.
 pub struct Loaded {
     key: Content,
-    platform: usize,
     pub def: StoryDef,
     pub bytes: Vec<u8>,
     pub langs: Langs,
@@ -131,7 +130,6 @@ fn bake(root: &Path, file: &Path, key: Content, platform: usize) -> Result<Loade
     let pictures = pipeline::pictures(root, &manifest, &def, target)?;
     Ok(Loaded {
         key,
-        platform,
         def,
         bytes,
         langs,

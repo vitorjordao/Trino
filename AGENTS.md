@@ -2324,7 +2324,8 @@ since #122.
   stereo depths, captions on the touch screen; N64 two layers (its bake and check refuse
   more), each drawn in strips that fit texture memory.
   `cargo xtask story check|shot|play`, the editor's Story tab, the `tsto` fuzz target,
-  the `story` self-test step (`castle64::story_check`). Demo:
+  the `story` self-test step (`castle64::story_check`; in the N64 ROM only with
+  `TRINO_N64_STORY=1`, ~20 KB of code the base console's self-test can't spare). Demo:
   `stories/lamplighter.story.ron` (art and voices by `tools/story/lamplighter_story.py`).
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,

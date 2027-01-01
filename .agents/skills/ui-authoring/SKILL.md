@@ -172,6 +172,8 @@ time bar and the picture per platform. The demo is `stories/lamplighter.story.ro
 - Game code: `StoryBlob::new("name")`, `StoryPlayer::start(Some(level_group))` to cover a
   load, `StoryButtons::from_pads`, `update`, `draw` after `begin_frame` before any other
   draw of that frame.
+- The engine's `story` self-test step runs on the N64 only with
+  `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on` (its golden too).
 - The panels' groups are asked with `Platform::load_group_first`: the loader sets a level
   aside, keeps what it read and takes it up after. Ask your own level with `load_group`.
 - The timeline is `dt` only. Don't read the audio clock; replacing a voice means a rebake.

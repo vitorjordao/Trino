@@ -2311,7 +2311,9 @@ since #122.
   › Surface palettes):** one material, and the vertex chooses among up to 16 surfaces.
   - **Files:** `assets/surfaces/<name>.palette.ron` (`[palettes.<name>]`, sprites with
     `palette_only = true`), `palette = "surfaces/<name>"` on `[models.*]`, `palette: (set:)` in
-    a material, `palette_tint: [(tint:, color:)]` on a model in a scene. Vertices: `_ENTRY`,
+    a material, `palette_tint: [(tint:, color:)]` on a model in a scene or in a prefab override
+    (the whole list). A `*.palette.ron` edited outside reaches the open editor and the scene
+    player (`Library::reload_file`). Vertices: `_ENTRY`,
     `_DIRT`, `_OCCL`, `_WET`, `_SURF` or `COLOR_1` (`surf = "color1"`) → TMDL `SURF`.
   - **PC and Web:** `trino_core::palette` is the reference; `renderer/palette.rs` + `palette.wgsl`
     (two texture arrays, height blend, tint sets of `ModelParams::palette`, location 15 per

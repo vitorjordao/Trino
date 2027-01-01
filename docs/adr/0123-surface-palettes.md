@@ -102,7 +102,17 @@ mirror's (1): a gloss past it is no lobe the light terms know.
 
 Tints are `ModelParams::palette`, interned into 32 sets a frame; set 0 is the file's own.
 A 33rd set draws as set 0, is counted (`PcFrameTimes::palette_tints_refused`) and panics in
-strict mode.
+strict mode. A prefab instance gives a part its own tints with the override's `palette_tint`,
+the whole list in place of the part's.
+
+A draw the palette can't shade (no light set left, toon, a liquid) takes the mean of its
+corners' surface colors in its tints. The mesh is walked once for each palette
+(`PcFrameTimes::palette_means`) and the sums by tint group are kept until either is uploaded
+again.
+
+A palette file edited outside reaches the open editor and the scene player: the resolver
+hands the draw the file's tints, so a library that kept the old ones would draw them over the
+new bake.
 
 ## Ground layers (#188)
 

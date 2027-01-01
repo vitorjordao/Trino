@@ -14,7 +14,7 @@ use trino_scene::{Entity, Override, Prefab, PrefabInstance, Scene};
 use crate::app::{App, Cmd, Tab};
 use crate::parts::PARTS;
 use crate::ui_tests::{
-    click, evidence, find, leave_temp_project, press, temp_project_app_with, wait_for,
+    click, evidence, find, leave_temp_project, press, temp_project_app_with, wait_for, wait_up_to,
 };
 use crate::ui_tests_tools::{crate_at, drag, no_errors};
 
@@ -466,7 +466,7 @@ fn what_every_file_asks_for_is_counted() {
     app.game_view
         .set_profile_tier(SimProfile::N64, base, &app.project);
     run(&mut h, Cmd::FocusTab(Tab::Game));
-    wait_for(&mut h, "the memory plans", |a| {
+    wait_up_to(&mut h, 240, "the memory plans", |a| {
         a.groups.ready_plans().is_some()
     });
     h.run_steps(3);

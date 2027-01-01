@@ -1,8 +1,12 @@
 //! Cascades off is what `main` draws (ADR 0135): a street under one map, in
 //! the base tier and the linear one, against goldens drawn by the engine
-//! before cascades existed (`tests/golden/pc/cascades_off_*.png`). This file
-//! uses only what that engine had, so it runs on it too: it prints each
-//! frame's hash and the pipelines built, to compare byte for byte.
+//! before cascades existed (`tests/golden/pc/cascades_off_*.png`), with its
+//! pipeline counts. This file uses only what that engine had, so it runs on
+//! it too.
+//!
+//! A golden is held to the bytes (mean under 0.001, at most 1/255) on the
+//! GPU that drew it: the Renoir iGPU, and lavapipe (`*.lavapipe.png`, CI's
+//! Linux). Elsewhere a shadow that moved still fails.
 
 use std::path::PathBuf;
 
@@ -95,18 +99,19 @@ fn frame(r: &mut PcRenderer, linear: bool) -> Vec<u8> {
     r.read_offscreen()
 }
 
-fn hash(bytes: &[u8]) -> u64 {
-    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| {
-        (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
-    })
-}
-
 fn golden(r: &PcRenderer, img: &[u8], name: &str) {
     let (w, h) = r.internal_size();
+    let adapter = r.adapter_info();
+    let lavapipe = adapter.contains("llvmpipe");
+    let bless = std::env::var("TRINO_BLESS").is_ok();
+    let file = match lavapipe && !bless {
+        true => format!("{name}.lavapipe.png"),
+        false => format!("{name}.png"),
+    };
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../tests/golden/pc")
-        .join(format!("{name}.png"));
-    if std::env::var("TRINO_BLESS").is_ok() {
+        .join(file);
+    if bless {
         let file = std::fs::File::create(&path).unwrap();
         let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
         enc.set_color(png::ColorType::Rgba);
@@ -121,41 +126,42 @@ fn golden(r: &PcRenderer, img: &[u8], name: &str) {
     let mut buf = vec![0; reader.output_buffer_size().unwrap()];
     let info = reader.next_frame(&mut buf).unwrap();
     assert_eq!((info.width, info.height), (w, h), "{name}");
-    let far = img
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(buf.as_chunks::<4>().0.iter())
-        .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 8))
-        .count();
-    let limit = (w * h) as usize / 200;
-    assert!(far <= limit, "{name}: {far} pixels differ (limit {limit})");
+    let pixels = (img.as_chunks::<4>().0.iter()).zip(buf.as_chunks::<4>().0);
+    let diffs: Vec<u8> = pixels
+        .map(|(a, b)| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap())
+        .collect();
+    let count = (w * h) as usize;
+    if lavapipe || adapter.contains("RADV RENOIR") {
+        let mean = diffs.iter().map(|&d| d as u64).sum::<u64>() as f64 / count as f64;
+        let max = diffs.iter().max().copied().unwrap_or(0);
+        assert!(mean < 0.001 && max <= 1, "{name}: mean {mean}, max {max}");
+    } else {
+        let far = diffs.iter().filter(|&&d| d > 8).count();
+        assert!(far <= count / 200, "{name}: {far} pixels differ");
+    }
 }
 
 #[test]
 fn one_map_draws_what_main_draws() {
-    // The pipelines a run without a warm-up builds.
+    // The pipelines a run without a warm-up builds, as on `main`.
     let Some(mut r) = headless() else { return };
-    for (linear, name) in [(false, "cascades_off_base"), (true, "cascades_off_linear")] {
+    for (linear, name, pipes) in [
+        (false, "cascades_off_base", 6),
+        (true, "cascades_off_linear", 9),
+    ] {
         let img = frame(&mut r, linear);
-        eprintln!(
-            "{name}: hash {:016x}, {} pipelines",
-            hash(&img),
-            r.pipeline_counts().render_thread
-        );
+        assert_eq!(r.pipeline_counts().render_thread, pipes, "{name}");
         golden(&r, &img, name);
     }
     drop(r);
-    // And a full warm-up.
+    // A full warm-up leaves the cascades' passes out: asking for them builds
+    // more.
     let Some(mut r) = headless() else { return };
-    let status = r.precompile(
-        &PrecompileRequest::EVERYTHING
-            .with_linear(LinearPasses::default())
-            .blocking(),
-    );
-    let counts = r.pipeline_counts();
-    eprintln!(
-        "warm-up: {} jobs, {} pipelines by workers, {} on the render thread",
-        status.total, counts.precompiled, counts.render_thread
-    );
+    let all = PrecompileRequest::EVERYTHING
+        .with_linear(LinearPasses::default())
+        .blocking();
+    r.precompile(&all);
+    let before = r.pipeline_counts().precompiled;
+    r.precompile(&all.with_cascades());
+    assert!(r.pipeline_counts().precompiled > before);
 }

@@ -1,0 +1,96 @@
+name: Lane
+
+# Temporary, on lane/* branches only (issue #381): one job per script in .lane/.
+on:
+  push:
+    branches: ["lane/**"]
+
+concurrency:
+  group: lane-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  TRINO_BAKE: full
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      scripts: ${{ steps.l.outputs.scripts }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: l
+        run: echo "scripts=$(ls .lane/*.sh | xargs -n1 basename | jq -Rnc '[inputs]')" >> "$GITHUB_OUTPUT"
+  # (Named and set up as ci.yml's job is, so that the cache `main` saved fits.)
+  desktop:
+    needs: list
+    name: ${{ matrix.script }}
+    strategy:
+      fail-fast: false
+      matrix:
+        script: ${{ fromJson(needs.list.outputs.scripts) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /opt/hostedtoolcache/CodeQL
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      # A script named n64*.sh: the pinned nightly and both images.
+      - uses: dtolnay/rust-toolchain@master
+        if: startsWith(matrix.script, 'n64')
+        with:
+          toolchain: nightly-2026-11-18
+          components: rust-src
+      - run: rustup default stable
+        if: startsWith(matrix.script, 'n64')
+      - uses: actions/cache/restore@v4
+        if: startsWith(matrix.script, 'n64')
+        with:
+          path: ~/trino-n64.tar
+          key: trino-n64-image-${{ hashFiles('docker/n64/**') }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@v4
+        if: startsWith(matrix.script, 'n64')
+        with:
+          path: ~/trino-ares.tar
+          key: trino-ares-image-${{ hashFiles('docker/ares/Dockerfile') }}
+          fail-on-cache-miss: true
+      - run: docker load -i ~/trino-n64.tar && docker load -i ~/trino-ares.tar
+        if: startsWith(matrix.script, 'n64')
+      - name: System deps
+        timeout-minutes: 15
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libudev-dev mesa-vulkan-drivers libegl1 libgl1-mesa-dri xvfb libxkbcommon-x11-0
+      - name: Run the lane's script
+        run: mkdir -p lane-out && bash ".lane/${{ matrix.script }}"
+        env:
+          TRINO_REQUIRE_GPU: "1"
+          TRINO_NIGHTLY: nightly-2026-11-18
+          TRINO_ARES: docker
+          TRINO_EMU_TIMEOUT: "900"
+          LANE_OUT: ${{ github.workspace }}/lane-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ matrix.script }}
+          path: |
+            lane-out
+            target/golden-diff
+          if-no-files-found: ignore
+          retention-days: 3

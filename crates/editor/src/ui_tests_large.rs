@@ -692,6 +692,50 @@ fn the_budgets_of_a_large_scene_come_when_it_is_still() {
     leave_temp_project(&repo);
 }
 
+/// The threads of a large scene are given the library itself, not a copy: a
+/// project of many prefabs and materials adds nothing to the frame that finds
+/// the scene still, with and without something selected.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_thread_is_given_the_library_not_a_copy_of_it() {
+    let Some((mut h, _tmp, repo)) = editor(600, 1) else {
+        return;
+    };
+    h.state_mut().cmds.push(Cmd::OpenScene(LARGE.into()));
+    h.run_steps(2);
+    // A prefab larger than all of the scene, which the scene has not.
+    let mut root = trino_scene::Entity::new("big");
+    let part = |i| trino_scene::Entity::new(format!("part {i}"));
+    root.children = (0..20_000).map(part).collect();
+    let big = trino_scene::Prefab::new(root);
+    h.state_mut().lib.insert_prefab("prefabs/big", big);
+    made(&mut h);
+    let copy = asked();
+    drop(trino_scene::Library::clone(&h.state().lib));
+    let copy = asked() - copy;
+    for selected in [false, true] {
+        if selected {
+            at_the_probe(&mut h);
+            made(&mut h);
+        }
+        let started = h.state().budgets.as_ref().map(|b| b.0);
+        let first = frame(&mut h, |a| {
+            a.doc.scene.environment_mut().camera.eye[0] += 1.0;
+        });
+        let mut most = first.bytes;
+        for _ in 0..5 {
+            most = most.max(frame(&mut h, |_| ()).bytes);
+        }
+        made(&mut h);
+        assert_ne!(h.state().budgets.as_ref().map(|b| b.0), started);
+        println!("selected: {selected}: {most} bytes of a library of {copy}");
+        assert!(most < copy / 2, "{most} bytes, the library is {copy}");
+    }
+    h.state().autosave.as_ref().unwrap().wait();
+    drop(h);
+    leave_temp_project(&repo);
+}
+
 /// A panel drawn before a view can edit what the view shows a frame later:
 /// the view is told of the content it has, not of the edit, or what it keeps
 /// (the marks) would pass for up to date.

@@ -511,15 +511,21 @@ fn a_room_under_a_proxy_keeps_its_own_clusters() {
 #[test]
 fn a_proxy_leaves_no_hole_on_a_small_picture() {
     let cast = r#"shadow: Some((cast: Mesh))"#;
-    let far = r#"lod: [(distance: 12.0, path: Some("models/a"))]"#;
+    // (A level placed by hand is the model's.)
+    let far = |name: &str, model: &str, pos: [f32; 3]| {
+        let rest = format!(
+            r#"model: Some((path: "models/{model}", lod: [(distance: 12.0, path: Some("models/a"))]))"#
+        );
+        entity(name, pos, [0.0; 3], [1.0; 3], &rest)
+    };
     let parts = [
         // What stays unmerged: casters on the consoles, `merge: Never`.
         upright("north", "a", [0.0, 1.0, -4.0], cast),
         upright("south", "b", [0.0, 1.0, 4.0], cast),
         upright("never", "a", [3.0, 1.0, 0.0], "merge: Never"),
         // Merged, with a level placed by hand, away from the house's origin.
-        upright("m0", "a", [-3.0, 0.5, 0.0], far),
-        upright("m1", "b", [-3.0, 0.5, 1.0], far),
+        far("m0", "a", [-3.0, 0.5, 0.0]),
+        far("m1", "b", [-3.0, 0.5, 1.0]),
     ]
     .concat();
     let models = models();
@@ -539,6 +545,7 @@ fn a_proxy_leaves_no_hole_on_a_small_picture() {
                 (x * x + y * y + z * z).sqrt()
             };
             let mut left = 0;
+            let mut merged = 0;
             for lines in [240.0, 1080.0] {
                 let scales = (bias, lod_view(lines, 60f32.to_radians()));
                 for drawn in [false, true] {
@@ -561,8 +568,8 @@ fn a_proxy_leaves_no_hole_on_a_small_picture() {
                     }
                     // No merged level comes before its members' own.
                     for n in under_a_proxy(&made) {
-                        for &(cd, cr, level) in n.lod.iter().filter(|l| l.2.is_some()) {
-                            assert!(level.is_some());
+                        for &(cd, cr, _) in n.lod.iter().filter(|l| l.2.is_some()) {
+                            merged += 1;
                             let cluster = lod_start(cd, cr, scales, drawn);
                             let member = lod_start(12.0, 0.0, scales, drawn);
                             let need = member + (10.0f32).sqrt();
@@ -576,6 +583,7 @@ fn a_proxy_leaves_no_hole_on_a_small_picture() {
                 }
             }
             assert!(left > 0, "{proxy} {target:?}: nothing left unmerged");
+            assert!(merged > 0, "{proxy} {target:?}: no merged level");
         }
     }
 }
@@ -677,29 +685,6 @@ fn taken(made: &Products, resolved: &Resolved) -> Vec<String> {
 }
 
 #[test]
-fn a_mesh_copied_many_times_leaves_the_rest_to_merge() {
-    let mut entities = String::new();
-    for i in 0..12 {
-        entities += &piece(&format!("a{i}"), "a", i as f32 * 0.2, "");
-    }
-    for i in 0..3 {
-        entities += &piece(&format!("b{i}"), "b", i as f32 * 0.2, "");
-        entities += &piece(&format!("c{i}"), "c", i as f32 * 0.2, "");
-    }
-    let scene = scene(&entities);
-    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
-    let made = run(&resolved, Target::Pc, &models(), &repo());
-    let mut names = taken(&made, &resolved);
-    names.sort();
-    assert_eq!(
-        names,
-        ["b0", "b1", "b2", "c0", "c1", "c2"],
-        "{:?}",
-        made.report
-    );
-}
-
-#[test]
 fn a_caster_under_a_proxy_leaves_on_its_frame() {
     // On a console a caster joins no other, but none may be drawn beside the
     // proxy: its walls would fight the proxy's.
@@ -771,6 +756,29 @@ fn two_houses_may_share_a_name() {
 }
 
 #[test]
+fn a_mesh_copied_many_times_leaves_the_rest_to_merge() {
+    let mut entities = String::new();
+    for i in 0..12 {
+        entities += &piece(&format!("a{i}"), "a", i as f32 * 0.2, "");
+    }
+    for i in 0..3 {
+        entities += &piece(&format!("b{i}"), "b", i as f32 * 0.2, "");
+        entities += &piece(&format!("c{i}"), "c", i as f32 * 0.2, "");
+    }
+    let scene = scene(&entities);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    let mut names = taken(&made, &resolved);
+    names.sort();
+    assert_eq!(
+        names,
+        ["b0", "b1", "b2", "c0", "c1", "c2"],
+        "{:?}",
+        made.report
+    );
+}
+
+#[test]
 fn pieces_culled_far_apart_share_no_cluster() {
     let mut entities = String::new();
     for (i, at) in [10.0, 10.0, 100.0, 100.0].into_iter().enumerate() {
@@ -789,4 +797,50 @@ fn pieces_culled_far_apart_share_no_cluster() {
     ends.sort_by(f32::total_cmp);
     assert_eq!(ends.len(), 2, "{ends:?}");
     assert!(ends[0] < 20.0 && ends[1] > 90.0, "{ends:?}");
+}
+
+#[test]
+fn a_cluster_stays_on_the_rsp() {
+    use trino_core::render3d::{Mesh, TnlContext, rsp_check, rsp_mesh_check};
+    use trino_core::{Camera3, DEFAULT_LIGHT, Vec2, Vec3};
+    // As many pieces as the N64's clusters take, and more.
+    let mut entities = String::new();
+    for i in 0..256 {
+        let model = ["a", "b", "c"][i % 3];
+        let (x, z) = ((i % 16) as f32 * 0.5, (i / 16) as f32 * 0.5);
+        entities += &entity(
+            &format!("p{i}"),
+            [x, 0.0, z],
+            [0.0, (i * 30) as f32, 0.0],
+            [0.5, 1.0, -0.5],
+            &format!(r#"static: true, model: Some((path: "models/{model}"))"#),
+        );
+    }
+    let scene = scene(&entities);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let poor = tempfile::tempdir().unwrap();
+    std::fs::write(
+        poor.path().join("trino.toml"),
+        "[products]\nmerge_kb = 512\n",
+    )
+    .unwrap();
+    let made = run(&resolved, Target::N64, &models(), poor.path());
+    assert!(!made.nodes.is_empty(), "{:?}", made.report);
+    let camera = Camera3 {
+        eye: Vec3::new(4.0, 6.0, 14.0),
+        target: Vec3::new(4.0, 0.0, 4.0),
+        ..Camera3::default()
+    };
+    let ctx = TnlContext::new(&camera, &DEFAULT_LIGHT, Vec2::new(320.0, 240.0));
+    let mut most = 0;
+    for n in &made.nodes {
+        let tmdl = &made.models[n.model.expect("a cluster")].tmdl;
+        let mesh = Mesh::from_tmdl(tmdl).unwrap();
+        most = most.max(mesh.vertex_count);
+        assert_eq!(rsp_mesh_check(&mesh), Ok(()), "{}", n.name);
+        let checked = rsp_check(&ctx, &mesh, &n.matrix, &n.params);
+        assert!(checked.is_ok(), "{}: {checked:?}", n.name);
+    }
+    // (The clusters are near the limit the stage packs to.)
+    assert!(most > 1_000, "{most}");
 }

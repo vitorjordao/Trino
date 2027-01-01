@@ -334,13 +334,16 @@ fn merged_and_not_draw_the_same_picture() {
                 draws(&merged),
                 w * h
             ));
-            // The console looks are exact but for pixels an edge falls on;
-            // the PC within 1/255.
-            let (most_mean, most_far) = match profile {
-                SimProfile::Native => (1.0, (w * h) as usize / 2000),
-                _ => (0.01, 8),
+            // The N64's look is exact: one CPU transform draws both. The
+            // 3DS's is 1/255 apart in a few shaded pixels, where a baked
+            // vertex rounds differently; no pixel is more. The PC within
+            // 1/255, and no piece of the picture missing.
+            let (most_mean, most_far, most_any) = match profile {
+                SimProfile::Native => (1.0, 8, (w * h) as usize),
+                SimProfile::N64 => (0.0, 0, 0),
+                _ => (0.001, 0, 32),
             };
-            if mean > most_mean || far > most_far {
+            if mean > most_mean || far > most_far || any > most_any {
                 failed.push(format!("{name} view {v}"));
             }
         }
@@ -441,8 +444,8 @@ fn a_proxy_takes_over_without_a_jump() {
             // Near, the clusters draw the originals; past it the proxy is
             // within what an eye takes at that size.
             let (most_mean, most_edge) = match side {
-                "near" => (1.0, 0.005),
-                _ => (20.0, 0.08),
+                "near" => (0.05, 0.001),
+                _ => (2.0, 0.01),
             };
             if mean > most_mean || edge > most_edge {
                 failed.push(format!("{name} {side}"));

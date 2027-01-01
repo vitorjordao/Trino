@@ -35,6 +35,7 @@ pub fn ui(app: &mut App, ui: &mut egui::Ui) {
             AssetSel::Prefab(l) => prefab_asset(app, ui, &l),
             AssetSel::Sprite(l) => sprite_asset(app, ui, &l),
             AssetSel::Particles(n) => crate::panels::particles::asset(app, ui, &n),
+            AssetSel::Palette(l) => crate::panels::palette::asset(app, ui, &l),
             AssetSel::Audio(l) => audio_asset(app, ui, &l),
         }
         return;
@@ -2443,7 +2444,13 @@ fn big_thumb(ui: &mut egui::Ui, tex: Option<&egui::TextureHandle>, glyph: &str) 
     ui.add_space(6.0);
 }
 
-fn header(ui: &mut egui::Ui, glyph: &str, color: egui::Color32, title: &str, kind: &str) {
+pub(crate) fn header(
+    ui: &mut egui::Ui,
+    glyph: &str,
+    color: egui::Color32,
+    title: &str,
+    kind: &str,
+) {
     ui.horizontal(|ui| {
         ui.label(RichText::new(glyph).size(20.0).color(color));
         ui.vertical(|ui| {

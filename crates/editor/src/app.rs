@@ -153,6 +153,8 @@ pub enum AssetSel {
     Particles(String),
     /// A sound or music track (`sounds/x`, `music/x`): the audio inspector.
     Audio(String),
+    /// A surface palette (`surfaces/<name>`, issue #367).
+    Palette(String),
 }
 
 /// Everything panels ask the app to do (applied after the UI pass).
@@ -1067,6 +1069,10 @@ pub struct App {
     /// Atlas previews by impostor name, with the project generation they
     /// were made at.
     pub impostor_thumbs: std::collections::HashMap<String, (u64, egui::TextureHandle)>,
+    /// A surface palette's pictures by bake: of a surface, or of its ball
+    /// (`None`).
+    pub palette_pictures:
+        std::collections::HashMap<(String, Option<u8>), (u64, egui::TextureHandle)>,
     /// The Animation tab.
     pub anim: crate::anim_panel::AnimPanel,
     /// Where the Animation tab was last drawn, and in which frame: Delete
@@ -1650,6 +1656,7 @@ impl App {
                 .map(|(d, p)| (p, d)),
             impostor_defs: load_impostor_defs(&root.join("assets")),
             impostor_thumbs: Default::default(),
+            palette_pictures: Default::default(),
             anim: crate::anim_panel::AnimPanel::from_env(),
             anim_area: None,
             graph_gen: 0,

@@ -510,7 +510,7 @@ impl Project {
         self.upload_palettes(r, &ids);
     }
 
-    fn upload_palettes(&self, r: &mut PcRenderer, ids: &[u32]) {
+    pub(crate) fn upload_palettes(&self, r: &mut PcRenderer, ids: &[u32]) {
         let blob = |id| {
             let mut all = self.palette_blobs.values();
             all.find(|(b, _)| *b == id)
@@ -1148,6 +1148,28 @@ impl Thumbnailer {
             }
         }
         egui::ColorImage::from_rgba_unmultiplied([THUMB as usize, THUMB as usize], &px)
+    }
+
+    /// A surface palette's ball (`mesh` has its `SURF`), in its own tints.
+    pub fn palette(
+        &mut self,
+        project: &Project,
+        palette: u32,
+        mesh: Vec<u8>,
+        tints: [Color; 4],
+    ) -> egui::ColorImage {
+        let id = ModelId(trino_core::asset_id("__editor/palette"));
+        let r = self.renderer();
+        project.upload_palettes(r, &[palette]);
+        r.upload_mesh(id, mesh);
+        let params = ModelParams {
+            palette: Some(tints),
+            double_sided: true,
+            ..ModelParams::DEFAULT
+        };
+        let picture = self.render(id, Vec3::ZERO, 1.0, &params);
+        self.renderer().remove_mesh(id);
+        picture
     }
 
     pub fn material(&mut self, params: &ModelParams) -> egui::ColorImage {

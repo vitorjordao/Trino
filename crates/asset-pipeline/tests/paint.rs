@@ -176,7 +176,11 @@ fn smoothing_evens_a_vertex_with_its_neighbours() {
 #[test]
 fn fill_reaches_the_vertices_the_condition_names() {
     let mesh = grid(4, 2.0, 0.0);
-    let world = mesh.placed(&Mat34::from_translation(Vec3::new(0.0, 3.0, 0.0)));
+    let world = mesh.placed(&Mat34::from_rotation_scale_translation(
+        Vec3::ZERO,
+        Vec3::new(1.0, 1.0, 1.0),
+        Vec3::new(0.0, 3.0, 0.0),
+    ));
     let mut paint = Paint::new(&mesh);
     // The world's y, not the model's.
     let low = Where::parse("y < 0.5").unwrap();

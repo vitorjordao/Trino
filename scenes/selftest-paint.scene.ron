@@ -9,12 +9,12 @@
     entities: [
         (
             name: "plain",
-            transform: (pos: (-0.7, 0.0, 0.0)),
+            transform: (pos: (-0.7, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             model: Some((path: "models/selftest_card")),
         ),
         (
             name: "painted",
-            transform: (pos: (0.7, 0.0, 0.0)),
+            transform: (pos: (0.7, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             model: Some((path: "models/selftest_card")),
             paint: Some("assets/paint/selftest-card"),
         ),

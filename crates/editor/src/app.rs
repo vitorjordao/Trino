@@ -1911,20 +1911,14 @@ impl App {
 
     /// The products (issue #381) `kind`'s view draws, made for what it shows.
     pub(crate) fn keep_products(&mut self, ctx: &egui::Context, kind: ViewKind) {
-        let (i, target, content, resolved) = match kind {
-            ViewKind::Scene => (
-                0,
-                trino_scene::Target::Pc,
-                self.kept.content(),
-                &self.resolved,
-            ),
+        let (i, target, content) = match kind {
+            ViewKind::Scene => (0, trino_scene::Target::Pc, self.kept.content()),
             ViewKind::Game => {
                 let kept = match self.game_is_pc {
                     true => &self.kept,
                     false => &self.kept_game,
                 };
-                let target = self.game_view.target();
-                (1, target, kept.content(), &self.resolved_game)
+                (1, self.game_view.target(), kept.content())
             }
         };
         // A paint folder made while the editor is open (`xtask paint`, an
@@ -2474,7 +2468,7 @@ impl App {
     }
 
     /// Follow `folder`'s files, once.
-    fn follow(&mut self, folder: PathBuf) {
+    fn watch_dir(&mut self, folder: PathBuf) {
         if self.watched.folders.contains(&folder) {
             return;
         }
@@ -2489,7 +2483,7 @@ impl App {
         if let Some(folder) = crate::scenes::folder_to_watch(file, &self.watched)
             && folder.is_dir()
         {
-            self.follow(folder);
+            self.watch_dir(folder);
         }
     }
 
@@ -2503,7 +2497,7 @@ impl App {
             .filter_map(|p| crate::scenes::folder_to_watch(p, &self.watched))
             .collect();
         for folder in folders {
-            self.follow(folder);
+            self.watch_dir(folder);
         }
         // Assets (rebaked by the pipeline watcher).
         let mut changed_ids: Vec<u32> = Vec::new();

@@ -19,9 +19,9 @@ const SLAB: &str =
     "(shape: Box(size: (8.0, 0.5, 8.0)), color: (120, 140, 110, 255), pivot: Bottom)";
 
 const SCENE: &str = r#"(version: 18, name: "s", entities: [
-    (name: "ground", static: true, transform: (pos: (0.0, -0.5, 0.0)), model: Some((path: "models/slab"))),
-    (name: "painted", transform: (pos: (-1.2, 0.0, 0.0)), model: Some((path: "models/box")), paint: Some("painted")),
-    (name: "risen", transform: (pos: (1.2, 0.0, 0.0)), model: Some((path: "models/box")), auto_masks: [Ground(height: 2.0)]),
+    (name: "ground", static: true, transform: (pos: (0.0, -0.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/slab"))),
+    (name: "painted", transform: (pos: (-1.2, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), paint: Some("painted")),
+    (name: "risen", transform: (pos: (1.2, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), auto_masks: [Ground(height: 2.0)]),
 ])"#;
 
 #[test]

@@ -490,7 +490,8 @@ pub fn fill(
 /// How strongly a dab reaches a vertex at `distance` from its centre: 1
 /// inside `radius * (1 - falloff)`, then a smooth ramp to 0 at `radius`.
 pub fn falloff(distance: f32, radius: f32, falloff: f32) -> f32 {
-    if !(distance < radius) {
+    // (A distance that is no number is not inside either.)
+    if distance.partial_cmp(&radius) != Some(std::cmp::Ordering::Less) {
         return 0.0;
     }
     let inner = radius * (1.0 - falloff.clamp(0.0, 1.0));
@@ -735,10 +736,11 @@ pub fn recolored(tmdl: &[u8], colors: &[[u8; 4]]) -> Option<Vec<u8>> {
     let mut out = tmdl.to_vec();
     let end = at.checked_add(vertices.checked_mul(4)?)?;
     let target = out.get_mut(at..end)?;
-    (colors.len() == vertices).then(|| {
-        target.copy_from_slice(colors.as_flattened());
-        out
-    })
+    if colors.len() != vertices {
+        return None;
+    }
+    target.copy_from_slice(colors.as_flattened());
+    Some(out)
 }
 
 // ---------------------------------------------------------------------------

@@ -11943,7 +11943,7 @@ impl Renderer for PcRenderer {
                 cpu_tnl::JobKind::Plain
             };
             let job_ctx = push_ctx(&mut self.job_ctxs, ctx);
-            let hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
+            let mut hull_job = outline.map(|(_, hull)| cpu_tnl::CpuJob {
                 kind: cpu_tnl::JobKind::HullOutline {
                     outline: hull,
                     linear: self.linear.is_some(),
@@ -11970,7 +11970,7 @@ impl Renderer for PcRenderer {
             // record (so front faces win equal-depth ties), or after `both`'s
             // job index so `both.job` still points at the main draw.
             if both.is_none()
-                && let Some(hj) = hull_job
+                && let Some(hj) = hull_job.take()
             {
                 self.cpu_jobs.push(hj);
             }
@@ -12000,13 +12000,19 @@ impl Renderer for PcRenderer {
                 mask: mask.clone().filter(|_| !painted),
             });
             if both.is_some()
-                && let Some(hj) = hull_job
+                && let Some(hj) = hull_job.take()
             {
                 self.cpu_jobs.push(hj);
             }
             self.both.extend(both);
             return;
         }
+        // A console profile tessellates here: a painted instance's colors
+        // (`set_draw_mask`) take the mesh's place, as in the CPU jobs.
+        let mesh = match &mask {
+            Some(colors) => mesh.with_colors(colors).unwrap_or(mesh),
+            None => mesh,
+        };
         let t0 = Instant::now();
         self.times.lit_draws += lit as u32;
         let tnl = if let Some(set) = lit_set {
@@ -12178,6 +12184,10 @@ impl Renderer for PcRenderer {
     }
 
     fn set_draw_mask(&mut self, mask: Option<u32>) {
+        if let Some(r) = self.recording_state() {
+            r.cmds.push(trino_core::stereo::StereoCmd::DrawMask(mask));
+            return;
+        }
         self.masks.current = mask;
     }
 

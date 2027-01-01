@@ -67,7 +67,7 @@ impl JobKind {
 }
 
 /// One recorded CPU draw.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct CpuJob {
     pub kind: JobKind,
     pub model: u32,
@@ -328,7 +328,7 @@ fn run_job(
         );
     }
     // Stretched or mirrored: from here on a still mesh in the world.
-    let mut job = *job;
+    let mut job = job.clone();
     let joints = mesh.pose(job.params.anim, &mut scratch.skin[..]);
     let joints = &scratch.skin[..joints];
     let shape = Pose::of(&mesh, joints).under(&mesh, &job.matrix);

@@ -50,7 +50,7 @@ fn models(dir: &Path) -> BTreeMap<String, Vec<u8>> {
 fn scene(ground: f32, entities: &str) -> Scene {
     let text = format!(
         r#"(version: 18, name: "s", entities: [
-    (name: "ground", static: true, transform: (pos: (0.0, {:?}, 0.0)), model: Some((path: "models/slab"))),
+    (name: "ground", static: true, transform: (pos: (0.0, {:?}, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/slab"))),
     {entities}
 ])"#,
         ground - 1.0
@@ -60,7 +60,7 @@ fn scene(ground: f32, entities: &str) -> Scene {
 
 fn house(name: &str, x: f32, extra: &str) -> String {
     format!(
-        r#"(name: "{name}", transform: (pos: ({x:?}, 0.0, 0.0)), model: Some((path: "models/box")), {extra}),"#
+        r#"(name: "{name}", transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/box")), {extra}),"#
     )
 }
 

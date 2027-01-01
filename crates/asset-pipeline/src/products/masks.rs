@@ -5,6 +5,11 @@
 //! `TPNM` blob over the shared model ([`Edit::Mask`]); a console gets a copy
 //! of the model with the result in its vertex colors ([`Edit::Model`]).
 //! Instances that end with the same mask share the blob or the copy.
+//!
+//! The merge stage runs after this one and takes a painted static instance
+//! with its colors: on the PC and the Web the blob of its [`Edit::Mask`]
+//! ([`trino_core::paint::MaskBlob`], then `painted_color` over the model's
+//! own colors), on a console the model of its [`Edit::Model`].
 
 use trino_core::{ModelId, asset_id};
 use trino_scene::art::{AutoMask, MaskChannel};

@@ -383,6 +383,9 @@ pub enum StereoCmd {
     Receivers(Span),
     Filter(TexFilter),
     Depth(LayerDepth),
+    /// A painted instance's mask (`Renderer::set_draw_mask`, PC and Web).
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    DrawMask(Option<u32>),
     Model {
         model: ModelId,
         matrix: Mat34,
@@ -434,6 +437,8 @@ pub fn replay<R: Renderer + ?Sized>(r: &mut R, cmds: &[StereoCmd], data: &Stereo
             StereoCmd::Receivers(s) => r.set_shadow_receivers(s.of(data.planes)),
             StereoCmd::Filter(f) => r.set_texture_filter(f),
             StereoCmd::Depth(d) => r.set_layer_depth(d),
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            StereoCmd::DrawMask(m) => r.set_draw_mask(m),
             StereoCmd::Model {
                 model,
                 matrix,

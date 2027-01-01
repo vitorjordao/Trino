@@ -112,6 +112,10 @@ Fog, the lamps, anisotropy and back faces are under 0.5 ms each, and the plants 
 16.6 ms**, and triangles are not the whole reason: at 96x54 pixels, where hardly more than the triangles
 is left, the GPU's frame takes 3.7 ms.
 
+The scene took the fourth row since (`post`'s `precision: Bits32`), so its GPU frame is about 4 ms shorter than
+in these tables and than in the pictures above, which are older. In 32 bits the sky showed faint contours, steps of 3 to 5 of
+255 where there had been 1: `grain: 0.1` (2 of 255) hides them, 0.05 did not. The grain's own time was not measured.
+
 ### Against the budgets of #361
 
 | | Budget | Measured | |

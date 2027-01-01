@@ -333,7 +333,7 @@ def scene():
         ao: Some((radius: 0.55, intensity: 1.0)),
         linear_light: Some((sun: 2.6, ambient: Trilight(sky: (150, 178, 220), equator: (176, 166, 158), ground: (110, 92, 72), intensity: 0.62))),
         shadows: Some((distance: 60.0, map_size: 2048)),
-        post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)))),
+        post: Some((exposure: 1.05, tonemap: AgX, bloom: Some((intensity: 0.25)), precision: Bits32, grain: 0.1)),
     ),
     entities: [
 {body},

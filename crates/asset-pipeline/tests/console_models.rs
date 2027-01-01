@@ -170,11 +170,13 @@ fn an_entity_drawing_a_level_has_its_box_on_a_console() {
              collider: Some((shape: Auto))),"
         )
     };
-    let dir = project(&(named("ball") + &named("same")));
+    let dir = project(&(named("ball") + &named("same") + &named("desk")));
     let assets = dir.path().join("assets");
-    // One with an N64 master of its own, one without.
-    let more = "[models.same]\nfile = \"models/same.prim.ron\"\nlods = { error = [0.05] }\n";
-    let text = std::fs::read_to_string(assets.join("manifest.toml")).unwrap() + more;
+    // One with an N64 master of its own, one without, and one that only the PC
+    // bakes: no console's image has it, and its collider is there all the same.
+    let same = "file = \"models/same.prim.ron\"\nlods = { error = [0.05] }\n";
+    let more = format!("[models.same]\n{same}[models.desk]\n{same}platforms = [\"pc\"]\n");
+    let text = std::fs::read_to_string(assets.join("manifest.toml")).unwrap() + &more;
     write(&assets, "manifest.toml", &text);
     write(&assets, "shared/models/same.prim.ron", &ball(32));
     let pc = platform_model_facts(&assets, Platform::Pc);
@@ -188,9 +190,10 @@ fn an_entity_drawing_a_level_has_its_box_on_a_console() {
         scene.nodes().filter_map(of).collect()
     };
     let want = solids(bake_scene_for(&assets, "scenes/yard.scene.ron", Platform::Pc).unwrap());
-    assert_eq!(want.len(), 2);
+    assert_eq!(want.len(), 3);
     for platform in [Platform::N64, Platform::N3ds] {
         let (manifest, models) = image(dir.path(), platform);
+        assert!(!models.blobs.contains_key("models/desk.lod1"));
         let decl = &manifest.scenes["yard"];
         // (A warning would be the error of this bake.)
         let made = console_scene(&assets, &manifest, decl, platform, &models).unwrap();

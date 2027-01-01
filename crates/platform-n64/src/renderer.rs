@@ -2108,7 +2108,7 @@ impl Renderer for N64Renderer {
     }
 
     fn lod_view(&self) -> f32 {
-        trino_core::scene::lod_view(SCREEN.y, self.camera.fov_y)
+        trino_core::scene::lod_view_of(self.tnl_ctx.focal())
     }
 
     fn set_camera(&mut self, camera: &Camera3) {

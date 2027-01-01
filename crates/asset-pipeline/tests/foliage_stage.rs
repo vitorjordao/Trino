@@ -5,8 +5,10 @@ use std::path::Path;
 
 use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
 use trino_asset_pipeline::{Manifest, MeshData};
-use trino_core::foliage::Foliage;
+use trino_core::foliage::{FOLI_TAG, Foliage, foli_ids};
+use trino_core::scene::{TSCN_FOLIAGE_VERSION, TscnView};
 use trino_core::{Mesh, Vec3};
+use trino_scene::bake::to_tscn_of;
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
 /// A flat quad of `w` by `d` metres at height `y` of its own space.
@@ -135,6 +137,19 @@ fn a_pc_area_becomes_one_blob_of_plants_off_the_road_and_out_of_the_room() {
     assert!(made.models.is_empty() && made.nodes.is_empty());
     assert_eq!(made.blobs.len(), 1);
     let blob = &made.blobs[0];
+    // A baked scene names it, in a v26 blob.
+    let source = Scene::from_ron(SCENE).expect("scene");
+    let resolved = resolve_for(&source, &Library::default(), 0.0, Target::Pc);
+    let (tscn, warnings) = to_tscn_of(&source, &resolved, &made.chunks);
+    assert_eq!(warnings, Vec::<String>::new());
+    let baked = TscnView::parse(&tscn).expect("TSCN");
+    assert_eq!(u16::from_le_bytes([tscn[4], tscn[5]]), TSCN_FOLIAGE_VERSION);
+    let ids: Vec<u32> = baked
+        .chunk(FOLI_TAG)
+        .and_then(foli_ids)
+        .expect("FOLI")
+        .collect();
+    assert_eq!(ids, [blob.id]);
     assert!(
         blob.name.starts_with("scenes/yard/gen/foliage-"),
         "{}",
@@ -306,11 +321,7 @@ fn house(w: f32, h: f32, d: f32) -> Vec<u8> {
 fn a_street_on_a_slope_grows_ten_thousand_plants_around_its_house() {
     let mut yard = Yard::new();
     let rules = yard.dir.path().join("assets/foliage/lawn.foliage.ron");
-    std::fs::write(
-        rules,
-        RULES.replace(r#"["road"]"#, r#"["road", "wall"]"#),
-    )
-    .unwrap();
+    std::fs::write(rules, RULES.replace(r#"["road"]"#, r#"["road", "wall"]"#)).unwrap();
     yard.models.extend([
         ("models/hill".to_string(), slope(60.0, 60.0, 0.1)),
         ("models/street".to_string(), slope(4.0, 60.0, 0.1)),

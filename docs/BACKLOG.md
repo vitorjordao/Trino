@@ -229,9 +229,9 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
-- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: the `FOLI` chunk in a baked
-  scene (TSCN v26, waits for the chunk directory; today a game loading a `TSCN` draws no
-  plants), the editor's brush, impostors far away, the overdraw view (#362), a sway mask
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: a host that draws a baked
+  scene's plants for a game (the `FOLI` chunk names them), plants in exported Rust code, the
+  editor's brush, impostors far away, the overdraw view (#362), a sway mask
   read from `SURF`, wind from the scene's environment, console plants with models of their
   own, and measured budgets (the triangle ceilings are estimates).
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that

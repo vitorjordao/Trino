@@ -621,6 +621,11 @@ pub fn tscn(data: &[u8]) {
             for tag in [*b"DOOR", *b"CENV", *b"AAA1"] {
                 keep(scene.chunk(tag));
             }
+            // v26's plants (issue #374).
+            let plants = scene.chunk(trino_core::foliage::FOLI_TAG);
+            if let Some(ids) = plants.and_then(trino_core::foliage::foli_ids) {
+                keep(ids.take(4096).count());
+            }
             // v9's and v10's physics section (issues #115, #181): decoded and
             // queried, and the v8 path's gather and grid over the same nodes.
             physics_section(&scene.view());

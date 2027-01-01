@@ -2329,8 +2329,9 @@ since #122.
     `foliage_density`; on the consoles merged 8 m patches under `Caps::max_foliage_tris`
     (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
     component; self-test step `foliage` (PC, Web).
-  - **Not yet:** the `FOLI` chunk in a baked scene (`TSCN`), the editor's brush,
-    impostors far away.
+  - **Baked scenes:** TSCN v26 names the blobs in the `FOLI` chunk
+    (`trino_core::foliage::foli_ids`); the game draws them.
+  - **Not yet:** plants in exported Rust code, the editor's brush, impostors far away.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key

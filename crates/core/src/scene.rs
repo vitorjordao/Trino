@@ -965,7 +965,13 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// 0053). A chunk starts at any byte, so its reader takes its words bytewise
 /// and never casts. A reader ignores a tag it does not know.
 ///
-/// Readers take v8 to v22; an older reader refuses what is above its version.
+/// v26 (issue #374, ADR 0130): the scene has plants. v22's layout with the 8
+/// bytes of v23 at the environment's end (zero without that table), and the
+/// chunk `FOLI` ([`crate::foliage::foli_ids`]) names the blobs they are in.
+/// v23 to v25 are other work's.
+///
+/// Readers take v8 to v22 and v26; an older reader refuses what is above its
+/// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
 /// [`TSCN_VERSION`]).
@@ -1022,6 +1028,10 @@ pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
 /// The version of a scene with a chunk directory (see [`TSCN_VERSION`]).
 pub const TSCN_CHUNKS_VERSION: u16 = 22;
+/// The version of a scene with plants (see [`TSCN_VERSION`]).
+pub const TSCN_FOLIAGE_VERSION: u16 = 26;
+/// Environment bytes of a v23 blob or later: v22's and 8 more.
+pub const TSCN_ENV_V23_BYTES: usize = TSCN_ENV_V22_BYTES + 8;
 /// The chunk directory's (offset, length) in the environment (v22).
 pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
 /// Environment bytes of a v22 blob.
@@ -1195,6 +1205,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // with the first nine types, and a v18 one a v19 without the effects
     // section's pointer and the cameras section's.
     let env = match version {
+        TSCN_FOLIAGE_VERSION => TSCN_ENV_V23_BYTES,
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -1667,7 +1678,7 @@ impl BakedScene {
         tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
-    /// The blob's format version (8 to 22: the writer picks the lowest that
+    /// The blob's format version (8 to 26: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])

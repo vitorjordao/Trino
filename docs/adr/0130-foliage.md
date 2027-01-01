@@ -1,9 +1,8 @@
 # ADR 0130: Foliage — rules, a scatter that does not move, `TFOL` patches and wind
 
 Status: accepted (January 2027). Issue #374. Formats: `assets/foliage/<name>.foliage.ron` v1,
-`TFOL` v1, the scene's `foliage` field (scene v18, prefab v15). The patches in a baked scene
-(the `FOLI` chunk, TSCN v26) wait for the chunk directory; the editor's brush, impostors far
-away and the overdraw view (issue #362) are open.
+`TFOL` v1, the scene's `foliage` field (scene v18, prefab v15), the `FOLI` chunk (TSCN v26).
+The editor's brush, impostors far away and the overdraw view (issue #362) are open.
 
 ## Context
 
@@ -112,11 +111,14 @@ goes, and it shrinks to nothing rather than popping. The quality preset's `folia
 (Low 0.4, Medium 0.7, High and Ultra 1) and `lod_bias` scale it. The editor's Scene view
 draws every plant; the Game view thins as the preset does.
 
-### 9. `FOLI`, ready for the chunk directory
+### 9. `FOLI`: a baked scene names its plants (TSCN v26)
 
-A baked scene will name its blobs in a `FOLI` chunk: a `u32` count and the blob ids
-(`trino_scene::foliage::foli_chunk`, `trino_core::foliage::foli_ids`). Both are pure functions
-with a test; nothing writes the chunk yet, so a game that loads a `TSCN` draws no plants.
+A scene with plants on the PC or the Web is a v26 blob: v22's chunk directory (ADR 0133), the
+8 bytes of v23 at the environment's end (zero) and the chunk `FOLI`, a `u32` count and the
+blob ids (`trino_scene::foliage::foli_chunk`, `trino_core::foliage::foli_ids`). A game reads
+the chunk and draws each blob with `Foliage::draw`; no engine host does it for a game yet. A
+scene without plants keeps its bytes; a console's patches are ordinary nodes. Exported Rust
+code (`scene export`) has no chunks, so no plants on the PC.
 
 ### 10. No wind in the scene file
 

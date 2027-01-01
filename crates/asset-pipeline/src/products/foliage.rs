@@ -14,8 +14,8 @@ use trino_core::{Color, Mat34, ModelId, ModelParams, NO_CELL, Vec3, VisVolume, a
 use trino_scene::DrawItem;
 use trino_scene::art::{FoliageArea, FoliageDef};
 use trino_scene::foliage::{
-    Area, DensityMap, FoliageRules, Hit, MAP_REACH, Plant, ScatterWorld, encode, rules_path,
-    scatter,
+    Area, DensityMap, FoliageRules, Hit, MAP_REACH, Plant, ScatterWorld, encode, foli_chunk,
+    rules_path, scatter,
 };
 
 use super::{GenBlob, GenModel, GenNode, Input, Kind, Problem, Products, StageReport, World};
@@ -74,6 +74,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     let mut meshes = Species::default();
     let mut rules_read: BTreeMap<String, Result<FoliageRules, String>> = BTreeMap::new();
     let mut tris = 0u64;
+    let mut blobs = Vec::new();
     for asked in &areas {
         let item = &input.resolved.items[asked.item];
         let mut problem = |message: String| {
@@ -134,6 +135,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
             let name = input.name(&asked.identity);
             let bytes = encode(rules, &planted);
             report.bytes += bytes.len() as u64;
+            blobs.push(asset_id(&name));
             out.blobs.push(GenBlob {
                 id: asset_id(&name),
                 name,
@@ -153,6 +155,11 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
                 }),
             }
         }
+    }
+    // A baked scene says which blobs are its plants (TSCN v26).
+    if !blobs.is_empty() {
+        out.chunks
+            .insert(trino_core::foliage::FOLI_TAG, foli_chunk(&blobs));
     }
     report.tris_out = tris;
     if tris > u64::from(most) {

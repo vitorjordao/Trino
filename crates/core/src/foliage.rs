@@ -311,7 +311,9 @@ pub const PLANT_PARAMS: ModelParams = ModelParams {
 pub const FOLI_TAG: [u8; 4] = *b"FOLI";
 
 /// The blob ids a `FOLI` chunk names: `u32 count`, then that many `u32`.
-/// `None` when its size and count disagree.
+/// `None` when its size and count disagree. A game draws a baked scene's
+/// plants from them: `scene.chunk(FOLI_TAG)`, then for each id
+/// [`Foliage::parse`] of `platform.blob(id)` and [`Foliage::draw`].
 pub fn foli_ids(chunk: &[u8]) -> Option<impl Iterator<Item = u32> + '_> {
     let (count, ids) = chunk.split_first_chunk::<4>()?;
     let count = u32::from_le_bytes(*count) as usize;

@@ -7,11 +7,12 @@ use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
     TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
-    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_HEADER,
-    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
-    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
-    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
-    node_surfaces, node_surfaces_with_cutoff, node_toon,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_ENV_V22_BYTES,
+    TSCN_ENV_V23_BYTES, TSCN_FOLIAGE_VERSION, TSCN_HEADER, TSCN_LIGHTS_VERSION,
+    TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION,
+    TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION,
+    TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid, node_surfaces,
+    node_surfaces_with_cutoff, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -239,6 +240,11 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
     let chunks_at = out.len();
     if chunked {
         out.extend_from_slice(&[0; TSCN_ENV_CHUNKS_BYTES]);
+    }
+    // Plants (v26) keep the place of v23's table, which this scene has not.
+    let plants = chunks.get(trino_core::foliage::FOLI_TAG).is_some();
+    if plants {
+        out.extend_from_slice(&[0; TSCN_ENV_V23_BYTES - TSCN_ENV_V22_BYTES]);
     }
 
     let mut strings = Vec::new();
@@ -557,6 +563,9 @@ pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u
         let (at, len) = chunks.write(&mut strings);
         out[chunks_at..chunks_at + 4].copy_from_slice(&at.to_le_bytes());
         out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
+    }
+    if plants {
+        version = TSCN_FOLIAGE_VERSION;
     }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);

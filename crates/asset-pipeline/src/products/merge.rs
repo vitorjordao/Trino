@@ -921,6 +921,10 @@ fn build(
     })
 }
 
+/// Of one cluster: whether it is baked, what to say, and which items alone
+/// leave it when not all do.
+type Verdict = (Option<bool>, String, Option<Vec<u32>>);
+
 /// Whether a cluster is baked (`None`: one part outside every proxy, which
 /// is baked only beside the rest of its item), and what to say of it.
 fn decide(
@@ -928,7 +932,7 @@ fn decide(
     parts: &[Part],
     req: &Request<'_>,
     budget: u64,
-) -> Vec<(Option<bool>, String)> {
+) -> Vec<Verdict> {
     let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
     let us =
         (req.target.base() == Target::N64).then_some(trino_core::perf::N64_COST.us_per_rsp_draw);
@@ -943,35 +947,43 @@ fn decide(
         }
         s
     };
-    let mut out: Vec<(Option<bool>, String)> = made
+    let mut out: Vec<Verdict> = made
         .iter()
         .map(|(c, m)| {
             let n = c.parts.len();
             if n < 2 {
-                return (None, String::new());
+                return (None, String::new(), None);
             }
             if parts[c.parts[0]].always {
                 let said = format!("merged {} (`merge: Always`)", describe(m, n));
-                return (Some(true), said);
+                return (Some(true), said, None);
             }
             if console {
                 // (Decided below, in the order of what they buy.)
-                return (Some(false), describe(m, n));
+                return (Some(false), describe(m, n), None);
             }
             let mut copies: BTreeMap<(&str, Option<usize>), u32> = BTreeMap::new();
             for &i in &c.parts {
                 *copies.entry((&parts[i].mesh, parts[i].sub)).or_default() += 1;
             }
-            let most = copies.values().copied().max().unwrap_or(0);
-            if copies.len() < 2 || most > MOST_COPIES {
-                let why = if copies.len() < 2 {
-                    "copies of one mesh already draw as one instanced call"
-                } else {
-                    "a mesh is in it more than 8 times and already instances"
-                };
-                return (Some(false), format!("kept apart {}: {why}", describe(m, n)));
+            // A mesh more than 8 times in it instances already: its items
+            // leave, and the rest is packed again.
+            let over: Vec<u32> = (c.parts.iter())
+                .filter(|&&i| copies[&(parts[i].mesh.as_str(), parts[i].sub)] > MOST_COPIES)
+                .map(|&i| parts[i].item)
+                .collect();
+            let rest = copies.values().filter(|&&n| n <= MOST_COPIES).count();
+            if copies.len() < 2 {
+                let why = "copies of one mesh already draw as one instanced call";
+                let said = format!("kept apart {}: {why}", describe(m, n));
+                return (Some(false), said, None);
             }
-            (Some(true), format!("merged {}", describe(m, n)))
+            if !over.is_empty() {
+                let why = "a mesh is in it more than 8 times and already instances";
+                let said = format!("kept apart {}: {why}", describe(m, n));
+                return (Some(false), said, (rest > 0).then_some(over));
+            }
+            (Some(true), format!("merged {}", describe(m, n)), None)
         })
         .collect();
     if console {
@@ -997,10 +1009,10 @@ fn decide(
             let said = std::mem::take(&mut out[i].1);
             out[i] = if used + bytes <= budget * 1024 {
                 used += bytes;
-                (Some(true), format!("merged {said}"))
+                (Some(true), format!("merged {said}"), None)
             } else {
                 let said = format!("kept apart {said}: over the {budget} KB merge budget");
-                (Some(false), said)
+                (Some(false), said, None)
             };
         }
     }
@@ -1075,11 +1087,14 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         // that stays apart leaves, and the rest are packed again.
         let mut merged: BTreeSet<u32> = BTreeSet::new();
         let mut out_of: BTreeSet<u32> = BTreeSet::new();
-        for ((c, _), (yes, _)) in made.iter().zip(&verdicts) {
+        for ((c, _), (yes, _, only)) in made.iter().zip(&verdicts) {
             let items = c.parts.iter().map(|&i| parts[i].item);
             match yes {
                 Some(true) => merged.extend(items),
-                Some(false) => out_of.extend(items),
+                Some(false) => match only {
+                    Some(only) => out_of.extend(only),
+                    None => out_of.extend(items),
+                },
                 None => {}
             }
         }
@@ -1090,8 +1105,8 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         said.extend(
             verdicts
                 .into_iter()
-                .filter(|(yes, _)| *yes == Some(false))
-                .map(|(_, line)| line),
+                .filter(|(yes, ..)| *yes == Some(false))
+                .map(|(_, line, _)| line),
         );
         skip.extend(out_of);
     };
@@ -1106,7 +1121,7 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
     let mut draws_merged = 0u32;
     let mut items_merged: BTreeSet<u32> = BTreeSet::new();
     let referred = key::referred(resolved);
-    for ((cluster, m), (yes, line)) in made.into_iter().zip(verdicts) {
+    for ((cluster, m), (yes, line, _)) in made.into_iter().zip(verdicts) {
         // A cluster of one part is baked only for an item that is merged.
         let alone = yes.is_none() && !merged.contains(&parts[cluster.parts[0]].item);
         if alone {

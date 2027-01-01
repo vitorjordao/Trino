@@ -42,6 +42,7 @@ fn models() -> BTreeMap<String, Vec<u8>> {
     BTreeMap::from([
         ("models/a".to_string(), slab(2)),
         ("models/b".to_string(), slab(3)),
+        ("models/c".to_string(), slab(4)),
     ])
 }
 
@@ -664,4 +665,36 @@ fn clusters_under_a_proxy_keep_to_the_budget() {
     let made = run(&resolved, Target::Pc, &models, &repo());
     assert!(under_a_proxy(&made).is_empty(), "{:?}", made.report);
     assert_eq!(left(&made), 12, "{:?}", made.edits);
+}
+
+/// The items a product leaves no draw of their own.
+fn taken(made: &Products, resolved: &Resolved) -> Vec<String> {
+    let edits = made.edits.iter();
+    edits
+        .filter(|e| matches!(e.1, Edit::Drop | Edit::NoModel))
+        .map(|e| resolved.items[e.0 as usize].name.clone())
+        .collect()
+}
+
+#[test]
+fn a_mesh_copied_many_times_leaves_the_rest_to_merge() {
+    let mut entities = String::new();
+    for i in 0..12 {
+        entities += &piece(&format!("a{i}"), "a", i as f32 * 0.2, "");
+    }
+    for i in 0..3 {
+        entities += &piece(&format!("b{i}"), "b", i as f32 * 0.2, "");
+        entities += &piece(&format!("c{i}"), "c", i as f32 * 0.2, "");
+    }
+    let scene = scene(&entities);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::Pc);
+    let made = run(&resolved, Target::Pc, &models(), &repo());
+    let mut names = taken(&made, &resolved);
+    names.sort();
+    assert_eq!(
+        names,
+        ["b0", "b1", "b2", "c0", "c1", "c2"],
+        "{:?}",
+        made.report
+    );
 }

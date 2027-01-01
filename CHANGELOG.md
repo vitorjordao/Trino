@@ -284,6 +284,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
+  GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
+  editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
+  entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
+  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
+  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  with nothing painted bakes the same bytes.
 - **Levels of detail made by the bake** ([ADR 0132](docs/adr/0132-levels-of-detail-made-by-the-bake.md),
   GitHub #376). `lods = { levels = 3, error = [0.004, 0.012, 0.04] }` on a `[models.*]` entry bakes
   `models/x.lod1..3` beside it, each within its error in metres of the full mesh. `lod: Auto` in a

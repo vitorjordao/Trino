@@ -372,6 +372,32 @@ fn maps_and_automatic_levels_live_in_one_blob() {
     assert_eq!(b.node(1).surface(b.surface_sets()), stone().surface());
 }
 
+/// The chunk directory (v22), the sets (v23) and the levels (v27) in one
+/// blob: each pointer is its own.
+#[test]
+fn a_chunk_lives_beside_the_sets() {
+    let (s, lib) = town();
+    let resolved = trino_scene::resolve_for(&s, &lib, 0.0, Target::Pc);
+    let mut chunks = bake::Chunks::default();
+    chunks.insert(*b"PNTM", vec![7, 8, 9]);
+    let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+    assert_eq!(scene.surface_sets().len(), 3);
+    let plain = BakedScene::parse(leak(bake::to_tscn_for(&s, &lib, Target::Pc).0)).unwrap();
+    assert_eq!(plain.chunk(*b"PNTM"), None);
+    for i in 0..4 {
+        let (x, y) = (plain.node(i), scene.node(i));
+        assert_eq!(
+            x.surface(plain.surface_sets()),
+            y.surface(scene.surface_sets())
+        );
+    }
+}
+
 #[test]
 fn a_damaged_table_is_refused_and_draws_nothing_odd() {
     let (s, lib) = town();

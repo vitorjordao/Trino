@@ -1367,9 +1367,19 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// a cutoff, in its surfaces block ([`node_toon`]). v19's layout; only the PC's
 /// and the Web's bakes write it.
 ///
+/// v22 (issues #377 and #381, ADR 0133): the scene has a table later versions
+/// add to. v19's layout, then 8 bytes at the environment's end: `(u32 offset,
+/// u32 length)` of the **chunk directory** in the data table, zero without one.
+/// The directory is `u32 count`, then `count` records of 12 bytes (`[u8; 4]`
+/// tag, `u32` offset in the data table, `u32` length), ascending by tag
+/// ([`BakedScene::chunk`]). `parse` checks the directory and that each chunk
+/// lies in the blob; what is in a chunk is checked by whoever reads it (ADR
+/// 0053). A chunk starts at any byte, so its reader takes its words bytewise
+/// and never casts. A reader ignores a tag it does not know.
+///
 /// v23 (issue #365, ADR 0121): some node's material has maps
 /// ([`crate::Surface`]). The environment ends with v22's pointer (8 bytes,
-/// length 0 here: v22 is the scene directory's) and where the table of sets is
+/// length 0 without a chunk) and where the table of sets is
 /// (8 more): `u32 count`, then `count` times
 /// [`crate::surface_set::SURFACE_SET_BYTES`] ([`crate::Surface::pack`]), each
 /// set once, in the order the nodes first name them. A surface record names
@@ -1383,7 +1393,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// where no material has maps; an older reader would square the distance and
 /// never move it with the picture. (v24 to v26 are other parts of issue #381.)
 ///
-/// Readers take v8 to v21, v23 and v27; an older reader refuses what is above its
+/// Readers take v8 to v23 and v27; an older reader refuses what is above its
 /// version.
 pub const TSCN_VERSION: u16 = 10;
 /// The version of a scene with no turned box and no props (see
@@ -1445,12 +1455,18 @@ pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 /// The environment of a v19 blob: a v16 one and the pointers of the effects
 /// section and the cameras section.
 pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
+/// The version of a scene with a chunk directory (see [`TSCN_VERSION`]).
+pub const TSCN_CHUNKS_VERSION: u16 = 22;
+/// The chunk directory's (offset, length) in the environment (v22).
+pub const TSCN_ENV_CHUNKS_BYTES: usize = 8;
+/// The environment of a v22 blob: a v19 one and the chunk directory's pointer.
+/// A v23 blob always has it, with no length when it has no chunk.
+pub const TSCN_ENV_V22_BYTES: usize = TSCN_ENV_V19_BYTES + TSCN_ENV_CHUNKS_BYTES;
+/// Bytes of one record of the chunk directory.
+pub const TSCN_CHUNK_RECORD_BYTES: usize = 12;
 /// The effects section's and the cameras section's (offset, length) at the end
 /// of a v19 environment.
 pub const TSCN_ENV_TABLES_BYTES: usize = 16;
-/// The environment of a v22 blob: a v19 one and the pointer of the scene
-/// directory. A v23 blob always has it, with no length when it has none.
-pub const TSCN_ENV_V22_BYTES: usize = TSCN_ENV_V19_BYTES + 8;
 /// The environment of a v23 blob: a v22 one and the pointer of the table of
 /// surface sets.
 pub const TSCN_ENV_V23_BYTES: usize = TSCN_ENV_V22_BYTES + TSCN_ENV_SETS_BYTES;
@@ -1526,6 +1542,8 @@ pub enum SceneError {
     /// The table of surface sets (v23): [`BakedScene::validate_surface_sets`]
     /// found it damaged, or a node names a set it does not have.
     BadSurfaceSets,
+    /// The chunk directory (v22), or a chunk it names, leaves the blob.
+    BadChunks,
 }
 
 /// A parsed baked scene, borrowing a `'static` blob (`Platform::blob`).
@@ -1626,6 +1644,7 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
         // (v27 has the environment of the version before it: when one of v24 to
         // v26 adds bytes to it, v27 has them too, at length 0.)
         TSCN_SURFACE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
+        TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
         TSCN_SURFACES_VERSION..=TSCN_LIQUID_VERSION => TSCN_ENV_V12_BYTES,
@@ -1643,6 +1662,57 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
         return Err(SceneError::Truncated);
     }
     Ok((env, node_count, strings))
+}
+
+/// The records of the chunk directory of a blob laid out as `tscn_layout`
+/// says (v22), checked: every chunk lies in the blob, tags ascending. Empty
+/// without one.
+fn tscn_directory(bytes: &[u8], env: usize, strings: usize) -> Result<&[u8], SceneError> {
+    if env < TSCN_ENV_V22_BYTES {
+        return Ok(&[]);
+    }
+    let e = TSCN_HEADER + TSCN_ENV_V19_BYTES;
+    let (off, len) = (rd_u32(bytes, e) as usize, rd_u32(bytes, e + 4) as usize);
+    if len == 0 {
+        return Ok(&[]);
+    }
+    let directory = strings
+        .checked_add(off)
+        .and_then(|start| bytes.get(start..start.checked_add(len)?))
+        .ok_or(SceneError::BadChunks)?;
+    if len < 4 {
+        return Err(SceneError::BadChunks);
+    }
+    let records = &directory[4..];
+    let whole = (rd_u32(directory, 0) as usize).checked_mul(TSCN_CHUNK_RECORD_BYTES);
+    if whole != Some(records.len()) {
+        return Err(SceneError::BadChunks);
+    }
+    let mut last = None;
+    for r in records.as_chunks::<TSCN_CHUNK_RECORD_BYTES>().0 {
+        let tag = u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
+        if last.is_some_and(|l| l >= tag) || chunk_bytes(bytes, strings, r).is_none() {
+            return Err(SceneError::BadChunks);
+        }
+        last = Some(tag);
+    }
+    Ok(records)
+}
+
+/// The bytes a directory record names.
+fn chunk_bytes<'a>(bytes: &'a [u8], strings: usize, record: &[u8]) -> Option<&'a [u8]> {
+    let start = strings.checked_add(rd_u32(record, 4) as usize)?;
+    bytes.get(start..start.checked_add(rd_u32(record, 8) as usize)?)
+}
+
+fn tscn_chunk(bytes: &[u8], env: usize, strings: usize, tag: [u8; 4]) -> Option<&[u8]> {
+    tscn_directory(bytes, env, strings)
+        .ok()?
+        .as_chunks::<TSCN_CHUNK_RECORD_BYTES>()
+        .0
+        .iter()
+        .find(|r| r[..4] == tag)
+        .and_then(|r| chunk_bytes(bytes, strings, r))
 }
 
 /// The physics section of a blob laid out as `tscn_layout` says.
@@ -1999,6 +2069,7 @@ impl<'a> TscnView<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, SceneError> {
         let (env, node_count, strings) = tscn_layout(bytes)?;
         tscn_physics(bytes, env, strings)?;
+        tscn_directory(bytes, env, strings)?;
         Ok(TscnView {
             bytes,
             env,
@@ -2009,6 +2080,11 @@ impl<'a> TscnView<'a> {
 
     pub fn node_count(&self) -> usize {
         self.node_count
+    }
+
+    /// The chunk `tag` of a v22 blob ([`BakedScene::chunk`]).
+    pub fn chunk(&self, tag: [u8; 4]) -> Option<&'a [u8]> {
+        tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
     /// The baked physics section (v9, v10), if any.
@@ -2094,6 +2170,7 @@ impl BakedScene {
             env,
         };
         tscn_physics(bytes, env, strings)?;
+        tscn_directory(bytes, env, strings)?;
         for i in 0..node_count {
             let at = scene.node_at(i);
             for field in [at, at + 8] {
@@ -2126,7 +2203,13 @@ impl BakedScene {
         }
     }
 
-    /// The blob's format version (8 to 18: the writer picks the lowest that
+    /// The chunk `tag` of a v22 blob, `None` without it. What is in it is
+    /// not checked: each kind of chunk has its own reader.
+    pub fn chunk(&self, tag: [u8; 4]) -> Option<&'static [u8]> {
+        tscn_chunk(self.bytes, self.env, self.strings, tag)
+    }
+
+    /// The blob's format version (8 to 27: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
         u16::from_le_bytes([self.bytes[4], self.bytes[5]])

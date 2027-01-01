@@ -497,6 +497,19 @@ pub fn to_rust_of(
                     "Some(VisVolume::Portal {{ half: {}, a: {a}, b: {b} }})",
                     v3(half)
                 ),
+                // (The flags' path is written whole: the module's `use` line
+                // stays what it was for a scene without them.)
+                Some(trino_core::VisVolume::Room { half, flags }) => format!(
+                    "Some(VisVolume::Room {{ half: {}, flags: trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
+                ),
+                Some(trino_core::VisVolume::Opening { half, a, b, flags }) => format!(
+                    "Some(VisVolume::Opening {{ half: {}, a: {a}, b: {b}, flags: \
+                     trino_core::VisFlags({}) }})",
+                    v3(half),
+                    flags.0
+                ),
                 None => "None".into(),
             },
             match item.glow {

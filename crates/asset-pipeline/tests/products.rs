@@ -358,7 +358,7 @@ fn a_side_file_gives_back_every_part() {
     ];
     p.nodes[0].blob = Some(0);
     p.nodes[0].lod = vec![(5.0, 1.5, Some(0)), (30.0, 0.0, None)];
-    p.chunks = Chunks(vec![(*b"PNTM", vec![1, 2, 3])]);
+    p.chunks.insert(*b"PNTM", vec![1, 2, 3]);
     p.report.stages = vec![StageReport {
         stage: "merge".into(),
         inputs: 2,

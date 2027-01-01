@@ -1,6 +1,7 @@
 //! Scenes that existed before doors bake and export the bytes they did
 //! (issue #377): hashes of what the epic's base (88fe6c0c) gave for every
-//! committed scene, on each target.
+//! committed scene, on each target. A scene added since has nothing to
+//! compare with and is left out; one of these that goes away fails.
 
 use std::path::PathBuf;
 
@@ -301,8 +302,7 @@ fn committed_scenes_bake_and_export_what_they_did() {
     let mut got = Vec::new();
     for file in &files {
         let name = file.file_name().unwrap().to_string_lossy().into_owned();
-        // A scene of this issue has nothing to compare with.
-        if name == "door.scene.ron" {
+        if !PINNED.iter().any(|p| p.0 == name) {
             continue;
         }
         let scene = Scene::load(file).unwrap();

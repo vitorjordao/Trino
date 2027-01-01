@@ -2309,7 +2309,21 @@ impl App {
         // An edit in flight is its own step.
         self.doc.commit(true);
         let mut written = Vec::new();
+        let mut refused = false;
         for f in files {
+            // Someone else (an agent, `paint fill`) may have written the file
+            // since the press: what they wrote is not painted over.
+            let file = self.project.root.join(format!("{}.tpnt", f.path));
+            if std::fs::read(file).ok() != f.was {
+                let why = format!(
+                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                     paint it again",
+                    f.path, f.item
+                );
+                self.log.toast(Level::Warn, why);
+                refused = true;
+                continue;
+            }
             if !f.named {
                 let owner = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
                 let named = match self.doc.scene.get_mut(&f.owner) {
@@ -2333,6 +2347,13 @@ impl App {
         }
         if !written.is_empty() {
             self.doc.commit_beside(crate::doc::Beside::Paint(written));
+        }
+        if refused {
+            // The view shows what the file has, not the stroke.
+            self.scene_view.brush.forget();
+            for shown in &mut self.products {
+                shown.stale();
+            }
         }
     }
 

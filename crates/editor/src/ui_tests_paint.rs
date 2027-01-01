@@ -7,7 +7,7 @@ use std::path::Path;
 
 use eframe::egui::Key;
 use egui_kittest::Harness;
-use trino_asset_pipeline::paint::{Channel, Paint};
+use trino_asset_pipeline::paint::{Channel, Paint, Texel};
 use trino_core::Vec3;
 
 use crate::app::App;
@@ -184,5 +184,57 @@ fn a_duplicate_paints_a_file_of_its_own() {
     assert_eq!(line("Left"), Some(format!("{DIR}/Left")));
     assert_eq!(line("Right"), Some(format!("{DIR}/Right")));
     assert!(dirt(&paint_of(tmp.path(), "Right").unwrap()) > 0, "a copy");
+    leave_temp_project(&repo);
+}
+
+/// A file written by someone else during a stroke (`paint fill` from a
+/// shell) stays: the stroke is not written over it, and the editor says so.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_stroke_never_writes_over_an_outside_edit() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    let path = [top(-0.2), top(0.2)];
+    drag(&mut h, &path);
+    let file = tmp.path().join(format!("{DIR}/Left.tpnt"));
+    wait_for(&mut h, "the file", |_| file.is_file());
+    let first = Paint::parse(&std::fs::read(&file).unwrap()).unwrap();
+
+    // Pressed, and before the button goes up the file gets another channel.
+    h.state_mut().scene_view.brush.settings.channel = Channel::Occlusion;
+    h.hover_at(path[0]);
+    h.run_steps(2);
+    h.drag_at(path[0]);
+    h.run_steps(1);
+    assert!(h.state().scene_view.brush.painting());
+    let mut theirs = first.clone();
+    theirs.channel_mut(Channel::Wet)[0] = Texel {
+        value: 200,
+        cover: 255,
+    };
+    let theirs = theirs.write();
+    std::fs::write(&file, &theirs).unwrap();
+    h.hover_at(path[1]);
+    h.run_steps(1);
+    h.drop_at(path[1]);
+    h.run_steps(3);
+    assert_eq!(std::fs::read(&file).unwrap(), theirs, "their edit stays");
+    let said = h.state().log.entries.iter();
+    assert!(
+        said.into_iter()
+            .any(|e| e.text.contains("changed while you painted")),
+        "and the editor says so"
+    );
     leave_temp_project(&repo);
 }

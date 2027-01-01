@@ -556,3 +556,40 @@ fn a_selection_is_wrapped_in_a_cell() {
     crate::layout_audit::assert_clean(&mut h, size, true, "a cell in the Inspector");
     leave_temp_project(&repo);
 }
+
+/// Under a turned parent the new room keeps its children where they were, and
+/// one Undo takes the whole wrap back (issue #377).
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_wrap_under_a_turned_parent_keeps_places_and_undoes_at_once() {
+    const TURNED: &str = r#"(version: 18, name: "t", entities: [
+        (name: "house", transform: (pos: (2, 0, 1), rot: (0, 30, 0), scale: (1, 1, 1)),
+         children: [
+            (name: "box", transform: (pos: (1, 0, 0), rot: (0, 0, 0), scale: (1, 1, 1)),
+             model: Some((path: "models/crate"))),
+        ]),
+    ])"#;
+    let Some((mut h, _tmp, repo)) =
+        temp_project_app_with(egui::vec2(1600.0, 1000.0), |_, project| {
+            std::fs::write(project.join("scenes/showcase.scene.ron"), TURNED).unwrap();
+        })
+    else {
+        return;
+    };
+    let world = |h: &Ui| {
+        let items = &h.state().resolved.items;
+        let item = items.iter().find(|i| i.name.ends_with("box")).unwrap();
+        item.matrix.transform_point(trino_core::Vec3::ZERO)
+    };
+    let (before, text) = (world(&h), h.state().doc.scene.to_ron());
+    h.state_mut().cmds.push(Cmd::Select(Some(vec![0, 0])));
+    h.state_mut().cmds.push(Cmd::WrapInCell);
+    h.run_steps(3);
+    assert_eq!(find(&h.state().doc.scene, "box"), [0, 0, 0]);
+    let moved = world(&h) - before;
+    assert!(moved.dot(moved) < 1e-6, "{moved:?}");
+    h.state_mut().cmds.push(Cmd::Undo);
+    h.run_steps(3);
+    assert_eq!(h.state().doc.scene.to_ron(), text);
+    leave_temp_project(&repo);
+}

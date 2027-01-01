@@ -491,17 +491,16 @@ fn runs<'m>(
             as_long("segment", prefab, &geom, report);
             segments.push((prefab, geom));
         }
-        for prefab in &run.cap {
-            if let Some(geom) = load(prefab, report) {
-                as_long("cap", prefab, &geom, report);
-            }
+        if let Some(prefab) = &run.cap
+            && let Some(geom) = load(prefab, report)
+        {
+            as_long("cap", prefab, &geom, report);
         }
         // An end starts where the last segment stops (a lip of a few
         // centimeters over it is fine) and is no longer than a segment.
-        for prefab in &run.ends {
-            let Some(geom) = load(prefab, report) else {
-                continue;
-            };
+        if let Some(prefab) = &run.ends
+            && let Some(geom) = load(prefab, report)
+        {
             let (from, to) = (geom.min.x, geom.max.x);
             if from > TOL || from < -END_LIP || to > length + TOL {
                 report.say(

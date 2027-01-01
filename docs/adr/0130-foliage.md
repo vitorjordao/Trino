@@ -15,7 +15,8 @@ the consoles draw a few merged meshes; the base N64 draws none.
 ### 1. A rules file names the plants
 
 `FoliageRules` (`trino_scene::foliage`): species (a model, plants per m², a scale and a slope
-range, how far they tip to the surface, how much wind moves them, a tint range), the things
+range, how far they tip to the surface, how much wind moves them, a tint range, whether they
+cast shadows), the things
 they keep off, a margin and a seed. Every problem is a `Problem { at, message }`, printed or
 as JSON (`cargo xtask foliage check [--json]`).
 
@@ -41,6 +42,12 @@ of a run thins a distant patch evenly. A plant is a position quantized within th
 bounds, an octahedral up, a yaw, a scale, a tint and a rank. The reader
 (`trino_core::foliage`) is `no_std`, allocates nothing and checks every range when it parses;
 fuzz target `tfol`.
+
+A species record also says how far its plants reach from their roots (the model's farthest
+vertex at the largest scale, widened). `Foliage::draw` grows a patch's box of roots by it and
+asks the renderer whether the box is in view (`Renderer::box_in_view`, which the PC and the Web
+answer with the T&L's frustum grown by the frame's wind): a patch out of view is dropped before
+any plant of it is read. A stereo frame, recorded once for two eyes, drops none.
 
 ### 4. Wind: a CPU reference and one draw state
 
@@ -74,7 +81,7 @@ factor on both paths.
 
 `tools/blender/foliage_models.py` makes a grass tuft (24 triangles), a fern (60), a patch of
 ivy (36) and a bush (72): flat vertex colors, no textures, roots at the origin, normals leaning
-up so both sides of a blade are lit alike. Origin `generated`, CC0-1.0. They are in the
+up so both sides of a blade are lit alike. Origin `original`, CC0-1.0. They are in the
 manifest in their own group, on the PC and the Web only: no console bake changes until the
 console patches exist.
 
@@ -87,7 +94,9 @@ is the highest solid item's triangle under the point within the area's height, `
 matches tags and collider layers (colliders as their world boxes), a room is an interior cell
 (not an exterior one). A kept-off model's triangles block over the whole model's height, so
 nothing grows inside a house with no floor; the same rule keeps plants from under the deck of
-a kept-off bridge.
+a kept-off bridge. A `Mesh` area takes its own surface, so it also asks what is over it: with
+another surface within a metre above a floor-like triangle, nothing grows there (a house's
+floor over the lawn it stands on).
 A density map is the red channel of a PNG in `assets/foliage/`.
 
 - **PC and Web:** one `TFOL` blob per area, in the scene's asset groups. The scene player,
@@ -116,6 +125,14 @@ at most twice. The last sixth before `far` fades by shrinking. A plant's rank de
 goes, and it shrinks to nothing rather than popping. The quality preset's `foliage_density`
 (Low 0.4, Medium 0.7, High and Ultra 1) and `lod_bias` scale it. The editor's Scene view
 draws every plant; the Game view thins as the preset does.
+
+**Shadows** are a species option, `shadow: true`, off by default:
+
+| Tier | A casting species |
+|---|---|
+| Map (PC native, Web) | its shape in the shadow map, swaying; patches out of view are still drawn for it |
+| Planar (a lower preset, the PC's 3DS look) | flat on the game's receivers, one shadow draw a plant: for a few bushes, not a lawn |
+| Blob (N64) and the consoles' merged patches | nothing |
 
 ### 9. `FOLI`: a baked scene names its plants (TSCN v26)
 

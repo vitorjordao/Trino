@@ -13,7 +13,7 @@
 //! 4   u16 version, u16 species count
 //! 8   u32 patch count, u32 run count, u32 plant count
 //! 20  f32 patch size, metres
-//! 24  species  n × 8:  u32 model id, u8 wind (/255), u8 zero, u16 reach (/64 m)
+//! 24  species  n × 8:  u32 model id, u8 wind (/255), u8 casts a shadow, u16 reach (/64 m)
 //!     patches  p × 40: i32 x, i32 z, f32 min[3], f32 max[3], u32 first run, u32 run count
 //!     runs     r × 12: u16 species, u16 zero, u32 first plant, u32 count
 //!     plants   i × 16: u16 pos[3] within the patch bounds, i8 up[2]
@@ -24,6 +24,7 @@
 use crate::math::Color;
 use crate::math3d::{self, Quat, to_i32};
 use crate::render::{Instance, ModelId, ModelParams, Renderer};
+use crate::shadow::ShadowCast;
 use crate::{Mat34, Vec3};
 
 pub const TFOL_MAGIC: &[u8; 4] = b"TFOL";
@@ -74,14 +75,17 @@ pub struct Species {
     /// The farthest a plant of it gets from its root, metres: what a patch's
     /// box of roots grows by to hold its plants.
     pub reach: f32,
+    /// Its plants cast shadows ([`Foliage::draw`]).
+    pub shadow: bool,
 }
 
 /// The 8 bytes of a species: `reach` at its largest scale and widest, rounded
 /// up.
-pub fn pack_species(model: u32, wind: f32, reach: f32) -> [u8; SPECIES_BYTES] {
+pub fn pack_species(model: u32, wind: f32, reach: f32, shadow: bool) -> [u8; SPECIES_BYTES] {
     let mut out = [0u8; SPECIES_BYTES];
     out[0..4].copy_from_slice(&model.to_le_bytes());
     out[4] = to_i32(wind.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+    out[5] = u8::from(shadow);
     let steps = reach.max(0.0) * REACH_STEPS;
     let whole = to_i32(steps);
     let up = whole + i32::from((whole as f32) < steps);
@@ -267,8 +271,14 @@ impl Foliage<'_> {
     /// Draw what `view` sees with instanced draws of [`PLANT_PARAMS`], each
     /// species swaying by its wind share (see [`Renderer::set_sway`]; left at
     /// 0). A patch outside the renderer's camera
-    /// ([`Renderer::box_in_view`]) is dropped whole. Returns the plants
-    /// sent.
+    /// ([`Renderer::box_in_view`]) is dropped whole, but for its species
+    /// that cast shadows, which may fall into view. Returns the plants sent.
+    ///
+    /// A species with [`Species::shadow`] casts its own shape
+    /// ([`ShadowCast::Auto`] with no blob): into the shadow map, or flat on
+    /// the game's receivers on the planar tier (a few bushes, not a lawn:
+    /// one shadow draw per plant), and nothing on the blob tier. The
+    /// consoles draw merged patches, which cast none.
     pub fn draw<R: Renderer + ?Sized>(&self, renderer: &mut R, view: &FoliageView) -> u32 {
         self.draw_under(renderer, view, None)
     }
@@ -291,7 +301,12 @@ impl Foliage<'_> {
             };
             if !batch.is_empty() {
                 renderer.set_sway(f32::from(s.wind) / 255.0);
-                renderer.draw_model_instances(s.model, batch, &PLANT_PARAMS);
+                let params = if s.shadow {
+                    &CASTING_PARAMS
+                } else {
+                    &PLANT_PARAMS
+                };
+                renderer.draw_model_instances(s.model, batch, params);
             }
         };
         for patch in self.patches() {
@@ -299,10 +314,15 @@ impl Foliage<'_> {
             if let Some(world) = world {
                 (min, max) = moved_box(world, min, max);
             }
-            if !renderer.box_in_view(min, max) {
+            let seen = renderer.box_in_view(min, max);
+            let casts = |i: u16| self.species(i.into()).is_some_and(|s| s.shadow);
+            if !seen && !patch.runs().any(|r| casts(r.species)) {
                 continue;
             }
             visit_patch(&patch, view, &mut |species, mut instance| {
+                if !seen && !casts(species) {
+                    return;
+                }
                 if let Some(world) = world {
                     instance.matrix = world.mul(&instance.matrix);
                 }
@@ -370,6 +390,12 @@ pub(crate) fn corner(min: Vec3, max: Vec3, i: u32) -> Vec3 {
 pub const PLANT_PARAMS: ModelParams = ModelParams {
     double_sided: true,
     ..ModelParams::DEFAULT
+};
+
+/// [`PLANT_PARAMS`] of a species that casts shadows.
+pub const CASTING_PARAMS: ModelParams = ModelParams {
+    shadow: ShadowCast::Auto { blob_radius: 0.0 },
+    ..PLANT_PARAMS
 };
 
 /// The tag of the TSCN chunk that names a scene's foliage blobs.
@@ -581,6 +607,7 @@ impl<'a> Foliage<'a> {
             model: ModelId(u32_at(b, 0)),
             wind: b[4],
             reach: f32::from(u16_at(b, 6)) / REACH_STEPS,
+            shadow: b[5] != 0,
         })
     }
 

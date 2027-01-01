@@ -91,6 +91,11 @@ pub struct Species {
     /// How much the wind moves it, 0..=1.
     #[serde(default = "one")]
     pub wind: f32,
+    /// Its plants cast shadows: on the PC and the Web, into the shadow map
+    /// (or flat on the game's receivers on the planar tier, one draw a
+    /// plant). The consoles' merged patches cast none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shadow: bool,
     /// Two colors; each plant's tint is a mix of them (white changes nothing).
     #[serde(default = "white", skip_serializing_if = "is_white")]
     pub tint: ((u8, u8, u8), (u8, u8, u8)),
@@ -775,7 +780,8 @@ pub fn encode(rules: &FoliageRules, plants: &[Plant], radius: &[f32]) -> Vec<u8>
     for (i, (id, wind)) in rules.blob_species().into_iter().enumerate() {
         let largest = rules.species[i].scale.1;
         let reach = radius.get(i).copied().unwrap_or(0.0) * largest * foliage::MAX_WIDEN;
-        species.extend_from_slice(&foliage::pack_species(id, wind, reach));
+        let casts = rules.species[i].shadow;
+        species.extend_from_slice(&foliage::pack_species(id, wind, reach, casts));
     }
     let (mut table, mut runs, mut data) = (Vec::new(), Vec::new(), Vec::new());
     let (mut run_count, mut plant_count) = (0u32, 0u32);

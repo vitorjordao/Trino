@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::bake_model_tmdl;
-use trino_core::foliage::{Foliage, FoliageView, PLANT_PARAMS};
+use trino_core::foliage::{CASTING_PARAMS, Foliage, FoliageView, PLANT_PARAMS};
 use trino_core::render3d::Mesh;
 use trino_core::render3d::{Camera3, Light};
+use trino_core::shadow::ShadowSettings;
 use trino_core::wind::Wind;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Instance, Mat34, Material, ModelId, ModelParams, Renderer, Vec3,
@@ -116,7 +117,7 @@ fn a_street_on_a_slope_scatters_the_stored_plants() {
 }
 
 /// A mesh's TMDL blob.
-fn tmdl(v: &[DynVertex], i: &[u16]) -> Vec<u8> {
+fn tmdl_of(v: &[DynVertex], i: &[u16]) -> Vec<u8> {
     let mesh = DynamicMesh::new(v, i);
     let mut b = vec![0; mesh.tmdl_len().unwrap()];
     assert_eq!(mesh.write_tmdl(&mut b), Ok(b.len()));
@@ -180,7 +181,7 @@ fn world_mesh() -> Vec<u8> {
         let p = [high(x0, z0), high(x0, z1), high(x1, z1), high(x1, z0)];
         quad(&mut v, &mut i, p, Vec3::new(0.0, 1.0, 0.0), roof);
     }
-    tmdl(&v, &i)
+    tmdl_of(&v, &i)
 }
 
 const WORLD: ModelId = ModelId(900);
@@ -435,4 +436,117 @@ fn walking_back_from_a_lawn_changes_it_without_a_step() {
     assert!(before.is_some_and(|(kept, _)| kept == 0.0), "past the end");
     assert!(worst_share < 0.15, "a step of {worst_share} in coverage");
     assert!(worst_color < 8.0, "a step of {worst_color}/255 in colour");
+}
+
+/// Issue #374: a species with `shadow` casts into the map, and a patch behind
+/// the camera whose shadows fall into view is still drawn.
+#[test]
+fn a_casting_species_keeps_its_shadows_from_behind_the_camera() {
+    let rules = |shadow: bool| {
+        FoliageRules::from_ron(&format!(
+            r#"(species: [(model: "models/foliage_bush", per_m2: 0.4, scale: (2.0, 2.0),
+                wind: 0.0, shadow: {shadow})], seed: 4)"#
+        ))
+        .unwrap()
+    };
+    let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+    };
+    r.set_internal_size(640, 360);
+    let file = root().join("assets/shared/models/foliage/bush.glb");
+    let tmdl = bake_model_tmdl(&file).unwrap();
+    let (centre, reach) = Mesh::from_tmdl(&tmdl).unwrap().bounds().unwrap();
+    let radius = [centre.dot(centre).sqrt() + reach];
+    r.upload_mesh(ModelId::from_path("models/foliage_bush"), tmdl);
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    let at = |x: f32, z: f32| Vec3::new(x, 0.0, z);
+    let floor = [
+        at(-20.0, -20.0),
+        at(-20.0, 20.0),
+        at(20.0, 20.0),
+        at(20.0, -20.0),
+    ];
+    let up = Vec3::new(0.0, 1.0, 0.0);
+    quad(&mut v, &mut i, floor, up, Color::rgb(200, 190, 160));
+    r.upload_mesh(WORLD, tmdl_of(&v, &i));
+    let area = Area::Box {
+        place: Mat34::IDENTITY,
+        size: [24.0, 2.0, 12.0],
+    };
+    let blob_of = |shadow: bool| {
+        let rules = rules(shadow);
+        let got = scatter(&rules, &area, 1.0, None, &Flat, usize::MAX).unwrap();
+        encode(&rules, &got.plants, &radius)
+    };
+    let (casting, plain) = (blob_of(true), blob_of(false));
+    let (casting, plain) = (
+        Foliage::parse(&casting).unwrap(),
+        Foliage::parse(&plain).unwrap(),
+    );
+    // Looking along +x from past the patch of x 0..8, under a sun so low
+    // behind the camera that its shadows reach into view.
+    let eye = Vec3::new(12.0, 3.0, 0.0);
+    let everything = FoliageView {
+        near: f32::MAX / 4.0,
+        far: f32::MAX / 2.0,
+        ..FoliageView::new(eye)
+    };
+    let frame = |r: &mut PcRenderer, draw: &dyn Fn(&mut PcRenderer)| {
+        r.begin_frame(Color::rgb(150, 185, 220));
+        r.set_camera(&Camera3 {
+            eye,
+            target: Vec3::new(20.0, 0.0, 0.0),
+            fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&Light {
+            dir: Vec3::new(0.99, -0.11, 0.03).normalized(),
+            ..Light::DEFAULT
+        });
+        r.set_shadows(Some(&ShadowSettings::default()));
+        r.draw_model_matrix(
+            WORLD,
+            &Mat34::IDENTITY,
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+        draw(r);
+        r.end_frame();
+        r.read_offscreen()
+    };
+    let unshadowed = frame(&mut r, &|r| {
+        plain.draw(r, &everything);
+    });
+    let seen = frame(&mut r, &|r| {
+        casting.draw(r, &everything);
+    });
+    // Every plant, out of view or not.
+    let all = frame(&mut r, &|r| {
+        for patch in casting.patches() {
+            for run in patch.runs() {
+                let copies: Vec<Instance> = run
+                    .plants()
+                    .map(|p| Instance {
+                        tint: p.tint,
+                        ..Instance::new(p.matrix())
+                    })
+                    .collect();
+                let model = casting.species(run.species.into()).unwrap().model;
+                r.draw_model_instances(model, &copies, &CASTING_PARAMS);
+            }
+        }
+    });
+    let darker = unshadowed
+        .iter()
+        .zip(&seen)
+        .filter(|(a, b)| a.saturating_sub(**b) > 20);
+    assert!(darker.count() > 2000, "no shadows");
+    let far = all.iter().zip(&seen).filter(|(a, b)| a.abs_diff(**b) > 8);
+    let far = far.count();
+    assert!(far < 200, "{far} channels differ from every plant drawn");
 }

@@ -408,6 +408,60 @@ mod tests {
         }
     }
 
+    /// What the UI thread does for the products while a projector is dragged
+    /// in a scene of 10,000 entities, each part timed (ADR 0129):
+    /// `cargo test --release -p trino-editor --bin trino-editor
+    /// the_ui_threads_share -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "a timing, printed"]
+    fn the_ui_threads_share_of_a_drag() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let lib = Library::load(&root);
+        let mut entities = String::from(
+            r#"(name: "mark", static: true, decal: Some((material: "materials/grime", size: (1.0, 1.0, 1.0)))),"#,
+        );
+        for i in 0..10_000 {
+            let (x, z) = (i % 100, i / 100);
+            entities.push_str(&format!(
+                r#"(name: "e{i}", static: true, transform: (pos: ({x}.0, 0.0, {z}.0)), model: Some((path: "models/crate"))),"#
+            ));
+        }
+        let text = format!(r#"(version: 18, name: "s", entities: [{entities}])"#);
+        let scene = Scene::from_ron(&text).unwrap();
+        let resolved = resolve_for(&scene, &lib, 0.0, Target::Pc);
+        let time = |what: &str, f: &mut dyn FnMut()| {
+            let mut took: Vec<_> = (0..9)
+                .map(|_| {
+                    let start = std::time::Instant::now();
+                    f();
+                    start.elapsed()
+                })
+                .collect();
+            took.sort();
+            println!(
+                "drag of {} items: {what} {:?}",
+                resolved.items.len(),
+                took[4]
+            );
+        };
+        time("wanted", &mut || {
+            std::hint::black_box(products::wanted(&resolved));
+        });
+        time("items_of", &mut || {
+            std::hint::black_box(items_of(&resolved));
+        });
+        time("copy of the resolved scene", &mut || {
+            std::hint::black_box(resolved.clone());
+        });
+        time("copy of the library", &mut || {
+            std::hint::black_box(lib.clone());
+        });
+        // (The editor's own resolve of the dragged scene, for scale.)
+        time("resolve", &mut || {
+            std::hint::black_box(resolve_for(&scene, &lib, 0.0, Target::Pc));
+        });
+    }
+
     #[test]
     fn a_small_scene_is_not_made_on_the_ui_thread() {
         let mut view = View::new(0);

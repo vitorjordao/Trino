@@ -8,6 +8,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **Scenes exported to Rust are written again** (PC and Web, ADR 0128, GitHub #372):
+  `SceneNode` and `Entity` have one more field, `mask`. Run `cargo xtask scene export` again;
+  code that builds either by hand on the PC or the Web adds `mask: None`. The consoles' structs
+  are as before.
+
 - **A loop that waits for the warm-up hangs a browser** (Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
   moves only between the browser's tasks. A game that waits for it inside one frame, drawing or

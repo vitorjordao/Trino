@@ -2680,6 +2680,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A file the editor writes at a gesture, beside a document saved later, needs its undo at
+  discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
+  (`App::unsaved_paint`), and a file written since the gesture started is never written over.
+- **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
+  `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
+
 - **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
   under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
@@ -2739,6 +2745,8 @@ cargo test --workspace
     the Scene view: one undo step a stroke, every selected instance, `doc::Beside::Paint`).
   - **Tests:** `crates/asset-pipeline/tests/paint{,_stage}.rs`, the editor's
     `ui_tests_paint`, the `painted masks` self-test step (`scenes/selftest-paint`).
+  - The mask rides on `SceneNode`/`Entity` (a host-only field, `mask`): code that exports
+    scenes is written again (`cargo xtask scene export`).
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a

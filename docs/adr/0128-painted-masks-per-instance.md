@@ -28,12 +28,21 @@ no cover is not written. The entity keeps one line, `paint: Some("paint/town/hou
 A RON file would be thousands of lines that no person or agent edits by hand. Agents paint
 with `cargo xtask paint fill`, and `paint info --json` reads a file back.
 
-The file carries the positions, normals and a hash of the mesh it was painted on.
+The file carries the positions, indices and a hash of the mesh it was painted on.
+
+**One file, one instance.** A duplicated entity copies its `paint:` line, a renamed one leaves
+its file to the next one of its name, `a/b` and `a.b` meet in one file name, and two scenes of
+one name share a folder. So the brush and `paint fill` take the named file only while no other
+instance, scene or prefab names it, and a default path that exists only when it is the
+instance's; otherwise the instance gets `<path>-2` (or more), a copy of what it showed, and
+is told so. `scene check` refuses a `paint:` outside `paint/` and `assets/`, which the bake
+watches.
 
 ### 3. A changed model takes its paint by place
 
-Each new vertex takes the paint of the nearest point of the old surface whose normal
-agrees. The report says how many vertices matched exactly, moved, and lost their paint.
+Each new vertex takes the paint of the nearest point of the old surface that faces its way
+(normals from the triangles of both meshes): a face added behind a painted wall takes
+nothing. The report says how many vertices matched exactly, moved, and lost their paint.
 
 - The editor transfers when a stroke starts and says so.
 - `cargo xtask paint transfer` rewrites the files.
@@ -46,8 +55,10 @@ agrees. The report says how many vertices matched exactly, moved, and lost their
 
 `auto_masks` runs before the paint, in the order written:
 
-- `Ground(height)`: dirt by the height above the first solid hit straight down that is not
-  the instance itself. It follows the ground when the ground moves.
+- `Ground(height)`: dirt by the height above the ground straight down: a flat triangle of a
+  solid item tagged `ground`, or named so (`ground`, `ground-2`, `yard/ground/tile`). It
+  follows the ground when the ground moves. Any other flat solid (a foundation, the storey
+  below) gives no dirt; a scene that asks for `Ground` and has none is told.
 - `Occlusion(strength, distance)`: how many of eight fixed directions of the hemisphere
   around the normal are stopped by a neighbour.
 - `Wet(below)`: world height below a line.
@@ -65,6 +76,11 @@ same bytes (`tests/paint.rs::a_painted_file_is_the_same_everywhere` holds a hash
 The bake writes a `TPNM` blob per distinct mask and a `PNTM` chunk in the scene (TSCN v25:
 node, blob id, ascending). `Renderer::set_draw_mask` names the mask of the next draws.
 
+The mask rides on `SceneNode` and `Entity` (`mask`, the blob's id), so a baked game's
+`BakedScene::draw`, `draw_nodes*` and `EntityStore` draw it with no table to look up by
+index. The field is compiled out on the consoles (their nodes are as before); on the host a
+node is 408 bytes and an entity 360.
+
 The GPU mesh pipelines use all sixteen vertex attributes, so until the palette's shader
 reads the values from a second stream, a masked draw takes the CPU T&L with the recolored
 vertex colors (`PcGpuReject::Painted`; the PC's console profiles recolor the mesh in their
@@ -74,7 +90,11 @@ the bound stream and drop the reject.
 
 `cargo xtask scene budget` counts those draws off the PC GPU path as `painted`.
 
-`Entry` paint changes no color without a palette. The bake says so.
+`Entry` paint changes no color without a palette: the bake says so, and the draw stays on
+the GPU path, as does one whose colors weigh surface layers (`vertex_weights`: those are no
+look to recolor; the bake and the brush say those parts draw unpainted). A mask takes 4
+bytes a vertex, and 4 more for its colors once drawn. A mask nothing names any more is
+removed (the editor's view, an unloaded group).
 
 ### 6. Consoles: a copy of the model per distinct mask
 
@@ -88,9 +108,16 @@ colors: the mask blob over the model's colors on the PC and the Web, the copy on
 
 ### 7. One undo step a stroke
 
-A stroke paints in memory and the view draws it through a mask of the brush's own. When
-the button goes up the editor writes the files and, where the entity had none, the
-`paint:` lines, as one step (`doc::Beside::Paint`).
+The press hands the chosen instances to a thread that reads their meshes and files; the
+pointer's way is kept and painted over when they arrive. A stroke paints in memory and the
+view draws it through a mask of the brush's own; a dab tests only the instances whose box it
+reaches. When the button goes up the editor writes the files and, where the entity had none,
+the `paint:` lines, as one step (`doc::Beside::Paint`).
+
+A file written since the press (by `paint fill`, an agent) is never written over, and a scene
+that changes under the brush drops the stroke. The files are written at each stroke while
+the scene's lines wait for a save, so what discards a scene's edits (Don't Save, Revert) puts
+the files written since the last save back; undoing a revert paints them again.
 
 ## What this leaves
 

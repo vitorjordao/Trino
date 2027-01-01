@@ -717,6 +717,11 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 - One stroke is one undo step: the `.tpnt` files and, for an entity without one, its
   `paint:` line (`doc::Beside::Paint`). The editor follows `paint/<scene>/` once a scene
   names it, so `cargo xtask paint fill` from outside shows live.
+- A file written since the press is never written over; a scene that changes under the
+  brush drops the stroke; Don't Save and Revert put back the files written since the last
+  save (`App::unsaved_paint`).
+- The press loads the instances on a thread (`Brush::load`); the pointer's way is kept and
+  painted over when they arrive. A UI test waits on `brush.loaded()` or on the files.
 - While a stroke goes on the view draws the brush's own mask (`Brush::mask`), over the
   products'. A painted draw is on the CPU T&L.
 - A prefab document has no brush.

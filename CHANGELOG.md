@@ -84,6 +84,9 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Changed
 
+- **The base N64 self-test has 36 KB more heap to spare** (GitHub #381): 76 KB at its
+  tightest against a floor of 32 KB. Its steps are built by size and the probes no N64
+  reaches are left out of the ROM; no golden or ceiling moved.
 - **An editor window nobody touches shows a file changed on disk at once** (GitHub #381). It
   drew the change at its next input. The file watchers ask for the frame; an idle editor still
   draws none.

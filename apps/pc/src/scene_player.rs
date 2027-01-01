@@ -653,7 +653,8 @@ impl ScenePlayer {
         }
         // The scene's plants (issue #374).
         let plants = FoliageView::with_quality(camera.eye, &self.quality);
-        for blob in self.products.iter().flat_map(|p| &p.blobs) {
+        let seen = resolved.plants_seen(visible);
+        for blob in self.products.iter().filter(|_| seen).flat_map(|p| &p.blobs) {
             if blob.format == "TFOL"
                 && let Ok(foliage) = Foliage::parse(&blob.bytes)
             {

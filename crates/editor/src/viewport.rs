@@ -1471,6 +1471,7 @@ impl Viewport {
         // view, as a game draws them; whole in the Scene view.
         if *look == Look::Shaded
             && let Some(o) = input.products
+            && input.resolved.plants_seen(sight.cells)
         {
             let eye = shot.camera.eye;
             let view = match self.kind {

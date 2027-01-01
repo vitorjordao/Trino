@@ -1067,6 +1067,13 @@ fn a_frame_without_sets_builds_no_pipeline() {
     }
 }
 
+/// When the host hears of the first data map: before the warm-up or after.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Noted {
+    Before,
+    After,
+}
+
 /// A project with data maps has what draws them built at the load, and the
 /// first wall costs the frame no pipeline.
 #[test]
@@ -1078,15 +1085,26 @@ fn a_data_map_has_the_warm_up_build_its_pipelines() {
         if lit.is_some() {
             request = request.with_linear(LinearPasses::default());
         }
-        let jobs = |noted: bool| {
+        // (A host may ask first and load after, as `apps/pc` does, and a
+        // group comes later still.)
+        let jobs = |noted: Option<Noted>| {
             let mut r = renderer()?;
             let mut scene = one(Surface::NONE, UPRIGHT);
             scene.linear = lit;
             scene.upload(&mut r);
-            if noted {
+            if noted == Some(Noted::Before) {
                 r.note_data_map();
             }
-            let jobs = r.precompile(&request).total;
+            let mut jobs = r.precompile(&request).total;
+            if noted == Some(Noted::After) {
+                let built = r.pipeline_counts();
+                r.note_data_map();
+                assert_ne!(r.pipeline_counts(), built, "what was missing is built");
+                let again = r.pipeline_counts();
+                r.note_data_map();
+                assert_eq!(r.pipeline_counts(), again, "the next map asks nothing");
+                jobs += r.precompile_status().total;
+            }
             // (What the frame itself builds at its first draw.)
             scene.draw(&mut r);
             let before = r.pipeline_counts().render_thread;
@@ -1094,13 +1112,15 @@ fn a_data_map_has_the_warm_up_build_its_pipelines() {
             scene.draw(&mut r);
             Some((jobs, r.pipeline_counts().render_thread - before))
         };
-        let Some((without, late)) = jobs(false) else {
+        let Some((without, late)) = jobs(None) else {
             return;
         };
-        let (with, hitch) = jobs(true).unwrap();
-        assert!(with > without, "{with} jobs, {without} without maps");
         assert!(late > 0, "not asked for: built at the draw");
-        assert_eq!(hitch, 0, "linear {}", lit.is_some());
+        for noted in [Noted::Before, Noted::After] {
+            let (with, hitch) = jobs(Some(noted)).unwrap();
+            assert!(with > without, "{with} jobs, {without} without maps");
+            assert_eq!(hitch, 0, "linear {}, {noted:?}", lit.is_some());
+        }
     }
 }
 

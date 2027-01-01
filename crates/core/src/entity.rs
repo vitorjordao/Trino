@@ -287,6 +287,17 @@ impl<const N: usize> EntityStore<N> {
             .count()
     }
 
+    /// No console draws a surface with maps: [`spawn_iter`](Self::spawn_iter).
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    pub fn spawn_surfaced(
+        &mut self,
+        _: &mut dyn Renderer,
+        nodes: impl IntoIterator<Item = SceneNode>,
+        _: crate::SurfaceSets<'_>,
+    ) -> usize {
+        self.spawn_iter(nodes)
+    }
+
     /// Remove an entity; false if the handle is stale.
     pub fn despawn(&mut self, id: EntityId) -> bool {
         if self.get(id).is_none() {

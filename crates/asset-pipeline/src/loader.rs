@@ -361,6 +361,23 @@ fn push_entry(
         "sprite" if bytes.starts_with(BLOCKS) => {
             let s =
                 BlockSprite::parse(&bytes).ok_or_else(|| format!("{}: bad BCn sprite", what()))?;
+            // (Its N64 look, when its `bake_light` or its grading gives it one.)
+            let graded = match variants.graded {
+                Some(t) => {
+                    let size = [s.width.to_le_bytes(), s.height.to_le_bytes()].concat();
+                    let texels = (s.width as u64)
+                        .checked_mul(s.height as u64)
+                        .and_then(|n| n.checked_mul(4)?.checked_add(12));
+                    if texels != Some(t.len() as u64)
+                        || !t.starts_with(b"TSPR")
+                        || t[4..12] != size[..]
+                    {
+                        return Err(format!("{}: bad N64 twin", what()));
+                    }
+                    Some(t[12..].to_vec())
+                }
+                None => None,
+            };
             out.sprites.push(LoadedSprite {
                 logical,
                 id,
@@ -369,7 +386,7 @@ fn push_entry(
                 rgba: Vec::new(),
                 alpha: s.traits.alpha,
                 preview_3ds: None,
-                graded: None,
+                graded,
                 compressed: Some(CompressedSprite {
                     format: s.format,
                     data: s.blocks.to_vec(),

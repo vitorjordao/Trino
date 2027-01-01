@@ -6,7 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::texture::{self, BcFormat, TexKind, angle_error, ktx2, make};
-use trino_asset_pipeline::{LoadedSprite, Manifest, Platform, bake_all, load_dir};
+use trino_asset_pipeline::{
+    BakeOptions, LoadedSprite, Manifest, Platform, bake_all, bake_with_options, load_dir,
+};
 use trino_core::asset_id;
 use trino_core::mip::{MipAlpha, decode_normal};
 
@@ -314,6 +316,22 @@ fn the_baked_light_is_the_maps_and_only_the_consoles_have_it() {
     assert!(wall.rgba == plain);
     assert!(wall.pixels_for(Platform::N64) == n64);
     assert!(wall.pixels_for(Platform::Pc) == plain);
+    // So does a package made for it, which ships the blocks and no master.
+    let out = dir.path().join("package");
+    let opts = BakeOptions::for_pc_package("n64", 2);
+    bake_with_options(&root, Platform::Pc, &out, opts).unwrap();
+    let loaded = load_dir(&out, None).unwrap().sprites;
+    let wall = sprite(&loaded, "sprites/wall");
+    assert!(wall.rgba.is_empty() && wall.compressed.is_some());
+    assert!(wall.pixels_for(Platform::N64) == n64);
+    // A twin of another size is refused.
+    let twin = std::fs::read_dir(&out).unwrap().flatten().map(|f| f.path());
+    let twin = { twin }
+        .find(|p| p.to_string_lossy().ends_with(".graded.sprite"))
+        .expect("the twin");
+    let bytes = std::fs::read(&twin).unwrap();
+    std::fs::write(&twin, &bytes[..bytes.len() - 4]).unwrap();
+    assert!(load_dir(&out, None).is_err_and(|e| e.contains("N64 twin")));
 }
 
 /// A flat texel has no slope either way: 128 stays, and a flipped map flipped

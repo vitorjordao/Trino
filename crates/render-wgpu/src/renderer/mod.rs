@@ -4106,8 +4106,32 @@ impl PcRenderer {
     /// from here on every warm-up asked for builds the pipelines that draw
     /// with maps too ([`trino_core::PrecompileRequest::with_surfaces`]). The
     /// hosts call it as they load; a game without such textures builds none.
+    /// What was asked before the first one (a host that warms up and then
+    /// loads, a group loaded later) gets them too.
     pub fn note_data_map(&mut self) {
-        self.data_maps = true;
+        if std::mem::replace(&mut self.data_maps, true) {
+            return;
+        }
+        for w in &mut self.warm_waiting {
+            w.request.surfaces = true;
+        }
+        let float = self.asked.iter().rev().find_map(|a| self.named_float(a));
+        for i in 0..self.asked.len() {
+            self.asked[i].surfaces = true;
+            let asked = precompile::Asked {
+                request: self.asked[i],
+                float,
+                again: None,
+            };
+            if !self.warm_waiting.contains(&asked) {
+                self.warm_waiting.push_back(asked);
+            }
+        }
+        self.warm_next();
+        let blocking = trino_core::PrecompileMode::Blocking;
+        if self.asked.iter().any(|a| a.mode == blocking) {
+            self.warm_finish();
+        }
     }
 
     /// The float scene's format `request` names, if it names one.
@@ -4170,15 +4194,20 @@ impl PcRenderer {
         }
         self.warm_next();
         if request.mode == trino_core::PrecompileMode::Blocking {
-            while !self.warm.is_idle() {
-                self.warm_hand_all();
-                for b in self.warm.finish() {
-                    self.warm_install(b);
-                }
-                self.warm_next();
-            }
+            self.warm_finish();
         }
         self.precompile_status()
+    }
+
+    /// Everything asked for, built before this returns.
+    fn warm_finish(&mut self) {
+        while !self.warm.is_idle() {
+            self.warm_hand_all();
+            for b in self.warm.finish() {
+                self.warm_install(b);
+            }
+            self.warm_next();
+        }
     }
 
     /// Start the first waiting request with something left to build, once

@@ -8493,6 +8493,7 @@ pub const PAINT_SCENE: BlobId = BlobId::from_path("scenes/selftest-paint");
 /// shows it darker (a console draws its own copy of the model, the PC and the
 /// Web the one model under the instance's mask). `false`: no read back here.
 #[inline(never)]
+#[cfg_attr(any(target_os = "none", target_os = "horizon"), optimize(size))]
 pub fn painted_masks(
     renderer: &mut dyn Renderer,
     platform: &mut dyn Platform,

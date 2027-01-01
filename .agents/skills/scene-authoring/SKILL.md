@@ -249,6 +249,9 @@ cargo xtask scene check            # each console tier's memory with its painted
   gives nothing and `scene check` says so.
 - One `.tpnt` per instance: a copy of an entity (duplicate, a prefab placed twice) gets its
   own file at the next stroke or `fill`. `paint:` must start with `paint/` or `assets/`.
+- `paint` and `auto_masks` go on the entity that draws the model. A group or a prefab
+  instance hands neither down (write `auto_masks` in the prefab's parts), and a kit run's
+  pieces cannot be painted.
 - A surface whose layers are weighed by vertex colors (`vertex_weights`) shows no paint on
   the PC and the Web; palette `entry` paint changes no color without a palette.
 - `--channel entry|dirt|occlusion|wet`; `--value` 0..1 (`entry`: 0..15); `--where` compares

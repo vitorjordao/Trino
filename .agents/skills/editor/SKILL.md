@@ -715,7 +715,7 @@ A frame does the work of what is in sight and of what was edited, not of the sce
 
 ## Paint brush (issue #372, ADR 0128, `tools/brush.rs`)
 
-- **B** in the Scene view (or the brush button of its toolbar); Q/W/E/R/T leave it. Select
+- **B** in the Scene view (or View › Paint brush, or the toolbar's brush when it has room); Q/W/E/R/T leave it. Select
   the instances first (a Hierarchy click, a box select before taking the brush), then drag
   on one: every selected instance is painted at once.
 - The panel (lower left): Paint, Erase, Smooth; dirt, occlusion, wet, entry; value, size

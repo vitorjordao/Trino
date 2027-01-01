@@ -240,6 +240,53 @@ fn a_stroke_never_writes_over_an_outside_edit() {
     leave_temp_project(&repo);
 }
 
+/// A file that can't be written is said, not drawn as saved, and the scene
+/// stays unsaved until a save writes it.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn a_stroke_that_cannot_be_written_stays_unsaved() {
+    let entities = vec![crate_at("Left", [0.0, 0.0, 0.0])];
+    let Some((mut h, tmp, repo)) = editor(entities, WIDE) else {
+        return;
+    };
+    select(&mut h, &["Left"]);
+    h.key_press(Key::B);
+    h.run_steps(8);
+    {
+        let s = &mut h.state_mut().scene_view.brush.settings;
+        (s.radius, s.falloff) = (4.0, 0.0);
+    }
+    // A file where the folder of the paint files goes.
+    std::fs::write(tmp.path().join("paint"), "in the way").unwrap();
+    assert!(!h.state().doc.dirty());
+    let p = proj(&h);
+    let top = |x: f32| p.project(Vec3::new(x, 1.0, 0.0)).expect("on screen");
+    drag(&mut h, &[top(-0.2), top(0.2)]);
+    wait_for(&mut h, "the warning", |app| {
+        let said = &app.log.entries;
+        said.iter().any(|e| e.text.contains("is not saved"))
+    });
+    let name = |app: &App| {
+        let scene = &app.doc.scene;
+        scene.get(&find(scene, "Left")).unwrap().paint.clone()
+    };
+    assert_eq!(name(h.state()), None, "the scene names no missing file");
+    assert!(h.state().doc.dirty(), "and is unsaved");
+
+    // Still in the way: the save fails, and it stays unsaved.
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(5);
+    assert!(h.state().doc.dirty());
+
+    std::fs::remove_file(tmp.path().join("paint")).unwrap();
+    h.state_mut().cmds.push(Cmd::Save);
+    h.run_steps(5);
+    assert!(dirt(&paint_of(tmp.path(), "Left").expect("written")) > 0);
+    assert_eq!(name(h.state()).as_deref(), Some(&*format!("{DIR}/Left")));
+    assert!(!h.state().doc.dirty(), "saved");
+    leave_temp_project(&repo);
+}
+
 /// A stroke's file is written at once, its scene's line waits for the save:
 /// what discards the scene's edits puts the file back too, and the undo of a
 /// revert paints it again.

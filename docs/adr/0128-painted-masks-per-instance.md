@@ -51,6 +51,11 @@ nothing. The report says how many vertices matched exactly, moved, and lost thei
 - A console or Web mesh that differs from the PC's takes the paint by place and records a
   decision in the bake's report.
 
+`paint` and `auto_masks` belong to the entity that draws the model: a group or a prefab
+instance hands neither down (a prefab's parts say their own `auto_masks`, an instance's
+paint is an override per part), and the pieces of a kit run take neither, by the brush, the
+CLI or the bake. `scene check` says so.
+
 ### 4. Automatic masks are rays over the placed scene
 
 `auto_masks` runs before the paint, in the order written:
@@ -105,8 +110,8 @@ removed (the editor's view, an unloaded group).
 ### 6. Consoles: a copy of the model per distinct mask
 
 The masks are applied to the vertex colors of a copy, `paint-<hash>`, and the scene's node
-names the copy. Nothing runs on the console for it. Identical masks share a copy. The far
-LOD levels stay unpainted. `cargo xtask scene check` plans each console tier's memory with
+names the copy. Nothing runs on the console for it. Identical masks share a copy. The levels
+of detail get painted copies too. `cargo xtask scene check` plans each console tier's memory with
 the copies and fails past the budget.
 
 The merge stage (#378) runs after this one and takes a painted static instance with its

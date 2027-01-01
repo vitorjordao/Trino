@@ -287,19 +287,18 @@ impl Brush {
             .collect()
     }
 
-    /// Whether the ray under `at` meets the box of any of the `chosen` items:
-    /// what says whose the press is, before their meshes are read.
-    fn on_boxes(input: &ViewInput<'_>, chosen: &[usize], proj: &Proj, at: Pos2) -> bool {
+    /// How far the ray under `at` goes to the nearest box of the `chosen`
+    /// items: what says whose a press is, before their meshes are read.
+    fn nearest_box(input: &ViewInput<'_>, chosen: &[usize], proj: &Proj, at: Pos2) -> Option<f32> {
         let (from, dir) = proj.ray(at);
-        chosen.iter().any(|&i| {
+        let enters = chosen.iter().filter_map(|&i| {
             let item = &input.resolved.items[i];
             let model = item.model.as_ref().map(|(id, _)| *id);
-            let asset = model.and_then(|id| input.project.model_by_id(id));
-            asset.is_some_and(|a| {
-                let (lo, hi) = box_of(corners(&item.matrix, a.min, a.max));
-                ray_box(from, dir, lo, hi).is_some()
-            })
-        })
+            let asset = model.and_then(|id| input.project.model_by_id(id))?;
+            let (lo, hi) = box_of(corners(&item.matrix, asset.min, asset.max));
+            ray_box(from, dir, lo, hi)
+        });
+        enters.min_by(f32::total_cmp)
     }
 
     /// Load the `chosen` instances and their automatic masks away from the
@@ -626,7 +625,7 @@ impl Brush {
         if !self.painting() && pressed && !alt {
             let Some(start) = pos else { return false };
             let chosen = Self::chosen(input);
-            if !Self::on_boxes(input, &chosen, proj, start) {
+            if Self::nearest_box(input, &chosen, proj, start).is_none() {
                 if input.selected.is_none() {
                     self.said
                         .push("select the instance to paint, then drag on it".to_string());
@@ -655,16 +654,18 @@ impl Brush {
             ui.ctx().request_repaint();
             return true;
         }
-        self.at = response
-            .hover_pos()
-            .or(pos.filter(|_| self.painting()))
-            .and_then(|at| {
-                if self.painting() {
-                    Self::hit(&self.stroke, proj, at)
-                } else {
-                    None
-                }
-            });
+        let over = response.hover_pos();
+        self.at = if self.painting() {
+            (over.or(pos)).and_then(|at| Self::hit(&self.stroke, proj, at))
+        } else {
+            // Before a press: the ring's size where it would land, by the box
+            // of the instance under the pointer.
+            over.and_then(|at| {
+                let enters = Self::nearest_box(input, &Self::chosen(input), proj, at)?;
+                let (from, dir) = proj.ray(at);
+                Some(from + dir * enters)
+            })
+        };
         if self.painting() {
             if let Some(at) = pos {
                 self.stroke_to(proj, at, pressure);

@@ -18,6 +18,7 @@
 //! [`estimate`] on the same resolved scene, so a person and an agent read
 //! the same numbers.
 
+use trino_core::paint::{MaskBlob, painted_color};
 use trino_core::perf::{FRAME_30FPS_US, N64_COST, RspWork};
 use trino_core::render3d::{
     Camera3, GpuReject, Light, Mesh, PcGpuReject, RspReject, ScreenTri, TnlContext, TnlScratch,
@@ -680,15 +681,53 @@ pub fn estimate<'m>(
     screen: Vec2,
     target: Target,
 ) -> FrameBudget {
-    estimate_painted(resolved, &[], meshes, camera, light, screen, target)
+    estimate_painted(
+        resolved,
+        Painted::NONE,
+        meshes,
+        camera,
+        light,
+        screen,
+        target,
+    )
 }
 
-/// [`estimate`] of a scene whose items draw painted masks (issue #372), by
-/// item (`trino_asset_pipeline::products::apply_with_masks`): the PC and the
-/// Web draw a painted item's own model on the CPU T&L.
+/// The painted masks (issue #372) of a scene's items, as
+/// `trino_asset_pipeline::products::apply_with_masks` gives them.
+#[derive(Clone, Copy)]
+pub struct Painted<'a> {
+    /// The mask each item draws with, by item.
+    pub ids: &'a [Option<u32>],
+    /// Each mask's `TPNM` bytes.
+    pub blob: &'a dyn Fn(u32) -> Option<&'a [u8]>,
+}
+
+impl Painted<'_> {
+    pub const NONE: Painted<'static> = Painted {
+        ids: &[],
+        blob: &|_| None,
+    };
+
+    /// Whether the mask of item `index` changes a color of `mesh`, the model
+    /// `model` it is drawn with.
+    fn recolors(&self, index: usize, model: ModelId, mesh: &Mesh) -> bool {
+        let id = self.ids.get(index).copied().flatten();
+        let mask = id.and_then(self.blob).and_then(MaskBlob::parse);
+        let colors = mesh.colors();
+        mask.and_then(|m| m.meshes().find(|(of, _)| *of == model))
+            .is_some_and(|(_, surf)| {
+                surf.len() == colors.len()
+                    && (colors.iter().zip(surf)).any(|(&c, &s)| painted_color(c, s) != c)
+            })
+    }
+}
+
+/// [`estimate`] of a scene whose items draw painted masks (issue #372): the PC
+/// and the Web draw what a mask recolors, a level of detail included, on the
+/// CPU T&L.
 pub fn estimate_painted<'m>(
     resolved: &Resolved,
-    masks: &[Option<u32>],
+    masks: Painted<'_>,
     meshes: &dyn Fn(ModelId) -> Option<&'m [u8]>,
     camera: &Camera3,
     light: &Light,
@@ -917,10 +956,9 @@ pub fn estimate_painted<'m>(
                 // wetness, the other reason).
                 let per_pixel =
                     lit || params.gloss > 0 && params.shading != trino_core::Shading::Unlit;
-                // A mask recolors the model it was made for, which the GPU
+                // A mask recolors the meshes it was made for, which the GPU
                 // path can't read (`PcGpuReject::Painted`).
-                let painted = masks.get(index).copied().flatten().is_some()
-                    && item.model.as_ref().is_some_and(|m| m.0 == id);
+                let painted = !item.colors_weigh_layers() && masks.recolors(index, id, &mesh);
                 let decided = match painted {
                     true => Err(PcGpuReject::Painted),
                     false => pc_gpu_mesh_check(&mesh)

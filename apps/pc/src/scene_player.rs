@@ -54,6 +54,10 @@ pub struct ScenePlayer {
     uploads: Vec<(ModelId, Vec<u8>)>,
     /// Painted masks (`TPNM`) the renderer is to register with them.
     masks: Vec<(u32, Vec<u8>)>,
+    /// The masks the scene as it was made last has, and those it no longer
+    /// has, for the renderer to let go.
+    registered: Vec<u32>,
+    gone: Vec<u32>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -271,6 +275,8 @@ impl ScenePlayer {
             products: None,
             uploads: Vec::new(),
             masks: Vec::new(),
+            registered: Vec::new(),
+            gone: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -289,6 +295,15 @@ impl ScenePlayer {
 
     /// Make what the scene's environment fields ask for, from the PC bake.
     fn make_products(&mut self) {
+        self.masks = Vec::new();
+        self.build_products();
+        let now: Vec<u32> = self.masks.iter().map(|m| m.0).collect();
+        self.gone.append(&mut self.registered);
+        self.gone.retain(|id| !now.contains(id));
+        self.registered = now;
+    }
+
+    fn build_products(&mut self) {
         self.products = None;
         let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
         if !products::wanted(&resolved) {
@@ -329,6 +344,11 @@ impl ScenePlayer {
     /// The meshes the renderer is to register before the next frame.
     pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
         std::mem::take(&mut self.uploads)
+    }
+
+    /// The painted masks no item draws any more.
+    pub fn take_gone_masks(&mut self) -> Vec<u32> {
+        std::mem::take(&mut self.gone)
     }
 
     /// The painted masks the renderer is to register before the next frame.
@@ -568,8 +588,8 @@ impl ScenePlayer {
             let access =
                 trino_core::NodeAccess::new(self.access_data.data(), &self.access, Some(&camera));
             let params = item.params_for(&access);
-            // (A painted instance's mask recolors the model it was made for
-            // alone: a level drawn in its place draws as baked.)
+            // (The mask has a part for each mesh the item draws, its levels of
+            // detail too.)
             r.set_draw_mask(masks.get(index).copied().flatten());
             item.draw_lod(r, &now, &item.matrix, camera.eye, &params, &access);
             r.set_draw_mask(None);

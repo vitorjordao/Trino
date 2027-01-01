@@ -232,7 +232,10 @@ impl Project {
     /// the line to write by hand.
     fn name_paint(&self, item: &DrawItem, path: &str) -> Result<(), String> {
         let line = format!("paint: Some(\"{path}\")");
-        let by_hand = |why: &str| format!("{why}: add `{line}` to `{}` yourself", item.name);
+        let by_hand = |why: &str| {
+            let name = &item.name;
+            format!("{why}: add `{line}` to `{name}` yourself, then fill again")
+        };
         if !self.level.parts.is_empty() {
             return Err(by_hand("the scene is a level of several files"));
         }
@@ -300,9 +303,14 @@ fn fill_one(
             mesh.positions.len()
         ));
     }
+    let created = !project.file_of(&path).exists();
     project.store(&path, &paint)?;
-    if !named {
-        project.name_paint(item, &path)?;
+    if !named && let Err(e) = project.name_paint(item, &path) {
+        // A file nothing names would send the next fill to another one.
+        if created {
+            let _ = std::fs::remove_file(project.file_of(&path));
+        }
+        return Err(e);
     }
     let mut text = format!(
         "{entity}: {} on {reached} of {} vertices, {path}.tpnt",

@@ -10,11 +10,13 @@ use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::{ModelOptions, bake_model};
 use trino_asset_pipeline::paint::{Channel, Paint, PaintMesh, Texel, Where, fill};
 use trino_asset_pipeline::products::{self, Edit, Kind, MapMeshes, Products, Request, Stages};
-use trino_core::asset_id;
 use trino_core::paint::MaskBlob;
 use trino_core::render3d::Mesh;
+use trino_core::render3d::{Camera3, PcGpuReject};
 use trino_core::scene::{BakedScene, TSCN_PAINT_VERSION, mask_of};
+use trino_core::{DEFAULT_LIGHT, ModelId, Vec2, Vec3, asset_id};
 use trino_scene::bake::to_tscn_of;
+use trino_scene::budget::{FrameBudget, Painted, estimate_painted};
 use trino_scene::{Library, Resolved, Scene, Target, resolve_for};
 
 fn repo() -> PathBuf {
@@ -414,6 +416,38 @@ fn a_painted_instance_keeps_its_paint_at_a_level_of_detail() {
         let high = dirt_at(&models[model], surf, 2.0);
         assert!(low.iter().all(|&d| d > 0), "{model}: {low:?}");
         assert!(high.iter().all(|&d| d == 0), "{model}: {high:?}");
+    }
+
+    // The budget: near or far, the painted house is drawn on the CPU.
+    let mut drawn = resolved.clone();
+    let ids = products::apply_with_masks(&mut drawn, &made);
+    let blob = |id: u32| {
+        let mask = made.blobs.iter().find(|b| b.id == id);
+        mask.map(|b| b.bytes.as_slice())
+    };
+    let painted = Painted {
+        ids: &ids,
+        blob: &blob,
+    };
+    let meshes = |id: ModelId| {
+        let named = made.models.iter().find(|m| m.id == id);
+        let baked = models.iter().find(|(name, _)| asset_id(name) == id.0);
+        (named.map(|m| &m.tmdl[..])).or_else(|| baked.map(|(_, b)| &b[..]))
+    };
+    for z in [-6.0, -40.0] {
+        let camera = Camera3 {
+            eye: Vec3::new(0.0, 1.0, z),
+            target: Vec3::new(0.0, 1.0, 0.0),
+            ..Camera3::DEFAULT
+        };
+        let screen = Vec2::new(640.0, 480.0);
+        let budget = |masks: Painted| {
+            let light = DEFAULT_LIGHT;
+            estimate_painted(&drawn, masks, &meshes, &camera, &light, screen, Target::Pc)
+        };
+        let of = |b: &FrameBudget| b.off_pc_gpu.iter().any(|r| r.0 == PcGpuReject::Painted);
+        assert!(of(&budget(painted)), "at {z}");
+        assert!(!of(&budget(Painted::NONE)), "at {z}");
     }
 
     // A console: a painted copy of the level too.

@@ -862,6 +862,24 @@ pub struct Tally {
 /// watches.
 const PRODUCT_DIRS: [&str; 3] = ["paint", "kits", "assets/foliage"];
 
+/// The entity of a stroke with its `paint:` line, `None` when the scene names
+/// the file already. An error when the line has no place in the scene.
+fn named_by(
+    scene: &trino_scene::Scene,
+    f: &crate::tools::brush::PaintedFile,
+) -> Result<Option<trino_scene::Entity>, String> {
+    let entity = scene.get(&f.owner);
+    let mut entity = entity
+        .ok_or_else(|| format!("`{}` is no entity of this scene", f.item))?
+        .clone();
+    if f.named {
+        return Ok(None);
+    }
+    let owner = scene.draw_name(&f.owner).unwrap_or_default();
+    entity.set_paint(&owner, &f.item, &f.path)?;
+    Ok(Some(entity))
+}
+
 /// A paint file written since a document's last save: what the save left and
 /// what the editor wrote since (`None`: no file).
 type Unsaved = (Option<Vec<u8>>, Option<Vec<u8>>);
@@ -1048,6 +1066,9 @@ pub struct App {
     painted: std::collections::HashMap<String, Option<Vec<u8>>>,
     /// Per document, the paint files written since its last save.
     unsaved_paint: BTreeMap<PathBuf, BTreeMap<String, Unsaved>>,
+    /// Per document, the strokes whose files couldn't be written: a save
+    /// tries them again.
+    unwritten_paint: BTreeMap<PathBuf, Vec<crate::tools::brush::PaintedFile>>,
     painted_of: Option<crate::kept::Content>,
     /// The window was asked for the clipboard: what for, and in which pass.
     pasting: Option<(PasteTo, u64)>,
@@ -1627,6 +1648,7 @@ impl App {
             written: Default::default(),
             painted: Default::default(),
             unsaved_paint: Default::default(),
+            unwritten_paint: Default::default(),
             painted_of: None,
             pasting: None,
             watch: Default::default(),
@@ -2376,20 +2398,38 @@ impl App {
                 refused = true;
                 continue;
             }
-            if !f.named {
-                let owner = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
-                let named = match self.doc.scene.get_mut(&f.owner) {
-                    Some(entity) => entity.set_paint(&owner, &f.item, &f.path),
-                    None => Err(format!("`{}` is no entity of this scene", f.item)),
-                };
-                if let Err(e) = named {
+            let named = match named_by(&self.doc.scene, &f) {
+                Ok(named) => named,
+                Err(e) => {
                     self.log.toast(Level::Error, e);
+                    refused = true;
                     continue;
                 }
-            }
+            };
             if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
-                self.log.toast(Level::Error, e);
+                let why = format!(
+                    "{e}: your stroke on `{}` is not saved. It is kept, and Save tries again",
+                    f.item
+                );
+                self.log.toast(Level::Error, why);
+                let kept = self.unwritten_paint.entry(self.doc.path.clone());
+                let kept = kept.or_default();
+                kept.retain(|k| k.path != f.path);
+                kept.push(f);
+                self.doc.unwritten = true;
+                refused = true;
                 continue;
+            }
+            // (An earlier stroke of this file that never got written is gone
+            // under this one.)
+            if let Some(kept) = self.unwritten_paint.get_mut(&self.doc.path) {
+                kept.retain(|k| k.path != f.path);
+                self.doc.unwritten = !kept.is_empty();
+            }
+            if let Some(entity) = named
+                && let Some(slot) = self.doc.scene.get_mut(&f.owner)
+            {
+                *slot = entity;
             }
             self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
             written.push(crate::doc::PaintBeside {
@@ -2408,6 +2448,66 @@ impl App {
                 shown.stale();
             }
         }
+    }
+
+    /// The strokes of the document at `path` that a write refused, written
+    /// before the scene that names them: a step of the document like a stroke.
+    fn write_kept_paint(&mut self, path: &Path) -> Result<(), String> {
+        let Some(kept) = self.unwritten_paint.remove(path) else {
+            return Ok(());
+        };
+        let (mut written, mut named, mut left) = (Vec::new(), Vec::new(), Vec::new());
+        let mut failed = None;
+        for f in kept {
+            let others = self.parked.iter().chain(&self.open_docs);
+            let mut open = std::iter::once(&self.doc).chain(others);
+            let Some(doc) = open.find(|d| d.path == path) else {
+                return Ok(());
+            };
+            // (Undone, or written by someone else since: the stroke is gone.)
+            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            let entity = match named_by(&doc.scene, &f) {
+                Ok(entity) if there == f.was => entity,
+                _ => {
+                    let why = format!(
+                        "{}.tpnt or `{}` changed since: the stroke that wasn't saved is dropped",
+                        f.path, f.item
+                    );
+                    self.log.toast(Level::Warn, why);
+                    continue;
+                }
+            };
+            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+                failed.get_or_insert(e);
+                left.push(f);
+                continue;
+            }
+            self.note_paint_of(path, &f.path, f.was.clone(), Some(f.now.clone()));
+            named.extend(entity.map(|e| (f.owner, e)));
+            written.push(crate::doc::PaintBeside {
+                path: f.path,
+                was: f.was,
+                now: Some(f.now),
+            });
+        }
+        let unwritten = !left.is_empty();
+        if unwritten {
+            self.unwritten_paint.insert(path.to_path_buf(), left);
+        }
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        let mut open = std::iter::once(&mut self.doc).chain(others);
+        if let Some(doc) = open.find(|d| d.path == path) {
+            for (owner, entity) in named {
+                if let Some(slot) = doc.scene.get_mut(&owner) {
+                    *slot = entity;
+                }
+            }
+            if !written.is_empty() {
+                doc.commit_beside(crate::doc::Beside::Paint(written));
+            }
+            doc.unwritten = unwritten;
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     /// An undone or redone stroke: its files as they were.
@@ -2430,7 +2530,19 @@ impl App {
     /// The document in front wrote a paint file: `before` is what its last
     /// save left there, unless it wrote the file already.
     fn note_paint(&mut self, path: &str, before: Option<Vec<u8>>, now: Option<Vec<u8>>) {
-        let of = self.unsaved_paint.entry(self.doc.path.clone()).or_default();
+        let doc = self.doc.path.clone();
+        self.note_paint_of(&doc, path, before, now);
+    }
+
+    /// [`note_paint`](Self::note_paint) for the document at `doc`.
+    fn note_paint_of(
+        &mut self,
+        doc: &Path,
+        path: &str,
+        before: Option<Vec<u8>>,
+        now: Option<Vec<u8>>,
+    ) {
+        let of = self.unsaved_paint.entry(doc.to_path_buf()).or_default();
         let entry = of.entry(path.to_string());
         entry.or_insert((before, None)).1 = now;
     }
@@ -2439,6 +2551,13 @@ impl App {
     /// left, each that still has what the editor wrote. The ones that moved.
     fn discard_paint(&mut self, doc: &Path) -> Vec<crate::doc::PaintBeside> {
         let mut moved = Vec::new();
+        // What never got written goes too.
+        self.unwritten_paint.remove(doc);
+        let others = self.parked.iter_mut().chain(&mut self.open_docs);
+        let open = std::iter::once(&mut self.doc).chain(others);
+        for d in open.filter(|d| d.path == doc) {
+            d.unwritten = false;
+        }
         let files = self.unsaved_paint.remove(doc).unwrap_or_default();
         for (path, (saved, ours)) in files {
             if saved == ours {
@@ -4348,6 +4467,7 @@ impl App {
     /// tab, with its edits and its Scene view.
     pub(crate) fn show_scene(&mut self, doc: Doc) {
         self.unsaved_paint.remove(&doc.path);
+        self.unwritten_paint.remove(&doc.path);
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -4462,6 +4582,7 @@ impl App {
         by: Saving,
         wrote: &mut Vec<PathBuf>,
     ) -> Result<(), String> {
+        self.write_kept_paint(path)?;
         let others = self.parked.iter_mut().chain(&mut self.open_docs);
         let mut open = std::iter::once(&mut self.doc).chain(others);
         let doc = open.find(|d| d.path == path);
@@ -5098,6 +5219,12 @@ impl App {
                     egui::Checkbox::new(&mut self.effects, "Preview particle effects"),
                 );
                 ui.checkbox(&mut self.scene_view.cam.ortho, "Orthographic (5)");
+                if ui
+                    .checkbox(&mut self.scene_view.brush.on, "Paint brush (B)")
+                    .clicked()
+                {
+                    self.scene_view.hand = false;
+                }
                 if self.scene_view.tools.menu(ui, self.scene_view.gizmo) {
                     self.save_snap_steps();
                 }

@@ -3271,17 +3271,6 @@ impl Viewport {
                                     self.brush.on = false;
                                 }
                             }
-                            if theme::toggle_icon(
-                                ui,
-                                self.brush.on,
-                                icon::PAINT_BRUSH,
-                                "Paint brush (B): masks on the selected instances",
-                            )
-                            .clicked()
-                            {
-                                self.brush.on = !self.brush.on;
-                                self.hand = false;
-                            }
                             ui.separator();
                             // (Before the grid, the colliders, the clips, the
                             // effects.)
@@ -3358,6 +3347,21 @@ impl Viewport {
                                 }
                                 if !input.animate {
                                     actions.push(ViewAction::ToggleAnimate);
+                                }
+                            }
+                            // (No room for it in a narrow window: B, or View ›
+                            // Paint brush.)
+                            if ui.available_width() >= 33.0 {
+                                let on = self.brush.on;
+                                let tip = "Paint brush (B): masks on the selected instances";
+                                let r = theme::toggle_icon(ui, on, icon::PAINT_BRUSH, tip);
+                                r.widget_info(|| {
+                                    let kind = egui::WidgetType::Checkbox;
+                                    egui::WidgetInfo::selected(kind, true, on, "Paint brush")
+                                });
+                                if r.clicked() {
+                                    self.brush.on = !on;
+                                    self.hand = false;
                                 }
                             }
                             // The AO menu, when the toolbar has room for it and

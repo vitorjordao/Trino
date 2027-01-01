@@ -584,6 +584,14 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
             ));
         }
     }
+    if !e.auto_masks.is_empty() && e.model.is_none() {
+        say(match e.run {
+            Some(_) => "`auto_masks` on a run's entity: its pieces take none".into(),
+            None => "`auto_masks` on an entity with no `model` does nothing: it is not handed \
+                     to what is under it"
+                .into(),
+        });
+    }
     for m in &e.auto_masks {
         let (numbers, strength) = match *m {
             AutoMask::Ground {

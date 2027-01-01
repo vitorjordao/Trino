@@ -25,7 +25,7 @@ pub enum Pick {
     /// This material (`None`: the model's own texture needs none).
     Material(Option<String>),
     /// A material to create first, by name (without `materials/`).
-    New(String, MaterialDef),
+    New(String, Box<MaterialDef>),
 }
 
 impl Sheets<'_> {
@@ -56,7 +56,7 @@ impl Sheets<'_> {
 
     /// `def` on `sheet`: its color, and each map that was the old sheet's.
     /// A map of its own stays.
-    fn on_sheet(&self, def: MaterialDef, old: Option<&str>, sheet: &str) -> MaterialDef {
+    pub fn on_sheet(&self, def: MaterialDef, old: Option<&str>, sheet: &str) -> MaterialDef {
         let pair = old.and_then(|old| {
             self.layouts
                 .iter()
@@ -115,7 +115,7 @@ impl Sheets<'_> {
         loop {
             let logical = format!("materials/{name}");
             if !materials.contains_key(&logical) && !taken(&logical) {
-                return Pick::New(name, wanted);
+                return Pick::New(name, Box::new(wanted));
             }
             name = format!("{stem}-{n}");
             n += 1;
@@ -270,7 +270,7 @@ mod tests {
         // Under a material that is named, one has to be named.
         assert_eq!(
             swap(&materials, Some("materials/oak"), "sprites/stone", false),
-            Pick::New("stone".into(), material("sprites/stone"))
+            Pick::New("stone".into(), Box::new(material("sprites/stone")))
         );
         // Another surface on that sheet is not taken for this one.
         materials.clear();
@@ -281,7 +281,7 @@ mod tests {
         materials.insert("materials/a-ghost".into(), ghost);
         assert_eq!(
             swap(&materials, None, "sprites/wood", true),
-            Pick::New("wood".into(), material("sprites/wood"))
+            Pick::New("wood".into(), Box::new(material("sprites/wood")))
         );
         // The current surface is kept; only the sheet changes.
         let glossy = MaterialDef {
@@ -293,10 +293,10 @@ mod tests {
             swap(&materials, Some("materials/wood"), "sprites/wood", true),
             Pick::New(
                 "wood-2".into(),
-                MaterialDef {
+                Box::new(MaterialDef {
                     texture: Some("sprites/wood".into()),
                     ..glossy
-                }
+                })
             )
         );
         // A file the library could not read is not written over.
@@ -304,7 +304,7 @@ mod tests {
         assert_eq!(
             s.swap(&materials, &own, None, "sprites/wood", true, &|l| l
                 == "materials/wood"),
-            Pick::New("wood-2".into(), material("sprites/wood"))
+            Pick::New("wood-2".into(), Box::new(material("sprites/wood")))
         );
     }
 
@@ -342,7 +342,7 @@ mod tests {
                 true,
                 &free
             ),
-            Pick::New("wood".into(), wood())
+            Pick::New("wood".into(), Box::new(wood()))
         );
         materials.insert("materials/wood".into(), wood());
         assert_eq!(
@@ -362,7 +362,7 @@ mod tests {
         materials.clear();
         assert_eq!(
             s.swap(&materials, &stone(), None, "sprites/wood", true, &free),
-            Pick::New("wood".into(), wood())
+            Pick::New("wood".into(), Box::new(wood()))
         );
         materials.insert("materials/wood".into(), wood());
         assert_eq!(
@@ -383,8 +383,9 @@ mod tests {
             s.swap(&materials, &own_relief, None, "sprites/wood", true, &free),
             Pick::New(
                 "wood-2".into(),
-                worn("sprites/wood", "sprites/dents_n", "sprites/wood_orm")
+                Box::new(worn("sprites/wood", "sprites/dents_n", "sprites/wood_orm"))
             )
         );
     }
+
 }

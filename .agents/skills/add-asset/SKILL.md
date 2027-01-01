@@ -706,8 +706,9 @@ A sheet of horizontal strips many models share. The strips are text, not pixels:
   `cargo xtask trim check [--platform n64|3ds|web] [--json]`: strips, sizes, maps,
   tiling, the distance each strip bleeds at (seen head-on: at a grazing angle
   with little anisotropic filtering it shows closer), what survives on a
-  console, and the UVs of every manifest model on a sheet. A layout that cannot
-  be read is an error, here and in `model inspect`.
+  console, and the UVs of every manifest model on a sheet, by the manifest's
+  texture or by a material of a prefab or a scene (not one the game's code
+  sets). A layout that cannot be read is an error, here and in `model inspect`.
 - The N64's and 3DS's sheets keep each strip on 4x4 blocks too (a half-size
   sheet needs `y` and `h` in multiples of 8); the check warns.
 - `cargo xtask model inspect models/<name>` checks the UVs of every submesh that

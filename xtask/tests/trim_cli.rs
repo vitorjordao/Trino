@@ -385,6 +385,75 @@ fn a_map_sprite_says_its_kind() {
     );
 }
 
+/// A model whose sheet comes from a material alone is judged too, whether a
+/// scene draws it or a prefab holds it.
+#[test]
+fn trim_check_follows_the_materials_of_scenes_and_prefabs() {
+    let dir = scratch("trim-materials");
+    for sub in [
+        "assets/trims",
+        "assets/shared",
+        "assets/materials",
+        "scenes",
+        "prefabs",
+    ] {
+        std::fs::create_dir_all(dir.join(sub)).unwrap();
+    }
+    std::fs::write(
+        dir.join("assets/manifest.toml"),
+        "version = 1\n[sprites.sheet]\nfile = \"sheet.png\"\nmipmaps = true\n\
+         [models.wall]\nfile = \"wall.glb\"\n",
+    )
+    .unwrap();
+    let flat = vec![128u8; 512 * 512 * 4];
+    trino_asset_pipeline::trim::write_png(&dir.join("assets/shared/sheet.png"), 512, 512, &flat)
+        .unwrap();
+    // A face on rows 8..120, where this layout's `top` strip no longer is.
+    write_quads(
+        &dir.join("assets/shared/wall.glb"),
+        &[face(0.0, 8.0, 120.0)],
+    );
+    std::fs::write(
+        dir.join("assets/trims/kit.trim.ron"),
+        r#"(size: (512, 512), density: 256,
+            strips: [(name: "top", y: 0, h: 64, pad: 8), (name: "low", y: 64, h: 128, pad: 8)],
+            sheets: ["sprites/sheet"])"#,
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("assets/materials/kit.material.ron"),
+        "(version: 1, texture: Some(\"sprites/sheet\"))",
+    )
+    .unwrap();
+    let check = || xtask(&["trim", "check", "--dir", dir.to_str().unwrap(), "--json"]);
+    // Nothing wears the sheet: there is nothing to judge.
+    let o = check();
+    assert!(o.status.success(), "{}", said(&o));
+
+    let wall = r#"model: Some((path: "models/wall", material: Some("materials/kit")))"#;
+    let files = [
+        (
+            "scenes/a.scene.ron",
+            format!(r#"(version: 17, name: "a", entities: [(name: "w", {wall})])"#),
+        ),
+        (
+            "prefabs/w.prefab.ron",
+            format!(r#"(version: 1, root: (name: "w", {wall}))"#),
+        ),
+    ];
+    for (file, text) in files {
+        let file = dir.join(file);
+        std::fs::write(&file, text).unwrap();
+        let o = check();
+        assert!(!o.status.success(), "{}", said(&o));
+        let all = errors(&json(&o)).join("\n");
+        for want in ["models/wall (materials/kit)", "`top`", "`low`", ": face 0 "] {
+            assert!(all.contains(want), "no {want}: {all}");
+        }
+        std::fs::remove_file(file).unwrap();
+    }
+}
+
 /// A strip moved after the models were made is seen by `trim check`, and a
 /// layout nothing can read stops `model inspect` too.
 #[test]

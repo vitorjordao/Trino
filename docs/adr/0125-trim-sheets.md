@@ -59,8 +59,11 @@ be a power-of-two fraction of it); a strip whose left and right edges differ by 
 drawn on the edge is like one inside); on a console, a sheet its texture memory cannot hold.
 A layout that cannot be read is an error, in `trim check` and `model inspect` both. A
 strip left with under 4 texels, or bleeding at level 0, is a warning, and so is one that
-shares a 4x4 block with its neighbour on a smaller console sheet in a block format. `trim
-check` then runs the face rules below over every manifest model on a sheet.
+shares a 4x4 block with its neighbour on a smaller console sheet in a block format.
+`trim check` then runs the face rules below over the manifest's models that sample a sheet:
+by the manifest's `texture` or `textures`, or by a material with a sheet that a prefab
+gives them or a scene draws them with (overrides and the platform's variants included). It
+does not follow a material a game's code sets, or one on the model of a LOD level.
 
 The tiling rule finds a seam that stands out. One no sharper than the joints inside the
 strip, or under 4 of 255, passes, and a sheet under 8 pixels wide is not judged.
@@ -81,8 +84,9 @@ has one picker per slot on a sheet, written to `materials`. The pick is the proj
 equal to the current one with that sheet in everything, or a new file with that; another
 surface that happens to use the sheet is never taken, and a file on disk is never written
 over. A map the surface wore from the old sheet (the material's `maps`, or the manifest's
-for the model, ADR 0121) is swapped for the new sheet's; any other map stays. The material editor's Texture list offers a material's layout too (Detail and liquid
-textures stay free).
+for the model, ADR 0121) is swapped for the new sheet's; any other map stays. The material
+editor's Texture list offers a material's layout too, and a pick there takes the sheet's
+maps the same way (Detail and liquid textures stay free).
 
 `map_faces` keeps a row of quads straight only when it runs along `along`; a row across it
 is unfolded, or mapped face by face when it bends and is too tall for the strip. It returns

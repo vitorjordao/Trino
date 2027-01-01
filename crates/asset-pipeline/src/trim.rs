@@ -11,6 +11,7 @@ use trino_scene::trim::{
     FaceIssue, FaceProblem, StripUse, TRIM_ALIGN, TrimLayout, TrimMap, TrimTriangle, check_faces,
     level_distance, load_layouts,
 };
+use trino_scene::{Entity, Library, Scene, resolve_for};
 
 use crate::manifest::{Manifest, Platform};
 use crate::model::ModelOptions;
@@ -90,7 +91,8 @@ pub struct LayoutReport {
 #[derive(Clone, Debug, Default)]
 pub struct Report {
     pub layouts: Vec<LayoutReport>,
-    /// The manifest's models that draw a sheet, by name.
+    /// The models that draw a sheet, by name: by the manifest's `texture`,
+    /// or by a material of a scene or a prefab.
     pub models: Vec<(String, ModelTrim)>,
     pub errors: Vec<String>,
     pub warnings: Vec<String>,
@@ -140,6 +142,46 @@ pub fn check(root: &Path, platform: Platform, view: View) -> Report {
                 .push(format!("models/{name}: strips not checked: {e}")),
         }
     }
+    // The models a material puts on a sheet, which the manifest does not say.
+    let worn = worn_sheets(root, &layouts, platform, &mut report.warnings);
+    for ((model, slot, layout), (material, sheet)) in worn {
+        let name = model.trim_start_matches("models/");
+        // (A model that is not there is `scene check`'s to say.)
+        let Some(decl) = manifest.models.get(name) else {
+            continue;
+        };
+        let found = crate::resolve_source(&assets, platform, &decl.file).and_then(|path| {
+            check_submeshes(&path, &decl.options(), &layouts, Some(&layout), slot)
+        });
+        let found = match found {
+            Ok(found) => found,
+            Err(e) => {
+                report.warnings.push(format!(
+                    "models/{name} ({material}): strips not checked: {e}"
+                ));
+                continue;
+            }
+        };
+        for mut m in found {
+            let said = || {
+                let same = |(n, p): &&(String, ModelTrim)| n == name && p.layout == m.layout;
+                report.models.iter().filter(same)
+            };
+            // What the manifest's texture, or another material, has said.
+            let checked = said().next().is_some();
+            let told: Vec<_> = said().flat_map(|(_, p)| p.issues.clone()).collect();
+            m.issues.retain(|i| !told.contains(i));
+            if checked && m.issues.is_empty() {
+                continue;
+            }
+            m.sheet = sheet.clone();
+            let (errors, warnings) = m.messages();
+            let of = |t: String| format!("models/{name} ({material}): {t}");
+            report.errors.extend(errors.into_iter().map(of));
+            report.warnings.extend(warnings.into_iter().map(of));
+            report.models.push((name.to_string(), m));
+        }
+    }
     for (name, layout) in layouts {
         let mut sheets = Vec::new();
         for sheet in &layout.sheets {
@@ -161,6 +203,70 @@ pub fn check(root: &Path, platform: Platform, view: View) -> Report {
         });
     }
     report
+}
+
+/// (model, submesh or all, layout) to (material, sheet).
+type Worn = BTreeMap<(String, Option<usize>, String), (String, String)>;
+
+/// The sheets the project's scenes and prefabs put on models through
+/// materials: every prefab as it is written, every scene as `platform` draws
+/// it (overrides and variants).
+fn worn_sheets(
+    root: &Path,
+    layouts: &[(String, TrimLayout)],
+    platform: Platform,
+    warnings: &mut Vec<String>,
+) -> Worn {
+    let lib = Library::load(root);
+    let unread = |e: &String| e.contains(".material.ron") || e.contains(".prefab.ron");
+    warnings.extend(
+        lib.errors
+            .iter()
+            .filter(|e| unread(e))
+            .map(|e| format!("trim: models of this file not checked: {e}")),
+    );
+    let mut worn = Worn::new();
+    let mut wear = |model: &str, slot: Option<usize>, material: &str| {
+        let sheet = lib.materials.get(material);
+        let Some(sheet) = sheet.and_then(|m| m.texture.as_deref()) else {
+            return;
+        };
+        let Some((layout, _)) = layouts.iter().find(|l| l.1.sheet_of(sheet).is_some()) else {
+            return;
+        };
+        worn.entry((model.to_string(), slot, layout.clone()))
+            .or_insert_with(|| (material.to_string(), sheet.to_string()));
+    };
+    let mut written = |e: &Entity| {
+        let Some(m) = &e.model else { return };
+        if let Some(material) = &m.material {
+            wear(&m.path, None, material);
+        }
+        for (i, material) in m.materials.iter().enumerate() {
+            wear(&m.path, Some(i), material);
+        }
+    };
+    let mut parts: Vec<&Entity> = lib.prefabs.values().map(|p| &p.root).collect();
+    while let Some(e) = parts.pop() {
+        written(e);
+        parts.extend(&e.children);
+    }
+    let mut drawn = Vec::new();
+    for path in crate::scene_check::scene_files(root) {
+        match Scene::load(&path) {
+            Ok(scene) => {
+                scene.walk(|_, e| written(e));
+                drawn.extend(resolve_for(&scene, &lib, 0.0, platform.into()).items);
+            }
+            Err(e) => warnings.push(format!("trim: models of this scene not checked: {e}")),
+        }
+    }
+    for item in drawn {
+        if let (Some((_, model)), Some(material)) = (&item.model, &item.material) {
+            wear(model, None, material);
+        }
+    }
+    worn
 }
 
 struct Image {
@@ -513,6 +619,17 @@ pub fn check_model(
     layouts: &[(String, TrimLayout)],
     forced: Option<&str>,
 ) -> Result<Vec<ModelTrim>, String> {
+    check_submeshes(path, opts, layouts, forced, None)
+}
+
+/// [`check_model`] of the submesh `only`, or of all of them.
+fn check_submeshes(
+    path: &Path,
+    opts: &ModelOptions,
+    layouts: &[(String, TrimLayout)],
+    forced: Option<&str>,
+    only: Option<usize>,
+) -> Result<Vec<ModelTrim>, String> {
     if layouts.is_empty() {
         return Ok(Vec::new());
     }
@@ -554,7 +671,8 @@ pub fn check_model(
     };
     // Triangles by the sheet they sample.
     let mut by_sheet: BTreeMap<(usize, usize), Vec<TrimTriangle>> = BTreeMap::new();
-    for (first, end, texture) in ranges {
+    let asked = ranges.into_iter().enumerate();
+    for (_, (first, end, texture)) in asked.filter(|r| only.is_none_or(|i| i == r.0)) {
         let found = match forced {
             Some((name, layout)) => {
                 let l = layouts.iter().position(|l| l.0 == *name).unwrap_or(0);

@@ -527,7 +527,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                     }
                     trim_swap::Pick::New(name, def) => {
                         let logical = format!("materials/{name}");
-                        lib.materials.insert(logical.clone(), def);
+                        lib.materials.insert(logical.clone(), *def);
                         cmds.push(Cmd::SaveMaterial(logical.clone()));
                         Some(logical)
                     }
@@ -573,8 +573,7 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
                                 .size(11.5)
                                 .color(c::TEXT_FAINT),
                         );
-                        let albedo = sheets.offered(def.texture.as_deref(), &sprite_names);
-                        if material_editor_on(ui, &mut def, &albedo, &sprite_names) {
+                        if material_editor_on(ui, &mut def, &sprite_names, sheets) {
                             lib.materials.insert(name.clone(), def.clone());
                             cmds.push(Cmd::SaveMaterial(name.clone()));
                         }
@@ -1790,7 +1789,7 @@ fn override_editor(
                     trim_swap::Pick::Material(name) => name,
                     trim_swap::Pick::New(name, def) => {
                         let logical = format!("materials/{name}");
-                        trim.new.push((logical.clone(), def));
+                        trim.new.push((logical.clone(), *def));
                         Some(logical)
                     }
                 };
@@ -1918,17 +1917,20 @@ fn material_slots(
 /// Material fields. Returns true on change.
 /// `textures`: sprite logical paths offered as material textures.
 pub fn material_editor(ui: &mut egui::Ui, def: &mut MaterialDef, textures: &[String]) -> bool {
-    material_editor_on(ui, def, textures, textures)
+    let none = trim_swap::Sheets { layouts: &[] };
+    material_editor_on(ui, def, textures, none)
 }
 
-/// [`material_editor`] whose `Texture` is picked among `albedo` alone (a trim
-/// sheet changes only to its layout's sheets).
-fn material_editor_on(
+/// [`material_editor`] in a project with trim layouts: the `Texture` of a
+/// sheet changes only to its layout's sheets, and takes the sheet's maps
+/// along.
+pub(crate) fn material_editor_on(
     ui: &mut egui::Ui,
     def: &mut MaterialDef,
-    albedo: &[String],
     textures: &[String],
+    sheets: trim_swap::Sheets,
 ) -> bool {
+    let albedo = sheets.offered(def.texture.as_deref(), textures);
     let mut changed = false;
     theme::prop(ui, "Tint", |ui| {
         changed |= theme::color_rgba(ui, &mut def.tint)
@@ -2082,10 +2084,11 @@ fn material_editor_on(
                     def.texture = None;
                     changed = true;
                 }
-                for t in albedo {
+                for t in &albedo {
                     let sel = def.texture.as_deref() == Some(t.as_str());
                     if ui.selectable_label(sel, t).clicked() && !sel {
-                        def.texture = Some(t.clone());
+                        let old = def.texture.clone();
+                        *def = sheets.on_sheet(std::mem::take(def), old.as_deref(), t);
                         changed = true;
                     }
                 }
@@ -2945,8 +2948,7 @@ fn material_asset(app: &mut App, ui: &mut egui::Ui, logical: &str) {
         let sheets = trim_swap::Sheets {
             layouts: &app.project.trims.clone(),
         };
-        let albedo = sheets.offered(def.texture.as_deref(), &sprite_names);
-        changed = material_editor_on(ui, &mut def, &albedo, &sprite_names);
+        changed = material_editor_on(ui, &mut def, &sprite_names, sheets);
         let kind_of = |path: &str| Some(app.project.sprites.get(path)?.kind);
         super::surface::kind_fixes(ui, &def, &kind_of, &mut app.cmds);
     });

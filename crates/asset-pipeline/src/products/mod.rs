@@ -48,6 +48,10 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
+///
+/// 2: a stored node's level of detail has its reach (issue #376).
+/// 4: merged clusters and proxies, a stored node's surface (issue #378). (3
+/// is the decals' number.)
 pub const PRODUCTS_VERSION: u32 = 4;
 
 /// Where a stage's meshes and side files come from.

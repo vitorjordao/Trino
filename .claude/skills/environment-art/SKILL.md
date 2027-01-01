@@ -93,7 +93,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |
 | Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |
-| Views of depth, normals, density in the game | No. Blender's `view_mode`; `TRINO_AO=mask` and `TRINO_SHADOWS=debug` in the scene player | #362 |
+| Views of depth, normals, density in the game | No. Blender's `view_mode`; `TRINO_SHADOWS=debug` with `scene shot`; `TRINO_AO=mask` in the scene player | #362 |
 | Grass, ivy, scattered plants, wind | No. Place models by hand | #374 |
 | Terrain | No. A ground mesh from Blender, cut in tiles | #375 |
 | Lighter copies for distance | `lod`: meshes **you** make, a hard switch; an impostor (`cargo xtask impostor`, no textures) | #376 |

@@ -27,11 +27,16 @@ found before you fix anything.
 
 | You need | Today |
 |---|---|
-| Only the shade, no color | `TRINO_AO=mask`, `TRINO_SHADOWS=debug` with the scene player; the Scene view's menus in the editor |
+| The sun's shadow in pink | `TRINO_SHADOWS=debug cargo xtask scene shot ..`; `off` takes it away |
+| The shade in corners alone | `TRINO_AO=mask` with the scene player (`scene shot` ignores it); the Scene view's AO menu in the editor |
 | Depth, normals, wire of a model | Blender: `view_mode("depth")`, `"normals"`, `"wire"` |
 | The game's own buffers (normals, depth, density, overdraw) | No (#362) |
 | The true colors of `materials: [..]` | The editor or the scene player; `scene shot` leaves them out |
 | A number for a length or a gap | `measure_tools.py`: `gap`, `section`, `distance`, in centimetres |
+
+The scene player has a window and takes no picture of itself. With no desktop, run it inside
+`gamescope --backend headless -W 1280 -H 720 -- <script>`, where the script starts the player in
+the background, waits, and calls `gamescopectl screenshot /full/path/x.png`.
 
 ## How to say it
 

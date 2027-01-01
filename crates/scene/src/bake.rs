@@ -5,16 +5,18 @@
 
 use trino_core::DrawFlags;
 use trino_core::scene::{
-    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CUTOFF_VERSION,
-    TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
-    TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC,
-    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
-    has_material, node_cutoff, node_liquid, node_surfaces, node_surfaces_with_cutoff, node_toon,
+    NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
+    TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
+    node_surfaces, node_surfaces_with_cutoff, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
-use crate::{Library, Scene, Target, resolve_for};
+use crate::{Library, Resolved, Scene, Target, resolve_for};
+use std::collections::BTreeMap;
 
 fn f32s(out: &mut Vec<u8>, v: &[f32]) {
     for x in v {
@@ -32,10 +34,72 @@ pub fn to_tscn(scene: &Scene, lib: &Library) -> (Vec<u8>, Vec<String>) {
     to_tscn_for(scene, lib, Target::Pc)
 }
 
+/// The tables of a v22 blob, by tag ([`trino_core::scene::BakedScene::chunk`]).
+/// The bake of a scene adds its own; another stage of a bake hands its ones to
+/// [`to_tscn_of`].
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
+pub struct Chunks(BTreeMap<[u8; 4], Vec<u8>>);
+
+impl Chunks {
+    /// Add (or replace) the chunk `tag`. An empty one is no chunk.
+    pub fn insert(&mut self, tag: [u8; 4], bytes: Vec<u8>) {
+        if bytes.is_empty() {
+            self.0.remove(&tag);
+        } else {
+            self.0.insert(tag, bytes);
+        }
+    }
+
+    pub fn get(&self, tag: [u8; 4]) -> Option<&[u8]> {
+        self.0.get(&tag).map(Vec::as_slice)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Every chunk, by tag.
+    pub fn iter(&self) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+        self.0.iter().map(|(tag, bytes)| (*tag, bytes.as_slice()))
+    }
+
+    /// Append the chunks and then their directory to the data table; returns
+    /// the directory's (offset, length).
+    fn write(&self, data: &mut Vec<u8>) -> (u32, u32) {
+        let mut directory = (self.0.len() as u32).to_le_bytes().to_vec();
+        for (tag, bytes) in &self.0 {
+            directory.extend_from_slice(tag);
+            directory.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            directory.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            data.extend_from_slice(bytes);
+        }
+        let at = (data.len() as u32, directory.len() as u32);
+        data.extend_from_slice(&directory);
+        at
+    }
+}
+
+impl FromIterator<([u8; 4], Vec<u8>)> for Chunks {
+    fn from_iter<I: IntoIterator<Item = ([u8; 4], Vec<u8>)>>(all: I) -> Self {
+        let mut chunks = Chunks::default();
+        for (tag, bytes) in all {
+            chunks.insert(tag, bytes);
+        }
+        chunks
+    }
+}
+
 /// [`to_tscn`] with `target`'s platform variants applied — what the asset
 /// bake of each platform writes.
 pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Vec<String>) {
     let resolved = resolve_for(scene, lib, 0.0, target);
+    to_tscn_of(scene, &resolved, &Chunks::default())
+}
+
+/// The blob of a scene already resolved (`resolve_for`, at time 0, and changed
+/// by its products, issue #381), with `chunks` beside the scene's own. Without
+/// any the blob is the one it always was; with one it is a v22 blob.
+pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u8>, Vec<String>) {
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
 
     // The props section (v11, issue #174): written only for a scene that
@@ -97,8 +161,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     let cutoff = items.iter().any(|it| has_cutoff(it));
     let liquid = items.iter().any(|it| has_liquid(it));
     let toon = items.iter().any(|it| has_toon(it));
+    // A chunk (v22) sits behind every pointer the layouts before it have.
+    let chunked = !chunks.is_empty();
     // The last two sit in v12's layout, and v16's holds it.
-    let v12 = surfaces.is_some()
+    let v12 = chunked
+        || surfaces.is_some()
         || material
         || texture
         || lights.is_some()
@@ -162,12 +229,16 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
         out.extend_from_slice(&[0; TSCN_ENV_SURFACES_BYTES]);
     }
     let lights_at = out.len();
-    if lights.is_some() || blocks || types || tables || cutoff || toon {
+    if lights.is_some() || blocks || types || tables || cutoff || toon || chunked {
         out.extend_from_slice(&[0; TSCN_ENV_LIGHTS_BYTES]);
     }
     let tables_at = out.len();
-    if tables || cutoff || toon {
+    if tables || cutoff || toon || chunked {
         out.extend_from_slice(&[0; TSCN_ENV_TABLES_BYTES]);
+    }
+    let chunks_at = out.len();
+    if chunked {
+        out.extend_from_slice(&[0; TSCN_ENV_CHUNKS_BYTES]);
     }
 
     let mut strings = Vec::new();
@@ -292,8 +363,11 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
             &[snd.map_or(0.0, |s| s.radius), snd.map_or(0.0, |s| s.volume)],
         );
         let (kind, a, b, half) = match item.vis {
-            Some(trino_core::VisVolume::Cell { half }) => (1u8, 0, 0, half),
-            Some(trino_core::VisVolume::Portal { half, a, b }) => (2, a, b, half),
+            Some(v) => {
+                let (a, b) = v.ends().unwrap_or((0, 0));
+                let kind = if v.is_cell() { 1u8 } else { 2 };
+                (kind | v.flags().0 << 4, a, b, v.half())
+            }
             None => (0, 0, 0, trino_core::Vec3::ZERO),
         };
         out.extend_from_slice(&[item.cell, kind, a, b]);
@@ -478,6 +552,12 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     if toon {
         version = TSCN_TOON_VERSION;
     }
+    if chunked {
+        version = TSCN_CHUNKS_VERSION;
+        let (at, len) = chunks.write(&mut strings);
+        out[chunks_at..chunks_at + 4].copy_from_slice(&at.to_le_bytes());
+        out[chunks_at + 4..chunks_at + 8].copy_from_slice(&len.to_le_bytes());
+    }
     out[4..6].copy_from_slice(&version.to_le_bytes());
     out.extend_from_slice(&strings);
     (out, warnings)
@@ -651,9 +731,8 @@ mod tests {
     #[test]
     fn lod_levels_bake_sorted_and_select_by_distance() {
         let mut scene = Scene::new("t");
-        scene
-            .entities
-            .push(Entity::new("tree").with_model(ModelComponent {
+        scene.entities.push(
+            Entity::new("tree").with_model(ModelComponent {
                 lod: vec![
                     crate::LodDef {
                         distance: 40.0,
@@ -665,9 +744,11 @@ mod tests {
                         path: Some("models/tree-far".into()),
                         ..Default::default()
                     },
-                ],
+                ]
+                .into(),
                 ..ModelComponent::new("models/tree")
-            }));
+            }),
+        );
         let (blob, _) = to_tscn(&scene, &Library::default());
         let blob: &'static [u8] = Box::leak(blob.into_boxed_slice());
         let n = BakedScene::parse(blob).unwrap().find("tree").unwrap();

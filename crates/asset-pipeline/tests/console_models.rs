@@ -222,7 +222,10 @@ fn bake_cost() {
         let t = Instant::now();
         let facts = platform_model_facts(&assets, Platform::N64);
         let again = ms(t);
-        assert!(facts.lods.len() >= made.facts.lods.len());
+        // The same facts either way, but for a model the image does not have.
+        for (name, levels) in made.facts.lods.iter().filter(|(_, l)| !l.is_empty()) {
+            assert_eq!(Some(levels), facts.lods.get(name), "{name}");
+        }
         println!(
             "round {round}: {} models in the N64's image and their facts {once:.0} ms; \
              the facts again, as each scene asked {again:.0} ms",

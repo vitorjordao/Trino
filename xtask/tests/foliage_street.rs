@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::bake_model_tmdl;
-use trino_core::foliage::Foliage;
+use trino_core::foliage::{Foliage, FoliageView};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::wind::Wind;
 use trino_core::{
@@ -285,4 +285,125 @@ fn the_plants_are_drawn_in_the_wind_as_the_cpu_reference_draws_them() {
         e.write_header().unwrap().write_image_data(rgba).unwrap();
     }
     diff.assert_within("the street");
+}
+
+/// Bare flat ground for the walk back.
+struct Flat;
+
+impl ScatterWorld for Flat {
+    fn ground(&self, _x: f32, _z: f32, top: f32, bottom: f32) -> Option<Hit> {
+        (top >= 0.0 && bottom <= 0.0).then_some(Hit {
+            y: 0.0,
+            normal: Vec3::new(0.0, 1.0, 0.0),
+        })
+    }
+
+    fn keep_off(&self, _: Vec3, _: &[String], _: f32) -> bool {
+        false
+    }
+
+    fn indoors(&self, _: Vec3) -> bool {
+        false
+    }
+}
+
+/// Issue #374: walking back from a lawn shows no line. The camera zooms as
+/// it goes, so the lawn keeps its size on screen and every change in its
+/// coverage or colour is the detail's: none of it may come in a step.
+#[test]
+fn walking_back_from_a_lawn_changes_it_without_a_step() {
+    let path = rules_path("foliage/lawn").unwrap();
+    let text = std::fs::read_to_string(root().join(path)).unwrap();
+    let rules = FoliageRules::from_ron(&text).unwrap();
+    let area = Area::Box {
+        place: Mat34::IDENTITY,
+        size: [12.0, 2.0, 12.0],
+    };
+    let got = scatter(&rules, &area, 1.0, None, &Flat, usize::MAX).unwrap();
+    let blob = encode(&rules, &got.plants);
+    let foliage = Foliage::parse(&blob).unwrap();
+    let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Native)) {
+        Ok(r) => r,
+        Err(e) => {
+            assert!(std::env::var("TRINO_REQUIRE_GPU").is_err(), "{e}");
+            eprintln!("skipping: {e}");
+            return;
+        }
+    };
+    r.set_internal_size(320, 240);
+    let assets = root().join("assets");
+    let manifest = Manifest::load(&assets.join("manifest.toml")).unwrap();
+    for id in foliage.models() {
+        let decl = manifest
+            .models
+            .iter()
+            .find(|(name, _)| trino_core::asset_id(&format!("models/{name}")) == id.0)
+            .expect("a manifest model")
+            .1;
+        r.upload_mesh(
+            id,
+            bake_model_tmdl(&assets.join("shared").join(&decl.file)).unwrap(),
+        );
+    }
+    // The share of the middle of the screen that is plant, and its mean.
+    let seen = |r: &mut PcRenderer, metres: f32, thin: bool| {
+        // (The lawn is seen from 30 degrees up, as wide at every distance.)
+        let eye = Vec3::new(0.0, metres * 0.5, -metres * 0.866);
+        r.begin_frame(Color::BLACK);
+        r.set_camera(&Camera3 {
+            eye,
+            target: Vec3::ZERO,
+            fov_y: 2.0 * (4.0 / metres).atan(),
+            far: 500.0,
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&Light::DEFAULT);
+        let mut view = FoliageView::new(eye);
+        if !thin {
+            view.near = f32::MAX / 4.0;
+            view.far = f32::MAX / 2.0;
+        }
+        let plants = foliage.draw(r, &view);
+        r.end_frame();
+        let rgba = r.read_offscreen();
+        let (mut covered, mut sum) = (0u32, [0u32; 3]);
+        for p in rgba.chunks(4) {
+            if p[..3] != [0, 0, 0] {
+                covered += 1;
+                for (s, v) in sum.iter_mut().zip(p) {
+                    *s += u32::from(*v);
+                }
+            }
+        }
+        let share = covered as f32 / (320.0 * 240.0);
+        let mean = sum.map(|s| s as f32 / covered.max(1) as f32);
+        (plants, share, mean)
+    };
+    let mut before: Option<(f32, [f32; 3])> = None;
+    let (mut worst_share, mut worst_color) = (0.0f32, 0.0f32);
+    for step in 8..=65 {
+        let metres = step as f32;
+        let (plants, share, mean) = seen(&mut r, metres, true);
+        let (_, full, _) = seen(&mut r, metres, false);
+        // The share of what the whole lawn would cover.
+        let kept = share / full;
+        eprintln!(
+            "walk {metres:>4} m: {plants:>5} plants, covers {share:.3} of {full:.3}, colour \
+             {:.0} {:.0} {:.0}",
+            mean[0], mean[1], mean[2]
+        );
+        if let Some((was, colour)) = before {
+            worst_share = worst_share.max((kept - was).abs());
+            if plants > 0 && kept > 0.2 {
+                for (a, b) in mean.iter().zip(colour) {
+                    worst_color = worst_color.max((a - b).abs());
+                }
+            }
+        }
+        before = Some((kept, mean));
+    }
+    eprintln!("walk: worst step {worst_share:.3} of the coverage, {worst_color:.1}/255 of colour");
+    assert!(before.is_some_and(|(kept, _)| kept == 0.0), "past the end");
+    assert!(worst_share < 0.15, "a step of {worst_share} in coverage");
+    assert!(worst_color < 8.0, "a step of {worst_color}/255 in colour");
 }

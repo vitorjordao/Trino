@@ -21,6 +21,7 @@ use eframe::egui::{
 use eframe::egui_wgpu::RenderState;
 use trino_asset_pipeline::MeshData;
 use trino_asset_pipeline::particles::ParticlesDef;
+use trino_core::foliage::{Foliage, FoliageView};
 use trino_core::{
     Color, Fog, HwTier, Light, LodPick, Material, ModelId, ModelParams, QualityPreset,
     QualitySettings, Renderer, Shading, SpriteId, SpriteParams, Vec2 as TVec2, Vec3,
@@ -1351,6 +1352,29 @@ impl Viewport {
             };
             let item = flashing.as_ref().unwrap_or(item);
             item.draw_with(r, *id, &place(&item.matrix), &params, &access);
+        }
+        // The scene's plants (issue #374): thinned with distance in the Game
+        // view, as a game draws them; whole in the Scene view.
+        if *look == Look::Shaded
+            && let Some(o) = input.products
+        {
+            let eye = shot.camera.eye;
+            let view = match self.kind {
+                ViewKind::Game => {
+                    let q = self.quality_applied.filter(|_| self.profile.is_native());
+                    FoliageView::with_quality(eye, &q.unwrap_or(QualitySettings::HIGH))
+                }
+                ViewKind::Scene => FoliageView {
+                    near: f32::MAX / 4.0,
+                    far: f32::MAX / 2.0,
+                    ..FoliageView::new(eye)
+                },
+            };
+            for blob in &o.foliage {
+                if let Ok(foliage) = Foliage::parse(blob) {
+                    foliage.draw_under(r, &view, ortho.then_some(&rc.world));
+                }
+            }
         }
         // Glows (issue #64): halos where the previewed target has no bloom.
         for item in &input.resolved.items {

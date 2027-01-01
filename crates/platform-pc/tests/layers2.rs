@@ -348,11 +348,11 @@ impl Lit {
             Some(l) => {
                 let albedo = decoded(texel);
                 self.scene
-                    .linear_pixel(l, &self.panel, &hit, n, albedo, &shaded)
+                    .linear_pixel(l, &self.panel, &hit, n, albedo, &shaded, 1.0)
             }
             None => self
                 .scene
-                .base_pixel(&self.panel, &hit, n, n, texel, &shaded, false),
+                .base_pixel(&self.panel, &hit, n, n, texel, &shaded, false, 1.0),
         };
         out.map(|v| v * 255.0)
     }

@@ -484,10 +484,10 @@ impl Oracle {
         Some(match &self.scene.linear {
             Some(l) => self
                 .scene
-                .linear_pixel(l, &self.panel, &hit, nr, decoded(texel), &s),
+                .linear_pixel(l, &self.panel, &hit, nr, decoded(texel), &s, 1.0),
             None => self
                 .scene
-                .base_pixel(&self.panel, &hit, n, nr, texel, &s, false),
+                .base_pixel(&self.panel, &hit, n, nr, texel, &s, false, 1.0),
         })
     }
 

@@ -232,6 +232,16 @@ impl DrawItem {
             .is_some_and(|v| !v.is_cell() && v.flags().has(trino_core::VisFlags::STAND_IN))
     }
 
+    /// Whether its material, whole or a submesh's, blends layers by the
+    /// mesh's colors (`vertex_weights`): those colors are no look, so a painted
+    /// mask recolors nothing there on the PC and the Web.
+    pub fn colors_weigh_layers(&self) -> bool {
+        let weighs = |s: &Option<trino_core::Surface>| {
+            (s.as_ref().and_then(|s| s.layers.as_ref())).is_some_and(|l| l.vertex_weights)
+        };
+        weighs(&self.surface) || self.sets.iter().any(weighs)
+    }
+
     /// Whether this item becomes a game-side `SceneNode` (codegen, TSCN):
     /// 2D-only sprites stay in the editor.
     pub fn exported(&self) -> bool {

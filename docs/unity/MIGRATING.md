@@ -332,6 +332,11 @@ Then take each custom shader and ask, in this order:
    shader's UVs and masks once per placed piece and write them into the mesh and a
    texture ([#191](https://github.com/vitorjordao/Trino/issues/191)).
 
+Vertex painting on placed objects (Polybrush, a paint tool writing per instance) is the
+editor's brush (B in the Scene view) or `cargo xtask paint fill`: dirt, occlusion, wet and
+a palette entry per vertex of each placed instance, over the automatic masks
+(`auto_masks`), with the mesh shared (ADR 0128).
+
 In the study 8 of 16 shaders fell in the first group, 6 in the second and 2 in the third.
 
 ### 3.6 Light and post-processing

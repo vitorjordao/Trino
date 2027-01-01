@@ -55,6 +55,10 @@ fn fnv(b: &[u8]) -> u64 {
     })
 }
 
+/// What every node gained with painted masks (issue #372): compiled out on the
+/// consoles, `None` where a baked scene names the mask.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
+
 /// What main (88fe6c0c), before issue #381, bakes of
 /// `fixtures/products_main.scene.ron`: `(target, TSCN, exported Rust)`, FNV-1a.
 /// (A format change of TSCN or of the export moves them on purpose: print the
@@ -90,11 +94,13 @@ fn a_scene_without_products_bakes_the_same_bytes() {
         assert_eq!(fnv(&baked.0), tscn, "{target:?}: TSCN");
         assert_eq!(baked, to_tscn_for(&scene, &lib, target));
         let text = codegen::to_rust_of(&scene, &lib, &applied, target);
-        assert_eq!(fnv(text.0.as_bytes()), rust, "{target:?}: exported Rust");
+        let before = text.0.replace(MASK_LINES, "");
+        assert_eq!(fnv(before.as_bytes()), rust, "{target:?}: exported Rust");
     }
 }
 
-/// None of the repository's scenes asks for products.
+/// None of the repository's scenes asks for products, but the self-test's
+/// painted one.
 #[test]
 fn a_scene_without_the_fields_wants_no_products() {
     let root = repo();
@@ -103,9 +109,10 @@ fn a_scene_without_the_fields_wants_no_products() {
     assert!(!files.is_empty());
     for file in files {
         let scene = Scene::load(&file).unwrap();
+        let paints = file.ends_with("selftest-paint.scene.ron");
         for target in Target::EVERY {
             let resolved = resolve_for(&scene, &lib, 0.0, target);
-            assert!(!products::wanted(&resolved), "{}", file.display());
+            assert_eq!(products::wanted(&resolved), paints, "{}", file.display());
         }
     }
 }

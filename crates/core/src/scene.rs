@@ -527,9 +527,6 @@ pub struct NodeOpts<'a> {
     pub lod: LodStates<'a>,
     /// The maps of the materials ([`draw_nodes_surfaced`]).
     pub sets: crate::SurfaceSets<'a>,
-    /// Painted masks: (node, its blob), ascending by node. Reserved for the
-    /// painted instances of issue #372; nothing reads it yet.
-    pub masks: &'a [(u32, u32)],
 }
 
 impl NodeOpts<'_> {
@@ -539,7 +536,6 @@ impl NodeOpts<'_> {
             access: &NodeAccess::NONE,
             lod: LodStates::none(),
             sets: crate::SurfaceSets::NONE,
-            masks: &[],
         }
     }
 }
@@ -594,6 +590,12 @@ pub struct SceneNode {
     /// scene's lights (the exported `LIGHTS`, [`BakedScene::lights`]), 0 for
     /// most nodes ([`crate::SceneLights::of`]).
     pub light: u16,
+    /// A painted instance's mask (issue #372, ADR 0128): the blob the host
+    /// uploaded, drawn over `model` by every draw of the node on the PC and
+    /// the Web. The consoles' painted instance is a model of its own, so
+    /// their nodes have no such field. (Blob ids are hashes, never 0.)
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    pub mask: Option<core::num::NonZeroU32>,
 }
 
 /// Bytes of one submesh's surface in a [`SceneNode::surfaces`] block:
@@ -1331,6 +1333,7 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// | a material alpha cutoff on some node (with or without the rest) | v20 ([`TSCN_CUTOFF_VERSION`]) |
 /// | a toon surface on some node (with or without the rest) | v21 ([`TSCN_TOON_VERSION`]) |
 /// | a surface with maps on some node (with or without the rest) | v23 ([`TSCN_SURFACE_VERSION`]) |
+/// | a painted instance, its `PNTM` chunk (with or without the rest) | v25 ([`TSCN_PAINT_VERSION`]) |
 /// | plants (with or without the rest but levels of `lod: Auto`, which say v27) | v26 ([`TSCN_FOLIAGE_VERSION`]) |
 /// | levels of detail of `lod: Auto` on some node (with or without the rest) | v27 ([`TSCN_LODS_VERSION`]) |
 ///
@@ -1489,6 +1492,8 @@ pub const TSCN_ENV_LIGHTS_BYTES: usize = 8;
 pub const TSCN_ENV_V19_BYTES: usize = TSCN_ENV_V16_BYTES + TSCN_ENV_TABLES_BYTES;
 /// The version of a scene with a chunk directory (see [`TSCN_VERSION`]).
 pub const TSCN_CHUNKS_VERSION: u16 = 22;
+/// The version of a scene with painted masks, its `PNTM` chunk (issue #372).
+pub const TSCN_PAINT_VERSION: u16 = 25;
 /// The version of a scene with plants (see [`TSCN_VERSION`]).
 pub const TSCN_FOLIAGE_VERSION: u16 = 26;
 /// The chunk directory's (offset, length) in the environment (v22).
@@ -1685,8 +1690,11 @@ fn tscn_layout(bytes: &[u8]) -> Result<(usize, usize, usize), SceneError> {
     // without the scene directory's pointer and the surface sets'.
     let env = match version {
         // (v26 and v27 have the environment of the version before them: when one
-        // of v24 or v25 adds bytes to it, they have them too, at length 0.)
-        TSCN_SURFACE_VERSION | TSCN_FOLIAGE_VERSION | TSCN_LODS_VERSION => TSCN_ENV_V23_BYTES,
+        // of v24 or v25 adds bytes to it, they have them too, at length 0. v25
+        // adds a chunk, not bytes, so it has v23's.)
+        TSCN_SURFACE_VERSION | TSCN_PAINT_VERSION | TSCN_FOLIAGE_VERSION | TSCN_LODS_VERSION => {
+            TSCN_ENV_V23_BYTES
+        }
         TSCN_CHUNKS_VERSION => TSCN_ENV_V22_BYTES,
         TSCN_TABLES_VERSION..=TSCN_TOON_VERSION => TSCN_ENV_V19_BYTES,
         TSCN_LIGHTS_VERSION..=TSCN_TYPES_VERSION => TSCN_ENV_V16_BYTES,
@@ -2300,6 +2308,12 @@ impl BakedScene {
         tscn_chunk(self.bytes, self.env, self.strings, tag)
     }
 
+    /// The painted nodes (`PNTM`, v25, issue #372): (node, mask blob)
+    /// records for [`NodeOpts::masks`]; empty without one.
+    pub fn masks(&self) -> &'static [[u8; 8]] {
+        self.chunk(*b"PNTM").map_or(&[], |c| c.as_chunks().0)
+    }
+
     /// The blob's format version (8 to 27: the writer picks the lowest that
     /// holds the scene, see [`TSCN_VERSION`]).
     pub fn version(&self) -> u16 {
@@ -2678,6 +2692,8 @@ impl BakedScene {
             None
         };
         SceneNode {
+            #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+            mask: mask_of(self.masks(), i).and_then(core::num::NonZeroU32::new),
             surfaces,
             light: node_light(d, at),
             name,
@@ -2854,6 +2870,15 @@ pub fn draw_nodes_surfaced(
     draw_each::<false>(renderer, nodes, root, time, eye, view.visible, &mut opts);
 }
 
+/// The mask blob of node `node` among a `PNTM` chunk's records.
+pub fn mask_of(masks: &[[u8; 8]], node: usize) -> Option<u32> {
+    let word =
+        |r: &[u8; 8], at: usize| u32::from_le_bytes([r[at], r[at + 1], r[at + 2], r[at + 3]]);
+    let node = u32::try_from(node).ok()?;
+    let at = masks.binary_search_by_key(&node, |r| word(r, 0)).ok()?;
+    Some(word(&masks[at], 4))
+}
+
 /// [`draw_nodes_in`] with all it may be told: the accessibility settings, the
 /// materials' maps, and what each node drew last, so that levels of detail
 /// neither flicker on their border nor jump where the target can fade them
@@ -2953,6 +2978,10 @@ fn draw_each<const REMEMBER: bool>(
         }
         let placed = (&matrix, &params, plain, eye);
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if node.mask.is_some() {
+            renderer.set_draw_mask(node.mask.map(core::num::NonZeroU32::get));
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if let Some(f) = from {
             renderer.set_lod_fade(Some(f.fade(true)));
             node.draw_level(renderer, f.pick, f.level, sets, placed);
@@ -2964,6 +2993,10 @@ fn draw_each<const REMEMBER: bool>(
         #[cfg(not(any(target_os = "none", target_os = "horizon")))]
         if from.is_some() {
             renderer.set_lod_fade(None);
+        }
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        if node.mask.is_some() {
+            renderer.set_draw_mask(None);
         }
         if let Some(glow) = &node.glow {
             let at = Vec3::new(matrix.m[0][3], matrix.m[1][3], matrix.m[2][3]);
@@ -3059,6 +3092,7 @@ mod tests {
             access: None,
             surfaces: None,
             light: 0,
+            mask: None,
         },
         SceneNode {
             name: "spawn",
@@ -3083,6 +3117,7 @@ mod tests {
             access: None,
             surfaces: None,
             light: 0,
+            mask: None,
         },
     ];
 

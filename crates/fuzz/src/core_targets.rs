@@ -739,6 +739,19 @@ pub fn tpfx(data: &[u8]) {
     keep(sys.len());
 }
 
+/// TPNM: a painted instance's mask, and every vertex color under it.
+pub fn tpnm(data: &[u8]) {
+    let Some(mask) = trino_core::paint::MaskBlob::parse(data) else {
+        return;
+    };
+    for (model, surf) in mask.meshes() {
+        for surf in surf {
+            keep(trino_core::paint::painted_color([200; 4], *surf));
+        }
+        keep(model);
+    }
+}
+
 /// TIMP: every region, the view picked from a few angles, a draw.
 pub fn timp(data: &[u8]) {
     let Ok(imp) = trino_core::Impostor::parse(data) else {

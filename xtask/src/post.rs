@@ -783,12 +783,17 @@ pub fn shot_scenes(
         let mut resolved = trino_scene::resolve_for(scene, &lib, time, target);
         // The scene's products (issue #381), from the bake above.
         let mut foliage = Vec::new();
+        let mut masks = Vec::new();
         if trino_asset_pipeline::products::wanted(&resolved) {
             let made = shot_products(root, family, &resolved, &lib, target, label)?;
             for m in &made.models {
                 r.upload_mesh(m.id, m.tmdl.clone());
             }
-            trino_asset_pipeline::products::apply(&mut resolved, &made);
+            // (Painted instances, issue #372.)
+            for b in made.blobs.iter().filter(|b| b.format == "TPNM") {
+                r.upload_mask(b.id, &b.bytes);
+            }
+            masks = trino_asset_pipeline::products::apply_with_masks(&mut resolved, &made);
             foliage = made.blobs;
         }
         let env = &scene.environment;
@@ -846,7 +851,7 @@ pub fn shot_scenes(
                 r.set_water(time, &[]);
             }
             stats.glows = 0;
-            for item in &resolved.items {
+            for (index, item) in resolved.items.iter().enumerate() {
                 if through.is_some_and(|(from, c)| !item.shown_by(from, &c, &lib.model_bounds)) {
                     continue;
                 }
@@ -855,7 +860,9 @@ pub fn shot_scenes(
                 let scales = (r.lod_bias(), r.lod_view());
                 let now = item.lod_step(None, cam.eye, scales, false);
                 let access = trino_core::NodeAccess::NONE;
+                r.set_draw_mask(masks.get(index).copied().flatten());
                 item.draw_lod(&mut r, &now, &item.matrix, cam.eye, &item.params, &access);
+                r.set_draw_mask(None);
                 if let Some(g) = &item.glow {
                     let p = item.matrix.transform_point(trino_core::Vec3::ZERO);
                     stats.glows += trino_core::draw_glow(&mut r, g, p) as u32;

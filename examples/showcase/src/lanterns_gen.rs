@@ -95,6 +95,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-1",
@@ -135,6 +137,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-2",
@@ -175,6 +179,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-3",
@@ -215,6 +221,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-4",
@@ -255,6 +263,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-5",
@@ -295,6 +305,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-6",
@@ -335,6 +347,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-0-7",
@@ -375,6 +389,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-0",
@@ -415,6 +431,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-1",
@@ -455,6 +473,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-2",
@@ -495,6 +515,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-3",
@@ -535,6 +557,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-4",
@@ -575,6 +599,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-5",
@@ -615,6 +641,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-6",
@@ -655,6 +683,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-1-7",
@@ -695,6 +725,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-0",
@@ -735,6 +767,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-1",
@@ -775,6 +809,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-2",
@@ -815,6 +851,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-3",
@@ -855,6 +893,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-4",
@@ -895,6 +935,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-5",
@@ -935,6 +977,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-6",
@@ -975,6 +1019,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-2-7",
@@ -1015,6 +1061,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-0",
@@ -1055,6 +1103,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-1",
@@ -1095,6 +1145,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-2",
@@ -1135,6 +1187,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-3",
@@ -1175,6 +1229,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-4",
@@ -1215,6 +1271,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-5",
@@ -1255,6 +1313,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-6",
@@ -1295,6 +1355,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-3-7",
@@ -1335,6 +1397,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-0",
@@ -1375,6 +1439,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-1",
@@ -1415,6 +1481,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-2",
@@ -1455,6 +1523,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-3",
@@ -1495,6 +1565,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-4",
@@ -1535,6 +1607,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-5",
@@ -1575,6 +1649,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-6",
@@ -1615,6 +1691,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-4-7",
@@ -1655,6 +1733,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-0",
@@ -1695,6 +1775,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-1",
@@ -1735,6 +1817,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-2",
@@ -1775,6 +1859,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-3",
@@ -1815,6 +1901,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-4",
@@ -1855,6 +1943,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-5",
@@ -1895,6 +1985,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-6",
@@ -1935,6 +2027,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-5-7",
@@ -1975,6 +2069,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-0",
@@ -2015,6 +2111,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-1",
@@ -2055,6 +2153,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-2",
@@ -2095,6 +2195,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-3",
@@ -2135,6 +2237,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-4",
@@ -2175,6 +2279,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-5",
@@ -2215,6 +2321,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-6",
@@ -2255,6 +2363,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-6-7",
@@ -2295,6 +2405,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-0",
@@ -2335,6 +2447,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-1",
@@ -2375,6 +2489,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-2",
@@ -2415,6 +2531,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-3",
@@ -2455,6 +2573,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-4",
@@ -2495,6 +2615,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-5",
@@ -2535,6 +2657,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-6",
@@ -2575,6 +2699,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-7-7",
@@ -2615,6 +2741,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-0",
@@ -2655,6 +2783,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-1",
@@ -2695,6 +2825,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-2",
@@ -2735,6 +2867,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-3",
@@ -2775,6 +2909,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-4",
@@ -2815,6 +2951,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-5",
@@ -2855,6 +2993,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-6",
@@ -2895,6 +3035,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-8-7",
@@ -2935,6 +3077,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-0",
@@ -2975,6 +3119,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-1",
@@ -3015,6 +3161,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-2",
@@ -3055,6 +3203,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-3",
@@ -3095,6 +3245,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-4",
@@ -3135,6 +3287,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-5",
@@ -3175,6 +3329,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-6",
@@ -3215,6 +3371,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-9-7",
@@ -3255,6 +3413,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-0",
@@ -3295,6 +3455,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-1",
@@ -3335,6 +3497,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-2",
@@ -3375,6 +3539,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-3",
@@ -3415,6 +3581,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-4",
@@ -3455,6 +3623,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-5",
@@ -3495,6 +3665,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-6",
@@ -3535,6 +3707,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-10-7",
@@ -3575,6 +3749,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-0",
@@ -3615,6 +3791,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-1",
@@ -3655,6 +3833,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-2",
@@ -3695,6 +3875,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-3",
@@ -3735,6 +3917,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-4",
@@ -3775,6 +3959,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-5",
@@ -3815,6 +4001,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-6",
@@ -3855,6 +4043,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-11-7",
@@ -3895,6 +4085,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-0",
@@ -3935,6 +4127,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-1",
@@ -3975,6 +4169,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-2",
@@ -4015,6 +4211,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-3",
@@ -4055,6 +4253,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-4",
@@ -4095,6 +4295,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-5",
@@ -4135,6 +4337,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-6",
@@ -4175,6 +4379,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-12-7",
@@ -4215,6 +4421,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-0",
@@ -4255,6 +4463,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-1",
@@ -4295,6 +4505,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-2",
@@ -4335,6 +4547,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-3",
@@ -4375,6 +4589,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-4",
@@ -4415,6 +4631,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-5",
@@ -4455,6 +4673,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-6",
@@ -4495,6 +4715,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-13-7",
@@ -4535,6 +4757,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-0",
@@ -4575,6 +4799,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-1",
@@ -4615,6 +4841,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-2",
@@ -4655,6 +4883,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-3",
@@ -4695,6 +4925,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-4",
@@ -4735,6 +4967,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-5",
@@ -4775,6 +5009,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-6",
@@ -4815,6 +5051,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-14-7",
@@ -4855,6 +5093,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-0",
@@ -4895,6 +5135,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-1",
@@ -4935,6 +5177,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-2",
@@ -4975,6 +5219,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-3",
@@ -5015,6 +5261,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-4",
@@ -5055,6 +5303,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-5",
@@ -5095,6 +5345,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-6",
@@ -5135,6 +5387,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "ground-15-7",
@@ -5175,6 +5429,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "pillar",
@@ -5215,6 +5471,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "rock",
@@ -5255,6 +5513,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-0",
@@ -5295,6 +5555,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-0",
@@ -5335,6 +5597,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 1,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-1",
@@ -5375,6 +5639,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-1",
@@ -5415,6 +5681,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 2,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-2",
@@ -5455,6 +5723,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-2",
@@ -5495,6 +5765,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 3,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-3",
@@ -5535,6 +5807,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-3",
@@ -5575,6 +5849,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 4,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-4",
@@ -5615,6 +5891,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-4",
@@ -5655,6 +5933,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 5,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-5",
@@ -5695,6 +5975,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-5",
@@ -5735,6 +6017,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 6,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-6",
@@ -5775,6 +6059,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-6",
@@ -5815,6 +6101,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 7,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-7",
@@ -5855,6 +6143,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-7",
@@ -5895,6 +6185,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 8,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-8",
@@ -5935,6 +6227,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-8",
@@ -5975,6 +6269,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 9,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-9",
@@ -6015,6 +6311,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-9",
@@ -6055,6 +6353,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 10,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-10",
@@ -6095,6 +6395,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-10",
@@ -6135,6 +6437,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 11,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-11",
@@ -6175,6 +6479,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-11",
@@ -6215,6 +6521,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 12,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-12",
@@ -6255,6 +6563,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-12",
@@ -6295,6 +6605,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 13,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-13",
@@ -6335,6 +6647,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-13",
@@ -6375,6 +6689,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 14,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-14",
@@ -6415,6 +6731,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-14",
@@ -6455,6 +6773,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 15,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-15",
@@ -6495,6 +6815,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-15",
@@ -6535,6 +6857,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 16,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-16",
@@ -6575,6 +6899,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-16",
@@ -6615,6 +6941,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 17,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-17",
@@ -6655,6 +6983,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-17",
@@ -6695,6 +7025,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 18,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "post-18",
@@ -6735,6 +7067,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 0,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "lantern-18",
@@ -6775,6 +7109,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 19,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
     SceneNode {
         name: "moonbeam",
@@ -6815,6 +7151,8 @@ pub static NODES: &[SceneNode] = &[
         access: None,
         surfaces: None,
         light: 20,
+        #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+        mask: None,
     },
 ];
 

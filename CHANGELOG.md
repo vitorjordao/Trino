@@ -8,6 +8,11 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### Has to change
 
+- **Scenes exported to Rust are written again** (PC and Web, ADR 0128, GitHub #372):
+  `SceneNode` and `Entity` have one more field, `mask`. Run `cargo xtask scene export` again;
+  code that builds either by hand on the PC or the Web adds `mask: None`. The consoles' structs
+  are as before.
+
 - **A loop that waits for the warm-up hangs a browser** (Web,
   [ADR 0113](docs/adr/0113-pipelines-at-first-use.md), GitHub #417). `precompile_status()` now
   moves only between the browser's tasks. A game that waits for it inside one frame, drawing or
@@ -335,6 +340,13 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **`Platform::load_group_first`**: a group asked ahead of the ones already waiting; a loader sets what it
   was reading aside and takes it up afterwards. A platform of your own keeps working (it loads in order).
 
+- **Painted masks per placed instance** ([ADR 0128](docs/adr/0128-painted-masks-per-instance.md),
+  GitHub #372). Dirt, occlusion, wet and a surface entry painted on one placed copy of a model: the
+  editor's brush (B in the Scene view), `cargo xtask paint fill|info|transfer`, or `auto_masks` on an
+  entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
+  copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
+  with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
+  with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

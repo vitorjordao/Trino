@@ -84,7 +84,9 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 - **Is it longer than about 10 m?** A segment repeated, with ends. Never one 50 m wall.
 - **Is it in two places?** One texture that repeats, or one model used twice. A unique
   texture is for what the player reads: a sign, a door.
-- **Is it dirt?** Vertex color first (free), then another texture, then a decal (a draw each).
+- **Is it dirt?** Vertex color in the model first (free, every copy alike), then masks on the
+  placed instance (`auto_masks`, `paint`) for what differs between copies, then another
+  texture, then a decal (a draw each).
 - **Hours** go first to the outline, then to value (light and dark), then to texture.
 
 ## What Trino does today, and what it does not
@@ -95,6 +97,7 @@ The full tables, with the reasons and the consoles: `references/decisions.md`.
 | Normal, roughness, occlusion maps | No. Model it, or paint the shade in the color | #365 |
 | Parallax, displaced edges | No. Model the edge | #366, #368 |
 | Layers of plaster over brick | `ModelParams::layers`, up to 3 textures by mask or vertex weight: **game code only**, PC and Web; the consoles draw the base | #188, #367 |
+| Dirt, damp or moss that differs between two copies of a model | **Yes**: `auto_masks` from the surroundings and `paint` per placed instance (`cargo xtask paint fill`, the editor's brush, B); vertices only; a draw each on the PC and the Web, a model copy on a console (`scene-authoring`) | — |
 | A mark over any shape | `decal: true` draws a mesh that **already lies in the surface**; nothing is projected | #373 |
 | Kit parts with sockets, a kit check | No. Prefabs, snapping and your own measures | #370 |
 | Pixels per metre, measured | No. Compute it (`references/stages.md`, stage 5) | #363 |

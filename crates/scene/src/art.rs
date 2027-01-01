@@ -579,6 +579,10 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
             say("`paint` names no file".into());
         } else if path.ends_with(".tpnt") {
             say(format!("`paint` is written without `.tpnt`: `{path}`"));
+        } else if !["paint/", "assets/"].iter().any(|d| path.starts_with(d)) {
+            say(format!(
+                "`paint` is not under `paint/` or `assets/`, which the bake watches: `{path}`"
+            ));
         }
     }
     for m in &e.auto_masks {
@@ -690,4 +694,63 @@ pub(crate) fn problems_at(e: &Entity, lib: &Library, name: &str) -> Vec<String> 
         }
     }
     out
+}
+
+impl crate::Entity {
+    /// Name `path` as the paint of the drawn item `item` (issue #372), where
+    /// this entity (`own`, its name path) is what the scene writes: its own
+    /// `paint:`, or, for an instance, its override of that part.
+    pub fn set_paint(&mut self, own: &str, item: &str, path: &str) -> Result<(), String> {
+        match &mut self.prefab {
+            Some(instance) => {
+                let target = item.strip_prefix(own).unwrap_or(item);
+                let target = target.trim_start_matches('/');
+                match instance.overrides.iter_mut().find(|o| o.target == target) {
+                    Some(o) => o.paint = Some(path.to_string()),
+                    None => instance.overrides.push(crate::Override {
+                        target: target.to_string(),
+                        paint: Some(path.to_string()),
+                        ..crate::Override::default()
+                    }),
+                }
+            }
+            None if item == own => self.paint = Some(path.to_string()),
+            None => {
+                return Err(format!(
+                    "`{item}` is not written in the scene: add `paint: Some(\"{path}\")` where \
+                     it is"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+impl crate::Scene {
+    /// Every `paint:` line written in the scene, on entities and on their
+    /// prefab overrides, with the entity's index path.
+    pub fn paint_lines(&self) -> Vec<(Vec<usize>, &str)> {
+        fn walk<'a>(
+            entities: &'a [crate::Entity],
+            at: &mut Vec<usize>,
+            out: &mut Vec<(Vec<usize>, &'a str)>,
+        ) {
+            for (i, e) in entities.iter().enumerate() {
+                at.push(i);
+                let overrides = e.prefab.iter().flat_map(|p| &p.overrides);
+                for path in e
+                    .paint
+                    .iter()
+                    .chain(overrides.filter_map(|o| o.paint.as_ref()))
+                {
+                    out.push((at.clone(), path.as_str()));
+                }
+                walk(&e.children, at, out);
+                at.pop();
+            }
+        }
+        let mut out = Vec::new();
+        walk(&self.entities, &mut Vec::new(), &mut out);
+        out
+    }
 }

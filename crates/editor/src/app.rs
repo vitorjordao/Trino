@@ -881,6 +881,9 @@ const STORY_SOURCES: [(&str, bool); 3] = [
 /// from outside `scenes/`), with its subfolders when `true`. It owns the
 /// watcher.
 pub(crate) type WatchFolder = Box<dyn FnMut(&Path, bool) -> bool>;
+/// A paint file written since a document's last save: what the save left and
+/// what the editor wrote since (`None`: no file).
+type Unsaved = (Option<Vec<u8>>, Option<Vec<u8>>);
 
 pub struct App {
     pub project: Project,
@@ -1057,6 +1060,13 @@ pub struct App {
     /// Last known text per watched file — our own writes and what we
     /// loaded (echo guard + "did the content actually change" filter).
     written: std::collections::HashMap<PathBuf, String>,
+    /// What the brush last wrote in each paint file, by its path from the
+    /// project (`None`: taken away), and the content whose paint folders are
+    /// followed.
+    painted: std::collections::HashMap<String, Option<Vec<u8>>>,
+    /// Per document, the paint files written since its last save.
+    unsaved_paint: BTreeMap<PathBuf, BTreeMap<String, Unsaved>>,
+    painted_of: Option<crate::kept::Content>,
     /// The window was asked for the clipboard: what for, and in which pass.
     pasting: Option<(PasteTo, u64)>,
     /// What the Inspector keeps of the whole selection.
@@ -1662,6 +1672,9 @@ impl App {
             }),
             watched,
             written: Default::default(),
+            painted: Default::default(),
+            unsaved_paint: Default::default(),
+            painted_of: None,
             pasting: None,
             watch: Default::default(),
             frames: 0,
@@ -2021,21 +2034,31 @@ impl App {
 
     /// The products (issue #381) `kind`'s view draws, made for what it shows.
     pub(crate) fn keep_products(&mut self, ctx: &egui::Context, kind: ViewKind) {
-        let (i, target, content, resolved) = match kind {
-            ViewKind::Scene => (
-                0,
-                trino_scene::Target::Pc,
-                self.kept.content(),
-                &self.resolved,
-            ),
+        let (i, target, content) = match kind {
+            ViewKind::Scene => (0, trino_scene::Target::Pc, self.kept.content()),
             ViewKind::Game => {
                 let kept = match self.game_is_pc {
                     true => &self.kept,
                     false => &self.kept_game,
                 };
-                let target = self.game_view.target();
-                (1, target, kept.content(), &self.resolved_game)
+                (1, self.game_view.target(), kept.content())
             }
+        };
+        // A paint folder made while the editor is open (`xtask paint`, an
+        // agent) is followed from the scene that names it.
+        if self.painted_of != Some(content) {
+            self.painted_of = Some(content);
+            let paints: Vec<PathBuf> = (self.resolved.items.iter())
+                .filter_map(|i| i.art.as_ref()?.paint.as_ref())
+                .map(|p| PathBuf::from(format!("{p}.tpnt")))
+                .collect();
+            for file in paints {
+                self.follow_folder(&file);
+            }
+        }
+        let resolved = match kind {
+            ViewKind::Scene => &self.resolved,
+            ViewKind::Game => &self.resolved_game,
         };
         let (project, lib, doc) = (&self.project, &self.lib, &self.doc);
         let said = self.products[i].frame(ctx, doc.id(), content, resolved, target, || {
@@ -2314,13 +2337,14 @@ impl App {
             self.log.warn(gone);
         }
         let now = std::fs::read_to_string(&file).ok();
-        self.doc.commit_with(crate::doc::Beside {
-            logical: logical.clone(),
-            file,
-            was,
-            now,
-            known: known.map(Box::new),
-        });
+        self.doc
+            .commit_with(crate::doc::Beside::Prefab(crate::doc::PrefabBeside {
+                logical: logical.clone(),
+                file,
+                was,
+                now,
+                known: known.map(Box::new),
+            }));
         for s in given.stale {
             self.log.warn(format!("dropped stale override `{s}`"));
         }
@@ -2350,8 +2374,10 @@ impl App {
         // (The step brought its own selection: the parts it names are those at
         // its paths.)
         self.parts.forget_names(self.doc.id());
-        let Some(beside) = self.doc.take_asked() else {
-            return;
+        let beside = match self.doc.take_asked() {
+            Some(crate::doc::Beside::Prefab(beside)) => beside,
+            Some(crate::doc::Beside::Paint(files)) => return self.turn_paint(files),
+            None => return,
         };
         let logical = beside.logical;
         let file = beside.file.clone();
@@ -2386,6 +2412,129 @@ impl App {
                 format!("{logical} stays as it is, only the scene changed: {why}"),
             ),
         }
+    }
+
+    /// A brush stroke (issue #372): its files written and its entities named
+    /// in the scene, as one step of undo.
+    fn paint(&mut self, files: Vec<crate::tools::brush::PaintedFile>) {
+        // An edit in flight is its own step.
+        self.doc.commit(true);
+        let mut written = Vec::new();
+        let mut refused = false;
+        for f in files {
+            // Someone else (an agent, `paint fill`) may have written the file
+            // since the press: what they wrote is not painted over.
+            let file = self.project.root.join(format!("{}.tpnt", f.path));
+            if std::fs::read(file).ok() != f.was {
+                let why = format!(
+                    "{}.tpnt changed while you painted: your stroke on `{}` is not written; \
+                     paint it again",
+                    f.path, f.item
+                );
+                self.log.toast(Level::Warn, why);
+                refused = true;
+                continue;
+            }
+            if !f.named {
+                let owner = self.doc.scene.draw_name(&f.owner).unwrap_or_default();
+                let named = match self.doc.scene.get_mut(&f.owner) {
+                    Some(entity) => entity.set_paint(&owner, &f.item, &f.path),
+                    None => Err(format!("`{}` is no entity of this scene", f.item)),
+                };
+                if let Err(e) = named {
+                    self.log.toast(Level::Error, e);
+                    continue;
+                }
+            }
+            if let Err(e) = self.write_paint(&f.path, Some(&f.now)) {
+                self.log.toast(Level::Error, e);
+                continue;
+            }
+            self.note_paint(&f.path, f.was.clone(), Some(f.now.clone()));
+            written.push(crate::doc::PaintBeside {
+                path: f.path,
+                was: f.was,
+                now: Some(f.now),
+            });
+        }
+        if !written.is_empty() {
+            self.doc.commit_beside(crate::doc::Beside::Paint(written));
+        }
+        if refused {
+            // The view shows what the file has, not the stroke.
+            self.scene_view.brush.forget();
+            for shown in &mut self.products {
+                shown.stale();
+            }
+        }
+    }
+
+    /// An undone or redone stroke: its files as they were.
+    fn turn_paint(&mut self, files: Vec<crate::doc::PaintBeside>) {
+        self.scene_view.brush.forget();
+        for f in files {
+            let there = std::fs::read(self.project.root.join(format!("{}.tpnt", f.path))).ok();
+            if there != f.now {
+                let why = format!("{}.tpnt changed since: it stays", f.path);
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            match self.write_paint(&f.path, f.was.as_deref()) {
+                Ok(()) => self.note_paint(&f.path, f.now, f.was),
+                Err(e) => self.log.toast(Level::Error, e),
+            }
+        }
+    }
+
+    /// The document in front wrote a paint file: `before` is what its last
+    /// save left there, unless it wrote the file already.
+    fn note_paint(&mut self, path: &str, before: Option<Vec<u8>>, now: Option<Vec<u8>>) {
+        let of = self.unsaved_paint.entry(self.doc.path.clone()).or_default();
+        let entry = of.entry(path.to_string());
+        entry.or_insert((before, None)).1 = now;
+    }
+
+    /// The paint files of the document at `doc` go back to what its last save
+    /// left, each that still has what the editor wrote. The ones that moved.
+    fn discard_paint(&mut self, doc: &Path) -> Vec<crate::doc::PaintBeside> {
+        let mut moved = Vec::new();
+        let files = self.unsaved_paint.remove(doc).unwrap_or_default();
+        for (path, (saved, ours)) in files {
+            if saved == ours {
+                continue;
+            }
+            let there = std::fs::read(self.project.root.join(format!("{path}.tpnt"))).ok();
+            if there != ours {
+                let why = format!("{path}.tpnt changed since: it stays");
+                self.log.toast(Level::Warn, why);
+                continue;
+            }
+            match self.write_paint(&path, saved.as_deref()) {
+                Ok(()) => moved.push(crate::doc::PaintBeside {
+                    path,
+                    was: ours,
+                    now: saved,
+                }),
+                Err(e) => self.log.toast(Level::Error, e),
+            }
+        }
+        if !moved.is_empty() {
+            self.scene_view.brush.forget();
+        }
+        moved
+    }
+
+    /// Write (or take away) a paint file of the editor's own: the products
+    /// follow it, and its watcher says nothing of it.
+    fn write_paint(&mut self, path: &str, bytes: Option<&[u8]>) -> Result<(), String> {
+        crate::tools::brush::write(&self.project.root, path, bytes)?;
+        let file = format!("{path}.tpnt");
+        self.painted.insert(file.clone(), bytes.map(<[u8]>::to_vec));
+        self.follow_folder(Path::new(&file));
+        for shown in &mut self.products {
+            shown.stale();
+        }
+        Ok(())
     }
 
     /// The logical path of a new prefab called `name`.
@@ -2522,6 +2671,26 @@ impl App {
         );
     }
 
+    /// Follow `folder`'s files, once.
+    fn watch_dir(&mut self, folder: PathBuf) {
+        if self.watched.folders.contains(&folder) {
+            return;
+        }
+        if !(self.watch_folder)(&folder, false) {
+            self.log.warn(format!("cannot watch {}", folder.display()));
+        }
+        self.watched.folders.push(folder);
+    }
+
+    /// Follow the folder `file` is in, if it is there and not followed.
+    fn follow_folder(&mut self, file: &Path) {
+        if let Some(folder) = crate::scenes::folder_to_watch(file, &self.watched)
+            && folder.is_dir()
+        {
+            self.watch_dir(folder);
+        }
+    }
+
     fn sync_files(&mut self) {
         // A scene opened from outside `scenes/` (found by Open Scene in
         // `docs/`, say) follows its file like any other.
@@ -2532,13 +2701,7 @@ impl App {
             .filter_map(|p| crate::scenes::folder_to_watch(p, &self.watched))
             .collect();
         for folder in folders {
-            if self.watched.folders.contains(&folder) {
-                continue;
-            }
-            if !(self.watch_folder)(&folder, false) {
-                self.log.warn(format!("cannot watch {}", folder.display()));
-            }
-            self.watched.folders.push(folder);
+            self.watch_dir(folder);
         }
         // A project's first story: there was no `stories/` to watch at the
         // start (a game project gets no stray folder).
@@ -2647,6 +2810,13 @@ impl App {
         let mut level_checked = false;
         for abs in paths {
             let p = relative_to(&abs, &cwd, &cwd_canon);
+            // (The brush's own paint, which the products follow already.)
+            let file = p.to_string_lossy().replace('\\', "/");
+            if let Some(wrote) = self.painted.get(&file)
+                && *wrote == std::fs::read(&p).ok()
+            {
+                continue;
+            }
             let text = std::fs::read_to_string(&p).ok();
             if let Some(t) = &text
                 && self.written.get(&p) == Some(t)
@@ -3943,6 +4113,12 @@ impl App {
                     .revert(text.clone())
                     .map_err(|e| format!("{}: {e}", path.display()))?;
                 self.written.insert(path.clone(), text);
+                // The strokes since the save go with the edits, and come back
+                // with them.
+                let strokes = self.discard_paint(&path);
+                if !strokes.is_empty() {
+                    self.doc.amend_beside(crate::doc::Beside::Paint(strokes));
+                }
                 for why in self.doc.broken_parts() {
                     self.log.toast(Level::Error, why);
                 }
@@ -4270,6 +4446,7 @@ impl App {
     /// Bring `doc` to front: the scene that was there stays open in its
     /// tab, with its edits and its Scene view.
     pub(crate) fn show_scene(&mut self, doc: Doc) {
+        self.unsaved_paint.remove(&doc.path);
         let old = std::mem::replace(&mut self.doc, doc);
         let leaving = old.path.clone();
         self.open_docs.push(old);
@@ -4351,6 +4528,10 @@ impl App {
                 }
             }
         }
+        if failed.is_none() {
+            // (A stroke on an entity the scene names leaves it clean.)
+            self.unsaved_paint.clear();
+        }
         if !saved.is_empty() {
             self.check_files(saved);
         }
@@ -4406,6 +4587,7 @@ impl App {
         }
         wrote.extend(written.iter().map(|w| w.file.clone()));
         self.note_written(written);
+        self.unsaved_paint.remove(path);
         Ok(())
     }
 
@@ -6569,7 +6751,19 @@ impl App {
                     self.log.toast(Level::Error, e);
                 }
             },
-            Some(false) => self.leave_now(ctx, to),
+            Some(false) => {
+                let discarded: Vec<PathBuf> = match (to, tab) {
+                    (Leave::Tab, Some(i)) => vec![self.open_docs[i].path.clone()],
+                    _ => {
+                        let unsaved = self.docs().filter(|d| d.dirty());
+                        unsaved.map(|d| d.path.clone()).collect()
+                    }
+                };
+                for doc in discarded {
+                    self.discard_paint(&doc);
+                }
+                self.leave_now(ctx, to)
+            }
             None if cancel => {
                 self.closing = None;
                 self.closing_tab = None;
@@ -6806,7 +7000,12 @@ impl App {
                 if plain(key) {
                     self.scene_view.gizmo = mode;
                     self.scene_view.hand = false;
+                    self.scene_view.brush.on = false;
                 }
+            }
+            if plain(Key::B) {
+                self.scene_view.brush.on = !self.scene_view.brush.on;
+                self.scene_view.hand = false;
             }
             // Unity's: the pivot, and what the axes are.
             if plain(Key::Z) {
@@ -8061,6 +8260,7 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
                 }
             }
             ViewAction::SetShape(edit) => edit.apply(&mut app.doc.scene),
+            ViewAction::Paint(files) => app.paint(files),
             ViewAction::SaveSnapSteps => app.save_snap_steps(),
             ViewAction::Drop(payload, at) => app.cmds.push(Cmd::AddAsset(payload, Some(at))),
             ViewAction::KitPointer(from, dir) => {
@@ -8086,6 +8286,9 @@ fn view_tab(app: &mut App, ui: &mut egui::Ui, kind: ViewKind) {
             ViewAction::SaveRecording(bytes) => app.save_recording(&bytes),
             ViewAction::ReplayFile(path) => app.replay_here(&path),
         }
+    }
+    for said in std::mem::take(&mut app.scene_view.brush.said) {
+        app.log.toast(Level::Warn, said);
     }
 }
 

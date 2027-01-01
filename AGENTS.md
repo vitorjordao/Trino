@@ -2815,6 +2815,12 @@ cargo test --workspace
 
 ## Pitfalls
 
+- **A file the editor writes at a gesture, beside a document saved later, needs its undo at
+  discard** (paint, #372): Don't Save and Revert put the `.tpnt` files back
+  (`App::unsaved_paint`), and a file written since the gesture started is never written over.
+- **A path made from names is not one owner's** (#372): duplicates, renames and `a/b` versus
+  `a.b` share it. Check who else names a file before writing to it (`paint::instance_path`).
+
 - **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
   `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
@@ -2895,6 +2901,25 @@ cargo test --workspace
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge
   per-part materials there.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **Painted masks per placed instance (2027-01-01, ADR 0128, #372, skill
+  `scene-authoring`):** palette entry, dirt, occlusion and wet per vertex of each placed
+  instance, the mesh shared.
+  - **Data:** `paint/<scene>/<entity>.tpnt` named by the entity's `paint:` line, tied to
+    the mesh by a hash; a changed model takes its paint by nearest point and says what was
+    lost. `auto_masks: [Ground(..), Occlusion(..), Wet(..), Moss(..)]` come from the placed
+    scene at the bake; paint goes over them.
+  - **Targets:** PC/Web a `TPNM` mask per instance (`PNTM`, TSCN v25,
+    `Renderer::set_draw_mask`); consoles a recolored copy of the model per distinct mask,
+    counted by `scene check`.
+  - **Tools:** `cargo xtask paint fill|info|transfer [--json]`; the editor's brush (B in
+    the Scene view: one undo step a stroke, every selected instance, `doc::Beside::Paint`).
+  - **Tests:** `crates/asset-pipeline/tests/paint{,_stage}.rs`, the editor's
+    `ui_tests_paint`, the `painted masks` self-test step (`scenes/selftest-paint`).
+  - The mask rides on `SceneNode`/`Entity` (a host-only field, `mask`): code that exports
+    scenes is written again (`cargo xtask scene export`).
 - **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
   below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
   models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
@@ -2906,6 +2931,12 @@ cargo test --workspace
   `docs/ENVIRONMENT_ART.md`. It names no feature that does not exist; the issue that adds one
   (#365–#377) updates the skill's "What Trino does today" table in the same PR.
 
+- **A painted instance is its own draw on the PC and the Web** (ADR 0128 §5): the GPU mesh
+  pipelines use all 16 vertex attributes, so a mask recolors the vertices on the CPU T&L
+  (`PcGpuReject::Painted`) until the palette's shader binds the second stream.
+- **Paint files are tied to the baked mesh's vertex order.** A bake change that reorders
+  vertices moves every file through the transfer by place; a lossy one fails the PC bake
+  until `cargo xtask paint transfer`.
 - **Every Blender tool is `exec`'d into one namespace:** two files of `tools/blender/` that
   define the same top-level name replace each other silently (`_regions` in the hair and the
   face tools left a character bald). Prefix private helpers with the tool's name.

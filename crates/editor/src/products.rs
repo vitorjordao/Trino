@@ -30,6 +30,12 @@ pub struct Overlay {
     pub models: Vec<GenModel>,
     /// The `TFOL` blobs of the scene's plants, which no item draws.
     pub foliage: Vec<Vec<u8>>,
+    /// The painted mask an item draws over its model, by item (issue #372).
+    pub masks: BTreeMap<usize, u32>,
+    /// The mask of each of [`Overlay::extra`].
+    pub extra_masks: Vec<Option<u32>>,
+    /// The masks' blobs, to upload.
+    pub mask_blobs: Vec<(u32, Vec<u8>)>,
     /// What the bake would refuse.
     pub problems: Vec<String>,
 }
@@ -39,6 +45,7 @@ impl Overlay {
     fn new(resolved: &Resolved, made: Products) -> Overlay {
         let mut hidden = BTreeSet::new();
         let mut extra = Vec::new();
+        let mut masks = BTreeMap::new();
         for (index, edit) in &made.edits {
             let i = *index as usize;
             let Some(item) = resolved.items.get(i) else {
@@ -58,19 +65,29 @@ impl Overlay {
                     hidden.insert(i);
                     extra.push(item);
                 }
-                // (The masks are the painting lane's to draw.)
-                Edit::Mask { .. } => {}
+                Edit::Mask { blob } => {
+                    if let Some(b) = made.blobs.get(*blob) {
+                        masks.insert(i, b.id);
+                    }
+                }
             }
         }
         let mut nodes = Resolved::default();
-        products::apply(
+        let node_masks = products::apply_with_masks(
             &mut nodes,
             &Products {
                 edits: Vec::new(),
                 ..made.clone()
             },
         );
+        // (A replaced item's copy has its colors in its vertices.)
+        let mut extra_masks = vec![None; extra.len()];
+        extra_masks.extend(node_masks);
         extra.append(&mut nodes.items);
+        let mask_blobs = (made.blobs.iter())
+            .filter(|b| b.format == "TPNM")
+            .map(|b| (b.id, b.bytes.clone()))
+            .collect();
         Overlay {
             key: made.key,
             hidden,
@@ -82,6 +99,9 @@ impl Overlay {
                 .filter(|b| b.format == "TFOL")
                 .map(|b| b.bytes)
                 .collect(),
+            masks,
+            extra_masks,
+            mask_blobs,
             problems: made.problems.into_iter().map(|p| p.message).collect(),
         }
     }
@@ -143,7 +163,11 @@ impl Work {
 /// A view's products: made on a thread, the originals drawn until they come.
 #[derive(Default)]
 pub struct Shown {
-    job: Later<(Target, Option<Overlay>)>,
+    job: Later<(Target, u64, Option<Overlay>)>,
+    /// A file the products read changed with no change to the scene: what is
+    /// shown stays until the new ones come. And the count of such changes.
+    stale: bool,
+    changes: u64,
     /// What runs is of, and what stops it.
     running: Option<((Content, Target), Arc<AtomicBool>)>,
     /// The content and target the overlay is of: its item indices say
@@ -168,6 +192,15 @@ impl Shown {
         }
     }
 
+    /// A file the products read was written (a paint file): make them again,
+    /// drawing these until they come.
+    pub fn stale(&mut self) {
+        self.cancel(None);
+        self.running = None;
+        self.stale = true;
+        self.changes += 1;
+    }
+
     /// Follow the scene `resolved`, of `content`. `work` takes what the job
     /// needs, asked only when one starts. Gives the problems to say, when
     /// they are new ones.
@@ -188,32 +221,38 @@ impl Shown {
             self.said.clear();
         }
         let now = (content, target);
-        if self.have == Some(now) {
+        if self.have == Some(now) && !self.stale {
             return Vec::new();
         }
-        self.have = None;
-        self.overlay = None;
+        if self.have != Some(now) {
+            self.have = None;
+            self.overlay = None;
+        }
         self.cancel(Some(now));
         if !products::wanted(resolved) {
             self.have = Some(now);
+            self.overlay = None;
+            self.stale = false;
             self.said.clear();
             return Vec::new();
         }
         let mut started = None;
+        let changes = self.changes;
         let got = self.job.frame(ctx, content, None, || {
             let work = work();
             let stop = Arc::new(AtomicBool::new(false));
             started = Some(stop.clone());
-            move || (target, work.make(&stop))
+            move || (target, changes, work.make(&stop))
         });
         if let Some(stop) = started {
             self.running = Some((now, stop));
         }
-        let Some((of, (made_for, made))) = got else {
+        let Some((of, (made_for, before, made))) = got else {
             return Vec::new();
         };
         self.running = None;
-        let Some(overlay) = made.filter(|_| (of, made_for) == now) else {
+        let fresh = (of, made_for) == now && before == self.changes;
+        let Some(overlay) = made.filter(|_| fresh) else {
             // Of what was before: the next frame starts one of what is.
             ctx.request_repaint();
             return Vec::new();
@@ -221,6 +260,7 @@ impl Shown {
         let new = overlay.problems != self.said;
         self.said.clone_from(&overlay.problems);
         self.have = Some(now);
+        self.stale = false;
         self.overlay = Some(overlay);
         match new {
             true => self.said.clone(),

@@ -41,6 +41,7 @@ mod n64;
 mod net;
 mod old_street;
 mod package;
+mod paint;
 mod particles;
 mod pc_goldens;
 mod perf;
@@ -380,6 +381,8 @@ commands:
   art status|check|review|approve|reopen <name> [part] [--json]
                        model art plans under art/<name>/plan.ron: status,
                        gates, review notes and human approvals (issue #389)
+  paint fill <scene> <entity> --channel c --value v [--where w] [--json]   # an instance's masks (dirt, occlusion, wet, entry)
+  paint info|transfer <scene> [entity] [--json]   # what is painted; carry paint to a changed model
   face check [name..] [--platform p] [--dir <project>] [--json]
                        validate assets/art/<name>.face.ron: joints, sprites,
                        required names, clip events and N64 cell TMEM
@@ -859,6 +862,10 @@ fn main() -> ExitCode {
         (Some("foliage"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
             foliage::run(&project.root, &rest)
+        }
+        (Some("paint"), _) => {
+            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            paint::run(&project.root, &rest)
         }
         (Some("physics"), _) => {
             let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();

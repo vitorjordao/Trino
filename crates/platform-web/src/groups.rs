@@ -307,6 +307,7 @@ fn release(g: GroupId, renderer: &mut PcRenderer, audio: &mut WebAudio, groups: 
             }
             _ => {
                 renderer.remove_lut(trino_core::LutId(id));
+                renderer.remove_mask(id);
                 groups.blobs.remove(&id);
             }
         }

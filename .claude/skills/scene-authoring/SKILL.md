@@ -214,6 +214,56 @@ platforms: (
   `scene export|budget --platform n64_expanded|n3ds_new`. `scene check` resolves the
   tiers too (a tier-only model drawn on the base console fails it).
 
+## Painted masks (`paint`, `auto_masks`; ADR 0128)
+
+Two buildings of one model differ by their masks: four values per vertex of the placed
+instance (palette entry, dirt, occlusion, wet). The mesh stays shared.
+
+```ron
+(
+    name: "house-3",
+    model: Some((path: "models/house")),
+    // From the surroundings, at the bake, in this order.
+    auto_masks: [
+        Ground(height: 0.6),                  // dirt rising from the ground under it (see below)
+        Occlusion(strength: 0.5, distance: 1.0), // darker against neighbours
+        Wet(below: 0.3),                      // below a world height
+        Moss(up: 0.7, north: 0.3, strength: 0.6), // faces up and north (-Z)
+    ],
+    // Hand or agent paint, over them (without `.tpnt`).
+    paint: Some("paint/town/house-3"),
+)
+```
+
+Paint, then look:
+
+```text
+cargo xtask paint fill scenes/town.scene.ron house-3 --channel dirt --value 0.8 --where "y < 0.5"
+cargo xtask paint info scenes/town.scene.ron --json
+cargo xtask scene shot scenes/town.scene.ron --out target/shot.png
+cargo xtask scene check            # each console tier's memory with its painted copies
+```
+
+- `Ground` measures only from flat, solid items tagged `ground` or named `ground`,
+  `ground-*`, `ground_*` (any part of the name path): tag the street's paving, or the mask
+  gives nothing and `scene check` says so.
+- One `.tpnt` per instance: a copy of an entity (duplicate, a prefab placed twice) gets its
+  own file at the next stroke or `fill`. `paint:` must start with `paint/` or `assets/`.
+- A surface whose layers are weighed by vertex colors (`vertex_weights`) shows no paint on
+  the PC and the Web; palette `entry` paint changes no color without a palette.
+- `--channel entry|dirt|occlusion|wet`; `--value` 0..1 (`entry`: 0..15); `--where` compares
+  a world coordinate (`x`, `y`, `z`) of the vertex; `--cover` below 1 mixes with what is
+  under it. `fill` adds the `paint:` line itself (an override on a prefab instance).
+- Only vertices take paint: a wall of two triangles cannot have a dirt band. Add loops in
+  the model first (`blender-asset`, `arch_tools.loops`/`density`).
+- After a model changes: `cargo xtask paint transfer <scene> [entity] --dry-run`, read what
+  would be lost, then without `--dry-run`. A PC bake fails on a lossy change until then.
+- Consoles draw a recolored copy of the model per distinct mask. `platforms: (n64:
+  Some((masks: false)))` leaves that instance unpainted there.
+- **Paint or decal (#373)?** Paint for what follows a whole surface and needs no texture:
+  grime, damp, which surface entry a patch shows. A decal for a shape with an edge: a
+  sign, a crack, a stain, a poster.
+
 ## Gameplay components (all optional)
 
 ```ron

@@ -354,6 +354,17 @@ fn export_code(
         return Err(format!("{}: {}", input.display(), p.message));
     }
     products::apply(&mut resolved, &made);
+    let painted = (made.edits.iter())
+        .filter(|(_, e)| matches!(e, products::Edit::Mask { .. }))
+        .count();
+    if painted > 0 {
+        eprintln!(
+            "warning: {}: {painted} painted instance(s) draw unpainted from exported code on {}: \
+             only a baked scene ([scenes.*], TSCN) carries the masks there (ADR 0128)",
+            input.display(),
+            target.key()
+        );
+    }
     let (code, mut warnings) = codegen::to_rust_of(&scene, lib, &resolved, target);
     // (The PC's and the Web's plants are blobs, which code does not hold.)
     let areas = made.blobs.iter().filter(|b| b.format == "TFOL").count();
@@ -510,9 +521,12 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             .collect();
         let mut resolved = resolve_for(&scene, lib, 0.0, target);
         let screen = trino_scene::budget::screen_of(target, trino_core::Vec2::new(640.0, 480.0));
-        let row = |resolved: &Resolved, meshes: &std::collections::HashMap<u32, Vec<u8>>| {
-            let mut b = trino_scene::budget::estimate(
+        let row = |resolved: &Resolved,
+                   masks: &[Option<u32>],
+                   meshes: &std::collections::HashMap<u32, Vec<u8>>| {
+            let mut b = trino_scene::budget::estimate_painted(
                 resolved,
+                masks,
                 &|id| meshes.get(&id.0).map(Vec::as_slice),
                 &camera,
                 &light,
@@ -527,7 +541,7 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             }
             b
         };
-        rows.push(row(&resolved, &meshes));
+        rows.push(row(&resolved, &[], &meshes));
         let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
         let density = goal.and_then(|t| t.get(platform)).map(|_| {
             let textures = Textures::load(&assets, &manifest, platform);
@@ -542,10 +556,10 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 eprintln!("error: {}", p.message);
                 return ExitCode::FAILURE;
             }
-            products::apply(&mut resolved, &made);
+            let masks = products::apply_with_masks(&mut resolved, &made);
             let generated = made.models.into_iter().map(|m| (m.id.0, m.tmdl));
             meshes.extend(generated);
-            after.push(row(&resolved, &meshes));
+            after.push(row(&resolved, &masks, &meshes));
             reports.push((target, made.report));
         }
     }

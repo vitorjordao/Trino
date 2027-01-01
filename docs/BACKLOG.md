@@ -394,6 +394,18 @@ shipping a 3D game first**, then by cost:
 
 ---
 
+## Done — painted masks per placed instance (2027-01-01, epic #381, GitHub #372, ADR 0128)
+
+The mask file, automatic masks at the bake, the PC/Web mask per instance, the consoles'
+painted model copies, TSCN v25, `cargo xtask paint` and the editor's brush. Left:
+
+- The masks as a second vertex stream on the GPU (needs the palette's shader, #367): until
+  then a painted instance is a draw of its own on the CPU T&L.
+- A palette entry painted on a vertex changes no color without a palette.
+- The PC and Web draws of a painted instance under a material that weighs surface layers by
+  vertex color show no paint: a second stream would let both.
+- A stroke over hundreds of instances at once builds each reached mask on the UI thread
+  each frame; split it over workers if a scene needs it.
 ## Done — trim sheets (2027-01-01, GitHub #369, ADR 0125)
 
 The layout format, `trim check|template`, `model inspect`'s strip checks, `trim_tools.py`,

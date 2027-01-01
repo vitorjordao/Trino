@@ -141,6 +141,8 @@ mod ui_tests_multi;
 #[cfg(test)]
 mod ui_tests_overrides;
 #[cfg(test)]
+mod ui_tests_paint;
+#[cfg(test)]
 mod ui_tests_paths;
 #[cfg(test)]
 mod ui_tests_picking;

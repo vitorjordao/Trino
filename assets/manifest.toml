@@ -727,6 +727,10 @@ groups = ["selftest_physics"]
 [scenes.selftest-tier]
 file = "scenes/selftest-tier.scene.ron"
 
+# Painted masks (issue #372): two cards, one painted (selftest::painted_masks).
+[scenes.selftest-paint]
+file = "scenes/selftest-paint.scene.ron"
+
 # 32x32 grayscale tiles for textured 3D (tinted by vertex color/material).
 [sprites.tex_planks]
 file = "sprites/textures/tex_planks.png"

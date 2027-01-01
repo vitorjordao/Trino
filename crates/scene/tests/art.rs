@@ -335,6 +335,10 @@ fn each_problem_names_the_entity() {
         ),
         (r#"(name: "a", paint: Some("paint/a"))"#, "no `model`"),
         (
+            r#"(name: "a", model: Some((path: "m")), paint: Some("art/a"))"#,
+            "not under `paint/`",
+        ),
+        (
             r#"(name: "a", model: Some((path: "m")), paint: Some("paint/a.tpnt"))"#,
             ".tpnt",
         ),

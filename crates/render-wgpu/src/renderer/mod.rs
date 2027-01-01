@@ -11893,8 +11893,11 @@ impl Renderer for PcRenderer {
                 .filter(|t| self.sprites.contains_key(&t.0)),
         };
         let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, matrix));
-        let faded = self.faded(texture, &mesh, params);
-        let params = faded.as_ref().unwrap_or(params);
+        // (Into `own`: what follows changes it again and reads it whole.)
+        if let Some(p) = self.faded(texture, &mesh, params) {
+            own = p;
+        }
+        let params = &own;
         if let Some(t) = liquid.map(|l| l.mask).or(texture) {
             texture_budget(
                 TextureBudget {

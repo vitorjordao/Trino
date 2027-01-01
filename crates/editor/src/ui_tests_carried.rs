@@ -844,6 +844,8 @@ fn through_a_camera_the_picture_is_the_games() {
         e.vis = Some(VisComponent::Cell {
             size: [8.0, 8.0, 5.8],
             groups: Vec::new(),
+            exterior: false,
+            environment: None,
         });
         e.children = vec![child];
         e

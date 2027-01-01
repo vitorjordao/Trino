@@ -26,3 +26,7 @@ entity-layout = ["castle64/entity-layout"]
 scene-lights = ["castle64/scene-lights"]
 # castle64's `helpers and springs` step (springs hash on N64): `TRINO_N64_SPRINGS=1`.
 springs-check = ["castle64/springs-check"]
+# The `story` step (issue #380) and its golden: ~20 KB of code, more than the
+# base console's self-test can spare, so measure it with the Expansion Pak:
+# `TRINO_N64_STORY=1 cargo xtask test n64 --expansion-pak on`.
+story-check = []

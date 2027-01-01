@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Entity, Library, LodDef, Override, PropValue, Swap};
+use crate::{Entity, Library, LodDef, Override, PropValue, Swap, VisComponent};
 
 fn one() -> f32 {
     1.0
@@ -506,7 +506,8 @@ pub(crate) fn uses_override(o: &Override) -> bool {
 
 /// Does it, or something under it, use a field that v18 added?
 pub fn uses(e: &Entity) -> bool {
-    e.fixed.is_some()
+    e.vis.as_ref().is_some_and(VisComponent::is_v18)
+        || e.fixed.is_some()
         || e.merge.is_some()
         || e.proxy.is_some()
         || e.decal.is_some()

@@ -330,14 +330,27 @@ fn the_overrides_of_an_instance_follow_too() {
 fn cell(name: &str) -> Entity {
     let mut e = Entity::new(name);
     let (size, groups) = ([2.0; 3], Vec::new());
-    e.vis = Some(VisComponent::Cell { size, groups });
+    e.vis = Some(VisComponent::Cell {
+        size,
+        groups,
+        exterior: false,
+        environment: None,
+    });
     e
 }
 
 fn portal(name: &str, a: &str, b: &str) -> Entity {
     let mut e = Entity::new(name);
     let (size, a, b) = ([2.0; 3], a.into(), b.into());
-    e.vis = Some(VisComponent::Portal { size, a, b });
+    e.vis = Some(VisComponent::Portal {
+        size,
+        a,
+        b,
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
+    });
     e
 }
 
@@ -375,6 +388,10 @@ fn what_an_instance_adds_follows_too() {
         size: [1.0; 3],
         a: "gate".into(),
         b: "yard".into(),
+        open: true,
+        preload: 8.0,
+        limit: 2.0,
+        stand_in: false,
     });
     let mut inst = PrefabInstance::new("prefabs/lamp");
     inst.overrides.push(Override {
@@ -388,6 +405,8 @@ fn what_an_instance_adds_follows_too() {
     gate.vis = Some(VisComponent::Cell {
         size: [1.0; 3],
         groups: Vec::new(),
+        exterior: false,
+        environment: None,
     });
     let mut s = Scene::new("t");
     s.entities = vec![gate, lamp];
@@ -708,7 +727,15 @@ fn some_scene(dice: &mut Dice, lib: &Library, refs: Refs, mark: &str) -> Scene {
             whole[dice.one(&from)..].to_string()
         };
         let (size, a, b) = ([1.0; 3], end(), end());
-        let vis = Some(VisComponent::Portal { size, a, b });
+        let vis = Some(VisComponent::Portal {
+            size,
+            a,
+            b,
+            open: true,
+            preload: 8.0,
+            limit: 2.0,
+            stand_in: false,
+        });
         portal_of(s.get_mut(&p).unwrap()).unwrap().vis = vis;
     }
     s

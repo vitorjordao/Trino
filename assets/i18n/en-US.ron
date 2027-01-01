@@ -29,5 +29,9 @@ Strings(
         "selftest.hello": "Hello",
         "selftest.only_en": "Fallback",
         "selftest.price": "Price: {amount:currency}",
+        // The demo story (stories/lamplighter.story.ron, issue #380).
+        "story.lamp.p1": "At dusk, the lamplighter walks up the old street.",
+        "story.lamp.p2": "He lifts his long pole, and the first lamp wakes.",
+        "story.lamp.p3": "Lamp by lamp the street finds its light, and he goes home.",
     },
 )

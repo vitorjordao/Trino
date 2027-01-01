@@ -107,7 +107,11 @@ struct Slot {
     /// What the group holds must be freed before anything else happens to
     /// it (an unload or a cancel the backend hasn't processed yet).
     free: bool,
-    /// Request order: loads are served first come, first served.
+    /// Asked for with [`GroupTable::request_load_first`]: served before
+    /// every load that wasn't.
+    first: bool,
+    /// Request order: loads of the same priority are served first come,
+    /// first served.
     order: u32,
 }
 
@@ -134,6 +138,7 @@ impl GroupTable {
             id: GroupId(0),
             state: LoadState::Unloaded,
             free: false,
+            first: false,
             order: 0,
         };
         let mut slots = [empty; MAX_GROUPS];
@@ -141,6 +146,7 @@ impl GroupTable {
             id: GroupId::BOOT,
             state: LoadState::Ready,
             free: false,
+            first: false,
             order: 0,
         };
         GroupTable {
@@ -163,6 +169,7 @@ impl GroupTable {
             id,
             state: LoadState::Unloaded,
             free: false,
+            first: false,
             order: 0,
         };
         self.len += 1;
@@ -187,10 +194,25 @@ impl GroupTable {
         let s = &mut self.slots[i];
         if s.state == LoadState::Unloaded {
             s.state = LoadState::Loading { progress: 0 };
+            s.first = false;
             s.order = self.next_order;
             self.next_order = self.next_order.wrapping_add(1);
         }
         s.state
+    }
+
+    /// The game's [`crate::Platform::load_group_first`]:
+    /// [`request_load`](Self::request_load), and this load goes before every
+    /// one not asked this way, one half done too (the loader sets it aside
+    /// and takes it up where it was).
+    pub fn request_load_first(&mut self, id: GroupId) -> LoadState {
+        let state = self.request_load(id);
+        if matches!(state, LoadState::Loading { .. })
+            && let Some(i) = self.find(id)
+        {
+            self.slots[i].first = true;
+        }
+        state
     }
 
     /// The game's [`crate::Platform::unload_group`]: the group reads as
@@ -224,12 +246,15 @@ impl GroupTable {
         Some(s.id)
     }
 
-    /// The loader: the group to work on (the oldest load request), if any.
+    /// The loader: the group to work on, if any: the oldest request among
+    /// those asked first, else the oldest. A loader asks before each step:
+    /// the answer can change under a load it has begun, which it keeps for
+    /// later.
     pub fn current_load(&self) -> Option<GroupId> {
         self.slots[..self.len]
             .iter()
             .filter(|s| matches!(s.state, LoadState::Loading { .. }) && !s.free)
-            .min_by_key(|s| s.order)
+            .min_by_key(|s| (!s.first, s.order))
             .map(|s| s.id)
     }
 
@@ -460,6 +485,30 @@ mod tests {
         t.finish(L2, true);
         assert_eq!(t.current_load(), Some(L1));
         assert_eq!(t.loading(), 1);
+    }
+
+    #[test]
+    fn a_load_asked_first_goes_ahead_and_the_other_keeps_its_progress() {
+        let mut t = table();
+        let (level, panel) = (GroupId::from_name("level1"), GroupId::from_name("level2"));
+        t.request_load(level);
+        t.set_progress(level, 50, 100);
+        assert_eq!(t.current_load(), Some(level));
+        t.request_load_first(panel);
+        assert_eq!(t.current_load(), Some(panel));
+        assert_eq!(t.state(level), LoadState::Loading { progress: 50 });
+        t.finish(panel, true);
+        assert_eq!(t.current_load(), Some(level));
+        assert_eq!(t.state(level), LoadState::Loading { progress: 50 });
+        // A load already queued can be asked first later, and an unload
+        // forgets that it was.
+        t.request_unload(panel);
+        t.take_free();
+        t.request_load(panel);
+        assert_eq!(t.current_load(), Some(level));
+        t.request_load_first(panel);
+        assert_eq!(t.current_load(), Some(panel));
+        assert_eq!(t.request_load_first(GroupId::BOOT), LoadState::Ready);
     }
 
     #[test]

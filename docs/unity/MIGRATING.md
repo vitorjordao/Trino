@@ -66,7 +66,8 @@ code translates, and how far the result is from the original.
 | Localization tables | `assets/i18n/<lang>.ron` | **By hand**: one small converter |
 | PlayerPrefs | Versioned saves | **By hand**: write a new format |
 | PlayMode tests and bots | The headless test mode | **Today** |
-| Timeline, NavMesh, Terrain | None | Not planned |
+| Timeline for a painted cutscene (images, camera moves, subtitles, voice) | `stories/*.story.ron` ([ADR 0136](../adr/0136-story-scenes.md)) | **By hand** |
+| Timeline for a 3D cutscene, NavMesh, Terrain | None | Not planned |
 | Touch controls with several fingers | `InputState::touches()`, up to five on the PC and the Web ([below](#touch-controls)) | **Today** |
 | WebGL build with your own page | The engine's page | **Not yet** ([#201](https://github.com/vitorjordao/Trino/issues/201)) |
 

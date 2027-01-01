@@ -1475,6 +1475,9 @@ impl crate::Platform for Neutral<'_> {
     fn load_group(&mut self, group: crate::GroupId) -> crate::LoadState {
         self.0.load_group(group)
     }
+    fn load_group_first(&mut self, group: crate::GroupId) -> crate::LoadState {
+        self.0.load_group_first(group)
+    }
     fn unload_group(&mut self, group: crate::GroupId) {
         self.0.unload_group(group)
     }

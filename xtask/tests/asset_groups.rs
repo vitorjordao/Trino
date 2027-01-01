@@ -125,6 +125,21 @@ fn asset_groups_load_draw_and_unload_on_pc() {
             let m = selftest::anim_layers_measure(&mut host);
             panic!("{profile:?} {tier:?}: {e}\nanim layers measured: {m:?}")
         });
+        // The demo story (issue #380) through its groups, and the frame
+        // the consoles keep as their golden.
+        // One bundle step a frame, as a slow cartridge: the first panel
+        // shows while the group behind the story is still loading.
+        host.loader.set_budget(std::time::Duration::ZERO);
+        let story = castle64::story_check::run(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        assert!(story.behind_after, "{profile:?} {tier:?}");
+        host.loader.set_budget(std::time::Duration::from_millis(8));
+        castle64::story_check::golden(&mut host)
+            .unwrap_or_else(|e| panic!("{profile:?} {tier:?}: {e}"));
+        castle64::story_check::release(&mut host.platform);
+        for _ in 0..4 {
+            host.pump();
+        }
         assert!(r.heap_baseline > 0, "the counting allocator reports a heap");
         // The bar animates: a load takes at least the frame it was asked in.
         let m = host.platform.memory();
@@ -162,8 +177,8 @@ fn the_browser_downloads_every_group_the_self_test_loads() {
     assert!(named.contains(&"decals"), "{named:?}");
     for name in named {
         assert!(
-            selftest::DOWNLOADED_GROUPS.contains(&trino_core::GroupId::from_name(name)),
-            "the self-test loads `{name}`, which `DOWNLOADED_GROUPS` leaves out"
+            selftest::STEP_GROUPS.contains(&trino_core::GroupId::from_name(name)),
+            "the self-test loads `{name}`, which `STEP_GROUPS` leaves out"
         );
     }
 }

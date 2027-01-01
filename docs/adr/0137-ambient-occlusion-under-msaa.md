@@ -57,7 +57,7 @@ On the street at 1080p 4x (the street before its 32-bit color), pixels more than
 
 The half copy mottled the gable beam and the roofs, and darkened the far sky dome
 from 206 to 201 in the mask. It saved little: its copy pass cost 1.13 to 1.40 ms and
-the full one 1.15 to 1.51 ms (both at a 400 MHz clock), so most of the copy is the
+the full one 1.15 to 1.51 ms (both in the slow group of Measured), so most of the copy is the
 multisampled target's read, not the size written.
 
 ### 3. The first sample, not the nearest
@@ -77,7 +77,7 @@ and 1 836), and the nearest of four makes the copy 0.4 to 0.6 ms dearer.
 
 Above 540 lines the composite weighs four occlusion texels by how near their depth
 is to the pixel's. That edge test needs the pixel's own depth, which the full copy
-has. Measured both ways at 400 MHz: with the pixel's depth read from the
+has. Measured both ways in the slow group: with the pixel's depth read from the
 multisampled target (the half-size build) the composite cost 1.5 to 1.8 ms, from the
 copy 0.9 to 1.0 ms.
 
@@ -96,17 +96,17 @@ down by one step of the float color.
 ### 6. The atmosphere and the shafts keep their own reads
 
 The atmosphere reads the multisampled depth too, but once or twice a pixel, not
-once a sample of a kernel. Its pass costs 1.55 ms at 4x against 0.96 at 1x (the
-linear-light bench, 64-bit color, full clock).
+once a sample of a kernel. Its pass costs 1.51 ms at 4x against 0.96 at 1x (the
+linear-light bench, 64-bit color).
 
 Sharing the copy was tried as a throwaway build: the atmosphere and the shafts read
-the `R32Float` through their float-depth shader. Runs alternated, at the same middle
-clock (the gather took 2.8 ms in both): the atmosphere's pass went from 2.2 to
+the `R32Float` through their float-depth shader. Runs alternated, at the same
+speed (the gather took 2.8 ms in both): the atmosphere's pass went from 2.2 to
 1.65 ms with 64-bit color and from 1.96 to 1.64 ms with 32-bit color.
 
 Not done. It would take a third variant of the atmosphere's pass (its pipelines,
 their precompile jobs, and the multisampled path kept for a frame without
-occlusion) to save 0.3 to 0.6 ms at a middle clock, only in a scene that has both
+occlusion) to save 0.3 to 0.6 ms, only in a scene that has both
 effects under MSAA. It is in `docs/BACKLOG.md`.
 
 ### 7. A switch of MSAA forgets the old depth
@@ -124,19 +124,24 @@ that holds the depth, wherever the targets are made again
 The old street (#361, its scene and assets of `env/street` at 4a17b0f5: 32-bit
 scene color, grain) at 1920×1080 on High, on a Radeon Vega (RADV Renoir, an
 integrated GPU). GPU zone medians, the three occlusion passes together with the
-copy. The runs alternated before and after. The clock sat either at 1.6 to 1.9 GHz
-or at 200 to 600 MHz (other builds shared the APU's power budget), so the rows are
-split by it. A discrete GPU was not available.
+copy. The runs alternated before and after. A discrete GPU was not available.
 
-At 1.6 to 1.9 GHz (1 to 3 runs each):
+The harness reads `freq1_input` after each submit. The runs of this first session
+fell into two groups about twice apart, which the reading followed (1.6 to 1.9 GHz,
+and 200 to 600 MHz while other builds shared the APU's power budget), so the rows
+are split by it. A later quiet run gave the same times under both readings: the
+sample is not the clock a pass ran at, so read the two tables as a fast and a slow
+group.
+
+The fast group (read 1.6 to 1.9 GHz; 1 to 3 runs each):
 
 | Camera | 4x before | 4x after | 1x before | 1x after |
 |---|---|---|---|---|
 | `street` | 8.78 ms | 3.71 ms | 3.06 ms | 2.71 ms |
-| `inside` | 7.14 ms | 3.50 ms | not measured at this clock | 2.75 ms |
+| `inside` | 7.14 ms | 3.50 ms | no run in this group | 2.75 ms |
 | `birdseye` | 8.11 ms | 3.47 ms | 3.01 ms | 2.41 ms |
 
-At 400 MHz (the median clock; 7 to 10 runs each):
+The slow group (read 400 MHz in the median; 7 to 10 runs each):
 
 | Camera | 4x before | 4x after | 1x before | 1x after |
 |---|---|---|---|---|
@@ -144,9 +149,14 @@ At 400 MHz (the median clock; 7 to 10 runs each):
 | `inside` | 13.38 ms | 5.90 ms | 6.72 ms | 7.74 ms |
 | `birdseye` | 12.60 ms | 5.21 ms | 5.59 ms | 4.99 ms |
 
-The 1x runs at 400 MHz spread by 2 ms and more; `inside` came out higher after.
+The slow 1x runs spread by 2 ms and more, and `inside` came out higher after (6.72
+against 7.74 ms). That camera was run again at 1x, before and after alternated five
+times over with every other build paused (10 runs each): the gather 1.19 against
+1.17 ms in the median, the three passes 2.97 against 2.56 ms, and no pair had the
+new build slower. The gather's shader is the same in both, so the earlier figure
+was noise.
 
-By zone, `street` at 4x and 1.7 to 1.8 GHz: gather 3.45 → 0.96, blur 3.26 → 0.49,
+By zone, `street` at 4x in the fast group: gather 3.45 → 0.96, blur 3.26 → 0.49,
 composite 2.06 → 0.81, and the copy 1.44 ms. The whole GPU frame at 4x went 26.0 →
 20.6 (`street`), 19.4 → 15.7 (`inside`) and 25.9 → 21.7 ms (`birdseye`).
 
@@ -161,7 +171,7 @@ occlusion builds one more, the copy's (43 → 44).
 
 ## What is left of the three passes at 1x
 
-At 1.6 to 1.9 GHz, the `street` / `inside` / `birdseye` cameras, and the pixels more
+In the fast group, the `street` / `inside` / `birdseye` cameras, and the pixels more
 than 8/255 from the same frame without the change (game view, the street before its
 32-bit color):
 
@@ -171,8 +181,8 @@ than 8/255 from the same frame without the change (game view, the street before 
 | the composite takes the nearest texel, no depth test | 0.39 / 0.36 / not measured ms | 6 076 / 5 721 / 3 875 |
 | 8 samples a pixel (`AoQuality::Low`, already a setting) | 0.59 / 0.77 / 0.40 ms | 2 651 / 3 629 / 274 |
 
-These are one or two runs each. One `street` run of the third row that sat at
-1.0 GHz is left out.
+These are one or two runs each. One `street` run of the third row that fell in
+neither group (read 1.0 GHz) is left out.
 
 None gives more than 1 ms, so none is done. A composite at half size can't exist: it
 multiplies the frame, so only its upsample can be cheaper (the second row).

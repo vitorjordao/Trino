@@ -160,6 +160,72 @@ fn a_console_measures_its_own_levels() {
     assert_ne!(alone(Platform::Pc), built);
 }
 
+/// An entity may name a level for itself, with a collider that fits it: on
+/// every platform the same box, the PC's.
+#[test]
+fn an_entity_drawing_a_level_has_its_box_on_a_console() {
+    let named = |of: &str| {
+        format!(
+            "(name: \"{of}\", model: Some((path: \"models/{of}.lod1\")), \
+             collider: Some((shape: Auto))),"
+        )
+    };
+    let dir = project(&(named("ball") + &named("same")));
+    let assets = dir.path().join("assets");
+    // One with an N64 master of its own, one without.
+    let more = "[models.same]\nfile = \"models/same.prim.ron\"\nlods = { error = [0.05] }\n";
+    let text = std::fs::read_to_string(assets.join("manifest.toml")).unwrap() + more;
+    write(&assets, "manifest.toml", &text);
+    write(&assets, "shared/models/same.prim.ron", &ball(32));
+    let pc = platform_model_facts(&assets, Platform::Pc);
+    for platform in [Platform::N64, Platform::N3ds, Platform::Web] {
+        let facts = platform_model_facts(&assets, platform);
+        assert_eq!(facts.bounds, pc.bounds, "{platform:?}");
+    }
+    let solids = |blob: Vec<u8>| -> Vec<_> {
+        let scene = BakedScene::parse(Vec::leak(blob)).unwrap();
+        let of = |n: &trino_core::SceneNode| n.collider.map(|c| c.world_aabb(&n.matrix));
+        scene.nodes.iter().filter_map(of).collect()
+    };
+    let want = solids(bake_scene_for(&assets, "scenes/yard.scene.ron", Platform::Pc).unwrap());
+    assert_eq!(want.len(), 2);
+    for platform in [Platform::N64, Platform::N3ds] {
+        let (manifest, models) = image(dir.path(), platform);
+        let decl = &manifest.scenes["yard"];
+        // (A warning would be the error of this bake.)
+        let made = console_scene(&assets, &manifest, decl, platform, &models).unwrap();
+        let blob = made.tscn.into_iter().next().unwrap().bytes;
+        assert_eq!(solids(blob), want, "{platform:?}");
+    }
+}
+
+/// `model inspect` tells from where each platform draws a level, by its own
+/// master.
+#[test]
+fn a_report_starts_a_level_by_each_platforms_master() {
+    let dir = project("");
+    let assets = dir.path().join("assets");
+    let report = trino_asset_pipeline::lods::report(&assets, "ball").unwrap();
+    let pc = platform_model_facts(&assets, Platform::Pc);
+    let n64 = platform_model_facts(&assets, Platform::N64);
+    let bounds = pc.bounds["models/ball"];
+    for l in &report {
+        let error = |f: &trino_asset_pipeline::model::ModelFacts| {
+            let levels = &f.lods["models/ball"];
+            levels.iter().find(|m| m.path == l.path).unwrap().error
+        };
+        assert_ne!(error(&pc), error(&n64));
+        let of = |e| trino_asset_pipeline::lods::starts(e, &bounds);
+        let want = [
+            of(error(&pc))[0],
+            of(error(&pc))[1],
+            of(error(&pc))[2],
+            of(error(&n64))[3],
+        ];
+        assert_eq!(l.starts, want, "{}", l.path);
+    }
+}
+
 /// A model and its levels read the master, and trace its occlusion, once.
 #[test]
 fn a_model_and_its_levels_read_their_master_once() {

@@ -43,7 +43,8 @@ pub fn starts(error: f32, bounds: &trino_scene::ModelBounds) -> [(Target, f32); 
 }
 
 /// The levels of `models/<name>` as the manifest at `assets_root` declares
-/// them, baked for the PC. Empty for a model without `lods`.
+/// them, baked for the PC; a platform with a master of its own starts them by
+/// how far they are from *that* one. Empty for a model without `lods`.
 pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String> {
     let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
     let Some(decl) = manifest.models.get(name) else {
@@ -57,7 +58,8 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
     if of_it.is_empty() {
         return Ok(Vec::new());
     }
-    let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
+    let master = |p| crate::resolve_source(assets_root, p, &decl.file);
+    let source = master(crate::Platform::Pc)?;
     let names = of_it.iter().map(|(n, ..)| n.as_str()).chain([name]);
     let sources = ModelSources::new(&manifest, names);
     let (full, _) = sources.bake(&manifest, name, &source, &decl.options())?;
@@ -90,6 +92,38 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
     for l in &mut out {
         l.drawn = used.iter().any(|u| u.path == l.path);
     }
+    for (i, target) in PLATFORMS.into_iter().enumerate() {
+        let platform = crate::Platform::of(target);
+        let Some(own) = master(platform).ok().filter(|m| *m != source) else {
+            continue;
+        };
+        let sources = ModelSources::new(&manifest, of_it.iter().map(|(n, ..)| n.as_str()));
+        let baked = crate::par::map_ordered(threads, &of_it, |(n, d, _)| {
+            sources.bake(&manifest, n, &own, &d.options_for(platform, n))
+        });
+        for (level, made) in out.iter_mut().zip(baked) {
+            if let Some(error) = made?.1 {
+                level.starts[i] = starts(error, &bounds)[i];
+            }
+        }
+    }
     out.sort_by(|a, b| a.allowed.total_cmp(&b.allowed));
     Ok(out)
+}
+
+/// The sockets of `models/<name>` that its levels can't hold
+/// ([`loose_sockets`](crate::simplify::loose_sockets)), for a model with
+/// `lods` that lock their borders.
+pub fn loose_sockets(assets_root: &Path, name: &str) -> Result<Vec<(String, f32)>, String> {
+    let manifest = crate::Manifest::load(&assets_root.join("manifest.toml"))?;
+    let locks = |l: &crate::simplify::LodGenDecl| l.lock != crate::simplify::LockMode::None;
+    let Some(decl) = manifest.models.get(name) else {
+        return Ok(Vec::new());
+    };
+    if !decl.lods.as_ref().is_some_and(locks) {
+        return Ok(Vec::new());
+    }
+    let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file)?;
+    let mesh = crate::model::load_mesh_with(&source, &decl.options())?;
+    Ok(crate::simplify::loose_sockets(&mesh))
 }

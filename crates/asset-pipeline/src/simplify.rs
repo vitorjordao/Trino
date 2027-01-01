@@ -453,6 +453,28 @@ const PARTS_SHARE: f64 = 0.25;
 /// The markers that say where two parts of a kit meet (ADR 0126).
 const SOCKET: &str = "snap.";
 
+/// How far off a socket's plane a point still lies on it, metres.
+const SOCKET_PLANE: f64 = 1e-3;
+
+/// The sockets of `mesh` that hold nothing of it in place, and how far off
+/// their plane the nearest outline is, metres (infinity: they have no facing).
+/// Levels of detail keep the points *on* a socket's plane ([`simplify`]), so a
+/// kit's part whose socket stands beside its end opens against the next one.
+pub fn loose_sockets(mesh: &MeshData) -> Vec<(String, f32)> {
+    let sockets = mesh.markers.iter().filter(|m| m.name.starts_with(SOCKET));
+    let off = sockets.filter_map(|m| {
+        let (at, n) = (marker_place(mesh, m), marker_facing(mesh, m));
+        let (Some(at), Some(n)) = (at, n) else {
+            return Some((m.name.clone(), f32::INFINITY));
+        };
+        let nearest = mesh.positions.iter().fold(f64::INFINITY, |d, p| {
+            d.min(dot(sub(p.map(f64::from), at), n).abs())
+        });
+        (nearest >= SOCKET_PLANE).then(|| (m.name.clone(), nearest as f32))
+    });
+    off.collect()
+}
+
 struct Work<'a> {
     mesh: &'a MeshData,
     o: &'a SimplifyOptions,
@@ -811,7 +833,7 @@ impl<'a> Work<'a> {
                     .starts_with(SOCKET)
                     .then(|| marker_facing(self.mesh, m));
                 if let Some(Some(n)) = facing {
-                    let on = |p: u32| dot(sub(self.pos[p as usize], at), n).abs() < 1e-3;
+                    let on = |p: u32| dot(sub(self.pos[p as usize], at), n).abs() < SOCKET_PLANE;
                     for t in &self.tris {
                         if !t.p.iter().all(|p| on(*p)) {
                             for p in t.p.into_iter().filter(|p| on(*p)) {
@@ -2143,6 +2165,22 @@ mod tests {
         assert!(light.output_tris * 2 < near.output_tris);
         assert_eq!(places(&near.mesh, seam), all);
         assert_eq!(places(&light.mesh, seam), all);
+        // One beside the end of its part holds nothing, and is told.
+        assert!(loose_sockets(&left).is_empty());
+        let mut beside = thick(0.0, true);
+        beside.markers[1].local[0][3] += 0.004;
+        beside.markers.push(MarkerData {
+            name: "hinge".into(),
+            joint: None,
+            local: [
+                [1.0, 0.0, 0.0, 9.0],
+                [0.0, 1.0, 0.0, 9.0],
+                [0.0, 0.0, 1.0, 9.0],
+            ],
+        });
+        let loose = loose_sockets(&beside);
+        assert_eq!(loose.len(), 1, "{loose:?}");
+        assert!(loose[0].0 == "snap.side.001" && (loose[0].1 - 0.004).abs() < 1e-5);
         // Without a socket nothing says that another part starts there.
         assert_ne!(places(&simplify(&thick(4.0, false), &far).mesh, seam), all);
     }

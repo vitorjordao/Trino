@@ -769,3 +769,24 @@ fn two_houses_may_share_a_name() {
         assert_eq!(names.len(), 2, "{kind:?} {names:?}");
     }
 }
+
+#[test]
+fn pieces_culled_far_apart_share_no_cluster() {
+    let mut entities = String::new();
+    for (i, at) in [10.0, 10.0, 100.0, 100.0].into_iter().enumerate() {
+        let rest = format!(
+            r#"static: true, model: Some((path: "models/a", lod: [(distance: {at:?}, path: None)]))"#
+        );
+        let pos = [i as f32 * 0.5, 0.0, 0.0];
+        entities += &entity(&format!("p{i}"), pos, [0.0; 3], [1.0; 3], &rest);
+    }
+    let scene = scene(&entities);
+    let resolved = resolve_for(&scene, &Library::default(), 0.0, Target::N64);
+    let made = run(&resolved, Target::N64, &models(), &repo());
+    let mut ends: Vec<f32> = (made.nodes.iter())
+        .map(|n| n.lod.last().expect("a cull").0)
+        .collect();
+    ends.sort_by(f32::total_cmp);
+    assert_eq!(ends.len(), 2, "{ends:?}");
+    assert!(ends[0] < 20.0 && ends[1] > 90.0, "{ends:?}");
+}

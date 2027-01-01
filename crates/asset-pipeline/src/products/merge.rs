@@ -612,9 +612,14 @@ fn parts_of(
         params.submesh = 0;
         params.anim = None;
         let always = art.merge == MergeDef::Always;
-        let shape: Vec<(bool, bool, Option<u32>)> = part_levels
+        // (A start placed by hand is kept: one culled at 10 m and one at 100 m
+        // share nothing. The bake's own differ with every mesh.)
+        let shape: Vec<(bool, bool, Option<u32>, Option<u32>)> = part_levels
             .iter()
-            .map(|l| (l.auto, l.mesh.is_some(), l.texture))
+            .map(|l| {
+                let hand = (!l.auto || l.mesh.is_none()).then_some(l.distance.to_bits());
+                (l.auto, l.mesh.is_some(), l.texture, hand)
+            })
             .collect();
         // (No product spans two cells: a room's pieces hide with it.)
         let state = format!(

@@ -369,6 +369,10 @@ pub struct Override {
     /// The part's paint in this instance.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paint: Option<String>,
+    /// The model's `palette_tint` in this instance, the whole list in place of
+    /// the prefab's (issue #367). `model` goes under it, as under `tint`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette_tint: Vec<crate::PaletteTintDef>,
     /// The part, with everything under it, is not in this instance. (Not the
     /// root: that is an instance to delete or hide.)
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -535,6 +539,9 @@ impl Override {
             if let Some(t) = self.tint {
                 model.tint = Some(t);
             }
+            if !self.palette_tint.is_empty() {
+                model.palette_tint.clone_from(&self.palette_tint);
+            }
         }
         if let Some(v) = self.visible {
             entity.visible = v;
@@ -587,7 +594,7 @@ impl Override {
         out
     }
 
-    /// A material, or a tint, that it gives to a part without a model. Every
+    /// A material, a tint or a palette tint, that it gives to a part without a model. Every
     /// version could write that, and bakes it as nothing: a check says it, and
     /// no bake stops for it (ADR 0103 §5).
     pub fn look_problems(&self, prefab_root: &Entity) -> Vec<String> {
@@ -602,6 +609,7 @@ impl Override {
         let given = [
             ("a material", self.material.is_some()),
             ("a tint", self.tint.is_some()),
+            ("a palette tint", !self.palette_tint.is_empty()),
         ];
         let given = given.into_iter().filter(|(_, is)| *is && !has_model);
         let say = |(what, _)| {

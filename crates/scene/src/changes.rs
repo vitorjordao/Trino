@@ -57,6 +57,7 @@ pub enum Changed {
         key: String,
     },
     /// The part is not in the instance.
+    PaletteTint,
     Removed,
     /// An entity the instance has under the part: which of them, and its name.
     Added {
@@ -83,6 +84,7 @@ impl std::fmt::Display for Changed {
             Changed::Merge => "merge",
             Changed::Decal => "decal",
             Changed::Paint => "paint",
+            Changed::PaletteTint => "palette tint",
             Changed::Removed => "removed",
             Changed::Prop(key) => return write!(f, "{key}"),
             Changed::Enabled { kind, nth } => return write!(f, "{} on or off", block(kind, nth)),
@@ -143,6 +145,7 @@ impl Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = self;
@@ -162,6 +165,7 @@ impl Override {
             (!own, Changed::Model),
             (own && material.is_some(), Changed::Material),
             (own && tint.is_some(), Changed::Tint),
+            (own && !palette_tint.is_empty(), Changed::PaletteTint),
             (visible.is_some(), Changed::Visible),
             (pos.is_some(), Changed::Position),
             (rot.is_some() || quat.is_some(), Changed::Rotation),
@@ -203,9 +207,11 @@ impl Override {
             Changed::Model => {
                 out.model = self.model.take();
                 (out.material, out.tint) = (self.material.take(), self.tint.take());
+                out.palette_tint = std::mem::take(&mut self.palette_tint);
             }
             Changed::Material => out.material = self.material.take(),
             Changed::Tint => out.tint = self.tint.take(),
+            Changed::PaletteTint => out.palette_tint = std::mem::take(&mut self.palette_tint),
             Changed::Visible => out.visible = self.visible.take(),
             Changed::Position => out.transform.pos = self.transform.pos.take(),
             Changed::Rotation => {
@@ -292,11 +298,16 @@ impl Override {
             merge,
             decal,
             paint,
+            palette_tint,
             removed,
             added,
         } = new;
         if model.is_some() {
             (self.model, self.material, self.tint) = (model, None, None);
+            self.palette_tint.clear();
+        }
+        if !palette_tint.is_empty() {
+            self.palette_tint = palette_tint;
         }
         set(&mut self.material, material);
         set(&mut self.tint, tint);
@@ -359,6 +370,7 @@ impl Override {
             if !wrong.is_empty() {
                 // (A model taken out is taken out, whatever is said over it.)
                 (one.material, one.tint) = (None, None);
+                one.palette_tint.clear();
                 unfit.extend(wrong);
             }
             if one.problems(root).is_empty() {
@@ -610,8 +622,8 @@ impl PrefabInstance {
         }
         let same = |other: &Changed| match (&what, other) {
             (Changed::Removed | Changed::Added { .. }, _) => false,
-            (Changed::Model, Changed::Material | Changed::Tint) => true,
-            (Changed::Material | Changed::Tint, Changed::Model) => true,
+            (Changed::Model, Changed::Material | Changed::Tint | Changed::PaletteTint) => true,
+            (Changed::Material | Changed::Tint | Changed::PaletteTint, Changed::Model) => true,
             (
                 Changed::Prop(key),
                 Changed::Field {
@@ -647,7 +659,11 @@ impl PrefabInstance {
         for o in self.overrides.extract_if(.., |o| of(o)) {
             one.merge(o, first);
         }
-        if one.model.is_some() && matches!(what, Changed::Material | Changed::Tint) {
+        let look = matches!(
+            what,
+            Changed::Material | Changed::Tint | Changed::PaletteTint
+        );
+        if one.model.is_some() && look {
             what = Changed::Model;
         }
         let taken = one.take_either(&what, first);
@@ -1452,6 +1468,9 @@ pub(crate) fn own_differences(
             (Some(m), Some(was)) if like(m, was) => {
                 o.material = m.material.clone().filter(|_| m.material != was.material);
                 o.tint = m.tint.filter(|_| m.tint != was.tint);
+                if m.palette_tint != was.palette_tint {
+                    o.palette_tint.clone_from(&m.palette_tint);
+                }
             }
             _ => o.model = Some(swap(model)),
         }
@@ -1488,17 +1507,19 @@ pub(crate) fn own_differences(
     (o, lost)
 }
 
-/// Is `mine` the model `theirs` but for a material and a tint, which an
-/// override can give and not take away?
+/// Is `mine` the model `theirs` but for a material, a tint and palette tints,
+/// which an override can give and not take away?
 pub(crate) fn like(mine: &ModelComponent, theirs: &ModelComponent) -> bool {
     let but = ModelComponent {
         material: mine.material.clone(),
         tint: mine.tint,
+        palette_tint: mine.palette_tint.clone(),
         ..theirs.clone()
     };
     same(&but, mine)
         && (mine.material.is_some() || theirs.material.is_none())
         && (mine.tint.is_some() || theirs.tint.is_none())
+        && (!mine.palette_tint.is_empty() || theirs.palette_tint.is_empty())
 }
 
 /// The same entity, with the same under it, by another name?

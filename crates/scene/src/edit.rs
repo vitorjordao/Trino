@@ -626,8 +626,12 @@ impl<'a> Edit<'a> {
         if bare {
             o.shadow = None;
         }
-        let of_model =
-            |c: &Changed| matches!(c, Changed::Model | Changed::Material | Changed::Tint);
+        let of_model = |c: &Changed| {
+            matches!(
+                c,
+                Changed::Model | Changed::Material | Changed::Tint | Changed::PaletteTint
+            )
+        };
         if changes.extract_if(.., |c| of_model(c)).count() > 0 {
             say_model(o, &mine.model, &was.model, &theirs.model);
         }
@@ -783,7 +787,7 @@ impl<'a> Edit<'a> {
 }
 
 /// Have `o`, an override of a part whose model in the prefab is `theirs`, give
-/// it `mine` instead of `was`: with the material and the tint alone where that
+/// it `mine` instead of `was`: with the material and the tints alone where that
 /// is all there is.
 fn say_model(
     o: &mut Override,
@@ -792,6 +796,7 @@ fn say_model(
     theirs: &Option<ModelComponent>,
 ) {
     if mine == theirs {
+        o.palette_tint.clear();
         return (o.model, o.material, o.tint) = (None, None, None);
     }
     let own = match &o.model {
@@ -805,6 +810,10 @@ fn say_model(
             o.model = None;
             o.material = m.material.clone().filter(|_| m.material != under.material);
             o.tint = m.tint.filter(|_| m.tint != under.tint);
+            o.palette_tint.clear();
+            if m.palette_tint != under.palette_tint {
+                o.palette_tint.clone_from(&m.palette_tint);
+            }
         }
         (Some(m), Some(under), _) | (Some(m), None, Some(under)) if like(m, under) => {
             let was = was.as_ref();
@@ -814,7 +823,16 @@ fn say_model(
             if was.is_none_or(|w| w.tint != m.tint) {
                 o.tint = m.tint.filter(|_| m.tint != under.tint);
             }
+            if was.is_none_or(|w| w.palette_tint != m.palette_tint) {
+                o.palette_tint.clear();
+                if m.palette_tint != under.palette_tint {
+                    o.palette_tint.clone_from(&m.palette_tint);
+                }
+            }
         }
-        _ => (o.model, o.material, o.tint) = (Some(swap(mine)), None, None),
+        _ => {
+            o.palette_tint.clear();
+            (o.model, o.material, o.tint) = (Some(swap(mine)), None, None);
+        }
     }
 }

@@ -574,7 +574,9 @@ Instances are **linked** (edit the prefab → every instance follows). Overrides
 children by `/`-joined names below the root (`"trunk/leaves"`) and may set `material`,
 `tint`, `visible`, `props` (values of keys the prefab part already has, same type), `transform:
 (pos: .., rot: .., scale: ..)` (any of the three, bare; the rest follows the prefab), `shadow: Some((..))`
-and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). Prefabs may nest; cycles are reported, not followed.
+and `collider: Some(Replace((..)))` or `Some(Remove)` (scene v11, prefab v9). `palette_tint: [(tint: "walls",
+color: "#d9c27a")]` gives one instance its own colors of a surface palette's tint groups: the whole list in
+place of the part's (issue #367). Prefabs may nest; cycles are reported, not followed.
 
 Since scene v16 and prefab v14 (issue #334, ADR 0103) an override also says:
 

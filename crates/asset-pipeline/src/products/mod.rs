@@ -644,7 +644,7 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
         remap(&mut p.fields, &moved);
     }
     resolved.props.retain(|p| p.node != NO_NODE);
-    // And the item indices `art` holds.
+    // And the item indices `art` and the doors hold.
     let mut kept = 0u32;
     let place: Vec<Option<u32>> = dropped
         .iter()
@@ -663,6 +663,10 @@ pub fn apply(resolved: &mut Resolved, products: &Products) {
                 art.run = art.run.and_then(moved);
             }
         }
+        // (A door's portal is never dropped: `held_by`.)
+        resolved
+            .doors
+            .retain_mut(|d| moved(d.item).map(|i| d.item = i).is_some());
         let mut i = 0;
         resolved.items.retain(|_| {
             i += 1;

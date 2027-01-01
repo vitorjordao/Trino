@@ -413,6 +413,48 @@ fn a_baked_scene_keeps_the_order_of_its_decals() {
     assert_eq!(got, want);
 }
 
+/// A projector leaves the scene, so every item after it moves down: a door
+/// still names its portal.
+#[test]
+fn a_door_after_a_decal_is_still_its_portal() {
+    let dir = project();
+    let at = |x: f32, y: f32, z: f32| {
+        format!(
+            "transform: (pos: ({x:?}, {y:?}, {z:?}), rot: (0.0, 0.0, 0.0), \
+             scale: (1.0, 1.0, 1.0))"
+        )
+    };
+    let entities = format!(
+        "(name: \"street\", {}, vis: Some(Cell(size: (1.0, 1.0, 1.0), exterior: true))),
+         {}{ROOM}
+         (name: \"hall\", {}, vis: Some(Cell(size: (4.0, 3.0, 4.0)))),
+         (name: \"front\", {}, vis: Some(Portal(size: (1.2, 2.0, 0.2), a: \"hall\",
+             b: \"street\", open: false))),",
+        at(0.0, 40.0, 0.0),
+        corner(),
+        at(20.0, 1.5, 0.0),
+        at(20.0, 1.0, 2.0),
+    );
+    let mut m = made(dir.path(), &entities);
+    assert_eq!(said(&m), [""; 0]);
+    assert_eq!(decals(&m.out).len(), 1);
+    products::apply(&mut m.resolved, &m.out);
+    let [door] = m.resolved.doors[..] else {
+        panic!("one door: {:?}", m.resolved.doors);
+    };
+    assert_eq!(m.resolved.items[door.item as usize].name, "front");
+
+    let scene = format!("(version: 18, name: \"s\", entities: [{entities}])");
+    let scene = Scene::from_ron(&scene).unwrap();
+    let (blob, warnings) = trino_scene::bake::to_tscn_of(&scene, &m.resolved, &m.out.chunks);
+    assert_eq!(warnings, [""; 0]);
+    let baked = trino_core::scene::BakedScene::parse(blob.leak()).unwrap();
+    let [door] = baked.doors().collect::<Vec<_>>()[..] else {
+        panic!("one baked door");
+    };
+    assert_eq!(baked.node(door.item as usize).name, "front");
+}
+
 #[test]
 fn a_decal_is_in_the_cell_of_what_it_lies_on() {
     let dir = project();

@@ -10,10 +10,12 @@
 
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime};
+use trino_asset_pipeline::Manifest;
+use trino_asset_pipeline::products::{self, DirMeshes, Products, Request, Stages};
 
 use trino_asset_pipeline::particles::{self, EffectPlayback, ParticlesDef};
 use trino_core::{
-    Button, Camera3, Color, InputState, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
+    Button, Camera3, Color, InputState, ModelId, Renderer, SpriteId, SpriteParams, Vec2, Vec3,
 };
 use trino_scene::{Library, Scene, Target, resolve_for};
 
@@ -42,6 +44,10 @@ pub struct ScenePlayer {
     pending: f32,
     /// Graph errors already printed (once each, not every frame).
     reported: Vec<String>,
+    /// The scene's products (issue #381), and their meshes the renderer
+    /// does not have yet.
+    products: Option<Products>,
+    uploads: Vec<(ModelId, Vec<u8>)>,
     /// The player's accessibility settings and the project's semantic
     /// colors (issue #96): slot colors per color-vision mode, outlines in
     /// high contrast.
@@ -74,7 +80,16 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     };
     let named = files.iter().chain(effects);
     let mut sum = named.fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
-    for dir in ["prefabs", "assets/materials", "assets/anim"] {
+    // (And what the scene's products read, issue #381.)
+    let folders = [
+        "prefabs",
+        "assets/materials",
+        "assets/anim",
+        "assets/foliage",
+        "paint",
+        "kits",
+    ];
+    for dir in folders {
         let mut stack = vec![root.join(dir)];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -181,7 +196,7 @@ impl ScenePlayer {
             c.eye[2] - c.target[2],
         );
         let dist = d.dot(d).sqrt().max(1.0);
-        let player = ScenePlayer {
+        let mut player = ScenePlayer {
             root: root.to_path_buf(),
             files,
             path,
@@ -208,6 +223,8 @@ impl ScenePlayer {
             graphs: trino_asset_pipeline::anim_graph::GraphPlayback::new(&root.join(".")),
             pending: 0.0,
             reported: Vec::new(),
+            products: None,
+            uploads: Vec::new(),
             access: trino_core::access::AccessSettings::default(),
             access_data: trino_core::access::AccessBlob::default(),
             lamps: trino_core::LightPicker::new(),
@@ -218,7 +235,48 @@ impl ScenePlayer {
             particle_scale: 1.0,
         };
         player.report();
+        player.make_products();
         Ok(player)
+    }
+
+    /// Make what the scene's environment fields ask for, from the PC bake.
+    fn make_products(&mut self) {
+        self.products = None;
+        let resolved = resolve_for(&self.scene, &self.lib, 0.0, self.platform);
+        if !products::wanted(&resolved) {
+            return;
+        }
+        let manifest = Manifest::load(&self.root.join("assets/manifest.toml"));
+        let meshes = DirMeshes::read(&self.root.join("target/assets/pc"), &self.root);
+        let (manifest, meshes) = match (manifest, meshes) {
+            (Ok(manifest), Ok(meshes)) => (manifest, meshes),
+            (Err(e), _) | (_, Err(e)) => {
+                eprintln!("scene: products not made: {e}");
+                return;
+            }
+        };
+        let path = self.path.strip_prefix(&self.root).unwrap_or(&self.path);
+        let file = path.to_string_lossy();
+        let req = Request {
+            scene: products::scene_name(&manifest, &file),
+            target: self.platform,
+            lib: &self.lib,
+            manifest: &manifest,
+            meshes: &meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        let made = products::generate(&resolved, &req);
+        for p in &made.problems {
+            eprintln!("scene: {}", p.message);
+        }
+        self.uploads = made.models.iter().map(|m| (m.id, m.tmdl.clone())).collect();
+        self.products = made.problems.is_empty().then_some(made);
+    }
+
+    /// The meshes the renderer is to register before the next frame.
+    pub fn take_uploads(&mut self) -> Vec<(ModelId, Vec<u8>)> {
+        std::mem::take(&mut self.uploads)
     }
 
     pub fn title(&self) -> String {
@@ -262,6 +320,7 @@ impl ScenePlayer {
                 self.lamps.clear();
                 println!("scene reloaded ({})", self.path.display());
                 self.report();
+                self.make_products();
             }
             Err(e) => eprintln!("scene reload failed (keeping the old one): {e}"),
         }
@@ -328,6 +387,9 @@ impl ScenePlayer {
             ..Camera3::DEFAULT
         };
         let mut resolved = resolve_for(&self.scene, &self.lib, self.time, self.platform);
+        if let Some(made) = &self.products {
+            products::apply(&mut resolved, made);
+        }
         // Through one of the scene's own cameras (issue #339).
         if self
             .through
@@ -919,5 +981,22 @@ mod tests {
         save("five");
         p.look(&count);
         assert_eq!((name(&p).as_str(), reads.get()), ("five", 2));
+    }
+
+    #[test]
+    fn what_the_scenes_products_read_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = || fingerprint(dir.path(), &[], &[]);
+        for file in [
+            "paint/a.tpnt",
+            "kits/a.kit.ron",
+            "assets/foliage/a.foliage.ron",
+        ] {
+            let before = stamp();
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+            assert_ne!(stamp(), before, "{file}");
+        }
     }
 }

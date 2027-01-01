@@ -488,6 +488,8 @@ struct Ctx<'a> {
     cell: u8,
     /// What the entities being visited inherit (issue #381).
     art: Inherited,
+    /// Where `out.items` begins in the scene's list ([`resolve_part`]).
+    base: usize,
     /// The cells so far, in index order.
     cells: Vec<CellAt>,
     /// Portals waiting for cell names.
@@ -530,6 +532,7 @@ impl<'a> Ctx<'a> {
             around: Around::default(),
             cell: NO_CELL,
             art: Inherited::default(),
+            base: 0,
             cells: Vec::new(),
             portals: Vec::new(),
             within: Vec::new(),
@@ -597,7 +600,7 @@ fn art_of(
         .clone()
         .filter(|_| variant.and_then(|v| v.proxy) != Some(false));
     if proxy.is_some() && above.proxy_root.is_none() {
-        ctx.art.proxy_root = Some(ctx.out.items.len() as u32);
+        ctx.art.proxy_root = Some((ctx.base + ctx.out.items.len()) as u32);
     }
     let decal = e
         .decal
@@ -781,6 +784,7 @@ pub fn resolve_part(
     // (A proxy's root above is left unknown: its items then differ, and all
     // is resolved again.)
     ctx.art = art;
+    ctx.base = range.start;
     ctx.out.items.reserve(range.len());
     visit(&mut ctx, list.get(at)?, path, &parent, p2, &name, false);
     if !out.warns_the_same(path, &ctx) {
@@ -974,6 +978,7 @@ fn link_portals(ctx: &mut Ctx) {
                     joined.name
                 )
             } else if !name.contains('/')
+                && !portal.within.is_empty()
                 && joined.within.iter().any(|w| !portal.within.contains(w))
             {
                 // (Its own may have been taken out of this instance.)

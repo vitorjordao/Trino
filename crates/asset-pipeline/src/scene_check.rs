@@ -13,7 +13,7 @@ use trino_scene::{
     Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
-use crate::Manifest;
+use crate::{Manifest, Platform};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Level {
@@ -785,6 +785,7 @@ impl<'a> Checker<'a> {
         }
         if let Some(manifest) = &self.manifest {
             platform_problems(scene, lib, manifest, &mut found);
+            product_problems(self.root, lib, manifest, &mut found);
         }
         for (at, w) in trino_scene::anim::scene_problems(self.root, &r.items) {
             found.error(Some(&at), w);
@@ -854,6 +855,44 @@ fn platform_problems(scene: &Scene, lib: &Library, manifest: &Manifest, found: &
                 if said.insert((item.owner.clone(), message.clone())) {
                     found.error(Some(&item.owner), message);
                 }
+            }
+        }
+    }
+}
+
+/// What a scene's products (issue #381) refuse, on each platform that makes
+/// some, from that platform's own meshes, baked here from the masters (no
+/// baked folder to be missing or stale).
+fn product_problems(root: &Path, lib: &Library, manifest: &Manifest, found: &mut FileProblems) {
+    use crate::products::{self, Request, SourceMeshes, Stages};
+    let path = found.places.file;
+    let file = path.strip_prefix(root).unwrap_or(path);
+    let file = file.to_string_lossy().into_owned();
+    let assets = root.join("assets");
+    let mut baked = BTreeMap::new();
+    let mut said = HashSet::new();
+    for target in Target::EVERY {
+        let resolved = resolve_for(found.scene, lib, 0.0, target);
+        if !products::wanted(&resolved) {
+            continue;
+        }
+        let platform = Platform::of(target);
+        let meshes = baked
+            .entry(platform.key())
+            .or_insert_with(|| SourceMeshes::new(&assets, platform, manifest));
+        let req = Request {
+            scene: products::scene_name(manifest, &file),
+            target,
+            lib,
+            manifest,
+            meshes,
+            stages: Stages::ALL,
+            cancel: None,
+        };
+        for p in products::generate(&resolved, &req).problems {
+            if said.insert((p.owner.clone(), p.message.clone())) {
+                let at = (!p.owner.is_empty()).then_some(&p.owner[..]);
+                found.error(at, format!("[{}] {}", target.key(), p.message));
             }
         }
     }

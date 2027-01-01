@@ -962,7 +962,8 @@ pub const TSCN_MAGIC: &[u8; 4] = b"TSCN";
 /// tag, `u32` offset in the data table, `u32` length), ascending by tag
 /// ([`BakedScene::chunk`]). `parse` checks the directory and that each chunk
 /// lies in the blob; what is in a chunk is checked by whoever reads it (ADR
-/// 0053). A reader ignores a tag it does not know.
+/// 0053). A chunk starts at any byte, so its reader takes its words bytewise
+/// and never casts. A reader ignores a tag it does not know.
 ///
 /// Readers take v8 to v22; an older reader refuses what is above its version.
 pub const TSCN_VERSION: u16 = 10;
@@ -1239,7 +1240,7 @@ fn tscn_directory(bytes: &[u8], env: usize, strings: usize) -> Result<&[u8], Sce
         return Err(SceneError::BadChunks);
     }
     let mut last = None;
-    for r in records.chunks_exact(TSCN_CHUNK_RECORD_BYTES) {
+    for r in records.as_chunks::<TSCN_CHUNK_RECORD_BYTES>().0 {
         let tag = u32::from_be_bytes([r[0], r[1], r[2], r[3]]);
         if last.is_some_and(|l| l >= tag) || chunk_bytes(bytes, strings, r).is_none() {
             return Err(SceneError::BadChunks);
@@ -1258,7 +1259,9 @@ fn chunk_bytes<'a>(bytes: &'a [u8], strings: usize, record: &[u8]) -> Option<&'a
 fn tscn_chunk(bytes: &[u8], env: usize, strings: usize, tag: [u8; 4]) -> Option<&[u8]> {
     tscn_directory(bytes, env, strings)
         .ok()?
-        .chunks_exact(TSCN_CHUNK_RECORD_BYTES)
+        .as_chunks::<TSCN_CHUNK_RECORD_BYTES>()
+        .0
+        .iter()
         .find(|r| r[..4] == tag)
         .and_then(|r| chunk_bytes(bytes, strings, r))
 }

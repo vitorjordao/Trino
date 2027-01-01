@@ -6,12 +6,12 @@
 use trino_core::DrawFlags;
 use trino_core::scene::{
     NODE_SURFACES_BYTES, TSCN_BASE_VERSION, TSCN_BLOCKS_VERSION, TSCN_CHUNKS_VERSION,
-    TSCN_CUTOFF_VERSION, TSCN_ENV_CHUNKS_BYTES,
-    TSCN_ENV_BYTES, TSCN_ENV_LIGHTS_BYTES, TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES,
-    TSCN_ENV_TABLES_BYTES, TSCN_HEADER, TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC,
-    TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES, TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION,
-    TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION, TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION,
-    has_material, node_cutoff, node_liquid, node_surfaces, node_surfaces_with_cutoff, node_toon,
+    TSCN_CUTOFF_VERSION, TSCN_ENV_BYTES, TSCN_ENV_CHUNKS_BYTES, TSCN_ENV_LIGHTS_BYTES,
+    TSCN_ENV_PROPS_BYTES, TSCN_ENV_SURFACES_BYTES, TSCN_ENV_TABLES_BYTES, TSCN_HEADER,
+    TSCN_LIGHTS_VERSION, TSCN_LIQUID_VERSION, TSCN_MAGIC, TSCN_MATERIAL_VERSION, TSCN_NODE_BYTES,
+    TSCN_PROPS_VERSION, TSCN_SURFACES_VERSION, TSCN_TABLES_VERSION, TSCN_TEXTURE_VERSION,
+    TSCN_TOON_VERSION, TSCN_TYPES_VERSION, TSCN_VERSION, has_material, node_cutoff, node_liquid,
+    node_surfaces, node_surfaces_with_cutoff, node_toon,
 };
 use trino_core::{Color, Shading, Shape};
 
@@ -58,6 +58,11 @@ impl Chunks {
         self.0.is_empty()
     }
 
+    /// Every chunk, by tag.
+    pub fn iter(&self) -> impl Iterator<Item = ([u8; 4], &[u8])> {
+        self.0.iter().map(|(tag, bytes)| (*tag, bytes.as_slice()))
+    }
+
     /// Append the chunks and then their directory to the data table; returns
     /// the directory's (offset, length).
     fn write(&self, data: &mut Vec<u8>) -> (u32, u32) {
@@ -74,6 +79,16 @@ impl Chunks {
     }
 }
 
+impl FromIterator<([u8; 4], Vec<u8>)> for Chunks {
+    fn from_iter<I: IntoIterator<Item = ([u8; 4], Vec<u8>)>>(all: I) -> Self {
+        let mut chunks = Chunks::default();
+        for (tag, bytes) in all {
+            chunks.insert(tag, bytes);
+        }
+        chunks
+    }
+}
+
 /// [`to_tscn`] with `target`'s platform variants applied — what the asset
 /// bake of each platform writes.
 pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Vec<String>) {
@@ -81,9 +96,9 @@ pub fn to_tscn_for(scene: &Scene, lib: &Library, target: Target) -> (Vec<u8>, Ve
     to_tscn_of(scene, &resolved, &Chunks::default())
 }
 
-/// The blob of a scene already resolved (`resolve_for`, at time 0), with
-/// `chunks` beside the scene's own. Without any the blob is the one it always
-/// was; with one it is a v22 blob.
+/// The blob of a scene already resolved (`resolve_for`, at time 0, and changed
+/// by its products, issue #381), with `chunks` beside the scene's own. Without
+/// any the blob is the one it always was; with one it is a v22 blob.
 pub fn to_tscn_of(scene: &Scene, resolved: &Resolved, chunks: &Chunks) -> (Vec<u8>, Vec<String>) {
     let items: Vec<_> = resolved.items.iter().filter(|i| i.exported()).collect();
 

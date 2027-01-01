@@ -518,17 +518,14 @@ impl<const P: usize> Cells<P> {
             max: screen,
         };
         // With an exterior, a point in no box is the street's, and so is one
-        // in a doorway that spans the gap between two boxes: an eye in an
-        // open portal there starts from the cells it joins.
+        // in a doorway that spans the gap between two boxes: an eye in a
+        // portal there starts from the cells it joins, open or shut (a door
+        // may close on who stands in it).
         let mut from: u64 = 0;
         if Some(start) == self.exterior() {
             for (i, p) in self.portals[..self.portal_count].iter().enumerate() {
                 let (a, b) = (p.a as usize, p.b as usize);
-                if self.open[i] != 0
-                    && a < self.cell_count
-                    && b < self.cell_count
-                    && self.portal_holds(i, camera.eye)
-                {
+                if a < self.cell_count && b < self.cell_count && self.portal_holds(i, camera.eye) {
                     from |= 1u64 << a | 1u64 << b;
                 }
             }

@@ -4,9 +4,9 @@
 use trino_core::math::{Color, Vec2, Vec3};
 use trino_core::math3d::Mat34;
 use trino_core::render3d::Fog;
-use trino_core::vis::{NO_TURN, blend_env};
 use trino_core::scene::{SceneNode, Tags};
 use trino_core::vis::NO_CELL;
+use trino_core::vis::{NO_TURN, blend_env};
 use trino_core::{
     Camera3, CellEnv, CellGroups, Cells, Door, DoorEvent, DoorState, GroupId, LoadState, Lods,
     ModelParams, Platform, StateHasher, VisFlags, VisVolume,
@@ -193,7 +193,10 @@ fn an_environment_blends_across_a_doorway() {
     assert_eq!(half.ambient_color, Color::rgb(150, 150, 150));
     // The room's fog fades out by moving off, never in from the eye.
     assert!(half.fog.enabled() && half.fog.near > 10.0 && half.fog.far > 50.0);
-    let clear = CellEnv { fog: Fog::NONE, ..street };
+    let clear = CellEnv {
+        fog: Fog::NONE,
+        ..street
+    };
     assert!(!blend_env(&clear, &room, 0.5).fog.enabled());
 }
 
@@ -467,6 +470,25 @@ fn an_eye_in_a_doorway_between_two_boxes_is_not_in_the_street() {
         let out = camera(turn, (-0.1, 0.0), (-5.0, 0.0));
         let seen = c.visible(&out, SCREEN);
         assert_eq!(seen & bits(&[STREET, HALL]), bits(&[STREET, HALL]));
+    }
+}
+
+#[test]
+fn a_door_that_shuts_on_an_eye_in_it_hides_neither_side() {
+    for turn in [NO_TURN, TURN_30] {
+        let mut c = thick_house(turn);
+        // The inner door, shut on an eye in the wall that looks back at the
+        // hall, and the front door shut on one that looks in.
+        c.set_open(1, 0.0);
+        let back = camera(turn, (4.05, 0.0), (0.0, 0.0));
+        let seen = c.visible(&back, SCREEN);
+        assert_eq!(seen & bits(&[HALL, ROOM]), bits(&[HALL, ROOM]), "{seen:b}");
+        c.set_open(0, 0.0);
+        let front = camera(turn, (-0.05, 0.0), (5.0, 0.0));
+        let seen = c.visible(&front, SCREEN);
+        assert_eq!(seen & bits(&[HALL]), bits(&[HALL]), "{seen:b}");
+        // And it opens no other: the room behind the inner door stays shut.
+        assert_eq!(seen & bits(&[ROOM]), 0, "{seen:b}");
     }
 }
 

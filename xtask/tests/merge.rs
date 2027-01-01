@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use trino_asset_pipeline::Manifest;
 use trino_asset_pipeline::model::{MeshData, SubmeshData};
 use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
-use trino_core::{Camera3, Color, ModelId, NodeAccess, Renderer, SpriteId, Vec3, asset_id};
+use trino_core::{
+    Camera3, Color, DebugView, ModelId, NodeAccess, Renderer, SpriteId, Vec3, asset_id,
+};
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::{DrawItem, Library, Scene, Target, resolve_for};
 
@@ -458,4 +460,39 @@ fn a_proxy_takes_over_without_a_jump() {
     eprintln!("{table}");
     std::fs::write(evidence.join("proxy.txt"), &table).unwrap();
     assert!(failed.is_empty(), "{failed:?}\n{table}");
+}
+
+/// `--view batches` (issue #362) colors each draw call: three pieces of three
+/// meshes are three colors alone and one merged.
+#[test]
+fn the_batches_view_colors_a_cluster_once() {
+    let models = models();
+    let piece = |name: &str, x: f32| {
+        format!(
+            r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.6, 1.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), model: Some((path: "models/t_{name}"))),"#
+        )
+    };
+    // (In one square of the ground, clear of its edges.)
+    let parts = [piece("box", 1.0), piece("el", 3.0), piece("ball", 5.0)].concat();
+    let text = format!(r#"(version: 18, name: "merge", entities: [{parts}])"#);
+    let scene = Scene::from_ron(&text).unwrap_or_else(|e| panic!("{e}"));
+    let (eye, look) = (Vec3::new(3.0, 2.0, 8.0), Vec3::new(3.0, 0.6, 1.0));
+    let mut r = pollster::block_on(PcRenderer::new_headless(SimProfile::Native)).expect("a GPU");
+    let colors = |r: &mut PcRenderer, drawn: &Drawn| {
+        upload(r, &models, &drawn.products);
+        assert!(r.set_debug_view(DebugView::Batches));
+        let picture = frame(r, &drawn.items, eye, look);
+        let sky: [u8; 4] = picture[..4].try_into().unwrap();
+        let mut seen: BTreeMap<[u8; 4], u32> = BTreeMap::new();
+        for p in picture.as_chunks::<4>().0 {
+            if *p != sky {
+                *seen.entry(*p).or_default() += 1;
+            }
+        }
+        seen.values().filter(|&&n| n > 100).count()
+    };
+    let plain = colors(&mut r, &made_of(&scene, Target::Pc, &models, false));
+    let made = made_of(&scene, Target::Pc, &models, true);
+    let merged = colors(&mut r, &made);
+    assert_eq!((plain, merged), (3, 1), "{:#?}", made.products.report);
 }

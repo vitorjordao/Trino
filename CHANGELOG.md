@@ -324,6 +324,12 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 
 ### New
 
+- **Static merging and proxies** ([ADR 0134](docs/adr/0134-static-merging-and-proxies.md), GitHub #378):
+  `static: true` on an entity (inherited) lets the bake join pieces of one material into one mesh per cell or
+  square of the ground, decided by cost per platform and printed by `scene budget`; `proxy: Auto` draws a
+  building from afar as one light mesh. `merge: Never | Always` overrides, `[products] merge_kb` caps a
+  console's merged meshes. A scene without `static` bakes the same bytes as before. A static piece with
+  nothing else on it leaves the export: a game that finds it by name keeps it not `static`, or tags it.
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

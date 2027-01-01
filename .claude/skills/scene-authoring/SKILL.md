@@ -570,6 +570,9 @@ props: Some((
   not `static`, or a tag.
 - `merge: Never | Always` overrides the per-platform decision; `merge_kb` under `[products]` in
   `trino.toml` is the consoles' memory for merged meshes.
+- On the PC and the Web only pieces up to 2 m (half-diagonal of the box) merge, in 6 m clusters: a
+  big piece in a cluster loses its place in the front-to-back order, which costs more than the draw
+  it saves (ADR 0134). Use `proxy` for what is big and far.
 - What does not merge: anything translucent, water, toon, outlines, layers, decals, impostors,
   skeletons, markers other than a kit's `snap.*` sockets, blob casters, and casters on a target with no shadow map (under a proxy a
   one-submesh caster is still moved to the proxy's origin, to leave on its frame).

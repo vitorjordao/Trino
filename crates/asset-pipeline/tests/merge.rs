@@ -212,7 +212,10 @@ fn a_piece_left_out_on_a_platform_is_static_where_it_is() {
         let made = run(&resolved, target, &models(), &repo());
         (
             drawn,
-            made.report.stages.first().map_or(drawn as u32, |s| s.draws_after),
+            made.report
+                .stages
+                .first()
+                .map_or(drawn as u32, |s| s.draws_after),
         )
     };
     assert_eq!(draws(Target::Pc), (3, 1));
@@ -223,7 +226,7 @@ fn a_piece_left_out_on_a_platform_is_static_where_it_is() {
 fn the_decision_follows_the_platform() {
     let row = |n: u32, extra: &str| {
         // (All of them in one square of the ground.)
-        let step = if n > 6 { 0.3 } else { 1.1 };
+        let step = if n > 6 { 0.15 } else { 1.1 };
         let text: String = (0..n)
             .map(|i| {
                 let model = ["a", "b"][i as usize % 2];
@@ -264,6 +267,47 @@ fn the_decision_follows_the_platform() {
     // `Never` and `Always`.
     assert_eq!(draws(&row(6, "merge: Never,"), Target::Pc, &models), 6);
     assert_eq!(draws(&row(40, "merge: Always,"), Target::Pc, &models), 1);
+
+    // A piece over 2 m stays apart on the PC and the Web, where its draw
+    // costs less than its overdraw would; the consoles and `Always` take it.
+    let pair = |extra: &str, target: Target| {
+        let text: String = ["a", "b"]
+            .iter()
+            .enumerate()
+            .map(|(i, model)| {
+                format!(
+                    r#"(name: "big{i}", static: true, {extra} transform: (pos: ({}.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (4.0, 1.0, 4.0)),
+                        model: Some((path: "models/{model}"))),"#,
+                    i
+                )
+            })
+            .collect();
+        resolve_for(&scene(&text), &Library::default(), 0.0, target)
+    };
+    for (target, drawn) in [
+        (Target::Pc, 2),
+        (Target::Web, 2),
+        (Target::N3ds, 1),
+        (Target::N64, 1),
+    ] {
+        assert_eq!(
+            draws(&pair("", target), target, &models),
+            drawn,
+            "{target:?}"
+        );
+    }
+    assert_eq!(
+        draws(&pair("merge: Always,", Target::Pc), Target::Pc, &models),
+        1
+    );
+    let said = run(&pair("", Target::Pc), Target::Pc, &models, &repo()).report;
+    assert!(
+        said.stages[0]
+            .decisions
+            .iter()
+            .any(|d| d.contains("too big to gain")),
+        "{said:?}"
+    );
 
     // A console's budget is `trino.toml`'s.
     let poor = tempfile::tempdir().unwrap();
@@ -329,6 +373,13 @@ fn house(proxy: &str) -> Scene {
             "table",
             "a",
             "(0.0, 1.0, 0.0)",
+            "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
+        ),
+        // (Small pieces of two meshes: the PC merges these.)
+        part(
+            "stool",
+            "b",
+            "(0.9, 0.9, 0.0)",
             "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
         ),
     ]

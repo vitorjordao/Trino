@@ -37,24 +37,39 @@ pub struct Limits {
     /// Half-diagonal of a cluster's box, metres.
     pub radius: f32,
     pub vertices: usize,
+    /// The largest piece (half-diagonal of its box, metres) that joins
+    /// others where the platform draws with a depth sort (PC and Web).
+    pub piece: f32,
 }
 
+/// On the consoles a draw is CPU time whatever its size, and what they merge
+/// is decided by their memory budget. On the PC and the Web a draw is cheap
+/// and its place in the front-to-back order is not: a big piece in a cluster
+/// is shaded behind what is nearer, which costs more than its draw (ADR 0134,
+/// "Measured"). So only small pieces merge there, into small clusters.
 pub fn limits(target: Target) -> Limits {
-    let (square, radius, vertices) = match target.base() {
-        Target::N64 => (8.0, 8.0, 1_536),
-        Target::N3ds => (16.0, 16.0, 8_192),
-        _ => (16.0, 24.0, u16::MAX as usize),
+    let (square, radius, vertices, piece) = match target.base() {
+        Target::N64 => (8.0, 8.0, 1_536, 8.0),
+        Target::N3ds => (16.0, 16.0, 8_192, 16.0),
+        _ => (8.0, 6.0, u16::MAX as usize, 2.0),
     };
     Limits {
         square,
         radius,
         vertices,
+        piece,
     }
 }
 
 /// The most times one mesh may be in a PC or Web cluster: past it, its copies
 /// already draw as one instanced call, and merging them only costs memory.
 const MOST_COPIES: u32 = 8;
+
+/// What a draw costs the CPU, microseconds, measured on the reference street
+/// (ADR 0134, "Measured"): the PC's from the draw zone of a trace, WebGL2's
+/// in Chromium from the frame. The N64's is the cost model's.
+const PC_US_PER_DRAW: f32 = 0.6;
+const WEB_US_PER_DRAW: f32 = 1.5;
 
 /// The console budget of merged copies, KB (`[products] merge_kb` of
 /// `trino.toml`), by tier.
@@ -559,8 +574,12 @@ fn parts_of(
             return Err("draws no triangles");
         };
         let half = (hi - lo) * 0.5;
-        if sqrt(half.dot(half)) > limit.radius || vertices > limit.vertices {
+        let size = sqrt(half.dot(half));
+        if size > limit.radius || vertices > limit.vertices {
             return Err("is too big to merge");
+        }
+        if size > limit.piece && art.merge != MergeDef::Always {
+            return Err("is too big to gain: its draw costs less than its overdraw would");
         }
         let draw_texture = params.texture;
         let mut most = vertices;
@@ -972,16 +991,20 @@ fn decide(
     budget: u64,
 ) -> Vec<Verdict> {
     let console = matches!(req.target.base(), Target::N64 | Target::N3ds);
-    let us =
-        (req.target.base() == Target::N64).then_some(trino_core::perf::N64_COST.us_per_rsp_draw);
+    let us = match req.target.base() {
+        Target::N64 => Some((trino_core::perf::N64_COST.us_per_rsp_draw, "N64")),
+        Target::Pc => Some((PC_US_PER_DRAW, "PC")),
+        Target::Web => Some((WEB_US_PER_DRAW, "Web")),
+        _ => None,
+    };
     let describe = |m: &Made, n: usize| {
         let mut s = format!(
             "{}: {n} parts into 1 draw, {:.1} KB",
             m.identity,
             m.bytes as f64 / 1024.0
         );
-        if let Some(us) = us {
-            s += &format!(", saves {:.0} us of N64 CPU", us * (n - 1) as f32);
+        if let Some((us, on)) = us {
+            s += &format!(", saves {:.1} us of {on} CPU", us * (n - 1) as f32);
         }
         s
     };

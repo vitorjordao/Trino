@@ -59,13 +59,13 @@ proxy, else one cell, else one square of the ground, in Morton order, up to the
 target's limits. No cluster spans two cells, under a proxy either: a room's
 pieces hide with it.
 
-| Target | Square | Radius | Vertices |
-|---|---|---|---|
-| PC, Web | 16 m | 24 m | 65 535 |
-| 3DS | 16 m | 16 m | 8 192 |
-| N64 | 8 m | 8 m | 1 536 |
+| Target | Square | Radius | Vertices | Largest piece |
+|---|---|---|---|---|
+| PC, Web | 8 m | 6 m | 65 535 | 2 m |
+| 3DS | 16 m | 16 m | 8 192 | the radius |
+| N64 | 8 m | 8 m | 1 536 | the radius |
 
-The N64's are small so a cluster is still culled whole and stays on the RSP.
+The piece is the half-diagonal of its box. The N64's are small so a cluster is still culled whole and stays on the RSP.
 An item is merged only if all its parts are; it then leaves the export (`Drop`)
 or stays a marker without a model (collider, sound, glow, light, tags, cell).
 
@@ -103,10 +103,16 @@ consoles).
   order of draws saved per byte while their meshes fit `[products] merge_kb` of
   `trino.toml` (64 KB N64, 256 KB with the Expansion Pak, 512 KB 3DS; a number
   or a table by target).
-- PC and Web: copies of one mesh already draw as one instanced call, so a
-  cluster is baked only with at least two meshes; a mesh in it more than eight
-  times leaves, and the rest is packed again.
-- `merge: Always` and `merge: Never` skip the test, not the limits.
+- PC and Web: a draw saved is worth about 0.6 us of CPU on the PC and 1.5 us on
+  WebGL2, which is little. A big piece in a cluster costs more: a cluster is
+  one draw with one depth in the front-to-back order, so what is behind a
+  nearer wall is shaded before the wall hides it, and its culling and levels
+  of detail get coarser. So only pieces up to 2 m join others, in clusters of
+  6 m. Copies of one mesh already draw as one instanced call, so a cluster is
+  baked only with at least two meshes; a mesh in it more than eight times
+  leaves, and the rest is packed again.
+- `merge: Always` skips the test and the 2 m, not the other limits;
+  `merge: Never` keeps a piece apart.
 - The same rules hold under a proxy.
 
 `scene budget` prints each decision and the draws before and after;
@@ -146,36 +152,41 @@ two have one name.
 
 ## Measured
 
-The reference street (#361, `scenes/old-street.scene.ron` on its branch), on a
-copy with its seven houses `static`, and `static` with `proxy: Auto`. The street
-leaves its PC kit or its console copy out per platform, which `static` refuses,
-so each copy was flattened per platform first (the left-out entities removed).
-Frame of the street camera, `scene budget`:
+The street of #361 as lane street2 has it (`env/street2`, 87b95f5f: levels of
+detail on, its houses `static`), on copies of its camera at the street and at
+the wall of a house, on a Radeon Renoir iGPU. "Every piece" is the first PC and
+Web rule (any piece up to the cluster radius, 24 m, in squares of 16 m); "to
+2 m" is the rule above.
 
-| | plain | `static` | `static`, `proxy: Auto` |
-|---|---|---|---|
-| PC, Web draws | 1552 | 870 | 869 |
-| merged or proxy meshes on PC, Web | | 13.5 MB | 13.4 MB + 1.3 MB |
-| N64 draws (estimate) | 47 (260 ms) | 47 (260 ms) | 44 (257 ms), 18 KB |
-| 3DS draws | 47 | 42, 39 KB | 43, 43 KB |
+| | view | plain | every piece | to 2 m |
+|---|---|---|---|---|
+| PC frame, windowed, High, uncapped (600 frames, mean of 3) | street | 9.27 ms | 9.54 ms | 9.04 ms |
+| | wall | 7.81 ms | 9.65 ms | 7.42 ms |
+| WebGL2 frame, Chromium (900 frames, mean of 2) | street | 6.90 ms | 6.56 ms | 6.52 ms |
+| | wall | 5.82 ms | 6.19 ms | 5.56 ms |
+| shades a pixel (`--view overdraw`) | street | 1.81 | 1.91 | 1.72 |
+| | wall | 1.64 | 2.69 | 1.55 |
+| draws | both | 1552 | 925 | 1307 |
+| GPU triangles on the PC | street | 226 k | 245 k | 195 k |
+| merged meshes | | | 32 MB | 10 MB |
 
-- The N64's copy of a house is one mesh past a cluster's 1536 vertices: nothing
-  merges there, and the time is the street's own.
-- The PC's frame on a desktop GPU (windowed, uncapped, High, 900 frames, three
-  rounds): 9.7 to 10.3 ms plain, 11.2 to 12.2 ms `static`, 10.9 to 11.1 ms with
-  proxies; the time is the GPU's, and the heap grows from 64 to 100 MB.
-  **Halving the draws made this GPU-bound frame slower.** The PC and Web rule
-  merges whatever has two meshes and no more than eight copies of one, with no
-  cost measured; it wants revisiting before the street is marked (the Web, where
-  a draw costs more, was not timed).
+- Why every piece was slower: the main pass. Its GPU zone grew from 3.4 to
+  5.8 ms at the wall (5.0 to 5.7 at the street); the shadow map, AO and post
+  zones did not move. A cluster of 24 m is drawn at one depth, so the depth sort
+  no longer puts the wall before what it hides (2.7 shades a pixel), and its
+  farther levels of detail and wider culling drew up to half as many triangles
+  again.
+- CPU (trace zones): fewer draws shorten the draw zone (1.73 ms to 1.56 at the
+  street, 1.14 to 1.01 at the wall, about 0.6 us a draw); encode plus submit
+  are the same within 2%.
+- The GPU passes of "to 2 m" are within a traced run's noise of plain; the
+  overdraw, which is exact, is lower.
 - The consoles' looks are not exact to the bit: a vertex placed at the bake can
   round the other way from the one the node's matrix places, which on CI's
   driver is 8 pixels of 76 800 by one level in one view of the tests. Accepted:
   the criterion "pixel-exact on console profiles" is held as no pixel apart by
   more than one level of 255, and at most 16 such pixels in a view.
-- Pictures at that camera: the consoles' looks are the same to the pixel, the PC
-  0.018/255 apart in the mean (58 pixels of 307 200 by more than 8/255).
-- Not measured: ares, Azahar and WebGL2 times.
+- Not measured: ares and Azahar times, WebGPU.
 
 ## Consequences
 

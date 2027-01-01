@@ -10,7 +10,9 @@ use trino_scene::{MaterialDef, ShadingDef};
 
 use crate::log::{Level, Log};
 use crate::panels::hierarchy::shape_glyph;
-use crate::panels::inspector::{liquid_editor, material_editor, primitive_editor, water_editor};
+use crate::panels::inspector::{
+    liquid_editor, material_editor, material_editor_on, primitive_editor, water_editor,
+};
 use crate::theme::icon;
 
 struct MatState {
@@ -203,6 +205,62 @@ fn material_editor_sets_shading_sides_and_texture() {
     // The edited definition still round-trips through its file format.
     let def = &h.state().def;
     assert_eq!(&MaterialDef::from_ron(&def.to_ron()).unwrap(), def);
+}
+
+/// A sheet picked as a material's `Texture` takes its maps along, and only
+/// `Texture` is held to the layout's sheets (issue #369).
+#[test]
+fn a_sheet_picked_as_texture_takes_its_maps() {
+    let layout = r#"(size: (64, 64), density: 64, maps: [normal, orm],
+        strips: [(name: "a", y: 0, h: 32, pad: 4)],
+        sheets: [
+            (color: "sprites/stone", normal: "sprites/stone_n", orm: "sprites/stone_orm"),
+            (color: "sprites/wood", normal: "sprites/wood_n", orm: "sprites/wood_orm"),
+        ])"#;
+    let layouts = vec![(
+        "kit".to_string(),
+        trino_scene::trim::TrimLayout::parse(layout).unwrap(),
+    )];
+    let textures: Vec<String> = ["sprites/grain", "sprites/stone", "sprites/wood"]
+        .map(String::from)
+        .into();
+    let worn = |sheet: &str| MaterialDef {
+        texture: Some(format!("sprites/{sheet}")),
+        maps: Some(trino_scene::MapsDef {
+            normal: format!("sprites/{sheet}_n"),
+            orm: format!("sprites/{sheet}_orm"),
+            ..Default::default()
+        }),
+        ..MaterialDef::default()
+    };
+    let size = eframe::egui::vec2(420.0, 2000.0);
+    let mut h = Harness::builder().with_size(size).build_ui_state(
+        move |ui, s: &mut MatState| {
+            let sheets = crate::trim_swap::Sheets { layouts: &layouts };
+            if material_editor_on(ui, &mut s.def, &textures, sheets) {
+                s.changes += 1;
+            }
+        },
+        MatState {
+            def: worn("stone"),
+            changes: 0,
+        },
+    );
+    h.run();
+    h.get_all_by_role(Role::ComboBox).next().unwrap().click();
+    h.run();
+    assert!(h.query_by_label("sprites/grain").is_none(), "not a sheet");
+    h.get_by_label("sprites/wood").click();
+    h.run();
+    assert_eq!(h.state().def, worn("wood"));
+    // The detail layer is still any texture.
+    h.get_all_by_role(Role::ComboBox).nth(1).unwrap().click();
+    h.run();
+    h.get_by_label("sprites/grain").click();
+    h.run();
+    let detail = h.state().def.detail.clone().expect("a detail layer");
+    assert_eq!(detail.texture, "sprites/grain");
+    assert_eq!(h.state().changes, 2);
 }
 
 /// The set of a texture by its siblings' names, each map on its own switch,

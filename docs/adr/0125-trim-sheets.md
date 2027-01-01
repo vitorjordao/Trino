@@ -81,8 +81,9 @@ has one picker per slot on a sheet, written to `materials`. The pick is the proj
 equal to the current one with that sheet in everything, or a new file with that; another
 surface that happens to use the sheet is never taken, and a file on disk is never written
 over. A map the surface wore from the old sheet (the material's `maps`, or the manifest's
-for the model, ADR 0121) is swapped for the new sheet's; any other map stays. The material editor's Texture list offers a material's layout too (Detail and liquid
-textures stay free).
+for the model, ADR 0121) is swapped for the new sheet's; any other map stays. The material
+editor's Texture list offers a material's layout too, and a pick there takes the sheet's
+maps the same way (Detail and liquid textures stay free).
 
 `map_faces` keeps a row of quads straight only when it runs along `along`; a row across it
 is unfolded, or mapped face by face when it bends and is too tall for the strip. It returns

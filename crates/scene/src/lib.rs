@@ -94,7 +94,6 @@ use trino_core::SpriteId;
 /// v17: the other files a level is in (`parts`, issue #337, ADR 0105).
 /// v18: the art of epic #381: `environment.shadows.cascades` and
 /// `cascade_split` (issue #379, ADR 0135).
-/// v17: a level in parts (`parts`, issue #337).
 /// v16: what an instance changes in its prefab grows: a part's model and light,
 /// parts it removes and adds (issue #334, ADR 0103).
 /// v15: a particle effect and a camera on an entity (`particles`, `camera`,

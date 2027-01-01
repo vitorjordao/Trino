@@ -1123,6 +1123,8 @@ pub struct App {
     /// `assets/n64/...` override), or `None` for a model that platform does
     /// not bake. With the project generation it was read at.
     pub console_models: (u64, std::sync::Arc<ConsoleModels>),
+    /// The selection's texel density reading (issue #363).
+    pub texel: crate::texel::TexelCache,
     /// eframe's wgpu device (panels with their own preview renderer).
     pub render_state: eframe::egui_wgpu::RenderState,
 }
@@ -1655,6 +1657,7 @@ impl App {
             ripples: trino_core::RippleBuffer::new(),
             ripple_tick: Instant::now(),
             console_models: (u64::MAX, Default::default()),
+            texel: Default::default(),
             budget_job: Default::default(),
             products: Default::default(),
             particles: Noted::new(pipeline::particles::load_all(&root.join("assets"))),

@@ -338,7 +338,8 @@ pub fn plan_of_the_rest(
         let choice = crate::texture::choose(
             platform, logical, m.source, &settings, m.width, m.height, &m.rgba,
         )?;
-        Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
+        let report = crate::texture::report(platform, choice, m.width, m.height);
+        Ok(report.with_mipmaps(m.mipmaps).memory_bytes)
     };
     for name in manifest.sprites.keys() {
         let logical = format!("sprites/{name}");

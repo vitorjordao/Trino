@@ -89,6 +89,32 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             ]
         },
     );
+    // The entity's texel density per platform (issue #363), when the
+    // project declares a target.
+    let texel_rows = {
+        let small = app.resolved.items.len() <= crate::later::IN_FRAME;
+        let content = app.content();
+        let (consoles, project) = (&app.console_models.1, &app.project);
+        let assets = project.assets_dir();
+        let asked = crate::texel::Asked {
+            assets: &assets,
+            generation: project.generation,
+            document: app.doc.id(),
+            content,
+            path,
+            small,
+            scene: &app.doc.scene,
+            lib: &app.lib,
+        };
+        app.texel.reading(ui.ctx(), asked, || crate::texel::Meshes {
+            consoles: consoles.clone(),
+            models: project
+                .models
+                .values()
+                .map(|m| (m.id, m.tmdl.clone()))
+                .collect(),
+        })
+    };
     let group_names = app.groups.names.clone();
     let census = app.census();
     let cell_names = &census.cells;
@@ -1118,6 +1144,11 @@ fn entity(app: &mut App, ui: &mut egui::Ui, path: &[usize]) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, ui.clip_rect().height() - 8.0)),
             Some(egui::Align::TOP),
         );
+    }
+
+    // (Its own card: a prefab instance has no Model card.)
+    if !texel_rows.is_empty() {
+        card().show(ui, |ui| texel_density_rows(ui, &texel_rows));
     }
 
     // Add component.
@@ -3664,6 +3695,28 @@ fn asset_groups(app: &mut App, ui: &mut egui::Ui) {
             egui::Rect::from_min_size(top, Vec2::new(1.0, 1.0)),
             Some(egui::Align::TOP),
         );
+    }
+}
+
+/// The selection's texel density (issue #363): a line per platform the
+/// project targets, the surface furthest from it; every surface and the
+/// resizing help on hover. Nothing without `[art] texel_density`.
+fn texel_density_rows(ui: &mut egui::Ui, rows: &[crate::texel::Row]) {
+    use trino_core::texel_density::Verdict;
+    ui.set_width(ui.available_width());
+    ui.label(
+        RichText::new("Texel density")
+            .size(11.5)
+            .color(c::TEXT_FAINT),
+    );
+    for row in rows {
+        let color = match row.verdict {
+            Some(Verdict::Ok) => c::OK,
+            Some(_) => c::WARN,
+            None => c::TEXT_FAINT,
+        };
+        ui.add(egui::Label::new(RichText::new(&row.text).size(11.5).color(color)).truncate())
+            .on_hover_text(&row.detail);
     }
 }
 

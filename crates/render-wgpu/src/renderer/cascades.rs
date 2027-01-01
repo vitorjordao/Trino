@@ -6,9 +6,13 @@
 //! the view, so the camera moves inside it for a while. A kept map is *stale*
 //! when the camera used half of that margin, the sun turned, or a caster in
 //! its box changed; one stale map is drawn a frame, the one drawn longest
-//! ago. It is *lost* when its box no longer holds its part of the view (a
-//! jump of the camera, a new setting), and then it is drawn at once: a lost
-//! map would show a wrong shadow.
+//! ago.
+//!
+//! What would show a wrong shadow is drawn at once: a map whose box no longer
+//! holds its part of the view (a jump of the camera, a new setting), and one
+//! over a changed caster that is in or near its own part (a runner's shadow
+//! stays under its feet). Every map is drawn when most casters changed
+//! (another level) or the frame before planned none.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -90,6 +94,45 @@ pub(super) struct Cache {
     key: Option<Key>,
     kept: [Option<Kept>; MAX_CASCADES],
     frame: u64,
+    /// The renderer's frame the last plan was for.
+    planned: u64,
+    /// That plan's casters, by state.
+    last: Vec<Seen>,
+}
+
+/// The casters that are in one list and not in the other (both sorted by
+/// state): their spheres, where they were and where they are, and how many
+/// left and came.
+fn changes(last: &[Seen], now: &[Seen]) -> (Vec<(Vec3, f32)>, usize, usize) {
+    let (mut i, mut j, mut left, mut came) = (0, 0, 0, 0);
+    let mut out = Vec::new();
+    while i < last.len() || j < now.len() {
+        match (last.get(i), now.get(j)) {
+            (Some(a), Some(b)) if a.state == b.state => {
+                i += 1;
+                j += 1;
+            }
+            (Some(a), b) if b.is_none_or(|b| a.state < b.state) => {
+                out.push(a.sphere);
+                left += 1;
+                i += 1;
+            }
+            (_, Some(b)) => {
+                out.push(b.sphere);
+                came += 1;
+                j += 1;
+            }
+            _ => break,
+        }
+    }
+    (out, left, came)
+}
+
+/// Whether a caster at view depth `z` of radius `r` is in or near cascade
+/// `i`'s part of the view: within two radii, which holds the shadow at its
+/// feet.
+fn near_slice(splits: &Splits, i: usize, z: f32, r: f32) -> bool {
+    z + 2.0 * r >= splits.start[i] && z - 2.0 * r <= splits.end[i]
 }
 
 /// Whether the caster sphere `(p, pr)` is over the box `fit` of light axes
@@ -133,39 +176,61 @@ impl Cache {
     pub fn clear(&mut self) {
         self.key = None;
         self.kept = [None; MAX_CASCADES];
+        self.last.clear();
     }
 
     /// The frame's maps for `camera` under `light` with the casters `seen`:
-    /// which are drawn, and every map's box. `None` without a light
-    /// direction.
+    /// which are drawn, and every map's box. `tick` counts the renderer's
+    /// frames. `None` without a light direction.
     pub fn plan(
         &mut self,
         key: Key,
         camera: &Camera3,
         light: Vec3,
         seen: &[Seen],
+        tick: u64,
     ) -> Option<CascadeFrame> {
         let axes = light_axes(light)?;
         let forward = axes[2];
-        if self.key != Some(key) {
+        if self.key != Some(key) || self.planned.wrapping_add(1) != tick {
             self.clear();
             self.key = Some(key);
         }
+        self.planned = tick;
         self.frame += 1;
+        let mut now = seen.to_vec();
+        now.sort_unstable_by_key(|s| s.state);
+        let (changed, left, came) = changes(&self.last, &now);
+        if 2 * left.max(came) > self.last.len().max(now.len()) {
+            self.kept = [None; MAX_CASCADES];
+        }
+        self.last = now;
+        let view = (camera.target - camera.eye).normalized();
         let spheres: Vec<_> = seen.iter().map(|s| s.sphere).collect();
         let splits = key.splits;
         let mut redraw = 0u8;
+        // The maps that no longer hold the view: costly frames, which the
+        // stale ones stay out of.
+        let mut lost = 0u8;
         // Of the far maps that could wait, the one drawn longest ago.
         let mut waiting: Option<(u64, usize)> = None;
         for (i, kept) in self.kept.iter().enumerate().take(key.count) {
             let part = splits.sphere(camera, key.aspect, i);
             let Some(k) = kept.filter(|_| i > 0) else {
                 redraw |= 1 << i;
+                if i > 0 {
+                    lost |= 1 << i;
+                }
                 continue;
             };
             let turned = 1.0 - k.light.dot(forward);
             let spent = used(&k.fit, part);
             if spent > 1.0 || turned > TURN_LOST {
+                redraw |= 1 << i;
+                lost |= 1 << i;
+            } else if changed.iter().any(|&(p, r)| {
+                casts_into(&k.fit, (p, r)) && near_slice(&splits, i, view.dot(p - camera.eye), r)
+            }) {
                 redraw |= 1 << i;
             } else if (spent > 0.5
                 || turned > TURN_STALE
@@ -175,9 +240,9 @@ impl Cache {
                 waiting = Some((k.drawn, i));
             }
         }
-        // One of them, if no far map is drawn already.
+        // One of them, if no far map is lost this frame.
         if let Some((_, i)) = waiting
-            && redraw & !1 == 0
+            && lost & !1 == 0
         {
             redraw |= 1 << i;
         }
@@ -270,7 +335,9 @@ impl PcRenderer {
             Atlas::new(&self.device, &self.tex3d_bgl)
         });
         atlas.ensure(&self.device, tile, count);
-        let Some(mut frame) = atlas.cache.plan(key, &self.camera, self.light.dir, &seen) else {
+        let tick = self.flash_frames;
+        let Some(mut frame) = (atlas.cache).plan(key, &self.camera, self.light.dir, &seen, tick)
+        else {
             self.map_casters = casters;
             return None;
         };
@@ -611,8 +678,9 @@ mod tests {
     ) -> Vec<u8> {
         (0..frames)
             .map(|f| {
+                let tick = cache.planned + 1;
                 let frame = cache
-                    .plan(key(3), &camera_at(f), LIGHT, &seen_at(f))
+                    .plan(key(3), &camera_at(f), LIGHT, &seen_at(f), tick)
                     .unwrap();
                 frame.redraw
             })
@@ -653,15 +721,43 @@ mod tests {
     }
 
     #[test]
-    fn a_caster_that_moves_redraws_the_maps_that_hold_it_in_turn() {
+    fn a_changed_caster_in_a_part_of_the_view_draws_its_map_at_once() {
         let mut cache = Cache::default();
+        // Three casters, one running 30 m ahead: in the second part.
         let drawn = run(
             &mut cache,
             9,
             |_| camera(0.0, 0.0),
-            |f| vec![caster(0.0, 8.0, 1), caster(3.0, 40.0, 10 + f as u64)],
+            |f| {
+                vec![
+                    caster(0.0, 8.0, 1),
+                    caster(6.0, 90.0, 2),
+                    caster(f as f32 * 0.1, 30.0, 10 + f as u64),
+                ]
+            },
         );
-        // It is inside the second and the third box: they take turns.
+        assert!(
+            drawn.iter().all(|r| r & 0b010 != 0),
+            "every frame: {drawn:?}"
+        );
+    }
+
+    #[test]
+    fn a_changed_caster_far_from_a_part_waits_its_turn() {
+        let mut cache = Cache::default();
+        // It moves 8 m ahead, in the first part alone; the far boxes hold it.
+        let drawn = run(
+            &mut cache,
+            9,
+            |_| camera(0.0, 0.0),
+            |f| {
+                vec![
+                    caster(0.0, 60.0, 1),
+                    caster(6.0, 90.0, 2),
+                    caster(f as f32 * 0.1, 8.0, 10 + f as u64),
+                ]
+            },
+        );
         assert_eq!(drawn[0], 0b111);
         for (f, r) in drawn.iter().enumerate().skip(1) {
             assert_eq!((r & !1).count_ones(), 1, "frame {f}: {r:b}");
@@ -671,27 +767,53 @@ mod tests {
     }
 
     #[test]
+    fn another_level_or_a_frame_without_a_plan_draws_every_map() {
+        let mut cache = Cache::default();
+        let a = [
+            caster(0.0, 8.0, 1),
+            caster(3.0, 40.0, 2),
+            caster(6.0, 90.0, 3),
+        ];
+        let b = [
+            caster(1.0, 9.0, 4),
+            caster(2.0, 44.0, 5),
+            caster(6.0, 90.0, 3),
+        ];
+        let cam = camera(0.0, 0.0);
+        let mut plan = |seen: &[Seen], tick| {
+            (cache.plan(key(3), &cam, LIGHT, seen, tick))
+                .unwrap()
+                .redraw
+        };
+        assert_eq!(plan(&a, 1), 0b111);
+        assert_eq!(plan(&a, 2), 0b001);
+        assert_eq!(plan(&b, 3), 0b111, "most casters changed");
+        assert_eq!(plan(&b, 4), 0b001);
+        assert_eq!(plan(&b, 6), 0b111, "a frame planned nothing");
+    }
+
+    #[test]
     fn a_jump_draws_every_map_and_a_small_turn_of_the_sun_one() {
         let mut cache = Cache::default();
         let seen = [caster(0.0, 8.0, 1)];
-        cache.plan(key(3), &camera(0.0, 0.0), LIGHT, &seen);
+        cache.plan(key(3), &camera(0.0, 0.0), LIGHT, &seen, 1);
         let jump = cache
-            .plan(key(3), &camera(500.0, 0.0), LIGHT, &seen)
+            .plan(key(3), &camera(500.0, 0.0), LIGHT, &seen, 2)
             .unwrap();
         assert_eq!(jump.redraw, 0b111);
         let turned = Vec3::new(0.355, -0.8, 0.45);
         let sun = cache
-            .plan(key(3), &camera(500.0, 0.0), turned, &seen)
+            .plan(key(3), &camera(500.0, 0.0), turned, &seen, 3)
             .unwrap();
         assert_eq!((sun.redraw & !1).count_ones(), 1, "{:b}", sun.redraw);
         let night = Vec3::new(-0.8, -0.3, 0.45);
         let cold = cache
-            .plan(key(3), &camera(500.0, 0.0), night, &seen)
+            .plan(key(3), &camera(500.0, 0.0), night, &seen, 4)
             .unwrap();
         assert_eq!(cold.redraw, 0b111);
         // Another count of maps, another atlas: all of them.
         let two = cache
-            .plan(key(2), &camera(500.0, 0.0), night, &seen)
+            .plan(key(2), &camera(500.0, 0.0), night, &seen, 5)
             .unwrap();
         assert_eq!((two.redraw, two.count), (0b11, 2));
         assert_eq!(two.drawn_and_kept(), (2, 0));
@@ -701,7 +823,7 @@ mod tests {
     fn a_caster_past_the_box_along_the_light_is_not_drawn() {
         let mut cache = Cache::default();
         let frame = cache
-            .plan(key(2), &camera(0.0, 0.0), LIGHT, &[caster(0.0, 8.0, 1)])
+            .plan(key(2), &camera(0.0, 0.0), LIGHT, &[caster(0.0, 8.0, 1)], 1)
             .unwrap();
         let fit = frame.fits[0];
         assert!(casts_into(&fit, (Vec3::new(0.0, 0.0, 8.0), 1.0)));

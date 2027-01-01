@@ -5277,11 +5277,22 @@ impl PcRenderer {
             }
         }
         self.msaa_targets = (samples > 1).then(|| self.new_msaa_targets(self.scene_extent()));
+        self.forget_msaa_depth();
+    }
+
+    /// The multisampled targets were made again (or dropped): every pass
+    /// that holds a bind group over the old depth lets it go, or it reads
+    /// the depth of the last frame drawn with it.
+    fn forget_msaa_depth(&mut self) {
         if let Some(ao) = &mut self.ao_pass_ms {
             ao.invalidate();
         }
         if let Some(m) = &mut self.shadow_map_ms {
             m.invalidate();
+        }
+        if let Some(h) = &mut self.hdr_sets[1] {
+            h.ao.invalidate();
+            h.map.invalidate();
         }
     }
 
@@ -8227,16 +8238,7 @@ impl PcRenderer {
             .is_some_and(|t| t.format != want || t.sampled != sampled)
         {
             self.msaa_targets = Some(self.new_msaa_targets(self.scene_extent()));
-            if let Some(ao) = &mut self.ao_pass_ms {
-                ao.invalidate();
-            }
-            if let Some(m) = &mut self.shadow_map_ms {
-                m.invalidate();
-            }
-            if let Some(h) = &mut self.hdr_sets[1] {
-                h.ao.invalidate();
-                h.map.invalidate();
-            }
+            self.forget_msaa_depth();
         }
         if !on {
             return;

@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use trino_asset_pipeline::{Pivot, Primitive, Shape};
 use trino_core::render3d::{Camera3, Light};
 use trino_core::{
-    AmbientOcclusion, AoQuality, AoTier, Color, Fog, Material, ModelId, ModelParams, Renderer,
-    SpriteId, SpriteParams, Transform3, Vec2, Vec3,
+    AmbientOcclusion, AoQuality, AoTier, Color, Fog, Material, ModelId, ModelParams, PostSettings,
+    Renderer, ShadowCast, ShadowSettings, SpriteId, SpriteParams, Tonemap, Transform3, Vec2, Vec3,
 };
 use trino_platform_pc::{AoView, PcRenderer, SimProfile};
 
@@ -550,4 +550,85 @@ fn tall_pictures_compute_it_at_half_resolution_with_the_same_result() {
         .filter(|(a, b)| a[..3] == bg && a != b)
         .count();
     assert_eq!(changed_sky, 0, "occlusion bled onto the background");
+}
+
+/// A run-time MSAA switch (a quality preset) leaves no pass reading the depth
+/// of before it (issue #310): the post stack's own occlusion and shadow-map
+/// composite over a multisampled depth held the depth target of the last
+/// time MSAA was on.
+#[test]
+fn an_msaa_switch_leaves_no_stale_depth() {
+    let _gpu = gpu();
+    let (Some(mut switched), Some(mut fresh)) =
+        (headless(SimProfile::Native), headless(SimProfile::Native))
+    else {
+        return;
+    };
+    let post = PostSettings {
+        tonemap: Tonemap::Neutral,
+        ..PostSettings::DEFAULT
+    };
+    let other = Camera3 {
+        eye: Vec3::new(-2.5, 3.4, -1.2),
+        ..CAMERA
+    };
+    let draw = |r: &mut PcRenderer, camera: &Camera3, ao: bool| {
+        r.begin_frame(Color::rgb(40, 60, 90));
+        r.set_camera(camera);
+        r.set_light(&SUN);
+        r.set_post(Some(&post));
+        r.set_ambient_occlusion(ao.then_some(&AO));
+        r.set_shadows(Some(&ShadowSettings::default()));
+        for (m, p) in [
+            (FLOOR, Vec3::new(0.0, -0.2, 0.0)),
+            (CRATE, Vec3::new(0.0, 0.0, 2.0)),
+            (CRATE, Vec3::new(1.05, 0.0, 2.0)),
+            (BALL, Vec3::new(-1.3, 0.0, 1.4)),
+        ] {
+            r.draw_model(
+                m,
+                &Transform3 {
+                    position: p,
+                    ..Default::default()
+                },
+                Material::VertexLit,
+                &ModelParams {
+                    shadow: ShadowCast::Mesh,
+                    ..ModelParams::DEFAULT
+                },
+            );
+        }
+        r.end_frame();
+        assert_eq!(r.frame_times().ao_passes, u32::from(ao));
+        r.read_offscreen()
+    };
+    for r in [&mut switched, &mut fresh] {
+        setup(r);
+        r.set_msaa(true);
+        assert!(r.msaa() > 1);
+    }
+    let want = draw(&mut fresh, &other, true);
+    // Straight to 1x and back, then with a frame without occlusion before
+    // the switch (its depth is not stored: a pass left on it finds nothing).
+    for bare_between in [false, true] {
+        draw(&mut switched, &CAMERA, true);
+        if bare_between {
+            draw(&mut switched, &CAMERA, false);
+        }
+        switched.set_msaa(false);
+        draw(&mut switched, &CAMERA, true);
+        switched.set_msaa(true);
+        let got = draw(&mut switched, &other, true);
+        shots(&switched, "ao_msaa_switched", &got);
+        shots(&fresh, "ao_msaa_fresh", &want);
+        let far = got
+            .iter()
+            .zip(&want)
+            .filter(|(a, b)| a.abs_diff(**b) > 2)
+            .count();
+        assert_eq!(
+            far, 0,
+            "bare frame between: {bare_between}: {far} channel values read the depth of before"
+        );
+    }
 }

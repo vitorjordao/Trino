@@ -56,18 +56,18 @@ Those of #361 stay as they were written; the baseline says where the street stan
 
 | Street view | Budget | Baseline |
 |---|---|---|
-| PC, 1080p High, integrated GPU | 16.6 ms, 300 draw calls, 128 MiB of textures | **63.2 ms**, 270, 5.8 MiB |
+| PC, 1080p High, integrated GPU | 16.6 ms, 300 draw calls, 128 MiB of textures | **36.9 ms** (GPU 29.9), 270, 5.8 MiB |
 | WebGL2, Medium | 16.6 ms, 300 draw calls | not measured |
 | 3DS | 33 ms, 60 draws | not measured, 47 |
 | N64 with the Pak | 50 ms, 60 draws | **about 260 ms** (`scene budget`'s estimate), 47 |
 
-- The draw calls are held by the golden test. The times are not gated: they are 2 to 4 times over on
-  the PC, and a gate that starts red says nothing.
+- The draw calls are held by the golden test. The times are not gated: they are about twice over
+  on the PC, and a gate that starts red says nothing.
 - The base N64 has the memory (393 KB of 1.8 MB). The Expansion Pak is not needed to hold the scene, and
   does not make it faster.
-- The PC's other five cameras take 30 to 40 ms with as little as a quarter of the triangles. So the
-  order of the epic should not assume that fewer triangles alone meet the budget: the time by pass
-  (MSAA, ambient occlusion, shadow map, bloom) has to be measured first. It was not measured here.
+- Fewer triangles alone do not meet the PC's budget. Of the street view's 29.9 ms of GPU, 4x MSAA is 12.8
+  (5.8 of them in the ambient occlusion, which reads the multisampled depth: #310), and what is left at
+  96x54 pixels, mostly the triangles, is 3.7. The page has the time by pass.
 
 ### 6. The coordinator blesses its pictures, once per wave
 

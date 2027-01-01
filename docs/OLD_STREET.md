@@ -92,18 +92,31 @@ Frame time, PC, 1920×1080, High, the whole frame waited for (AMD Radeon integra
 | `inside` | 31.5 | 35.8 | 7.7 |
 | `birdseye` | 39.5 | 47.7 | 7.4 |
 
-One run, with the epic's other builds paused and the desktop open. `street` came first, so part of its
-time may be the GPU's clock still rising; it was not run a second time.
+One run, with the epic's other builds paused and the desktop open. `street` came first. In a second run,
+which recorded the GPU's clock, the clock rose and fell between 0.9 and 1.5 GHz, and the same frame took
+30 to 39 ms of GPU with it. **With the clock up, the street view takes 36.9 ms**: 29.9 on the GPU and 6.4
+on the CPU, one after the other (`inside` 30.3, `birdseye` 37.5). `numbers` prints the clock now: a time
+without it says little on this kind of GPU.
 
-**No view meets 16.6 ms**, and triangles are not the whole reason: `threshold` has a quarter of the
-street's and still takes 32 ms. Which pass takes the time was **not measured**. The first to ask are 4x MSAA with the ambient occlusion over it (#310 reports
-that pair as slow on an integrated GPU), the 2048 shadow map and bloom.
+Where the street's 29.9 ms of GPU go, and what each thing saves when it is switched off:
+
+| Pass | ms | | Switched off | GPU ms saved |
+|---|---|---|---|---|
+| scene (4x MSAA) | 15.5 | | 4x MSAA | 12.8: 7.1 of the scene, 5.8 of the ambient occlusion |
+| ambient occlusion, three passes | 9.6 | | ambient occlusion | 9.4 |
+| sun shadow map | 1.7 | | the whole post stack | 6.1 |
+| bloom | 1.7 | | the scene in 32 bits a pixel, not 64 | 4.2 |
+| composite | 1.4 | | shadows | 2.2 |
+
+Fog, the lamps, anisotropy and back faces are under 0.5 ms each, and the plants 1.5. **No view meets
+16.6 ms**, and triangles are not the whole reason: at 96x54 pixels, where hardly more than the triangles
+is left, the GPU's frame takes 3.7 ms.
 
 ### Against the budgets of #361
 
 | | Budget | Measured | |
 |---|---|---|---|
-| PC frame, 1080p High | 16.6 ms | 63.2 ms in `street`, 30 to 40 ms elsewhere | **missed**: by pass first (above), then #376, #378 |
+| PC frame, 1080p High | 16.6 ms | 36.9 ms in `street`, 30 to 38 ms elsewhere | **missed**: the ambient occlusion under MSAA (#310) and the scene pass first (above), then #376, #378 |
 | PC draw calls, street view | 300 | 270 | met, with 30 to spare; `inside` has 330 (#377) |
 | PC texture memory | 128 MiB | 5.8 MiB | met |
 | PC largest texture | 1024² | 1024² | met |

@@ -338,7 +338,21 @@ fn the_street_matches_its_goldens() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// What a frame costs at 1080p on the High preset, each camera.
+/// The GPU's clock while it works: a laptop's moves with heat and load, and
+/// the times with it. Only amdgpu tells it (`None` elsewhere).
+fn gpu_mhz() -> Option<u64> {
+    let cards = std::fs::read_dir("/sys/class/drm").ok()?;
+    let mut monitors = cards.flatten().filter_map(|card| {
+        let hwmon = std::fs::read_dir(card.path().join("device/hwmon")).ok()?;
+        let clock = hwmon.flatten().next()?.path().join("freq1_input");
+        let hz: u64 = std::fs::read_to_string(clock).ok()?.trim().parse().ok()?;
+        Some(hz / 1_000_000)
+    });
+    monitors.next()
+}
+
+/// What a frame costs at 1080p on the High preset, each camera (GPU MHz 0:
+/// the driver does not say).
 #[test]
 #[ignore = "a measurement: run alone on the machine with --ignored --nocapture"]
 fn numbers() {
@@ -348,7 +362,7 @@ fn numbers() {
     };
     let resolved = street.resolved();
     let mut table = format!(
-        "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it |\n|---|---|---|---|\n",
+        "{} at 1920x1080, High\n\n| Camera | Mean ms | Worst ms | CPU ms of it | GPU MHz |\n|---|---|---|---|---|\n",
         street.r.adapter_info()
     );
     for camera in CAMERAS {
@@ -357,11 +371,13 @@ fn numbers() {
             street.r.wait_gpu();
         }
         let (mut sum, mut worst, mut cpu) = (0.0f64, 0.0f64, 0.0f64);
+        let mut clock = Vec::new();
         const FRAMES: u32 = 120;
         for _ in 0..FRAMES {
             let t = Instant::now();
             street.frame(&resolved, camera);
             cpu += t.elapsed().as_secs_f64() * 1e3;
+            clock.extend(gpu_mhz());
             street.r.wait_gpu();
             let ms = t.elapsed().as_secs_f64() * 1e3;
             sum += ms;
@@ -370,9 +386,10 @@ fn numbers() {
         let n = f64::from(FRAMES);
         writeln!(
             table,
-            "| {camera} | {:.2} | {worst:.2} | {:.2} |",
+            "| {camera} | {:.2} | {worst:.2} | {:.2} | {} |",
             sum / n,
-            cpu / n
+            cpu / n,
+            clock.iter().sum::<u64>() / (clock.len() as u64).max(1)
         )
         .unwrap();
     }

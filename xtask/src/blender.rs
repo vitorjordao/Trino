@@ -10,6 +10,10 @@
 //! triangle budget, QA renders in `target/blender_solid_eleven/`, and
 //! regenerate the game's pose tables from `solid_eleven_anim.py`.
 //!
+//! `cargo xtask blender old-town [--only a,b] [--no-render]` — build the parts
+//! of `kits/old_town.kit.ron` (`tools/blender/old_town_kit.py`, issue #370)
+//! into `assets/shared/models/old_town/`.
+//!
 //! `cargo xtask blender lamplighter [pc] [3ds] [n64] [--sheet | --shots]` — the
 //! reference character (issue #387): its models, its sheet or every picture of
 //! its page (`lamplighter.rs`).
@@ -83,10 +87,17 @@ pub fn run(root: &Path, args: &[&str]) -> ExitCode {
         ["arch-smoke", rest @ ..] => crate::arch_smoke::run(root, find_blender(), rest),
         ["castle64", rest @ ..] => castle64(root, rest),
         ["solid-eleven", rest @ ..] => solid_eleven(root, rest),
+        ["old-town", rest @ ..] => models_script(
+            root,
+            rest,
+            "old-town",
+            "old_town_kit.py",
+            "blender_old_town",
+        ),
         ["lamplighter", rest @ ..] => crate::lamplighter::run(root, find_blender(), rest),
         _ => {
             eprintln!(
-                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
+                "xtask: usage: cargo xtask blender smoke [--no-render] | arch-smoke [--no-render] [--json] | castle64|solid-eleven|old-town [--only a,b] [--no-render] | lamplighter [pc] [3ds] [n64] [--sheet | --shots]"
             );
             ExitCode::FAILURE
         }

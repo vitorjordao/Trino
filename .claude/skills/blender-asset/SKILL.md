@@ -354,6 +354,18 @@ A part of a modular kit (`kits/<name>.kit.ron`) is checked by `cargo xtask kit c
   it. Close an end with nothing where another part meets it.
 - A run's segment is modeled along +X, its origin in the middle of its floor, its two ends at
   exactly half its length. An end piece reaches out along +X from its origin.
+- **Two ends that differ** (a roof slope, a gable) get their own socket types (`snap.left`,
+  `snap.right`) and a join of one to the other: sockets of one type also meet turned about,
+  and `kit check` would hold a slope against one falling the other way.
+
+The worked example is `tools/blender/old_town_kit.py` (`cargo xtask blender old-town`): 18
+parts of `kits/old_town.kit.ron`, each wall a plan pushed up so that all ends have one
+outline. The building helpers on kit parts:
+- `foundation(o, depth)` on a plinth built without a bottom face: the border goes down.
+- `age(o, lock=("borders", "sockets", "x"))` after `loops`: the ends a neighbor meets stay.
+- `roof_edges` on a guide slab a little narrower than the part, then the tiles joined into
+  the part: tiles on the part's own border would reach into the neighbor's. Verge tiles lie
+  higher than the eave rows, or their tops share a plane.
 
 ## Variants
 

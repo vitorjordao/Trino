@@ -2308,7 +2308,10 @@ since #122.
   collider and children together, cut so no socket drifts past what the parts hide.
   `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
   editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
-  replaces, and Arrange has Loosen, one undo step each. Nothing of a kit reaches a console.
+  replaces, and Arrange has Loosen, one undo step each. Nothing of the kit format reaches a
+  console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
+  `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
+  in the asset group `old_town`.
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the

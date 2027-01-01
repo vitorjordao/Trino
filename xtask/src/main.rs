@@ -374,7 +374,7 @@ commands:
                        the reference character of docs/art/lamplighter: its
                        models, its sheet (and whether its views agree), or
                        every picture of its page
-  blender castle64 | solid-eleven [--only a,b] [--no-render]
+  blender castle64 | solid-eleven | old-town [--only a,b] [--no-render]
                        rebuild a demo's Blender-authored models with their
                        triangle gates (castle64: doors, player parts, boar;
                        solid-eleven: pitch, stadium, players, rig + clips)

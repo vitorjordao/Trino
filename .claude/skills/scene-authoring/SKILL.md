@@ -137,6 +137,10 @@ Assembling as text:
   pieces) without touching its transform: degrees, meters, a fraction. Limits past what the kit
   hides are cut with a warning. In the editor: Arrange > Loosen.
 
+The engine's own kit is `kits/old_town.kit.ron` (old houses and a garden wall run), and
+`scenes/old_town_kit.scene.ron` builds a house and two walls from it. Its models are in the
+asset group `old_town`: a scene that uses them says `requires: ["boot", "old_town"]`.
+
 Planning a kit (issue #364): pick the footprint from the smallest room the game needs, make
 `snap` half of it, and list walls, corners (in and out), openings, a foundation and a roof edge
 before any variant. Every variant of a part keeps the borders untouched.

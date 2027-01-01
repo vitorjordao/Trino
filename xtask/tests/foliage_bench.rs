@@ -19,13 +19,14 @@ use trino_core::render3d::{Camera3, DEFAULT_LIGHT, Mesh};
 use trino_core::wind::Wind;
 use trino_core::{
     Color, DynVertex, DynamicMesh, Mat34, Material, ModelId, ModelParams, QualitySettings,
-    Renderer, ShadowSettings, Vec3,
+    Renderer, ShadowCast, ShadowSettings, Vec3,
 };
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_scene::foliage::{Area, FoliageRules, Hit, ScatterWorld, encode, rules_path, scatter};
 
 const SIDE: f32 = 60.0;
 const GROUND: ModelId = ModelId(900);
+const POST: ModelId = ModelId(901);
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -74,6 +75,32 @@ fn ground() -> Vec<u8> {
     out
 }
 
+/// A 2 m wide, 4 m tall post 10 m along the middle view's way.
+fn post() -> Vec<u8> {
+    let c = Color::rgb(160, 150, 140);
+    let corner = |k: u32| {
+        let pick = |bit: u32, a: f32, b: f32| if k & bit == 0 { a } else { b };
+        Vec3::new(pick(1, -1.0, 1.0), pick(2, 0.0, 4.0), pick(4, 9.0, 11.0))
+    };
+    let (mut v, mut i) = (Vec::new(), Vec::new());
+    let faces: [([u32; 4], [f32; 3]); 5] = [
+        ([0, 2, 3, 1], [0.0, 0.0, -1.0]),
+        ([5, 7, 6, 4], [0.0, 0.0, 1.0]),
+        ([4, 6, 2, 0], [-1.0, 0.0, 0.0]),
+        ([1, 3, 7, 5], [1.0, 0.0, 0.0]),
+        ([2, 6, 7, 3], [0.0, 1.0, 0.0]),
+    ];
+    for (quad, [x, y, z]) in faces {
+        let first = v.len() as u16;
+        v.extend(quad.map(|k| DynVertex::new(corner(k), Vec3::new(x, y, z), c)));
+        i.extend([0, 1, 2, 0, 2, 3].map(|k| first + k));
+    }
+    let mesh = DynamicMesh::new(&v, &i);
+    let mut out = vec![0; mesh.tmdl_len().unwrap()];
+    assert_eq!(mesh.write_tmdl(&mut out), Ok(out.len()));
+    out
+}
+
 #[test]
 #[ignore = "a measurement: run it with --release --ignored"]
 fn a_garden_of_sixty_metres_at_high_in_1080p() {
@@ -85,6 +112,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         .unwrap_or_else(|e| panic!("no adapter: {e}"));
     r.set_internal_size(1920, 1080);
     r.upload_mesh(GROUND, ground());
+    r.upload_mesh(POST, post());
     let mut radius = Vec::new();
     for species in &rules.species {
         let name = species.model.strip_prefix("models/").unwrap();
@@ -145,7 +173,7 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             ..high
         },
         Setting {
-            name: "High, sun shadows",
+            name: "High, sun shadows from one post",
             shadows: true,
             ..high
         },
@@ -198,6 +226,14 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
             Material::VertexLit,
             &ModelParams::DEFAULT,
         );
+        // (With no caster there is no map, and nothing to receive.)
+        if set.shadows {
+            let post = ModelParams {
+                shadow: ShadowCast::Auto { blob_radius: 0.0 },
+                ..ModelParams::DEFAULT
+            };
+            r.draw_model_matrix(POST, &Mat34::IDENTITY, Material::VertexLit, &post);
+        }
         let mut sent = 0;
         if plants {
             let view = FoliageView {

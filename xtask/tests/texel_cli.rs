@@ -193,7 +193,7 @@ fn an_expanded_console_is_budgeted_with_its_own_variants() {
     let scene = dir.join("scenes/room.scene.ron");
     let text_of = std::fs::read_to_string(&scene).unwrap().replace(
         "name: \"box\",",
-        "name: \"box\", platforms: Some((n64_expanded: Some((model: Some(\"models/other\"))))),",
+        "name: \"box\", platforms: (n64_expanded: Some((model: Some(\"models/other\")))),",
     );
     std::fs::write(scene, text_of).unwrap();
 

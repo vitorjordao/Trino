@@ -521,7 +521,7 @@ fn an_expanded_tier_is_measured_with_its_own_variants() {
     project(dir.path(), ART);
     let scene = scene_text(&[entity("c", "models/cube", 0.0, 1.0, "").replace(
         "name: \"c\",",
-        "name: \"c\", platforms: Some((n64_expanded: Some((model: Some(\"models/house\"))))),",
+        "name: \"c\", platforms: (n64_expanded: Some((model: Some(\"models/house\")))),",
     )]);
     let models = |target: Target| -> Vec<String> {
         let s = surfaces(dir.path(), target, &scene);

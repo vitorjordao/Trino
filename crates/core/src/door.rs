@@ -8,6 +8,12 @@
 //! loading before that, while the eye is within the portal's preload distance
 //! ([`Cells::neighbors_near`](crate::vis::Cells::neighbors_near)).
 //!
+//! [`Door::update`] follows the loading of this machine, so when the door
+//! moves differs from one machine to another: its amount, state and events are
+//! presentation. A door a game simulates (a collider that follows the leaf,
+//! anything in `Game::state_hash`) moves with [`Door::step`], which never
+//! reads the groups, and asks [`Door::cover`] what to draw.
+//!
 //! Each frame: [`Door::update`], then
 //! [`Cells::visible`](crate::vis::Cells::visible), then
 //! [`CellGroups::stream_at`](crate::vis::CellGroups::stream_at).
@@ -124,15 +130,8 @@ impl Door {
         self.covered
     }
 
-    /// Move it by `dt` seconds and write its portal's state into `cells`.
-    /// `groups` are the level's streamed groups.
-    pub fn update<const C: usize, const G: usize, P: Platform + ?Sized>(
-        &mut self,
-        dt: f32,
-        cells: &mut Cells<C>,
-        groups: &CellGroups<G>,
-        platform: &P,
-    ) -> DoorEvent {
+    /// The cells of its portal, and those one open doorway beyond them.
+    fn rooms<const C: usize>(&self, cells: &Cells<C>) -> u64 {
         let mut rooms = 0u64;
         if let Some(p) = cells.portal(self.portal) {
             for cell in [p.a, p.b] {
@@ -141,8 +140,117 @@ impl Door {
                 }
             }
         }
-        // (And the rooms seen through them: an inner doorway that is open.)
-        let rooms = rooms | cells.beyond(rooms);
+        rooms | cells.beyond(rooms)
+    }
+
+    /// Open or shut by `dt` seconds and write the portal's state.
+    fn swing<const C: usize>(
+        &mut self,
+        dt: f32,
+        cells: &mut Cells<C>,
+        mut event: DoorEvent,
+    ) -> DoorEvent {
+        match self.state {
+            DoorState::Opening => {
+                self.amount += self.speed * dt;
+                if self.amount >= 1.0 {
+                    self.amount = 1.0;
+                    // One event a frame: after a time out, `Opened` is the
+                    // next one's.
+                    if event == DoorEvent::None {
+                        self.state = DoorState::Open;
+                        event = DoorEvent::Opened;
+                    }
+                }
+            }
+            DoorState::Closing => {
+                self.amount -= self.speed * dt;
+                if self.amount <= 0.0 {
+                    self.amount = 0.0;
+                    self.state = DoorState::Closed;
+                    self.covered = false;
+                    event = DoorEvent::Closed;
+                }
+            }
+            _ => {}
+        }
+        cells.set_open(self.portal, self.amount);
+        event
+    }
+
+    /// [`update`](Door::update) for a door the game simulates: asked to open
+    /// it waits `delay` seconds, whatever is loaded, so the same asks at the
+    /// same frames move it the same way on every machine. Nothing is covered
+    /// and nothing times out; [`cover`](Door::cover) says what to draw.
+    pub fn step<const C: usize>(
+        &mut self,
+        dt: f32,
+        delay: f32,
+        cells: &mut Cells<C>,
+    ) -> DoorEvent {
+        if self.state == DoorState::Waiting {
+            self.waited += dt;
+            if self.waited >= delay {
+                self.state = DoorState::Opening;
+            }
+        }
+        self.swing(dt, cells, DoorEvent::None)
+    }
+
+    /// Set [`covered`](Door::covered) for a door moved by
+    /// [`step`](Door::step): open, and its rooms not loaded here. This is
+    /// presentation, never hashed.
+    pub fn cover<const C: usize, const G: usize, P: Platform + ?Sized>(
+        &mut self,
+        cells: &Cells<C>,
+        groups: &CellGroups<G>,
+        platform: &P,
+    ) {
+        let rooms = self.rooms(cells);
+        self.covered = self.amount > 0.0 && groups.ready_cells(platform, rooms) != rooms;
+    }
+
+    /// [`update`](Door::update) every door of `doors`; `said(index, event)`
+    /// is told each event. Doors on one portal (two leaves) leave it as open
+    /// as the most open of them, where one by one the last would say.
+    pub fn update_all<const C: usize, const G: usize, P: Platform + ?Sized>(
+        doors: &mut [Door],
+        dt: f32,
+        cells: &mut Cells<C>,
+        groups: &CellGroups<G>,
+        platform: &P,
+        mut said: impl FnMut(usize, DoorEvent),
+    ) {
+        for (i, door) in doors.iter_mut().enumerate() {
+            let event = door.update(dt, cells, groups, platform);
+            if event != DoorEvent::None {
+                said(i, event);
+            }
+        }
+        Door::widest(doors, cells);
+    }
+
+    /// Leave each portal of `doors` as open as the most open door on it
+    /// (after stepping doors that share one).
+    pub fn widest<const C: usize>(doors: &[Door], cells: &mut Cells<C>) {
+        for door in doors {
+            if door.amount > cells.open(door.portal) {
+                cells.set_open(door.portal, door.amount);
+            }
+        }
+    }
+
+    /// Move it by `dt` seconds and write its portal's state into `cells`.
+    /// `groups` are the level's streamed groups. Presentation only (the
+    /// module docs).
+    pub fn update<const C: usize, const G: usize, P: Platform + ?Sized>(
+        &mut self,
+        dt: f32,
+        cells: &mut Cells<C>,
+        groups: &CellGroups<G>,
+        platform: &P,
+    ) -> DoorEvent {
+        let rooms = self.rooms(cells);
         let ready = groups.ready_cells(platform, rooms) == rooms;
         if ready {
             self.covered = false;
@@ -165,29 +273,6 @@ impl Door {
                 platform.log(line.as_str());
             }
         }
-        match self.state {
-            DoorState::Opening => {
-                self.amount += self.speed * dt;
-                if self.amount >= 1.0 {
-                    self.amount = 1.0;
-                    self.state = DoorState::Open;
-                    if event == DoorEvent::None {
-                        event = DoorEvent::Opened;
-                    }
-                }
-            }
-            DoorState::Closing => {
-                self.amount -= self.speed * dt;
-                if self.amount <= 0.0 {
-                    self.amount = 0.0;
-                    self.state = DoorState::Closed;
-                    self.covered = false;
-                    event = DoorEvent::Closed;
-                }
-            }
-            _ => {}
-        }
-        cells.set_open(self.portal, self.amount);
-        event
+        self.swing(dt, cells, event)
     }
 }

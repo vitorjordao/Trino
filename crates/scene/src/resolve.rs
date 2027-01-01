@@ -956,18 +956,36 @@ fn link_portals(ctx: &mut Ctx) {
             (*a, *b) = (ia as u8, ib as u8);
         }
         for (name, found) in portal.ends.iter().zip(&found) {
-            let [first, _, ..] = found[..] else { continue };
-            let all: Vec<String> = found
-                .iter()
-                .map(|&i| format!("`{}`", ctx.cells[i].name))
-                .collect();
-            ctx.out.notes.push(format!(
-                "{}: portal name `{name}` fits the cells {} — it joins `{}`; name one by a \
-                 longer end of its path",
-                item.name,
-                all.join(", "),
-                ctx.cells[first].name
-            ));
+            let joined = &ctx.cells[found[0]];
+            // The whole path was written: there is no longer end of it.
+            if joined.name == *name {
+                continue;
+            }
+            let note = if found.len() > 1 {
+                let all: Vec<String> = found
+                    .iter()
+                    .map(|&i| format!("`{}`", ctx.cells[i].name))
+                    .collect();
+                format!(
+                    "{}: portal name `{name}` fits the cells {} — it joins `{}`; name one by a \
+                     longer end of its path",
+                    item.name,
+                    all.join(", "),
+                    joined.name
+                )
+            } else if !name.contains('/')
+                && joined.within.iter().any(|w| !portal.within.contains(w))
+            {
+                // (Its own may have been taken out of this instance.)
+                format!(
+                    "{}: portal name `{name}` fits no cell of its own prefab instance — it \
+                     joins `{}`, inside another one; name it by its path if that is meant",
+                    item.name, joined.name
+                )
+            } else {
+                continue;
+            };
+            ctx.out.notes.push(note);
             ctx.out.noted.push(item.owner.clone());
         }
     }

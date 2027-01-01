@@ -434,6 +434,26 @@ impl<const P: usize> Cells<P> {
         out & !mask
     }
 
+    /// Whether `p` is in portal `i`'s box.
+    fn portal_holds(&self, i: usize, p: Vec3) -> bool {
+        let (c, h) = center_half(&self.portals[i].bounds);
+        let l = local(p, c, self.portal_turn[i]);
+        l.x.max(-l.x) <= h.x && l.y.max(-l.y) <= h.y && l.z.max(-l.z) <= h.z
+    }
+
+    /// The rooms behind the exterior's portals `eye` is near, open or shut.
+    fn entries(&self, eye: Vec3) -> u64 {
+        let mut out = 0;
+        for (i, p) in self.portals[..self.portal_count].iter().enumerate() {
+            let room = if p.a == self.exterior { p.b } else { p.a };
+            let outside = p.a == self.exterior || p.b == self.exterior;
+            if outside && (room as usize) < MAX_CELLS && self.near(i, eye) {
+                out |= 1u64 << room;
+            }
+        }
+        out
+    }
+
     /// Whether `eye` is within portal `i`'s preload distance of its box.
     fn near(&self, i: usize, eye: Vec3) -> bool {
         let reach = self.preload[i] as f32 * 0.25;
@@ -497,24 +517,53 @@ impl<const P: usize> Cells<P> {
             min: Vec2::ZERO,
             max: screen,
         };
-        let mut mask: u64 = 1u64 << start;
+        // With an exterior, a point in no box is the street's, and so is one
+        // in a doorway that spans the gap between two boxes: an eye in an
+        // open portal there starts from the cells it joins.
+        let mut from: u64 = 0;
+        if Some(start) == self.exterior() {
+            for (i, p) in self.portals[..self.portal_count].iter().enumerate() {
+                let (a, b) = (p.a as usize, p.b as usize);
+                if self.open[i] != 0
+                    && a < self.cell_count
+                    && b < self.cell_count
+                    && self.portal_holds(i, camera.eye)
+                {
+                    from |= 1u64 << a | 1u64 << b;
+                }
+            }
+        }
+        if from == 0 {
+            from = 1u64 << start;
+        }
+        let mut mask = from;
         // The screen area each reached cell has been explored through. A
         // cell reached again through a view that is not inside it (a
         // second, wider doorway) is explored again with the union, so
         // rooms seen only through that doorway are not lost.
         let mut seen = [full; MAX_CELLS];
         // Depth-first over (cell, clip rect); fixed stack and step budget.
-        // Running out of either returns everything visible (conservative).
+        // Running out of either returns everything visible (conservative),
+        // or with an exterior everything open doorways reach: a shut room
+        // stays shut.
         const STACK: usize = 32;
         const STEPS: usize = 256;
         let mut stack = [(0u8, full); STACK];
-        stack[0] = (start, full);
-        let mut top = 1;
+        let mut top = 0;
+        let mut first = from;
+        while first != 0 {
+            if top == STACK {
+                return self.reachable(from);
+            }
+            stack[top] = (first.trailing_zeros() as u8, full);
+            first &= first - 1;
+            top += 1;
+        }
         let mut steps = 0;
         while top > 0 {
             steps += 1;
             if steps > STEPS {
-                return u64::MAX;
+                return self.reachable(from);
             }
             top -= 1;
             let (cell, clip) = stack[top];
@@ -530,7 +579,8 @@ impl<const P: usize> Cells<P> {
                     continue;
                 }
                 let corners = corners(&p.bounds, self.portal_turn[i]);
-                let Some(rect) = project(&view, focal, near, screen, &corners) else {
+                let outdoors = self.exterior != NO_CELL;
+                let Some(rect) = project(&view, focal, near, screen, &corners, outdoors) else {
                     continue; // behind the camera
                 };
                 let Some(narrow) = rect.intersect(&clip) else {
@@ -548,13 +598,29 @@ impl<const P: usize> Cells<P> {
                     seen[next as usize]
                 };
                 if top == STACK {
-                    return u64::MAX;
+                    return self.reachable(from);
                 }
                 stack[top] = (next, explore);
                 top += 1;
             }
         }
         mask
+    }
+
+    /// What the search answers when it runs out of room: every cell, or with
+    /// an exterior those open portals lead to from `from`.
+    fn reachable(&self, from: u64) -> u64 {
+        if self.exterior == NO_CELL {
+            return u64::MAX;
+        }
+        let mut mask = from;
+        loop {
+            let more = self.neighbors(mask);
+            if more == 0 {
+                return mask;
+            }
+            mask |= more;
+        }
     }
 }
 
@@ -655,7 +721,9 @@ impl<const G: usize> CellGroups<G> {
     /// [`stream`](Self::stream) for a level with doors: also the rooms behind
     /// the shut portals `eye` is near ([`Cells::neighbors_near`]), and what
     /// is one doorway beyond those, so that an opening door shows loaded
-    /// rooms.
+    /// rooms. The exterior in view does not load every room with an open door
+    /// or a window on it, only those whose portal `eye` is near (and those it
+    /// sees): a level with an exterior streams with this one.
     pub fn stream_at<P: Platform + ?Sized, const C: usize>(
         &mut self,
         platform: &mut P,
@@ -663,8 +731,12 @@ impl<const G: usize> CellGroups<G> {
         visible: u64,
         eye: Vec3,
     ) -> bool {
-        let shut = cells.across(visible, Some(eye), false);
-        let load = visible | cells.neighbors(visible) | shut | cells.beyond(shut);
+        let outside = cells.exterior().map_or(0, |e| 1u64 << e);
+        let mut doors = cells.across(visible & !outside, Some(eye), false);
+        if visible & outside != 0 {
+            doors |= cells.entries(eye);
+        }
+        let load = visible | cells.neighbors(visible & !outside) | doors | cells.beyond(doors);
         self.stream_cells(platform, load, visible)
     }
 
@@ -768,21 +840,26 @@ fn corners(b: &Aabb, turn: [f32; 2]) -> [Vec3; 8] {
 
 /// Screen rectangle of a box's corners, `None` if entirely behind the
 /// camera. A box crossing the near plane covers the whole screen
-/// (conservative).
+/// (conservative). With `outdoors` (a level with an exterior) a box wholly
+/// between the eye and the near plane does too: a doorway the camera is about
+/// to pass is not behind it.
 fn project(
     view: &Mat34,
     focal: f32,
     near: f32,
     screen: Vec2,
     corners: &[Vec3; 8],
+    outdoors: bool,
 ) -> Option<ScreenRect> {
     let center = screen * 0.5;
     let mut min = Vec2::new(f32::MAX, f32::MAX);
     let mut max = Vec2::new(f32::MIN, f32::MIN);
     let mut behind = 0;
+    let mut ahead = false;
     for &p in corners {
         let v = view.transform_point(p);
         if v.z <= near {
+            ahead |= v.z > 0.0;
             behind += 1;
             continue;
         }
@@ -791,7 +868,7 @@ fn project(
         max = Vec2::new(max.x.max(s.x), max.y.max(s.y));
     }
     match behind {
-        8 => None,
+        8 if !(outdoors && ahead) => None,
         0 => Some(ScreenRect { min, max }),
         _ => Some(ScreenRect {
             min: Vec2::ZERO,
@@ -814,8 +891,8 @@ fn turn_of_volume(matrix: &Mat34, v: VisVolume) -> [f32; 2] {
 pub struct CellEnv {
     pub ambient: f32,
     pub ambient_color: Color,
-    /// The room's fog; `None`: none in the room.
-    pub fog: Option<Fog>,
+    /// The room's fog; [`Fog::NONE`]: none in the room.
+    pub fog: Fog,
     /// Exposure in stops, over the scene's (PC and Web).
     pub exposure: f32,
 }
@@ -844,21 +921,24 @@ pub fn blend_env(from: &CellEnv, to: &CellEnv, t: f32) -> CellEnv {
         near: f.near * 16.0 + 16.0,
         far: f.far * 16.0 + 32.0,
     };
-    let fog = match (from.fog, to.fog) {
-        (None, None) => None,
-        (a, b) => {
-            let (a, b) = match (a, b) {
-                (Some(a), Some(b)) => (a, b),
-                (Some(a), None) => (a, away(a)),
-                (None, Some(b)) => (away(b), b),
-                (None, None) => (Fog::NONE, Fog::NONE),
-            };
-            Some(Fog {
-                color: color(a.color, b.color),
-                near: mix(a.near, b.near),
-                far: mix(a.far, b.far),
-            })
+    let fog = if from.fog.enabled() || to.fog.enabled() {
+        let a = if from.fog.enabled() {
+            from.fog
+        } else {
+            away(to.fog)
+        };
+        let b = if to.fog.enabled() {
+            to.fog
+        } else {
+            away(from.fog)
+        };
+        Fog {
+            color: color(a.color, b.color),
+            near: mix(a.near, b.near),
+            far: mix(a.far, b.far),
         }
+    } else {
+        Fog::NONE
     };
     CellEnv {
         ambient: mix(from.ambient, to.ambient),

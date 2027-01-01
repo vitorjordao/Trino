@@ -6,7 +6,8 @@ use trino_core::BakedScene;
 use trino_core::vis::VisVolume;
 use trino_scene::bake::to_tscn_for;
 use trino_scene::{
-    Entity, Library, Prefab, PrefabInstance, Resolved, Scene, Target, VisComponent, resolve_for,
+    Entity, Library, Override, Prefab, PrefabInstance, Resolved, Scene, Target, VisComponent,
+    resolve_for,
 };
 
 fn cell(name: &str, x: f32) -> Entity {
@@ -264,4 +265,39 @@ fn a_name_that_fits_two_rooms_of_one_instance_is_said_of_each() {
             )
         );
     }
+}
+
+#[test]
+fn a_room_taken_out_of_one_house_is_not_silently_the_neighbours() {
+    let lib = lib();
+    let mut second = instance("house-2", "prefabs/house", 20.0);
+    second.prefab.as_mut().unwrap().overrides = vec![Override {
+        removed: true,
+        target: "hall".into(),
+        ..Override::default()
+    }];
+    let s = scene(vec![instance("house-1", "prefabs/house", 0.0), second]);
+    let r = resolve_for(&s, &lib, 0.0, Target::Pc);
+    assert_eq!(r.warnings, [""; 0]);
+    assert_eq!(
+        r.notes,
+        [
+            "house-2/house/door: portal name `hall` fits no cell of its own prefab instance — it \
+          joins `house-1/house/hall`, inside another one; name it by its path if that is meant"
+        ],
+    );
+}
+
+#[test]
+fn a_whole_path_that_also_ends_another_is_not_said() {
+    let lib = lib();
+    let s = scene(vec![
+        cell("hall", 0.0),
+        with("shed", vec![cell("hall", 8.0)]),
+        cell("yard", 4.0),
+        portal("door", "hall", "yard"),
+    ]);
+    let r = resolve_for(&s, &lib, 0.0, Target::Pc);
+    assert_eq!(r.notes, [""; 0], "the author wrote the whole path");
+    assert_eq!(joins(&r)[0], pair("door", "hall", "yard"));
 }

@@ -636,9 +636,15 @@ pub struct TextureReport {
     /// no budget; Web, its transcoded size against `Caps::WEB`, while
     /// `bytes` is its download).
     pub memory: &'static str,
-    /// Bytes counted against that memory, and its size.
+    /// Bytes counted against that memory, and its size. On the PC and the
+    /// Web a sprite with `mipmaps = true` counts its whole chain.
     pub memory_bytes: u64,
     pub memory_budget: Option<u64>,
+    /// Mip levels in [`memory_bytes`](Self::memory_bytes), 1 without a
+    /// chain.
+    pub levels: u32,
+    /// Some texel is below full alpha.
+    pub alpha: bool,
     /// Notes: why PSNR is unknown, a TMEM overflow.
     pub note: Option<String>,
     /// Picked by `auto` ([`auto::choose`]).
@@ -654,10 +660,43 @@ pub struct TextureReport {
 }
 
 impl TextureReport {
+    /// This report of a sprite with `mipmaps = true`: on the PC and the Web
+    /// [`memory_bytes`](Self::memory_bytes) counts every level of the chain
+    /// ([`trino_core::mip`]), as the renderer uploads it. The consoles keep
+    /// one level. [`bytes`](Self::bytes) stays level 0's.
+    pub fn with_mipmaps(mut self, mipmaps: bool) -> Self {
+        let chained = matches!(self.platform, crate::Platform::Pc | crate::Platform::Web);
+        let levels = trino_core::mip::levels(self.width, self.height);
+        if mipmaps && chained && levels > 1 {
+            self.levels = levels;
+            self.memory_bytes = (0..levels)
+                .map(|l| {
+                    let (w, h) = trino_core::mip::level_size(self.width, self.height, l);
+                    gpu_level_bytes(self.platform, &self.format, w, h, self.alpha)
+                })
+                .sum();
+        }
+        self
+    }
+
     /// Percentage of the platform's texture memory, when it has a budget.
     pub fn share_percent(&self) -> Option<f64> {
         self.memory_budget
             .map(|b| self.memory_bytes as f64 * 100.0 / b as f64)
+    }
+}
+
+/// The bytes one `w`×`h` level of `format` takes on a PC or Web GPU.
+fn gpu_level_bytes(platform: crate::Platform, format: &str, w: u32, h: u32, alpha: bool) -> u64 {
+    let rgba8 = w as u64 * h as u64 * 4;
+    if platform == crate::Platform::Web {
+        return Ktx2Mode::parse(format).map_or(rgba8, |m| m.gpu_bytes(w, h, alpha));
+    }
+    let blocks = w.div_ceil(4) as u64 * h.div_ceil(4) as u64;
+    match format {
+        "BC1" => blocks * 8,
+        "BC3" | "BC7" => blocks * 16,
+        _ => rgba8,
     }
 }
 
@@ -667,6 +706,8 @@ pub struct Master {
     pub width: u32,
     pub height: u32,
     pub rgba: Vec<u8>,
+    /// The sprite asks for a mip chain (`mipmaps = true`).
+    pub mipmaps: bool,
 }
 
 /// The settings of `logical` (`sprites/x`, `fonts/x`) for `platform` and
@@ -695,6 +736,7 @@ pub fn master(
                     width,
                     height,
                     rgba,
+                    mipmaps: decl.mipmaps,
                 },
             ))
         }
@@ -713,6 +755,7 @@ pub fn master(
                     width: font.width,
                     height: font.height,
                     rgba: font.rgba,
+                    mipmaps: false,
                 },
             ))
         }
@@ -738,7 +781,7 @@ pub fn inspect(
             let choice = choose(
                 platform, logical, m.source, &settings, m.width, m.height, &m.rgba,
             )?;
-            Ok(report(platform, choice, m.width, m.height))
+            Ok(report(platform, choice, m.width, m.height).with_mipmaps(m.mipmaps))
         })
         .collect()
 }
@@ -773,7 +816,7 @@ pub fn report_project(
                             choose(
                                 platform, &logical, m.source, &settings, m.width, m.height, &m.rgba,
                             )
-                            .map(|c| report(platform, c, m.width, m.height))
+                            .map(|c| report(platform, c, m.width, m.height).with_mipmaps(m.mipmaps))
                         },
                     );
                     (platform, r)
@@ -826,6 +869,8 @@ pub fn report(platform: crate::Platform, choice: Choice, width: u32, height: u32
         memory,
         memory_bytes,
         memory_budget,
+        levels: 1,
+        alpha: !choice.content.opaque,
         note: chosen.and_then(|c| c.note),
         auto: choice.auto,
         reason: choice.reason,
@@ -837,6 +882,19 @@ pub fn report(platform: crate::Platform, choice: Choice, width: u32, height: u32
             Vec::new()
         },
     }
+}
+
+/// What `platform` holds of `entries` in texture memory, mip chains
+/// included: `texture report`'s total, and on the PC what `TRINO_TEXTURES`
+/// counts for those textures.
+pub fn memory_total(entries: &[TextureEntry], platform: crate::Platform) -> u64 {
+    entries
+        .iter()
+        .flat_map(|e| &e.platforms)
+        .filter(|(p, _)| *p == platform)
+        .filter_map(|(_, r)| r.as_ref().ok())
+        .map(|r| r.memory_bytes)
+        .sum()
 }
 
 #[cfg(test)]

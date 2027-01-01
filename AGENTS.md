@@ -1767,6 +1767,17 @@ since #122.
     (`TRINO_SE_HASH`), and the template is checked against a frame budget and
     goldens in CI. `TRINO_GAME=solid-eleven cargo run -p trino-app-pc` plays it.
 
+- **Texel density and the texture budget (2027-01-01, ADR 0120, GitHub #363, `add-asset`
+  skill):** `[art]` in the manifest (`texel_density` px/m per platform, `tolerance`,
+  `max_texture`, `texture_budget_mb`; `texel_density` on a model overrides). Without it no
+  tool says anything about density.
+  - **Measure:** `trino_core::texel_density` (one triangle, the verdict, the CPU colors for
+    #362's `density` view) and `trino_asset_pipeline::texel` (submeshes, detail, layers,
+    scene scale, screen area from the scene's cameras, resizing help).
+  - **Read:** `model inspect`, `scene check` (warnings), `scene budget`, `texture report`
+    (mip chains, totals per scene and group; fails over budget), Inspector on a selection.
+  - **Cost:** spreads once per mesh, surface and linear matrix, cameras culled by bounding
+    sphere; the editor reads a scene of more than 200 draws on a thread.
 - **Animation 2.0 (2026-10-24, ADR 0034, GitHub #65, the `animation` skill):** character
   logic as data, every target, no backend code (a graph's pose is an `AnimRef`).
   - **Clip metadata (manifest):** `events.<clip>` (TMDL `AEVT`; `sfx:x` carries
@@ -3995,6 +4006,9 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
+  any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
+  measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.

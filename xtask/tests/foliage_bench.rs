@@ -1,8 +1,9 @@
 //! Issue #374: the frame of a 60 x 60 m garden at High, 1080p, on the PC's
 //! native profile, and how much of it is the plants: the engine's lawn rules
 //! over flat ground in a breeze, seen from one edge and from its middle.
-//! Each frame is the draws and the GPU's work (`wait_gpu`). A measurement
-//! against the issue's 3 ms, not a gate:
+//! Each frame is the draws (CPU) and the wait for the GPU's work; the plants'
+//! cost is the frame with them minus the frame without, over rounds run in
+//! both orders. A measurement against the issue's 3 ms, not a gate:
 //!
 //! ```sh
 //! TRINO_POWER=low cargo test --release -p xtask --test foliage_bench -- --ignored --nocapture
@@ -134,68 +135,113 @@ fn a_garden_of_sixty_metres_at_high_in_1080p() {
         ("High, half the plants", half),
         ("High, no MSAA", one_sample),
     ];
-    for ((name, quality), (view, eye, target)) in settings
-        .iter()
-        .flat_map(|s| views.iter().map(move |v| (*s, *v)))
-    {
-        r.apply_quality(&quality);
-        let frame = |r: &mut PcRenderer, plants: bool, t: f32| {
-            r.begin_frame(Color::rgb(150, 185, 220));
-            r.set_camera(&Camera3 {
-                eye,
-                target,
-                fov_y: 60f32.to_radians(),
-                ..Camera3::DEFAULT
-            });
-            r.set_light(&DEFAULT_LIGHT);
-            r.set_wind(t, Some(&Wind::BREEZE));
-            r.draw_model_matrix(
-                GROUND,
-                &Mat34::IDENTITY,
-                Material::VertexLit,
-                &ModelParams::DEFAULT,
-            );
+    // Every cell once a round, every other round backwards (a clock that
+    // drifts reaches both sides of each difference).
+    let cells: Vec<(usize, usize, bool)> = (0..settings.len())
+        .flat_map(|s| (0..views.len()).flat_map(move |v| [(s, v, false), (s, v, true)]))
+        .collect();
+    // One frame: CPU (recording and submit), then the wait for the GPU, ms.
+    let frame = |r: &mut PcRenderer, (s, v, plants): (usize, usize, bool), t: f32| {
+        let (_, eye, target) = views[v];
+        let quality = settings[s].1;
+        let from = Instant::now();
+        r.begin_frame(Color::rgb(150, 185, 220));
+        r.set_camera(&Camera3 {
+            eye,
+            target,
+            fov_y: 60f32.to_radians(),
+            ..Camera3::DEFAULT
+        });
+        r.set_light(&DEFAULT_LIGHT);
+        r.set_wind(t, Some(&Wind::BREEZE));
+        r.draw_model_matrix(
+            GROUND,
+            &Mat34::IDENTITY,
+            Material::VertexLit,
+            &ModelParams::DEFAULT,
+        );
+        let mut sent = 0;
+        if plants {
+            sent = foliage.draw(r, &FoliageView::with_quality(eye, &quality));
+        }
+        r.end_frame();
+        let cpu = from.elapsed().as_secs_f64() * 1000.0;
+        r.wait_gpu();
+        let all = from.elapsed().as_secs_f64() * 1000.0;
+        ([cpu, all - cpu], sent)
+    };
+    // The clock at full load first: an iGPU at rest times twice as long.
+    r.apply_quality(&QualitySettings::HIGH);
+    let warm = Instant::now();
+    while warm.elapsed().as_secs_f32() < 4.0 {
+        frame(&mut r, (0, 0, true), 0.0);
+    }
+    println!("GPU clock after the warm-up: {}", gpu_clock());
+    let mut means = vec![[[0.0f64; 2]; ROUNDS]; cells.len()];
+    let mut said = vec![String::new(); cells.len()];
+    for round in 0..ROUNDS {
+        for k in 0..cells.len() {
+            let k = if round % 2 == 0 { k } else { cells.len() - 1 - k };
+            r.apply_quality(&settings[cells[k].0].1);
             let mut sent = 0;
-            if plants {
-                let see = FoliageView::with_quality(eye, &quality);
-                sent = foliage.draw(r, &see);
-            }
-            r.end_frame();
-            sent
-        };
-        for plants in [false, true] {
-            let mut times = Vec::new();
-            let mut cpu = Vec::new();
-            let mut sent = 0;
-            for f in 0..270 {
-                let from = Instant::now();
-                sent = frame(&mut r, plants, f as f32 / 60.0);
-                let encoded = from.elapsed().as_secs_f64() * 1000.0;
-                r.wait_gpu();
-                if f >= 30 {
-                    times.push(from.elapsed().as_secs_f64() * 1000.0);
-                    cpu.push(encoded);
+            for f in 0..WARM + MEASURED {
+                let (ms, n) = frame(&mut r, cells[k], f as f32 / 60.0);
+                sent = n;
+                if f >= WARM {
+                    for i in 0..2 {
+                        means[k][round][i] += ms[i] / MEASURED as f64;
+                    }
                 }
             }
-            times.sort_by(|a, b| a.total_cmp(b));
-            cpu.sort_by(|a, b| a.total_cmp(b));
             let stats = r.stats();
-            println!(
-                "{name}, {view}, {}: avg {:.2} ms, median {:.2}, p99 {:.2}; cpu median {:.2}; \
-                 {sent} plants, {} gpu draws, {} draw calls, {} gpu tris",
-                if plants {
-                    "with the plants"
-                } else {
-                    "ground only"
-                },
-                times.iter().sum::<f64>() / times.len() as f64,
-                times[times.len() / 2],
-                times[times.len() * 99 / 100],
-                cpu[cpu.len() / 2],
+            said[k] = format!(
+                "{sent} plants, {} gpu draws, {} draw calls, {} gpu tris",
                 stats.tnl.pc_gpu_draws,
                 r.frame_times().draw_calls,
                 stats.tnl.pc_gpu_tris,
             );
         }
     }
+    println!("GPU clock after the rounds: {}", gpu_clock());
+    let spread = |v: [f64; ROUNDS]| {
+        let min = v.iter().copied().fold(f64::MAX, f64::min);
+        let max = v.iter().copied().fold(f64::MIN, f64::max);
+        let mean = v.iter().sum::<f64>() / ROUNDS as f64;
+        format!("{mean:.2} ({min:.2} to {max:.2})")
+    };
+    for (k, &(s, v, plants)) in cells.iter().enumerate() {
+        if !plants {
+            continue;
+        }
+        let (with, without) = (means[k], means[k - 1]);
+        let of = |part: fn([f64; 2]) -> f64, m: [[f64; 2]; ROUNDS]| m.map(part);
+        let cost = |part: fn([f64; 2]) -> f64| {
+            core::array::from_fn(|i| part(with[i]) - part(without[i]))
+        };
+        println!(
+            "{}, {}: {}\n  frame ms: ground {}, with plants {}\n  plants' cost ms: {}; CPU \
+             {}; GPU {}",
+            settings[s].0,
+            views[v].0,
+            said[k],
+            spread(of(|m| m[0] + m[1], without)),
+            spread(of(|m| m[0] + m[1], with)),
+            spread(cost(|m| m[0] + m[1])),
+            spread(cost(|m| m[0])),
+            spread(cost(|m| m[1])),
+        );
+    }
+}
+
+const ROUNDS: usize = 4;
+const WARM: usize = 20;
+const MEASURED: usize = 100;
+
+/// The GPU's clock now, where Linux's amdgpu says it.
+fn gpu_clock() -> String {
+    let said = std::fs::read_dir("/sys/class/drm").into_iter().flatten();
+    said.flatten()
+        .filter_map(|card| std::fs::read_to_string(card.path().join("device/pp_dpm_sclk")).ok())
+        .find_map(|t| t.lines().find(|l| l.ends_with('*')).map(str::to_owned))
+        .unwrap_or_else(|| "not said".to_owned())
 }

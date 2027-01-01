@@ -30,7 +30,8 @@ the reason printed:
   mode, or a texture whose master has partial alpha (the order of such draws is
   the picture);
 - an impostor level, a skeleton, markers (a game asks for them by the node's
-  model);
+  model) other than a kit's sockets (`snap.*`, ADR 0126), which are read while
+  a scene is authored;
 - on the targets without a shadow map, a shadow caster (a blob or a planar
   shadow is one a caster); on every target, a blob caster;
 - a piece past the cluster limits.

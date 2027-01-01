@@ -27,8 +27,22 @@ pub struct LevelReport {
     /// Whether `lod: Auto` draws it: a level no lighter than the one before
     /// it is baked and never drawn.
     pub drawn: bool,
+    /// How far it is on each of [`PLATFORMS`], metres: one with a master of
+    /// its own makes another level. `error` is the PC's.
+    pub errors: [f32; 4],
     /// From where, for an object at its own size ([`starts`]).
     pub starts: [(Target, f32); 4],
+}
+
+impl LevelReport {
+    /// `target` makes it from a master of its own, `error` metres from that
+    /// one. `bounds` is the model's box.
+    pub fn set_error(&mut self, target: Target, error: f32, bounds: &trino_scene::ModelBounds) {
+        if let Some(i) = PLATFORMS.iter().position(|t| *t == target) {
+            self.errors[i] = error;
+            self.starts[i] = starts(error, bounds)[i];
+        }
+    }
 }
 
 /// From how far each platform draws a level `error` metres from its model,
@@ -88,6 +102,7 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
             verts: trino_core::render3d::Mesh::from_tmdl(&blob).map_or(0, |m| m.vertex_count),
             bytes: blob.len(),
             drawn: false,
+            errors: [error; 4],
             starts: starts(error, &bounds),
         });
     }
@@ -100,7 +115,7 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
     for l in &mut out {
         l.drawn = used.iter().any(|u| u.path == l.path);
     }
-    for (i, target) in PLATFORMS.into_iter().enumerate() {
+    for target in PLATFORMS {
         let platform = crate::Platform::of(target);
         let Some(own) = master(platform).ok().filter(|m| *m != source) else {
             continue;
@@ -112,7 +127,7 @@ pub fn report(assets_root: &Path, name: &str) -> Result<Vec<LevelReport>, String
         });
         for (level, made) in out.iter_mut().zip(baked) {
             if let Some(error) = made?.1 {
-                level.starts[i] = starts(error, &bounds)[i];
+                level.set_error(target, error, &bounds);
             }
         }
     }

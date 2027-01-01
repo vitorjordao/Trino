@@ -23,6 +23,10 @@ use trino_core::render3d::{
 };
 use trino_core::*;
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 const BASELINE: &str = "tests/perf/castle64_work.toml";
 /// The 3DS's split: the draws its GPU transforms (`gpu_check`) and the CPU
 /// T&L left, on its 400-wide top screen.
@@ -265,14 +269,8 @@ fn check_work(target: Target, baseline_path: &str) {
         Target::N3ds => (SCREEN_3DS, Caps::N3DS, FIELDS_3DS),
     };
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let names = model_names(&root);
     let meshes: HashMap<u32, Vec<u8>> = assets.models.into_iter().map(|m| (m.id, m.tmdl)).collect();
 

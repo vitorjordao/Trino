@@ -512,6 +512,14 @@ since #122.
   - **Tests:** the `ambient occlusion` self-test step on PC, in ares and in Azahar
     (`models/selftest_ao` vs `selftest_ao_raw`); goldens `tests/golden/pc/ao_*`;
     evidence via `cargo test -p xtask --test ao_shots -- --ignored`.
+- **Ambient occlusion under MSAA (2027-01, ADR 0137, GitHub #310):** one pass copies the
+  multisampled depth's first sample to an `R32Float` of the depth's size (GPU zone `ao
+  depth`), which the gather, the blur and the composite read as the depth. Its pipeline
+  waits for the first occlusion that reads it (a post stack without AO builds nothing new),
+  and the targets are sized by the depth, so a step of dynamic resolution allocates nothing.
+  Open pixels leave the composite and the blur without a depth read or a blend (all frames).
+  A copy at the occlusion's half size moved the picture and was dropped. A switch of MSAA no
+  longer leaves the post stack's passes on the old depth. Numbers in ADR 0137.
 
 - **Water surfaces (2026-10-17, ADR 0015, GitHub #49):** one material, a tier per
   platform (`Caps::water_tier`).
@@ -2236,6 +2244,25 @@ since #122.
   - **Not done:** the importer (#173), incremental export, a run on a Unity version other
     than 6000.3.24f1.
 
+- **Debug views (2027-01-01, ADR 0119, GitHub #362):** what a surface is made of, in the lit frame's place.
+  - `trino_core::DebugView` (`base`, `normals`, `depth`, `gloss`, `metal`, `occlusion`, `masks`, `lod`,
+    `batches`, `overdraw`, `wire`) and its table `VIEW_INFO`; `sample_value`, `view_color`, `read_value` and
+    `legend` are the reference.
+  - `PcRenderer::{set_debug_view, set_debug_view_range, read_view, offers_view}`, `TRINO_VIEW=<view>[:near,far]`
+    (the Web: `?view=`), `cargo xtask scene shot --view <view> [--range] [--probe x,y].. [--json]`, `TRINO_EDITOR_VIEW`. A console's
+    look has `base`, `masks`, `lod`, `wire`.
+  - A second pass over the frame's own draw calls (`renderer/debug_view.rs`, `debug_view*.wgsl`), single
+    sampled, each pixel a value and not a color. Nothing of it exists before the first frame with a view.
+  - `base` multiplies as the draw's light does (`debug_view::base_color`): decoded under the linear tier.
+  - **Another view:** the places are listed at the top of `core/src/debug_view.rs` and in ADR 0119 §1 (the core's
+    enum, table and `sample_value`; `debug_view.wgsl`; `xtask/tests/view_cli.rs`; a golden; `docs/PLATFORMS.md`).
+  - A surface with maps takes another module and a larger texture group there (`PipeKey::maps`,
+    `debug_view_maps.wgsl`), read by `surf_pixel` itself. The draw's tag is in a copy of the instance's `misc`
+    (`gpu_tnl.rs::view_misc`): vertex location 15 is not the views'.
+  - `Renderer::set_draw_lod(LodTag)` says a draw's level (not compiled for the consoles).
+  - Editor: `viewport/surface_view.rs`, and a material at its real size in `material_preview.rs`.
+  - Tests: `crates/platform-pc/tests/debug_view.rs` (each view against a ray cast, goldens `view_*`),
+    `xtask/tests/view_cli.rs`, `crates/editor/src/ui_tests_surface.rs`.
 - **Levels of detail made by the bake (2027-01-01, ADR 0132, GitHub #376):** `lods = { levels = 3, error =
   [0.004, 0.012, 0.04], lock = "borders" }` on a `[models.*]` entry.
   - `asset-pipeline/src/simplify.rs` is our own quadric collapse (no libm, no hash order: the same bytes on
@@ -2370,6 +2397,35 @@ since #122.
     one into the other's proportions; `model inspect` says `humanoid: yes, 22 of 22`.
   - **Reference character:** the lamplighter, `docs/art/lamplighter/README.md` (its
     baseline is a measure: never fix it).
+- **Modular kits (2027-01, ADR 0126, GitHub #370):** `kits/<name>.kit.ron`
+  (`trino_scene::kit`): footprint, snap grid, foundation depth, parts (prefabs, variants),
+  `joins` of `snap.<type>` sockets (glTF empties, `MRKR`) and runs. `cargo xtask kit
+  check|stress|list`: pure checks over the baked TMDL per platform (origin, footprint,
+  foundation, borders, coplanar faces), and a deterministic stress scene with its sheet.
+  A scene's `run` (scene 18) is expanded by the resolve (`run::expand`) into ordinary pieces,
+  following entities tagged or layered `ground` (not mesh colliders). `loosen` turns matrix,
+  collider and children together, cut so no socket drifts past what the parts hide.
+  `scene check` names floating `foundation` parts (the entity's `kit`) and cut limits. The
+  editor's **Kit** tab (Window menu) snaps parts by socket, turns, changes variant and
+  replaces, and Arrange has Loosen, one undo step each. Nothing of the kit format reaches a
+  console. The engine's own kit is `kits/old_town.kit.ron` (18 parts and a garden wall run,
+  `cargo xtask blender old-town`, CC0), with `scenes/old_town_kit.scene.ron`; its models are
+  in the asset group `old_town`.
+- **Trim sheets (2027-01-01, ADR 0125, GitHub #369, skills `add-asset`,
+  `blender-asset`):** `assets/trims/<layout>.trim.ron` (`trino_scene::trim`: size,
+  density, maps, strips with padding, sheets) is the one place strips are written.
+  `cargo xtask trim check [--platform] [--json]` (sizes, maps, side tiling, the mip a
+  strip bleeds from and at what distance seen head-on, console survival, and the
+  manifest's models on a sheet) and `trim template`;
+  `model inspect` checks the UVs of every submesh on a sheet (face and strip named);
+  `tools/blender/trim_tools.py` (`map_faces`, `trim_report`, in `blender smoke`). A sheet
+  swap is a material swap (the prefab `material` override); the Inspector's **Trim
+  sheet** offers the layout's sheets only, one picker per submesh slot (none on a prefab
+  part of such a model). Content: `doorway.trim.ron`, stone and oak
+  sheets and a doorway (`tools/blender/trim_doorway.py`),
+  `scenes/trim-doorway.scene.ron`, groups `trim-doorway` and `trim-maps`. A material
+  draws a sheet's maps through its `maps` (ADR 0121), and a sheet swap takes them along;
+  the shipped materials don't (the color has the relief).
 - **Building helpers (2027-01-01, ADR 0127, #371):** `tools/blender/arch_tools.py`
   (`foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`,
   `masks`, `bake_maps`, `elevations`, `variant`) and `qa_render.part_sheet`; the
@@ -2388,6 +2444,23 @@ since #122.
   and, on the consoles and the PC's console profiles, mean vertex colors with the entry's
   tint group as the color slot. The PC and Web shading is not written yet: a palette model
   draws its vertex colors and base texture there.
+- **The old street (2027-01-01, ADR 0118, GitHub #361, `docs/OLD_STREET.md`):** the reference place of
+  the environment art epic (#381): `scenes/old-street.scene.ron`, seven houses from one kit on a slope, a
+  room behind a door, six cameras as entities. It is photographed again as each feature lands, so nothing
+  in it moves.
+  - **Sources:** `tools/blender/old_street*.py` (`cargo xtask blender old-street [--only a,b] [--layout]
+    [--paint]`): the kit (a function per part, `snap.*` empties), the layout, the writer of the scene and
+    its prefabs. `tools/old_street_textures.py` fetches the CC0 texture sets. All in the asset group
+    `old_street`, which only that scene requires; projects made from a demo don't get it.
+  - **Pictures and numbers:** `cargo test -p xtask --test old_street_shots -- --ignored --nocapture`
+    (`TRINO_STREET=pc:street,wall` for some). Goldens `tests/golden/pc/old_street_*`:
+    every feature the street adopts moves them, so a branch leaves them alone and whoever merges the wave
+    blesses them once (ADR 0118 §6).
+  - **Baseline:** 270 draw calls and 5.8 MiB of textures in the street view, but 63 ms at 1080p High on a
+    Renoir integrated GPU (30 to 40 ms in the other views) against 16.6; the N64 about 260 ms by estimate.
+- **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
+  terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
+  engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2523,8 +2596,8 @@ cargo xtask scene check   # validate scenes/prefabs/materials (text-first loop)
 cargo xtask scene export [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] <scene.ron> <out.rs>   # scene -> no_std Rust data (that platform's variants)
 cargo xtask scene budget <scene.ron> [--platform pc|n64|3ds|web|n64_expanded|n3ds_new] [--stereo] [--json]   # per-console frame: draws, tris, N64 CPU/RSP, off-RSP reasons, PC GPU split, unseen draws, a tier's RAM/cores; --stereo: the 3DS's two eyes
 cargo xtask model inspect <file> [--json]       # bake a model like the engine; art gate
-cargo xtask physics check [scene.ron ..] [--json]                    # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
-cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
+cargo xtask physics check [scene.ron ..] [--platform p] [--json]     # colliders: each one's path (turned, bounds-only), overlaps, unnamed triggers, layers, mesh collision, per-platform budget
+cargo xtask physics query <scene.ron> --ray x,y,z dx,dy,dz | --drop x,y,z | --overlap c h | --cast sphere:r a b | --penetration sphere:r|capsule:r,h|box:h x,y,z [--platform p] [--json]   # what the engine's queries answer; --penetration: every contact and the deepest
 cargo xtask physics layers [add|remove <name> | set <a> <b> on|off] [--json]   # assets/physics.ron (the editor's Project › Physics)
 cargo xtask texture inspect <sprites/x> [--platform pc|n64|3ds] [--json]   # format (auto: why), candidates, bytes, PSNR, memory share
 cargo xtask texture report [--platform pc|n64|3ds] [--json]                # every texture, biggest first, totals vs RGBA8
@@ -2584,6 +2657,7 @@ TRINO_PRECOMPILE=blocking cargo run -p trino-app-pc   # warm every pipeline befo
 cargo xtask lut neutral [--size 32] [--out x.png] | inspect <file|luts/x> [--json]   # grading LUTs (issue #64)
 cargo xtask post check [--json]                     # LUTs bake, scenes name declared LUTs, graded scenes draw graded models
 cargo xtask scene shot <scene.ron> [--platform pc|n64|3ds|web] [--post game|on|off|bloom] [--size WxH] [--out x.png] [--json]
+cargo xtask scene shot <scene.ron> --view depth [--range 0,20] [--probe x,y].. [--json]   # a debug view and its values at pixels
 cargo xtask scene export --platform n64 --bake-grading <scene.ron> <out.rs>   # the scene's colors graded for a console
 env -u DISPLAY TRINO_HEADLESS=1 TRINO_SMOKE_FRAMES=60 cargo run -p trino-app-pc   # no window, no display (ADR 0050)
 TRINO_HEADLESS=1 TRINO_REPLAY=x.trec TRINO_CAPTURE_VIDEO=x.gif TRINO_CAPTURE_AUDIO=x.wav cargo run -p trino-app-pc   # frames + mix on disk
@@ -2629,7 +2703,8 @@ Run modes: `TRINO_SCENE=scenes/x.scene.ron cargo run -p trino-app-pc` plays a sc
 (reloads when the scene, prefabs or materials change; model edits need a restart);
 `TRINO_GAME=showcase cargo run -p trino-app-pc` runs the exported-scene game;
 `TRINO_AO=off|on|mask` forces the PC's screen-space AO off, on (defaults when the game
-sets none) or to the occlusion alone; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
+sets none) or to the occlusion alone; `TRINO_VIEW=normals` (any debug view, ADR 0119) shows what the
+surfaces are made of; editor hooks (`TRINO_EDITOR_SCREENSHOT`, `_SELECT`, `_TAB`, `_ECHO_LOG`,
 `_SCENE`) are listed in the `editor` skill.
 
 **When a task is done, delete the `target/` folder of the tree you built in** (`rm -rf
@@ -2710,6 +2785,11 @@ cargo test --workspace
   colors old. Get a model's options from `Manifest::model_options` (one `PaletteMemo` per run), never
   `ModelDecl::options_for` alone, wherever a model is baked (xtask's N64
   and 3DS stagers, `model inspect`, `face`): a miss bakes a console model with no colors.
+- **A new kind of draw must reach the debug views too** (ADR 0119): a `Segment`, `TriKind` or `MeshPass` that
+  `draw_view` does not know is missing from every view, and a job of the CPU T&L that fills no `ChunkOut::view`
+  shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
+  after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
+  per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
 - **A cut that is there only for vertex light looks useless to the simplifier** (ADR 0132 §1): a flat wall
   under a run-time torch loses it in a level of detail. Paint `_LOD` = 1 there.
 - **A level of detail's distance is stored for 1080 lines** (ADR 0132 §3): a picker of your own multiplies by
@@ -2722,6 +2802,25 @@ cargo test --workspace
   `the_levels_share_the_pixels_out_on_every_path` is the list: add yours.
 - **What a model's record keeps of its settings leaves `lods` out** (`bake.rs`): it changes other models'
   bytes, not its own. A new manifest field that makes *another* asset does the same.
+- **A second color attribute on a mesh with none becomes its color** in the glTF export (`'ACTIVE'`): layer
+  weights added that way paint the model black in the game. Add a white `Color` first and leave it active
+  (`ground_tools._weigh`).
+- **Vertices at one place are several in an imported or exported mesh** (seams, sharp edges): a tool that
+  moves a vertex must move them together or the mesh cracks.
+- **A PC bake encodes the 3DS preview from the PC's master**, even where `assets/3ds/` overrides it: `ETC1` for
+  eleven textures, six of them 1024², took a clean bake of the old street from 28 to 256 s of CPU. Where the
+  preview does not matter, give the 3DS `RGB565`; and store a big art group on the PC
+  (`compression = { pc = "none" }`: 15 s more).
+- **A test that bakes the engine's `assets/` does it through `xtask/tests/support/engine_assets.rs`:** one bake
+  for the whole binary, without the old street. `engine_checks` baked once for each of its tests, so what one
+  asset group adds to a bake was paid about 85 times. The editor's tests have their own
+  (`ui_tests::engine_content`: each project starts with the baked folder and its record).
+- **`ground_color` in a scene's `light` takes every N64 draw off the RSP** (`RspReject::LightTerms`), and the PC
+  ignores it under `linear_light`, whose own ambient has a ground. Leave it out of a scene that has both.
+- **`TRINO_SCENE` shows only ungrouped assets:** the scene player uploads boot and never loads the groups in a
+  scene's `requires`. A scene with its own group (`old_street`) is empty there; picture it with its harness.
+- **`scene shot` draws no mip chain, no MSAA, no cells, and not the `materials` of a submesh.** A picture of a
+  textured place comes from a harness that plays it (`xtask/tests/old_street_shots.rs`) or from the game.
 - **Blender 5.2 exports a color attribute as `COLOR_0` even when its name starts with `_`**
   (`export_vertex_color='ACTIVE'`): a `_SURF` color came out twice, once as the tint. Custom
   per-vertex data goes in float attributes (`_ENTRY`, `_DIRT`, ...), which export alone
@@ -2748,13 +2847,23 @@ cargo test --workspace
   Some((visible: Some(false))))` leaves the entity out like `disabled` does (`resolve.rs::visit`).
   A ground mesh hidden on the N64 in favor of tiles took the floor with it, and `physics check`
   and `physics query` read the PC's version of the scene only, so nothing said so. Put the collider on an entity without a model.
+- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
+  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
+  --drop x,y,z`.
+- **A variant hides a look, `disabled` removes an entity** (#381, ADR 0009 §1). `platforms: (n64:
+  Some((visible: Some(false))))` leaves a node with the collider or character and nothing else;
+  `disabled` leaves nothing. `resolve.rs::collision_only` is what a hidden entity keeps: cells,
+  portals and props leave with the look (`prefab_told` holds that). What else asks "is it there"
+  takes the same rule: references name a hidden solid entity (`clip::On`, `follow_random`), and a
+  bake needs the bounds of a model its platform does not bake (`model::pc_bounds`).
 - **`cargo xtask scene shot` and `access shot` ignore `materials: [..]` per part**
   (`xtask/src/post.rs`, `xtask/src/access.rs` draw the whole model with `item.params`): a part
   tinted red is photographed in its own color. The scene player and the editor draw it. Judge
   per-part materials there.
-- **A scene camera under the terrain shows a house in the air, and `scene check` says ok:** the
-  ground is not drawn from below. Ask the height first: `cargo xtask physics query <scene>
-  --drop x,y,z`.
+- **A scene camera under the terrain shows a house in the air:** the ground is not drawn from
+  below. `scene check` warns (`camera_check.rs`, vertical rays over still, opaque, one-sided
+  models, and solid colliders); ask a height with `cargo xtask physics query <scene> --drop
+  x,y,z`. A camera with a floor under it counts as in a room, whatever is over it.
 - **Environment art skill (2027-01-01, GitHub #364, epic #381):** `environment-art`: how an agent
   makes a house, a street or a room with the tools there are. Stages with gates, decision tables
   with what Trino does today and the issue of each gap, a review list, and a runnable house on a
@@ -2945,6 +3054,12 @@ cargo test --workspace
   once no redraw came for 250 ms: 99 → 34 % visible at the same 61 fps, 99 → 0 %
   hidden, input latency unchanged. Measure a window's CPU (`/proc/<pid>/stat`), shown
   and hidden, before calling GUI work done.
+- **An idle window draws nothing, so another thread asks for its frame.** Whatever arrives on
+  a channel that `App::ui` drains (a watcher, a worker) is followed by
+  `ctx.request_repaint()` from the sending thread, on a cloned `egui::Context`; until then a
+  changed file showed only at the next key or pointer event (#381). Never poll faster
+  instead. Test it without stepping the harness: `Context::has_requested_repaint`
+  (`ui_tests.rs::an_outside_write_wakes_the_idle_window`).
 - **winit on macOS delivers a redraw after `ActiveEventLoop::exit()`:** a game that had asked to
   quit got one update more, and its last call came after it. A window loop returns at once while
   `event_loop.exiting()` (`trino-runner-pc`, `apps/pc`).
@@ -3949,11 +4064,15 @@ cargo test --workspace
   the first `set_msaa(true)`: building them in every `PcRenderer::new` made parallel
   headless tests segfault in RADV. Goldens stay single-sampled.
 - **MSAA and SSAO meet in one pass on the PC.** With MSAA on, the scene's depth is the
-  multisampled target: the AO pass reads it through its own `AoPass` built for
-  `texture_depth_multisampled_2d` (the first sample), the scene pass stores that depth
-  only when AO follows, and the 2D after the AO draws single-sampled over the resolved
-  frame. An `AoPass` caches bind groups by size, not by view: invalidate it whenever
-  the depth view it reads is recreated (`set_msaa`, resizes).
+  multisampled target: the AO has its own `AoPass`, which copies the first sample once into
+  a single-sampled `R32Float` of the depth's size that its other passes read (ADR 0137). The scene pass stores that
+  depth only when AO follows, and the 2D after the AO draws single-sampled over the
+  resolved frame.
+- **A pass that holds a bind group over the depth forgets it when the depth is made again.**
+  `set_msaa` invalidated the 8-bit scene's passes and not the post stack's (`hdr_sets[1]`):
+  after 4x, 1x, 4x the occlusion and the shadow-map composite read the last frame drawn under
+  MSAA before (#310). A new such pass joins `PcRenderer::forget_msaa_depth` (MSAA) and the
+  loops of `rebuild_scene_targets` (sizes).
 - **MSAA and the per-pixel water share the scene pass on the PC.** The water's foam
   reads a copy of the scene's depth taken before the first water draw, so the pass
   splits there. With MSAA on, the first part holds its samples (`MsPass::Hold`: color
@@ -4092,6 +4211,12 @@ cargo test --workspace
   case to numbers worked out by hand; a field that exists in two tiers gets a test comparing them.
 - **A template's golden must not show the project's name** (#202): the title screen does, so the blank
   template's test compares the pause menu. Changing that menu, the hero sprite or the font moves the PNG.
+- **A trim strip's mip level `L` mixes rows on a grid from the sheet's top**, not from
+  the strip: a strip off the `2^L` grid bleeds earlier than its padding suggests, and
+  the sheet wraps top to bottom (`TrimLayout::bleed_level` does both).
+- **A "do the sides tile" check must compare the seam with the sharpest column step
+  inside, not a percentile:** a joint drawn on the sheet's edge failed a p99 rule
+  though the same joint tiled inside.
 - **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120):
   any new reader of `TextureReport::memory_bytes` applies `with_mipmaps` to what it
   measures, or it disagrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
@@ -4099,6 +4224,9 @@ cargo test --workspace
   ensures or warms that family asks for `palettes` too: `ensure_surface` once ran only with
   layer sets, and a game with a palette and none drew nothing, with no wgpu error
   (`platform-pc/tests/palette.rs` draws without one).
+- **`texture report` counts a sprite's mip chain on the PC and the Web** (ADR 0120): `bytes`, `levels` and
+  `memory_bytes` come from the format's choice (`texture::Choice`), so a new reader counts nothing itself;
+  it agrees with `TRINO_TEXTURES` (`runner-pc/tests/texture_report.rs`).
 - Do not add dependencies to `trino-core` — the dep-graph test will fail, and the crate
   must compile for MIPS bare metal.
 - Screen space is X-right, **Y-down**, origin top-left; stick input is Y-up.
@@ -4148,6 +4276,13 @@ cargo test --workspace
   it from the export (lights are not recognised, the `gltf` crate's punctual-lights
   feature is off). In a node-animated file (no skin) an empty is a joint, and its marker
   is that joint's own matrix.
+- **A kit part's border is its outline in the socket's plane** (ADR 0126): open edges, or
+  where an end face meets the sides; a part that stops short of the socket has none. A socket
+  faces its empty's Blender -Y (glTF +Z): one turned the other way mates the part inside
+  out.
+- **A sheared matrix makes a box collide as its world bounds** (`box_turn`): anything that
+  shears a piece with a collider (a run on a slope) must give physics an upright, turned box
+  of its own.
 - TMDL is extensible by **sections** (`BNDS`, `SKEL`, `ANIM`; unknown tags are skipped):
   add data as a new section instead of changing the base layout.
 - Rigid skeletons: ≤ 32 joints on the consoles (`MAX_JOINTS`) and ≤ 128 on the PC and the Web

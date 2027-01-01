@@ -3587,6 +3587,15 @@ pub type ModelBoundsMap = std::collections::BTreeMap<String, ([f32; 3], [f32; 3]
 /// `models/<name>` to its submesh count (models with ranges only).
 pub type SubmeshCounts = std::collections::BTreeMap<String, usize>;
 
+/// The bind-pose box of a model as the PC bakes it, if it does.
+pub(crate) fn pc_bounds(
+    assets_root: &Path,
+    decl: &crate::manifest::ModelDecl,
+) -> Option<([f32; 3], [f32; 3])> {
+    let source = crate::resolve_source(assets_root, crate::Platform::Pc, &decl.file).ok()?;
+    tmdl_bounds(&bake_model(&source, &decl.options()).ok()?)
+}
+
 /// What the baked models tell a scene (`trino_scene::Library`): what `scene
 /// check` and the scene bakers compare a scene with.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -3741,7 +3750,8 @@ pub fn platform_model_facts(assets_root: &Path, platform: crate::Platform) -> Mo
 /// What every platform is told alike: the boxes and submeshes of the PC's
 /// models. Of their levels only those `platform` makes from a master of its
 /// own: from the same master a level is the same mesh, and the platform's bake
-/// of it says as much.
+/// of it says as much. A model the platform does not bake has no such bake, so
+/// its levels are here too.
 pub(crate) fn platform_boxes(
     assets_root: &Path,
     manifest: &crate::Manifest,
@@ -3770,7 +3780,9 @@ fn baked_facts(
         Which::All => true,
         Which::Whole(of) => {
             let master = |p| crate::resolve_source(assets_root, p, &d.file).ok();
-            d.generated.is_none() || master(of) != master(platform)
+            d.generated.is_none()
+                || crate::tier::model_tier(d, of).is_none()
+                || master(of) != master(platform)
         }
         Which::Levels => d.generated.is_some() || d.lods.is_some(),
     };

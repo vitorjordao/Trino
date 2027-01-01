@@ -1,0 +1,1 @@
+(version: 13, root: (name: "footing_corner", model: Some((path: "models/old_town_footing_corner")), children: [(name: "solid_0", collider: Some((shape: Box(size: (1.8, 3.0, 0.6)), offset: (-0.6, -1.5, 0.0)))), (name: "solid_1", collider: Some((shape: Box(size: (0.6, 3.0, 1.2)), offset: (0.0, -1.5, 0.9))))]))

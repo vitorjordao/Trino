@@ -164,10 +164,11 @@ look the same in grey will look the same with textures.
 
 ## 5. Surfaces
 
-- **Fix the formats while you work.** Every `scene shot` bakes **all** the assets again, and a format left
-  to `auto` is measured each time: with five textures of 256 to 1024 pixels one picture took 136 s on a
-  busy machine, and 22 to 28 s with `formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`. Go back to
-  `auto` at stage 10.
+- **The first `scene shot` after a change bakes what changed**, and a format left to `auto` is
+  measured when its texture bakes. With nothing changed nothing bakes (`"bake": "up to date"` in
+  `--json`). While you repaint a large texture, a fixed format
+  (`formats = { pc = "BC1", 3ds = "RGB565", n64 = "CI8" }`) bakes faster; go back to `auto` at
+  stage 10.
 - **Pixels per metre** = the texture's width ÷ the metres one repeat covers. A 512 texture
   over 2 m is 256 px/m: one texture pixel per screen pixel at 4.5 m on a 1080-line PC.
   Choose one number for the place and hold every surface within half and twice of it. It is
@@ -222,7 +223,7 @@ textures = { stone = "sprites/stone", plaster = "sprites/plaster", timber = "spr
 `textures` maps the **Blender material's name** to a sprite. Color goes in the texture and in the vertices
 (`TINT`), and then every tool and target shows the same. `materials: [..]` on the entity gives each part a
 surface instead (tint, gloss, emissive), in the order `model inspect --submeshes` prints: a part
-without an entry isn't drawn, and `scene shot` ignores the list.
+without an entry isn't drawn.
 
 - **Outline first.** Check `silhouette.png` before any small thing: black on white, is it a
   house, is it *this* house?
@@ -350,9 +351,9 @@ cargo xtask physics query scenes/hill.scene.ron --cast capsule:0.3,1.7 -4,1.95,1
   on its entity. Put grid lines under the house's walls, and no ground under its floor. The engine's
   own river (`scenes/showcase.scene.ron`) uses tiles of 8 m, split down to 2 m near the camera. Tiles
   are for the N64; on the PC each one is a draw. So: one mesh on the PC, tiles on the N64, and the PC's
-  hidden there with `visible: Some(false)`. **Hidden or disabled, its collider goes too,** and the
-  player falls through the ground on that console alone. Nothing warns you: `physics check` and
-  `physics query` read the PC's version only. Put the collider on an entity of its own, with no model: `(name: "ground-solid", collider: Some(..))`.
+  hidden there with `visible: Some(false)`, which keeps its collider. `disabled: true` takes the
+  collider too, and the player falls through the ground on that console alone: `physics check` names
+  such an entity, and `physics query --platform n64` asks the N64's version.
 - **The sky is one flat color** (`clear`). A horizon is a far mesh in an `Unlit` material with no
   shadow: hills, a shore, a dome. On the N64 a mesh all around the camera always crosses the near plane:
   leave the dome out there, and keep the hills in pieces.

@@ -49,6 +49,17 @@ fn write(dir: &Path, name: &str, body: &str) -> String {
     p.to_str().unwrap().to_string()
 }
 
+/// How many files `dir` holds, its subfolders' too (`prefabs/old_street/`).
+fn files_under(dir: &Path) -> usize {
+    let entries = std::fs::read_dir(dir).unwrap().flatten();
+    entries
+        .map(|e| match e.file_type().unwrap().is_dir() {
+            true => files_under(&e.path()),
+            false => 1,
+        })
+        .sum()
+}
+
 #[test]
 fn scene_check_accepts_every_repo_scene() {
     let o = xtask(&["scene", "check"]);
@@ -68,16 +79,21 @@ fn scene_check_accepts_every_repo_scene() {
             .unwrap_or_else(|| panic!("no ok line for {name}:\n{out}"));
         assert!(line.ends_with("draw items)"), "{line}");
     }
-    let materials = std::fs::read_dir(root().join("assets/materials"))
-        .unwrap()
-        .count();
-    let prefabs = std::fs::read_dir(root().join("prefabs")).unwrap().count();
+    let materials = files_under(&root().join("assets/materials"));
+    let prefabs = files_under(&root().join("prefabs"));
     assert!(
         out.contains(&format!(
             "{materials} material(s), {prefabs} prefab(s), {} scene file(s)",
             scenes.len()
         )),
         "{out}"
+    );
+
+    // None of them looks at its scene from under the ground or from within.
+    let err = text(&o.stderr);
+    assert!(
+        !err.contains("the scene's camera") && !err.contains("the camera `"),
+        "{err}"
     );
 
     // One named file is checked alone.
@@ -954,4 +970,96 @@ fn scene_check_reads_the_exact_rotations() {
     for want in ["post/cap: its `quat`", "alone: its `quat`"] {
         assert!(!ok && said.contains(want), "{want}: {said}");
     }
+}
+
+/// Issue #381: `--json` is one JSON document on stdout, with each problem's
+/// file, entity and name.
+#[test]
+fn scene_check_says_it_in_json() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("scenes")).unwrap();
+    std::fs::write(
+        dir.join("trino.toml"),
+        "[project]\nname = \"p\"\ntitle = \"P\"\nplatforms = [\"pc\"]\n",
+    )
+    .unwrap();
+    write(
+        &dir.join("scenes"),
+        "yard.scene.ron",
+        r#"(version: 2, name: "yard", environment: (camera: (eye: (0.0, 0.0, 0.0),
+            target: (0.0, 0.0, 5.0), fov: 60.0)),
+            entities: [(name: "wall", collider: Some((shape: Box(size: (2.0, 2.0, 2.0)))))])"#,
+    );
+    let o = xtask(&[
+        "scene",
+        "check",
+        "--json",
+        "--project",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let out: serde_json::Value =
+        serde_json::from_slice(&o.stdout).unwrap_or_else(|e| panic!("{e}:\n{}", text(&o.stdout)));
+    assert_eq!(out["scenes"][0]["path"], "scenes/yard.scene.ron");
+    assert_eq!(out["errors"], serde_json::json!([]));
+    let warning = &out["warnings"][0];
+    assert_eq!(warning["file"], "scenes/yard.scene.ron", "{out:#}");
+    assert_eq!(warning["entity"], serde_json::json!([0]));
+    assert_eq!(warning["name"], "wall");
+}
+
+/// A console with a master of its own draws its levels from where *they* are
+/// a pixel off, and its budget says so (issue #376).
+#[test]
+fn scene_budget_draws_the_levels_of_each_platforms_master() {
+    use trino_asset_pipeline::{Platform, platform_model_facts};
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    project(p);
+    let assets = p.join("assets");
+    for (of, segments) in [("shared", 32), ("n64", 12)] {
+        let models = assets.join(of).join("models");
+        std::fs::create_dir_all(&models).unwrap();
+        let ball = format!("(shape: Sphere(radius: 1.0), segments: {segments})");
+        write(&models, "ball.prim.ron", &ball);
+    }
+    write(
+        &assets,
+        "manifest.toml",
+        "version = 1\n[models.ball]\nfile = \"models/ball.prim.ron\"\nlods = { error = [0.2] }\n",
+    );
+    let start = |platform| {
+        let facts = platform_model_facts(&assets, platform);
+        let error = facts.lods["models/ball"][0].error;
+        trino_scene::auto_start(error, &facts.bounds["models/ball"], 240.0)
+    };
+    // Between where the N64's own level starts and where the PC's would.
+    let (own, pc) = (start(Platform::N64), start(Platform::Pc));
+    assert!((own - pc).abs() > 0.2, "{own} and {pc}");
+    let far = (own + pc) * 0.5;
+    let scene = format!(
+        "(version: 18, name: \"yard\", environment: (camera: (eye: (0.0, 0.0, -{far:.3}), \
+         target: (0.0, 0.0, 0.0), fov: 60.0)), entities: [\
+         (name: \"ball\", model: Some((path: \"models/ball\", lod: Auto)))])"
+    );
+    write(&p.join("scenes"), "yard.scene.ron", &scene);
+    let o = xtask(&[
+        "--project",
+        p.to_str().unwrap(),
+        "scene",
+        "budget",
+        "scenes/yard.scene.ron",
+        "--platform",
+        "n64",
+        "--json",
+    ]);
+    assert!(o.status.success(), "{}", text(&o.stderr));
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    // (Full, a lighter level, an impostor, culled.)
+    let want = match own < pc {
+        true => [0, 1, 0, 0],
+        false => [1, 0, 0, 0],
+    };
+    assert_eq!(v[0]["lod"], serde_json::json!(want), "{v}");
 }

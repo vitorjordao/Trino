@@ -432,19 +432,50 @@ fn what_blends_fades_by_its_opacity() {
         texture,
         ..ModelParams::tinted(tint)
     };
+    const GLASS: Color = Color::rgba(255, 255, 255, 120);
+    let cases = [
+        ("glass", unlit(GLASS, None), Look::Plain),
+        (
+            "a soft texture",
+            unlit(Color::WHITE, Some(SOFT)),
+            Look::Plain,
+        ),
+        // (Lit, its maps given in the frame: pipelines of their own.)
+        ("glass with maps", ModelParams::tinted(GLASS), Look::Maps),
+    ];
     for hw in [true, false] {
         r.set_hw_tnl(hw);
-        for (what, p) in [
-            ("glass", unlit(Color::rgba(255, 255, 255, 120), None)),
-            ("a soft texture", unlit(Color::WHITE, Some(SOFT))),
-        ] {
-            let mut shot = |fade| {
+        for ((what, p, look), copy) in cases.iter().flat_map(|c| [(*c, false), (*c, true)]) {
+            let what = format!("{what}, copy {copy}");
+            let mut shot_with = |fade, maps: bool| {
                 frame(&mut r, Lit::Sun, |r| {
+                    let mut p = match look {
+                        Look::Maps => ModelParams {
+                            tint: p.tint,
+                            shadow: ShadowCast::None,
+                            ..params(r, look)
+                        },
+                        _ => p,
+                    };
+                    if !maps {
+                        p.layers = ModelParams::DEFAULT.layers;
+                    }
+                    let m = at(0.0, 1.3, 0.0);
                     r.set_lod_fade(fade);
-                    r.draw_model_matrix(FINE, &at(0.0, 1.3, 0.0), Material::VertexLit, &p);
+                    if copy {
+                        r.draw_model_instances(FINE, &[Instance::new(m)], &p);
+                    } else {
+                        r.draw_model_matrix(FINE, &m, Material::VertexLit, &p);
+                    }
                 })
             };
-            let whole = shot(None);
+            let whole = shot_with(None, true);
+            if look == Look::Maps {
+                // (The same glass with its texture alone.)
+                let bare = shot_with(None, false);
+                assert!(differ(&whole, &bare).0 > 1000, "{what}: its maps show");
+            }
+            let mut shot = |fade| shot_with(fade, true);
             let back = [BACK.r, BACK.g, BACK.b, 255];
             let empty: Vec<u8> = (0..W * H).flat_map(|_| back).collect();
             assert!(differ(&whole, &empty).0 > 5000, "{what}: it is there");
@@ -523,29 +554,31 @@ fn the_change_holds_under_msaa_and_the_post_stack() {
     for msaa in [false, true] {
         r.set_msaa(msaa);
         for post in [false, true] {
-            let mut shot = |fade: Option<u8>| {
+            let mut shot = |look, fade: Option<u8>| {
                 frame(&mut r, Lit::Linear, |r| {
                     if post {
                         r.set_post(Some(&PostSettings::DEFAULT));
                     }
                     match fade {
-                        None => level(r, (FINE, Look::Plain), None, ALONE),
+                        None => level(r, (FINE, look), None, ALONE),
                         Some(amount) => {
                             let f = |out| Some(LodFade { amount, out });
-                            level(r, (FINE, Look::Plain), f(true), ALONE);
-                            level(r, (TWIN, Look::Plain), f(false), ALONE);
+                            level(r, (FINE, look), f(true), ALONE);
+                            level(r, (TWIN, look), f(false), ALONE);
                         }
                     }
                 })
             };
-            let want = shot(None);
-            for amount in AMOUNTS {
-                let img = shot(Some(amount));
-                assert_eq!(
-                    differ(&img, &want),
-                    (0, 0),
-                    "msaa {msaa}, post {post}, {amount}"
-                );
+            // (A surface with maps has pipelines of its own for each.)
+            let wants = [Look::Textured, Look::Plain, Look::Maps].map(|l| (l, shot(l, None)));
+            let (_, seen) = &wants[2];
+            assert!(differ(seen, &wants[0].1).0 > 500, "the maps are seen");
+            for (look, want) in &wants[1..] {
+                for amount in AMOUNTS {
+                    let img = shot(*look, Some(amount));
+                    let what = format!("{look:?}, msaa {msaa}, post {post}, {amount}");
+                    assert_eq!(differ(&img, want), (0, 0), "{what}");
+                }
             }
         }
     }

@@ -16,6 +16,10 @@ use trino_core::{Game, Vec2};
 use trino_platform_pc::{PcRenderer, SimProfile};
 use trino_runner_pc::golden::{distance, read_png, write_png};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 struct NullAudio;
 impl trino_core::Audio for NullAudio {
     fn play_sound(&mut self, _: trino_core::SoundId) {}
@@ -37,14 +41,8 @@ fn root() -> PathBuf {
 /// A headless PC renderer on the Web profile with the Web's bake. `None`
 /// (skip) without a GPU.
 fn web_renderer(root: &Path) -> Option<PcRenderer> {
-    let baked = tempfile::tempdir().unwrap();
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Web,
-        baked.path(),
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(baked.path(), None).unwrap();
+    let baked = engine_assets(root, trino_asset_pipeline::Platform::Web);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::Web)) {
         Ok(r) => r,
         Err(e) => {

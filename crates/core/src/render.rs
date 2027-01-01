@@ -1711,6 +1711,14 @@ pub trait Renderer {
     #[cfg(not(any(target_os = "none", target_os = "horizon")))]
     fn preload_model(&mut self, _model: ModelId) {}
 
+    /// Which level of a LOD chain the draws that follow are, for
+    /// [`crate::DebugView::Lod`] (issue #362, ADR 0119). Whoever walks a
+    /// scene says it before a draw and says [`BASE`](crate::LodTag::BASE)
+    /// after it; `begin_frame` forgets it. Ignored unless that view is on,
+    /// and not compiled for the consoles.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    fn set_draw_lod(&mut self, _lod: crate::LodTag) {}
+
     /// Give `sprite` the pixels of `image`: a texture the game makes while
     /// it runs ([`crate::runtime_texture`], issue #222, ADR 0086). It then
     /// goes wherever a [`SpriteId`] does, in 2D and 3D. The first write

@@ -59,7 +59,8 @@ result = {"ok": True}   # some Blender MCP servers require `result` to be a dict
 | `paint_tools.py` | Character textures (#401): `unwrap`, `atlas`, `project`, `flatten`, `fill_unseen`, `paint` (lines, patches, gradients, soft shade, `_SLOT`), `to_vertex`, `canvas` |
 | `rig_tools.py` | `part_report` (joints vs 32), `set_pivot`, `key_rot`, `key_loc`, `make_clip`, `rigid_check`, `snap_rigid`, `bake_to_deform`; the standard humanoid (#395, the `animation` skill): `humanoid`, `weights_by_rule`, `weights_report`, `parts_rig` |
 | `humanoid_clips.py` | `build_clips` (walk, run, idle, wave on any proportions), `transfer_action` (to a smaller tier), `stash_armature_clips` |
-| `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options), `inspect` (runs the engine's bake) |
+| `ground_tools.py` | The ground under buildings and roads (#375): `conform`, `road`, `scene_path`, `restore` (see "Ground under buildings and roads") |
+| `trino_export.py` | `stash_clips` (one NLA track per clip), `export_glb` (version-tolerant options; every color attribute unless `all_colors=False`), `inspect` (runs the engine's bake) |
 | `arch_tools.py` | Buildings (#371): `foundation`, `loops`, `age`, `soft_edges`, `roof_edges`, `stitch_corner`, `density`, `masks`, `bake_maps`, `elevations`, `variant`; `qa_render.part_sheet`. See `references/buildings.md` |
 
 > **Status:** validated end to end on **Blender 4.5.14 LTS and 5.2.2 LTS** (headless) by
@@ -259,6 +260,41 @@ identical UVs and PNG bytes).
 - Every input RGB, palette entry, sheet image and saved PNG (`tex.save(...)`) is **sRGB 0..255**.
 - `to_vertex` converts averaged sRGB samples to **linear** before writing `Col` (`BYTE_COLOR` on `CORNER`), matching `Painter` and the glTF `COLOR_0` spec; the engine's bake converts `COLOR_0` back to display sRGB bytes so PC textured draws and console vertex-colored draws match the sheet.
 
+### Trim sheets: map by strip name (`trim_tools.py`, issue #369)
+
+A part that repeats a profile (cornice, jamb, plank, beam) takes a strip of a trim
+layout instead of a texture of its own (`add-asset` › Trim sheets).
+
+```python
+ns = {"__name__": "trino_trim", "REPO": repo}
+for f in ("trino_export.py", "trim_tools.py"):
+    exec(open(os.path.join(repo, "tools", "blender", f)).read(), ns)
+ns["REPO"] = repo
+layout = ns["load_layout"]("doorway")        # the file the engine checks against
+ns["map_faces"](obj, [0, 1, 2], "cornice", along="x", layout=layout)
+ns["trim_report"](obj, layout)               # faces by strip; across, padding, none
+```
+
+- `along` is the world axis that runs along the strip. A row of quads that runs
+  that way is straightened (a curved cornice, an arch, a door surround). A row
+  across it (two courses stacked up a wall, a pillar's sides with `along="z"`)
+  is unfolded flat, or face by face when it bends and is too tall for the strip.
+- A face taller than its strip shrinks, keeping its shape (`fit="auto"`), and
+  one more than 4/3 taller is then off the layout's density: pick a taller strip
+  or cut the face. A `Bevel` strip takes a chamfer of any width.
+- A curve that is straightened stretches its faces when its steps are coarse for
+  its radius: a band 0.44 m wide around 0.6 m cut every 15° is past the 1.25
+  limit. Cut it finer or make the band narrower.
+- `map_faces` returns both as `warnings` (and prints them), the ones `model
+  inspect` will give. `trim_report` counts polygons, `model inspect` triangles.
+- Model a rounded edge as one 45° chamfer on the `bevel` strip: two triangles that
+  catch the light as a rounding.
+- Export a plain material; the sheet is the manifest's `texture`, so the `.glb`
+  carries no picture.
+- Gate: `cargo xtask model inspect models/<name>` (or `--trim <layout>` on a file
+  the manifest does not declare). `tools/blender/trim_doorway.py` is the worked
+  example: the two sheets and the doorway.
+
 ## Stage 3 — Rig (animated only)
 
 - **Rigid parts:** hierarchy root → parts. `part_report` must say `ok` (≤ 32 nodes).
@@ -388,6 +424,110 @@ what is seen near.
   takes nothing away is told ("no lighter than the one before"): its error is too small for this
   model, whose details are bigger.
 
+## Ground under buildings and roads (`ground_tools.py`, issue #375, ADR 0131)
+
+Trino has no terrain: the ground is a mesh made here. These helpers work on that mesh, its own
+source, whatever its transform (scaled, turned, mirrored, split at seams, with shape keys). Only
+heights change; UVs, colors, groups and topology stay. No seed: nothing is random.
+
+```python
+exec(open(os.path.join(ns["REPO"], "tools", "blender", "ground_tools.py"), encoding="utf-8").read(), ns)
+
+ns["conform"]("Ground", "House", offset=-0.05, dry_run=True)   # the report, nothing changed
+r = ns["conform"]("Ground", "House", offset=-0.05)             # level under the walls, eased around
+p = ns["scene_path"]("scenes/village.scene.ron", "lane", False, smooth=True)   # an engine path (#338)
+r = ns["road"]("Ground", p["line"], width=4.0, closed=p["closed"], repeat=2.0, material="cobbles")
+ns["restore"]("Ground", "House")            # that house gone; the road as it would be without it
+ns["restore"]("Ground")                     # the heights and weights as they were (ribbons stay)
+```
+
+- **A call has a name, and the name is the building or the road.** The mesh keeps each call with
+  its arguments (`trino_ground`) and what it moved (`trino_moved`), and every call does them all
+  again from the untouched ground, in the order they were first given. So move a house and call
+  `conform` again, or change `height`, `margin` or `falloff`: the result is a first run with those
+  arguments. A copy of a building under another name is another building. Hand edits stay, outside
+  what is levelled. A `.glb` does not carry any of it: the calls live in the `.blend`, and a ground
+  a script builds runs them again.
+- **Footprint:** the building's objects (the convex hull of where their faces cross
+  `slice_at` above the lowest origin; `name` defaults to the first object's), a list of `(x, y)`
+  points with `height=` and `name=` (any simple polygon), or nothing: the ground's selected faces
+  with `name=`. `below_base` is how far the objects go under their base: a building whose origin
+  is its centre shows half its height there, and needs `height=`.
+- **Every face that touches the footprint and `margin` is made level**, so the level part is
+  as wide as the ground's edges are long: subdivide around a building first (and run again).
+  The report's `flat_past_margin` says how far it reached, `gap` what is left under the
+  footprint. `mode="raise"` for a garden bed (nothing goes down), `"lower"` for a cut.
+- **Read the dry run:** `max_cut`, `max_raise` and `walls_changed`. A retaining wall or a step
+  of the ground mesh within `margin` plus `falloff` is eased like any slope. On the old street
+  the road's defaults cut 2.57 m and changed 115 wall faces; `margin=0, falloff=0.5` cut 0.59 m.
+- **Bridges and ledges stay:** a face more than 2 m over where it would go, with other ground
+  under it, is left alone and counted (`overhangs`). A deck with nothing under it in this mesh
+  reads as a hill and is cut: make such a bridge an object of its own.
+- **A ground in several objects is passed as a list** (`conform(["G_0", "G_1"], "House")`), and
+  the same list every time: the level part and its ease are one, so the borders stay together.
+  The report warns when a moved vertex is on an open border, which is how a forgotten tile
+  shows (at the edge of the world it means nothing).
+- **Custom normals stay** (they are the artist's), and then do not fit the moved surface: a ground
+  imported from a `.glb` has them. Clear the custom split normals and shade it again if the light
+  shows it.
+- **Applying the ground's transform** (Ctrl+A) between calls is handled; moving, turning or scaling
+  the object keeps the heights with it.
+- **Road:** `heights="ground"` follows the untouched ground (averaged over the width); `"path"`
+  takes the line's heights, for a ground with no faces under the road. `strip=(v0, v1)` is the
+  band of a trim sheet; U follows the slope. `layer`/`channel` is a color attribute weighed to 1
+  at the borders (`None`: none). The ribbon is an object of its own, replaced by the next run and
+  refused when edited by hand. A ground imported from a `.glb` names its second color set
+  `Color.001`: pass that as `layer=`.
+- **The ribbon's report:** `clearance` is how far it is over the ground at the closest, `float`
+  at the farthest (a road with no skirt shows that gap at its edges: lower `lift`, subdivide, or
+  level more with `margin`). A corner's inner edge becomes one point; a bend tighter than half
+  the width is refused. **Crossings and junctions are not supported:** `self_overlap_at` and
+  `crosses` say where (the ribbons flicker, and each road levels the other's ground).
+- **Order:** houses and road in either order. A `conform`'s level ground is a pad that a road
+  never moves, and the ribbons are laid again by every call.
+- **Weights beside tint:** where the mesh had no color attribute, a white `Color` is made the
+  active one first, or the glTF export would write the weights as `COLOR_0` and paint the
+  ground black. `export_glb` writes every color attribute (`all_colors=True`, the default), so
+  the weights are `COLOR_1`.
+- **The engine's path:** `scene_path` runs `cargo xtask scene path <scene> <entity> --json`,
+  which places and samples the points as the editor and a game do. Its third argument is the
+  ground model's `mirror_x` from the manifest (False unless the entry says so); `within=` names
+  the ground's entity when it is not at the origin; `project=` a game's folder outside the engine.
+- **Big grounds:** it is Python over every face the calls can reach. ADR 0131 has the times.
+- **Collision follows the mesh**, so nothing else is needed (`collision = "visual"`). Bake
+  again and look: `scene shot`, or the scene's own harness.
+
+Worked example, on the old street: `tools/blender/old_street_ground_trial.py`. Gates:
+`tools/blender/smoke_ground.py` (`cargo xtask blender smoke`).
+
+## Kit parts (issue #370, ADR 0126)
+
+A part of a modular kit (`kits/<name>.kit.ron`) is checked by `cargo xtask kit check`:
+- **Footprint and origin:** the origin is the middle of the footprint's floor. The box stays
+  within half of the footprint in X and in Blender's Y, and goes up from Z = 0 (a `foundation`
+  part goes down, at least the kit's `foundation` meters). A roof's eave needs `overhang`.
+- **Sockets** are leaf empties named `snap.<type>` (`snap.side`, `snap.side.001`, `snap.top`),
+  parented to the part, on the kit's socket grid. The socket faces out along the empty's
+  **Blender -Y** (glTF +Z): turn the empty so -Y points away from the part.
+- **Borders untouched:** the open edges at an end must be the same profile on every variant and
+  on every part it may join. Model the border first, copy it, and never move its vertices.
+- **No faces in one plane** where parts overlap or within a part (1 cm): the N64's depth shows
+  it. Close an end with nothing where another part meets it.
+- A run's segment is modeled along +X, its origin in the middle of its floor, its two ends at
+  exactly half its length. An end piece reaches out along +X from its origin.
+- **Two ends that differ** (a roof slope, a gable) get their own socket types (`snap.left`,
+  `snap.right`) and a join of one to the other: sockets of one type also meet turned about,
+  and `kit check` would hold a slope against one falling the other way.
+
+The worked example is `tools/blender/old_town_kit.py` (`cargo xtask blender old-town`): 18
+parts of `kits/old_town.kit.ron`, each wall a plan pushed up so that all ends have one
+outline. The building helpers on kit parts:
+- `foundation(o, depth)` on a plinth built without a bottom face: the border goes down.
+- `age(o, lock=("borders", "sockets", "x"))` after `loops`: the ends a neighbor meets stay.
+- `roof_edges` on a guide slab a little narrower than the part, then the tiles joined into
+  the part: tiles on the part's own border would reach into the neighbor's. Verge tiles lie
+  higher than the eave rows, or their tops share a plane.
+
 ## Variants
 
 - **Static prop** (crate, rock, door): stages 0, 1, 2, 5, 6, 7. One object or a merged
@@ -402,6 +542,25 @@ what is seen near.
 - Record what went wrong and how it was fixed in this skill (or in the game's AGENTS.md).
 - Report: what changed (mesh/colors/rig/clips), the `inspect` numbers, what is left, and how
   to see it (editor Scene view, `TRINO_SCENE=... cargo run -p trino-app-pc`).
+
+## Lessons from the old street (2027-01-01, issue #361)
+
+A place made by script, one function per part: `tools/blender/old_street_kit.py` (parts),
+`old_street_layout.py` (where they stand), `old_street_scene.py` (writes the prefabs and the scene).
+
+- **Compose in grey first**, from the real cameras. A preview of the scene files in Blender's EEVEE takes
+  half a minute; the engine's picture is the one that counts.
+- **Seed every irregularity from whole numbers** (`rnd(part, i, k)`), never from `random` or the clock: two
+  runs must write the same bytes, or the diff of a `.glb` says nothing.
+- **A straight beam, kerb or ridge reads as a box.** Give each one a bend, a twist and a worn edge of its
+  own, and let neighbours overlap by 1–2 cm: parts that only touch show a hairline of sky.
+- **On a slope, parts that follow the street lean with it** (`pose_on_slope`); upright ones look like teeth.
+  Walls stay upright and go down: a foundation 4 m deep hides any slope.
+- **Leaves are cards with the normals of a ball** around the plant (`Mesh.leaves`): with each card's own
+  normal a bush is half black.
+- **A stone that stands out of the wall wears one stone of the texture** (`ONE_STONE`), not a piece of four.
+- **Say how many metres one repeat of a texture covers** in one table (`TILE`), and map by it everywhere.
+- The N64 takes about 16 repeats of a 64 texel picture to a face (UVs out of range otherwise).
 
 ## Lessons from an external project's asset set (2026-10-14, 64 models + 38 console variants)
 

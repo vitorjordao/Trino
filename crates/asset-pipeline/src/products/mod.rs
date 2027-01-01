@@ -43,12 +43,15 @@ use trino_scene::{DrawItem, Library, LodDraw, LodItem, PropField, PropValue, Res
 
 use crate::Manifest;
 pub use console::{ConsoleFile, ConsoleScene, console_scene};
+pub(crate) use source::Bakes;
 pub use source::SourceMeshes;
 pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
-pub const PRODUCTS_VERSION: u32 = 1;
+///
+/// 2: a stored node's level of detail has its reach (issue #376).
+pub const PRODUCTS_VERSION: u32 = 2;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {

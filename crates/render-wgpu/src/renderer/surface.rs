@@ -25,6 +25,12 @@ use super::family::{Family, Filler};
 use super::linear::{self, Terms};
 use super::{MSAA_SAMPLES, OFFSCREEN_FORMAT, gpu_tnl};
 
+/// The maps and what reads them, appended to each module.
+pub(super) const WGSL: &str = concat!(
+    include_str!("surface_common.wgsl"),
+    include_str!("surface.wgsl")
+);
+
 /// What fills a pixel of these modules.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Fill {
@@ -38,10 +44,7 @@ impl Fill {
     /// What is appended to each module.
     fn wgsl(self) -> &'static str {
         match self {
-            Fill::Maps => concat!(
-                include_str!("surface_common.wgsl"),
-                include_str!("surface.wgsl")
-            ),
+            Fill::Maps => WGSL,
             Fill::Palette => concat!(
                 include_str!("surface_common.wgsl"),
                 include_str!("palette.wgsl")

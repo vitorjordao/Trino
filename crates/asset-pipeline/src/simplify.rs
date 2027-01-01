@@ -456,10 +456,23 @@ const SOCKET: &str = "snap.";
 /// How far off a socket's plane a point still lies on it, metres.
 const SOCKET_PLANE: f64 = 1e-3;
 
-/// The sockets of `mesh` that hold nothing of it in place, and how far off
-/// their plane the nearest outline is, metres (infinity: they have no facing).
-/// Levels of detail keep the points *on* a socket's plane ([`simplify`]), so a
-/// kit's part whose socket stands beside its end opens against the next one.
+/// Which corners of a triangle the socket at `at`, facing `n`, holds: the ones
+/// in its plane, of a triangle that is not all in it (the cap of an end keeps
+/// its outline and may lose what is inside).
+fn held_by_socket(corners: [V3; 3], at: V3, n: V3) -> [bool; 3] {
+    let on = corners.map(|p| dot(sub(p, at), n).abs() < SOCKET_PLANE);
+    match on {
+        [true, true, true] => [false; 3],
+        on => on,
+    }
+}
+
+/// The sockets of `mesh` that hold no end of it in place, and how far off
+/// their plane the nearest one is, metres (infinity: they have no facing).
+/// Levels of detail keep what [`held_by_socket`] says, so a kit's part whose
+/// socket stands beside its end opens against the next one. An end is an edge
+/// along the plane: a corner that only touches it is held, and ends nothing.
+/// A flat part that lies in the plane whole is not loose: it ends there.
 pub fn loose_sockets(mesh: &MeshData) -> Vec<(String, f32)> {
     let sockets = mesh.markers.iter().filter(|m| m.name.starts_with(SOCKET));
     let off = sockets.filter_map(|m| {
@@ -467,10 +480,22 @@ pub fn loose_sockets(mesh: &MeshData) -> Vec<(String, f32)> {
         let (Some(at), Some(n)) = (at, n) else {
             return Some((m.name.clone(), f32::INFINITY));
         };
-        let nearest = mesh.positions.iter().fold(f64::INFINITY, |d, p| {
-            d.min(dot(sub(p.map(f64::from), at), n).abs())
-        });
-        (nearest >= SOCKET_PLANE).then(|| (m.name.clone(), nearest as f32))
+        let mut nearest = f64::INFINITY;
+        for t in mesh.indices.as_chunks::<3>().0 {
+            let p = t.map(|i| wide(mesh.positions[i as usize]));
+            if held_by_socket(p, at, n).iter().filter(|on| **on).count() == 2 {
+                return None;
+            }
+            // (The farther end of the triangle's nearest edge.)
+            let mut off = p.map(|p| dot(sub(p, at), n).abs());
+            off.sort_by(f64::total_cmp);
+            if off[2] >= SOCKET_PLANE {
+                nearest = nearest.min(off[1]);
+            }
+        }
+        nearest
+            .is_finite()
+            .then(|| (m.name.clone(), nearest as f32))
     });
     off.collect()
 }
@@ -837,12 +862,10 @@ impl<'a> Work<'a> {
                     .starts_with(SOCKET)
                     .then(|| marker_facing(self.mesh, m));
                 if let Some(Some(n)) = facing {
-                    let on = |p: u32| dot(sub(self.pos[p as usize], at), n).abs() < SOCKET_PLANE;
                     for t in &self.tris {
-                        if !t.p.iter().all(|p| on(*p)) {
-                            for p in t.p.into_iter().filter(|p| on(*p)) {
-                                self.locked[p as usize] = true;
-                            }
+                        let held = held_by_socket(t.p.map(|p| self.pos[p as usize]), at, n);
+                        for (p, held) in t.p.into_iter().zip(held) {
+                            self.locked[p as usize] |= held;
                         }
                     }
                 }
@@ -2189,6 +2212,37 @@ mod tests {
         let loose = loose_sockets(&beside);
         assert_eq!(loose.len(), 1, "{loose:?}");
         assert!(loose[0].0 == "snap.side.001" && (loose[0].1 - 0.004).abs() < 1e-5);
+        // A nail whose tip alone is in its plane ends nothing there.
+        let first = beside.positions.len() as u32;
+        for p in [[4.004, 9.0, 0.0], [3.9, 9.0, 0.0], [3.9, 9.1, 0.0]] {
+            beside.positions.push(p);
+            beside.normals.push([0.0, 0.0, 1.0]);
+            beside.colors.push([200, 180, 160, 255]);
+        }
+        beside.indices.extend([first, first + 1, first + 2]);
+        assert_eq!(loose_sockets(&beside), loose);
+        // A floor tile that lies in its socket's plane; and a socket that faces
+        // nowhere, which is another thing to say.
+        let mut tile = wall(
+            [2, 2],
+            0.0,
+            [1.0, 1.0],
+            |_, _| 0.0,
+            |_, _| [200, 180, 160, 255],
+        );
+        let snap = |z: f32| MarkerData {
+            name: "snap.up".into(),
+            joint: None,
+            local: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, z, 0.0],
+            ],
+        };
+        tile.markers = vec![snap(1.0)];
+        assert_eq!(loose_sockets(&tile), []);
+        tile.markers = vec![snap(0.0)];
+        assert_eq!(loose_sockets(&tile), [("snap.up".into(), f32::INFINITY)]);
         // Without a socket nothing says that another part starts there.
         assert_ne!(places(&simplify(&thick(4.0, false), &far).mesh, seam), all);
     }

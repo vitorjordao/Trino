@@ -11,6 +11,10 @@ use std::path::PathBuf;
 use trino_core::Game;
 use trino_platform_pc::{PcRenderer, SimProfile};
 
+#[path = "support/engine_assets.rs"]
+mod support;
+use support::engine_assets;
+
 fn read_png(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
     let mut dec = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(path).unwrap()));
     dec.set_transformations(png::Transformations::EXPAND);
@@ -25,14 +29,8 @@ fn read_png(path: &std::path::Path) -> (u32, u32, Vec<u8>) {
 fn pc_n64_look_tracks_the_ares_frame() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..");
     let golden = root.join("tests/golden/n64/showcase.png");
-    let baked = root.join("target/assets/pc");
-    trino_asset_pipeline::bake_all(
-        &root.join("assets"),
-        trino_asset_pipeline::Platform::Pc,
-        &baked,
-    )
-    .unwrap_or_else(|e| panic!("{e}"));
-    let assets = trino_asset_pipeline::load_dir(&baked, None).unwrap();
+    let baked = engine_assets(&root, trino_asset_pipeline::Platform::Pc);
+    let assets = trino_asset_pipeline::load_dir(baked, None).unwrap();
     let mut r = match pollster::block_on(PcRenderer::new_headless(SimProfile::N64)) {
         Ok(r) => r,
         Err(e) => {

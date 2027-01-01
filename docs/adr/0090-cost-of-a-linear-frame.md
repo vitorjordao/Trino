@@ -104,8 +104,8 @@ index 65,535 for a restart; and where sharing saves nothing. `PcFrameTimes::dyna
 ### 8. Zones
 
 `ao` and `post` were too wide to tell what an effect cost. The parts of a frame are now `sun map`,
-`lamp maps`, `scene`, `shadow apply`, `ao raw`, `ao blur`, `ao apply`, `sun shafts`, `atmosphere`,
-`bloom`, `speed blur`, `composite`, `upscale`, `2d`.
+`lamp maps`, `scene`, `shadow apply`, `ao depth` (MSAA only, ADR 0137), `ao raw`, `ao blur`,
+`ao apply`, `sun shafts`, `atmosphere`, `bloom`, `speed blur`, `composite`, `upscale`, `2d`.
 
 ## Measured
 

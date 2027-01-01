@@ -66,8 +66,8 @@ A per-vertex `_LOD` (0..1) locks a point at 1 and makes it cost more below.
 A wall with thickness has no open edge. Two of them at different levels meet without a gap where
 each has a `snap.*` marker on the face they share, or under `lock = "all"`, or with `_LOD` at 1
 there. A capped part with none of the three may part from its neighbor by the error, about a pixel.
-A socket holds what is within 1 mm of its plane. `model inspect` warns of one that holds nothing and
-says how far off the mesh ends.
+A socket holds what is within 1 mm of its plane. `model inspect` warns of one with no edge of the mesh
+along that plane, and says how far off the nearest is: a corner that only touches it ends nothing.
 
 A level that is no lighter than the one before it is never drawn (`useful_levels`). `model inspect`
 warns of it, and a console's image leaves it out (`console_models`); a scene that names it by hand
@@ -178,7 +178,9 @@ light their few triangles carry does not.
   the four platforms, written by the engine of 88fe6c0c), and a scene without `Auto` keeps its version.
 - A level costs its bytes on every target that loads the model: on the N64, in its group, in RAM.
   A level of a model with a skeleton repeats the skeleton and the clips.
-- The code costs the N64's image 1,392 bytes of `.text` and gives back 72 of `.rodata`, in a game that
-  asks for no level too: `Auto`, the picture's lines and the 10 % band are in every picker. (The
-  static library of the N64's app linked on the host, with #365 on both sides.)
+- The code costs the N64's image 392 bytes of `.text` and gives back 68 of `.rodata`, in a game that
+  asks for no level too: `Auto` and the picture's lines are in every picker. The 10 % band and the
+  states are in the image only of a game that passes some (`NodeOpts::lod`, `draw_in_opts`). (The
+  static library of the N64's app linked on the host: 1,392 and 72, with #365 on both sides, less the
+  1,000 bytes that taking the states and a second sine out gave back, and 4 of `.rodata` more.)
 - Double draws last a quarter of a second for each object that changes.

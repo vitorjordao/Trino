@@ -69,6 +69,7 @@ impl PcRenderer {
             no_layers: _,
             ao_pass: _,
             ao_pass_ms: _,
+            ao_copy: _,
             atmos_passes: _,
             linear_gpu: _,
             blend_gpu: _,
@@ -239,6 +240,7 @@ impl PcRenderer {
             skies,
             blend_copies,
             shadow_view,
+            view,
             camera,
             light,
             clear,
@@ -327,6 +329,7 @@ impl PcRenderer {
         self.post_seed = *post_seed;
         self.ao_view = *ao_view;
         self.shadow_view = *shadow_view;
+        self.view.take_over(view);
         self.stereo_view = *stereo_view;
         self.stereo_slider = *stereo_slider;
         self.safe_area = *safe_area;

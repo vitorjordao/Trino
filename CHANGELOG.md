@@ -335,7 +335,7 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
   entity (from the ground under it and its neighbours). The PC and the Web draw one mesh with a mask per
   copy, each painted copy a draw of its own on the CPU T&L; the N64 and the 3DS get a copy of the model
   with vertex colors, counted by `assets report`. `Renderer::set_draw_mask` is a default method. A scene
-  with nothing painted bakes the same bytes.
+  with nothing painted bakes the same TSCN bytes (exported Rust code gains the `mask` line).
 - **Modular kits** ([ADR 0126](docs/adr/0126-modular-kits.md), GitHub #370): `kits/<name>.kit.ron` over
   ordinary prefabs, with sockets as glTF empties named `snap.<type>`. `cargo xtask kit check|stress|list`
   says which part has its origin off, a border that doesn't meet its neighbor or a foundation too short; the

@@ -55,6 +55,10 @@ fn fnv(b: &[u8]) -> u64 {
     })
 }
 
+/// What every node gained with painted masks (issue #372): compiled out on the
+/// consoles, `None` where a baked scene names the mask.
+const MASK_LINES: &str = "        #[cfg(not(any(target_os = \"none\", target_os = \"horizon\")))]\n        mask: None,\n";
+
 /// What main (88fe6c0c), before issue #381, bakes of
 /// `fixtures/products_main.scene.ron`: `(target, TSCN, exported Rust)`, FNV-1a.
 /// (A format change of TSCN or of the export moves them on purpose: print the
@@ -90,7 +94,8 @@ fn a_scene_without_products_bakes_the_same_bytes() {
         assert_eq!(fnv(&baked.0), tscn, "{target:?}: TSCN");
         assert_eq!(baked, to_tscn_for(&scene, &lib, target));
         let text = codegen::to_rust_of(&scene, &lib, &applied, target);
-        assert_eq!(fnv(text.0.as_bytes()), rust, "{target:?}: exported Rust");
+        let before = text.0.replace(MASK_LINES, "");
+        assert_eq!(fnv(before.as_bytes()), rust, "{target:?}: exported Rust");
     }
 }
 

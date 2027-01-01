@@ -192,6 +192,10 @@ pub struct Manifest {
     /// outside assets (`crate::origin`, issue #403).
     #[serde(default)]
     pub assets: Option<crate::origin::AssetsPolicy>,
+    /// What the project's art is held to (`[art]`, `crate::texel`, issue
+    /// #363): texel density, the largest texture and the texture budget.
+    #[serde(default)]
+    pub art: Option<crate::texel::ArtDecl>,
     /// What a package's content profile left out (`crate::profile`); empty
     /// without one.
     #[serde(skip)]
@@ -386,6 +390,11 @@ pub struct ModelDecl {
     /// in a file.
     #[serde(skip)]
     pub generated: Option<crate::simplify::GeneratedLod>,
+    /// Its own texel density target in px/m (issue #363): a number or a
+    /// table by platform; what it doesn't name takes `[art] texel_density`.
+    /// Read by tools only.
+    #[serde(default)]
+    pub texel_density: crate::texel::TexelOverride,
 }
 
 /// One timeline event of a clip (`[models.*] events`).
@@ -656,6 +665,9 @@ impl Manifest {
         let mut manifest: Manifest =
             toml::from_str(text).map_err(|e| format!("{}: {e}", path.display()))?;
         crate::origin::validate_parsed(&manifest, path)?;
+        manifest
+            .check_art()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::i18n::resolve(&mut manifest, path.parent().unwrap_or(Path::new("")))
             .map_err(|e| format!("{}: {e}", path.display()))?;
         crate::simplify::expand(&mut manifest).map_err(|e| format!("{}: {e}", path.display()))?;

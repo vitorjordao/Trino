@@ -85,7 +85,16 @@ fn fingerprint(root: &Path, files: &[PathBuf], effects: &[PathBuf]) -> u128 {
     };
     let named = files.iter().chain(effects);
     let mut sum = named.fold(0, |sum: u128, f| sum.wrapping_add(mtime(f)));
-    for dir in ["prefabs", "assets/materials", "assets/anim"] {
+    // (And what the scene's products read, issue #381.)
+    let folders = [
+        "prefabs",
+        "assets/materials",
+        "assets/anim",
+        "assets/foliage",
+        "paint",
+        "kits",
+    ];
+    for dir in folders {
         let mut stack = vec![root.join(dir)];
         while let Some(d) = stack.pop() {
             for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
@@ -989,5 +998,22 @@ mod tests {
         save("five");
         p.look(&count);
         assert_eq!((name(&p).as_str(), reads.get()), ("five", 2));
+    }
+
+    #[test]
+    fn what_the_scenes_products_read_is_watched() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = || fingerprint(dir.path(), &[], &[]);
+        for file in [
+            "paint/a.tpnt",
+            "kits/a.kit.ron",
+            "assets/foliage/a.foliage.ron",
+        ] {
+            let before = stamp();
+            let path = dir.path().join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+            assert_ne!(stamp(), before, "{file}");
+        }
     }
 }

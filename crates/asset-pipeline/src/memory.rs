@@ -22,7 +22,6 @@
 //! game = "256K"
 //! ```
 
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::Deserialize;
@@ -338,7 +337,8 @@ pub fn plan_of_the_rest(
         let choice = crate::texture::choose(
             platform, logical, m.source, &settings, m.width, m.height, &m.rgba,
         )?;
-        Ok(crate::texture::report(platform, choice, m.width, m.height).memory_bytes)
+        let report = crate::texture::report(platform, choice, m.width, m.height);
+        Ok(report.with_mipmaps(m.mipmaps).memory_bytes)
     };
     for name in manifest.sprites.keys() {
         let logical = format!("sprites/{name}");
@@ -382,8 +382,8 @@ pub fn plan_of_the_rest(
         }
     }
     let mut facts = crate::model::ModelFacts::default();
-    // What the scenes' products are made from (issue #381).
-    let mut baked_models = BTreeMap::new();
+    // (A blob is not kept: a scene that makes products bakes what it reads.)
+    let mut sizes = Vec::new();
     // Not in this build, or only on the other tier.
     let here = |d: &crate::manifest::ModelDecl| {
         crate::tier::model_tier(d, platform).is_some_and(|t| t.is_none_or(|t| t == tier))
@@ -403,15 +403,15 @@ pub fn plan_of_the_rest(
             decl,
             &crate::record::UnitBake::of_model(&blob, lod_error),
         );
-        baked_models.insert(logical, blob);
+        sizes.push((logical, blob.len() as u64));
     }
     facts.settle();
     // (A console's image leaves out the levels nothing draws.)
     if matches!(platform, Platform::N64 | Platform::N3ds) {
-        baked_models.retain(|logical, _| !facts.is_idle_level(logical));
+        sizes.retain(|(logical, _)| !facts.is_idle_level(logical));
     }
-    for (logical, blob) in &baked_models {
-        add(logical, "model", MemoryCategory::Meshes, blob.len() as u64);
+    for (logical, bytes) in &sizes {
+        add(logical, "model", MemoryCategory::Meshes, *bytes);
     }
     for (name, decl) in &manifest.blobs {
         let logical = format!("blobs/{name}");
@@ -436,14 +436,13 @@ pub fn plan_of_the_rest(
         return Err(format!("library error: {e}"));
     }
     let mut generated = Vec::new();
+    // What the scenes' products are made from (issue #381): a model is baked
+    // again, and held, only when a scene that makes some asks for it.
+    let meshes = crate::products::SourceMeshes::new(assets_root, platform, &manifest);
     for (name, decl) in &manifest.scenes {
         let logical = format!("scenes/{name}");
         let made =
             crate::model::scene_library(assets_root, &decl.file, facts.clone()).and_then(|lib| {
-                let meshes = crate::products::MapMeshes {
-                    models: &baked_models,
-                    project,
-                };
                 let req = crate::products::Request {
                     scene: name,
                     target,

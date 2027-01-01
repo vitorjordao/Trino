@@ -134,3 +134,51 @@ fn files(made: &[Products]) -> Vec<ConsoleFile> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::products::{GenModel, Kind};
+    use trino_core::ModelId;
+
+    fn made(models: &[(&str, u8)]) -> Products {
+        Products {
+            models: models
+                .iter()
+                .map(|&(name, byte)| GenModel {
+                    name: name.to_string(),
+                    id: ModelId(asset_id(name)),
+                    kind: Kind::Cluster,
+                    tmdl: vec![byte],
+                    hash: 0,
+                    groups: Vec::new(),
+                    tris: 0,
+                    from: 1,
+                })
+                .collect(),
+            ..Products::default()
+        }
+    }
+
+    #[test]
+    fn equal_bytes_of_the_two_tiers_are_one_file() {
+        let base = made(&[("a", 1), ("b", 2), ("c", 3)]);
+        let expanded = made(&[("a", 1), ("b", 9), ("d", 4)]);
+        let got: Vec<(String, Option<HwTier>, Vec<u8>)> = files(&[base.clone(), expanded])
+            .into_iter()
+            .map(|f| (f.logical, f.tier, f.bytes))
+            .collect();
+        let (base_tier, big) = (Some(HwTier::Base), Some(HwTier::Expanded));
+        let want = [
+            ("a", None, 1),
+            ("b", base_tier, 2),
+            ("b", big, 9),
+            ("c", base_tier, 3),
+            ("d", big, 4),
+        ];
+        let want = want.map(|(n, t, b)| (n.to_string(), t, vec![b]));
+        assert_eq!(got, want);
+        // A platform of one tier tags nothing.
+        assert!(files(&[base]).iter().all(|f| f.tier.is_none()));
+    }
+}

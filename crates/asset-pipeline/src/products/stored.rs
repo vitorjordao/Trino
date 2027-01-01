@@ -230,9 +230,22 @@ struct Model {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct Blob {
+    name: String,
+    id: u32,
+    format: String,
+    groups: Vec<String>,
+}
+
+/// The formats a stage's blobs have ([`super::GenBlob::format`]).
+const BLOB_FORMATS: [&str; 2] = ["TPNM", "TFOL"];
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Saved {
     key: u64,
     models: Vec<(Model, u8, Vec<String>)>,
+    blobs: Vec<Blob>,
     edits: Vec<(u32, SavedEdit)>,
     nodes: Vec<Node>,
     chunks: Vec<([u8; 4], Vec<u8>)>,
@@ -259,6 +272,16 @@ pub fn save(p: &Products) -> Result<String, String> {
                     m.kind as u8,
                     m.groups.clone(),
                 )
+            })
+            .collect(),
+        blobs: p
+            .blobs
+            .iter()
+            .map(|b| Blob {
+                name: b.name.clone(),
+                id: b.id,
+                format: b.format.to_string(),
+                groups: b.groups.clone(),
             })
             .collect(),
         edits: p
@@ -332,6 +355,21 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
+    let blobs = saved
+        .blobs
+        .into_iter()
+        .map(|b| {
+            let format = BLOB_FORMATS.into_iter().find(|f| *f == b.format);
+            let format = format.ok_or_else(|| format!("products: no format `{}`", b.format))?;
+            Ok(super::GenBlob {
+                name: b.name,
+                id: b.id,
+                format,
+                bytes: Vec::new(),
+                groups: b.groups,
+            })
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     let mut edits = Vec::with_capacity(saved.edits.len());
     for (item, e) in saved.edits {
         let e = match e {
@@ -386,7 +424,7 @@ pub fn load(text: &str, resolved: &Resolved) -> Result<Products, String> {
     Ok(Products {
         key: saved.key,
         models,
-        blobs: Vec::new(),
+        blobs,
         edits,
         nodes,
         chunks: Chunks(saved.chunks),

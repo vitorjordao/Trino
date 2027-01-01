@@ -31,6 +31,7 @@ use std::process::ExitCode;
 
 use trino_asset_pipeline::products::{self, MapMeshes, Products, Request, Stages};
 use trino_asset_pipeline::scene_check::{self, Checker};
+use trino_asset_pipeline::texel::{self, Periods, ProjectArt, Textures};
 use trino_scene::{Library, Resolved, Scene, Target, codegen, resolve_for};
 
 const USAGE: &str = "xtask: usage:\n  cargo xtask scene check [scene.ron ...]\n  \
@@ -116,6 +117,7 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
         check.scene_file(path);
     }
     let report = check.report;
+    let texel = texel_warnings(root, &lib, &report);
     for (path, items) in &report.scenes {
         println!("ok  {} ({items} draw items)", path.display());
     }
@@ -128,12 +130,60 @@ fn check(root: &Path, files: &[&str]) -> ExitCode {
     for p in report.warnings() {
         eprintln!("warning: {p}");
     }
+    for p in texel {
+        eprintln!("warning: {p}");
+    }
     let mut code = ExitCode::SUCCESS;
     for p in report.errors() {
         eprintln!("error: {p}");
         code = ExitCode::FAILURE;
     }
     code
+}
+
+/// How many surfaces off their texel density target `scene check` lists per
+/// scene and platform (`scene budget --json` lists all).
+const TEXEL_LISTED: usize = 10;
+
+/// The surfaces of the checked scenes outside `[art] texel_density` (issue
+/// #363), each platform's worst first by its area on screen; nothing without
+/// that key.
+fn texel_warnings(root: &Path, lib: &Library, report: &scene_check::Report) -> Vec<String> {
+    let assets = root.join("assets");
+    let Ok(manifest) = trino_asset_pipeline::Manifest::load(&assets.join("manifest.toml")) else {
+        return Vec::new();
+    };
+    if !manifest.judges_texel_density() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let project = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
+    let periods = std::cell::RefCell::new(Periods::default());
+    for platform in trino_asset_pipeline::Platform::ALL {
+        if project.and_then(|t| t.get(platform)).is_none() {
+            continue;
+        }
+        let art = ProjectArt::load(&assets, &manifest, platform.into());
+        for (path, _) in &report.scenes {
+            let Ok(scene) = Scene::load(&root.join(path)) else {
+                continue;
+            };
+            let surfaces = art.scene(&scene, lib, &manifest);
+            let lines = surfaces.report_lines(TEXEL_LISTED, &|t| {
+                periods.borrow_mut().get(&assets, &manifest, t, platform)
+            });
+            let off = surfaces.off_target().len();
+            let at = format!("{}: [{}] texel density:", path.display(), platform.key());
+            out.extend(lines.iter().map(|l| format!("{at} {l}")));
+            if off > TEXEL_LISTED {
+                out.push(format!(
+                    "{at} ... and {} more (scene budget lists all)",
+                    off - TEXEL_LISTED
+                ));
+            }
+        }
+    }
+    out
 }
 
 fn export(root: &Path, input: &Path, output: &Path, target: Target, grade: bool) -> ExitCode {
@@ -377,6 +427,9 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
     // The same with the scene's products (issue #381), and what made them.
     let mut after = Vec::new();
     let mut reports = Vec::new();
+    // Texel density (issue #363), per target; `None` without a goal.
+    let mut texel = Vec::new();
+    let periods = std::cell::RefCell::new(Periods::default());
     for target in targets {
         // Each platform's own models.
         let models = platform_models(&assets, &manifest, target);
@@ -404,6 +457,15 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
             b
         };
         rows.push(row(&resolved, &meshes));
+        let platform = trino_asset_pipeline::Platform::of(target);
+        let goal = manifest.art.as_ref().and_then(|a| a.texel_density.as_ref());
+        let density = goal.and_then(|t| t.get(platform)).map(|_| {
+            let textures = Textures::load(&assets, &manifest, platform);
+            texel::scene_surfaces(&scene, &lib, &manifest, target, &textures, &|id| {
+                meshes.get(&id.0).map(Vec::as_slice)
+            })
+        });
+        texel.push((target, density));
         if !no_products && products::wanted(&resolved) {
             let made = scene_products(root, &manifest, file, &lib, &resolved, target, &models);
             if let Some(p) = made.problems.first() {
@@ -522,8 +584,13 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                     s.over_budget,
                     s.receivers
                 );
+                let texel = texel
+                    .iter()
+                    .find(|(t, _)| *t == b.target)
+                    .and_then(|(_, t)| t.as_ref())
+                    .map_or(String::new(), |t| format!(",\"texel_density\":{}", texel_json(t)));
                 format!(
-                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}}}",
+                    "{{\"platform\":\"{}\",\"tier\":\"{}\",\"ram_bytes\":{ram},\"model_bytes\":{},\"cpu_cores\":{},\"cpu_mhz\":{},\"crowd_scale\":{},\"particle_scale\":{},\"draws\":{},\"tris\":{},\"verts\":{},\"culled\":{},\"billboards\":{},\"lod\":{:?},\"lod_tris\":{:?},\"rsp_draws\":{},\"rsp_tris\":{},\"cpu_draws\":{},\"off_rsp\":[{}],\"gpu_draws\":{},\"gpu_tris\":{},\"off_gpu\":[{}],\"pc_gpu_draws\":{},\"pc_gpu_tris\":{},\"off_pc_gpu\":[{}],\"wasted\":[{}],\"water\":[{}],\"paths\":[{}],\"web_calls\":{},\"web_pipelines\":{},\"web_switches\":{},\"web_warnings\":[{}],\"outlines\":{outlines},\"lights\":{lights},\"shadows\":{shadows},\"stereo\":{stereo},\"n64_cpu_us\":{},\"n64_rsp_us\":{},\"n64_frame_us\":{}{texel}}}",
                     b.target.key(),
                     b.target.hw_tier().key(),
                     b.model_bytes,
@@ -711,6 +778,21 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
                 println!("       off the GPU path: {}", r.join(", "));
             }
         }
+        // The scene as authored: its products have no row of their own.
+        if let Some((_, Some(t))) = texel.get(n) {
+            let platform = trino_asset_pipeline::Platform::of(b.target);
+            let lines = t.report_lines(usize::MAX, &|l| {
+                periods.borrow_mut().get(&assets, &manifest, l, platform)
+            });
+            println!(
+                "       texel density: {} of {} textured surfaces off target",
+                lines.len(),
+                t.surfaces.iter().filter(|s| s.verdict.is_some()).count()
+            );
+            for line in lines {
+                println!("         {line}");
+            }
+        }
         if !b.wasted.is_empty() {
             println!(
                 "       sent but unseen ({}): {}",
@@ -720,6 +802,30 @@ fn budget(root: &Path, args: &[&str]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+/// A platform's off-target surfaces (worst first) for `scene budget --json`.
+fn texel_json(t: &texel::SceneSurfaces) -> String {
+    let list: Vec<serde_json::Value> = t
+        .off_target()
+        .into_iter()
+        .map(|s| {
+            serde_json::json!({
+                "entity": s.entity,
+                "model": s.model,
+                "submesh": s.submesh,
+                "use": s.use_.label(),
+                "texture": s.texture,
+                "width": s.size.0,
+                "height": s.size.1,
+                "px_per_m": s.spread.median,
+                "target": s.target,
+                "verdict": s.verdict.map(|v| v.label()),
+                "screen_px": s.screen_px,
+            })
+        })
+        .collect();
+    serde_json::Value::Array(list).to_string()
 }
 
 /// Each sprite's N64 TMEM bytes (by handle), from its master's size and

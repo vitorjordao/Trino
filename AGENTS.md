@@ -2472,6 +2472,12 @@ since #122.
 - **The ground stays a mesh (2027-01-01, ADR 0131 proposed, GitHub #375, the `blender-asset` skill):** no
   terrain system; `tools/blender/ground_tools.py` levels it under a building (`conform`) and lays a road on an
   engine path (`road`, through `cargo xtask scene path`). Whether that is enough is the owner's decision.
+- **Walking into a house (2027-01-01, GitHub #361, #375, #377, `docs/OLD_STREET.md` "Walk it"):**
+  `examples/old-street`, a `no_std` game on `trino-core` only: the character controller on the
+  walk's colliders and a ground mesh cut from the drawn cobbles, `Door::step` with the leaf's
+  collider, the room streamed by `CellGroups::stream_at`, `state_hash`/`portable_state`, and
+  `walk.trec`, a waypoint bot's walk. The simulation reads only what the crate holds, so the
+  recording ends on one hash on every target.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key
@@ -2798,6 +2804,19 @@ cargo test --workspace
   shows the color of its triangles and no surface. Whatever changes the order or the number of a job's triangles
   after the tessellation must do the same to its `ViewTri`s. Water shaded per vertex is split where water shaded
   per pixel is not (`tessellate_water_surface`): a second pass over a draw asks for the splits of the first.
+- **A mesh floor's support is held inside its triangle** (`MeshInstance::support`, `FxMesh`'s):
+  the plane at the footprint's uphill corner, extrapolated past the edge, floated a body up to
+  4 cm over cobbles. Keep the f32 and the fixed-point queries doing the same step.
+- **The character controller makes the body's box once per axis, before the solids:** after it
+  steps onto one surface, another that overlaps the old box and is no higher than the new position
+  is a wall. A step's top collider must not overlap the floor it leads to (a walk stuck at the
+  fifth of seven steps).
+- **The sun's one shadow map leaks at the foot of a thin shut door** (a 5 cm leaf: 0 px at a
+  shadow distance of 12 m, 369 at 40 m, 1023 at 60 m; ADR 0133). The room takes its light from
+  its lamp and the game lowers the sun indoors while the door is shut.
+- **A game can't hold a baked scene from an asset group** (`BakedScene` wants `'static`), and a
+  boot scene in the engine's manifest that draws grouped models breaks the package profiles. A game
+  crate compiles its scene in (`scene export`) and tests the export for drift.
 - **A level with an exterior streams with `CellGroups::stream_at`**, not `stream` (ADR 0133):
   `neighbors` of the exterior is every house with a window, at any distance.
 - **`Door::update` differs between machines** (it waits for this machine's loads): a door whose

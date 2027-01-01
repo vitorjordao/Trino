@@ -1,0 +1,28 @@
+[package]
+name = "old-street"
+description = "A walk from the old street (issue #361) into house A and back: the character controller on the scene's collision, a door with Door::step, rooms streamed by cell."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+# rlib = static link (consoles, release); dylib = hot reload on PC dev.
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+default = []
+# Hot-reload exports (`trino_game_api::export_game!`). Off by default: apps/pc
+# links several games statically, and two games exporting the same
+# `#[no_mangle]` symbols cannot share one binary.
+hot-reload = []
+
+# Game crates may depend only on trino-core / trino-game-api
+# (enforced by xtask/tests/dep_graph.rs).
+[dependencies]
+trino-core = { workspace = true }
+trino-game-api = { workspace = true }
+
+[dev-dependencies]
+trino-asset-pipeline = { workspace = true }
+trino-scene = { workspace = true }

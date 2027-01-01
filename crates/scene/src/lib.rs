@@ -50,6 +50,7 @@ pub mod level;
 pub mod library;
 pub mod liquid;
 mod listed;
+mod lod;
 pub mod material;
 pub mod physics;
 pub mod platform;
@@ -64,6 +65,7 @@ mod splice;
 pub use splice::lost_comments;
 pub mod steam;
 pub mod story;
+pub mod surface;
 pub mod tags;
 pub mod tally;
 pub mod toon;
@@ -75,8 +77,9 @@ pub use carried::{CameraComponent, ParticlesComponent, carried_problems};
 pub use changes::{Change, Changed, Given, prefab_as_scene};
 pub use edit::{Edited, Opened};
 pub use lamp::{LampShadowDef, LightComponent, LightKindDef};
-pub use library::{Library, ModelBounds, PrefabVariant};
+pub use library::{Library, ModelBounds, ModelLod, PrefabVariant};
 pub use liquid::{LiquidDef, LiquidPlaneDef, LiquidReadDef, LiquidWaveDef};
+pub use lod::{LodDraw, LodItem, LodNow, auto_level, auto_levels, auto_start};
 pub use material::{BlendDef, DetailDef, FilterDef, MaterialDef, ShadingDef, WaterDef, WrapDef};
 pub use platform::{PlatformVariants, Target, Variant};
 pub use prefab::{
@@ -85,9 +88,10 @@ pub use prefab::{
 pub use props::{BlockRef, CurveProp, NodeProps, PropField, PropType, PropValue, PropsComponent};
 pub use replace::Replaced;
 pub use resolve::{
-    DrawItem, LodDraw, LodItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into,
-    resolve_part, resolve_without_into,
+    DrawItem, Resolved, resolve, resolve_environment, resolve_for, resolve_into, resolve_part,
+    resolve_without_into,
 };
+pub use surface::{LayerBlendDef, LayerDef, LayersDef, MapsDef};
 pub use toon::{HullOutlineDef, OutlineWidthDef, RampBiasDef, RampDef};
 
 use serde::{Deserialize, Serialize};

@@ -1,0 +1,500 @@
+//! Surfaces with maps in material files, resolved scenes, TSCN v23 and
+//! exported Rust code (issue #365, ADR 0121).
+
+use trino_core::scene::{
+    BakedScene, SceneError, TSCN_ENV_V22_BYTES, TSCN_HEADER, TSCN_SURFACE_VERSION,
+};
+use trino_core::surface_set::SURFACE_SET_BYTES;
+use trino_core::{LayerBlend, SpriteId, Surface, SurfaceMaps};
+use trino_scene::{
+    DetailDef, Entity, LayerBlendDef, LayerDef, LayersDef, Library, LodDef, MapsDef, MaterialDef,
+    ModelComponent, Scene, ShadingDef, Target, bake, codegen, resolve_for,
+};
+
+const WALL: &str = r#"(
+    version: 1,
+    texture: Some("sprites/plaster"),
+    gloss: 40,
+    maps: (
+        normal: "sprites/plaster_n",
+        normal_scale: 1.5,
+        orm: "sprites/plaster_orm",
+        gloss: 0.8,
+        metal: 0.5,
+    ),
+    layers: (
+        mask: "sprites/wall_ctl",
+        mask_repeats: 16.0,
+        untile: true,
+        vertex_weights: true,
+        relief_mm: 20,
+        slots: [
+            (texture: "sprites/cracks", scale: 0.5),
+            (texture: "sprites/sand", turn: 0.25, blend: Height(sharpness: 0.8)),
+            (texture: "sprites/soot", blend: Multiply),
+        ],
+    ),
+)"#;
+
+fn wall() -> MaterialDef {
+    MaterialDef::from_ron(WALL).expect("the wall's file")
+}
+
+fn stone() -> MaterialDef {
+    MaterialDef {
+        texture: Some("sprites/stone".into()),
+        maps: Some(MapsDef {
+            height: "sprites/stone_h".into(),
+            relief_mm: 12,
+            ..MapsDef::default()
+        }),
+        detail: Some(DetailDef {
+            texture: "sprites/grain".into(),
+            scale_log2: 2,
+        }),
+        ..MaterialDef::default()
+    }
+}
+
+/// A house of two submeshes, each with its own surface, a post drawn whole,
+/// and a second post that shares the first one's.
+fn town() -> (Scene, Library) {
+    let mut lib = Library::default();
+    lib.materials.insert("materials/wall".into(), wall());
+    lib.materials.insert("materials/stone".into(), stone());
+    let plain = MaterialDef {
+        tint: [9, 8, 7, 255],
+        ..MaterialDef::default()
+    };
+    lib.materials.insert("materials/plain".into(), plain);
+    let mut s = Scene::new("town");
+    let of = |list: &[&str]| ModelComponent {
+        materials: list.iter().map(|m| m.to_string()).collect(),
+        ..ModelComponent::new("models/house")
+    };
+    let whole = |material: &str| ModelComponent {
+        material: Some(material.into()),
+        ..ModelComponent::new("models/post")
+    };
+    s.entities = vec![
+        Entity::new("house").with_model(of(&[
+            "materials/wall",
+            "materials/plain",
+            "materials/stone",
+        ])),
+        Entity::new("post").with_model(whole("materials/stone")),
+        Entity::new("bare").with_model(whole("materials/plain")),
+        Entity::new("post 2").with_model(whole("materials/stone")),
+    ];
+    (s, lib)
+}
+
+fn leak(blob: Vec<u8>) -> &'static [u8] {
+    blob.leak()
+}
+
+fn version(blob: &[u8]) -> u16 {
+    u16::from_le_bytes([blob[4], blob[5]])
+}
+
+#[test]
+fn a_file_with_every_field_reads_and_writes_back() {
+    let m = wall();
+    let text = m.to_ron();
+    assert_eq!(MaterialDef::from_ron(&text).unwrap(), m, "{text}");
+    // Written bare, and only what is not the default.
+    assert!(text.contains("maps: ("), "{text}");
+    assert!(!text.contains("maps: Some"), "{text}");
+    assert!(!text.contains("height:"), "{text}");
+    let bare = MaterialDef::default().to_ron();
+    assert!(!bare.contains("maps") && !bare.contains("layers"), "{bare}");
+    // A name it doesn't know is an error, not a field that does nothing.
+    let typo = WALL.replace("normal_scale", "normal_scal");
+    assert!(MaterialDef::from_ron(&typo).is_err());
+
+    let s = m.surface().expect("a surface");
+    let id = |p: &str| SpriteId::from_path(p);
+    assert_eq!(
+        s.maps,
+        SurfaceMaps {
+            normal_scale_64: 96,
+            gloss: 204,
+            metal: 128,
+            ..SurfaceMaps::new(id("sprites/plaster_n"), id("sprites/plaster_orm"))
+        }
+    );
+    let l = s.layers.expect("layers");
+    assert_eq!((l.mask, l.relief_mm), (id("sprites/wall_ctl"), 20));
+    assert!(l.untile && l.vertex_weights);
+    let slots = l
+        .layers
+        .map(|s| s.map(|s| (s.sprite, s.scale_256, s.turn_256, s.blend)));
+    assert_eq!(
+        slots[..3],
+        [
+            Some((id("sprites/cracks"), 128, 0, LayerBlend::Overlay)),
+            Some((
+                id("sprites/sand"),
+                256,
+                64,
+                LayerBlend::Height { sharpness: 204 }
+            )),
+            Some((id("sprites/soot"), 256, 0, LayerBlend::Multiply)),
+        ]
+    );
+    let names: Vec<String> = m.sprites().into_iter().map(|(n, _)| n).collect();
+    assert_eq!(
+        names,
+        [
+            "texture",
+            "maps.normal",
+            "maps.orm",
+            "layers.mask",
+            "layers.slots[0].texture",
+            "layers.slots[1].texture",
+            "layers.slots[2].texture"
+        ]
+    );
+}
+
+#[test]
+fn what_is_wrong_is_said_by_its_name() {
+    let says = |m: &MaterialDef, what: &str| {
+        let p = m.problems();
+        assert!(p.iter().any(|p| p.contains(what)), "{what}: {p:?}");
+    };
+    assert_eq!(wall().problems(), Vec::<String>::new());
+    assert_eq!(stone().problems(), Vec::<String>::new());
+    let maps = |m: MapsDef| MaterialDef {
+        maps: Some(m),
+        ..MaterialDef::default()
+    };
+    says(&maps(MapsDef::default()), "maps without a picture");
+    let of = MapsDef {
+        normal: "sprites/n".into(),
+        ..MapsDef::default()
+    };
+    let strong = MapsDef {
+        normal_scale: 9.0,
+        ..of.clone()
+    };
+    says(&maps(strong), "maps.normal_scale 9 is outside");
+    let nan = MapsDef {
+        gloss: f32::NAN,
+        ..of.clone()
+    };
+    says(&maps(nan), "maps.gloss");
+    let flat = MapsDef {
+        relief_mm: 4,
+        ..of.clone()
+    };
+    says(&maps(flat), "maps.relief_mm without maps.height");
+    let both = MapsDef {
+        relief_mm: 4,
+        height: "sprites/h".into(),
+        ..of.clone()
+    };
+    says(&maps(both), "maps.relief_mm does nothing with maps.normal");
+    let unlit = MaterialDef {
+        shading: ShadingDef::Unlit,
+        ..maps(of.clone())
+    };
+    says(&unlit, "maps do nothing under shading Unlit");
+    let water = MaterialDef {
+        water: Some(Default::default()),
+        ..maps(of)
+    };
+    says(&water, "maps and layers do nothing on a water surface");
+    assert_eq!(water.surface(), None);
+
+    let layers = |l: LayersDef| MaterialDef {
+        layers: Some(l),
+        ..MaterialDef::default()
+    };
+    says(&layers(LayersDef::default()), "layers without slots");
+    let slot = |scale: f32, blend| LayerDef {
+        texture: "sprites/a".into(),
+        scale,
+        blend,
+        ..LayerDef::default()
+    };
+    let many = LayersDef {
+        slots: vec![slot(1.0, LayerBlendDef::Overlay); 9],
+        ..LayersDef::default()
+    };
+    says(&layers(many), "layers.slots has 9 entries");
+    let wild = LayersDef {
+        untile: true,
+        slots: vec![
+            slot(0.0, LayerBlendDef::Overlay),
+            slot(1.0, LayerBlendDef::Height { sharpness: 2.0 }),
+            LayerDef::default(),
+        ],
+        ..LayersDef::default()
+    };
+    let wild = layers(wild);
+    says(&wild, "layers.slots[0].scale 0 is outside");
+    says(&wild, "layers.slots[1].blend sharpness 2 is outside");
+    says(&wild, "layers.slots[2] without a texture");
+    says(&wild, "layers.untile without layers.mask");
+}
+
+#[test]
+fn a_baked_scene_names_each_surface_once() {
+    let (s, lib) = town();
+    let house = [wall().surface(), None, stone().surface()];
+    for target in [Target::Pc, Target::Web] {
+        let r = resolve_for(&s, &lib, 0.0, target);
+        assert_eq!(r.items[0].sets, house);
+        assert_eq!((r.items[0].surface, r.items[1].surface), (None, house[2]));
+        assert!(r.items[1].sets.is_empty() && r.items[2].surface.is_none());
+
+        let (blob, warnings) = bake::to_tscn_for(&s, &lib, target);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+        let scene = BakedScene::parse(leak(blob)).unwrap();
+        assert_eq!(scene.validate_surfaces(), Ok(()));
+        assert_eq!(scene.validate_surface_sets(), Ok(()));
+        let sets = scene.surface_sets();
+        // The submesh's stone holds its detail (its record has no room for
+        // it); the post's stays with the node, so they are two sets.
+        let detail = stone().params(Some([255; 4])).detail;
+        assert!(detail.is_some());
+        let inner = house[2].map(|s| Surface { detail, ..s });
+        assert_eq!((sets.len(), sets.get(0)), (3, house[0]));
+        let node = scene.node(0);
+        assert_eq!(node.surface(sets), None, "it has one per submesh");
+        let subs = node.submesh_surfaces().unwrap();
+        let named: Vec<_> = (0..3).map(|i| sets.get(subs.set(i)?)).collect();
+        assert_eq!(named, [house[0], None, inner]);
+        for i in [1, 3] {
+            let node = scene.node(i);
+            assert_eq!(node.surface(sets), house[2], "node {i}");
+            assert_eq!(node.params.detail, detail, "node {i}");
+            assert!(node.submesh_surfaces().is_none());
+        }
+        assert_eq!(scene.node(2).surface(sets), None);
+    }
+}
+
+#[test]
+fn a_console_bakes_none_of_it() {
+    let (s, lib) = town();
+    let mut bare = lib.clone();
+    for m in bare.materials.values_mut() {
+        (m.maps, m.layers) = (None, None);
+    }
+    for target in [Target::N64, Target::N3ds] {
+        let r = resolve_for(&s, &lib, 0.0, target);
+        let none = |i: &trino_scene::DrawItem| i.surface.is_none() && i.sets.is_empty();
+        assert!(r.items.iter().all(none));
+        let (with, _) = bake::to_tscn_for(&s, &lib, target);
+        let (without, _) = bake::to_tscn_for(&s, &bare, target);
+        assert_eq!(with, without, "{target:?}");
+    }
+    // And a scene without maps is the same on the PC too: the lowest
+    // version that holds it, with no table.
+    let (blob, _) = bake::to_tscn_for(&s, &bare, Target::Pc);
+    assert!(version(&blob) < TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert!(scene.surface_sets().is_empty());
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+}
+
+#[test]
+fn a_cutoff_and_levels_of_detail_keep_the_surface() {
+    let (mut s, mut lib) = town();
+    // (A cutoff is a whole model's: the house has none.)
+    s.entities.remove(0);
+    lib.materials
+        .get_mut("materials/stone")
+        .unwrap()
+        .alpha_cutoff = Some(0.5);
+    let level = LodDef {
+        distance: 12.0,
+        path: Some("models/post_far".into()),
+        ..LodDef::default()
+    };
+    s.entities[0]
+        .model
+        .as_mut()
+        .unwrap()
+        .lod
+        .levels_mut()
+        .push(level);
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.validate_surfaces(), Ok(()));
+    let sets = scene.surface_sets();
+    assert_eq!(sets.len(), 1, "the two posts share it");
+    for i in [0, 2] {
+        let node = scene.node(i);
+        assert_eq!(node.alpha_cutoff_byte(), Some(128));
+        assert_eq!(node.surface(sets), stone().surface());
+        assert!(node.submesh_surfaces().is_none());
+    }
+    assert_eq!(scene.node(1).alpha_cutoff_byte(), None);
+}
+
+/// Maps and levels of `lod: Auto` in one scene (v27, issue #376): each is
+/// read as it is alone.
+#[test]
+fn maps_and_automatic_levels_live_in_one_blob() {
+    let (mut s, mut lib) = town();
+    let alone = bake::to_tscn_for(&s, &lib, Target::Pc).0;
+    let post = s.entities[1].model.as_mut().unwrap();
+    post.lod = trino_scene::art::LodChain::Auto(Default::default());
+    let level = trino_scene::ModelLod {
+        path: "models/post.lod1".into(),
+        error: 0.01,
+        tris: 10,
+    };
+    lib.model_lods.insert("models/post".into(), vec![level]);
+    lib.model_bounds
+        .insert("models/post".into(), ([-1.0; 3], [1.0; 3]));
+    // (With bounds known, a list of materials is held to the submeshes.)
+    lib.model_submeshes.insert("models/house".into(), 3);
+    let (blob, warnings) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&alone), TSCN_SURFACE_VERSION);
+    assert_eq!(version(&blob), trino_core::scene::TSCN_LODS_VERSION);
+    let (a, b) = (leak(alone), leak(blob));
+    let (a, b) = (BakedScene::parse(a).unwrap(), BakedScene::parse(b).unwrap());
+    assert_eq!(b.validate_surface_sets(), Ok(()));
+    assert_eq!(a.surface_sets().len(), 3);
+    assert_eq!(a.surface_sets().len(), b.surface_sets().len());
+    for i in 0..4 {
+        let (x, y) = (a.node(i), b.node(i));
+        assert_eq!(x.surface(a.surface_sets()), y.surface(b.surface_sets()));
+        assert!((y.lod.reach(0) > 0.0) == (i == 1), "node {i}");
+    }
+    assert_eq!(b.node(1).surface(b.surface_sets()), stone().surface());
+}
+
+/// The chunk directory (v22), the sets (v23) and the levels (v27) in one
+/// blob: each pointer is its own.
+#[test]
+fn a_chunk_lives_beside_the_sets() {
+    let (s, lib) = town();
+    let resolved = trino_scene::resolve_for(&s, &lib, 0.0, Target::Pc);
+    let mut chunks = bake::Chunks::default();
+    chunks.insert(*b"PNTM", vec![7, 8, 9]);
+    let (blob, warnings) = bake::to_tscn_of(&s, &resolved, &chunks);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(version(&blob), TSCN_SURFACE_VERSION);
+    let scene = BakedScene::parse(leak(blob)).unwrap();
+    assert_eq!(scene.chunk(*b"PNTM"), Some(&[7, 8, 9][..]));
+    assert_eq!(scene.validate_surface_sets(), Ok(()));
+    assert_eq!(scene.surface_sets().len(), 3);
+    let plain = BakedScene::parse(leak(bake::to_tscn_for(&s, &lib, Target::Pc).0)).unwrap();
+    assert_eq!(plain.chunk(*b"PNTM"), None);
+    for i in 0..4 {
+        let (x, y) = (plain.node(i), scene.node(i));
+        assert_eq!(
+            x.surface(plain.surface_sets()),
+            y.surface(scene.surface_sets())
+        );
+    }
+}
+
+#[test]
+fn a_damaged_table_is_refused_and_draws_nothing_odd() {
+    let (s, lib) = town();
+    let (blob, _) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    let pointer = TSCN_HEADER + TSCN_ENV_V22_BYTES;
+    let word = |b: &[u8], at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let set = |b: &mut Vec<u8>, at: usize, v: u32| b[at..at + 4].copy_from_slice(&v.to_le_bytes());
+    // The scene directory's pointer (v22) is there and empty.
+    assert_eq!(blob[pointer - 8..pointer], [0; 8]);
+    let length = word(&blob, pointer + 4);
+    assert_eq!(length as usize, 4 + 3 * SURFACE_SET_BYTES);
+    let strings = (0..blob.len() - 4)
+        .rev()
+        .find(|at| {
+            word(&blob, *at) == 3 && blob[at + 4..].starts_with(&wall().surface().unwrap().pack())
+        })
+        .expect("the table in the blob");
+
+    let refused = |b: Vec<u8>, what: &str| {
+        let scene = BakedScene::parse(leak(b)).unwrap_or_else(|e| panic!("{what}: {e:?}"));
+        let got = scene.validate_surface_sets();
+        assert_eq!(got, Err(SceneError::BadSurfaceSets), "{what}");
+        // Read anyway, no name leads out of it.
+        let sets = scene.surface_sets();
+        for node in scene.nodes() {
+            let _ = node.surface(sets);
+            let _ = node
+                .submesh_surfaces()
+                .map(|s| s.set(0).and_then(|i| sets.get(i)));
+        }
+        sets.len()
+    };
+    let with = |f: &dyn Fn(&mut Vec<u8>)| {
+        let mut b = blob.clone();
+        f(&mut b);
+        b
+    };
+    let longer = with(&|b| set(b, pointer + 4, length + 1));
+    refused(longer, "a length of its own");
+    assert_eq!(
+        refused(with(&|b| set(b, pointer, u32::MAX)), "off the end"),
+        0
+    );
+    assert_eq!(refused(with(&|b| set(b, strings, 2)), "a count too low"), 2);
+    assert_eq!(
+        refused(with(&|b| set(b, strings, 4)), "a count too high"),
+        3
+    );
+    refused(with(&|b| set(b, strings, u32::MAX)), "a count that wraps");
+}
+
+/// The fuzz target's seed is this writer's blob (`TRINO_WRITE_SEED=1`
+/// writes it again).
+#[test]
+fn the_fuzz_seed_is_this_writers() {
+    let (s, lib) = town();
+    let (blob, _) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    let seeds = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/seeds/tscn");
+    let file = std::path::Path::new(seeds).join("surface_sets_v23");
+    if std::env::var_os("TRINO_WRITE_SEED").is_some() {
+        std::fs::write(&file, &blob).unwrap();
+    }
+    let committed = std::fs::read(&file).expect("the seed");
+    assert!(committed == blob, "{} is stale", file.display());
+}
+
+#[test]
+fn exported_code_holds_the_same_sets() {
+    let (s, lib) = town();
+    let (code, warnings) = codegen::to_rust_for(&s, &lib, Target::Pc);
+    assert!(warnings.is_empty(), "{warnings:?}");
+    let bytes = 3 * SURFACE_SET_BYTES;
+    let head = format!("pub static SURFACE_SETS: [u8; {bytes}] = [");
+    let (_, rest) = code.split_once(&head).expect("the table");
+    let (table, rest) = rest.split_once("];").unwrap();
+    let table: Vec<u8> = table
+        .split(',')
+        .filter_map(|v| v.trim().parse().ok())
+        .collect();
+    assert!(rest.contains("pub const fn surface_sets()"), "{rest}");
+    let (blob, _) = bake::to_tscn_for(&s, &lib, Target::Pc);
+    let baked = BakedScene::parse(leak(blob)).unwrap().surface_sets();
+    let sets = trino_core::SurfaceSets::new(&table);
+    assert!(sets.iter().eq(baked.iter()) && sets.len() == 3);
+    assert!(code.contains("node_surfaces_with_sets(&["), "{code}");
+    assert!(code.contains("&[1, 0, 2]"), "{code}");
+    assert!(code.contains("node_surface(3, None)"), "{code}");
+
+    // A console's says it has none; a game names it all the same.
+    let (code, _) = codegen::to_rust_for(&s, &lib, Target::N64);
+    assert!(code.contains("trino_core::SurfaceSets::NONE"), "{code}");
+    assert!(!code.contains("SURFACE_SETS:") && !code.contains("node_surface("));
+    // And where no platform has any there is nothing at all.
+    let mut bare = lib.clone();
+    for m in bare.materials.values_mut() {
+        (m.maps, m.layers) = (None, None);
+    }
+    let (code, _) = codegen::to_rust_for(&s, &bare, Target::Pc);
+    assert!(!code.contains("surface_sets"), "{code}");
+}

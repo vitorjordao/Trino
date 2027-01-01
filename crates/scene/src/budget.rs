@@ -66,6 +66,9 @@ pub struct FrameBudget {
     pub billboards: u32,
     /// What entities with LOD levels drew: full, light, impostor, culled.
     pub lod: [u32; 4],
+    /// Of the entities with LOD levels in view: the source triangles of what
+    /// they draw, and of their full meshes.
+    pub lod_tris: [u32; 2],
     /// Draws whose whole mesh was outside the view: sent and paid for,
     /// nothing drawn. Their names.
     pub wasted: Vec<String>,
@@ -606,6 +609,14 @@ pub fn ram_line(b: &FrameBudget) -> Option<String> {
     })
 }
 
+/// What the levels of detail save in this frame, in one line: `LOD 1240 tris
+/// where the full meshes have 9816` (`None` without an entity in view that has
+/// levels).
+pub fn lod_line(b: &FrameBudget) -> Option<String> {
+    let [drawn, full] = b.lod_tris;
+    (full > 0).then(|| format!("LOD {drawn} tris where the full meshes have {full}"))
+}
+
 /// The hardware a target's estimate assumes, in one line: `New 3DS: 2
 /// cores at 804 MHz, 64 MB RAM, crowds x2, particles x2` (`None` on the PC
 /// and the Web, which have no table to hold a scene to).
@@ -664,6 +675,8 @@ pub fn estimate<'m>(
     };
     // A tier runs on its console's paths (same GPU, same RSP).
     let console = target.base();
+    // (The levels of `lod: Auto` move with the picture.)
+    let scales = (1.0, trino_core::scene::lod_view(screen.y, camera.fov_y));
     // The shadows as the platform's renderer plans them (its tier, the
     // N64's planar budget), at the best quality.
     let mut shadows = Box::new(ShadowFrame::OFF);
@@ -687,8 +700,22 @@ pub fn estimate<'m>(
         if !trino_core::vis::in_view(item.cell, visible) {
             continue;
         }
-        let pick = item.lod_from(camera.eye);
+        let pick = item.lod_in(camera.eye, scales);
         if !item.lod.is_empty() {
+            let mesh = |id| Mesh::from_tmdl(meshes(id)?).ok();
+            let tris = |m: Mesh| (m.index_count / 3) as u32;
+            let seen = |m: &Mesh| {
+                pc_gpu_check(&ctx, m, &item.matrix, &item.params) != Err(PcGpuReject::Offscreen)
+            };
+            let own = item.model.as_ref().and_then(|m| mesh(m.0));
+            if let Some(own) = own.filter(seen) {
+                b.lod_tris[1] += tris(own);
+                b.lod_tris[0] += match pick {
+                    LodPick::Model(id) => mesh(id).map_or(0, tris),
+                    LodPick::Impostor(_) => 2,
+                    LodPick::None => 0,
+                };
+            }
             let k = match pick {
                 LodPick::Model(id) if item.model.as_ref().map(|m| m.0) == Some(id) => 0,
                 LodPick::Model(_) => 1,

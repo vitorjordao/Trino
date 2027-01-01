@@ -334,11 +334,7 @@ fn commands_edit_save_and_export_in_a_temp_project() {
     // Inspector page of every asset kind.
     cmd(
         &mut h,
-        Cmd::NewMaterial(
-            "probe-mat".into(),
-            trino_scene::MaterialDef::default(),
-            None,
-        ),
+        Cmd::NewMaterial("probe-mat".into(), Box::default(), None),
     );
     assert_eq!(
         h.state().asset_sel,
@@ -3434,6 +3430,76 @@ fn ambient_occlusion_panel_view_modes_and_baking() {
     leave_temp_project(&repo);
 }
 
+/// Levels of detail from the editor (issue #376): the model's section writes
+/// the manifest's `lods`, the watcher bakes the levels, which are no models
+/// of the project's own, the section and an entity's LOD show them, and "No
+/// levels" takes them away again.
+#[test]
+#[ignore = "changes cwd/env: run alone with --ignored --test-threads=1"]
+fn levels_of_detail_are_made_and_taken_away_from_the_inspector() {
+    use crate::app::{AssetSel, Cmd};
+    let Some((mut h, _tmp, repo)) = temp_project_app(egui::vec2(1600.0, 1000.0)) else {
+        return;
+    };
+    let model = "models/robot";
+    let table = || {
+        let manifest = std::fs::read_to_string("assets/manifest.toml").unwrap();
+        let of_it = manifest.split("[models.robot]").nth(1).unwrap();
+        of_it.split("\n[").next().unwrap().to_string()
+    };
+    let wait = |h: &mut Harness<'_, App>, what: &str, until: &dyn Fn(&App) -> bool| {
+        let start = std::time::Instant::now();
+        while !until(h.state()) {
+            assert!(start.elapsed().as_secs() < 60, "{what}");
+            h.run_steps(1);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        h.run_steps(3);
+    };
+    let own = h.state().project.own_models().count();
+    h.state_mut()
+        .cmds
+        .push(Cmd::SelectAsset(AssetSel::Model(model.into())));
+    h.run_steps(3);
+    let full = h.state().project.models[model].tmdl.clone();
+    h.get_by_label_contains("Make levels").click_accesskit();
+    h.run_steps(3);
+    assert!(
+        table().contains("lods = { error = [0.004, 0.012, 0.04] }"),
+        "{}",
+        table()
+    );
+    wait(&mut h, "the watcher bakes the levels", &|app| {
+        app.project.models.contains_key("models/robot.lod3")
+    });
+    let project = &h.state().project;
+    let levels = crate::panels::levels::made(project, model);
+    assert_eq!(levels.len(), 3);
+    assert!(levels[2].tris < project.models[model].tris, "{levels:?}");
+    assert!(
+        levels[2].error > 0.0 && levels[2].error <= 0.04,
+        "{levels:?}"
+    );
+    assert_eq!(project.models[model].tmdl, full, "the model is as it was");
+    assert_eq!(
+        project.own_models().count(),
+        own,
+        "the levels are no models of their own"
+    );
+    assert!(h.query_by_label_contains("Make again").is_some());
+    let told = crate::panels::levels::line(&levels[2], h.state().project.models[model].tris);
+    assert!(h.query_by_label_contains(&told).is_some(), "{told}");
+
+    h.get_by_label_contains("No levels").click_accesskit();
+    h.run_steps(3);
+    assert!(!table().contains("lods"), "{}", table());
+    wait(&mut h, "the levels go", &|app| {
+        !app.project.models.contains_key("models/robot.lod1")
+    });
+    assert!(crate::panels::levels::made(&h.state().project, model).is_empty());
+    leave_temp_project(&repo);
+}
+
 /// Stereo 3D from the editor (issue #63): the scene's Stereo 3D section
 /// (on, tuned, saved to the file, undoable), the Game view's Stereo menu
 /// and 3D slider on the 3DS reaching its renderer (two eyes drawn, the
@@ -3783,10 +3849,15 @@ pub(crate) fn manifest_table<'a>(text: &'a str, header: &str) -> &'a str {
 /// Step until `done` (a worker finishing, the watcher rebaking), 30 s at
 /// most.
 pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(&App) -> bool) {
+    wait_up_to(h, 30, what, done);
+}
+
+/// [`wait_for`] with a limit of its own, in seconds.
+fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(
-            start.elapsed().as_secs() < 30,
+            start.elapsed().as_secs() < limit,
             "timed out waiting for {what}"
         );
         h.run_steps(1);
@@ -3940,7 +4011,9 @@ fn texture_inspector_formats_quality_and_errors() {
     h.state_mut().cmds.push(Cmd::Select(None));
     h.state_mut().asset_sel = None;
     h.run_steps(3);
-    wait_for(&mut h, "the texture totals", |a| {
+    // (Every texture of the engine on four platforms: the Web's encoder alone
+    // takes half a minute and more on a laptop.)
+    wait_up_to(&mut h, 180, "the texture totals", |a| {
         a.textures.totals.is_some()
     });
     assert!(h.query_by_label_contains("Textures PC").is_some());
@@ -6785,11 +6858,13 @@ fn animation_helpers_and_springs_controls_and_layout() {
             min: [-0.2, 0.0, -0.2],
             max: [0.2, 0.6, 0.2],
             reach: vec![None; 6],
+            lod: None,
             center: [0.0, 0.3, 0.0],
             radius: 0.5,
             source: "models/motion_rig.glb".into(),
             proxy: None,
             ao: None,
+            lods: None,
             grading: None,
             graded: None,
             root_motion: Vec::new(),

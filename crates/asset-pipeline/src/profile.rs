@@ -169,6 +169,9 @@ impl Profile {
             for n in all.chain(&d.grading) {
                 needs.push((me.clone(), n.clone()));
             }
+            for (_, _, n) in d.maps.values().flat_map(|m| m.each()) {
+                needs.push((me.clone(), n.to_string()));
+            }
             for e in d.events.values().flatten() {
                 if let Some(sound) = e.name.strip_prefix("sfx:") {
                     needs.push((me.clone(), format!("sounds/{sound}")));
@@ -316,6 +319,9 @@ fn scene_needs(
             sprites.extend(p.texture);
             sprites.extend(p.detail.map(|d| d.sprite));
             sprites.extend(item.glow.map(|g| g.sprite));
+            for s in item.surface.iter().chain(item.sets.iter().flatten()) {
+                sprites.extend(s.sprites());
+            }
             for s in &item.surfaces {
                 sprites.extend(s.texture);
                 sprites.extend(s.detail.map(|d| d.sprite));

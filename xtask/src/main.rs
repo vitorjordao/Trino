@@ -828,7 +828,12 @@ fn main() -> ExitCode {
             particles::run(&project.root, &rest)
         }
         (Some("texture"), _) => {
-            let rest: Vec<&str> = args.iter().skip(1).map(String::as_str).collect();
+            let mut rest: Vec<String> = args.iter().skip(1).cloned().collect();
+            // `--out` was taken with the Web's options above (`pack-orm`).
+            if let Some(out) = &web_build.out {
+                rest.extend(["--out".to_string(), out.display().to_string()]);
+            }
+            let rest: Vec<&str> = rest.iter().map(String::as_str).collect();
             texture::run(&project.root, &rest)
         }
         (Some("quality"), _) => {

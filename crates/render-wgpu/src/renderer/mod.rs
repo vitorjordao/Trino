@@ -12844,7 +12844,7 @@ impl Renderer for PcRenderer {
                     Some(c) => *c,
                     None => (i.params(params, palettes), None, false),
                 };
-                let mut p = ModelParams { layers, ..p };
+                let p = ModelParams { layers, ..p };
                 let whole = liquid.is_some_and(|l| l.painted);
                 let own_colors = mesh;
                 let mesh = liquid.map_or(mesh, |l| l.mesh(mesh, &i.matrix));
@@ -12862,7 +12862,7 @@ impl Renderer for PcRenderer {
                 };
                 let surface = surface.filter(|_| mesh.has_uvs());
                 let texture = texture.or(surface.map(|_| FILL_SPRITE));
-                let p = self.faded(texture, &mesh, &p).unwrap_or(p);
+                let mut p = self.faded(texture, &mesh, &p).unwrap_or(p);
                 let layers = layer_set(&self.layer_sets, p.layers.0)
                     .filter(|_| texture.is_some() && self.caps.surface_layers);
                 let relief = layers.is_some_and(|l| l.relief_mm > 0);

@@ -517,7 +517,7 @@ fn finish(p: &mut Products, resolved: &Resolved) {
     for n in &mut p.nodes {
         n.model = at(&model, n.model);
         n.blob = n.blob.map(|b| at(&blob, b));
-        for (_, m) in &mut n.lod {
+        for (_, _, m) in &mut n.lod {
             *m = m.map(|m| at(&model, m));
         }
     }

@@ -54,7 +54,7 @@ fn scene(entities: &str) -> Scene {
 /// A `static` model at `x`, with `extra` fields.
 fn piece(name: &str, model: &str, x: f32, extra: &str) -> String {
     format!(
-        r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.0, 0.0)),
+        r#"(name: "{name}", static: true, transform: (pos: ({x:?}, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             model: Some((path: "models/{model}")), {extra}),"#
     )
 }
@@ -252,7 +252,12 @@ fn house(proxy: &str) -> Scene {
         )
     };
     let parts = [
-        part("roof", "a", "(0.0, 3.0, 0.0)", "scale: (4.0, 1.0, 4.0)"),
+        part(
+            "roof",
+            "a",
+            "(0.0, 3.0, 0.0)",
+            "rot: (0.0, 0.0, 0.0), scale: (4.0, 1.0, 4.0)",
+        ),
         part(
             "south",
             "b",
@@ -277,18 +282,33 @@ fn house(proxy: &str) -> Scene {
             "(-2.0, 1.5, 0.0)",
             "rot: (0.0, 0.0, 90.0), scale: (3.0, 1.0, 4.0)",
         ),
-        part("cellar", "a", "(0.0, -1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
-        part("table", "a", "(0.0, 1.0, 0.0)", "scale: (1.0, 1.0, 1.0)"),
+        part(
+            "cellar",
+            "a",
+            "(0.0, -1.0, 0.0)",
+            "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
+        ),
+        part(
+            "table",
+            "a",
+            "(0.0, 1.0, 0.0)",
+            "rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)",
+        ),
     ]
     .concat();
-    let ground = part("ground", "a", "(0.0, 0.0, 0.0)", "scale: (40.0, 1.0, 40.0)");
+    let ground = part(
+        "ground",
+        "a",
+        "(0.0, 0.0, 0.0)",
+        "rot: (0.0, 0.0, 0.0), scale: (40.0, 1.0, 40.0)",
+    );
     scene(&format!(
         r#"{ground}
-        (name: "house", static: true, proxy: {proxy}, transform: (pos: (6.0, 0.0, 0.0)),
+        (name: "house", static: true, proxy: {proxy}, transform: (pos: (6.0, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
             collider: Some((shape: Box(size: (4.0, 3.0, 4.0)))), children: [
             {parts}
-            (name: "room", transform: (pos: (0.0, 1.5, 0.0)), vis: Some(Cell(size: (3.8, 2.8, 3.8)))),
-            (name: "door", static: false, transform: (pos: (1.0, 1.0, 2.1)),
+            (name: "room", transform: (pos: (0.0, 1.5, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), vis: Some(Cell(size: (3.8, 2.8, 3.8)))),
+            (name: "door", static: false, transform: (pos: (1.0, 1.0, 2.1), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)),
                 model: Some((path: "models/a"))),
         ]),"#
     ))

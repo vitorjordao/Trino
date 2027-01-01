@@ -3849,7 +3849,12 @@ pub(crate) fn wait_for(h: &mut Harness<'static, App>, what: &str, done: impl Fn(
 }
 
 /// [`wait_for`] with a limit of its own, in seconds.
-fn wait_up_to(h: &mut Harness<'static, App>, limit: u64, what: &str, done: impl Fn(&App) -> bool) {
+pub(crate) fn wait_up_to(
+    h: &mut Harness<'static, App>,
+    limit: u64,
+    what: &str,
+    done: impl Fn(&App) -> bool,
+) {
     let start = std::time::Instant::now();
     while !done(h.state()) {
         assert!(

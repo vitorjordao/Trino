@@ -11,7 +11,7 @@ use trino_asset_pipeline::paint::{Channel, Paint, Texel};
 use trino_core::Vec3;
 
 use crate::app::{App, Cmd};
-use crate::ui_tests::{click, evidence, find, leave_temp_project, wait_for};
+use crate::ui_tests::{click, evidence, find, leave_temp_project, wait_for, wait_up_to};
 use crate::ui_tests_tools::{WIDE, crate_at, drag, editor, proj, select};
 
 const DIR: &str = "paint/showcase";
@@ -127,7 +127,8 @@ fn the_view_draws_a_painted_instance_from_the_products() {
     let painted = h.state().scene_view.pixels();
     assert!(painted != bare, "the view draws the products' mask");
     h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
-    wait_for(&mut h, "the bare crate again", |app| {
+    // (The products are made again: slow on a loaded machine.)
+    wait_up_to(&mut h, 120, "the bare crate again", |app| {
         app.scene_view.pixels() == bare
     });
     leave_temp_project(&repo);

@@ -225,7 +225,9 @@ def paint(root):
     shared = os.path.join(root, "assets/shared/old_street")
     color, mask = leaves()
     write_png(os.path.join(shared, "leaf_color.png"), color, mask)
-    for side, k in (("n64", 32), ("3ds", 8)):
+    # (No console draws the leaves, and the manifest gives a sprite to every platform: 8 x 8.)
+    for side in ("n64", "3ds"):
+        k = len(mask) // 8
         m = shrink(mask, k)[..., 0]
         c = shrink(color * mask[..., None], k) / np.maximum(m, 1e-3)[..., None]
         write_png(os.path.join(root, "assets", side, "old_street/leaf_color.png"), np.where(m[..., None] > 0, c, 0.3), (m > 0.42).astype(float))

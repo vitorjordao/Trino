@@ -1095,7 +1095,9 @@ groups = ["lamplighter"]
 # set keeps its normal, roughness, occlusion and height maps beside its color, for the
 # surface sets of issue #365 (`tools/old_street_textures.py` fetches and resizes them).
 [groups.old_street]
-compression = { pc = "none" }   # big, and only looked at from a working copy
+# Packing it took 15 s of CPU at every change of a model; the price is a PC bake folder that holds
+# the street twice, 73 MB in loose files and 73 MB in the bundle (ADR 0118 § Cost).
+compression = { pc = "none" }
 
 [sprites.street_stone]
 file = "old_street/stone_color.png"
@@ -1199,11 +1201,22 @@ formats = { pc = "BC3", n64 = "CI4", 3ds = "RGBA5551", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
+[sprites.street_leaf.origin]
+kind = "original"
+author = "Trino"
+source = "painted by tools/blender/old_street_paint.py"
+
 [sprites.street_low_upper]
 file = "old_street/low_upper.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
+
+[sprites.street_low_upper.origin]
+kind = "downloaded"
+author = "Amal Kumar, Rob Tuytel, Dimitrios Savva, Rico Cilliers"
+source = "Poly Haven: https://polyhaven.com/a/painted_plaster_wall, https://polyhaven.com/a/rough_wood, https://polyhaven.com/a/church_bricks_03, https://polyhaven.com/a/weathered_brown_planks (upper walls, painted from our models by `cargo xtask blender old-street --paint`)"
+license = "CC0-1.0"
 
 [sprites.street_low_lower]
 file = "old_street/low_lower.png"
@@ -1211,11 +1224,23 @@ formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
 
+[sprites.street_low_lower.origin]
+kind = "downloaded"
+author = "Amal Kumar, Rob Tuytel, Dimitrios Savva, Rico Cilliers"
+source = "Poly Haven: https://polyhaven.com/a/castle_wall_varriation, https://polyhaven.com/a/painted_plaster_wall, https://polyhaven.com/a/rough_wood, https://polyhaven.com/a/weathered_brown_planks (lower walls and a door, painted from our models by `cargo xtask blender old-street --paint`)"
+license = "CC0-1.0"
+
 [sprites.street_low_tiles]
 file = "old_street/low_tiles.png"
 formats = { pc = "BC1", n64 = "CI4", 3ds = "RGB565", web = "KTX2-ETC1S" }
 mipmaps = true
 groups = ["old_street"]
+
+[sprites.street_low_tiles.origin]
+kind = "downloaded"
+author = "Amal Kumar"
+source = "Poly Haven: https://polyhaven.com/a/clay_roof_tiles_03 (a roof, painted from our models by `cargo xtask blender old-street --paint`)"
+license = "CC0-1.0"
 
 [models.street_foundation]
 file = "models/old_street/street_foundation.glb"

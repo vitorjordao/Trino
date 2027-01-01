@@ -318,8 +318,8 @@ def scene():
     eye, target = on(-9.0, -0.9, 1.65), on(12.0, 0.6, 2.6)
     return f"""// A crooked street in an old town (issue #361, docs/OLD_STREET.md): the reference place of
 // the environment art epic. Seven houses made of the parts in `tools/blender/old_street_kit.py`,
-// on a 15 degree slope. Six cameras: `cargo xtask scene shot scenes/old-street.scene.ron
-// --camera street`. The consoles draw a light copy of each house and of each stretch of
+// on a 15 degree slope. Six cameras; their pictures: `cargo test -p xtask --test old_street_shots
+// pictures -- --ignored`. The consoles draw a light copy of each house and of each stretch of
 // the street. Written by `cargo xtask blender old-street --layout`, then a source like any other.
 (
     version: 15,

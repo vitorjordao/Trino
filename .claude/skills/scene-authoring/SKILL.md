@@ -489,7 +489,24 @@ Which plants grow, how many per m² and what they keep off. Validate with
 - `align`: 0 stands upright, 1 lies on the surface (ivy on a wall: `slope: (0.0, 120.0)`).
 - The same rules and seed give the same plants on every host. A painted density map or a
   changed wall moves only what it touches.
-- Scenes can't place them yet: the entity's `foliage` field comes with the products stage.
+
+An entity scatters them (scene v18; the editor's Inspector › Add component › Foliage):
+
+```ron
+(name: "lawn", transform: (position: (0, 0, 4)),
+    foliage: Some((rules: "foliage/lawn", area: Box((8, 2, 12)))),
+    platforms: (n3ds: (foliage: 0.2), n64: (foliage: 0.0))),
+```
+
+- `area`: `Box((x, y, z))` around the entity (the ground is searched inside its height),
+  `Mesh("models/x")` (on its surface), `Map(file: "lawn.png", size: (x, z))` (red channel of
+  a PNG in `assets/foliage/`, white is full).
+- The ground and `keep_off` come from the scene's solid items: tags or collider layers.
+- PC and Web draw every plant instanced; consoles draw merged patches and count their
+  triangles against `Caps::max_foliage_tris` (0 on the base N64). The engine's plants are
+  PC and Web only: a console scene sets `foliage: 0.0` for them or brings its own models.
+- `cargo xtask scene budget <scene> --platform n64` lists the plants and triangles;
+  `scene check` fails past the ceiling.
 
 ## Prefab
 

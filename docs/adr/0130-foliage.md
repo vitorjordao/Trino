@@ -1,9 +1,9 @@
 # ADR 0130: Foliage — rules, a scatter that does not move, `TFOL` patches and wind
 
 Status: accepted (January 2027). Issue #374. Formats: `assets/foliage/<name>.foliage.ron` v1,
-`TFOL` v1. The scene's `foliage` field (scene v18, prefab v15), the bake of patches into a
-scene (TSCN v26), their drawing, the editor's brush and the console patches are the next
-steps of the issue and are not in this record yet.
+`TFOL` v1, the scene's `foliage` field (scene v18, prefab v15). The patches in a baked scene
+(the `FOLI` chunk, TSCN v26) wait for the chunk directory; the editor's brush, impostors far
+away and the overdraw view (issue #362) are open.
 
 ## Context
 
@@ -77,6 +77,52 @@ up so both sides of a blade are lit alike. Origin `generated`, CC0-1.0. They are
 manifest in their own group, on the PC and the Web only: no console bake changes until the
 console patches exist.
 
+### 6. The scene's `foliage` is a products stage
+
+`foliage: (rules: "foliage/lawn", area: Box((8, 2, 8)) | Mesh("models/x") | Map(file, size),
+density, seed)` on an entity, with `platforms.<p>.foliage` multiplying the density. The stage
+(`trino_asset_pipeline::products`, ADR 0129) answers `ScatterWorld` from the scene: the ground
+is the highest solid item's triangle under the point within the area's height, `keep_off`
+matches tags and collider layers (colliders as their world boxes), a room is an interior cell.
+A density map is the red channel of a PNG in `assets/foliage/`.
+
+- **PC and Web:** one `TFOL` blob per area, in the scene's asset groups. The scene player,
+  `scene shot` and the editor parse it and draw it with
+  `trino_core::foliage::Foliage::draw`.
+- **Consoles:** one merged mesh per 8 m patch (split at 65 535 vertices), vertex colors
+  multiplied by each plant's tint, double sided, hidden past 60 m.
+
+### 7. A console's plants are counted in triangles
+
+`Caps::max_foliage_tris` is the most a scene's merged patches may hold: N64 0, N64 with the
+Expansion Pak 1 000, 3DS 3 000, New 3DS 6 000, PC and Web no limit (they draw instances).
+These are estimates, not measured on hardware. Past it the products report a problem, so
+`scene check` and the bake fail and name the field to lower: a silent cap would leave a
+garden half empty without a word. On the base N64 nothing grows and the report says so. The
+design named it `max_foliage`; the unit is in the name because merged meshes cost triangles,
+not plants. The engine's four plants are PC and Web only, so a console scene that draws them
+gets a problem naming the model, not a quietly grown ROM.
+
+### 8. A view thins with distance
+
+`FoliageView { eye, density, near, far, thin }`: every plant up to `near` (12 m), then the
+share falls to `thin` (a quarter) at `far` (60 m) while the rest widen by `1 / sqrt(share)`,
+at most twice. The last sixth before `far` fades by shrinking. A plant's rank decides when it
+goes, and it shrinks to nothing rather than popping. The quality preset's `foliage_density`
+(Low 0.4, Medium 0.7, High and Ultra 1) and `lod_bias` scale it. The editor's Scene view
+draws every plant; the Game view thins as the preset does.
+
+### 9. `FOLI`, ready for the chunk directory
+
+A baked scene will name its blobs in a `FOLI` chunk: a `u32` count and the blob ids
+(`trino_scene::foliage::foli_chunk`, `trino_core::foliage::foli_ids`). Both are pure functions
+with a test; nothing writes the chunk yet, so a game that loads a `TSCN` draws no plants.
+
+### 10. No wind in the scene file
+
+A game sets the wind. The scene player and the editor draw the plants still: a scene has no
+`environment.wind` yet.
+
 ## Rejected
 
 - **A random generator walked over the area:** one new wall would move every plant after it.
@@ -86,6 +132,7 @@ console patches exist.
 
 ## Consequences
 
-- `ScatterWorld` is the contract the products stage has to meet.
+- The self-test's `foliage` step draws a three-plant blob near, thinned and past its end on
+  the PC and the Web.
 - A dynamic mesh sways like any draw, its shadow triangles moved as they are kept.
 - A sun map with swaying casters is drawn again every frame.

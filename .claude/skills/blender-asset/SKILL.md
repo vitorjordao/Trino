@@ -334,7 +334,8 @@ about the origin.
 
 ## Plants (`tools/blender/foliage_models.py`, issue #374)
 
-The engine's grass, fern, ivy and bush are that script's. For a new plant:
+The engine's grass, fern, ivy and bush are that script's; a rules file
+(`assets/foliage/*.foliage.ron`, the `scene-authoring` skill) names them. For a new plant:
 
 - Open leaves of a few triangles with flat vertex colors, no texture: a scatter places
   thousands. Draw them double-sided.

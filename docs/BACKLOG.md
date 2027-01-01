@@ -224,12 +224,11 @@ shipping a 3D game first**, then by cost:
 
 ### P2 — when a game asks for it
 
-- **Foliage: what is left** (L, GitHub #374, ADR 0130). The rules, the scatter, the `TFOL`
-  patches, the wind on the PC and the Web and four plants are in. Left: the entity's
-  `foliage` field (scene v18), the bake of patches into a scene (TSCN v26), instanced
-  drawing with distance thinning, the console patches under a `Caps::max_foliage` budget (0
-  on the base N64), the editor's brush, a sway mask read from `SURF`, and wind from the
-  scene's environment.
+- **Foliage: what is left** (M, GitHub #374, ADR 0130). Left: the `FOLI` chunk in a baked
+  scene (TSCN v26, waits for the chunk directory; today a game loading a `TSCN` draws no
+  plants), the editor's brush, impostors far away, the overdraw view (#362), a sway mask
+  read from `SURF`, wind from the scene's environment, console plants with models of their
+  own, and measured budgets (the triangle ceilings are estimates).
 - **`scene shot` for art work** (S, found writing the `environment-art` skill, #364). Four gaps that
   cost whoever builds a place: it ignores `materials: [..]` per part (`xtask/src/post.rs` and
   `xtask/src/access.rs` call `draw_model_matrix` where the scene player and the editor call

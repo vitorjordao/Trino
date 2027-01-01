@@ -2312,8 +2312,14 @@ since #122.
     shadow casters. No wind: the same frame and pipelines.
   - **Plants:** `tools/blender/foliage_models.py` → `models/foliage_{grass,fern,ivy,bush}`
     (24 to 72 triangles, vertex colors, group `foliage`, PC and Web).
-  - **Not yet:** the entity's `foliage` field and the bake of patches, their instanced
-    drawing with distance thinning, the console patches, the editor's brush.
+  - **In scenes:** an entity's `foliage: (rules, area: Box|Mesh|Map, density, seed)` is a
+    products stage: on the PC and the Web a `TFOL` blob per area (scene player, `scene
+    shot`, the editor), thinned with distance by `FoliageView` and the preset's
+    `foliage_density`; on the consoles merged 8 m patches under `Caps::max_foliage_tris`
+    (0 on the base N64; past it the bake fails). The editor's Inspector has the Foliage
+    component; self-test step `foliage` (PC, Web).
+  - **Not yet:** the `FOLI` chunk in a baked scene (`TSCN`), the editor's brush,
+    impostors far away.
 
 PC keyboard mapping: A/B = Z/X, X/Y = C/V, L/R = Q/E, Start = Enter,
 Select = Right Shift, D-pad = arrows, stick = WASD; L2/R2/L3/R3 have no default key

@@ -274,8 +274,10 @@ behind each entry are in [docs/adr](docs/adr/), the notes of each release in `do
 - **Wind and foliage rules** (issue #374, [ADR 0130](docs/adr/0130-foliage.md)).
   `Renderer::set_wind` and `set_sway` make plants lean and shake on the PC and the Web;
   elsewhere they do nothing. `Caps` has a new field, `wind_sway`: code that builds a `Caps`
-  from scratch has to set it. Foliage rules files, the scatter and the `TFOL` patch format
-  are there for the scene bake that comes next.
+  from scratch has to set it. An entity's `foliage` field scatters the plants of a rules
+  file over a box, a mesh or a density map: the PC and the Web draw them instanced and
+  thin them with distance (the quality presets have a new `foliage_density`), the consoles
+  get merged patches. `Caps` also has `max_foliage_tris`.
 
 - **A rename or a move in the editor takes the references with it** (GitHub #357,
   [ADR 0112](docs/adr/0112-references-follow-renames-and-moves.md)): every type of reference and the

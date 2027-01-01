@@ -141,6 +141,14 @@ impl SurfaceMaps {
     }
 }
 
+/// How far under the face a height lies, in the units of its `span` (white
+/// over black): 1 is on the polygon, 0.5 half the span below it. The relief
+/// edges (ADR 0124) move a mesh by this, so that it meets the surface's own
+/// depth.
+pub fn below_face(height: f32, span: f32) -> f32 {
+    (1.0 - height) * span
+}
+
 impl Default for SurfaceMaps {
     fn default() -> Self {
         SurfaceMaps::NONE
@@ -231,6 +239,19 @@ impl Surface {
         Surface {
             layers: Some(layers),
             ..self
+        }
+    }
+
+    /// The height's span in world units: the parallax's depth where it
+    /// marches, else the layers' relief where they have one, else the maps'
+    /// (as the shader reads it).
+    pub fn height_span(&self) -> f32 {
+        if let Some(p) = &self.parallax {
+            return f32::from(p.depth_mm) / 1000.0;
+        }
+        match &self.layers {
+            Some(l) if l.relief_mm > 0 => f32::from(l.relief_mm) / 1000.0,
+            _ => self.maps.relief(),
         }
     }
 

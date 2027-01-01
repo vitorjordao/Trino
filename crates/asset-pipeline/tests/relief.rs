@@ -1,0 +1,243 @@
+//! Relief edges (issue #368, ADR 0124): the manifest's `relief_edges`,
+//! through the public API.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use trino_asset_pipeline::{BakeMode, Manifest, Platform, bake_all, bake_recorded};
+use trino_core::render3d::Mesh;
+
+/// A block of 1 x 1 x 1 with its feet at the origin.
+const BLOCK: &str = "(shape: Box(size: (1.0, 1.0, 1.0)), color: (180, 170, 160, 255), \
+                     pivot: Bottom)";
+
+const LINE: &str = "relief_edges = { material = \"materials/stone\", width = 0.2, divisions = 4 }";
+
+/// Stones: dark joints every 16 texels.
+fn height_png(path: &Path) {
+    let (w, h) = (64u32, 64u32);
+    let pixels: Vec<u8> = (0..w * h)
+        .map(|i| {
+            let (x, y) = (i % w, i / w);
+            if x % 16 < 2 || y % 16 < 2 { 0 } else { 220 }
+        })
+        .collect();
+    let file = std::fs::File::create(path).unwrap();
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+}
+
+/// A project with a block, a stone material and `more` in the block's table.
+fn project(more: &str) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let assets = dir.path().join("assets");
+    for d in ["shared/models", "shared/sprites", "materials"] {
+        std::fs::create_dir_all(assets.join(d)).unwrap();
+    }
+    std::fs::write(assets.join("shared/models/block.prim.ron"), BLOCK).unwrap();
+    height_png(&assets.join("shared/sprites/stone_h.png"));
+    material(dir.path(), "maps: (height: \"sprites/stone_h\", relief_mm: 40)");
+    let text = format!(
+        "version = 1\n[sprites.stone_h]\nfile = \"sprites/stone_h.png\"\nkind = \"height\"\n\
+         [models.block]\nfile = \"models/block.prim.ron\"\n{more}\n"
+    );
+    std::fs::write(assets.join("manifest.toml"), text).unwrap();
+    dir
+}
+
+fn material(project: &Path, body: &str) {
+    let text = format!("(version: 1, {body})");
+    let path = project.join("assets/materials/stone.material.ron");
+    std::fs::write(path, text).unwrap();
+}
+
+/// The baked bytes of each model.
+fn models(project: &Path, platform: Platform) -> BTreeMap<String, Vec<u8>> {
+    let out = tempfile::tempdir().unwrap();
+    let report = bake_all(&project.join("assets"), platform, out.path()).unwrap();
+    report
+        .entries
+        .iter()
+        .filter(|e| e.kind == "model")
+        .map(|e| {
+            let bytes = std::fs::read(out.path().join(&e.file)).unwrap();
+            (e.logical.clone(), bytes)
+        })
+        .collect()
+}
+
+fn tris(bytes: &[u8]) -> usize {
+    Mesh::from_tmdl(bytes).unwrap().index_count / 3
+}
+
+fn positions(bytes: &[u8]) -> Vec<[f32; 3]> {
+    let mesh = Mesh::from_tmdl(bytes).unwrap();
+    (0..mesh.vertex_count)
+        .map(|i| {
+            let p = mesh.position(i);
+            [p.x, p.y, p.z]
+        })
+        .collect()
+}
+
+#[test]
+fn the_strip_breaks_the_blocks_edges_without_opening_it() {
+    let plain = &models(project("").path(), Platform::Pc)["models/block"];
+    let cut = &models(project(LINE).path(), Platform::Pc)["models/block"];
+    assert!(tris(cut) > tris(plain) * 10, "{} {}", tris(cut), tris(plain));
+
+    // Inward only: nothing leaves the block, and its corners are gone.
+    let at = positions(cut);
+    for p in &at {
+        assert!(p[0].abs() <= 0.5 && p[2].abs() <= 0.5, "{p:?}");
+        assert!((0.0..=1.0).contains(&p[1]), "{p:?}");
+    }
+    let corners = at
+        .iter()
+        .filter(|p| p[0].abs() == 0.5 && p[2].abs() == 0.5 && (p[1] == 0.0 || p[1] == 1.0))
+        .count();
+    assert_eq!(corners, 0, "a corner stayed");
+    // The middle of a face did not move.
+    assert!(
+        at.iter().any(|p| p[1] == 1.0 && p[0].abs() < 0.2 && p[2].abs() < 0.2),
+        "the top's middle left its face"
+    );
+
+    // Watertight: every edge between two welded positions has two triangles.
+    let mesh = Mesh::from_tmdl(cut).unwrap();
+    let mut points: Vec<[u32; 3]> = Vec::new();
+    let mut point = |i: usize| {
+        let key = at[i].map(|c| (c + 0.0).to_bits());
+        match points.iter().position(|p| *p == key) {
+            Some(n) => n,
+            None => {
+                points.push(key);
+                points.len() - 1
+            }
+        }
+    };
+    let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for t in 0..mesh.index_count / 3 {
+        let p = [0, 1, 2].map(|k| point(mesh.index(t * 3 + k) as usize));
+        for k in 0..3 {
+            let (a, b) = (p[k], p[(k + 1) % 3]);
+            *edges.entry((a.min(b), a.max(b))).or_default() += 1;
+        }
+    }
+    let open: Vec<_> = edges.iter().filter(|(_, n)| **n != 2).collect();
+    assert!(open.is_empty(), "{} edges are not shared by two", open.len());
+}
+
+#[test]
+fn two_bakes_give_the_same_bytes() {
+    let dir = project(LINE);
+    for platform in [Platform::Pc, Platform::Web, Platform::N3ds] {
+        assert_eq!(
+            models(dir.path(), platform),
+            models(dir.path(), platform),
+            "{platform:?}"
+        );
+    }
+}
+
+#[test]
+fn without_the_key_and_where_there_is_no_strip_the_bytes_are_the_same() {
+    let plain = project("");
+    // The N64 has none unless it is named, and `divisions = 0` is none at all.
+    let asked = project(LINE);
+    let off = project("relief_edges = { material = \"materials/stone\", divisions = 0 }");
+    for platform in [Platform::Pc, Platform::Web, Platform::N64, Platform::N3ds] {
+        let want = models(plain.path(), platform);
+        assert_eq!(models(off.path(), platform), want, "{platform:?}");
+        let got = models(asked.path(), platform);
+        assert_eq!(got == want, platform == Platform::N64, "{platform:?}");
+    }
+    let named = project(
+        "relief_edges = { material = \"materials/stone\", divisions = { pc = 4, n64 = 2 } }",
+    );
+    let n64 = models(named.path(), Platform::N64);
+    assert_ne!(n64, models(plain.path(), Platform::N64));
+    let (low, high) = (&n64["models/block"], &models(named.path(), Platform::Pc)["models/block"]);
+    assert!(tris(low) < tris(high));
+}
+
+#[test]
+fn levels_of_detail_are_cut_without_the_strip() {
+    let lods = "lods = { error = [0.01] }";
+    let plain = models(project(lods).path(), Platform::Pc);
+    let cut = models(project(&format!("{LINE}\n{lods}")).path(), Platform::Pc);
+    assert!(tris(&cut["models/block"]) > tris(&plain["models/block"]));
+    // Level 1 is the block's own, byte for byte.
+    assert_eq!(cut["models/block.lod1"], plain["models/block.lod1"]);
+}
+
+#[test]
+fn a_change_of_the_height_or_the_material_rebakes_the_model() {
+    let dir = project(LINE);
+    let (assets, out) = (dir.path().join("assets"), dir.path().join("out"));
+    let bake = || bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed).unwrap();
+    let changed = || {
+        bake()
+            .entries
+            .iter()
+            .any(|e| e.logical == "models/block" && e.changed)
+    };
+    assert!(changed());
+    assert!(!changed());
+    material(dir.path(), "maps: (height: \"sprites/stone_h\", relief_mm: 60)");
+    assert!(changed(), "the material's span");
+    std::fs::write(assets.join("shared/sprites/stone_h.png"), b"not a picture").unwrap();
+    let e = bake_recorded(&assets, Platform::Pc, &out, 2, BakeMode::Changed);
+    assert!(e.is_err(), "an unreadable height must not keep the old strip");
+    height_png(&assets.join("shared/sprites/stone_h.png"));
+    assert!(!changed(), "the same picture back bakes the same model");
+}
+
+#[test]
+fn what_is_wrong_says_what_to_do() {
+    // Out of range: the manifest does not load.
+    for (line, want) in [
+        ("width = 0", "relief_edges.width is 0"),
+        ("width = 9", "relief_edges.width is 9"),
+        ("angle = 0.5", "relief_edges.angle"),
+        ("divisions = 40", "at most 16"),
+        ("divisions = { pcc = 4 }", "names `pcc`"),
+        ("depth = 3", "depth"),
+    ] {
+        let dir = project(&format!(
+            "relief_edges = {{ material = \"materials/stone\", {line} }}"
+        ));
+        let e = Manifest::load(&dir.path().join("assets/manifest.toml")).unwrap_err();
+        assert!(e.contains(want), "{line}: {e}");
+    }
+    let dir = project("relief_edges = { material = \"stone\" }");
+    let e = Manifest::load(&dir.path().join("assets/manifest.toml")).unwrap_err();
+    assert!(e.contains("name a material file"), "{e}");
+
+    // What the material says: the model does not bake, and says why.
+    let fails = |dir: &Path, want: &str| {
+        let out = tempfile::tempdir().unwrap();
+        let e = bake_all(&dir.join("assets"), Platform::Pc, out.path()).unwrap_err();
+        let e = e.to_string();
+        assert!(e.contains(want), "{e}");
+    };
+    let dir = project("relief_edges = { material = \"materials/gone\" }");
+    fails(dir.path(), "there is no");
+    for (body, want) in [
+        ("shading: Gouraud", "has no maps.height"),
+        (
+            "maps: (height: \"sprites/stone_h\")",
+            "has no relief_mm",
+        ),
+        (
+            "maps: (height: \"sprites/none\", relief_mm: 40)",
+            "not in the manifest",
+        ),
+    ] {
+        let dir = project(LINE);
+        material(dir.path(), body);
+        fails(dir.path(), want);
+    }}

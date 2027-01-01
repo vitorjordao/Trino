@@ -738,6 +738,9 @@ fn bake_in(
         let lut = grading_lut(&manifest, platform, decl.grading.as_deref());
         let inputs = || {
             let mut files = model_inputs(assets_root, platform, &decl.file)?;
+            if let (Some(edges), Some(source)) = (&decl.relief_edges, &decl.relief_source) {
+                files.extend(source.inputs(platform, &edges.material)?);
+            }
             if let Some((by, file)) = lut {
                 files.extend(chain(assets_root, by, file)?);
             }

@@ -166,10 +166,12 @@ fn inputs(assets_root: &Path) -> Option<Listing> {
     let manifest = Manifest::load(&manifest_file).ok()?;
     let project = assets_root.parent().unwrap_or(Path::new(""));
     let scenes = !manifest.scenes.is_empty();
+    // A model's relief edges read a material too.
+    let materials_read = scenes || manifest.has_relief_edges();
     let mut list = Listing::default();
     let materials = assets_root.join("materials");
     list.walk(assets_root, "assets", &|p| {
-        scenes || !p.starts_with(&materials)
+        materials_read || !p.starts_with(&materials)
     })?;
     list.walk(&project.join(crate::ui::UI_DIR), "ui", &|_| true)?;
     // What the scenes' products read beside the meshes (issue #381).

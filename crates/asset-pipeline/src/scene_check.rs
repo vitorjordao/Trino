@@ -10,7 +10,7 @@ use trino_scene::level::real_file;
 use trino_scene::prefab::Prefab;
 use trino_scene::props::KindTypes;
 use trino_scene::{
-    Entity, Library, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
+    Entity, Library, MapsDef, Resolved, Scene, Target, entity_notes, resolve_for, rotation_errors,
 };
 
 use crate::{Manifest, Platform};
@@ -443,7 +443,6 @@ impl<'a> Checker<'a> {
             });
         };
         let mut project = |message: String| say(Level::Error, message);
-        lib.errors.iter().cloned().for_each(&mut project);
         // A project may have no manifest yet; one that doesn't load is an
         // error (every check below that needs it would pass unseen).
         let path = root.join("assets/manifest.toml");
@@ -456,6 +455,16 @@ impl<'a> Checker<'a> {
                 None
             }
         };
+        let stones = manifest.as_ref().map(|m| relief_stones(root, m));
+        lib.errors
+            .iter()
+            .filter(|e| {
+                !stones.iter().flatten().any(|file| {
+                    e.starts_with(file) && e.ends_with(MapsDef::RELIEF_BESIDE_NORMAL)
+                })
+            })
+            .cloned()
+            .for_each(&mut project);
         if let Some(m) = &manifest {
             material_problems(lib, m).into_iter().for_each(&mut project);
             model_map_problems(root, m)
@@ -827,6 +836,20 @@ impl<'a> Checker<'a> {
         self.report.problems.append(&mut found.out);
         r.items.len()
     }
+}
+
+/// The files of the materials a model's `relief_edges` reads the depth of,
+/// as the library's errors name them.
+fn relief_stones(root: &Path, manifest: &Manifest) -> Vec<String> {
+    manifest
+        .models
+        .values()
+        .filter_map(|d| d.relief_edges.as_ref())
+        .map(|r| {
+            let file = Library::material_file(root, &r.material);
+            format!("{}:", file.display())
+        })
+        .collect()
 }
 
 /// The maps and layers of the project's materials against the manifest (issue

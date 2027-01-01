@@ -104,6 +104,11 @@ impl Default for MapsDef {
 }
 
 impl MapsDef {
+    /// The one problem a model's `relief_edges` takes away: with a normal
+    /// map the relief is the strip's depth (ADR 0124).
+    pub const RELIEF_BESIDE_NORMAL: &'static str =
+        "maps.relief_mm does nothing with maps.normal: the normal map holds that slope already";
+
     /// The editor's slider ranges (and `scene check`'s).
     pub const SCALE_RANGE: (f32, f32) = (0.0, 255.0 / 64.0);
     pub const SHARE_RANGE: (f32, f32) = (0.0, 1.0);
@@ -167,11 +172,7 @@ impl MapsDef {
         if self.relief_mm != 0 && self.height.is_empty() {
             out.push("maps.relief_mm without maps.height: nothing stands out".into());
         } else if self.relief_mm != 0 && !self.normal.is_empty() {
-            out.push(
-                "maps.relief_mm does nothing with maps.normal: the normal map holds that \
-                 slope already"
-                    .into(),
-            );
+            out.push(Self::RELIEF_BESIDE_NORMAL.into());
         }
         out
     }

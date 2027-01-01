@@ -5,6 +5,7 @@
 (
     version: 17,
     name: "trim-doorway",
+    requires: ["boot", "trim-doorway"],
     environment: (
         clear: (150, 175, 205),
         camera: (eye: (0.0, 1.7, 5.6), target: (0.0, 1.45, 0.0), fov: 50.0),
@@ -15,7 +16,7 @@
         (name: "wall", transform: (pos: (0.0, 0.0, -0.15), rot: (0.0, 0.0, 0.0), scale: (7.4, 3.5, 0.3)), model: Some((path: "models/wall", tint: Some((235, 222, 200, 255))))),
         (name: "leaf-left", transform: (pos: (-1.75, 0.14, 0.01), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.98, 0.04)), model: Some((path: "models/wall", tint: Some((80, 60, 48, 255))))),
         (name: "leaf-right", transform: (pos: (1.75, 0.14, 0.01), rot: (0.0, 0.0, 0.0), scale: (1.2, 1.98, 0.04)), model: Some((path: "models/wall", tint: Some((80, 60, 48, 255))))),
-        (name: "stone", transform: (pos: (-1.75, 0.0, 0.0)), prefab: Some((path: "prefabs/trim-doorway"))),
-        (name: "oak", transform: (pos: (1.75, 0.0, 0.0)), prefab: Some((path: "prefabs/trim-doorway", overrides: [(target: "", material: Some("materials/trim-wood"))]))),
+        (name: "stone", transform: (pos: (-1.75, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/trim-doorway"))),
+        (name: "oak", transform: (pos: (1.75, 0.0, 0.0), rot: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0)), prefab: Some((path: "prefabs/trim-doorway", overrides: [(target: "", material: Some("materials/trim-wood"))]))),
     ],
 )

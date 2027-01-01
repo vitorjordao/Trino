@@ -20,7 +20,7 @@
 
 use core::fmt::Write as _;
 
-use crate::vis::{CellGroups, Cells, MAX_CELLS};
+use crate::vis::{CellGroups, Cells, Level, MAX_CELLS};
 use crate::{Platform, TextBuf};
 
 /// A door as its scene describes it: the exported `DOORS`, and
@@ -137,25 +137,20 @@ impl Door {
     }
 
     /// The cells of its portal, and those one open doorway beyond them.
-    fn rooms<const C: usize>(&self, cells: &Cells<C>) -> u64 {
+    fn rooms(&self, level: Level<'_>) -> u64 {
         let mut rooms = 0u64;
-        if let Some(p) = cells.portal(self.portal) {
+        if let Some(p) = level.portal(self.portal) {
             for cell in [p.a, p.b] {
                 if (cell as usize) < MAX_CELLS {
                     rooms |= 1u64 << cell;
                 }
             }
         }
-        rooms | cells.beyond(rooms)
+        rooms | level.beyond(rooms)
     }
 
-    /// Open or shut by `dt` seconds and write the portal's state.
-    fn swing<const C: usize>(
-        &mut self,
-        dt: f32,
-        cells: &mut Cells<C>,
-        mut event: DoorEvent,
-    ) -> DoorEvent {
+    /// Open or shut by `dt` seconds.
+    fn swing(&mut self, dt: f32, mut event: DoorEvent) -> DoorEvent {
         match self.state {
             DoorState::Opening => {
                 self.amount += self.speed * dt;
@@ -180,7 +175,6 @@ impl Door {
             }
             _ => {}
         }
-        cells.set_open(self.portal, self.amount);
         event
     }
 
@@ -195,7 +189,9 @@ impl Door {
                 self.state = DoorState::Opening;
             }
         }
-        self.swing(dt, cells, DoorEvent::None)
+        let event = self.swing(dt, DoorEvent::None);
+        cells.set_open(self.portal, self.amount);
+        event
     }
 
     /// Set [`covered`](Door::covered) for a door moved by
@@ -207,7 +203,7 @@ impl Door {
         groups: &CellGroups<G>,
         platform: &P,
     ) {
-        let rooms = self.rooms(cells);
+        let rooms = self.rooms(cells.level());
         self.covered = self.amount > 0.0 && groups.ready_cells(platform, rooms) != rooms;
     }
 
@@ -251,8 +247,24 @@ impl Door {
         groups: &CellGroups<G>,
         platform: &P,
     ) -> DoorEvent {
-        let rooms = self.rooms(cells);
+        let rooms = self.rooms(cells.level());
         let ready = groups.ready_cells(platform, rooms) == rooms;
+        let event = self.advance(dt, ready);
+        cells.set_open(self.portal, self.amount);
+        if event == DoorEvent::TimedOut {
+            let mut line = TextBuf::<96>::new();
+            let _ = write!(
+                line,
+                "door: portal {} opens before its rooms are loaded",
+                self.portal
+            );
+            platform.log(line.as_str());
+        }
+        event
+    }
+
+    /// [`update`](Door::update), knowing whether its rooms are loaded.
+    fn advance(&mut self, dt: f32, ready: bool) -> DoorEvent {
         let mut event = DoorEvent::None;
         if self.state == DoorState::Waiting {
             self.waited += dt;
@@ -261,16 +273,9 @@ impl Door {
             } else if self.waited >= self.limit {
                 self.state = DoorState::Opening;
                 event = DoorEvent::TimedOut;
-                let mut line = TextBuf::<96>::new();
-                let _ = write!(
-                    line,
-                    "door: portal {} opens before its rooms are loaded",
-                    self.portal
-                );
-                platform.log(line.as_str());
             }
         }
-        let event = self.swing(dt, cells, event);
+        let event = self.swing(dt, event);
         // (An open door's rooms may unload behind a player's back.)
         self.covered = self.amount > 0.0 && !ready;
         event

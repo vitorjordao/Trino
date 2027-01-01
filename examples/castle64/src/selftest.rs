@@ -13,7 +13,6 @@ use trino_core::HwTier;
 use trino_core::Mat34;
 use trino_core::PrecompileRequest;
 use trino_core::math3d::{cos, sin};
-use trino_core::scene::draw_nodes;
 use trino_core::{AlphaKey, ColorKey, Gradient, GradientMode, ParticleLook};
 use trino_core::{
     BakedScene, BillboardParams, Blend, BlobId, Camera3, Cells, Color, DEFAULT_LIGHT,
@@ -8516,14 +8515,23 @@ pub fn painted_masks(
     renderer.set_camera(&camera);
     renderer.set_light(&DEFAULT_LIGHT);
     // The scene's masks ride on its nodes: `draw_nodes` hands each to the
-    // renderer. A console's are in its copy of the model.
-    draw_nodes(
+    // renderer. A console's are in its copy of the model, and it draws the
+    // two cards by hand: `draw_nodes` would be 15 KB more of the base
+    // console's RAM for this step alone.
+    #[cfg(not(any(target_os = "none", target_os = "horizon")))]
+    trino_core::scene::draw_nodes(
         renderer,
         &[plain, painted],
         &Mat34::IDENTITY,
         0.0,
         camera.eye,
     );
+    #[cfg(any(target_os = "none", target_os = "horizon"))]
+    for node in [plain, painted] {
+        if let Some(model) = node.model {
+            renderer.draw_model_matrix(model, &node.matrix, Material::VertexLit, &node.params);
+        }
+    }
     renderer.end_frame();
     if renderer.stats().models != 2 {
         return Err("paint: a card was not drawn");

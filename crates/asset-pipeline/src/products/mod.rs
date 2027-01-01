@@ -49,7 +49,10 @@ pub use stored::{load as load_saved, save as save_text};
 pub use world::{Placed, World, place};
 
 /// +1 whenever any stage would write other bytes for the same input.
-pub const PRODUCTS_VERSION: u32 = 2;
+///
+/// 2: a stored node's level of detail has its reach (issue #376, env/lods);
+/// 3: a stored node has its surface (issue #373).
+pub const PRODUCTS_VERSION: u32 = 3;
 
 /// Where a stage's meshes and side files come from.
 pub trait MeshSource: Sync {

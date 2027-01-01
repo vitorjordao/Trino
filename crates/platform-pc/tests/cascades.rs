@@ -1290,13 +1290,43 @@ fn the_linear_tier_is_the_core_s_visibility() {
     assert!(far * 1000 <= compared, "{far} of {compared} past 2/255");
 }
 
+/// A linear world, then a model drawn with linear light off (a HUD's): the
+/// frame ends outside the linear tier.
+fn linear_then_hud(r: &mut PcRenderer, blocks: &[Block], shadows: &ShadowSettings) {
+    r.begin_frame(Color::rgb(140, 175, 220));
+    r.set_camera(&CAMERA);
+    r.set_light(&sun(SUN));
+    r.set_shadows(Some(shadows));
+    r.set_linear_light(Some(&LinearLight::DEFAULT));
+    for (i, b) in blocks.iter().enumerate() {
+        let shadow = if b.casts {
+            ShadowCast::Mesh
+        } else {
+            ShadowCast::None
+        };
+        let at = Transform3 {
+            position: b.center(),
+            ..Default::default()
+        };
+        let params = ModelParams {
+            shadow,
+            ..ModelParams::DEFAULT
+        };
+        r.draw_model(model(i), &at, Material::VertexLit, &params);
+    }
+    r.set_linear_light(None);
+    let at = Transform3::default();
+    r.draw_model(model(0), &at, Material::VertexLit, &ModelParams::DEFAULT);
+    r.end_frame();
+}
+
 /// A game whose cascades are the preset's, on a preset of one map, then
 /// raised: the warm-up took their pipelines in, and no frame compiles. With
-/// the linear tier too.
+/// the linear tier too, and with frames that end outside it.
 #[test]
 fn cascades_asked_of_a_frame_are_warmed() {
     let _gpu = gpu();
-    for linear in [false, true] {
+    for (linear, hud) in [(false, false), (true, false), (true, true)] {
         let Some(mut r) = headless() else { return };
         let blocks = street();
         upload(&mut r, &blocks);
@@ -1305,24 +1335,34 @@ fn cascades_asked_of_a_frame_are_warmed() {
             request = request.with_linear(Default::default());
         }
         r.precompile(&request.blocking());
-        let shot = |shadows| Shot {
-            linear,
-            ..Shot::with(shadows)
+        let shown = |r: &mut PcRenderer, s: &ShadowSettings| {
+            if hud {
+                return linear_then_hud(r, &blocks, s);
+            }
+            let shot = Shot {
+                linear,
+                ..Shot::with(Some(s))
+            };
+            draw(r, &blocks, shot);
         };
         let preset = settings(0);
-        draw(&mut r, &blocks, shot(Some(&preset)));
+        shown(&mut r, &preset);
         assert_eq!(r.frame_times().cascades_drawn, 0, "one map on this preset");
         for _ in 0..4000 {
-            draw(&mut r, &blocks, shot(Some(&preset)));
+            shown(&mut r, &preset);
             if r.precompile_status().is_done() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(r.precompile_status().is_done());
-        draw(&mut r, &blocks, shot(Some(&settings(3))));
+        shown(&mut r, &settings(3));
         let t = r.frame_times();
-        assert_eq!((t.cascades_drawn, t.pipelines), (3, 0), "linear {linear}");
+        assert_eq!(
+            (t.cascades_drawn, t.pipelines),
+            (3, 0),
+            "linear {linear}, hud {hud}"
+        );
     }
 }
 

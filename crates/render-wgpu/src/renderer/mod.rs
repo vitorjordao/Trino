@@ -12885,7 +12885,7 @@ impl Renderer for PcRenderer {
         self.free_doomed_textures();
         self.times.submit_us += micros(t0);
         if !self.cascades_lit
-            && self.linear.is_some()
+            && (self.linear.is_some() || !self.linear_sets.is_empty())
             && self.caps.shadow_tier == ShadowTier::Map
             && self.shadow_game.is_some_and(|s| s.cascades != 1)
         {

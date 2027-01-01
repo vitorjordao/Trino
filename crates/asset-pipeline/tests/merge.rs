@@ -111,7 +111,7 @@ fn collision_sounds_and_names_stay() {
             "fountain",
             "a",
             2.2,
-            r#"sound: Some((sound: "sounds/jump"))"#,
+            r#"sound: Some((path: "sounds/jump"))"#,
         ),
         piece("marked", "b", 3.3, r#"tags: ["well"]"#),
         piece("bare0", "a", 4.4, ""),
@@ -150,7 +150,7 @@ fn collision_sounds_and_names_stay() {
 #[test]
 fn the_scene_check_refuses_what_a_game_moves_or_looks_up() {
     let text = [
-        piece("spins", "a", 0.0, r#"anim_graph: Some("anim/x")"#),
+        piece("spins", "a", 0.0, r#"anim_graph: Some((graph: "anim/x"))"#),
         piece(
             "door",
             "a",
@@ -201,9 +201,14 @@ fn the_decision_follows_the_platform() {
         resolve_for(&scene(&text), &Library::default(), 0.0, Target::Pc)
     };
     let models = models();
+    // (A scene where nothing may merge makes no report.)
     let draws = |r: &Resolved, target: Target, models: &BTreeMap<String, Vec<u8>>| {
         let made = run(r, target, models, &repo());
-        made.report.stages[0].draws_after
+        let as_it_is = r.items.iter().filter(|i| i.model.is_some()).count() as u32;
+        made.report
+            .stages
+            .first()
+            .map_or(as_it_is, |s| s.draws_after)
     };
 
     // PC: two meshes, few copies of each: one draw.
@@ -430,4 +435,73 @@ fn a_cluster_keeps_its_surface_maps() {
     resolved.items[0].surface = None;
     let made = run(&resolved, Target::Pc, &models, &repo());
     assert!(made.models.is_empty(), "{:?}", made.report);
+}
+
+/// An entity at `pos`, turned `rot`, stretched `scale`, with `rest`.
+fn entity(name: &str, pos: [f32; 3], rot: [f32; 3], scale: [f32; 3], rest: &str) -> String {
+    let t = |v: [f32; 3]| format!("({:?}, {:?}, {:?})", v[0], v[1], v[2]);
+    format!(
+        r#"(name: "{name}", transform: (pos: {}, rot: {}, scale: {}), {rest}),"#,
+        t(pos),
+        t(rot),
+        t(scale)
+    )
+}
+
+/// An upright piece of `models/<model>` at `pos`.
+fn upright(name: &str, model: &str, pos: [f32; 3], extra: &str) -> String {
+    let rest = format!(r#"model: Some((path: "models/{model}")), {extra}"#);
+    entity(name, pos, [0.0; 3], [1.0; 3], &rest)
+}
+
+/// A house at the origin, turned `yaw` degrees, with `fields` and `children`.
+fn a_house(yaw: f32, fields: &str, children: &str) -> Scene {
+    let rest = format!("static: true, {fields}, children: [{children}]");
+    scene(&entity("house", [0.0; 3], [0.0, yaw, 0.0], [1.0; 3], &rest))
+}
+
+/// The nodes that draw a cluster under a proxy.
+fn under_a_proxy(made: &Products) -> Vec<&products::GenNode> {
+    let clusters = made.nodes.iter();
+    clusters
+        .filter(|n| n.root.is_some() && n.model.is_some())
+        .collect()
+}
+
+#[test]
+fn a_room_under_a_proxy_keeps_its_own_clusters() {
+    // A table in a room in the walls' material, before the walls in order.
+    let table = [
+        upright("t0", "a", [0.0, 0.5, 0.0], ""),
+        upright("t1", "b", [0.5, 0.5, 0.5], ""),
+    ]
+    .concat();
+    let room = entity(
+        "room",
+        [0.0, 1.0, 0.0],
+        [0.0; 3],
+        [1.0; 3],
+        &format!("vis: Some(Cell(size: (3.0, 2.0, 3.0))), children: [{table}]"),
+    );
+    let walls = [
+        upright("w0", "a", [-1.0, 1.0, 2.0], ""),
+        upright("w1", "b", [1.0, 1.0, 2.0], ""),
+    ]
+    .concat();
+    let scene = a_house(
+        0.0,
+        "merge: Always, proxy: At(30.0)",
+        &format!("{room}{walls}"),
+    );
+    let models = models();
+    for target in [Target::Pc, Target::N64] {
+        let resolved = resolve_for(&scene, &Library::default(), 0.0, target);
+        let cell = resolved.items.iter().find(|i| i.name.ends_with("t0"));
+        let cell = cell.map(|i| i.cell).unwrap();
+        assert_ne!(cell, trino_core::NO_CELL);
+        let made = run(&resolved, target, &models, &repo());
+        let mut cells: Vec<u8> = under_a_proxy(&made).iter().map(|n| n.cell).collect();
+        cells.sort_unstable();
+        assert_eq!(cells, [cell, trino_core::NO_CELL], "{target:?}");
+    }
 }

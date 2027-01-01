@@ -586,9 +586,10 @@ fn parts_of(
             .iter()
             .map(|l| (l.auto, l.mesh.is_some(), l.texture))
             .collect();
+        // (No product spans two cells: a room's pieces hide with it.)
         let state = format!(
-            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}",
-            item.alpha_cutoff
+            "{params:?}{texture:?}{surface:?}{:?}{shape:?}{always}{}",
+            item.alpha_cutoff, item.cell
         );
         out.push(Part {
             item: index,

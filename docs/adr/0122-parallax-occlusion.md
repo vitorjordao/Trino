@@ -31,8 +31,10 @@ and to the render scale, so a wall's depth would change with the quality preset.
 ### 3. Linear search and a secant
 
 The search walks down the depth in equal steps until the height is above the ray, then takes the
-secant between the last two samples. Sample gradients are taken before the loop, at the pixel's
-own coordinates. The view vector's z is floored at 0.1 (the silhouette's clip): the shift never
+secant between the last two samples. The derivatives are taken before the loop, at the pixel's
+own coordinates; every height along the ray is then read at the mip level they give (the longer
+axis, `textureSampleLevel`), not with the gradients themselves: on the reference GPU that was
+0.3 to 0.7 ms cheaper at 1080p. A height read is so not anisotropic. The view vector's z is floored at 0.1 (the silhouette's clip): the shift never
 passes ten depths, and there is no `discard` at a face's edge. Silhouettes stay the polygon's:
 parallax does not move them.
 
@@ -99,7 +101,28 @@ at grazing angles is what ships. `docs/BACKLOG.md` keeps it for a picture that s
 
 ## Measurements
 
-MEASURE_COST
+AMD Radeon Graphics (RADV Renoir), release build, 1920 x 1080, 4x MSAA, dynamic resolution
+pinned at 1, GPU clock 1.4 to 1.55 GHz. A street where parallax covers 57 % of the frame, material
+`steps: 24`, depth 40 mm; 9.6 samples per marched pixel on average. The number is the frame's GPU
+time with parallax minus the same frame with the maps alone (`cost_of_parallax_at_1080p`).
+Variants were run alternated in both orders; only frames whose maps-only time was under 8.2 ms
+count (the others, 9 to 14 ms, ran at a lower clock or beside other load).
+
+| Preset (level) | Gradient reads | Level reads (shipped) |
+|---|---|---|
+| Medium (offset limiting) | 2.15 to 2.17 ms | 1.47 to 1.48 ms |
+| High (march) | 2.95 to 3.13 ms | 2.68 to 2.77 ms |
+| Ultra (march and own shadow) | 3.74 to 3.92 ms | 3.25 to 3.47 ms |
+| Ultra, `write_depth` | 4.31 to 4.46 ms | 3.67 to 3.94 ms |
+
+The issue's proposed budget, 2 ms at the High preset, is **not met**: 2.7 ms. Offset limiting
+alone is 1.5 ms of it: beside the march, a marched surface reads its height three more times for
+its normal. A material with fewer `steps`, a nearer `fade` or a smaller share of the frame costs
+less; neither was measured. The march is inside the scene pass, so `TRINO_FRAME gpu_us` and the
+dynamic resolution see it; it has no zone of its own.
+
+WebGL2: the shaders translate and the browser self-test runs them; their cost in a browser was
+not measured.
 
 ## Consequences
 

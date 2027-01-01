@@ -223,6 +223,16 @@ fn surf_slot_uv(uv: vec2<f32>, i: u32) -> vec2<f32> {
     return layer_uv(uv, layer_params.a[i]) + layer_params.b[i].yz;
 }
 
+// The mip level of a height read, from the pixel's own derivatives: the
+// march reads at a level (`textureSampleLevel`), which costs a fraction of a
+// read with derivatives, and takes the longer axis.
+fn surf_lod(dx: vec2<f32>, dy: vec2<f32>, size: vec2<u32>) -> f32 {
+    let d = vec2<f32>(size);
+    let x = dx * d;
+    let y = dy * d;
+    return 0.5 * log2(max(max(dot(x, x), dot(y, y)), 1.0));
+}
+
 // A slot's height (its alpha) at `uv`.
 fn surf_slot_height(i: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
     let a = layer_params.a[i];
@@ -230,16 +240,17 @@ fn surf_slot_height(i: u32, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 
     let gx = layer_uv(dx, a);
     let gy = layer_uv(dy, a);
     if i == 0u {
-        return textureSampleGrad(t_layer0, s_layer, at, gx, gy).a;
+        return textureSampleLevel(t_layer0, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer0))).a;
     }
     if i == 1u {
-        return textureSampleGrad(t_layer1, s_layer, at, gx, gy).a;
+        return textureSampleLevel(t_layer1, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer1))).a;
     }
-    return textureSampleGrad(t_layer2, s_layer, at, gx, gy).a;
+    return textureSampleLevel(t_layer2, s_layer, at, surf_lod(gx, gy, textureDimensions(t_layer2))).a;
 }
 
 fn surf_base_height(uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
-    return layer_luma(textureSampleGrad(t_sprite, s_sprite, uv, dx, dy).rgb);
+    let lod = surf_lod(dx, dy, textureDimensions(t_sprite));
+    return layer_luma(textureSampleLevel(t_sprite, s_sprite, uv, lod).rgb);
 }
 
 // The heights of this pixel's surface.
@@ -306,7 +317,8 @@ fn surf_component(v: vec4<f32>, i: u32) -> f32 {
 // The surface's height at `uv`, 0..1.
 fn surf_height_at(h: SurfHeights, uv: vec2<f32>, dx: vec2<f32>, dy: vec2<f32>) -> f32 {
     if !h.layered {
-        return textureSampleGrad(t_surf_height, s_surf, uv, dx, dy).r;
+        let lod = surf_lod(dx, dy, textureDimensions(t_surf_height));
+        return textureSampleLevel(t_surf_height, s_surf, uv, lod).r;
     }
     var base = h.at.x;
     if (h.reads & 1u) != 0u {

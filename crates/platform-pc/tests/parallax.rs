@@ -434,6 +434,9 @@ fn no_terracing_at_high() {
     }
 }
 
+/// A scene built around one surface.
+type Build = fn(Surface) -> RefScene;
+
 #[test]
 fn a_wall_a_floor_and_a_corner() {
     let _g = gpu();
@@ -442,8 +445,7 @@ fn a_wall_a_floor_and_a_corner() {
     };
     let surface = with(Surface::of(height_only(STEPPED)), parallax(100, 48));
     level(&mut r, SurfaceSetting::High);
-    let scenes: [(&str, fn(Surface) -> RefScene); 3] =
-        [("wall", wall), ("floor", floor), ("corner", corner)];
+    let scenes: [(&str, Build); 3] = [("wall", wall), ("floor", floor), ("corner", corner)];
     for (name, make) in scenes {
         let mut s = make(surface);
         s.upload(&mut r);

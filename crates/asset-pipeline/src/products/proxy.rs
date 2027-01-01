@@ -385,7 +385,11 @@ fn generate_one(
     let mut soup = Soup::default();
     let mut members = 0u32;
     for member in resolved.items.iter().filter(|i| under(i)) {
-        if member.art.as_ref().is_some_and(|a| a.fixed) && member.model.is_some() {
+        // (A doorway's stand_in is the game's to draw, not the scene's.)
+        if member.art.as_ref().is_some_and(|a| a.fixed)
+            && member.model.is_some()
+            && !member.stand_in()
+        {
             members += 1;
             gather(&mut soup, input, member, pivot, sources, pictures);
         }
@@ -516,7 +520,7 @@ fn leave_at(input: &Input<'_, '_>, out: &mut Products, root: u32, (distance, rea
             .edits
             .iter()
             .any(|(e, edit)| *e == i && matches!(edit, Edit::Drop | Edit::NoModel));
-        if !under || item.model.is_none() || gone {
+        if !under || item.model.is_none() || item.stand_in() || gone {
             continue;
         }
         // Measured from its own origin: never gone before the proxy is
@@ -555,7 +559,9 @@ pub(crate) fn run(input: &Input<'_, '_>, out: &mut Products) {
         let item = &resolved.items[root as usize];
         let owner = item.owner.clone();
         let under = resolved.items.iter().filter(|i| {
-            i.art.as_ref().and_then(|a| a.proxy_root) == Some(root) && i.model.is_some()
+            i.art.as_ref().and_then(|a| a.proxy_root) == Some(root)
+                && i.model.is_some()
+                && !i.stand_in()
         });
         report.draws_before += under.count() as u32;
         if let ProxyDef::Model(path, distance) = proxy {

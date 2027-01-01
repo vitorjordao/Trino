@@ -470,6 +470,14 @@ fn parts_of(
     let why = [
         (art.merge == MergeDef::Never, "`merge: Never`"),
         (moving, "moves"),
+        (
+            item.stand_in(),
+            "is a doorway's stand_in, which the game draws",
+        ),
+        (
+            item.tags.iter().any(|t| t.starts_with("leaf:")),
+            "is a door's leaf, which a game moves",
+        ),
         (item.params.water.is_some(), "is water"),
         (item.liquid.is_some(), "is a liquid"),
         (item.toon.is_some(), "has a toon surface"),

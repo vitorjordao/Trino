@@ -24,6 +24,8 @@ Only a `static` entity with a model (`static` is inherited). Left alone, with
 the reason printed:
 
 - animation, an animation graph, a character;
+- a doorway's `stand_in`, which the game draws while the door waits, and a
+  door's leaf (tagged `leaf:<portal>`), which the game moves (ADR 0133);
 - water, a liquid, a toon surface, an outline, semantic colors, texture layers,
   decals;
 - anything translucent or additive: tint or vertex alpha below 255, a blend
@@ -146,6 +148,11 @@ parts keep apart); no texture.
 
 A proxy of casters casts by `ShadowCast::Auto`: a blob on the consoles, as wide
 as the building's footprint, its mesh in the PC's map.
+
+A doorway's `stand_in` is neither in a proxy nor culled by it. A door's leaf is
+in the proxy as it stands, shut: past `D`, an opened door looks shut. Items the
+merge takes out of the export move the indices of `Resolved::doors`, which
+`products::apply` follows.
 
 Products are named after the proxy's entity, with its place in the scene when
 two have one name.

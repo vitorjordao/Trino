@@ -817,6 +817,23 @@ pub fn texts_without(files: &[PathBuf], own: &[PathBuf]) -> Vec<String> {
         .collect()
 }
 
+/// Every `"paint/.."` and `"assets/.."` string of `texts`: what [`named_in`]
+/// finds, once for many instances.
+pub fn named_paths(texts: &[String]) -> std::collections::HashSet<&str> {
+    let mut out = std::collections::HashSet::new();
+    for text in texts {
+        for start in ["\"paint/", "\"assets/"] {
+            for (at, _) in text.match_indices(start) {
+                let rest = &text[at + 1..];
+                if let Some(end) = rest.find('"') {
+                    out.insert(&rest[..end]);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Whether one of `texts` names the paint `path`.
 pub fn named_in(texts: &[String], path: &str) -> bool {
     let quoted = format!("\"{path}\"");

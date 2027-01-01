@@ -217,7 +217,7 @@ fn a_stroke_never_writes_over_an_outside_edit() {
     h.run_steps(2);
     h.drag_at(path[0]);
     h.run_steps(1);
-    assert!(h.state().scene_view.brush.painting());
+    wait_for(&mut h, "the instance", |app| app.scene_view.brush.loaded());
     let mut theirs = first.clone();
     theirs.channel_mut(Channel::Wet)[0] = Texel {
         value: 200,

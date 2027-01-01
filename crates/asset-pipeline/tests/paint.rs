@@ -375,3 +375,18 @@ fn a_face_added_behind_takes_no_paint() {
     }
     assert_eq!((report.exact, report.unreached, report.lost), (n, n, 0));
 }
+
+#[test]
+fn the_named_paths_of_many_texts_are_what_each_names() {
+    let texts = vec![
+        r#"(paint: Some("paint/a/b"), model: "models/x")"#.to_string(),
+        r#"(paint: "assets/paint/c", note: "paint me") "paint/d""#.to_string(),
+    ];
+    let named = named_paths(&texts);
+    let mut all: Vec<&str> = named.iter().copied().collect();
+    all.sort_unstable();
+    assert_eq!(all, ["assets/paint/c", "paint/a/b", "paint/d"]);
+    for path in all {
+        assert!(named_in(&texts, path), "{path}");
+    }
+}

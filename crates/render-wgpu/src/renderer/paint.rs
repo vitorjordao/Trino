@@ -16,12 +16,15 @@ use trino_core::{Mesh, ModelId};
 
 use super::PcRenderer;
 
+/// A mask's vertex colors (`None`: the mesh's own), of one mesh revision.
+type MaskColors = (u64, Option<Arc<[[u8; 4]]>>);
+
 struct Mask {
     model: ModelId,
     surf: Vec<[u8; 4]>,
     /// The colors it gives (`None`: the mesh's own, as paint of the palette
     /// entry alone does), and the mesh's revision they were made from.
-    colors: Option<(u64, Option<Arc<[[u8; 4]]>>)>,
+    colors: Option<MaskColors>,
 }
 
 #[derive(Default)]

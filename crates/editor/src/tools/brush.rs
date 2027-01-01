@@ -1,25 +1,28 @@
 //! The paint brush of the Scene view (issue #372, ADR 0128): masks painted on
 //! the selected instances, over the triangles of the model they draw.
 //!
-//! A stroke paints in memory and shows at once: the painted instance draws the
-//! brush's own mask, made from its automatic masks (worked out on a thread)
-//! and the paint. When the button goes up the app writes the `.tpnt` files and
+//! The press hands the chosen instances to a thread that loads them (their
+//! meshes, their files) while the pointer's way is kept; the stroke then
+//! paints in memory: the painted instance draws the brush's own mask, made
+//! from its automatic masks (worked out on the same thread) and the paint. When the button goes up the app writes the `.tpnt` files and
 //! the scene's `paint:` lines as one undo step ([`ViewAction::Paint`]), and the
 //! products take over once they are made again.
 
-use std::collections::BTreeMap;
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use eframe::egui::{self, Color32, Pos2, Stroke as Line};
 use trino_asset_pipeline::paint::{
     Channel, PLAIN, Paint, PaintMesh, Stroke, Texel, Tool, files_ending, fill, instance_path,
-    mask_blob, named_in, paint_over, texts_without, transfer,
+    mask_blob, named_paths, paint_over, texts_without, transfer,
 };
 use trino_asset_pipeline::products::masks::auto_surfaces;
 use trino_asset_pipeline::products::{MapMeshes, World};
-use trino_core::{ModelId, Vec3, asset_id};
+use trino_core::{Mat34, ModelId, Vec3, asset_id};
+use trino_scene::Resolved;
 use trino_scene::art::AutoMask;
 
 use crate::gizmo::Proj;
@@ -67,21 +70,50 @@ impl Settings {
     }
 }
 
+/// What a press hands the thread that loads its stroke.
+struct Job {
+    resolved: Resolved,
+    /// The items of `resolved` to paint.
+    chosen: Vec<usize>,
+    /// The scene's own `paint:` lines.
+    lines: Vec<(Vec<usize>, String)>,
+    models: BTreeMap<String, Arc<Vec<u8>>>,
+    /// The tmdl of each chosen item's model.
+    own: HashMap<u32, Arc<Vec<u8>>>,
+    root: PathBuf,
+    scene_path: PathBuf,
+    /// The project's scenes, relative to its root.
+    scenes: Vec<PathBuf>,
+    settings: Settings,
+}
+
+/// What the loading thread sends: the instances first, their automatic masks
+/// once they are worked out.
+enum Loaded {
+    Instances(Vec<Instance>, Vec<String>),
+    Auto(Surfaces),
+}
+
+/// A stroke whose instances are on their way.
+struct Loading {
+    /// Where the pointer has been since the press, and how hard.
+    path: Vec<(Pos2, f32)>,
+    released: bool,
+    /// The Fill button's, not a stroke's.
+    fill: bool,
+}
+
 /// The other scenes and prefabs of the project, which may name a paint file.
-fn other_scenes(input: &ViewInput<'_>) -> Vec<String> {
-    let root = &input.project.root;
+fn other_scenes(root: &Path, scene_path: &Path, scenes: &[PathBuf]) -> Vec<String> {
     // The document's own files: the scene's, and its parts'.
-    let mut own = vec![input.scene_path.to_path_buf()];
-    if let Ok(text) = std::fs::read_to_string(input.scene_path)
+    let mut own = vec![scene_path.to_path_buf()];
+    if let Ok(text) = std::fs::read_to_string(scene_path)
         && let Ok(written) = trino_scene::Scene::from_ron(&text)
     {
-        let part = |p: &String| trino_scene::level::part_file(input.scene_path, p);
+        let part = |p: &String| trino_scene::level::part_file(scene_path, p);
         own.extend(written.parts.iter().map(part));
     }
-    let mut files: Vec<PathBuf> = crate::scenes::list_cached(root)
-        .iter()
-        .map(|p| root.join(p))
-        .collect();
+    let mut files: Vec<PathBuf> = scenes.iter().map(|p| root.join(p)).collect();
     files.extend(files_ending(&root.join("prefabs"), ".prefab.ron"));
     texts_without(&files, &own)
 }
@@ -96,6 +128,9 @@ struct Instance {
     name: String,
     model: ModelId,
     world: PaintMesh,
+    /// The box around `world`.
+    lo: [f32; 3],
+    hi: [f32; 3],
     /// The `paint:` path, and whether the scene names it already.
     path: String,
     named: bool,
@@ -150,8 +185,9 @@ pub struct Brush {
     previews: Vec<Preview>,
     /// The products' key when the stroke ended: another one has its paint.
     ended_over: Option<u64>,
-    /// The automatic masks of the stroke, on their way.
-    coming: Option<Receiver<Surfaces>>,
+    /// The instances and automatic masks of the stroke, on their way.
+    coming: Option<Receiver<Loaded>>,
+    loading: Option<Loading>,
     /// Fill was pressed in the panel.
     pub fill: bool,
     /// Where the panel was drawn: a press there is the panel's.
@@ -174,6 +210,7 @@ impl Default for Brush {
             previews: Vec::new(),
             ended_over: None,
             coming: None,
+            loading: None,
             fill: false,
             panel: egui::Rect::NOTHING,
             version: 0,
@@ -196,6 +233,12 @@ impl Brush {
     }
 
     pub fn painting(&self) -> bool {
+        !self.stroke.is_empty() || self.loading.is_some()
+    }
+
+    /// Whether the stroke's instances are here, for tests.
+    #[cfg(test)]
+    pub fn loaded(&self) -> bool {
         !self.stroke.is_empty()
     }
 
@@ -213,6 +256,9 @@ impl Brush {
 
     /// The renderer lost what it held (another profile): send it again.
     pub fn forget(&mut self) {
+        self.stroke.clear();
+        self.loading = None;
+        self.coming = None;
         self.previews.clear();
         self.version += 1;
     }
@@ -227,151 +273,137 @@ impl Brush {
         }
     }
 
-    /// The selected instances that draw a model, loaded for a stroke.
-    fn gather(&mut self, input: &ViewInput<'_>) -> Vec<Instance> {
-        let chosen: Vec<&[usize]> = (input.selected.into_iter())
+    /// The items of the selected entities that draw a model.
+    fn chosen(input: &ViewInput<'_>) -> Vec<usize> {
+        let selected: Vec<&[usize]> = (input.selected.into_iter())
             .chain(input.extra.iter().map(Vec::as_slice))
             .collect();
-        let scene = input
-            .scene_path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .map_or("scene", |n| n.trim_end_matches(".scene.ron"));
-        let mut out: Vec<Instance> = Vec::new();
-        // Who names which file: an instance paints its own.
-        let lines = input.scene.paint_lines();
-        let others = other_scenes(input);
-        for (index, item) in input.resolved.items.iter().enumerate() {
-            let under = |sel: &&[usize]| item.owner.starts_with(sel);
-            if !chosen.iter().any(under) {
-                continue;
-            }
-            let Some((model, _)) = &item.model else {
-                continue;
-            };
-            let Some(asset) = input.project.model_by_id(*model) else {
-                continue;
-            };
-            let own = match PaintMesh::from_tmdl(&asset.tmdl) {
-                Ok(mesh) => mesh,
-                Err(e) => {
-                    self.said.push(format!("{}: {e}", item.name));
-                    continue;
-                }
-            };
-            if item.colors_weigh_layers() {
-                self.said.push(format!(
-                    "{}: its material blends layers by vertex color: paint does not show on \
-                     those parts on the PC and the Web",
-                    item.name
-                ));
-            }
-            let named = item.art.as_ref().and_then(|a| a.paint.as_deref());
-            let wanted = format!("paint/{scene}/{}", item.name.replace('/', "."));
-            let taken = |p: &str| {
-                let items = input.resolved.items.iter().enumerate();
-                out.iter().any(|i| i.path == p)
-                    || items.filter(|(j, _)| *j != index).any(|(_, other)| {
-                        other.art.as_ref().and_then(|a| a.paint.as_deref()) == Some(p)
-                    })
-                    || (lines.iter()).any(|(owner, q)| *q == p && *owner != item.owner)
-                    || named_in(&others, p)
-            };
-            let file = |p: &str| input.project.root.join(format!("{p}.tpnt"));
-            let path = instance_path(named, &wanted, taken, |p| file(p).exists());
-            let kept = named == Some(path.as_str());
-            // What it shows now; its file, if that stays its file.
-            let shown = named.and_then(|p| std::fs::read(file(p)).ok());
-            let was = shown.clone().filter(|_| kept);
-            let paint = match shown.as_deref().map(Paint::parse) {
-                None => Paint::new(&own),
-                Some(Ok(paint)) if paint.matches(&own) => paint,
-                Some(Ok(paint)) => {
-                    let (carried, report) = transfer(&paint, &own);
-                    self.said.push(format!(
-                        "{}: its model changed, paint carried over ({}); look at it",
-                        item.name,
-                        report.message()
-                    ));
-                    carried
-                }
-                Some(Err(e)) => {
-                    let named = named.unwrap_or_default();
-                    self.said
-                        .push(format!("{named}.tpnt: {e}: not painting over it"));
-                    continue;
-                }
-            };
-            let shared = named.filter(|_| !kept).map(str::to_string);
-            let s = self.settings;
-            out.push(Instance {
-                item: index,
-                owner: item.owner.clone(),
-                name: item.name.clone(),
-                model: *model,
-                world: own.placed(&item.matrix),
-                stroke: Stroke::new(&paint, s.channel, s.tool, s.byte()),
-                base: vec![PLAIN; own.positions.len()],
-                auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
-                path,
-                named: kept,
-                shared,
-                was,
-                paint,
-                changed: false,
-                stale: false,
-            });
-        }
-        out
+        (input.resolved.items.iter().enumerate())
+            .filter(|(_, item)| {
+                item.model.is_some() && selected.iter().any(|s| item.owner.starts_with(s))
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
 
-    /// The automatic masks of `instances`, worked out away from the frame.
-    fn work_out_auto(&mut self, ctx: &egui::Context, input: &ViewInput<'_>) {
-        let wanted: Vec<(usize, PaintMesh, Vec<AutoMask>)> = (self.stroke.iter())
-            .filter(|i| !i.auto.is_empty())
-            .map(|i| (i.item, i.world.clone(), i.auto.clone()))
+    /// Whether the ray under `at` meets the box of any of the `chosen` items:
+    /// what says whose the press is, before their meshes are read.
+    fn on_boxes(input: &ViewInput<'_>, chosen: &[usize], proj: &Proj, at: Pos2) -> bool {
+        let (from, dir) = proj.ray(at);
+        chosen.iter().any(|&i| {
+            let item = &input.resolved.items[i];
+            let model = item.model.as_ref().map(|(id, _)| *id);
+            let asset = model.and_then(|id| input.project.model_by_id(id));
+            asset.is_some_and(|a| {
+                let (lo, hi) = box_of(corners(&item.matrix, a.min, a.max));
+                ray_box(from, dir, lo, hi).is_some()
+            })
+        })
+    }
+
+    /// Load the `chosen` instances and their automatic masks away from the
+    /// frame.
+    fn load(&mut self, ctx: &egui::Context, input: &ViewInput<'_>, chosen: Vec<usize>) {
+        let own = (chosen.iter())
+            .filter_map(|&i| input.resolved.items[i].model.as_ref())
+            .filter_map(|(id, _)| {
+                let asset = input.project.model_by_id(*id)?;
+                Some((id.0, asset.tmdl.clone()))
+            })
             .collect();
-        self.coming = None;
-        if wanted.is_empty() {
-            return;
-        }
-        let resolved = input.resolved.clone();
-        let models: BTreeMap<String, Arc<Vec<u8>>> = (input.project.models.values())
-            .map(|m| (m.logical.clone(), m.tmdl.clone()))
-            .collect();
-        let root: PathBuf = input.project.root.clone();
+        let job = Job {
+            resolved: input.resolved.clone(),
+            chosen,
+            lines: (input.scene.paint_lines().into_iter())
+                .map(|(owner, path)| (owner, path.to_string()))
+                .collect(),
+            models: (input.project.models.values())
+                .map(|m| (m.logical.clone(), m.tmdl.clone()))
+                .collect(),
+            own,
+            root: input.project.root.clone(),
+            scene_path: input.scene_path.to_path_buf(),
+            scenes: crate::scenes::list_cached(&input.project.root).to_vec(),
+            settings: self.settings,
+        };
         let (tx, rx) = channel();
         let ctx = ctx.clone();
         std::thread::spawn(move || {
+            let (instances, said) = gather(&job);
+            let wanted: Vec<(usize, PaintMesh, Vec<AutoMask>)> = (instances.iter())
+                .filter(|i| !i.auto.is_empty())
+                .map(|i| (i.item, i.world.clone(), i.auto.clone()))
+                .collect();
+            // (The stroke may be over.)
+            let _ = tx.send(Loaded::Instances(instances, said));
+            ctx.request_repaint();
+            if wanted.is_empty() {
+                return;
+            }
             let meshes = MapMeshes {
-                models: &models,
-                project: &root,
+                models: &job.models,
+                project: &job.root,
             };
-            let world = World::new(&resolved, &meshes);
-            let made = wanted
-                .iter()
+            let world = World::new(&job.resolved, &meshes);
+            let made = (wanted.iter())
                 .map(|(item, mesh, masks)| {
                     (*item, auto_surfaces(&world, *item as u32, mesh, masks))
                 })
                 .collect();
-            // (The stroke may be over.)
-            let _ = tx.send(made);
+            let _ = tx.send(Loaded::Auto(made));
             ctx.request_repaint();
         });
         self.coming = Some(rx);
     }
 
-    fn take_auto(&mut self) {
-        let Some(made) = self.coming.as_ref().and_then(|rx| rx.try_recv().ok()) else {
-            return;
-        };
-        self.coming = None;
-        for (item, base) in made {
-            if let Some(i) = self.stroke.iter_mut().find(|i| i.item == item)
-                && i.base.len() == base.len()
-            {
-                i.base = base;
-                i.stale = true;
+    /// Take what the loading thread sent; instances that just arrived are
+    /// painted over the way the pointer went meanwhile.
+    fn take_loaded(&mut self, proj: &Proj, input: &ViewInput<'_>, actions: &mut Vec<ViewAction>) {
+        loop {
+            let got = match self.coming.as_ref().map(Receiver::try_recv) {
+                Some(Ok(got)) => got,
+                Some(Err(TryRecvError::Disconnected)) => {
+                    self.coming = None;
+                    // A thread that died leaves no stroke waiting for ever.
+                    self.loading = None;
+                    return;
+                }
+                _ => return,
+            };
+            match got {
+                Loaded::Auto(made) => {
+                    for (item, base) in made {
+                        if let Some(i) = self.stroke.iter_mut().find(|i| i.item == item)
+                            && i.base.len() == base.len()
+                        {
+                            i.base = base;
+                            i.stale = true;
+                        }
+                    }
+                }
+                Loaded::Instances(instances, said) => {
+                    let Some(loading) = self.loading.take() else {
+                        continue;
+                    };
+                    self.said.extend(said);
+                    self.stroke = instances;
+                    if loading.fill {
+                        self.fill_all();
+                    }
+                    let mut path = loading.path.into_iter();
+                    if let Some((at, pressure)) = path.next() {
+                        self.last = Some(at);
+                        self.dab(proj, at, pressure);
+                        for (at, pressure) in path {
+                            self.stroke_to(proj, at, pressure);
+                        }
+                    }
+                    self.show();
+                    if loading.released {
+                        actions.extend(self.end(input));
+                        return;
+                    }
+                }
             }
         }
     }
@@ -382,6 +414,12 @@ impl Brush {
         let (from, dir) = proj.ray(at);
         let mut best: Option<f32> = None;
         for i in instances {
+            let Some(enters) = ray_box(from, dir, i.lo, i.hi) else {
+                continue;
+            };
+            if best.is_some_and(|b| enters > b) {
+                continue;
+            }
             let p = |v: u16| vec(i.world.positions[usize::from(v)]);
             let n = |v: u16| vec(i.world.normals[usize::from(v)]);
             for t in i.world.indices.as_chunks::<3>().0 {
@@ -407,6 +445,9 @@ impl Brush {
         let s = self.settings;
         let eye = (!s.through).then(|| array(proj.eye));
         for i in &mut self.stroke {
+            if box_distance(center, i.lo, i.hi) > s.radius {
+                continue;
+            }
             if i.stroke.dab(
                 &mut i.paint,
                 &i.world,
@@ -420,6 +461,21 @@ impl Brush {
                 i.stale = true;
             }
         }
+    }
+
+    /// Dabs from the last one to `at`, close enough that a quick drag leaves
+    /// no gap.
+    fn stroke_to(&mut self, proj: &Proj, at: Pos2, pressure: f32) {
+        let Some(last) = self.last else { return };
+        if at == last {
+            return;
+        }
+        let steps = ((at - last).length() / 6.0).ceil().clamp(1.0, 24.0) as u32;
+        for k in 1..=steps {
+            let to = last + (at - last) * (k as f32 / steps as f32);
+            self.dab(proj, to, pressure);
+        }
+        self.last = Some(at);
     }
 
     /// The previews of the instances whose paint moved on.
@@ -449,6 +505,7 @@ impl Brush {
     /// The stroke is over: what it painted, to write.
     fn end(&mut self, input: &ViewInput<'_>) -> Option<ViewAction> {
         self.last = None;
+        // (Automatic masks not here yet come with the products.)
         self.coming = None;
         self.ended_over = input.products.map(|o| o.key);
         let said = &mut self.said;
@@ -481,8 +538,8 @@ impl Brush {
         (!files.is_empty()).then_some(ViewAction::Paint(files))
     }
 
-    /// Fill the selected instances with the channel's value.
-    fn fill_selected(&mut self, input: &ViewInput<'_>) -> Option<ViewAction> {
+    /// Fill the loaded instances with the channel's value.
+    fn fill_all(&mut self) {
         let s = self.settings;
         let cover = match s.tool {
             Tool::Erase => 0,
@@ -492,15 +549,12 @@ impl Brush {
             value: s.byte(),
             cover,
         };
-        self.stroke = self.gather(input);
         for i in &mut self.stroke {
             if fill(&mut i.paint, &i.world, s.channel, texel, None) > 0 {
                 i.changed = true;
                 i.stale = true;
             }
         }
-        self.show();
-        self.end(input)
     }
 
     /// The pointer on the view, while the brush is on. `true` when it is the
@@ -513,12 +567,21 @@ impl Brush {
         input: &ViewInput<'_>,
         actions: &mut Vec<ViewAction>,
     ) -> bool {
-        self.take_auto();
         if std::mem::take(&mut self.fill) && !self.painting() {
             if input.selected.is_none() {
                 self.said.push("select what to fill".to_string());
             }
-            actions.extend(self.fill_selected(input));
+            let chosen = Self::chosen(input);
+            if !chosen.is_empty() {
+                self.over = input.scene_rev;
+                self.previews.clear();
+                self.load(ui.ctx(), input, chosen);
+                self.loading = Some(Loading {
+                    path: Vec::new(),
+                    released: true,
+                    fill: true,
+                });
+            }
         }
         let (pos, down, alt, escape, away) = ui.input(|i| {
             (
@@ -548,34 +611,45 @@ impl Brush {
         }
         if self.painting() && (escape || away || moved) {
             // Esc puts the stroke back.
-            self.stroke.clear();
-            self.previews.clear();
-            self.version += 1;
+            self.forget();
             return true;
         }
+        self.take_loaded(proj, input, actions);
         // The press itself, on the view and not on the panel over it.
         let pressed = ui.input(|i| i.pointer.primary_pressed())
             && response.contains_pointer()
             && pos.is_some_and(|p| !self.panel.contains(p));
         if !self.painting() && pressed && !alt {
-            let start = pos;
-            let instances = self.gather(input);
-            let on_one = start.is_some_and(|at| Self::hit(&instances, proj, at).is_some());
-            if instances.is_empty() || !on_one {
+            let Some(start) = pos else { return false };
+            let chosen = Self::chosen(input);
+            if !Self::on_boxes(input, &chosen, proj, start) {
                 if input.selected.is_none() {
                     self.said
                         .push("select the instance to paint, then drag on it".to_string());
                 }
                 return false;
             }
-            self.stroke = instances;
             self.over = input.scene_rev;
-            self.last = start;
             self.previews.clear();
-            self.work_out_auto(ui.ctx(), input);
-            if let Some(at) = start {
-                self.dab(proj, at, pressure);
+            self.load(ui.ctx(), input, chosen);
+            self.loading = Some(Loading {
+                path: vec![(start, pressure)],
+                released: false,
+                fill: false,
+            });
+        }
+        if let Some(loading) = &mut self.loading {
+            if !loading.released {
+                if let Some(at) = pos
+                    && loading.path.last().is_none_or(|(p, _)| *p != at)
+                {
+                    loading.path.push((at, pressure));
+                }
+                loading.released = !down;
             }
+            self.at = None;
+            ui.ctx().request_repaint();
+            return true;
         }
         self.at = response
             .hover_pos()
@@ -588,19 +662,8 @@ impl Brush {
                 }
             });
         if self.painting() {
-            if let (Some(at), Some(last)) = (pos, self.last)
-                && at != last
-            {
-                // Dabs close enough that a quick drag leaves no gap.
-                let steps = ((at - last).length() / 6.0).ceil().clamp(1.0, 24.0) as u32;
-                for k in 1..=steps {
-                    self.dab(
-                        proj,
-                        last + (at - last) * (k as f32 / steps as f32),
-                        pressure,
-                    );
-                }
-                self.last = Some(at);
+            if let Some(at) = pos {
+                self.stroke_to(proj, at, pressure);
             }
             self.show();
             if !down {
@@ -708,6 +771,165 @@ impl Brush {
     }
 }
 
+/// The chosen instances that can be painted, loaded for a stroke, and what to
+/// tell the person.
+fn gather(job: &Job) -> (Vec<Instance>, Vec<String>) {
+    let scene = job
+        .scene_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map_or("scene", |n| n.trim_end_matches(".scene.ron"));
+    let mut said = Vec::new();
+    let mut out: Vec<Instance> = Vec::new();
+    // Who names which file: an instance paints its own.
+    let others = other_scenes(&job.root, &job.scene_path, &job.scenes);
+    let others = named_paths(&others);
+    let items = &job.resolved.items;
+    let mut named_by: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (index, item) in items.iter().enumerate() {
+        if let Some(p) = item.art.as_ref().and_then(|a| a.paint.as_deref()) {
+            named_by.entry(p).or_default().push(index);
+        }
+    }
+    let mut claimed: HashSet<String> = HashSet::new();
+    let mut meshes: HashMap<u32, PaintMesh> = HashMap::new();
+    let s = job.settings;
+    for &index in &job.chosen {
+        let item = &items[index];
+        let Some((model, _)) = &item.model else {
+            continue;
+        };
+        let Some(tmdl) = job.own.get(&model.0) else {
+            continue;
+        };
+        let own = match meshes.entry(model.0) {
+            Entry::Occupied(e) => &*e.into_mut(),
+            Entry::Vacant(e) => match PaintMesh::from_tmdl(tmdl) {
+                Ok(mesh) => &*e.insert(mesh),
+                Err(e) => {
+                    said.push(format!("{}: {e}", item.name));
+                    continue;
+                }
+            },
+        };
+        if item.colors_weigh_layers() {
+            said.push(format!(
+                "{}: its material blends layers by vertex color: paint does not show on \
+                 those parts on the PC and the Web",
+                item.name
+            ));
+        }
+        let named = item.art.as_ref().and_then(|a| a.paint.as_deref());
+        let wanted = format!("paint/{scene}/{}", item.name.replace('/', "."));
+        let taken = |p: &str| {
+            claimed.contains(p)
+                || (named_by.get(p)).is_some_and(|of| of.iter().any(|&j| j != index))
+                || (job.lines.iter()).any(|(owner, q)| q == p && *owner != item.owner)
+                || others.contains(p)
+        };
+        let file = |p: &str| job.root.join(format!("{p}.tpnt"));
+        let path = instance_path(named, &wanted, taken, |p| file(p).exists());
+        let kept = named == Some(path.as_str());
+        // What it shows now; its file, if that stays its file.
+        let shown = named.and_then(|p| std::fs::read(file(p)).ok());
+        let was = shown.clone().filter(|_| kept);
+        let paint = match shown.as_deref().map(Paint::parse) {
+            None => Paint::new(own),
+            Some(Ok(paint)) if paint.matches(own) => paint,
+            Some(Ok(paint)) => {
+                let (carried, report) = transfer(&paint, own);
+                said.push(format!(
+                    "{}: its model changed, paint carried over ({}); look at it",
+                    item.name,
+                    report.message()
+                ));
+                carried
+            }
+            Some(Err(e)) => {
+                let named = named.unwrap_or_default();
+                said.push(format!("{named}.tpnt: {e}: not painting over it"));
+                continue;
+            }
+        };
+        let shared = named.filter(|_| !kept).map(str::to_string);
+        let world = own.placed(&item.matrix);
+        let (lo, hi) = box_of(world.positions.iter().copied().map(vec));
+        claimed.insert(path.clone());
+        out.push(Instance {
+            item: index,
+            owner: item.owner.clone(),
+            name: item.name.clone(),
+            model: *model,
+            lo,
+            hi,
+            stroke: Stroke::new(&paint, s.channel, s.tool, s.byte()),
+            base: vec![PLAIN; own.positions.len()],
+            auto: (item.art.as_ref()).map_or_else(Vec::new, |a| a.auto_masks.clone()),
+            world,
+            path,
+            named: kept,
+            shared,
+            was,
+            paint,
+            changed: false,
+            stale: false,
+        });
+    }
+    (out, said)
+}
+
+/// The eight corners of the box `lo`..`hi` placed by `matrix`.
+fn corners(matrix: &Mat34, lo: [f32; 3], hi: [f32; 3]) -> impl Iterator<Item = Vec3> + '_ {
+    (0..8u8).map(move |k| {
+        let pick = |axis: usize| {
+            if k & (1 << axis) == 0 {
+                lo[axis]
+            } else {
+                hi[axis]
+            }
+        };
+        matrix.transform_point(Vec3::new(pick(0), pick(1), pick(2)))
+    })
+}
+
+/// The box around `points`, empty (`lo` above `hi`) of none.
+fn box_of(points: impl Iterator<Item = Vec3>) -> ([f32; 3], [f32; 3]) {
+    let none = ([f32::MAX; 3], [f32::MIN; 3]);
+    points.map(array).fold(none, |(lo, hi), p| {
+        (
+            std::array::from_fn(|k| lo[k].min(p[k])),
+            std::array::from_fn(|k| hi[k].max(p[k])),
+        )
+    })
+}
+
+/// How far along `dir` the ray enters the box, 0 from inside it. A flat box
+/// (a plane's) has a millimeter of thickness.
+fn ray_box(from: Vec3, dir: Vec3, lo: [f32; 3], hi: [f32; 3]) -> Option<f32> {
+    let (from, dir) = (array(from), array(dir));
+    let (mut near, mut far) = (0.0f32, f32::MAX);
+    for k in 0..3 {
+        let (lo, hi) = (lo[k] - 1e-3, hi[k] + 1e-3);
+        if dir[k].abs() < 1e-9 {
+            if from[k] < lo || from[k] > hi {
+                return None;
+            }
+            continue;
+        }
+        let (a, b) = ((lo - from[k]) / dir[k], (hi - from[k]) / dir[k]);
+        near = near.max(a.min(b));
+        far = far.min(a.max(b));
+    }
+    (near <= far).then_some(near)
+}
+
+/// How far `p` is from the box.
+fn box_distance(p: Vec3, lo: [f32; 3], hi: [f32; 3]) -> f32 {
+    let p = array(p);
+    let d: [f32; 3] = std::array::from_fn(|k| (lo[k] - p[k]).max(p[k] - hi[k]).max(0.0));
+    vec(d).dot(vec(d)).sqrt()
+}
+
 fn vec([x, y, z]: [f32; 3]) -> Vec3 {
     Vec3::new(x, y, z)
 }
@@ -749,4 +971,27 @@ pub fn write(root: &Path, path: &str, bytes: Option<&[u8]>) -> Result<PathBuf, S
         },
     }
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_ray_and_a_dab_meet_only_the_boxes_in_their_way() {
+        let (lo, hi) = box_of([[0.0, 0.0, 0.0], [1.0, 2.0, 1.0]].map(vec).into_iter());
+        assert_eq!((lo, hi), ([0.0; 3], [1.0, 2.0, 1.0]));
+        let down = Vec3::new(0.0, -1.0, 0.0);
+        let enters = ray_box(Vec3::new(0.5, 5.0, 0.5), down, lo, hi).unwrap();
+        assert!((enters - 3.0).abs() < 0.01, "{enters}");
+        assert_eq!(ray_box(Vec3::new(2.0, 5.0, 0.5), down, lo, hi), None);
+        // Behind the eye is not met; inside is met at once.
+        assert_eq!(ray_box(Vec3::new(0.5, -1.0, 0.5), down, lo, hi), None);
+        assert_eq!(ray_box(Vec3::new(0.5, 1.0, 0.5), down, lo, hi), Some(0.0));
+        // A plane has no thickness and is met all the same.
+        let flat = ([0.0; 3], [1.0, 0.0, 1.0]);
+        assert!(ray_box(Vec3::new(0.5, 1.0, 0.5), down, flat.0, flat.1).is_some());
+        assert_eq!(box_distance(Vec3::new(0.5, 1.0, 0.5), lo, hi), 0.0);
+        assert_eq!(box_distance(Vec3::new(4.0, 2.0, 5.0), lo, hi), 5.0);
+    }
 }

@@ -297,10 +297,13 @@ material's `maps.height` over `relief_mm`.
 - Model **plain boxes with UVs**; don't model the notches. The height must tile with the
   same UVs the surface uses, or the notches and the painted joints part.
 - A kit part keeps its open edges and `snap.*` socket outlines (`lock = "sockets"` moves the
-  open ones). A closed part without sockets has every edge cut, ends and foot included: stand
-  it into the ground by `relief_mm`, or gaps show under it.
+  open ones). A closed part without sockets has every edge cut, ends and foot included: two of
+  them side by side leave a groove (`model inspect` says so), and gaps show under it unless it
+  stands into the ground by `relief_mm`.
 - Check the cost: `cargo xtask model inspect models/x` prints `relief edges: +N triangles`.
-  The N64 has none unless `divisions = { pc = 6, n64 = 2 }`.
+  A console has none unless `divisions` names it: `{ pc = 6, n64 = 2, 3ds = 2 }`.
+- The height is what the strip reads, not what is drawn: the drawn material needs the same
+  `maps.height` (or a normal map of it), or the PC and the Web light the notches as a flat face.
 
 ## Buildings
 

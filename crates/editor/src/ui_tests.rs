@@ -150,8 +150,11 @@ fn engine_content(repo: &std::path::Path) -> &'static std::path::Path {
         }
         trino_scaffold::leave_out_the_street(&content).unwrap();
         let (assets, baked) = (content.join("assets"), content.join("target/assets/pc"));
-        trino_asset_pipeline::bake_if_stale(&assets, trino_asset_pipeline::Platform::Pc, &baked)
-            .unwrap();
+        let pc = trino_asset_pipeline::Platform::Pc;
+        trino_asset_pipeline::bake_changed_and_stamp(&assets, pc, &baked).unwrap();
+        // (A project's first opening goes by the record, on every system: the
+        // stamp would match where a copy keeps the files' times.)
+        std::fs::remove_file(trino_asset_pipeline::stamp::stamp_path(&baked)).unwrap();
         content
     })
 }
